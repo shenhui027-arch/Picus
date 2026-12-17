@@ -30,7 +30,7 @@ function renderReport(role: string, status: string) {
   client.setQueryData(['me'], { role });
   client.setQueryData(['investigate', 'incident', '24'], {
     report: {
-      id: 90, incident_id: 24, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
+      id: 90, incident_id: 24, status, run_id: 505, reason_code: '', root_cause: 'Connection refused', object: 'payments',
       headline: 'Payment errors', rca_agreement: 'top',
       gaps: ['No trace coverage'], refutation_checks: [{ check: 'Check for retries', result: 'inconclusive', refs: [] }],
       tool_calls: 1, duration_ms: 300, window_start: '2026-11-01T07:30:00Z', window_end: '2026-11-01T08:00:00Z', created_at: '2026-11-01T08:05:00Z',
@@ -94,10 +94,12 @@ it.each(['confirm', 'reject'] as const)('presents evidence, gaps, checks and sug
   } as Report;
   const form = (pending: boolean) => renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
-      <TooltipProvider>
-        <ReviewForm report={report} cited={['E1']} systemGaps={['Missing metrics']} decision={decision}
-          pending={pending} error={null} onCancel={vi.fn()} onSubmit={vi.fn()} />
-      </TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <ReviewForm report={report} cited={['E1']} systemGaps={['Missing metrics']} decision={decision}
+            pending={pending} error={null} onCancel={vi.fn()} onSubmit={vi.fn()} />
+        </TooltipProvider>
+      </QueryClientProvider>
     </I18nextProvider>,
   );
   const html = form(false);

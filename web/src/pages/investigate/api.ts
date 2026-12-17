@@ -341,10 +341,13 @@ function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknow
   });
 }
 
-/** Starts an investigation, or a new analysis of an incident that already has one. */
-/** Starts an investigation by hand; the model writes the report in the language of the person who started it. */
+/** Keep the launch action busy until the incident query reflects the new run. */
 export function useRunInvestigation(incidentId: string | number) {
-  return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }));
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['investigate'] }),
+  });
 }
 
 /** Adds a clue to a running investigation: its run takes it after its current tool calls. 409 when it is not running. */

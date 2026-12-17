@@ -69,10 +69,10 @@ function RunFacts({ report }: { report: Report }) {
 }
 
 /** Report totals include earlier attempts. Per-call usage only describes the run whose steps we have. */
-function Usage({ report, pages }: { report: Report; pages: Pages }) {
+function Usage({ report, pages, cacheRate }: { report: Report; pages: Pages; cacheRate?: string }) {
   const { t } = useTranslation('investigate');
   const toolDisplay = useToolDisplayName();
-  const { input_tokens: input, output_tokens: output, cache_read_tokens: cached } = report;
+  const { input_tokens: input, output_tokens: output } = report;
   const metered = (input ?? 0) > 0 || (output ?? 0) > 0;
   const counts = new Map<string, number>();
   for (const item of report.evidence ?? []) {
@@ -94,7 +94,7 @@ function Usage({ report, pages }: { report: Report; pages: Pages }) {
           input: metered && input != null ? formatTokens(input) : '—',
           output: metered && output != null ? formatTokens(output) : '—',
         })}</span>
-        {!!input && cached != null && <span>{t('runCacheHitRate', { rate: formatPercent(cached / input) })}</span>}
+        {cacheRate && <span>{cacheRate}</span>}
       </div>
       {!report.process_purged_at && pages.data && !pages.hasEarlier && (
         <div className="text-accent-fg">
@@ -151,6 +151,8 @@ function ProcessRun({ report, onStepsChange }: ProcessProps) {
   const live = report.status === 'investigating';
   const purged = report.process_purged_at != null;
   const [open, setOpen] = useState(live);
+  const cacheRate = !live && report.input_tokens && report.cache_read_tokens != null
+    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
   const body = useId();
   const pages = useStepPages(report.id, report.run_id, (live || open) && !purged, live);
   const steps = purged ? undefined : pages.data?.steps;
@@ -159,7 +161,8 @@ function ProcessRun({ report, onStepsChange }: ProcessProps) {
 
   return (
     <section className="investigation-process" data-live={live} data-retrying={live && !!report.retry}>
-      <button type="button" aria-expanded={open} aria-controls={body} title={live ? undefined : t('viewProcess')} className="process-summary" onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={open} aria-controls={body} aria-description={open ? undefined : cacheRate}
+        title={live ? undefined : [t('viewProcess'), cacheRate].filter(Boolean).join(' · ')} className="process-summary" onClick={() => setOpen(!open)}>
         {live ? <LiveProgress report={report} pages={pages} /> : <RunFacts report={report} />}
         <span className="process-toggle">
           {live ? t('panel.process') : t('panel.usageEvidence')}
@@ -167,7 +170,7 @@ function ProcessRun({ report, onStepsChange }: ProcessProps) {
         </span>
       </button>
       <Expand open={open} id={body}>
-        {!live && <Usage report={report} pages={pages} />}
+        {!live && <Usage report={report} pages={pages} cacheRate={cacheRate} />}
         {purged
           ? <p className="m-0 px-3 pb-3 text-xs text-muted">{t('processPurged')}</p>
           : <Timeline report={report} pages={pages} live={live} />}

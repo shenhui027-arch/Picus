@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { ChevronLeft, ChevronRight, CircleCheck, Ellipsis, ExternalLink, History, Network, Terminal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleCheck, Ellipsis, ExternalLink, History, LoaderCircle, Network, SearchCheck, Terminal } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
+import { incidentTopologyHref } from '../telemetry/links';
 import type { Coded } from '../../lib/coded';
 import { formatClock } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
@@ -13,6 +15,7 @@ import {
   Badge,
   BlockError,
   Button,
+  ConfirmDialog,
   CopyButton,
   Dialog,
   DialogContent,
@@ -572,15 +575,28 @@ function ModelHint({ admin }: { admin: boolean }) {
   return <Link to="/settings/models" className="text-[13px] font-semibold text-accent-fg hover:underline">{t('modelsLink')}</Link>;
 }
 
-function RunButton({ secondary, incidentId, canOperate, label, onStarted }: { secondary?: boolean; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
+function RunButton({ incidentId, label, repeat, onStarted }: {
+  incidentId: string | number; label: string; repeat: boolean; onStarted: () => void;
+}) {
+  const { t } = useTranslation('investigate');
+  const [confirming, setConfirming] = useState(false);
   const run = useRunInvestigation(incidentId);
-  if (!canOperate) return null;
+  const start = () => {
+    if (run.isPending) return;
+    run.mutate(undefined, { onSuccess: () => { setConfirming(false); onStarted(); } });
+  };
   return (
     <>
-      <Button size="sm" variant={secondary ? 'secondary' : 'primary'} disabled={run.isPending} onClick={() => run.mutate(undefined, { onSuccess: onStarted })}>
-        {label}
+      <Button size="sm" className="text-accent-fg" loading={run.isPending} aria-haspopup={repeat ? 'dialog' : undefined}
+        onClick={() => repeat ? setConfirming(true) : start()}>
+        <SearchCheck size={15} aria-hidden />{label}
       </Button>
-      {run.isError && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{run.error.message}</p>}
+      {repeat && <ConfirmDialog open={confirming} onOpenChange={open => {
+        if (!run.isPending) { setConfirming(open); run.reset(); }
+      }} title={label} confirm={t('start')} tone="primary" pending={run.isPending} onConfirm={start} error={run.error?.message}>
+        {t('panel.repeatHint', { id: incidentId })}
+      </ConfirmDialog>}
+      {!repeat && run.isError && <p role="alert" className="m-0 max-w-64 text-xs text-bad-text">{run.error.message}</p>}
     </>
   );
 }
@@ -615,27 +631,29 @@ function RelatedRecords({ report, canOperate }: { report: Report; canOperate: bo
   );
 }
 
-function ConclusionBody({ text, manual }: { text: string; manual?: boolean }) {
+function ConclusionBody({ text, preview, manual }: { text: string; preview?: string; manual?: boolean }) {
   const { t } = useTranslation('investigate');
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const body = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const el = body.current;
-    if (!el || expanded) return;
+    if (!el || expanded || !preview) return;
     const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text, expanded]);
+  }, [preview, expanded]);
 
   return (
     <div>
-      <p ref={body} className={cx('m-0 whitespace-pre-wrap text-[13px] leading-5 text-muted', !expanded && 'line-clamp-3 print:line-clamp-none')}>
-        {manual || !expanded ? text : <CitedText text={text} />}
-      </p>
-      {(clipped || expanded) && (
+      {(expanded || preview) && (
+        <p ref={body} className={cx('m-0 whitespace-pre-wrap text-[13px] leading-5 text-muted', !expanded && 'line-clamp-3 print:line-clamp-none')}>
+          {!expanded ? preview : manual ? text : <CitedText text={text} />}
+        </p>
+      )}
+      {(!preview || clipped || expanded) && (
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="investigation-link">
           <ChevronRight size={13} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
           {t(expanded ? 'panel.collapseConclusion' : 'panel.expandConclusion')}
@@ -646,7 +664,7 @@ function ConclusionBody({ text, manual }: { text: string; manual?: boolean }) {
 }
 
 function ReportView({
-  report, history, latestId, auto, incidentId, onPick, onCurrent, groupNote, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
+  report, history, latestId, auto, incidentId, onPick, runAction, groupNote, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
 }: {
   report: Report;
   history: HistoryEntry[];
@@ -654,7 +672,7 @@ function ReportView({
   auto: AutoState;
   incidentId: string | number;
   onPick: (id: number | null) => void;
-  onCurrent: () => void;
+  runAction: ReactNode;
   groupNote?: ReactNode;
   joinedAfter?: number;
   recurredAfter?: number;
@@ -665,7 +683,8 @@ function ReportView({
   const reasonOf = useReason();
   const timezone = useTimezone();
   const historical = latestId !== report.id;
-  const { state } = useLocation();
+  const { state, search } = useLocation();
+  const mapHref = incidentTopologyHref(incidentId, new URLSearchParams(search));
   const canOperate = useCanOperate() && !historical;
   const admin = useIsAdmin();
   const status = report.status;
@@ -831,8 +850,10 @@ function ReportView({
     [report.headline, conclusionFullText],
   );
   const conclusionBody = report.manual_root_cause ? conclusionFullText : extractInlineRefs(conclusionFullText ?? '').clean;
-  const conclusionHeadline = extractInlineRefs(report.headline ?? '').clean;
-  const showBody = Boolean(conclusionHeadline && conclusionBody && conclusionBody !== conclusionHeadline);
+  const headline = extractInlineRefs(report.headline ?? '').clean;
+  const first = [...conclusionBody.split(/(?<=。)|\n/)[0].trim()];
+  const conclusionHeadline = headline || (first.length > 100 ? first.slice(0, 99).join('') + '…' : first.join(''));
+  const showBody = Boolean(conclusionBody && conclusionBody !== conclusionHeadline);
 
   const topologyData = (snapshotTopologyBlock?.data ?? null) as TopologyBlockData | null;
   const impactKvData: KvBlockData | null = useMemo(() => {
@@ -854,8 +875,6 @@ function ReportView({
   const rankedCandidates = ranking?.verdict === 'candidates' ? ranking.candidates ?? [] : [];
   const refuted = checksList.some(check => check.result === 'refuted');
   const showSectionLinks = hasTimeline || evidence.length > 0 || showActionJump || hasChecks || showGapJump || showReview;
-  const runLabel = auto.model_configured === false ? t('panel.runAlgorithm') : status === 'skipped' ? t('start') : t('rerun');
-  const startRun = <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />;
   const reviewedBy = (key: 'confirmedBy' | 'rejectedBy' | 'rejectedNoFaultBy' | 'manualBy') => (
     <p className="m-0 text-[13px] text-muted">
       <Trans
@@ -903,7 +922,7 @@ function ReportView({
             {historical && latestId && (
               <button type="button" className="investigation-link" onClick={() => onPick(null)}>{t('historyLatest', { id: latestId })}</button>
             )}
-            {canOperate && status !== 'skipped' && !active && !joinedAfter && !recurredAfter && !notDelivered && startRun}
+            {runAction}
             <Popover open={toolsOpen} onOpenChange={setToolsOpen}>
               <PopoverTrigger asChild>
                 <IconButton label={t('panel.more')} tooltip={false}><Ellipsis size={17} aria-hidden /></IconButton>
@@ -952,7 +971,7 @@ function ReportView({
           {status === 'skipped' && (
             <>
               <p className="m-0 text-[13px] leading-5 text-muted">{reason || t('skippedFallback')}</p>
-              {canOperate && <div className="flex flex-wrap items-center gap-3">{!auto.model_configured && <ModelHint admin={admin} />}{startRun}</div>}
+              {canOperate && !auto.model_configured && <ModelHint admin={admin} />}
             </>
           )}
 
@@ -974,7 +993,6 @@ function ReportView({
                   joinedAfter > 0 && t('group.joinedAfter', { count: joinedAfter }),
                 ].filter(Boolean).join(t('group.separator'))}
               </p>
-              <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={runLabel} onStarted={onCurrent} />
             </div>
           )}
           {active && <InvestigationProcess report={report} onStepsChange={setProcessSteps} />}
@@ -1013,7 +1031,8 @@ function ReportView({
                       {!report.manual_root_cause && <InvestigateRefChips refs={cited} citedText={conclusionFullText} maxVisible={3} className="ms-1.5" />}
                       <Truncated report={report} field={hasRootCause ? 'root_cause' : 'no_fault'} />
                     </p>
-                    {showBody && <ConclusionBody text={conclusionFullText} manual={report.manual_root_cause} />}
+                    {showBody && <ConclusionBody text={conclusionFullText} manual={report.manual_root_cause}
+                      preview={headline && report.run_id != null ? conclusionBody : undefined} />}
                   </div>
                 )}
 
@@ -1070,7 +1089,7 @@ function ReportView({
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Button>
                     ) : report.object && (
-                      <Link to={`/topology?incident=${incidentId}`} className={cx(buttonClass({ size: 'sm' }), 'investigation-topology')}>
+                      <Link to={mapHref} className={cx(buttonClass({ size: 'sm' }), 'investigation-topology')}>
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Link>
                     )}
@@ -1110,6 +1129,7 @@ function ReportView({
                   </div>
                 )}
 
+                {charts[0] && <PageBlockCard key={charts[0].key} block={charts[0]} compact spanCols={null} />}
                 {evidence.length > 0 && (
                   <div id="inv-evidence" tabIndex={-1} className="investigation-section">
                     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
@@ -1184,7 +1204,7 @@ function ReportView({
                 {pageQuery.isError && (
                   <BlockError message={t('panel.snapshotFailed')} retryLabel={t('retry')} onRetry={pageQuery.refetch} className="px-0 py-2" />
                 )}
-                {charts.map(block => (
+                {charts.slice(1).map(block => (
                   <PageBlockCard key={block.key} block={block} compact spanCols={null} />
                 ))}
 
@@ -1200,7 +1220,15 @@ function ReportView({
 
                 {hasTopology && topologyData && (
                   <div id="inv-topology" tabIndex={-1} className="investigation-section">
-                    <Heading>{tReports('blocks.defaultTitle.topology')}</Heading>
+                    <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
+                      <Heading>
+                        {tReports('blocks.defaultTitle.topology')}
+                        {report.finished_at && <span className="ms-2 inline-block text-xs font-normal tabular-nums text-muted">{t('panel.snapshotAt', { time: absolute(report.finished_at) })}</span>}
+                      </Heading>
+                      <Link to={mapHref} className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline">
+                        {t('panel.openMap')}<ExternalLink size={12} aria-hidden />
+                      </Link>
+                    </div>
                     <TopologyBlock data={topologyData} />
                   </div>
                 )}
@@ -1223,7 +1251,7 @@ function ReportView({
   );
 }
 
-export function ReportPanel({ incidentId }: { incidentId: string | number }) {
+export function ReportPanel({ incidentId, actionHost }: { incidentId: string | number; actionHost?: HTMLElement | null }) {
   const { t } = useTranslation('investigate');
   const location = useLocation();
   const { hash } = location;
@@ -1315,6 +1343,21 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
   const coverKey = group?.covered_by ? 'group.coveredBy' : group?.not_shown ? 'group.notShown' : 'group.joinedLate';
   // A later group investigation that didn't see this incident cannot replace its own findings.
   const showGroup = !report || report.status === 'skipped' || (group?.covered_by && report.status !== 'awaiting_review');
+  // Render exactly one action. The selected report owns its scope and permission;
+  // the incident toolbar only supplies the position, and cannot start a second run.
+  const repeat = !!report && report.status !== 'skipped';
+  const own = reportId === null && covered && showGroup;
+  const runAction = picked !== null ? null : isActive(report?.status) ? (
+    <Button size="sm" onClick={() => document.getElementById('investigation')?.scrollIntoView({ block: 'start' })}>
+      <LoaderCircle size={14} className="motion-safe:animate-spin" aria-hidden />
+      {t(report?.status === 'queued' ? 'status.queued' : 'status.investigating')}
+    </Button>
+  ) : canOperate ? (
+    <RunButton incidentId={incidentId} repeat={repeat}
+      label={own ? t('startOwn', { id: incidentId }) : !auto.model_configured ? t('panel.runAlgorithm') : t(repeat ? 'panel.repeatAI' : 'panel.startAI')}
+      onStarted={() => setViewId(null)} />
+  ) : null;
+  const action = actionHost && runAction ? createPortal(runAction, actionHost) : runAction;
   if (reportId === null && group && covered && showGroup) {
     return (
       <NeutralBox title={t('group.reportTitle')}>
@@ -1336,7 +1379,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
                 {t('group.viewOwn', { id: incidentId, report: report.id })}
               </button>
             )}
-            <RunButton secondary incidentId={incidentId} canOperate={canOperate} label={t('startOwn', { id: incidentId })} onStarted={() => setViewId(null)} />
+            {action}
           </div>
           {canOperate && <p className="m-0 text-xs leading-5 text-muted">{t('group.ownHint', { id: incidentId })}</p>}
         </div>
@@ -1352,7 +1395,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
           {canOperate && (
             <div className="flex flex-wrap items-center gap-3">
               {!auto.model_configured && <ModelHint admin={admin} />}
-              <RunButton incidentId={incidentId} canOperate label={t(auto.model_configured ? 'start' : 'panel.runAlgorithm')} onStarted={() => setViewId(null)} />
+              {action}
             </div>
           )}
         </div>
@@ -1368,7 +1411,7 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     <ReportView
       key={`${report.id}:${report.run_id}`} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
       onPick={id => setViewId(covered && id === null && reports.data.report ? reports.data.report.id : id)}
-      onCurrent={() => setViewId(null)}
+      runAction={action}
       groupNote={covered && covered.report_id !== report.id && (
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
           <span>{t(coverKey, { id: incidentId })}</span>

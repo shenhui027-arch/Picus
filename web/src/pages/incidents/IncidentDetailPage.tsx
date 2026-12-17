@@ -251,11 +251,13 @@ function HeaderActions({
   group,
   alertRouteLabels,
   subject,
+  onInvestigationSlot,
 }: {
   incident: Incident;
   group: IncidentGroup | null;
   alertRouteLabels?: Record<string, string>;
   subject: PageSubject | null;
+  onInvestigationSlot: (element: HTMLDivElement | null) => void;
 }) {
   const { t } = useTranslation('incidents');
   const { t: tSilence } = useTranslation('silences');
@@ -338,6 +340,7 @@ function HeaderActions({
         </WithReason>
       ))}
 
+      <div className="flex items-center empty:hidden" ref={onInvestigationSlot} />
       {subject && <AskAssistant variant="button" subject={subject} />}
 
       <DropdownMenu>
@@ -451,6 +454,7 @@ function HeaderActions({
 
 export function IncidentDetailPage() {
   const { t } = useTranslation('incidents');
+  const [investigationSlot, setInvestigationSlot] = useState<HTMLDivElement | null>(null);
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const detail = useIncident(id);
@@ -519,6 +523,7 @@ export function IncidentDetailPage() {
                 group={group}
                 alertRouteLabels={detail.data.alert_route?.labels}
                 subject={subject}
+                onInvestigationSlot={setInvestigationSlot}
               />
             )}
             metadata={(
@@ -581,7 +586,7 @@ export function IncidentDetailPage() {
       >
         <div className="incident-workspace">
           <div className="incident-main">
-            <ReportPanel incidentId={incident.id} />
+            <ReportPanel incidentId={incident.id} actionHost={investigationSlot} />
             <GroupImpact key={group?.id} impact={group?.impact ?? null} current={incident.id} group={group} timezone={timezone}
               resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual}
               firing={incident.firing_count} signalResolved={resolution === 'auto_resolved' && incident.firing_count === 0} />
