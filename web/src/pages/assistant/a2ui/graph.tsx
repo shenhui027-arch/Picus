@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
 import { Tooltip } from '../../../ui/Tooltip';
 import { layoutLayered } from '../../topology/map/layoutLayered';
 
@@ -33,6 +33,26 @@ export interface GraphLink {
   weight?: number;
   /** Measured traffic is moving along it: the dashes drift toward the callee. */
   flowing?: boolean;
+}
+
+// Measure on interaction so short labels never cover a neighbour with a duplicate tooltip.
+function GraphLabel({ text, ...props }: ComponentPropsWithoutRef<'div'> & { text: string }) {
+  const [clipped, setClipped] = useState(false);
+  const measure = (element: HTMLDivElement) => {
+    const labels = [element, ...element.querySelectorAll('.truncate')];
+    setClipped(labels.some(label => label.scrollWidth > label.clientWidth));
+  };
+  return (
+    <Tooltip disabled={!clipped} content={<span className="[overflow-wrap:anywhere]">{text}</span>}>
+      <div {...props} tabIndex={0} onPointerEnter={event => {
+        measure(event.currentTarget);
+        props.onPointerEnter?.(event);
+      }} onFocus={event => {
+        measure(event.currentTarget);
+        props.onFocus?.(event);
+      }} />
+    </Tooltip>
+  );
 }
 
 const nodeW = 156;
@@ -215,11 +235,9 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
                 {link.label && mid && (
                   <foreignObject x={mid.x - 60} y={mid.y - 10} width={120} height={20} className="overflow-visible">
                     <div className="flex h-5 items-center justify-center">
-                      <Tooltip content={<span className="[overflow-wrap:anywhere]">{link.label}</span>}>
-                        <span tabIndex={0} className={`max-w-24 truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
-                          {link.label}
-                        </span>
-                      </Tooltip>
+                      <GraphLabel text={link.label} className={`max-w-24 truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
+                        {link.label}
+                      </GraphLabel>
                     </div>
                   </foreignObject>
                 )}
@@ -232,26 +250,24 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
             const status = node.status ?? 'unknown';
             return (
               <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}>
-                <Tooltip content={<span className="[overflow-wrap:anywhere]">{node.label}{node.sub && ` · ${node.sub}`}</span>}>
-                  <div
-                    tabIndex={0}
-                    onPointerEnter={() => setHovered(node.key)}
-                    onPointerLeave={() => setHovered(undefined)}
-                    onFocus={() => setFocused(node.key)}
-                    onBlur={() => setFocused(undefined)}
-                    className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 ${node.focus ? 'shadow-[0_0_0_3px_var(--color-accent-soft)]' : ''}`}
-                    style={{ borderColor: node.focus || active === node.key ? 'var(--color-accent)' : statusStroke[status] }}
-                  >
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-accent-fg">
-                      <node.icon size={15} aria-hidden />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs font-medium leading-4 text-fg">{node.label}</span>
-                      {node.sub && <span className="truncate text-[11px] leading-4 text-muted">{node.sub}</span>}
-                    </span>
-                    {node.status && <span className={`size-1.5 shrink-0 rounded-full ${statusDot[status]}`} aria-hidden />}
-                  </div>
-                </Tooltip>
+                <GraphLabel
+                  text={node.sub ? `${node.label} · ${node.sub}` : node.label}
+                  onPointerEnter={() => setHovered(node.key)}
+                  onPointerLeave={() => setHovered(undefined)}
+                  onFocus={() => setFocused(node.key)}
+                  onBlur={() => setFocused(undefined)}
+                  className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 ${node.focus ? 'shadow-[0_0_0_3px_var(--color-accent-soft)]' : ''}`}
+                  style={{ borderColor: node.focus || active === node.key ? 'var(--color-accent)' : statusStroke[status] }}
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-accent-fg">
+                    <node.icon size={15} aria-hidden />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-xs font-medium leading-4 text-fg">{node.label}</span>
+                    {node.sub && <span className="truncate text-[11px] leading-4 text-muted">{node.sub}</span>}
+                  </span>
+                  {node.status && <span className={`size-1.5 shrink-0 rounded-full ${statusDot[status]}`} aria-hidden />}
+                </GraphLabel>
               </foreignObject>
             );
           })}
