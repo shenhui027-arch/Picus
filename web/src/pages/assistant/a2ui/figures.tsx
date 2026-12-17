@@ -1,7 +1,11 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../../ui/Tooltip';
+import { bindRangeGesture } from '../../../ui/rangeGesture';
+import { figureTarget, useFigureRows } from './figureTarget';
+import { useFigureSelection } from './useFigureSelection';
+import { sampleRange, sampleTimes } from './chartRange';
 import { lastValue } from './ChartView';
 import { formatClock, formatPercent } from '../../../lib/format';
 import { useA2uiReply } from './context';
@@ -76,7 +80,7 @@ export function sparkPath(values: number[], width: number, height: number, evide
 }
 
 /** A figure with its recent trend: the latest value, the change over the window, and a small line. */
-export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: Snapshot }) {
+export function Sparkline({ componentId = '', evidence, ...props }: SparklineProps & { componentId?: string; evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const gradient = useId();
   const { timezone } = useA2uiReply();
@@ -87,6 +91,11 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
   const unit = reportUnit(props.unit, false);
   const samples = evidence?.items[0].points;
   const last = (samples ?? values).length - 1;
+  const choice = useFigureSelection(props.query && !evidence ? '' : componentId, props.label || t('a2ui.trend'), props.query ? undefined : 'values');
+  const plot = useRef<HTMLDivElement>(null);
+  const dragged = useRef(false);
+  const [preview, setPreview] = useState<[number, number]>();
+  const [empty, setEmpty] = useState(false);
   const cursor = hover ?? focus;
   const index = Math.min(cursor ?? last, last);
   const position = (i: number) => evidence && samples
@@ -96,6 +105,50 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
     const at = samples ? formatClock(samples[i][0], timezone, true) : `#${i + 1}`;
     return `${at} · ${exactReading(samples ? samples[i][1] : values[i], unit)}`;
   };
+  const fraction = (clientX: number) => {
+    const box = plot.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - box.left) / box.width));
+  };
+  const timeAt = (x: number) => evidence ? (evidence.start + x * (evidence.end - evidence.start)) * 1000 : 0;
+  const timePosition = (ms: number) => evidence ? (ms / 1000 - evidence.start) / (evidence.end - evidence.start) : 0;
+  function pick(start: number, end: number, append: boolean, shift = false) {
+    if (!evidence) {
+      const a = Math.round(Math.min(start, end) * last);
+      const b = Math.round(Math.max(start, end) * last);
+      if (a === b) choice.toggle(a, shift);
+      else choice.selectIndices(Array.from({ length: b - a + 1 }, (_, i) => a + i));
+      return;
+    }
+    const from = shift && choice.range ? choice.range[0] : timeAt(start);
+    const span = sampleRange(sampleTimes(evidence), from, timeAt(end));
+    setEmpty(!span);
+    if (span) choice.selectTime(span[0], span[1], append);
+  }
+  useLayoutEffect(() => {
+    const host = plot.current;
+    if (!choice.enabled || !host) return;
+    return bindRangeGesture(host, event => {
+      dragged.current = false;
+      const start = fraction(event.clientX);
+      return {
+        move(e) {
+          if (Math.abs(e.clientX - event.clientX) < 4 && !dragged.current) return false;
+          dragged.current = true;
+          const x = fraction(e.clientX);
+          setPreview([Math.min(start, x), Math.max(start, x)]);
+          return true;
+        },
+        finish(e) {
+          setPreview(undefined);
+          if (e && dragged.current) pick(start, fraction(e.clientX), e.ctrlKey || e.metaKey);
+        },
+      };
+    });
+  }, [componentId, evidence, last, choice.enabled, choice.whole, choice.indices.join(), choice.ranges.join()]);
+  const spans = evidence
+    ? choice.ranges.map(([a, b]) => [timePosition(a), timePosition(b)])
+    : choice.indices.map(i => [position(i), position(i)]);
+  if (preview) spans.push(preview);
   const end = samples?.at(-1);
   const latest = evidence ? (end?.[0] === evidence.end * 1000 ? end[1] ?? undefined : undefined) : values.at(-1);
   const percent = unit === 'ratio' || unit === '%';
@@ -109,7 +162,7 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
 
   // Narrow cells stack the figure over its line; a wide cell (a phone's single column) puts them side by side.
   return (
-    <div data-tile className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
+    <div data-tile {...figureTarget(choice, undefined, true)} className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
       <div className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
           {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
@@ -127,7 +180,15 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
           </div>
         </div>
         {path ? (
-          <div className="relative h-10 w-full cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg @min-[18rem]:w-28 @min-[18rem]:shrink-0"
+          <div ref={plot} onClick={e => {
+            if (!choice.enabled) return;
+            e.stopPropagation();
+            if (!dragged.current) {
+              const x = fraction(e.clientX);
+              pick(x, x, e.ctrlKey || e.metaKey, e.shiftKey);
+            }
+            dragged.current = false;
+          }} className="relative h-10 w-full cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg @min-[18rem]:w-28 @min-[18rem]:shrink-0"
             onPointerMove={e => {
               const rect = e.currentTarget.getBoundingClientRect();
               const x = (e.clientX - rect.left) / rect.width;
@@ -144,6 +205,10 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
             onPointerLeave={() => setHover(null)}
             onPointerCancel={() => setHover(null)}
           >
+            {spans.map(([a, b], i) => (
+              <span key={i} aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-accent-fg bg-accent/15"
+                style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
+            ))}
             <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="pointer-events-none size-full overflow-visible" aria-hidden>
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
@@ -160,6 +225,11 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
               onChange={e => { setHover(null); setFocus(e.currentTarget.valueAsNumber); }}
               onBlur={() => setFocus(null)}
               onKeyDown={e => {
+                if (choice.enabled && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault();
+                  if (samples?.[index][1] === null && !e.shiftKey) setEmpty(true);
+                  else if (!e.repeat) pick(position(index), position(index), e.ctrlKey || e.metaKey, e.shiftKey);
+                }
                 if (e.key === 'Escape' && cursor !== null) {
                   e.preventDefault();
                   setHover(null);
@@ -178,6 +248,7 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
           </div>
         ) : latest !== undefined && <span className="text-xs text-dim">{t('a2ui.singleValue')}</span>}
       </div>
+      {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
       {props.query && <SnapshotNote evidence={evidence} />}
     </div>
   );
@@ -209,20 +280,22 @@ function decimals(value: number): number {
 }
 
 /** The rows a bar list shows: its own items or each series' latest value, largest first. */
-export function barRows(props: BarListProps, series: { labels: Record<string, string>; points: [number, number | null][] }[] | null): BarListItem[] {
+export function barRows(props: BarListProps, series: { labels: Record<string, string>; points: [number, number | null][] }[] | null): (BarListItem & { sourceIndex: number })[] {
   const rows = props.items?.length
-    ? props.items
-    : (series ?? []).flatMap(s => {
+    ? props.items.map((item, sourceIndex) => ({ ...item, sourceIndex }))
+    : (series ?? []).flatMap((s, sourceIndex) => {
         const value = lastValue(s.points);
-        return value === null ? [] : [{ label: snapshotSeriesName(props.legend ?? '', s.labels), value }];
+        return value === null ? [] : [{ sourceIndex, label: snapshotSeriesName(props.legend ?? '', s.labels), value }];
       });
-  return [...rows].sort((a, b) => b.value - a.value).slice(0, props.limit ?? 8);
+  return rows.sort((a, b) => b.value - a.value).slice(0, props.limit ?? 8);
 }
 
 /** A ranking: one row per item with a bar in proportion to the largest, as for the busiest hosts. */
-export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snapshot }) {
+export function BarList({ componentId = '', evidence, ...props }: BarListProps & { componentId?: string; evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const rows = barRows(props, evidence?.items ?? null);
+  const target = useFigureRows(props.query && !evidence ? '' : componentId, props.title || t('a2ui.figure.barList'),
+    props.query ? 'series' : 'items', rows.map(row => row.sourceIndex));
   const total = props.items?.length ?? evidence?.items.length ?? 0;
   // A percentage is drawn against 100, so 86 % does not read as full; anything else against the largest.
   const unit = reportUnit(props.unit, false);
@@ -231,7 +304,7 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
   const digits = Math.max(0, ...rows.map(row => decimals(row.value)));
 
   return (
-    <div className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {props.title && <span className="text-[13px] font-medium text-fg">{props.title}</span>}
       {rows.length > 0 && (
         <ol className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
@@ -242,7 +315,7 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
               <Tooltip key={index} content={
                 <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
-                <li tabIndex={0} className="col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
+                <li tabIndex={0} {...target.row(row.sourceIndex)} className="col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="truncate text-fg">{row.label}</span>
                   <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
                     <span className="block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }} />

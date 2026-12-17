@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
+import { A2uiReplyContext } from './context';
+import { SourceContext } from './source';
 import { IncidentCardView, TimelineView } from './incidents';
 
 vi.mock('../../incidents/api', () => ({
@@ -21,11 +23,19 @@ it('reports all linked alerts even when only some are firing and identifies an e
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <MemoryRouter>
-        <IncidentCardView incident={42} />
-        <TimelineView incident={42} />
+        <A2uiReplyContext.Provider value={{ messageId: 31, onSelect: vi.fn() }}>
+          <SourceContext.Provider value={{ stepId: 41, originals: new Map() }}>
+            <IncidentCardView componentId="card" incident={42} />
+            <TimelineView componentId="events" incident={42} />
+            <TimelineView componentId="saved" items={[{ time: '10:00', title: 'Alert fired' }]} />
+          </SourceContext.Provider>
+        </A2uiReplyContext.Provider>
       </MemoryRouter>
     </I18nextProvider>,
   );
   expect(html).toMatch(/a2ui.incident.alerts<\/dt><dd[^>]*>7<\/dd>/);
   expect(html).toContain('detail.timeline.empty');
+  expect(html.match(/a2ui.figure.liveReference/g)).toHaveLength(2);
+  expect(html.match(/data-figure-target="whole"/g)).toHaveLength(3);
+  expect(html.match(/data-figure-target="0"/g)).toHaveLength(1);
 });

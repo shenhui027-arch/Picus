@@ -8,6 +8,8 @@ import { SkeletonRows } from '../../../ui/SkeletonRows';
 import { useIncident, type TimelineEntry } from '../../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from '../../incidents/parts';
 import { formatTime } from '../../incidents/time';
+import { figureTarget, useFigureRows } from './figureTarget';
+import { useFigureSelection } from './useFigureSelection';
 import { timelineLine } from '../../incidents/timeline';
 
 /**
@@ -15,10 +17,14 @@ import { timelineLine } from '../../incidents/timeline';
  * the incident as it is now, not as the model last saw it.
  */
 
-function Frame({ children, live, title }: { children: ReactNode; live?: boolean; title?: string }) {
+function Frame({ children, live, title, choice, list }: {
+  children: ReactNode; live?: boolean; title?: string;
+  choice?: ReturnType<typeof useFigureSelection>;
+  list?: ReturnType<typeof useFigureRows>;
+}) {
   const { t } = useTranslation('assistant');
   return (
-    <div className="@container flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <div {...(choice && figureTarget(choice, undefined, true))} {...list?.frame} className="@container flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {(title || live) && (
         <div className="flex items-center gap-2">
           {title && <span className="min-w-0 text-[13px] font-medium text-fg">{title}</span>}
@@ -26,6 +32,7 @@ function Frame({ children, live, title }: { children: ReactNode; live?: boolean;
         </div>
       )}
       {children}
+      {live && choice?.enabled && <span className="text-xs text-dim">{t('a2ui.figure.liveReference')}</span>}
     </div>
   );
 }
@@ -36,9 +43,10 @@ function Missing({ id, error }: { id: number; error?: string }) {
 }
 
 /** One incident at a glance: severity, title, status, and what it touches. */
-export function IncidentCardView({ incident: id }: { incident: number }) {
+export function IncidentCardView({ componentId = '', incident: id }: { componentId?: string; incident: number }) {
   const { t } = useTranslation('assistant');
   const { t: tIncidents } = useTranslation('incidents');
+  const choice = useFigureSelection(componentId, t('a2ui.figure.incident', { id }) + ' · ' + t('a2ui.figure.liveReference'));
   const detail = useIncident(String(id));
   if (detail.isPending) return <Frame><SkeletonRows rows={2} /></Frame>;
   if (detail.isError || !detail.data) return <Frame><Missing id={id} error={detail.error?.message} /></Frame>;
@@ -50,7 +58,7 @@ export function IncidentCardView({ incident: id }: { incident: number }) {
     [t('a2ui.incident.assignee'), assigneeName(incident) || '—'],
   ];
   return (
-    <Frame live>
+    <Frame live choice={choice}>
       <div className="flex items-start gap-2.5">
         <span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ${incident.status === 'firing' ? 'bg-bad-soft text-bad' : 'bg-panel-2 text-muted'}`}>
           <Siren size={16} aria-hidden />
@@ -100,11 +108,11 @@ const kindIcon: Record<TimelineEntry['kind'], typeof Siren> = { alert: Siren, hu
 const kindTone: Record<TimelineEntry['kind'], TimelineTone> = { alert: 'bad', human: 'info', system: 'neutral', ai: 'info' };
 
 /** A row of a timeline: time on the left, a dot on the rail, the event on the right. */
-function Rows({ rows }: { rows: { key: string | number; time: string; title: string; detail?: string; tone: TimelineTone; icon?: typeof Siren }[] }) {
+function Rows({ rows, list }: { list?: ReturnType<typeof useFigureRows>; rows: { key: string | number; time: string; title: string; detail?: string; tone: TimelineTone; icon?: typeof Siren }[] }) {
   return (
     <ol className="m-0 grid list-none grid-cols-[fit-content(7rem)_1rem_minmax(0,1fr)] gap-x-2 p-0">
       {rows.map((row, index) => (
-        <li key={row.key} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
+        <li key={row.key} {...list?.row(index)} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
           <time className="text-right text-xs leading-5 tabular-nums text-muted">{row.time}</time>
           <span className="relative flex justify-center">
             {index < rows.length - 1 && <span className="absolute bottom-[-0.75rem] top-5 w-px bg-line" aria-hidden />}
@@ -124,15 +132,18 @@ function Rows({ rows }: { rows: { key: string | number; time: string; title: str
 }
 
 /** An incident's history as the console recorded it, newest last. */
-function IncidentTimeline({ id, limit, title }: { id: number; limit: number; title?: string }) {
+function IncidentTimeline({ componentId, id, limit, title }: { componentId: string; id: number; limit: number; title?: string }) {
   const { t } = useTranslation('incidents');
+  const { t: assistant } = useTranslation('assistant');
+  const label = title || assistant('a2ui.figure.timeline') + ' #' + id;
+  const choice = useFigureSelection(componentId, label + ' · ' + assistant('a2ui.figure.liveReference'));
   const timezone = useTimezone();
   const detail = useIncident(String(id));
   if (detail.isPending) return <Frame title={title}><SkeletonRows rows={3} /></Frame>;
   if (detail.isError || !detail.data) return <Frame title={title}><Missing id={id} error={detail.error?.message} /></Frame>;
   const entries = [...detail.data.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-limit);
   return (
-    <Frame live title={title}>
+    <Frame live title={title} choice={choice}>
       {entries.length === 0 && <span className="text-xs text-dim">{t('detail.timeline.empty')}</span>}
       {entries.length < detail.data.timeline.length && (
         <span className="text-xs text-dim">{t('assistant:steps.truncated')} · {entries.length} / {detail.data.timeline.length}</span>
@@ -143,6 +154,7 @@ function IncidentTimeline({ id, limit, title }: { id: number; limit: number; tit
 }
 
 export interface TimelineProps {
+  componentId?: string;
   title?: string;
   incident?: number;
   limit?: number;
@@ -150,11 +162,13 @@ export interface TimelineProps {
 }
 
 /** What happened, in order: an incident's own history, or events the model found and lists. */
-export function TimelineView({ title, incident, limit, items }: TimelineProps) {
-  if (incident) return <IncidentTimeline id={incident} limit={limit ?? 12} title={title} />;
+export function TimelineView({ componentId = '', title, incident, limit, items }: TimelineProps) {
+  const { t } = useTranslation('assistant');
+  const list = useFigureRows(incident ? '' : componentId, title || t('a2ui.figure.timeline'), 'items', (items ?? []).map((_, i) => i));
+  if (incident) return <IncidentTimeline componentId={componentId} id={incident} limit={limit ?? 12} title={title} />;
   return (
-    <Frame title={title}>
-      <Rows rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
+    <Frame title={title} list={list}>
+      <Rows list={list} rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
     </Frame>
   );
 }

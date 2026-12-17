@@ -53,7 +53,7 @@ describe('topologySlice', () => {
 
 describe('figures', () => {
   it('ranks bar rows largest first, capped', () => {
-    expect(barRows({ items: [{ label: 'a', value: 1 }, { label: 'b', value: 3 }], limit: 1 }, null)).toEqual([{ label: 'b', value: 3 }]);
+    expect(barRows({ items: [{ label: 'a', value: 1 }, { label: 'b', value: 3 }], limit: 1 }, null)).toEqual([{ label: 'b', value: 3, sourceIndex: 1 }]);
   });
   it('draws a sparkline only from two points', () => {
     expect(sparkPath([1], 100, 40)).toBeNull();

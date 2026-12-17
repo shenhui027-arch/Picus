@@ -5,6 +5,8 @@ import { CopyButton } from '../../../ui/CopyButton';
 import { highlight, type TokenKind } from './highlight';
 import { IconView } from './icons';
 import type { LayoutMode } from './surface';
+import { figureTarget, useFigureRows } from './figureTarget';
+import { useFigureSelection } from './useFigureSelection';
 import { TextMarkdown } from './markdown';
 
 /**
@@ -46,10 +48,11 @@ export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: 
 }
 
 /** A titled part of an interface. */
-export function SectionView({ title, subtitle, icon, kids }: { title: string; subtitle?: string; icon?: string; kids: ReactNode[] }) {
+export function SectionView({ componentId = '', title, subtitle, icon, kids }: { componentId?: string; title: string; subtitle?: string; icon?: string; kids: ReactNode[] }) {
+  const choice = useFigureSelection(componentId, title);
   return (
     <section className="flex flex-col gap-3 pt-1">
-      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <header {...figureTarget(choice)} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {icon && (
           <span className="flex w-5 shrink-0 justify-center text-accent-fg">
             <IconView name={icon} size={16} inherit />
@@ -65,10 +68,11 @@ export function SectionView({ title, subtitle, icon, kids }: { title: string; su
 }
 
 /** A note set apart: a finding, a caution, a risk. */
-export function CalloutView({ tone = 'info', title, text }: { tone?: LayoutTone; title?: string; text: string }) {
+export function CalloutView({ componentId = '', tone = 'info', title, text }: { componentId?: string; tone?: LayoutTone; title?: string; text: string }) {
   const style = toneStyle[tone];
+  const choice = useFigureSelection(componentId, title || text?.slice(0, 64) || '');
   return (
-    <div
+    <div {...figureTarget(choice)}
       className={`flex gap-2.5 rounded-lg border border-l-[3px] border-panel-2 px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
       style={{ borderLeftColor: style.edge, background: `color-mix(in oklab, ${style.edge} 7%, transparent)` }}
     >
@@ -84,11 +88,12 @@ export function CalloutView({ tone = 'info', title, text }: { tone?: LayoutTone;
 }
 
 /** The headline of an answer: what is going on in one line, its status, and the figures under it. */
-export function SummaryView({ title, text, tone = 'neutral', status, kids, compact }: { compact?: boolean; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
+export function SummaryView({ componentId = '', title, text, tone = 'neutral', status, kids, compact }: { componentId?: string; compact?: boolean; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
   const style = toneStyle[tone];
+  const choice = useFigureSelection(componentId, title);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-3">
+      <div {...figureTarget(choice)} className="flex items-start gap-3">
         <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${style.soft} ${style.ink}`}>
           <style.Icon size={18} aria-hidden />
         </span>
@@ -118,10 +123,11 @@ const tokenClass: Record<TokenKind, string> = {
 };
 
 /** A command, a configuration or a log excerpt, to read and copy. */
-export function CodeView({ code, language, title }: { code: string; language?: string; title?: string }) {
+export function CodeView({ componentId = '', code, language, title }: { componentId?: string; code: string; language?: string; title?: string }) {
   const { t } = useTranslation('assistant');
+  const choice = useFigureSelection(componentId, title || language || t('a2ui.figure.code'));
   return (
-    <figure className="m-0 overflow-hidden rounded-xl border border-panel-2 bg-code-bg">
+    <figure {...figureTarget(choice, undefined, true)} className="m-0 overflow-hidden rounded-xl border border-panel-2 bg-code-bg">
       <figcaption className="flex min-h-9 items-center gap-2 border-b border-panel-2 pl-3 pr-1.5">
         <span className="min-w-0 flex-1 py-1.5 text-[13px] font-medium text-fg">{title}</span>
         {language && <span className="max-w-[35%] font-mono text-[11px] uppercase text-dim">{language}</span>}
@@ -176,13 +182,15 @@ const stepMark: Record<StepState, ReactNode> = {
 };
 
 /** A procedure and how far it has got. */
-export function StepsView({ items }: { items: StepItem[] }) {
+export function StepsView({ componentId = '', items }: { componentId?: string; items: StepItem[] }) {
+  const { t } = useTranslation('assistant');
+  const target = useFigureRows(componentId, t('a2ui.figure.steps'), 'items', items.map((_, i) => i));
   return (
-    <ol className="m-0 flex list-none flex-col p-0">
+    <ol {...target.frame} className="m-0 flex list-none flex-col px-2 py-1">
       {items.map((item, index) => {
         const state = item.state ?? 'pending';
         return (
-          <li key={index} aria-current={state === 'current' ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
+          <li key={index} {...target.row(index)} aria-current={state === 'current' ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
             {index < items.length - 1 && (
               <span className={`absolute bottom-0 left-[9.25px] top-6 w-[1.5px] rounded-full ${state === 'done' ? 'bg-ok/45' : 'bg-line-strong'}`} aria-hidden />
             )}

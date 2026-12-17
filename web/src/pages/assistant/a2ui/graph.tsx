@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { figureTarget } from './figureTarget';
+import type { useFigureSelection } from './useFigureSelection';
 import { Tooltip } from '../../../ui/Tooltip';
 import { estimateTextWidth } from '../../topology/map/visual';
 import { layoutLayered, type LayeredResult } from '../../topology/map/layoutLayered';
@@ -45,7 +47,7 @@ function GraphLabel({ text, ...props }: ComponentPropsWithoutRef<'div'> & { text
   };
   return (
     <Tooltip disabled={!clipped} content={<span className="[overflow-wrap:anywhere]">{text}</span>}>
-      <div {...props} tabIndex={0} onPointerEnter={event => {
+      <div tabIndex={0} {...props} onPointerEnter={event => {
         measure(event.currentTarget);
         props.onPointerEnter?.(event);
       }} onFocus={event => {
@@ -164,7 +166,11 @@ const tierLabel = 76;
  * bottom, drawn as a band with its name, and links run between the rows; otherwise ranks follow the
  * links from left to right (or top to bottom).
  */
-export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes: GraphNode[]; links: GraphLink[]; direction?: 'LR' | 'TB'; tiers?: string[] }) {
+export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelection, edgeSelection }: {
+  nodes: GraphNode[]; links: GraphLink[]; direction?: 'LR' | 'TB'; tiers?: string[];
+  nodeSelection?: ReturnType<typeof useFigureSelection>;
+  edgeSelection?: ReturnType<typeof useFigureSelection>;
+}) {
   const marker = useId();
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
@@ -249,7 +255,9 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
             const caption = captions[index];
             const flowing = Boolean(link.flowing) && !link.dashed;
             return (
-              <g key={index} opacity={active && !adjacent ? 0.45 : 1}>
+              <g key={index} {...(edgeSelection && figureTarget(edgeSelection, index))}
+                aria-label={edgeSelection?.enabled ? [link.from, link.to, link.label].filter(Boolean).join(' → ') : undefined}
+                opacity={active && !adjacent && !edgeSelection?.indices.includes(index) ? 0.45 : 1}>
                 <path
                   d={route.path}
                   fill="none"
@@ -259,9 +267,10 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
                   strokeDasharray={link.dashed ? '5 4' : undefined}
                   markerEnd={`url(#${marker})`}
                 />
+                {edgeSelection?.enabled && !(link.label && !caption) && <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />}
                 {link.label && !caption && (
                   <Tooltip content={link.label}>
-                    <path d={route.path} fill="none" stroke="transparent" strokeWidth={10} tabIndex={0}
+                    <path d={route.path} fill="none" stroke="transparent" strokeWidth={10} tabIndex={edgeSelection?.enabled ? -1 : 0}
                       aria-label={`${link.from} → ${link.to} · ${link.label}`} />
                   </Tooltip>
                 )}
@@ -272,7 +281,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
                 {link.label && caption && (
                   <foreignObject x={caption.x} y={caption.y} width={caption.w} height={caption.h} className="overflow-visible">
                     <div className="flex h-5 items-center justify-center">
-                      <GraphLabel text={link.label} className={`max-w-full truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
+                      <GraphLabel tabIndex={edgeSelection?.enabled ? -1 : 0} text={link.label} className={`max-w-full truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
                         {link.label}
                       </GraphLabel>
                     </div>
@@ -281,13 +290,14 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
               </g>
             );
           })}
-          {nodes.map(node => {
+          {nodes.map((node, index) => {
             const box = layout.nodes.get(layoutKey(node.key));
             if (!box) return null;
             const status = node.status ?? 'unknown';
             return (
               <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}>
                 <GraphLabel
+                  {...(nodeSelection && figureTarget(nodeSelection, index))}
                   text={node.sub ? `${node.label} · ${node.sub}` : node.label}
                   onPointerEnter={() => setHovered(node.key)}
                   onPointerLeave={() => setHovered(undefined)}
