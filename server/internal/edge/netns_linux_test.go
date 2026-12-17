@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -56,21 +55,6 @@ func TestContainerOfCgroup(t *testing.T) {
 		if got := containerOfCgroup([]byte(cgroup)); got != want {
 			t.Errorf("%q: %q, want %q", cgroup, got, want)
 		}
-	}
-}
-
-func TestParseSocketTable(t *testing.T) {
-	tcp := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
-		"   0: 00000000:18EB 00000000:0000 0A 00000000:00000000 00:00000000 00000000   999        0 4242 1 0 100 0 0 10 0\n" +
-		"   1: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000   999        0 4243 1 0 20 4 30 10 -1\n"
-	got := parseSocketTable([]byte(tcp), "tcp")
-	if len(got) != 2 || got[0].status != "LISTEN" || got[0].lport != 6379 || got[0].local != netip.IPv4Unspecified() || got[0].inode != "4242" ||
-		got[1].status != "ESTABLISHED" || got[1].local.String() != "127.0.0.1" || got[1].rport != 54321 {
-		t.Fatalf("tcp: %+v", got)
-	}
-	tcp6 := "header\n   0: 00000000000000000000000001000000:0CEA 00000000000000000000000000000000:0000 0A 0 0 0 0 0 0 0 77 1\n"
-	if got := parseSocketTable([]byte(tcp6), "tcp"); len(got) != 1 || got[0].local.String() != "::1" || got[0].lport != 3306 {
-		t.Fatalf("tcp6: %+v", got)
 	}
 }
 

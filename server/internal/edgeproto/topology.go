@@ -41,6 +41,8 @@ const (
 	IncompletePermissionDenied = "permission_denied"
 	// IncompleteDeadline: the round's deadline ran out before every namespace was read.
 	IncompleteDeadline = "deadline_exceeded"
+	// IncompleteSocketTableLimit: only complete records within the socket table budget were read.
+	IncompleteSocketTableLimit = "socket_table_limit"
 )
 
 // NetScopeHost is the empty scope used for sockets in the host's own network namespace.
