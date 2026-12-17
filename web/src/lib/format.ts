@@ -64,6 +64,17 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
   return numberFormat(i18n.language, options).format(value);
 }
 
+/** A ratio (0.25) or an already scaled percentage (25), both shown as 25.00%. */
+export function formatPercent(value: number | null | undefined, scale: 'ratio' | 'percent' = 'ratio'): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  // Keep each input in its native scale so rounding at half a digit is stable.
+  const digits = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  if (scale === 'percent') {
+    return formatNumber(Math.abs(value) < 0.005 ? 0 : value, { ...digits, style: 'unit', unit: 'percent', unitDisplay: 'narrow' });
+  }
+  return formatNumber(Math.abs(value) < 0.00005 ? 0 : value, { ...digits, style: 'percent' });
+}
+
 /** The calendar day of a moment in the site's time zone, as "2026-11-13"; for comparing days, not for showing. */
 export function dayKey(value: string | number | Date, timeZone: string | undefined): string {
   const date = new Date(value);
