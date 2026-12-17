@@ -149,7 +149,7 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, uiNode
 			return fmt.Errorf("%s 展开后超过 %d 个组件", ref, a2uiMaxComponents)
 		}
 		c := n.props
-		if figure != nil && (n.name == "Chart" || n.name == "Sparkline" || n.name == "BarList") {
+		if figure != nil && (n.name == "Table" || n.name == "Chart" || n.name == "Sparkline" || n.name == "BarList") {
 			for _, base := range bases {
 				figure(id, n, base)
 			}

@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,7 +70,8 @@ func (o *replyOptions) check(w http.ResponseWriter, fallback string) bool {
 }
 
 type sendRequest struct {
-	Content string `json:"content"`
+	Selection *uiSelection `json:"selection,omitempty"`
+	Content   string       `json:"content"`
 	replyOptions
 }
 
@@ -90,7 +90,7 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	m.respond(w, r, user, id, body.replyOptions, func(ctx context.Context, modelName string) (turn, error) {
-		return m.begin(ctx, user, id, content, body.ModelID, modelName, body.Context)
+		return m.begin(ctx, user, id, content, body.ModelID, modelName, body.Context, body.Selection)
 	})
 }
 
@@ -266,6 +266,14 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	defer m.replies.finish(active)
 
 	turn, err := begin(ctx, model.Name)
+	if errors.Is(err, errSelectionInvalid) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.selection_invalid", "选区无效或原回复已不可用，请重新选择。")
+		return
+	}
+	if errors.Is(err, errSelectionTooLarge) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.selection_too_large", "选区内容过多，请减少选中行或缩短时间范围。")
+		return
+	}
 	if errors.Is(err, errCompacting) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.compacting_busy", "正在压缩对话，请稍候")
 		return
@@ -305,10 +313,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	var pagePrefix string
-	if subject := cmp.Or(turn.user.Context, opts.Context); subject != nil {
-		pagePrefix = subject.framed() + "\n\n"
-	}
+	pagePrefix := turn.user.contextPrefix(opts.Context)
 	if selected != nil {
 		content += pageTemplateNote(*selected)
 	}
@@ -496,18 +501,38 @@ type turn struct {
 }
 
 // begin stores the user message and the empty assistant message that the stream will fill.
-func (m *Module) begin(ctx context.Context, user auth.User, id int64, content string, modelID *int64, modelName string, subject *pageContext) (turn, error) {
+func (m *Module) begin(ctx context.Context, user auth.User, id int64, content string, modelID *int64, modelName string, subject *pageContext, selection *uiSelection) (turn, error) {
 	return m.startTurn(ctx, user, id, modelID, modelName, "assistant.message", func(tx pgx.Tx, t *turn) error {
 		var err error
 		if t.prior, err = messages(ctx, tx, id); err != nil {
 			return err
+		}
+		var attached *storedContext
+		if subject != nil || selection != nil {
+			attached = &storedContext{Selection: selection}
+			if subject != nil {
+				attached.pageContext = *subject
+			}
+			if selection != nil {
+				if !selection.valid() {
+					return errSelectionInvalid
+				}
+				panels, err := readUIDisplays(ctx, tx, id, selection.MessageID)
+				if err != nil {
+					return err
+				}
+				attached.Data, err = selection.resolve(panels)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if err := skipQuestions(ctx, tx, id, t.prior); err != nil {
 			return err
 		}
 		t.content = content
 		t.user, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, content, page_context) VALUES ($1, 'user', $2, $3)
-			RETURNING `+messageColumns, id, content, subject))
+			RETURNING `+messageColumns, id, content, attached))
 		return err
 	})
 }

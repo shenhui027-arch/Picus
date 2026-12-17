@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -68,6 +69,9 @@ type Message struct {
 	Steps       *[]agent.Step   `json:"steps,omitempty"`
 	Pages       []pages.Receipt `json:"pages,omitempty"`
 	Context     *pageContext    `json:"context,omitempty"`
+	Selection   *uiSelection    `json:"selection,omitempty"`
+	// The frozen selection is model context only. Never return it with the message.
+	selectedData json.RawMessage
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
@@ -92,8 +96,15 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 // scanMessage reads the messageColumns of a row, then into extra any columns selected after them.
 func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 	var m Message
+	var stored *storedContext
 	err := row.Scan(append([]any{&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
-		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages, &m.Context}, extra...)...)
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams, &m.Pages, &stored}, extra...)...)
+	if stored != nil {
+		if stored.Kind != "" {
+			m.Context = &stored.pageContext
+		}
+		m.Selection, m.selectedData = stored.Selection, stored.Data
+	}
 	return m, err
 }
 

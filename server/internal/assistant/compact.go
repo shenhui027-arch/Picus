@@ -272,9 +272,7 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 			if q := answers[msg.ID]; q != nil {
 				e.Text = q.framedAnswer()
 			}
-			if msg.Context != nil {
-				t.pagePrefix = msg.Context.framed() + "\n\n"
-			}
+			t.pagePrefix = msg.contextPrefix(nil)
 		}
 		if msg.Role == "assistant" {
 			note := ""
