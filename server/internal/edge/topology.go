@@ -128,9 +128,9 @@ func (c *collector) sockets(ctx context.Context) {
 		}
 	}
 	names := newProcessNames(ctx)
-	// A process of a container on the host's network holds host sockets.
+	// Only attach containers whose processes were verified in the host network namespace.
 	for i := range socks {
-		socks[i].container = c.scan.containerOf[socks[i].pid]
+		socks[i].container = c.scan.hostContainerOf[socks[i].pid]
 	}
 	listeners, hostDropped := buildListeners(socks, names.name, edgeproto.MaxListeners)
 	// The host's own listeners first, then those inside its containers; one cap over both.
@@ -209,18 +209,17 @@ func buildListeners(socks []sock, procName func(pid int32) string, max int) ([]e
 			continue
 		}
 		k := key{s.proto, s.local, s.lport}
-		if i, dup := seen[k]; dup {
-			if l := &out[i]; s.pid > 0 && (l.PID == 0 || s.pid < l.PID) {
-				l.PID, l.Process = s.pid, procName(s.pid)
-			}
-			continue
+		i, dup := seen[k]
+		if !dup {
+			i = len(out)
+			seen[k] = i
+			out = append(out, edgeproto.Listener{Protocol: s.proto, Address: s.local.String(), Port: s.lport})
 		}
-		l := edgeproto.Listener{Protocol: s.proto, Address: s.local.String(), Port: s.lport}
-		if s.pid > 0 {
+		if l := &out[i]; s.pid > 0 && (l.PID == 0 || s.pid < l.PID) {
 			l.PID, l.Process = s.pid, procName(s.pid)
+			l.Container, l.NetScope = s.container, s.scope
+			l.HostNetwork = s.container != "" && s.scope == edgeproto.NetScopeHost
 		}
-		seen[k] = len(out)
-		out = append(out, l)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

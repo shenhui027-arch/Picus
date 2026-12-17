@@ -215,3 +215,25 @@ func TestFromConnectionsPublishedFromItsNetwork(t *testing.T) {
 		t.Errorf("no link to the published instance over the shared network: %v", edgeNames(got))
 	}
 }
+
+func TestFromConnectionsHostNetworkListener(t *testing.T) {
+	gateway := nsListen("gw", "", 8081, 12, "nginx")
+	gateway.HostNetwork = true
+	hosts := []HostLinks{
+		{Host: linkHost(1, "app", "10.1.1.1/24"), Conns: []Conn{
+			{PID: 1, Process: "client", RemoteAddr: "10.1.1.2", RemotePort: 8081, Count: 1},
+			{PID: 1, Process: "client", RemoteAddr: "10.1.1.2", RemotePort: 5432, Count: 1},
+		}},
+		{Host: linkHost(2, "server", "10.1.1.2/24"), Seen: edgeproto.HostObservation{
+			Listeners: []edgeproto.Listener{gateway, nsListen("db", "netns:42", 5432, 13, "postgres")},
+			Containers: []edgeproto.Container{
+				{ID: "gw", Name: "gw", State: "running"},
+				{ID: "db", Name: "db", State: "running", NetworkMode: "host"}, // stale runtime data
+			},
+		}},
+	}
+	got := linkSet(FromConnections(hosts))
+	if _, ok := got["client@app -talks_to-> nginx@gw:8081"]; !ok || len(got) != 1 {
+		t.Fatalf("host endpoints = %v", edgeNames(got))
+	}
+}

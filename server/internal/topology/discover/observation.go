@@ -221,6 +221,7 @@ const (
 
 	AttrListenersMissing    = "listeners_missing" // bool: this observation could not read the listening sockets
 	AttrListenersIncomplete = "listeners_incomplete"
+	AttrContainerListeners  = "container_listeners" // TCP ports seen in private namespaces by container id
 	AttrListenerService     = "listener_service"
 	AttrServiceListeners    = "service_listeners"
 	AttrServiceProcesses    = "service_processes"

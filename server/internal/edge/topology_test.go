@@ -263,3 +263,30 @@ func TestParseLLDPCLI(t *testing.T) {
 		t.Errorf("management addresses = %v", n.ManagementAddresses)
 	}
 }
+
+func TestListenerOwnershipAcrossNamespaces(t *testing.T) {
+	proc := newFakeProc(hostNS)
+	gateway, db := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	proc.add(fakeProcess{pid: 10, ns: hostNS, cgroup: "0::/docker/" + gateway})
+	proc.add(fakeProcess{pid: 20, ns: "net:[72]", cgroup: "0::/docker/" + db, sockets: map[int]string{3: "901"}})
+	proc.files["20/net/tcp"] = "header\n 0: 00000000:1538 00000000:0000 0A 0 0 0 1000 0 901\n"
+	scan := scanProcesses(t.Context(), proc)
+	procs := names(map[int32]string{10: "nginx", 20: "postgres"})
+	worker := tcp("LISTEN", "0.0.0.0", 8081, "", 0, 11)
+	master := worker
+	master.pid, master.container = 10, scan.hostContainerOf[10]
+	host, _ := buildListeners([]sock{worker, master}, procs, 10)
+	if len(host) != 1 || host[0].PID != 10 || host[0].Container != gateway || !host[0].HostNetwork {
+		t.Fatalf("folded host listener = %+v", host)
+	}
+	private, _ := namespaceSockets(t.Context(), proc, scan, procs)
+	if len(private) != 1 || private[0].Container != db || private[0].NetScope != "netns:72" || private[0].HostNetwork || private[0].Port != 5432 {
+		t.Fatalf("private listener = %+v", private)
+	}
+	proc.deny["10/ns/net"], proc.deny["20/fd"] = true, true
+	scan = scanProcesses(t.Context(), proc)
+	private, _ = namespaceSockets(t.Context(), proc, scan, procs)
+	if scan.denied == nil || len(scan.hostContainerOf) != 0 || len(private) > 0 {
+		t.Fatalf("unverified listeners = %+v, host owners = %v", private, scan.hostContainerOf)
+	}
+}
