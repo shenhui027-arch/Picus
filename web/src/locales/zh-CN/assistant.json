@@ -375,6 +375,7 @@
     "building": "正在加载界面…",
     "failed": "这部分界面无法显示",
     "action": "界面操作",
+    "rankingMismatch": "图表和表格的服务、顺序或数值不一致，请分别核对来源。",
     "noSnapshot": "历史快照不可用",
     "snapshot": "{{source}} 快照 · {{start}} – {{end}}",
     "singleValue": "仅有一个有效值，无法绘制趋势",

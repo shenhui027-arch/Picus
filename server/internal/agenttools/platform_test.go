@@ -266,7 +266,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 			`{"view":"profiles","service":"orders","profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
 		},
 		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
-		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
+		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`, `{"top_error_rate":5}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
 		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`},

@@ -60,8 +60,11 @@ func displayStep(s agent.Step) agent.Step {
 		return s
 	}
 	delete(args, "presentation")
-	if isDisplayStep(s) && len(s.Presentation) > 0 {
-		args["presentation"] = s.Presentation
+	if isDisplayStep(s) {
+		if len(s.Presentation) > 0 {
+			args["presentation"] = s.Presentation
+		}
+		rankedDisplayArgs(args, s.Presentation)
 	}
 	if b, err := json.Marshal(args); err == nil {
 		s.Arguments = b
@@ -75,9 +78,10 @@ type uiRecord struct {
 	Data       map[string]any   `json:"data,omitempty"`
 }
 type uiPanel struct {
-	step     agent.Step
-	args     uiRecord
-	evidence uiPresentation
+	step      agent.Step
+	args      uiRecord
+	evidence  uiPresentation
+	conflicts []string
 }
 
 // Only a single unadorned visual is eligible for implicit coalescing.
@@ -149,6 +153,7 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 				continue
 			}
 		}
+		applyRankedRows(p.args.Components, p.evidence)
 		if key := p.identity(); key != "" {
 			if i, ok := slots[key]; ok {
 				if p.args.PanelID != "" {
@@ -187,9 +192,16 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 	// empty template. Publish only figures in a valid tree, in its reading order.
 	panels := finalUIPanels(steps)
 	for i := range panels {
-		panels[i].args.Components = panels[i].reportFigures()
+		panels[i].prepareReport()
 	}
 	return panels, nil
+}
+
+// Keep sibling tables available while projecting the visible figures. A
+// report must never publish a bar ranking that contradicts its source panel.
+func (p *uiPanel) prepareReport() {
+	p.conflicts = rankingConflicts(serviceRankings(p.args.Components), p.evidence)
+	p.args.Components = p.reportFigures()
 }
 
 func (p uiPanel) reportFigures() []map[string]any {

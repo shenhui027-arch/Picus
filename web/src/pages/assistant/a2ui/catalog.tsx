@@ -7,8 +7,9 @@ import { z } from 'zod';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../../ui/Tooltip';
-import { chartRanges, EvidenceContext } from './evidence';
+import { chartRanges, EvidenceContext, RankingWarnings } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
@@ -56,7 +57,9 @@ const TableApi = {
   }),
 };
 
-const Table = createComponentImplementation(TableApi, ({ props }) => {
+const Table = createComponentImplementation(TableApi, ({ props, context }) => {
+  const { t } = useTranslation('assistant');
+  const mismatch = useContext(RankingWarnings).has(context.componentModel.id);
   // Decide once for the entire column, including its header and any missing readings.
   const numeric = props.columns.map((_, c) => {
     const values = props.rows.map(row => row[c]).filter(v => v != null && v !== '' && v !== '—');
@@ -65,7 +68,12 @@ const Table = createComponentImplementation(TableApi, ({ props }) => {
   return (
     <div className="overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
       <table className="w-full border-collapse text-[13px] leading-5">
-        {props.caption && <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">{props.caption}</caption>}
+        {(props.caption || mismatch) && (
+          <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">
+            {props.caption}
+            {mismatch && <span className="block text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
+          </caption>
+        )}
         <thead className="bg-panel-2/60">
           <tr>
             {props.columns.map((column, index) => (

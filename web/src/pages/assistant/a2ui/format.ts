@@ -24,7 +24,7 @@ export interface UiArgs {
   components: Json[];
   data?: Json;
   panel_id?: string;
-  presentation?: { version: 1; snapshots: Json };
+  presentation?: { version: 1; snapshots: Json; ranking_conflicts?: string[] };
 }
 
 /** The arguments of a show_ui step, or null when they are not an interface. */
@@ -35,7 +35,12 @@ export function uiArgs(value: unknown): UiArgs | null {
   const args: UiArgs = { components, data: isObject(value.data) ? value.data : undefined };
   if (typeof value.panel_id === 'string' && value.panel_id.trim()) args.panel_id = value.panel_id;
   const p = value.presentation;
-  if (isObject(p) && p.version === 1 && isObject(p.snapshots)) args.presentation = { version: 1, snapshots: p.snapshots };
+  if (isObject(p) && p.version === 1 && isObject(p.snapshots)) {
+    args.presentation = { version: 1, snapshots: p.snapshots };
+    if (Array.isArray(p.ranking_conflicts)) {
+      args.presentation.ranking_conflicts = p.ranking_conflicts.filter((id): id is string => typeof id === 'string' && !!id.trim());
+    }
+  }
   return args;
 }
 

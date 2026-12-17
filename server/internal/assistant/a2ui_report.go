@@ -29,6 +29,9 @@ func hasFrozenFigures(panels []uiPanel) bool {
 
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
 	for _, panel := range p.panels {
+		if len(panel.conflicts) > 0 {
+			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史服务错误率排行与明细表不一致，请重新生成回复后再转换"}
+		}
 		for i, c := range panel.args.Components {
 			name, _ := c["component"].(string)
 			if name != "Chart" && name != "Sparkline" && name != "BarList" {
@@ -37,6 +40,12 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			id, _ := c["id"].(string)
 			query, _ := c["query"].(string)
 			snap := panel.evidence.Snapshots[id]
+			rank, ranked := panel.evidence.Rankings[id]
+			ranked = ranked && name == "BarList"
+			if ranked {
+				// The source projection has already materialized static items.
+				snap = uiSnapshot{}
+			}
 			if query != "" && (snap.Query != strings.TrimSpace(query) || snap.End <= snap.Start || len(snap.Items) == 0) {
 				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史图表缺少原始查询快照，请重新生成回复后再转换"}
 			}
@@ -59,7 +68,13 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 				return &pages.Issue{At: "message_id", Code: "source_invalid", Hint: "图表数据无效"}
 			}
 			meta := &pages.SourceMeta{Kind: showUITool, Title: title, Query: snap.Query, Datasource: snap.Source, CapturedAt: panel.step.StartedAt.UTC().Format(time.RFC3339)}
-			if query != "" {
+			if ranked {
+				meta.Datasource = "get_service_overview"
+				meta.WindowStart = stamp(rank.End - int64(rank.Seconds))
+				meta.WindowEnd = stamp(rank.End)
+				meta.CapturedAt = meta.WindowEnd
+				meta.Samples = len(rank.Rows)
+			} else if query != "" {
 				meta.WindowStart = stamp(snap.Start)
 				meta.WindowEnd = stamp(snap.End)
 				for _, s := range snap.Items {

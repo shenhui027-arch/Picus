@@ -110,7 +110,13 @@ export function rendererSurface(args: UiArgs) {
     if (Array.isArray(c.tabs)) node.tabs = c.tabs.map(tab => isObject(tab) ? { ...tab, child: ref(tab.child) } : tab);
     return node;
   }) };
-  return { render, names, originals };
+  // Match original table IDs first so a stale ID cannot alias an SDK-generated name.
+  const conflicts = new Set(args.presentation?.ranking_conflicts);
+  const warnings = new Set<string>();
+  for (const c of args.components) {
+    if (c.component === 'Table' && typeof c.id === 'string' && conflicts.has(c.id)) warnings.add(names.get(c.id) ?? c.id);
+  }
+  return { render, names, originals, warnings };
 }
 
 /** Validate reachable definitions only. Repeated references cannot expand a DAG into a tree of copies. */

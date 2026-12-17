@@ -174,7 +174,8 @@ func (t *toolset) digestPromQL(v *promqlOut) (any, string) {
 func (t *toolset) queryPromQL() agent.Tool {
 	out := tool("query_promql", "指标", []string{"监控", "时序", "metrics", "Prometheus", "PromQL"},
 		brief("要看指标随时间怎么变或某一时刻的值时用：执行 PromQL，返回各序列的统计值和抽样点。", agent.RoleAssistant, agent.RoleInvestigation),
-		"查服务或主机的 Prometheus 指标趋势和瞬时值，如 CPU、内存、请求量、错误率、延迟。指标名或标签不明时先用 get_metric_capabilities。count by 等可发现指标，判断取值要查原始序列。"+
+		"当前服务错误率排行必须用 get_service_overview 的 top_error_rate，不能混算全部 span 或仅按服务名跨域聚合。用户明确指定的原始 PromQL 按原式执行。"+
+			"查服务或主机的 Prometheus 指标趋势和瞬时值，如 CPU、内存、请求量、错误率、延迟。指标名或标签不明时先用 get_metric_capabilities。count by 等可发现指标，判断取值要查原始序列。"+
 			"范围结果带实际查询窗 window 和序列总数，最多详列 10 条，各含标签、点数、首末值、最小、最大、平均值和最多 30 个带时间的均匀抽样点。"+
 			"状态序列（如 0/1）的 changes 给出每次变化前后的相邻有效点，断开用 null。超 20 处保留首尾各 10 处，「…」标省略数量，需要时缩窗重查。用相邻样本界定状态起止。",
 		promqlSchema, t.runPromQL)

@@ -312,6 +312,33 @@ const servicesBody = `{"items":[
  {"name":"node","environment":"","evidence":["scrape"],"liveness":"up","reason_code":"liveness_up","runtime":"","role":"observability","checks":[],"places":[],"middleware":[]}
  ],"window_seconds":300,"warnings":[{"code":"no_trace_metrics"}]}`
 
+func TestServiceOverviewRanksInboundErrors(t *testing.T) {
+	// The services API applies the requested sort before pagination. A
+	// client-only namesake has no inbound rate and must not become a zero.
+	f := newFake(map[string]reply{servicesAPI: ok(`{"total":301,"window_seconds":300,"items":[
+		{"name":"checkout-017","namespace":"orders","environment":"lab","status":"down","rps":1,"error_rate":0.320712345},
+		{"name":"checkout-017","namespace":"orders","environment":"prod","status":"ok","rps":2,"error_rate":0},
+		{"name":"checkout-017","namespace":"payments","environment":"lab","status":"idle","rps":null,"error_rate":null}
+	],"warnings":[{"code":"error_rate_unavailable"}]}`)})
+	res, out := mustRun(t, f, "get_service_overview", `{"top_error_rate":3}`)
+	q := f.only(t).query
+	if q.Get("sort") != "error_rate" || q.Get("order") != "desc" || q.Get("page") != "1" || q.Get("page_size") != "3" {
+		t.Fatalf("ranking query = %v", q)
+	}
+	rows := asList(t, out["services"])
+	if window := asMap(t, out["window"]); window["start"] != testNow.Add(-5*time.Minute).Format(time.RFC3339) || window["end"] != testNow.Format(time.RFC3339) {
+		t.Fatalf("ranking window = %v", window)
+	}
+	if len(rows) != 2 || out["total"] != float64(301) || out["rate_window_seconds"] != float64(300) || len(asList(t, out["warnings"])) != 1 || res.Conclusion != "" {
+		t.Fatalf("ranking = %v", out)
+	}
+	first, second := asMap(t, rows[0]), asMap(t, rows[1])
+	if first["service_label"] != "orders/lab/checkout-017" || first["error_rate"] != 0.320712345 || first["rps"] != float64(1) ||
+		first["status"] != "down" || second["service_label"] != "orders/prod/checkout-017" || second["error_rate"] != float64(0) {
+		t.Errorf("ranked services = %v", rows)
+	}
+}
+
 func TestServiceOverviewListsAllWithStatusCounts(t *testing.T) {
 	f := newFake(map[string]reply{servicesAPI: ok(servicesBody)})
 	res, out := mustRun(t, f, "get_service_overview", `{"lookback_minutes":30}`)

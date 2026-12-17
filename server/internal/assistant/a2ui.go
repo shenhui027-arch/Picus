@@ -37,16 +37,16 @@ const (
 
 // showUIDescription tells the model what the tool shows and how. It is the tool's declaration, the
 // same on every turn, so it stays in the cached prefix.
-const showUIDescription = "控制台在回答后展示界面。成功后只说结论，不重复数字。简单回答不用；每轮最多 3 次。\n" +
-	"- components 平铺列出，id 唯一，入口 id 为 root，用 child/children 引用其他 id。非根组件各引用一次，展开最多 80 个。只放真实数据。可选 panel_id 标识同轮面板，仅更新时复用，对比用不同 id。\n" +
-	"- 排版：Card 内用 Summary 讲结论，Grid 放指标，Section 或 Tabs 分区，Callout 提醒风险。\n" +
+const showUIDescription = "回答后展示界面。只补充结论，简单回答不用，每轮至多 3 次。\n" +
+	"- components 平铺，id 唯一，入口 root，child/children 引用 id。非根各引用一次，展开≤80。只放真实数据。同轮更新复用 panel_id，对比用不同 id。\n" +
 	"- 布局：Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 是 Button，只弹出不回传），Divider。\n" +
 	"- 内容：Text{text,variant?:body|caption}（简单 Markdown），Callout{text,title?,tone?}，Table{columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
 	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name:check|warning|error|info|search|settings|…}，Image/Video/AudioPlayer{url}（只能站内路径 /…）。tone：good|warn|bad|neutral，Summary/Callout 另有 info。\n" +
-	"- 指标快照用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），默认 1h。同一组件只能选一种数据来源，静态数据不用 range/legend。每面板最多 8 个查询组件、4 组 query+range；Sparkline/gauge/progress 每次只取 1 条序列，其余最多 8 条。报错按字段修正或收窄查询后重试，不编数据。\n" +
+	"- 指标快照用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），默认 1h。来源互斥，静态不用 range/legend。每面板最多 8 个查询组件、4 组 query+range；Sparkline/gauge/progress 每次只取 1 条序列，其余最多 8 条。报错修正重试，不编数据。\n" +
 	"- Chart{kind,title?,unit?}：line|area 用 query；bar|stacked_bar|pie|donut 用 query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress 用 query 或 value；" +
 	"heatmap 用 query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
 	"- Sparkline{label?,query 或 values:[至少两个数],unit?,tone?}：趋势。BarList{title?,unit?,query 或 items:[{label,value,hint?}],limit?}：排行。\n" +
+	"- 服务错误率 Top N 用 get_service_overview(top_error_rate=N)，同组 BarList 和 Table 共用该结果。\n" +
 	"- 系统图：依赖用 Topology{focus:服务名,depth?:1–3}（实时）；方案或推测才用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
 	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 按出现顺序分层。\n" +
 	"- 事件：IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?} 读事件自身的经过，或 Timeline{items:[{time,title,detail?,tone?}]} 列你查到的事。\n" +
@@ -71,6 +71,8 @@ const showUISchema = `{
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
+	rankGroups []serviceRanking
+	rankings   map[string]uiServiceRanking
 	visible    map[string]bool              // figure IDs with at least one rendered instance
 	PanelID    string                       `json:"panel_id,omitempty"`
 	Components []map[string]json.RawMessage `json:"components"`
@@ -126,7 +128,7 @@ func (s *showing) tool() agent.Tool {
 		Resident:    []string{agent.RoleAssistant},
 		Schema:      json.RawMessage(showUISchema),
 		MinRole:     "viewer", Source: "builtin", ReadOnly: true,
-		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+		RunWithSteps: func(ctx context.Context, user auth.User, raw json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			args, problems := checkShowUI(raw)
 			if len(problems) > 0 {
 				return agent.ToolResult{}, &agent.UserError{Message: "界面没有显示，请逐条改正后重新调用 show_ui：\n- " + strings.Join(problems, "\n- ")}
@@ -135,6 +137,9 @@ func (s *showing) tool() agent.Tool {
 			defer s.mu.Unlock()
 			if s.shown >= a2uiMaxPerReply {
 				return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("这一轮已经显示了 %d 个界面，不能再加；请用文字作答", a2uiMaxPerReply)}
+			}
+			if err := bindServiceRankings(&args, steps); err != nil {
+				return agent.ToolResult{}, err
 			}
 			// Serialize validation of the reply budget and its bounded queries. A failed
 			// snapshot never consumes a slot or publishes a provisional panel.
