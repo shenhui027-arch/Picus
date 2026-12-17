@@ -20,10 +20,12 @@ it('exposes a short investigation and its failure filter without mounting tool r
     arguments: null, text: '', summary: '', result: 'private-detail', truncated: false,
     status: 'ok', error: '', ref: '', started_at: '2026-01-01T12:00:00Z', duration_ms: 32,
   };
+  const loadStep = vi.fn();
+  const loadThinking = vi.fn();
   const render = (steps: Step[]) => renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={new QueryClient()}>
-        <TooltipProvider><ProcessTurns steps={steps} active={false} /></TooltipProvider>
+        <TooltipProvider><ProcessTurns steps={steps} active={false} loadStep={loadStep} loadThinking={loadThinking} /></TooltipProvider>
       </QueryClientProvider>
     </I18nextProvider>,
   );
@@ -31,6 +33,12 @@ it('exposes a short investigation and its failure filter without mounting tool r
   expect(mixed.match(/<time /g)).toHaveLength(2);
   expect(mixed).toContain('aria-pressed="false"');
   expect(mixed).not.toContain(call.result);
+  expect(mixed.match(/aria-haspopup="dialog"/g)).toHaveLength(2);
+  const historical = render([{ ...call, id: 9, kind: 'model', thought: true }, call]);
+  expect(historical).toContain('aria-expanded="false"');
+  expect(historical).not.toContain(call.result);
+  expect(loadStep).not.toHaveBeenCalled();
+  expect(loadThinking).not.toHaveBeenCalled();
   expect(render([call])).not.toContain('aria-pressed');
   expect(render(Array.from({ length: 20 }, (_, i) => ({ ...call, id: i + 1, seq: i + 1 })))).not.toContain('<time ');
 });
