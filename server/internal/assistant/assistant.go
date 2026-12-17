@@ -15,6 +15,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/llm"
 	"picus/internal/pages"
+	"picus/internal/telemetry"
 )
 
 // Models is the part of llm.Service this package uses; tests pass a fake.
@@ -45,6 +46,7 @@ type Module struct {
 	runner  Runner
 	toolbox agent.Toolbox
 	pages   *pages.Service
+	metrics *telemetry.Module
 	// proposals builds one reply's approval tools; nil leaves them out.
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.
@@ -76,6 +78,9 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 
 // SetLanguage sets the language of replies whose request named none.
 func (m *Module) SetLanguage(language string) { m.language = language }
+
+// UseMetrics connects show_ui to the same read-only source as the metrics page.
+func (m *Module) UseMetrics(metrics *telemetry.Module) { m.metrics = metrics }
 
 // SetActionProposals gives replies to operators approval tools built for the conversation, person
 // and current message. They are not in the shared toolbox: each reply gets its own set, carrying
