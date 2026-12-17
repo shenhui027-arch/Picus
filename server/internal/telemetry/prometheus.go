@@ -148,7 +148,17 @@ func (m *Module) metricPanels(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if object == "" {
 		object = ObjectHost
 	}
-	httpapi.WriteJSON(w, http.StatusOK, panelsForSchema(object, params.Get("schema"), m.Capabilities(r.Context())))
+	last := m.capabilities.last.Load()
+	schema := params.Get("schema")
+	set := panelsForSchema(object, schema, m.Capabilities(r.Context()))
+	// An exporter may start after the hourly probe. Recheck an empty cached
+	// panel set once, without probing again on every dashboard poll.
+	if len(set.Items) == 0 && last != nil && last.caps.Error == "" && slices.Contains(objectKinds, object) &&
+		!m.now().Before(last.panelRetryAfter) && r.Context().Err() == nil {
+		caps, _ := m.probe(r.Context(), true, last)
+		set = panelsForSchema(object, schema, caps)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, set)
 }
 
 // promAPI builds a client and returns the source setting it used.

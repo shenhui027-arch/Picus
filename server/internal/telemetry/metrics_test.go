@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -238,6 +240,67 @@ func TestPanelsAndConfig(t *testing.T) {
 	}
 	if got := decode(t, call(m.config, "/"))["grafana_url"]; got != "http://127.0.0.1:5321" {
 		t.Errorf("grafana_url = %v", got)
+	}
+}
+
+func TestHostPanelsDiscoverNewMetricsWithoutRepeatedProbes(t *testing.T) {
+	node := (probeScenario{present: []string{
+		"node_uname_info", "node_cpu_seconds_total", "node_load1",
+		"node_memory_MemAvailable_bytes", "node_memory_MemTotal_bytes",
+		"node_filesystem_avail_bytes", "node_filesystem_size_bytes",
+		"node_disk_read_bytes_total", "node_disk_written_bytes_total",
+		"node_network_receive_bytes_total", "node_network_transmit_bytes_total",
+	}}).server(&requestLog{})
+	defer node.Close()
+	var ready, failed atomic.Bool
+	var probes atomic.Int32
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.FormValue("query"), "count by (__name__)") {
+			probes.Add(1)
+			if failed.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if !ready.Load() {
+				_, _ = io.WriteString(w, vectorBody(""))
+				return
+			}
+		}
+		node.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	get := func(object string) panelSet {
+		t.Helper()
+		rec := call(m.metricPanels, apiPrefix+"/metrics/panels?object="+object)
+		var set panelSet
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &set) != nil {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		return set
+	}
+
+	if caps := m.RefreshCapabilities(t.Context()); caps.Error != "" || len(panelsFor(ObjectHost, caps).Items) != 0 {
+		t.Fatalf("initial probe should cache an empty host result: %+v", caps)
+	}
+	ready.Store(true)
+	set := get(ObjectHost)
+	if set.Schema != "node_exporter" || set.HostLabel != "instance" || len(set.Items) != 6 ||
+		set.Items[0].ID != "cpu" || !strings.Contains(set.Items[0].Query, "node_cpu_seconds_total") {
+		t.Fatalf("first host response after exporter startup: %+v", set)
+	}
+	for range 3 {
+		if len(get(ObjectHost).Items) != 6 || len(get(ObjectProcess).Items) != 0 || probes.Load() != 2 {
+			t.Fatalf("polling should reuse both available and absent results, probes = %d", probes.Load())
+		}
+	}
+
+	m.now = func() time.Time { return fixedNow.Add(time.Minute) }
+	failed.Store(true)
+	for range 2 {
+		if len(get(ObjectProcess).Items) != 0 || len(get(ObjectHost).Items) != 6 || probes.Load() != 3 {
+			t.Fatalf("failed retry should be throttled and preserve host panels, probes = %d", probes.Load())
+		}
 	}
 }
 

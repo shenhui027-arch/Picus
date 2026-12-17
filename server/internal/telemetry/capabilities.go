@@ -100,9 +100,10 @@ type capabilityState struct {
 
 // keyedCapabilities is a probe result for a specific source and dialect catalog.
 type keyedCapabilities struct {
-	key       string
-	directory *dialectCatalog
-	caps      Capabilities
+	key             string
+	directory       *dialectCatalog
+	caps            Capabilities
+	panelRetryAfter time.Time
 }
 
 // UseDevices supplies the devices to bind. Call it before starting the probe.
@@ -110,13 +111,13 @@ func (m *Module) UseDevices(d DeviceLister) { m.devices = d }
 
 // Capabilities returns the last probe for the current source, probing now if needed.
 func (m *Module) Capabilities(ctx context.Context) Capabilities {
-	caps, _ := m.probe(ctx, false)
+	caps, _ := m.probe(ctx, false, nil)
 	return caps
 }
 
 // RefreshCapabilities probes now and keeps the result. Probes never overlap.
 func (m *Module) RefreshCapabilities(ctx context.Context) Capabilities {
-	caps, _ := m.probe(ctx, true)
+	caps, _ := m.probe(ctx, true, nil)
 	return caps
 }
 
@@ -187,7 +188,7 @@ func (m *Module) presentMetrics(ctx context.Context, prom v1.API, directory *dia
 	return present, nil
 }
 
-func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
+func (m *Module) probe(ctx context.Context, refresh bool, panelMiss *keyedCapabilities) (Capabilities, bool) {
 	state := m.capabilities
 	sourceKey := func(base config.Component) string {
 		sum := sha256.Sum256([]byte(base.URL + "\x00" + base.AuthHeader))
@@ -204,7 +205,8 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 	directory := activeDialects.Load()
 	last := state.last.Load()
 	sameSource := last != nil && last.key == key && last.directory == directory
-	if !refresh && sameSource {
+	// Concurrent panel misses share the probe that replaced their snapshot.
+	if sameSource && (!refresh || (panelMiss != nil && last != panelMiss)) {
 		return last.caps, ctx.Err() == nil
 	}
 
@@ -276,11 +278,19 @@ func (m *Module) probe(ctx context.Context, refresh bool) (Capabilities, bool) {
 		out.ErrorCode = "telemetry.capabilities_probe_timeout"
 		out.ErrorParams = map[string]any{"cached": sameSource}
 		out.Error = CapabilityText(out.ErrorCode, out.ErrorParams)
-		if sameSource {
+		if sameSource && panelMiss == nil {
 			return out, false
 		}
 	}
-	state.last.Store(&keyedCapabilities{key: key, directory: directory, caps: out})
+	next := &keyedCapabilities{key: key, directory: directory, caps: out}
+	if panelMiss != nil {
+		next.panelRetryAfter = now.Add(time.Minute)
+		// A failed extra probe must not evict other objects' working panels.
+		if sameSource && out.Error != "" {
+			next.caps = last.caps
+		}
+	}
+	state.last.Store(next)
 	return out, complete
 }
 
