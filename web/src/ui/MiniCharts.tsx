@@ -21,6 +21,14 @@ export interface ChartSegment {
 
 const inkOf = (segment: ChartSegment) => segment.color ?? toneInk[segment.tone ?? 'neutral'];
 
+export function formatShare(value: number, total: number): string {
+  if (!(total > 0) || !Number.isFinite(total) || !(value >= 0 && value <= total)) return '—';
+  const rounded = Math.round(value / total * 1000) / 10;
+  if (value > 0 && rounded === 0) return '<0.1%';
+  if (value < total && rounded === 100) return '>99.9%';
+  return `${rounded}%`;
+}
+
 /**
  * A ring split into parts in proportion to their values; the center holds a number or nothing.
  * Its title lists every part, so the split can be read without the colors.
@@ -58,7 +66,7 @@ export function Donut({
         {total > 0 &&
           parts.map(segment => {
             const length = (segment.value / total) * circumference;
-            const dash = Math.max(0, length - gap);
+            const dash = length - Math.min(gap, length / 4);
             const circle = (
               <circle
                 key={segment.label}
