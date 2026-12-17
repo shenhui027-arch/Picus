@@ -6,12 +6,14 @@ import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
 
-const parts = [
-  { key: 'system', color: 'bg-series-4' },
-  { key: 'tools', color: 'bg-series-1' },
-  { key: 'history', color: 'bg-series-2' },
-  { key: 'tool_results', color: 'bg-series-3' },
+export const contextParts = [
+  { key: 'system', color: 'var(--color-series-4)' },
+  { key: 'tools', color: 'var(--color-series-1)' },
+  { key: 'history', color: 'var(--color-series-2)' },
+  { key: 'tool_results', color: 'var(--color-series-3)' },
 ] as const;
+
+export const contextPercent = (ratio: number) => formatNumber(ratio, { style: 'percent', maximumFractionDigits: 1 });
 
 const radius = 7;
 const circumference = 2 * Math.PI * radius;
@@ -35,7 +37,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
   const used = usage?.context_tokens ?? 0;
   const ratio = capacity > 0 ? Math.min(1, used / capacity) : 0;
   const reported = !!usage && usage.parts !== null;
-  const percent = formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio > 0 && ratio < 0.01 ? 1 : 0 });
+  const percent = contextPercent(capacity > 0 ? used / capacity : 0);
 
   function hover(next: boolean) {
     cancelHover();
@@ -47,7 +49,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
   }
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const total = parts.reduce((sum, part) => sum + (usage?.parts?.[part.key] ?? 0), 0);
+  const total = contextParts.reduce((sum, part) => sum + (usage?.parts?.[part.key] ?? 0), 0);
   // Against the window when it is known, otherwise as shares of what was used.
   const scale = capacity > 0 ? Math.max(capacity, total) : total;
 
@@ -62,7 +64,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={capacity > 0 ? `${t('usage.label')} ${percent}` : t('usage.label')}
+          aria-label={capacity > 0 && used > 0 ? `${t('usage.label')} ${percent}` : t('usage.label')}
           onPointerEnter={() => hover(true)}
           onPointerLeave={() => hover(false)}
           onClick={event => {
@@ -118,15 +120,15 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
         {reported && (
           <>
             <div className="flex h-1 overflow-hidden rounded-full bg-panel-2" aria-hidden>
-              {parts.map(part => {
+              {contextParts.map(part => {
                 const value = usage!.parts![part.key];
-                return value > 0 ? <span key={part.key} className={`${part.color} [&+&]:ml-px`} style={{ width: `${(value / scale) * 100}%` }} /> : null;
+                return value > 0 ? <span key={part.key} className="[&+&]:ml-px" style={{ background: part.color, width: `${(value / scale) * 100}%` }} /> : null;
               })}
             </div>
             <ul className="m-0 grid list-none grid-cols-1 gap-1 p-0">
-              {parts.map(part => (
+              {contextParts.map(part => (
                 <li key={part.key} className="flex items-center gap-2 text-xs leading-[18px]">
-                  <span className={`size-2 shrink-0 rounded-sm ${part.color}`} aria-hidden />
+                  <span className="size-2 shrink-0 rounded-sm" style={{ background: part.color }} aria-hidden />
                   <span className="text-muted">{t(`usage.parts.${part.key}`)}</span>
                   <Tooltip content={fullTokens(usage!.parts![part.key])}>
                     <span tabIndex={0} className="ml-auto tabular-nums text-fg">{t('usage.approx', { value: formatTokens(usage!.parts![part.key]) })}</span>

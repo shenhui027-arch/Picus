@@ -6,22 +6,16 @@ import { Link } from 'react-router';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Popover, PopoverContent, PopoverTrigger, Tooltip, useKept } from '../../ui';
+import { Popover, Tooltip, useKept } from '../../ui';
 import type { PageTemplate } from '../reports/types';
 import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
-import { useAssistantTools, type ModelOption } from './api';
+import type { ModelOption } from './api';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
 const chip = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium motion-fast transition-colors disabled:cursor-not-allowed disabled:opacity-50';
-
-/** The first sentence of a tool's description: enough to know what it is for. */
-function firstSentence(text: string): string {
-  const match = /^.*?(?:[。！？]|[.!?](?=\s|$))/.exec(text);
-  return (match ? match[0] : text).trim();
-}
 
 /** The next step after a failed read, inline after its message. */
 function RetryLink({ onClick }: { onClick: () => void }) {
@@ -30,61 +24,6 @@ function RetryLink({ onClick }: { onClick: () => void }) {
     <button type="button" onClick={onClick} className="font-medium text-accent-fg hover:underline">
       {t('page.retry')}
     </button>
-  );
-}
-
-/** The tools the agent may call: all of them read-only. */
-function ToolsButton({ useKnowledge, disabled }: { useKnowledge: boolean; disabled?: boolean }) {
-  const { t } = useTranslation('assistant');
-  const [open, setOpen] = useState(false);
-  const tools = useAssistantTools(!disabled && open, useKnowledge);
-  if (disabled) {
-    return (
-      <button type="button" disabled aria-label={t('tools.open')} className={`${chip} text-muted`}>
-        <Wrench size={14} aria-hidden />
-        <span className="@max-[560px]:hidden">{t('tools.label')}</span>
-      </button>
-    );
-  }
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip content={t('tools.open')}>
-        <PopoverTrigger asChild>
-          <button type="button" aria-label={t('tools.open')} className={`${chip} text-muted hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg`}>
-            <Wrench size={14} aria-hidden />
-            <span className="@max-[560px]:hidden">{t('tools.label')}</span>
-          </button>
-        </PopoverTrigger>
-      </Tooltip>
-      <PopoverContent side="top" sideOffset={8} className="flex max-h-[min(420px,60vh)] w-[min(380px,calc(100vw-24px))] flex-col p-0" onCloseAutoFocus={event => event.preventDefault()}>
-        <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-          <span className="font-medium text-fg">{t('tools.title')}</span>
-          {tools.data && <span className="tabular-nums text-dim">{tools.data.items.length}</span>}
-          <span className="ml-auto">
-            <Badge tone="ok">{t('tools.readOnly')}</Badge>
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
-          {tools.isPending && <p className="m-0 px-2 py-2 text-dim">{t('tools.loading')}</p>}
-          {tools.isError && (
-            <p role="alert" className="m-0 px-2 py-2 text-bad">
-              {t('tools.failed', { error: tools.error.message })} · <RetryLink onClick={() => void tools.refetch()} />
-            </p>
-          )}
-          {tools.data && tools.data.items.length === 0 && <p className="m-0 px-2 py-2 text-dim">{t('tools.empty')}</p>}
-          {tools.data?.items.map(tool => (
-            <div key={tool.name} className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
-              <span className="font-mono text-[12.5px] font-medium leading-[18px] text-fg">{tool.name}</span>
-              <Tooltip content={tool.description}>
-                <span className="line-clamp-2 text-xs leading-[18px] text-muted">
-                  {firstSentence(tool.description)}
-                </span>
-              </Tooltip>
-            </div>
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -262,6 +201,7 @@ export function Composer({
   onSend,
   onStop,
   onSteer,
+  onOpenTools,
 }: {
   variant?: ChatVariant;
   models: ModelOption[];
@@ -295,6 +235,7 @@ export function Composer({
   onStop: () => void;
   /** Adds the text in the box to the reply being written; absent where that cannot be done. */
   onSteer?: () => void;
+  onOpenTools: () => void;
 }) {
   const { t } = useTranslation('assistant');
   const { t: tReports } = useTranslation('reports');
@@ -478,7 +419,12 @@ export function Composer({
           />
           <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
           <KnowledgeToggle value={settings.useKnowledge} disabled={missing} onChange={useKnowledge => onSettings({ useKnowledge })} />
-          <ToolsButton useKnowledge={settings.useKnowledge} disabled={missing} />
+          <Tooltip content={t('tools.open')} disabled={missing}>
+            <button type="button" onClick={onOpenTools} disabled={missing} aria-label={t('tools.open')} className={`${chip} text-muted hover:bg-panel-2 hover:text-fg`}>
+              <Wrench size={14} aria-hidden />
+              <span className="@max-[560px]:hidden">{t('tools.label')}</span>
+            </button>
+          </Tooltip>
           {templates && templates.length > 0 && onTemplateChange && (
             <TemplateToolbarButton
               templates={templates}

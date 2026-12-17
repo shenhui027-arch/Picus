@@ -21,7 +21,7 @@ it('names the knowledge base toggle even when its visible label is hidden', asyn
             <Composer models={[]} defaultId={null} modelsLoading={false} modelsError={undefined} onRetryModels={vi.fn()}
               missing={false} isAdmin={false} busy={false} draft="" onDraft={vi.fn()} inputRef={{ current: null }}
               settings={{ modelId: null, reasoning: '', useKnowledge: true }} onSettings={vi.fn()}
-              usage={undefined} replied={false} onSend={vi.fn()} onStop={vi.fn()} />
+              usage={undefined} replied={false} onSend={vi.fn()} onStop={vi.fn()} onOpenTools={vi.fn()} />
           </TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
