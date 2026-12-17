@@ -1,7 +1,8 @@
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
 import { Tooltip } from '../../../ui/Tooltip';
-import { layoutLayered } from '../../topology/map/layoutLayered';
+import { estimateTextWidth } from '../../topology/map/visual';
+import { layoutLayered, type LayeredResult } from '../../topology/map/layoutLayered';
 
 /**
  * A node-and-arrow picture for an interface: the live topology and the drawn diagram both use it.
@@ -114,20 +115,42 @@ export function graphRanks(keys: readonly string[], links: readonly Pick<GraphLi
   return rank;
 }
 
-/** Where a link's label sits: the middle of its longest straight run, clear of the bends by the cards. */
-export function labelPoint(points: readonly { x: number; y: number }[]): { x: number; y: number } | undefined {
-  let best: { x: number; y: number } | undefined;
-  let longest = -1;
-  for (let i = 1; i < points.length; i += 1) {
-    const a = points[i - 1];
-    const b = points[i];
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
-    if (length > longest) {
-      longest = length;
-      best = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    }
+// Place captions beside their own segment. Reserve every path first so a later
+// edge cannot pass through an earlier label, regardless of SVG paint order.
+function placeCaptions(layout: LayeredResult, links: GraphLink[], bands: { y: number; h: number }[], shift: number) {
+  const occupied = [...layout.nodes.values(), ...bands.map(b => ({ ...b, x: -shift, w: layout.width + shift }))];
+  for (const { points } of layout.routes.values()) {
+    points.slice(1).forEach((b, i) => {
+      const a = points[i];
+      occupied.push({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) });
+    });
   }
-  return best ?? points[0];
+  return links.map(link => {
+    const route = layout.routes.get(`${layoutKey(link.from)}>${layoutKey(link.to)}`);
+    if (!link.label || !route) return;
+    const width = Math.min(116, Math.max(estimateTextWidth(link.label, 11), link.label.length * 7) + 16);
+    const h = 20;
+    for (const w of [width, Math.min(68, width)]) {
+      for (let i = 1; i < route.points.length; i++) {
+        const a = route.points[i - 1];
+        const b = route.points[i];
+        const y = Math.min(a.y, b.y) + Math.min(16, Math.abs(a.y - b.y) - h - 4);
+        const x = (a.x + b.x - w) / 2;
+        const candidates = a.x === b.x && Math.abs(a.y - b.y) >= h + 8
+          ? [{ x: a.x - w - 6, y }, { x: a.x + 6, y }]
+          : a.y === b.y && Math.abs(a.x - b.x) >= w / 2
+            ? [{ x, y: a.y + 6 }, { x, y: a.y - h - 6 }]
+            : [];
+        for (const pos of candidates) {
+          if (pos.x < -shift || pos.x + w > layout.width || pos.y < 0) continue;
+          if (occupied.some(r => pos.x < r.x + r.w + 3 && pos.x + w + 3 > r.x && pos.y < r.y + r.h + 3 && pos.y + h + 3 > r.y)) continue;
+          const box = { ...pos, w, h };
+          occupied.push(box);
+          return box;
+        }
+      }
+    }
+  });
 }
 
 // The shared layout joins endpoint keys with '>'. Keep that separator out of user-supplied ids.
@@ -165,13 +188,17 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
       {
         direction: dir,
         // Labels need a straight run between ranks to sit on.
-        rankGap: dir === 'LR' ? (labelled ? 104 : 34) : tiers ? 52 : labelled ? 40 : 28,
+        rankGap: dir === 'LR' ? (labelled ? 128 : 34) : labelled ? 86 : tiers ? 52 : 28,
+        captionSpace: dir === 'TB' && labelled ? 42 : undefined,
         nodeGap: 14,
         groupGap: 18,
         groupPad: { top: 0, right: 0, bottom: 0, left: 0 },
       },
     );
-    if (tiers || direction === 'TB') return draw('TB');
+    // Horizontal routing bundles shared trunks. Captioned inputs need
+    // independent ports, including sketches without explicit tiers.
+    const fanIn = labelled && new Set(links.map(link => link.to)).size < links.length;
+    if (tiers || direction === 'TB' || fanIn) return draw('TB');
     const across = draw('LR');
     if (!available || across.width + pad * 2 <= available) return across;
     const down = draw('TB');
@@ -192,14 +219,15 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
 
   const shift = tiers ? tierLabel : 0;
   const width = layout.width + pad * 2 + shift;
-  const height = layout.height + pad * 2 + (tiers ? 24 : 0);
+  const captions = useMemo(() => placeCaptions(layout, links, bands, shift), [layout, links, bands, shift]);
+  const height = Math.max(layout.height, ...captions.map(c => c ? c.y + c.h : 0)) + pad * 2 + (tiers ? 24 : 0);
   const top = pad + (tiers ? 12 : 0);
   return (
     <div ref={frame} className="overflow-x-auto overscroll-x-contain">
       {/* Keep text at its intended size even inside a narrow reply. */}
       <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="mx-auto block max-w-none" role="group">
         <defs>
-          <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
             <path d="M0,0.5 L7,4 L0,7.5 Z" fill="context-stroke" />
           </marker>
         </defs>
@@ -218,7 +246,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
             const status = link.status ?? 'ok';
             const adjacent = active === link.from || active === link.to;
             const stroke = adjacent && (status === 'ok' || status === 'unknown') ? 'var(--color-accent-fg)' : linkStroke[status];
-            const mid = labelPoint(route.points);
+            const caption = captions[index];
             const flowing = Boolean(link.flowing) && !link.dashed;
             return (
               <g key={index} opacity={active && !adjacent ? 0.45 : 1}>
@@ -231,14 +259,20 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
                   strokeDasharray={link.dashed ? '5 4' : undefined}
                   markerEnd={`url(#${marker})`}
                 />
+                {link.label && !caption && (
+                  <Tooltip content={link.label}>
+                    <path d={route.path} fill="none" stroke="transparent" strokeWidth={10} tabIndex={0}
+                      aria-label={`${link.from} → ${link.to} · ${link.label}`} />
+                  </Tooltip>
+                )}
                 {/* Measured traffic: small beads drifting along the solid line toward the callee. */}
                 {flowing && (
                   <path d={route.path} fill="none" stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeDasharray="0.1 14" className="picus-a2ui-flow" />
                 )}
-                {link.label && mid && (
-                  <foreignObject x={mid.x - 60} y={mid.y - 10} width={120} height={20} className="overflow-visible">
+                {link.label && caption && (
+                  <foreignObject x={caption.x} y={caption.y} width={caption.w} height={caption.h} className="overflow-visible">
                     <div className="flex h-5 items-center justify-center">
-                      <GraphLabel text={link.label} className={`max-w-24 truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
+                      <GraphLabel text={link.label} className={`max-w-full truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
                         {link.label}
                       </GraphLabel>
                     </div>

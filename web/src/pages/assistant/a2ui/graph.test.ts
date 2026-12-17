@@ -60,3 +60,22 @@ describe('figures', () => {
     expect(sparkPath([1, 2], 100, 40)!.line.startsWith('M0.0,')).toBe(true);
   });
 });
+
+it.each([true, false])('separates three labelled inputs at the collector (tiers: %s)', grouped => {
+  const nodes = ['a', 'b', 'c', 'collector', 'platform'].map((key, i) => ({ key, label: key, icon: Hexagon, group: i < 3 ? 'hosts' : 'collection' }));
+  const links = ['a', 'b', 'c'].map(from => ({ from, to: 'collector', label: 'node_exporter' }));
+  links.push({ from: 'collector', to: 'platform', label: 'query' });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, {
+    children: createElement(GraphPicture, { nodes, links, tiers: grouped ? ['hosts', 'collection'] : undefined }),
+  }));
+  const endpoints = [...html.matchAll(/<path d="([^"]+)"[^>]*marker-end=/g)].slice(0, 3).map(m => m[1].split('L').at(-1));
+  expect(new Set(endpoints).size).toBe(3);
+  const labels = [...html.matchAll(/<foreignObject x="([^"]+)" y="([^"]+)" width="([^"]+)" height="20"/g)]
+    .map(([, x, y, width]) => ({ x: +x, y: +y, width: +width }));
+  expect(labels).toHaveLength(4);
+  const inputs = labels.slice(0, 3).sort((a, b) => a.x - b.x);
+  expect(new Set(inputs.map(r => r.y)).size).toBe(1);
+  expect(inputs[0].x + inputs[0].width).toBeLessThan(inputs[1].x);
+  expect(inputs[1].x + inputs[1].width).toBeLessThan(inputs[2].x);
+  expect(labels[3].y).toBeGreaterThan(inputs[0].y + 46);
+});
