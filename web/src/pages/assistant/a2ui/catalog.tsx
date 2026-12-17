@@ -56,29 +56,36 @@ const TableApi = {
   }),
 };
 
-const Table = createComponentImplementation(TableApi, ({ props }) => (
-  <div className="overflow-x-auto rounded-xl border border-panel-2 bg-bg/45">
-    <table className="w-full border-collapse text-[13px] leading-5">
-      {props.caption && <caption className="px-3 pt-2 text-left text-xs text-dim">{props.caption}</caption>}
-      <thead className="bg-panel-2/60">
-        <tr>
-          {props.columns.map((column, index) => (
-            <th key={index} className="whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-dim">{column}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {props.rows.map((row, r) => (
-          <tr key={r} className="border-t border-panel-2 hover:bg-panel-2/35">
-            {props.columns.map((_, c) => (
-              <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${isNumeric(row[c]) ? 'text-right font-mono tabular-nums' : ''}`}>{display(row[c])}</td>
+const Table = createComponentImplementation(TableApi, ({ props }) => {
+  // Decide once for the entire column, including its header and any missing readings.
+  const numeric = props.columns.map((_, c) => {
+    const values = props.rows.map(row => row[c]).filter(v => v != null && v !== '' && v !== '—');
+    return values.length > 0 && values.every(isNumeric);
+  });
+  return (
+    <div className="overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
+      <table className="w-full border-collapse text-[13px] leading-5">
+        {props.caption && <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">{props.caption}</caption>}
+        <thead className="bg-panel-2/60">
+          <tr>
+            {props.columns.map((column, index) => (
+              <th key={index} scope="col" className={`whitespace-nowrap px-3 py-2 text-xs font-medium text-muted ${numeric[index] ? 'text-right' : 'text-left'}`}>{column}</th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-));
+        </thead>
+        <tbody>
+          {props.rows.map((row, r) => (
+            <tr key={r} className="border-t border-panel-2 hover:bg-panel-2/35">
+              {props.columns.map((_, c) => (
+                <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : '[overflow-wrap:anywhere]'}`}>{display(row[c]) || '—'}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
 
 const StatApi = {
   name: 'Stat',
@@ -99,7 +106,7 @@ const Stat = createComponentImplementation(StatApi, ({ props }) => {
       className="flex min-w-[7.5rem] flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
         {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
-        <span className="truncate">{props.label}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
         {hint && <Info size={13} aria-hidden className="ml-auto shrink-0 text-dim" />}
       </span>
       <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
@@ -118,7 +125,7 @@ const BadgeApi = {
   schema: z.object({ text: CommonSchemas.DynamicString, tone: tones }),
 };
 
-const Badge = createComponentImplementation(BadgeApi, ({ props }) => <UiBadge tone={uiTone(props.tone)}>{props.text}</UiBadge>);
+const Badge = createComponentImplementation(BadgeApi, ({ props }) => <UiBadge className="self-start justify-self-start" tone={uiTone(props.tone)}>{props.text}</UiBadge>);
 
 const KeyValueApi = {
   name: 'KeyValue',
@@ -128,11 +135,11 @@ const KeyValueApi = {
 };
 
 const KeyValue = createComponentImplementation(KeyValueApi, ({ props }) => (
-  <dl className="m-0 grid grid-cols-1 gap-2 sm:grid-cols-2">
+  <dl className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line rounded-xl border border-panel-2 bg-bg/45 px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
     {props.items.map((item, index) => (
-      <div key={index} className="flex items-baseline justify-between gap-3 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2">
-        <dt className="truncate text-xs text-muted">{item.label}</dt>
-        <dd className="m-0 shrink-0 font-mono text-[13px] font-semibold tabular-nums text-fg">{display(item.value)}</dd>
+      <div key={index} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
+        <dt className="text-muted">{item.label}</dt>
+        <dd className="m-0 text-fg tabular-nums">{display(item.value) || '—'}</dd>
       </div>
     ))}
   </dl>

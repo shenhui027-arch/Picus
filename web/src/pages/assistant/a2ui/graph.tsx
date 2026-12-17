@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Tooltip } from '../../../ui/Tooltip';
 import { layoutLayered } from '../../topology/map/layoutLayered';
 
 /**
@@ -119,23 +120,40 @@ const tierLabel = 76;
  */
 export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes: GraphNode[]; links: GraphLink[]; direction?: 'LR' | 'TB'; tiers?: string[] }) {
   const marker = useId();
-  const dir = tiers ? 'TB' : direction;
+  const [hovered, setHovered] = useState<string>();
+  const [focused, setFocused] = useState<string>();
+  const active = hovered ?? focused;
+  const frame = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState(0);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
+    observer.observe(frame.current!);
+    return () => observer.disconnect();
+  }, []);
   const labelled = links.some(l => l.label);
   const layout = useMemo(() => {
     const ranks = tiers ? new Map(nodes.map(n => [n.key, Math.max(0, tiers.indexOf(n.group ?? ''))])) : graphRanks(nodes.map(n => n.key), links);
-    return layoutLayered(
-      nodes.map(n => ({ key: n.key, w: nodeW, h: nodeH, rank: ranks.get(n.key) ?? 0 })),
+    // Prefer the requested direction. Turn long paths downwards when this leaves more nodes in view.
+    const singleColumn = !tiers && new Set(ranks.values()).size === nodes.length;
+    const columnWidth = Math.max(nodeW, Math.min(320, available - pad * 2));
+    const draw = (dir: 'LR' | 'TB') => layoutLayered(
+      nodes.map(n => ({ key: n.key, w: dir === 'TB' && singleColumn ? columnWidth : nodeW, h: nodeH, rank: ranks.get(n.key) ?? 0 })),
       links.filter(l => l.from !== l.to).map(l => ({ from: l.from, to: l.to, weight: l.weight })),
       {
         direction: dir,
         // Labels need a straight run between ranks to sit on.
-        rankGap: dir === 'LR' ? (labelled ? 104 : 64) : tiers ? 52 : labelled ? 56 : 40,
+        rankGap: dir === 'LR' ? (labelled ? 104 : 34) : tiers ? 52 : labelled ? 40 : 28,
         nodeGap: 14,
         groupGap: 18,
         groupPad: { top: 0, right: 0, bottom: 0, left: 0 },
       },
     );
-  }, [nodes, links, dir, tiers, labelled]);
+    if (tiers || direction === 'TB') return draw('TB');
+    const across = draw('LR');
+    if (!available || across.width + pad * 2 <= available) return across;
+    const down = draw('TB');
+    return down.width < across.width ? down : across;
+  }, [nodes, links, direction, tiers, labelled, available]);
 
   // A tier's band spans the picture's width around its row of cards.
   const bands = useMemo(() => {
@@ -154,83 +172,91 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
   const height = layout.height + pad * 2 + (tiers ? 24 : 0);
   const top = pad + (tiers ? 12 : 0);
   return (
-    <div className="overflow-x-auto">
-      {/* Shrinks with the reply down to about two thirds, then scrolls sideways. */}
-      <div className="relative mx-auto" style={{ width: '100%', maxWidth: width, minWidth: Math.min(width, width * 0.66) }}>
-        <svg viewBox={`0 0 ${width} ${height}`} className="block h-auto w-full" role="img">
-          <defs>
-            <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M0,0.5 L7,4 L0,7.5 Z" fill="context-stroke" />
-            </marker>
-          </defs>
-          {bands.map(band => (
-            <g key={band.name}>
-              <rect x={0.5} y={top + band.y} width={width - 1} height={band.h} rx={10} fill="color-mix(in oklab, var(--color-panel-2) 40%, transparent)" stroke="var(--color-line)" />
-              <text x={12} y={top + band.y + band.h / 2} dominantBaseline="middle" fontSize={11} fontWeight={500} fill="var(--color-muted)">
-                {band.name}
-              </text>
-            </g>
-          ))}
-          <g transform={`translate(${pad + shift} ${top})`}>
-            {links.map((link, index) => {
-              const route = layout.routes.get(`${link.from}>${link.to}`);
-              if (!route) return null;
-              const status = link.status ?? 'ok';
-              const mid = labelPoint(route.points);
-              const flowing = Boolean(link.flowing) && !link.dashed;
-              return (
-                <g key={index}>
-                  <path
-                    d={route.path}
-                    fill="none"
-                    stroke={linkStroke[status]}
-                    strokeOpacity={status === 'ok' || status === 'unknown' ? 0.6 : 1}
-                    strokeWidth={status === 'bad' ? 1.8 : 1.3}
-                    strokeDasharray={link.dashed ? '5 4' : undefined}
-                    markerEnd={`url(#${marker})`}
-                  />
-                  {/* Measured traffic: small beads drifting along the solid line toward the callee. */}
-                  {flowing && (
-                    <path d={route.path} fill="none" stroke={linkStroke[status]} strokeWidth={2.4} strokeLinecap="round" strokeDasharray="0.1 14" className="picus-a2ui-flow" />
-                  )}
-                  {link.label && mid && (
-                    <foreignObject x={mid.x - 60} y={mid.y - 10} width={120} height={20} className="overflow-visible">
-                      <div className="flex h-5 items-center justify-center">
-                        <span className={`whitespace-nowrap rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[10px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
+    <div ref={frame} className="overflow-x-auto overscroll-x-contain">
+      {/* Keep text at its intended size even inside a narrow reply. */}
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="mx-auto block max-w-none" role="group">
+        <defs>
+          <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0.5 L7,4 L0,7.5 Z" fill="context-stroke" />
+          </marker>
+        </defs>
+        {bands.map(band => (
+          <g key={band.name}>
+            <rect x={0.5} y={top + band.y} width={width - 1} height={band.h} rx={10} fill="color-mix(in oklab, var(--color-panel-2) 40%, transparent)" stroke="var(--color-line)" />
+            <text x={12} y={top + band.y + band.h / 2} dominantBaseline="middle" fontSize={11} fontWeight={500} fill="var(--color-muted)">
+              {band.name}
+            </text>
+          </g>
+        ))}
+        <g transform={`translate(${pad + shift} ${top})`}>
+          {links.map((link, index) => {
+            const route = layout.routes.get(`${link.from}>${link.to}`);
+            if (!route) return null;
+            const status = link.status ?? 'ok';
+            const adjacent = active === link.from || active === link.to;
+            const stroke = adjacent && (status === 'ok' || status === 'unknown') ? 'var(--color-accent-fg)' : linkStroke[status];
+            const mid = labelPoint(route.points);
+            const flowing = Boolean(link.flowing) && !link.dashed;
+            return (
+              <g key={index} opacity={active && !adjacent ? 0.45 : 1}>
+                <path
+                  d={route.path}
+                  fill="none"
+                  stroke={stroke}
+                  strokeOpacity={!adjacent && (status === 'ok' || status === 'unknown') ? 0.6 : 1}
+                  strokeWidth={adjacent ? 2.2 : status === 'bad' ? 1.8 : 1.3}
+                  strokeDasharray={link.dashed ? '5 4' : undefined}
+                  markerEnd={`url(#${marker})`}
+                />
+                {/* Measured traffic: small beads drifting along the solid line toward the callee. */}
+                {flowing && (
+                  <path d={route.path} fill="none" stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeDasharray="0.1 14" className="picus-a2ui-flow" />
+                )}
+                {link.label && mid && (
+                  <foreignObject x={mid.x - 60} y={mid.y - 10} width={120} height={20} className="overflow-visible">
+                    <div className="flex h-5 items-center justify-center">
+                      <Tooltip content={<span className="[overflow-wrap:anywhere]">{link.label}</span>}>
+                        <span tabIndex={0} className={`max-w-24 truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
                           {link.label}
                         </span>
-                      </div>
-                    </foreignObject>
-                  )}
-                </g>
-              );
-            })}
-            {nodes.map(node => {
-              const box = layout.nodes.get(node.key);
-              if (!box) return null;
-              const status = node.status ?? 'unknown';
-              return (
-                <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}>
+                      </Tooltip>
+                    </div>
+                  </foreignObject>
+                )}
+              </g>
+            );
+          })}
+          {nodes.map(node => {
+            const box = layout.nodes.get(node.key);
+            if (!box) return null;
+            const status = node.status ?? 'unknown';
+            return (
+              <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}>
+                <Tooltip content={<span className="[overflow-wrap:anywhere]">{node.label}{node.sub && ` · ${node.sub}`}</span>}>
                   <div
-                    className={`flex h-full items-center gap-2 rounded-[10px] border bg-panel px-2.5 ${node.focus ? 'shadow-[0_0_0_3px_var(--color-accent-soft)]' : ''}`}
-                    style={{ borderColor: node.focus ? 'var(--color-accent)' : statusStroke[status] }}
-                    title={node.sub ? `${node.label} · ${node.sub}` : node.label}
+                    tabIndex={0}
+                    onPointerEnter={() => setHovered(node.key)}
+                    onPointerLeave={() => setHovered(undefined)}
+                    onFocus={() => setFocused(node.key)}
+                    onBlur={() => setFocused(undefined)}
+                    className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 ${node.focus ? 'shadow-[0_0_0_3px_var(--color-accent-soft)]' : ''}`}
+                    style={{ borderColor: node.focus || active === node.key ? 'var(--color-accent)' : statusStroke[status] }}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-accent-fg">
                       <node.icon size={15} aria-hidden />
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-xs font-medium leading-4 text-fg">{node.label}</span>
-                      {node.sub && <span className="truncate text-[10px] leading-3.5 text-dim">{node.sub}</span>}
+                      {node.sub && <span className="truncate text-[11px] leading-4 text-muted">{node.sub}</span>}
                     </span>
                     {node.status && <span className={`size-1.5 shrink-0 rounded-full ${statusDot[status]}`} aria-hidden />}
                   </div>
-                </foreignObject>
-              );
-            })}
-          </g>
-        </svg>
-      </div>
+                </Tooltip>
+              </foreignObject>
+            );
+          })}
+        </g>
+      </svg>
     </div>
   );
 }

@@ -1028,6 +1028,7 @@ html[data-theme='light'] .picus-a2ui {
   }
 }
 .picus-a2ui {
+  overflow-wrap: anywhere;
   accent-color: var(--color-accent);
 }
 .picus-a2ui a2ui-basic-button {

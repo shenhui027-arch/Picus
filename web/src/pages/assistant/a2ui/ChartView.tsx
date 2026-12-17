@@ -169,7 +169,7 @@ export function ChartView({ evidence, ...props }: ChartProps & { evidence?: Snap
     <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {data?.kind === 'donut' ? <DonutFigure title={props.title} data={data} /> : (
         <>
-          {props.title && <figcaption className="text-xs font-medium text-muted">{props.title}</figcaption>}
+          {props.title && <figcaption className="text-[13px] font-medium text-fg">{props.title}</figcaption>}
           {data ? (
             <Suspense fallback={<ChartSkeleton height={180} />}>
               <ChartBlock data={data} compact />
