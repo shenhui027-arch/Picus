@@ -69,7 +69,7 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
 
   // Narrow cells stack the figure over its line; a wide cell (a phone's single column) puts them side by side.
   return (
-    <div data-tile className="@container min-w-[8.5rem] flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
+    <div data-tile className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
       <div className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
           {props.label && <span className="truncate text-xs text-muted">{props.label}</span>}
@@ -152,13 +152,13 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
   const digits = Math.max(0, ...rows.map(r => decimals(r.value)));
 
   return (
-    <div className="flex min-w-[14rem] flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <div className="flex min-w-[14rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {props.title && <span className="text-xs font-medium text-muted">{props.title}</span>}
       {rows.length > 0 && (
         <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
           {rows.map((row, index) => {
             const tone = row.tone ?? props.tone ?? 'neutral';
-            const width = top > 0 ? Math.max(1.5, Math.min(100, (row.value / top) * 100)) : 0;
+            const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
             return (
               <li key={index} className="flex items-center gap-3 text-[13px] leading-5">
                 <span className="relative flex h-7 min-w-0 flex-1 items-center overflow-hidden rounded-md px-2">
