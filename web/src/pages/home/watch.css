@@ -72,7 +72,7 @@
   .watch-summary .watch-actions:empty { display: none; }
   .watch-condition { flex: 1 1 12em; align-items: start; gap: 8px; }
   .watch-actions { flex-wrap: wrap; gap: 12px; }
-  .watch-queue { min-width: 0; scrollbar-width: thin; max-height: 316px; overflow-y: auto; }
+  .watch-queue { min-width: 0; max-height: 316px; }
   .watch-columns, .watch-row {
     display: grid;
     grid-template-columns: 36px minmax(0, 1fr) minmax(72px, 15%) minmax(74px, 16%) 24px;

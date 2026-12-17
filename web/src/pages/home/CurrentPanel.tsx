@@ -6,7 +6,7 @@ import { StatusLabel, TimeLabel } from '../../../packages/ui/src/data.js';
 import { EvidencePanel } from '../../../packages/ui/src/detail.js';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, buttonClass, StatusDot, Swap, Tooltip, useArrivals } from '../../ui';
+import { Ago, Badge, buttonClass, ScrollFade, StatusDot, Swap, Tooltip, useArrivals } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIncidentGroups, type Incident } from '../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
@@ -115,7 +115,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
         </div>
       )}
       <div className={cx('watch-focus', rows.length === 1 && 'watch-single')}>
-        <div className="watch-queue">
+        <ScrollFade className="watch-queue">
           <div aria-hidden="true" className="watch-columns">
             <span>{t('current.level')}</span><span>{t('current.subject')}</span>
             <span>{t('current.owner')}</span><span>{t('current.elapsed')}</span>
@@ -159,7 +159,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
               );
             })}
           </ul>
-        </div>
+        </ScrollFade>
         {rows.length > 1 && <div className="hidden min-w-0 border-l border-line @[840px]:flex"><Evidence incident={selected} /></div>}
       </div>
     </div>

@@ -62,7 +62,7 @@ const fadeSurface: Record<'panel' | 'sidebar' | 'bg', string> = {
 
 /**
  * Scrollable container with thin scrollbar and a bottom gradient fade while more content lies below.
- * Does not trap wheel overscroll so reaching the bottom naturally continues scrolling the outer page.
+ * Only overflowing cards own the wheel at both edges. Short cards leave page scrolling alone.
  */
 export function ScrollFade({
   children,
@@ -78,12 +78,14 @@ export function ScrollFade({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
+  const [overflows, setOverflows] = useState(false);
 
   const checkOverflow = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    const next = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
-    setHasMoreBelow(prev => (prev === next ? prev : next));
+    const range = el.scrollHeight - el.clientHeight;
+    setOverflows(range > 0);
+    setHasMoreBelow(range - el.scrollTop > 4);
   }, []);
 
   useEffect(() => {
@@ -102,7 +104,11 @@ export function ScrollFade({
 
   return (
     <div className={cx('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
-      <div ref={scrollerRef} onScroll={checkOverflow} className="ui-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div
+        ref={scrollerRef}
+        onScroll={checkOverflow}
+        className={cx('ui-scroll flex min-h-0 flex-1 flex-col overflow-y-auto', surface === 'panel' && overflows && 'overscroll-y-contain')}
+      >
         <div ref={contentRef} className={cx('flex min-h-full flex-col', contentClassName)}>
           {children}
         </div>
