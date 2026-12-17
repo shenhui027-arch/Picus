@@ -103,7 +103,7 @@ const Stat = createComponentImplementation(StatApi, ({ props }) => {
   const hint = props.hint?.trim();
   const tile = (
     <div data-tile tabIndex={hint ? 0 : undefined}
-      className="flex min-w-[7.5rem] flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
+      className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
         {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
         <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
