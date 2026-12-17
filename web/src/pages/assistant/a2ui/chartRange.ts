@@ -1,5 +1,18 @@
 import type { Snapshot } from './evidence';
 
+/** Keep gaps between independent selections when restoring a static chart. */
+export function selectedSpans(times: number[], selected: Set<number>): [number, number][] {
+  const spans: [number, number][] = [];
+  let open = false;
+  for (const at of times) {
+    if (!selected.has(at)) { open = false; continue; }
+    if (open) spans[spans.length - 1][1] = at;
+    else spans.push([at, at]);
+    open = true;
+  }
+  return spans;
+}
+
 export function sampleTimes(snapshot: Snapshot): number[] {
   return [...new Set(snapshot.items.flatMap(item => item.points.flatMap(([at, value]) =>
     value === null ? [] : [at])))].sort((a, b) => a - b);

@@ -4,7 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { expect, it } from 'vitest';
 import { TooltipProvider } from '../../../ui';
 import { ChartView } from './ChartView';
-import { sampleRange, sampleTimes } from './chartRange';
+import { sampleRange, sampleTimes, selectedSpans } from './chartRange';
 import { SourceContext, useSource } from './source';
 import { BarList, Sparkline } from './figures';
 
@@ -20,6 +20,7 @@ it('selects only observed timestamps from the original component, including reve
   expect(sampleRange(times, 3100, 1500)).toEqual([2000, 3000]);
   expect(sampleRange(times, 200, 1700)).toBeUndefined();
   expect(sampleRange(times, 2400, 2400)).toEqual([2000, 2000]);
+  expect(selectedSpans(times, new Set([0, 1000, 3000]))).toEqual([[0, 0], [3000, 3000]]);
   function Probe() {
     const source = useSource('_picus_0');
     return source ? <span>{source.step_id}/{source.component_id}</span> : null;

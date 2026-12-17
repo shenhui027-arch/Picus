@@ -120,6 +120,40 @@ func TestUISelectionSeries(t *testing.T) {
 	}
 }
 
+func TestUISelectionMixedTableWindowAndQuote(t *testing.T) {
+	const table = `{"components":[{"id":"root","component":"Table","columns":["service"],"rows":[["unselected"],["checkout"],["ledger"]]}]}`
+	const plot = `{"components":[{"id":"root","component":"Chart","kind":"area","query":"up","range":"15m"}]}`
+	const snapshot = `{"version":1,"snapshots":{"root":{"start":100,"end":1000,"query":"up","source":"Prometheus","items":[{"labels":{"service":"checkout"},"points":[[100000,10],[500000,3.125],[900000,4],[1000000,9]]}]}}}`
+	from, to := int64(500000), int64(900000)
+	quote := "peak"
+	request := sendRequest{Selections: []uiSelection{
+		{MessageID: 213, StepID: 9, ComponentID: "root", Kind: "table", Rows: rowIndices{1, 2}},
+		{MessageID: 211, StepID: 9, ComponentID: "root", Kind: "chart", FromMS: &from, ToMS: &to},
+		{MessageID: 211, Kind: "message", Quote: &quote},
+	}}
+	history := []Message{{ID: 211, Role: "assistant", Status: statusComplete, Content: "peak outside-quote"}}
+	stored, err := request.attachment(history, func(id int64) ([]uiPanel, error) {
+		if id == 213 {
+			return selectionPanels(table, ""), nil
+		}
+		return selectionPanels(plot, snapshot), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := Message{references: stored.References}.contextPrefix(nil)
+	for _, expected := range []string{"checkout", "ledger", "[500000,3.125]", "[900000,4]", "peak"} {
+		if !strings.Contains(prefix, expected) {
+			t.Fatalf("missing selected value %s", expected)
+		}
+	}
+	for _, excluded := range []string{"unselected", "[100000,10]", "[1000000,9]", "outside-quote"} {
+		if strings.Contains(prefix, excluded) {
+			t.Fatalf("unexpected value outside selection %s", excluded)
+		}
+	}
+}
+
 func TestUISelectionBatch(t *testing.T) {
 	const args = `{"components":[{"id":"root","component":"KeyValue","items":[{"label":"one","value":1},{"label":"two","value":2}]}]}`
 	calls := 0

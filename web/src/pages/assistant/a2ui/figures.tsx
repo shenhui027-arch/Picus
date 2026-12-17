@@ -140,7 +140,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
         },
         finish(e) {
           setPreview(undefined);
-          if (e && dragged.current) pick(start, fraction(e.clientX), e.ctrlKey || e.metaKey);
+          if (e && dragged.current) pick(start, fraction(e.clientX), event.shiftKey || e.ctrlKey || e.metaKey);
         },
       };
     });

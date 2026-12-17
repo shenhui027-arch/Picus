@@ -84,7 +84,7 @@ const TableApi = {
 };
 
 const Table = createComponentImplementation(TableApi, ({ props, context }) => (
-  <TableView {...props} componentId={context.componentModel.id} />
+  <TableView {...props} componentId={referenceId(context)} />
 ));
 
 const StatApi = {
@@ -186,7 +186,7 @@ const ChartApi = {
 };
 
 const Chart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <ChartView {...props} componentId={context.componentModel.id} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <ChartView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
 ));
 
 const SparklineApi = {

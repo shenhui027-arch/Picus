@@ -51,8 +51,27 @@
     "disclaimer": "由模型生成，結論需人工確認。"
   },
   "followup": {
-    "remove": "移除追問選區",
-    "placeholder": "想了解所選資料的什麼情況？",
+    "clear": "清空引用（{{count}}）",
+    "count": "已引用 {{count}} 項",
+    "limit": "最多引用 {{count}} 項，請先移除部分引用。",
+    "quote": "引用訊息，選中文字可只引用片段",
+    "invalidQuote": "請在同一條訊息正文內選擇連續的原文。",
+    "question": "提問",
+    "reply": "回覆",
+    "message": "訊息 #{{message}}",
+    "component": "回覆 #{{message}} · 元件 {{component}}",
+    "fields": {
+      "items": "條目",
+      "points": "資料點",
+      "links": "連線",
+      "nodes": "節點",
+      "edges": "邊",
+      "values": "值",
+      "series": "序列",
+      "events": "事件"
+    },
+    "remove": "移除引用",
+    "placeholder": "對引用的內容提問…",
     "table": "回覆 #{{message}} · 表格 {{component}}",
     "chart": "回覆 #{{message}} · 圖表 {{component}}",
     "step": "步驟 #{{id}}",
@@ -61,7 +80,7 @@
   },
   "errors": {
     "selection_invalid": "選區無效或原回覆已不可用，請重新選擇。",
-    "selection_too_large": "選區內容過多，請減少選中行或縮短時間範圍。",
+    "selection_too_large": "引用內容過多，請減少引用或縮小選區。",
     "no_stream": "伺服器沒有返回資料流",
     "no_model": "暫無可用模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
@@ -383,6 +402,16 @@
     "issueFallback": "部分內容未滿足模板要求"
   },
   "a2ui": {
+    "figure": {
+      "barList": "排名",
+      "timeline": "時間線",
+      "steps": "步驟",
+      "keyValue": "鍵值列表",
+      "code": "程式碼",
+      "incident": "事件 #{{id}}",
+      "liveReference": "僅引用物件，不含即時資料",
+      "selected": "已選 {{count}} 項"
+    },
     "table": {
       "filter": "篩選表格",
       "whole": "選擇整表",

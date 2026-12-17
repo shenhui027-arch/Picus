@@ -409,6 +409,16 @@
     "issueFallback": "Some content did not match the template requirements"
   },
   "a2ui": {
+    "figure": {
+      "barList": "Ranking",
+      "timeline": "Timeline",
+      "steps": "Steps",
+      "keyValue": "Key-value list",
+      "code": "Code",
+      "incident": "Incident #{{id}}",
+      "liveReference": "Object reference only, no live data",
+      "selected": "{{count}} selected"
+    },
     "table": {
       "filter": "Filter table",
       "whole": "Select entire table",

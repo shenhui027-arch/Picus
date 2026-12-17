@@ -44,6 +44,9 @@ export interface ChartDegradedInfo {
 }
 
 export interface CompiledChartOption {
+  /** Resolve the painted mark after grouping, sorting, filtering and collapsing categories. */
+  sourceRows?: (series: number, index: number, type?: string) => number[];
+  timeCategories?: number[];
   option: EChartsCoreOption;
   height: number;
   summaryText: string;
@@ -1376,6 +1379,8 @@ function buildBarOption(
     : (compact ? 196 : 220) + (rotateLabels ? 20 : 0);
 
   return {
+    sourceRows: (series, index) => rows.flatMap((row, i) =>
+      row.label === labels[index] && (row.series || 'value') === seriesNames[series] ? [i] : []),
     height: dynHeight,
     resolvedUnit: scale.unit || formatUnitLabel(unit),
     summaryText: `${labels.length} categories`,
@@ -1440,6 +1445,7 @@ function buildPieOption(
 
   const normalized = rawSlices
     .map((s, idx) => ({
+      source: idx,
       key: s.key,
       name: resolveSliceLabel(s.key, s.label) || String(idx + 1),
       value: Math.max(0, s.value),
@@ -1472,6 +1478,7 @@ function buildPieOption(
   // §3.6: <= 4 categories -> single 100% horizontal stacked proportional bar + direct labels
   if (normalized.length >= 2 && normalized.length <= 4) {
     return {
+      sourceRows: series => normalized[series] ? [normalized[series].source] : [],
       height: compact ? 96 : 112,
       summaryText: `${normalized.length} categories, total ${formatNumber(total)}`,
       option: {
@@ -1534,6 +1541,7 @@ function buildPieOption(
     const only = normalized[0];
     const color = sliceColor(only.key, 0);
     return {
+      sourceRows: () => [only.source],
       height: compact ? 168 : 196,
       summaryText: `${only.name} ${formatMetricValue(only.value, only.unit)}`,
       option: {
@@ -1569,6 +1577,8 @@ function buildPieOption(
     : top4;
 
   return {
+    sourceRows: (_, index) => index === 4 ? sorted.slice(4).map(s => s.source)
+      : top4[index] ? [top4[index].source] : [],
     height: Math.max(compact ? 176 : 204, collapsed.length * 32 + 24),
     summaryText: `${collapsed.length} categories, total ${formatNumber(total)}`,
     option: {
@@ -1647,9 +1657,11 @@ function buildHeatmapOption(
 
   const vals: number[] = [];
   const matrixData: [number, number, number][] = [];
-  for (const p of pts) {
+  const cellSources: number[] = [];
+  for (const [index, p] of pts.entries()) {
     if (typeof p.value !== 'number' || !Number.isFinite(p.value)) continue;
     const val = p.value;
+    cellSources.push(index);
     vals.push(val);
     matrixData.push([xIndex.get(String(p.x)) ?? 0, yIndex.get(String(p.y)) ?? 0, val]);
   }
@@ -1659,6 +1671,8 @@ function buildHeatmapOption(
   const scale = pickScale(vals, data.unit ?? '');
 
   return {
+    timeCategories: isTimeX ? xs.map(Number) : undefined,
+    sourceRows: (_, index) => cellSources[index] != null ? [cellSources[index]] : [],
     height: Math.max(compact ? 184 : 200, Math.min(360, sortedYs.length * 28 + 72)),
     summaryText: `${xs.length} × ${sortedYs.length} heatmap`,
     option: {
@@ -1903,6 +1917,10 @@ function buildScatterOption(
     : 3_600_000;
 
   return {
+    sourceRows: (series, index) => {
+      const source = pts.indexOf(seriesEntries[series]?.[1][index]);
+      return source < 0 ? [] : [source];
+    },
     height: compact ? 200 : 244,
     summaryText: `${pts.length} points across ${seriesEntries.length} series`,
     option: {
@@ -2045,6 +2063,12 @@ function buildSankeyOption(
   }));
 
   return {
+    sourceRows: (_, index, type) => {
+      const node = type === 'node' ? nodes[index]?.name : undefined;
+      const visible = node ? links.filter(l => l.source === node || l.target === node) : links.slice(index, index + 1);
+      return rawLinks.flatMap((link, i) => link.value > 0 &&
+        visible.some(l => l.source === link.from && l.target === link.to) ? [i] : []);
+    },
     height: Math.max(opts.compact ? 200 : 248, Math.min(380, nodes.length * 24 + 40)),
     summaryText: `${nodes.length} nodes, ${links.length} flows`,
     option: {

@@ -402,6 +402,16 @@
     "issueFallback": "部分内容未满足模板要求"
   },
   "a2ui": {
+    "figure": {
+      "barList": "排名",
+      "timeline": "时间线",
+      "steps": "步骤",
+      "keyValue": "键值列表",
+      "code": "代码",
+      "incident": "事件 #{{id}}",
+      "liveReference": "仅引用对象，不含实时数据",
+      "selected": "已选 {{count}} 项"
+    },
     "table": {
       "filter": "筛选表格",
       "whole": "选择整表",

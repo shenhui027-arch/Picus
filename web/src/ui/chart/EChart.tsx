@@ -11,10 +11,13 @@ export interface EChartProps {
   height?: number;
   className?: string;
   ariaLabel?: string;
+  onMark?: (series: number, index: number, type: string | undefined, shift: boolean) => void;
   timeSelection?: {
+    categories?: number[];
+    ranges?: [number, number][];
     range?: [number, number];
     onClear: () => void;
-    onSelect: (from: number, to: number) => void;
+    onSelect: (from: number, to: number, append: boolean) => void;
   };
 }
 
@@ -23,6 +26,7 @@ export function EChart({
   height = 220,
   className,
   ariaLabel,
+  onMark,
   timeSelection,
 }: EChartProps) {
   const { t } = useTranslation();
@@ -78,27 +82,56 @@ export function EChart({
 
   useEffect(() => {
     const chart = instanceRef.current;
+    if (status !== 'ready' || !chart || !onMark) return;
+    const pick = (event: { componentType?: string; seriesIndex?: number; dataIndex?: number; dataType?: string; event?: { event?: Event } }) => {
+      if (event.componentType !== 'series' || event.seriesIndex == null || event.dataIndex == null) return;
+      const mouse = event.event?.event;
+      onMark(event.seriesIndex, event.dataIndex, event.dataType, mouse instanceof MouseEvent && mouse.shiftKey);
+    };
+    chart.on('click', pick);
+    return () => { if (!chart.isDisposed()) chart.off('click', pick); };
+  }, [status, onMark]);
+
+  useEffect(() => {
+    const chart = instanceRef.current;
     const host = hostRef.current;
     const band = bandRef.current;
     if (status !== 'ready' || !chart || !host || !band || !timeSelection) return;
     const axis = { xAxisIndex: 0 };
+    const categories = timeSelection.categories;
+    const fromPixel = (x: number) => {
+      const raw = chart.convertFromPixel(axis, x);
+      return categories ? categories[Math.max(0, Math.min(categories.length - 1, Math.round(raw)))] : raw;
+    };
+    const toPixel = (ms: number) => {
+      if (!categories) return chart.convertToPixel(axis, ms);
+      let index = categories.length - 1;
+      while (index > 0 && categories[index] > ms) index--;
+      return chart.convertToPixel(axis, Math.max(0, index));
+    };
     let dragging = false;
     const position = (event: PointerEvent) => {
       const rect = host.getBoundingClientRect();
       return [(event.clientX - rect.left) * host.clientWidth / rect.width,
         (event.clientY - rect.top) * host.clientHeight / rect.height];
     };
-    function paint(a: number, b: number) {
-      if (!band) return;
-      band.hidden = !Number.isFinite(a) || !Number.isFinite(b);
-      band.style.left = Math.min(a, b) + 'px';
-      band.style.width = Math.max(2, Math.abs(b - a)) + 'px';
+    function paint(a: number, b: number, target = band) {
+      if (!target) return;
+      target.hidden = !Number.isFinite(a) || !Number.isFinite(b);
+      target.style.left = Math.min(a, b) + 'px';
+      target.style.width = Math.max(2, Math.abs(b - a)) + 'px';
     }
     const restore = () => {
       if (dragging) return;
-      const range = timeSelection.range;
-      if (range) paint(chart.convertToPixel(axis, range[0]), chart.convertToPixel(axis, range[1]));
-      else band.hidden = true;
+      band.hidden = true;
+      // Heatmap coordinates are column centres. Include both complete
+      // boundary cells and recompute their width after a resize.
+      const halfCell = categories?.length
+        ? Math.abs(chart.convertToPixel(axis, 1) - chart.convertToPixel(axis, 0)) / 2 : 0;
+      timeSelection.ranges?.forEach(([from, to], i) => {
+        const target = band.parentElement?.children[i + 1];
+        if (target instanceof HTMLDivElement) paint(toPixel(from) - halfCell, toPixel(to) + halfCell, target);
+      });
     };
     const detach = bindRangeGesture(host, e => {
       if (!chart.containPixel({ gridIndex: 0 }, position(e))) return;
@@ -114,9 +147,9 @@ export function EChart({
           restore();
           if (!event) return;
           const end = position(event)[0];
-          const a = chart.convertFromPixel(axis, x);
-          const b = Math.abs(x - end) < 3 ? a : chart.convertFromPixel(axis, end);
-          if (Number.isFinite(a) && Number.isFinite(b)) timeSelection.onSelect(Math.min(a, b), Math.max(a, b));
+          const a = fromPixel(x);
+          const b = Math.abs(x - end) < 3 ? a : fromPixel(end);
+          if (Number.isFinite(a) && Number.isFinite(b)) timeSelection.onSelect(Math.min(a, b), Math.max(a, b), e.shiftKey);
         },
       };
     });
@@ -150,6 +183,7 @@ export function EChart({
       <div ref={hostRef} className={timeSelection ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
       {timeSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
         <div ref={bandRef} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />
+        {timeSelection.ranges?.map(([a, b]) => <div key={a + '-' + b} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />)}
       </div>}
     </div>
   );

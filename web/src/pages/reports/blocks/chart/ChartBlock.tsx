@@ -80,6 +80,7 @@ export default function ChartBlock({
   blockKey,
   compact,
   timeSelection,
+  onMark,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
@@ -88,6 +89,7 @@ export default function ChartBlock({
   blockKey?: string;
   compact?: boolean;
   timeSelection?: EChartProps['timeSelection'];
+  onMark?: (rows: number[], shift: boolean) => void;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
@@ -287,7 +289,11 @@ export default function ChartBlock({
       ) : (
         <>
           <EChart
-            timeSelection={timeSelection}
+            timeSelection={timeSelection && { ...timeSelection, categories: compiled.timeCategories }}
+            onMark={onMark && compiled.sourceRows && ((series, index, type, shift) => {
+              const rows = compiled.sourceRows?.(series, index, type);
+              if (rows?.length) onMark(rows, shift);
+            })}
             option={compiled.option}
             height={compiled.height}
             ariaLabel={ariaLabel}

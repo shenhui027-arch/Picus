@@ -57,7 +57,7 @@ it('only enables a saved table, projects the correct draft and mounts a single p
   const render = (componentId: string, step = 7) => {
     const reply = {
       historical: true, messageId: 11, onSelect,
-      selection: { ref: { message_id: 11, step_id: step, kind: 'table' as const, component_id: 'raw-table', rows: [0, 20] }, label: 'selected' },
+      selections: [{ ref: { message_id: 11, step_id: step, kind: 'table' as const, component_id: 'raw-table', rows: [0, 20] }, label: 'selected' }],
     };
     return renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

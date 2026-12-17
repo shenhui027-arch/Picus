@@ -8,6 +8,31 @@ import { renderSingleChartSvg } from './ssrChart';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));
 
+it('maps rendered marks to their original rows through grouping, filtering and aggregation', () => {
+  const rows = (data: ChartBlockData) => compileChartOption(data, readChartTheme(), {
+    resolveSliceLabel: (key, label) => label ?? key ?? '',
+  })?.sourceRows;
+  expect(rows({ kind: 'stacked_bar', categories: [
+    { label: 'api', series: 'west', value: 2 }, { label: 'api', series: 'east', value: 4 },
+    { label: 'api', series: 'west', value: 6 },
+  ] })?.(0, 0)).toEqual([0, 2]);
+  const pie = rows({ kind: 'pie', slices: [0, 1, 9, 2, 4, 7, 3].map(value => ({ label: String(value), value })) });
+  expect(pie?.(0, 0)).toEqual([2]);
+  expect(pie?.(0, 4)).toEqual([3, 1]);
+  expect(rows({ kind: 'heatmap', points: [
+    { x: 1, y: 'api' }, { x: 2, y: 'api', value: 0 },
+  ] })?.(0, 0)).toEqual([1]);
+  expect(rows({ kind: 'scatter', points: [
+    { series: 'a', x: 1, y: 4 }, { series: 'b', x: 1, y: 9 }, { series: 'a', x: 2, y: 3 },
+  ] })?.(0, 1)).toEqual([2]);
+  const flow = rows({ kind: 'sankey', links: [
+    { from: 'a', to: 'b', value: 2 }, { from: 'a', to: 'a', value: 9 },
+    { from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'c', value: 1 },
+  ] });
+  expect(flow?.(0, 0, 'edge')).toEqual([0, 2]);
+  expect(flow?.(0, 1, 'node')).toEqual([0, 2, 3]);
+});
+
 it('compiles only supported chart kinds and ignores raw options while rejecting callback fields', () => {
   const theme = readChartTheme();
   const opts = { resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };

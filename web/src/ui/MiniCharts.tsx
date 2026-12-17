@@ -32,6 +32,7 @@ export function formatShare(value: number, total: number): string {
  * Its title lists every part, so the split can be read without the colors.
  */
 export function Donut({
+  onSegment,
   segments,
   size = 56,
   thickness = 6,
@@ -39,6 +40,7 @@ export function Donut({
   summary: summaryText,
   className = '',
 }: {
+  onSegment?: (index: number, shift: boolean) => void;
   segments: ChartSegment[];
   size?: number;
   thickness?: number;
@@ -68,6 +70,8 @@ export function Donut({
             const circle = (
               <circle
                 key={segment.label}
+                onClick={onSegment && (event => onSegment(segments.indexOf(segment), event.shiftKey))}
+                style={onSegment ? { cursor: 'pointer' } : undefined}
                 cx={size / 2}
                 cy={size / 2}
                 r={radius}

@@ -51,12 +51,13 @@ function clickedRow(event: MouseEvent<HTMLTableRowElement>) {
 export function TableView({ componentId, columns, rows, caption }: TableProps) {
   const { t, i18n } = useTranslation('assistant');
   const mismatch = useContext(RankingWarnings).has(componentId);
-  const { messageId, selection, onSelect } = useA2uiReply();
+  const { messageId, selections, onSelect } = useA2uiReply();
   const source = useSource(componentId);
   const canAsk = !!(onSelect && messageId && source && rows.length);
+  const selection = selections?.find(({ ref }) => ref.kind === 'table' && ref.message_id === messageId &&
+    ref.step_id === source?.step_id && ref.component_id === source?.component_id);
   const ref = selection?.ref;
-  const own = canAsk && ref?.kind === 'table' && ref.message_id === messageId &&
-    ref.step_id === source?.step_id && ref.component_id === source?.component_id;
+  const own = canAsk && ref !== undefined;
   const selected = own ? ref.rows ?? [] : [];
   const whole = own && !ref.rows;
   const atLimit = selected.length >= tableSelectionLimit;
@@ -114,16 +115,17 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
     if (ids === null) return;
     if (ids === selected) return;
     if ((!ids && whole) || ids?.length === 0) {
-      onSelect(null);
+      onSelect(null, ref);
       return;
     }
     const label = ids ? t('a2ui.table.selected', { count: ids.length }) : t('a2ui.table.all', { count: rows.length });
-    const examples = ids?.slice(0, 2).map(id => String(rows[id][0] ?? '').trim()).filter(Boolean);
+    const examples = ids?.slice(0, 3).map(id => String(rows[id][0] ?? '').trim()).filter(Boolean);
     onSelect({
       ref: { message_id: messageId, step_id: source.step_id, component_id: source.component_id, kind: 'table', ...(ids && { rows: ids }) },
       label: caption ? `${caption} · ${label}` : label,
-      detail: examples?.join(i18n.language.startsWith('zh') ? '、' : ', '),
-    });
+      detail: examples?.length ? examples.join(i18n.language.startsWith('zh') ? '、' : ', ') +
+        (ids && ids.length > examples.length ? '…' : '') : undefined,
+    }, ref);
   }
 
   useLayoutEffect(() => {
@@ -169,7 +171,7 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
     if (row && row.parentElement === body.current && !whole) {
       const index = shown[row.sectionRowIndex];
       if (selected.includes(index)) commit(selectedRows(selected, index));
-    } else onSelect?.(null);
+    } else onSelect?.(null, ref);
   }
 
   return (
@@ -192,7 +194,7 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
               <Search size={15} aria-hidden />
             </IconButton>
           )}
-          {own && <IconButton label={t('a2ui.table.clear')} onClick={() => onSelect?.(null)}><X size={14} aria-hidden /></IconButton>}
+          {own && <IconButton label={t('a2ui.table.clear')} onClick={() => onSelect?.(null, ref)}><X size={14} aria-hidden /></IconButton>}
           {search && !comparing && <SearchBox className="basis-full" value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
             onChange={value => { setQuery(value); setPage(1); }} />}
           {mismatch && <span className="basis-full px-1 text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}

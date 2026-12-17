@@ -5,10 +5,11 @@ import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 import { exactReading, reportUnit } from './format';
 import { Button, Donut, IconButton, Tooltip } from '../../../ui';
-import { formatClock, formatDateTime } from '../../../lib/format';
+import { formatDateTime } from '../../../lib/format';
 import { useA2uiReply } from './context';
-import { useSource } from './source';
-import { sampleRange, sampleTimes } from './chartRange';
+import { useFigureSelection } from './useFigureSelection';
+import { sampleRange, sampleTimes, selectedSpans } from './chartRange';
+import { tableSelectionLimit } from './tableRows';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
@@ -111,7 +112,7 @@ const statusColors = new Map([
 ]);
 
 /** A requested donut keeps every category visible, including small failure counts. */
-function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) {
+function DonutFigure({ title, data, pick }: { title?: string; data: ChartBlockData; pick: ReturnType<typeof useFigureSelection> }) {
   const { t } = useTranslation('reports');
   const [table, setTable] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
@@ -133,7 +134,8 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
   return (
     <>
       <figcaption className="flex min-w-0 items-center justify-between gap-2 text-[13px] font-medium text-fg">
-        <span className="[overflow-wrap:anywhere]">{title || t('chart.kinds.donut')}</span>
+        {pick.enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-accent-fg [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
+          : <span className="[overflow-wrap:anywhere]">{title || t('chart.kinds.donut')}</span>}
         {valid && (
           <IconButton label={table ? t('chart.showChart') : t('chart.showTable')} aria-pressed={table} onClick={() => setTable(!table)}>
             {table ? <ChartPie size={15} /> : <Table size={15} />}
@@ -143,15 +145,20 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
       {table || !valid ? <ChartDataTable data={data} /> : (
         <div className="@container">
           <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
-            <Donut segments={highlighted} size={148} thickness={18}
+            <Donut onSegment={pick.enabled ? pick.toggle : undefined} segments={highlighted} size={148} thickness={18}
               center={center.length <= 10 ? <span className={center.length > 7 ? 'text-sm' : 'text-lg'}>{center}</span> : undefined} />
             <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 overflow-y-auto text-[13px] tabular-nums">
               {segments.map(({ label, value, color }, index) => (
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
-                  <li tabIndex={0} className="col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                  <li tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
+                    onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
+                    className="aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
                     onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
                     onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
-                    onKeyDown={e => { if (e.key === 'Escape') { setHover(null); setFocus(null); } }}
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') { setHover(null); setFocus(null); }
+                      if (pick.enabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick.toggle(index, e.shiftKey); }
+                    }}
                   >
                     <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
                       <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
@@ -172,47 +179,75 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
 
 export function ChartView({ evidence, componentId = '', ...props }: ChartProps & { evidence?: Snapshot; componentId?: string }) {
   const { t } = useTranslation('assistant');
-  const source = useSource(componentId);
-  const { messageId, selection, onSelect, timezone } = useA2uiReply();
+  const { timezone } = useA2uiReply();
   const [editing, setEditing] = useState(false);
   const [table, setTable] = useState(false);
   const [empty, setEmpty] = useState(false);
-  const times = evidence && (props.kind === 'line' || props.kind === 'area') && source && messageId && onSelect
-    ? sampleTimes(evidence) : [];
-  const ref = selection?.ref;
-  const range: [number, number] | undefined = ref?.kind === 'chart' && ref.message_id === messageId
-    && ref.step_id === source?.step_id && ref.component_id === source.component_id
-    && ref.from_ms !== undefined && ref.to_ms !== undefined ? [ref.from_ms, ref.to_ms] : undefined;
-  const time = (ms: number) => formatDateTime(ms, timezone, { dateStyle: 'short', timeStyle: 'medium' });
-  function select(from: number, to: number) {
-    if (!source || !messageId || !onSelect) return;
+  const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000]);
+  const title = props.title || t('reports:chart.kinds.' + props.kind, { defaultValue: t('a2ui.period.title') });
+  const scalar = props.kind === 'gauge' || props.kind === 'progress';
+  const field = scalar ? undefined : props.points?.length ? 'points' : props.links?.length ? 'links'
+    : props.items?.length ? 'items' : evidence ? 'series' : undefined;
+  const pick = useFigureSelection(data ? componentId : '', title, field, undefined, i => {
+    const link = data?.links?.[i], point = data?.points?.[i], bar = data?.categories?.[i];
+    if (link) return link.from + ' → ' + link.to;
+    if (point) return [point.series, '(' + point.x + ', ' + point.y + ')'].filter(Boolean).join(' ');
+    if (bar) return [bar.label, bar.series].filter(Boolean).join(' · ');
+    return data?.slices?.[i]?.label;
+  });
+  const { enabled } = pick;
+  const [overflow, setOverflow] = useState(false);
+  const heat = props.kind === 'heatmap';
+  const points = props.points ?? [];
+  const dated = (heat || props.kind === 'scatter') && points.length > 0 &&
+    points.every(p => typeof p.x === 'number' && p.x >= 1e11 && p.x <= 1e14);
+  const clock = (ms: number) => formatDateTime(ms, timezone, { dateStyle: 'short', timeStyle: 'medium' });
+  const times = !enabled ? [] : dated
+    ? [...new Set(points.map(p => Number(p.x)))].sort((a, b) => a - b)
+    : evidence && (props.kind === 'line' || props.kind === 'area' || (heat && !points.length)) ? sampleTimes(evidence) : [];
+  function select(from: number, to: number, append = false, fromPlot = true) {
+    if (fromPlot && heat && !dated && data?.points && times.length) {
+      // A heatmap cell denotes a whole time bucket, not just its first sample.
+      const next = data.points.reduce((min, point) => Number(point.x) > to ? Math.min(min, Number(point.x)) : min, Infinity);
+      to = Math.min(next - 1, times[times.length - 1]);
+    }
     const span = sampleRange(times, from, to);
     setEmpty(!span);
-    if (!span) {
-      if (range) onSelect(null);
-      return;
-    }
-    const [from_ms, to_ms] = span;
-    const date = (at: number) => formatDateTime(at, timezone, { dateStyle: 'short' });
-    const end = date(from_ms) === date(to_ms) ? formatClock(to_ms, timezone) : time(to_ms);
-    const detail = from_ms === to_ms ? time(from_ms) : time(from_ms) + ' – ' + end;
-    onSelect({
-      ref: { ...source, kind: 'chart', message_id: messageId, from_ms, to_ms },
-      label: props.title || t('a2ui.period.title'),
-      detail,
-    });
+    if (!span) return;
+    if (dated) {
+      const indices = points.flatMap((point, i) => Number(point.x) >= span[0] && Number(point.x) <= span[1] ? [i] : []);
+      const selected = append ? [...new Set([...pick.indices, ...indices])] : indices;
+      const tooMany = selected.length > tableSelectionLimit;
+      setOverflow(tooMany);
+      if (tooMany) return;
+      const spans = selectedSpans(times, new Set(selected.map(i => Number(points[i].x))));
+      pick.setIndices(selected, spans.map(([a, b]) => a === b ? clock(a) : clock(a) + ' – ' + clock(b)).join(' / '));
+    } else pick.selectTime(...span, append);
     setEditing(false);
   }
-  const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000]);
+  const ranges = dated ? selectedSpans(times, new Set(pick.indices.map(i => Number(points[i]?.x)))) : pick.ranges;
+  function selectMarks(rows: number[], shift: boolean) {
+    if (!rows.length) return;
+    // A rendered mark can group non-adjacent source rows. Never fill in
+    // intermediate raw indices between marks in a sorted or grouped plot.
+    const remove = !shift && rows.every(i => pick.indices.includes(i));
+    const next = remove ? pick.indices.filter(i => !rows.includes(i)) : [...new Set([...pick.indices, ...rows])];
+    setOverflow(next.length > tableSelectionLimit);
+    pick.setIndices(next);
+  }
   return (
-    <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
-      {data?.kind === 'donut' ? <DonutFigure title={props.title} data={data} /> : (
+    <figure data-picked={pick.active || undefined}
+      onContextMenu={e => { if (!e.defaultPrevented && e.altKey && pick.active) { e.preventDefault(); pick.clear(); } }}
+      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5 data-picked:border-accent-fg/70">
+      {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} /> : (
         <>
-          {(props.title || times.length > 0) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
-            <span className="[overflow-wrap:anywhere]">{props.title || t('a2ui.period.title')}</span>
-            {times.length > 0 && <span className="inline-flex items-center gap-1">
-              <IconButton label={t('a2ui.period.choose')} aria-expanded={editing}
-                onClick={() => setEditing(!editing)}><MousePointer2 size={15} aria-hidden /></IconButton>
+          {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
+            {enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-accent-fg aria-pressed:text-accent-fg [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
+              : <span className="[overflow-wrap:anywhere]">{title}</span>}
+            {enabled && <span className="inline-flex items-center gap-1">
+              {pick.indices.length > 0 && <span className="text-xs text-accent-fg">{t('a2ui.figure.selected', { count: pick.indices.length })}</span>}
+              {times.length > 0 && <IconButton label={t('a2ui.period.choose')} aria-expanded={editing}
+                onClick={() => setEditing(!editing)}><MousePointer2 size={15} aria-hidden /></IconButton>}
               <IconButton label={t(table ? 'reports:chart.showChart' : 'reports:chart.showTable')} aria-pressed={table} onClick={() => setTable(!table)}>
                 {table ? <ChartLine size={15} /> : <Table size={15} />}
               </IconButton>
@@ -221,24 +256,29 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
           {editing && times.length > 0 && <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={e => {
             e.preventDefault();
             const values = new FormData(e.currentTarget);
-            select(Number(values.get('from')), Number(values.get('to')));
+            select(Number(values.get('from')), Number(values.get('to')), false, false);
           }}>
             {(['from', 'to'] as const).map((name, index) => (
               <label key={name} className="flex items-center gap-1 text-muted">{t(`a2ui.period.${name}`)}
-                <select name={name} defaultValue={range?.[index] ?? times[index ? times.length - 1 : 0]}
+                <select name={name} defaultValue={ranges.at(-1)?.[index] ?? times[index ? times.length - 1 : 0]}
                   className="rounded border border-line bg-panel px-1 py-1 text-fg tabular-nums">
-                  {times.map(ms => <option key={ms} value={ms}>{time(ms)}</option>)}
+                  {times.map(ms => <option key={ms} value={ms}>{clock(ms)}</option>)}
                 </select>
               </label>
             ))}
             <Button type="submit" size="sm">{t('a2ui.period.add')}</Button>
           </form>}
           {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
+          {overflow && <span role="status" className="text-xs text-warn">{t('a2ui.table.limit', { count: tableSelectionLimit })}</span>}
           {data ? (
             <Suspense fallback={<ChartSkeleton height={180} />}>
-              <ChartBlock data={data} compact hideToolbar={times.length > 0}
-                viewMode={times.length ? (table ? 'table' : 'chart') : undefined}
-                timeSelection={times.length ? { range, onSelect: select, onClear: () => onSelect?.(null) } : undefined} />
+              <div className={enabled && scalar && !table ? 'cursor-pointer' : undefined}
+                onClick={enabled && scalar && !table ? () => pick.toggle() : undefined}>
+                <ChartBlock data={data} compact hideToolbar={enabled}
+                  onMark={enabled && !times.length && !scalar ? selectMarks : undefined}
+                  viewMode={enabled ? (table ? 'table' : 'chart') : undefined}
+                  timeSelection={times.length ? { range: ranges.at(-1), ranges, onSelect: select, onClear: pick.clear } : undefined} />
+              </div>
             </Suspense>
           ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
         </>

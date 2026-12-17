@@ -147,8 +147,13 @@ export interface DiagramProps {
 /** A drawn architecture or flow: a proposal, an explanation, a path the model reasoned about. Marked as a sketch, unlike the live topology. */
 export function DiagramView({ componentId = '', title, direction, nodes, edges }: DiagramProps) {
   const { t } = useTranslation('assistant');
-  const nodeSelection = useFigureSelection(componentId, title || t('a2ui.sketch'), 'nodes');
-  const edgeSelection = useFigureSelection(componentId, title || t('a2ui.sketch'), 'edges');
+  const label = title || t('a2ui.sketch');
+  const nodeSelection = useFigureSelection(componentId, label, 'nodes', undefined, i => nodes[i]?.label);
+  const edgeSelection = useFigureSelection(componentId, label, 'edges', undefined, i => {
+    const edge = edges[i];
+    const name = (id: string) => nodes.find(node => node.id === id)?.label ?? id;
+    return edge && name(edge.from) + ' → ' + name(edge.to);
+  });
   const picture = useMemo(() => {
     // Groups are tiers, top to bottom in the order the model first named them; a node without one joins the first.
     const named = [...new Set(nodes.flatMap(n => (n.group ? [n.group] : [])))];
