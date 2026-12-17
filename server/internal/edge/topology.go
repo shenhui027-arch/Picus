@@ -156,8 +156,22 @@ func (c *collector) sockets(ctx context.Context) {
 	c.obs.Listeners = listeners
 	c.truncated("listeners", hostDropped+dropped)
 	conns, dropped := foldConnections(append(socks, nsSocks...), names.name, edgeproto.MaxConnections)
+	// Destinations describe a placement. Repeating them on every outbound
+	// connection can crowd unrelated peers out of the observation budget.
+	identities := make(map[int32]*edgeproto.ServiceIdentity)
 	for i := range conns {
-		conns[i].Service = c.ids.of(conns[i].PID)
+		pid := conns[i].PID
+		id, known := identities[pid]
+		if !known {
+			id = c.ids.of(pid)
+			if id != nil && id.OTLPTargets != [3]edgeproto.OTLPTarget{} {
+				bare := *id
+				bare.OTLPTargets = [3]edgeproto.OTLPTarget{}
+				id = &bare
+			}
+			identities[pid] = id
+		}
+		conns[i].Service = id
 	}
 	conns, cut := capConnectionBytes(conns, edgeproto.MaxConnectionsBytes)
 	c.obs.Connections = conns
