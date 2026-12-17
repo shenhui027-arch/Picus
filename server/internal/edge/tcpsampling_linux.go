@@ -17,30 +17,36 @@ func sampleTCPRTT(ctx context.Context, proc procReader, scan *procScan) map[stri
 	byLink := map[string][]uint32{}
 	var listeners []sock
 	for _, table := range []string{"tcp", "tcp6"} {
-		data, err := proc.ReadFile("self/net/"+table, 16<<20)
+		if ctx.Err() != nil {
+			return nil
+		}
+		data, err := readSocketTable(proc, "self/net/"+table)
 		if table == "tcp6" && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil
 		}
-		for _, row := range parseSocketTable(data, "tcp") {
+		for row := range parseSocketTable(ctx, data, "tcp") {
 			if row.status == "LISTEN" {
 				listeners = append(listeners, row.sock)
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	addTopologyTCPRTT(ctx, byLink, listeners, readTCPInfo, false)
 	if ctx.Err() != nil {
 		return byLink
 	}
 	if len(scan.hostMembers) > 0 {
-		sockets, _, _ := readNamespaceSockets(ctx, proc, scan.hostMembers, scan.hostNamespace, false)
-		if len(sockets) > 0 {
+		sockets, _, err := readNamespaceSockets(ctx, proc, scan.hostMembers, scan.hostNamespace, false)
+		if ctx.Err() == nil && !errors.Is(err, errSocketTableLimit) && len(sockets) > 0 {
 			addTopologyTCPRTT(ctx, byLink, append(sockets, listeners...), readTCPInfo, true)
 		}
 	}
-	if len(scan.namespaces) == 0 {
+	if ctx.Err() != nil || len(scan.namespaces) == 0 {
 		return byLink
 	}
 	caps, err := hostThreadCaps()
@@ -51,8 +57,8 @@ func sampleTCPRTT(ctx context.Context, proc procReader, scan *procScan) map[stri
 		if ctx.Err() != nil {
 			break
 		}
-		sockets, pid, _ := readNamespaceSockets(ctx, proc, members, link, false)
-		if len(sockets) > 0 {
+		sockets, pid, err := readNamespaceSockets(ctx, proc, members, link, false)
+		if ctx.Err() == nil && !errors.Is(err, errSocketTableLimit) && len(sockets) > 0 {
 			addTopologyTCPRTT(ctx, byLink, sockets, func(ctx context.Context, addr netip.Addr, record func(netip.AddrPort, netip.AddrPort, edgeproto.TCPInfoSample)) (bool, error) {
 				return readNamespacedTCPInfo(ctx, pid, link, addr, record)
 			}, true)

@@ -356,6 +356,9 @@ func (m *Module) runTraces(ctx context.Context) {
 }
 
 func (m *Module) runMetrics(ctx context.Context) {
+	// Publish only the current committed round. Historical monitor edges remain
+	// visible in topology after a target disappears, but must not keep a check alive.
+	var next *scrapeSnapshot
 	m.record(ctx, string(discover.SourceMetrics), "", "", func(ctx context.Context) (outcome, error) {
 		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 		defer cancel()
@@ -367,6 +370,7 @@ func (m *Module) runMetrics(ctx context.Context) {
 		if err != nil {
 			return outcome{}, fail("upstream_unreachable", err.Error())
 		}
+		observed := time.Now().UTC()
 		hosts, err := m.store.metricsHosts(ctx)
 		if err != nil {
 			return outcome{}, err
@@ -380,9 +384,20 @@ func (m *Module) runMetrics(ctx context.Context) {
 		for _, target := range targets {
 			in.Targets = append(in.Targets, discover.ScrapeTargetIn(target))
 		}
-		result, _, err := m.applyObservation(ctx, discover.FromMetrics(in))
+		obs := discover.FromMetrics(in)
+		result, applied, err := m.applyObservation(ctx, obs)
+		if err == nil {
+			next = matchScrapes(observed, in.Targets, obs.Edges, applied.ids)
+		}
 		return result, err
 	})
+	m.mu.Lock()
+	if !m.stopped && ctx.Err() == nil {
+		m.scrapes.Store(next)
+	} else {
+		m.scrapes.Store(nil)
+	}
+	m.mu.Unlock()
 }
 
 // addTraceHandoffs fills direct cross-service calls that are missing from the service graph.

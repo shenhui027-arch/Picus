@@ -38,6 +38,12 @@ func labelIdentity(c edgeproto.Container) *edgeproto.ServiceIdentity {
 	return &edgeproto.ServiceIdentity{Name: name, Namespace: namespace, Source: edgeproto.IdentitySourceLabel}
 }
 
+func exitedOneShot(c edgeproto.Container) bool {
+	return c.State == "exited" &&
+		(strings.EqualFold(strings.TrimSpace(c.Labels["picus.lifecycle"]), "oneshot") ||
+			strings.EqualFold(strings.TrimSpace(c.Labels[edgeproto.LabelComposeOneoff]), "true"))
+}
+
 // Kubernetes names a Deployment's pods <deployment>-<pod-template-hash>-<5 characters> and a
 // StatefulSet's <statefulset>-<ordinal>; the generated parts use its safe alphabet (no vowels, no
 // 0, 1 or 3).
@@ -134,7 +140,8 @@ type KnownService struct {
 // move onto a key another node of the observation has or several inferred services would take.
 // The known service must also be known to run on the observed host (#722): a bare name matching a
 // service placed only on other hosts, or placed nowhere, says nothing about whether it is the same
-// service, so the inferred identity stays. The host's listener entries follow the move.
+// service, so the inferred identity stays. An inferred environment must match the known one if
+// present. The host's listener entries follow the move.
 func AlignInferred(o Observation, known []KnownService) Observation {
 	keys := map[string]bool{}
 	byName := map[string][]KnownService{}
@@ -157,6 +164,9 @@ func AlignInferred(o Observation, known []KnownService) Observation {
 		}
 		candidates := byName[n.Name]
 		if len(candidates) != 1 || candidates[0].Namespace != "" || !runsHere(candidates[0], o) {
+			continue
+		}
+		if env, _ := n.Attrs[AttrEnvironment].(string); env != "" && env != candidates[0].Environment {
 			continue
 		}
 		target := ServiceKey("", candidates[0].Environment, n.Name)
@@ -215,8 +225,8 @@ func AlignInferred(o Observation, known []KnownService) Observation {
 	return o
 }
 
-// runsHere says whether the known service is placed on a host of the observation: one of its host
-// nodes is there, or one of its traced host names is the name of a host there.
+// runsHere says whether the known service is placed on a host of the observation. When host keys
+// are available, one must match. Otherwise a traced hostname can match a host's name.
 func runsHere(s KnownService, o Observation) bool {
 	for _, n := range o.Nodes {
 		if n.Kind != KindHost {
@@ -224,6 +234,9 @@ func runsHere(s KnownService, o Observation) bool {
 		}
 		if slices.Contains(s.HostKeys, n.Key) {
 			return true
+		}
+		if len(s.HostKeys) != 0 {
+			continue
 		}
 		var names []string
 		for _, a := range n.Aliases {

@@ -86,6 +86,8 @@ services:
   alertmanager-config:
     logging: *logging
     container_name: alertmanager-config
+    labels:
+      picus.lifecycle: oneshot
     image: ${IMAGE_REGISTRY:-}prom/alertmanager:v0.28.0
     user: root
     network_mode: none
@@ -150,6 +152,8 @@ services:
   tempo-init:
     logging: *logging
     container_name: tempo-init
+    labels:
+      picus.lifecycle: oneshot
     image: ${IMAGE_REGISTRY:-}alpine:3.21
     user: root
     command: chown -R 10001:10001 /var/tempo

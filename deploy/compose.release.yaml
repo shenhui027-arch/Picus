@@ -12,6 +12,8 @@ services:
         max-size: "50m"
         max-file: "3"
     container_name: picus-config
+    labels:
+      picus.lifecycle: oneshot
     image: ${IMAGE_REGISTRY:-}picus/picus:${IMAGE_TAG:?由 install.sh 生成}
     user: root
     network_mode: none

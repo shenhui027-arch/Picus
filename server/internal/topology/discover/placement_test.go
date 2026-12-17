@@ -62,6 +62,14 @@ func TestFromContainerNamesUsesUniqueUnidentifiedContainer(t *testing.T) {
 		t.Fatalf("offline container with the same alias should block placement: %+v", got)
 	}
 
+	host.Seen.Containers[0].Labels = map[string]string{"picus.lifecycle": "oneshot"}
+	if got := derivePlacement(host); len(got.Edges) != 0 {
+		t.Fatalf("placed on an exited task by alias: %+v", got)
+	}
+	if got := derivePlacement(host, other); len(got.Edges) != 0 || len(notesWithCode(got, "placement_ambiguous")) != 1 {
+		t.Fatalf("task alias must still count for ambiguity: %+v", got)
+	}
+
 	for _, ct := range []edgeproto.Container{
 		{ID: "named", Name: "image-provider", Service: &edgeproto.ServiceIdentity{Name: "other"}},
 		{ID: "declared", Name: "image-provider", Labels: map[string]string{"picus.service": "other"}},

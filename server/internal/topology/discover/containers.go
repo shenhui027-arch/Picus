@@ -126,10 +126,11 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 //   - a container without either, whose labels name a service (labelIdentity), or whose processes
 //     an identity is inferred for (a JVM's): the same, via "label" or the inferred identity's
 //     source; not for a container that is a component (notServices) or that a traced service was
-//     tied to by its host name (traced), which already says what runs there;
-//   - a host process holding a listener with an identity (Listener.Service, Listener.Container
-//     empty): its service runs_on the host (via "otel", or the inferred identity's source, with
-//     the process name in the detail); an inferred identity not for a component process.
+//     tied to by its host name (traced), or a one-shot container that has exited;
+//   - a host listener with a service identity: its service runs_on the host, with the identity
+//     source and process name in the detail. A container listener with an explicit OpenTelemetry
+//     identity also places its service on the host when the container node is missing. Inferred
+//     listener identities apply only to host processes that are not components.
 //
 // Service nodes are weak, as hostContainers makes them, and record how they are known in
 // AttrIdentitySource; a service with a namespace belongs_to the application of that namespace.
@@ -150,13 +151,17 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 		return ref
 	}
 	for _, l := range seen.Listeners {
-		if l.Container != "" || l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) ||
+		if l.Service == nil || l.Service.Name == "" || InfrastructureProcess(l.Process) ||
 			l.Service.Inferred() && components.pids[l.PID] {
+			continue
+		}
+		if l.Container != "" && (l.Service.Inferred() || b.has("ct:"+l.Container)) {
 			continue
 		}
 		via := identitySource(l.Service)
 		svc := service(l.Service.Name, l.Service.Namespace, l.Service.Environment, via)
 		if edge := b.edge(svc, self.Ref, RunsOn, map[string]any{"via": via, "process": l.Process}); edge != nil {
+			addOTLPTargets(edge, l.Service)
 			processes, _ := edge.Detail[AttrServiceProcesses].([]string)
 			if l.Process != "" && !slices.Contains(processes, l.Process) {
 				edge.Detail[AttrServiceProcesses] = append(processes, l.Process)
@@ -188,7 +193,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 				}
 				b.note("declared_conflict", map[string]any{"container": container, "declared": declared, "observed": name})
 			}
-		} else if declared == "" && !components.containers[c.ID] && !traced[c.ID] {
+		} else if declared == "" && !components.containers[c.ID] && !traced[c.ID] && !exitedOneShot(c) {
 			identity := labelIdentity(c)
 			if identity == nil && c.Service.Inferred() && c.Service.Name != "" {
 				identity = c.Service
@@ -201,7 +206,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 		from := ct
 		if name != "" {
 			from = service(name, ns, env, via)
-			b.edge(from, ct, RunsOn, map[string]any{"via": via})
+			addOTLPTargets(b.edge(from, ct, RunsOn, map[string]any{"via": via}), c.Service)
 			b.edge(from, self.Ref, RunsOn, map[string]any{"via": "container"})
 		}
 

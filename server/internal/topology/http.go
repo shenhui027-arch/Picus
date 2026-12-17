@@ -380,6 +380,7 @@ func (g *graph) visible(id int64) int64 {
 }
 
 type relationView struct {
+	OTLPTargets   []any        `json:"otlp_targets,omitempty"`
 	Relation      string       `json:"relation"`
 	Direction     string       `json:"direction"`
 	Peer          peerView     `json:"peer"`
@@ -392,6 +393,23 @@ type relationView struct {
 	LastTrafficAt *time.Time   `json:"last_traffic_at,omitempty"`
 	Sources       []edgeSource `json:"sources"`
 	Presence      presenceView `json:"presence"`
+}
+
+// Only expose the allowlisted placement field on current, outgoing service
+// relations. A configured exporter is not evidence of successful ingestion.
+func configuredTargets(n *gnode, e *gedge) []any {
+	if n.kind() != string(discover.KindService) || e.Relation != relationRunsOn || e.From != n.row.ID {
+		return nil
+	}
+	var targets []any
+	for _, s := range e.Sources {
+		if s.Source != string(discover.SourceEdge) || s.Stale || s.row == nil {
+			continue
+		}
+		items, _ := s.row.Detail[discover.AttrOTLPTargets].([]any)
+		targets = append(targets, items...)
+	}
+	return targets
 }
 
 type peerView struct {
@@ -465,7 +483,8 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 			direction = "in"
 		}
 		relations = append(relations, relationView{
-			Relation: e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
+			OTLPTargets: configuredTargets(n, e),
+			Relation:    e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
 			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, ManualIDs: e.ManualIDs, LastTrafficAt: e.LastTraffic,
 			Sources: e.Sources, Presence: e.presence,
 		})
@@ -506,7 +525,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"node": view, "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
+		"node": view, "auto_checks": m.autoChecks(n, g.now), "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
 	})
 }
 

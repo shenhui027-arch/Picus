@@ -67,7 +67,9 @@ type procScan struct {
 	// denied is the first permission error met while reading processes or their sockets.
 	denied error
 	// cut is set when the deadline stopped the scan or the namespace reads before the end.
-	cut bool
+	cut           bool
+	socketLimited bool // a namespace TCP table exceeded the byte budget
+	udpLimited    bool // only listeners depend on UDP tables
 }
 
 type nsMember struct {
