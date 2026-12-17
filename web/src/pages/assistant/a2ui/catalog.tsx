@@ -2,10 +2,12 @@ import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui
 import { Catalog } from '@a2ui/web_core';
 import { BASIC_FUNCTIONS } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
+import { Info } from 'lucide-react';
 import { z } from 'zod';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Tooltip } from '../../../ui/Tooltip';
 import { chartRanges, EvidenceContext } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
@@ -90,19 +92,26 @@ const StatApi = {
 };
 
 // The figure itself stays in the text color; its tone is a dot by the label, so a row of figures reads calmly.
-const Stat = createComponentImplementation(StatApi, ({ props }) => (
-  <div data-tile className="flex min-w-[7.5rem] flex-[1_1_8rem] flex-col gap-0.5 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2">
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-      {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
-      <span className="truncate">{props.label}</span>
-    </span>
-    <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
-      {display(props.value)}
-      {props.unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
-    </span>
-    <span className="min-h-4 text-xs leading-4 text-dim">{props.hint}</span>
-  </div>
-));
+const Stat = createComponentImplementation(StatApi, ({ props }) => {
+  const hint = props.hint?.trim();
+  const tile = (
+    <div data-tile tabIndex={hint ? 0 : undefined}
+      className="flex min-w-[7.5rem] flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+        {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
+        <span className="truncate">{props.label}</span>
+        {hint && <Info size={13} aria-hidden className="ml-auto shrink-0 text-dim" />}
+      </span>
+      <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
+        {display(props.value)}
+        {props.unit && <span className="ml-1 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
+      </span>
+    </div>
+  );
+  return hint ? (
+    <Tooltip content={<span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{hint}</span>}>{tile}</Tooltip>
+  ) : tile;
+});
 
 const BadgeApi = {
   name: 'Badge',
