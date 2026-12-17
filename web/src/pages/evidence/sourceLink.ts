@@ -62,6 +62,29 @@ function readString(record: ArgsRecord, ...keys: string[]): string | null {
   return recordedText(record, ...keys)?.trim() ?? null;
 }
 
+// Only project complete search hits. An unparseable archive must stay readable as raw text.
+export function recordedTraces(tool: string, text: string) {
+  if (tool !== 'query_traces') return null;
+  const record = asRecord(text.slice(0, text.lastIndexOf('}') + 1));
+  if (!record || !Array.isArray(record.traces) || record.returned !== record.traces.length) return null;
+  const rows = [];
+  for (const hit of record.traces) {
+    const row = asRecord(hit);
+    if (!row) return null;
+    const id = readString(row, 'trace_id');
+    const start = readString(row, 'start');
+    const duration = readNumber(row, 'duration_ms');
+    const spans = readNumber(row, 'span_count');
+    const errors = readNumber(row, 'error_spans');
+    if (!id || !start || !Number.isFinite(Date.parse(start)) || duration === null || duration < 0 ||
+      spans === null || errors === null || !Number.isInteger(spans) || !Number.isInteger(errors) ||
+      errors < 0 || errors > spans) return null;
+    rows.push({ id, start, duration, spans, errors, service: readString(row, 'root_service'),
+      operation: readString(row, 'root_operation') });
+  }
+  return { rows, source: readString(record, 'source'), note: readString(record, 'note') };
+}
+
 // Keep the stored JSON and any protocol note intact. Only project actual log lines, never patterns.
 export function recordedLogs(tool: string, text: string) {
   if (tool !== 'query_logql' && tool !== 'log_samples') return null;

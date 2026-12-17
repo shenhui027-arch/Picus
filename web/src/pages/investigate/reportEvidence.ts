@@ -28,13 +28,16 @@ export const evidenceQuery = (reportId: number, stepId: number) => ({
 });
 
 export function evidenceRecord(ref: string, step: EvidenceRecord['step'], item?: Evidence, citedText?: string, availability?: EvidenceRecord['availability']): EvidenceItem {
+  // A trace search returns a JSON object. Some older records repeat the finding in the result field.
+  const summaryOnly = availability === 'summary' || (step.name === 'query_traces' && !step.full_result &&
+    !step.truncated && step.status === 'ok' && !!step.summary && step.result === step.summary && !step.result.trimStart().startsWith('{'));
   return {
     ref, stepId: step.id, tool: step.name, args: step.arguments, at: step.started_at ?? '',
     durationMs: step.duration_ms, status: step.status, redacted: step.redacted,
     truncated: availability ? availability === 'truncated' : step.truncated,
-    summaryOnly: availability === 'summary',
+    summaryOnly,
     summary: item?.finding || step.summary || step.error || '',
-    result: availability === 'summary' ? undefined : step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
+    result: summaryOnly ? undefined : step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
     conclusion: step.concluded ? step.result : undefined,
     citedText: citedText || item?.finding,
     source: item?.source,

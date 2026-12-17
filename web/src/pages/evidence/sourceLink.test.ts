@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { sourceLinkFor, supportingLines } from './sourceLink';
+import { evidenceRecord } from '../investigate/reportEvidence';
+import { recordedTraces, sourceLinkFor, supportingLines } from './sourceLink';
 
 const AT = '2026-11-25T10:00:00Z';
+
+it('keeps the archived trace search distinct from its finding and only projects intact hits', () => {
+  const step = { id: 3, ref: 'E3', name: 'query_traces', arguments: { service: 'payment' },
+    duration_ms: 15, status: 'ok', truncated: false, summary: 'one error', result: 'one error' };
+  const row = { trace_id: '0123456789abcdef0123456789abcdef', root_service: 'checkout', root_operation: 'POST /checkout',
+    start: AT, duration_ms: 12.345, span_count: 4, error_spans: 2 };
+  const raw = JSON.stringify({ returned: 1, traces: [row] });
+  const item = evidenceRecord('E3', { ...step, concluded: true, full_result: raw });
+  expect(item.result).toBe(raw);
+  expect(recordedTraces(item.tool, item.result!)?.rows).toEqual([{
+    id: row.trace_id, service: 'checkout', operation: 'POST /checkout', start: AT, duration: 12.345, spans: 4, errors: 2,
+  }]);
+  expect(evidenceRecord('E3', step)).toMatchObject({ summaryOnly: true, result: undefined });
+  expect(evidenceRecord('E3', { ...step, result: raw }).result).toBe(raw);
+  expect(recordedTraces(item.tool, '{"returned":0,"traces":[]}')?.rows).toEqual([]);
+  expect(recordedTraces(item.tool, raw.slice(0, -1))).toBeNull();
+  expect(recordedTraces(item.tool, JSON.stringify({ returned: 1, traces: [{ ...row, duration_ms: null }] }))).toBeNull();
+  expect(recordedTraces('get_trace', raw)).toBeNull();
+});
 
 describe('sourceLinkFor', () => {
   it('maps metrics tools with explicit window to Explore metrics tab', () => {
