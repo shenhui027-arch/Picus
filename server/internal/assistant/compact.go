@@ -246,8 +246,26 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 		}
 		// Pure visual answers carry a bounded tool note. Never place raw chart series
 		// into the model history or leave adjacent user messages after a chart.
-		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming) {
-			continue
+		if msg.Role == "assistant" {
+			if msg.Status == statusStreaming {
+				continue
+			}
+			if msg.Status == statusFailed || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil) {
+				// A model can fail after showing a figure. Keep the successful display
+				// notes alone, never its unfinished prose, reasoning or failed calls.
+				var displays []agent.Step
+				if msg.RunID != nil {
+					for _, step := range byRun[*msg.RunID] {
+						if isDisplayStep(step) {
+							displays = append(displays, step)
+						}
+					}
+				}
+				if len(displays) > 0 {
+					t.messages = append(t.messages, llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(toolNote(displays))})
+				}
+				continue
+			}
 		}
 		e := llm.Message{Role: llm.RoleUser, Text: msg.Content}
 		if msg.Role == "user" {
@@ -265,9 +283,6 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 			}
 			if msg.Question != nil {
 				note += msg.Question.note()
-			}
-			if strings.TrimSpace(e.Text+note) == "" {
-				continue
 			}
 			// The thinking goes along as stored where the model takes it back across turns; the llm
 			// client still decides, by the model's profile, what of it is sent.

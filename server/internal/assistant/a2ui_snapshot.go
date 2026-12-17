@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	a2uiMaxSnapshotBytes = 256 << 10 // complete step arguments including repeated snapshots
+	a2uiMaxSnapshotBytes = 256 << 10 // combined evidence in one step
 	a2uiMaxSeries        = 8
 )
 
@@ -32,11 +32,7 @@ type uiSnapshot struct {
 
 // snapshotUI runs after checkShowUI has validated the catalog, tree and query budget.
 // Nothing is published until every requested figure can be reproduced from its own data.
-func (m *Module) snapshotUI(ctx context.Context, user auth.User, raw json.RawMessage) (json.RawMessage, error) {
-	var args showUIArgs
-	if json.Unmarshal(raw, &args) != nil {
-		return nil, &agent.UserError{Message: "界面参数无效，请检查 components"}
-	}
+func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs) (json.RawMessage, error) {
 	type window struct {
 		query string
 		start int64
@@ -59,6 +55,9 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, raw json.RawMes
 			continue
 		}
 		_ = json.Unmarshal(component["id"], &id)
+		if !args.visible[id] {
+			continue
+		}
 		_ = json.Unmarshal(component["kind"], &kind)
 		_ = json.Unmarshal(component["range"], &span)
 		seconds := map[string]int64{"": 3600, "15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}[span]
@@ -85,15 +84,39 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, raw json.RawMes
 		if len(snapshot.Items) > 1 && (name == "Sparkline" || kind == "gauge" || kind == "progress") {
 			return nil, &agent.UserError{Message: fmt.Sprintf("界面未显示，components[%d] 只能显示一条序列，请用聚合或筛选减少序列", i)}
 		}
+		if kind == "bar" || kind == "stacked_bar" || kind == "pie" || kind == "donut" {
+			var legend string
+			_ = json.Unmarshal(component["legend"], &legend)
+			labels := map[string]bool{}
+			positive := false
+			for _, series := range snapshot.Items {
+				label := displayLegend(legend, series.Labels)
+				if labels[label] {
+					return nil, &agent.UserError{Message: fmt.Sprintf("components[%d] 产生同名序列，请调整图例或聚合查询", i)}
+				}
+				labels[label] = true
+				if kind == "pie" || kind == "donut" {
+					for j := len(series.Points) - 1; j >= 0; j-- {
+						if value, ok := series.Points[j][1].(float64); ok {
+							if value < 0 {
+								return nil, &agent.UserError{Message: "饼图不能包含负数，请换用柱状图"}
+							}
+							positive = positive || value > 0
+							break
+						}
+					}
+				}
+			}
+			if (kind == "pie" || kind == "donut") && !positive {
+				return nil, &agent.UserError{Message: "各项均为零，无法计算占比，请换用柱状图"}
+			}
+		}
 		presentation.Snapshots[id] = snapshot
 	}
 	if len(cache) == 0 {
-		return raw, nil
+		return nil, nil
 	}
-	out, err := json.Marshal(struct {
-		showUIArgs
-		Presentation uiPresentation `json:"presentation"`
-	}{args, presentation})
+	out, err := json.Marshal(presentation)
 	if err != nil || len(out) > a2uiMaxSnapshotBytes {
 		return nil, &agent.UserError{Message: "界面快照过大，请减少组件或用聚合减少序列后重试"}
 	}

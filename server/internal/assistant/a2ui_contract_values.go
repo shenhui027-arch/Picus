@@ -136,13 +136,30 @@ func (n uiNode) check() error {
 			if err := n.source("query", "items"); err != nil {
 				return err
 			}
-			if c["kind"] == "pie" || c["kind"] == "donut" {
-				items, _ := c["items"].([]any)
-				for i, item := range items {
-					if item.(map[string]any)["value"].(float64) < 0 {
+			pie := c["kind"] == "pie" || c["kind"] == "donut"
+			items, _ := c["items"].([]any)
+			seen := map[[2]string]bool{}
+			positive := false
+			for i, item := range items {
+				row := item.(map[string]any)
+				label := row["label"].(string)
+				series, _ := row["series"].(string)
+				value := row["value"].(float64)
+				if pie {
+					series = ""
+					if value < 0 {
 						return fmt.Errorf("%s.items[%d].value 不能是负数", n.path, i)
 					}
+					positive = positive || value > 0
 				}
+				key := [2]string{strings.TrimSpace(label), strings.TrimSpace(series)}
+				if seen[key] {
+					return fmt.Errorf("%s.items[%d] 分类与系列重复，请区分名称", n.path, i)
+				}
+				seen[key] = true
+			}
+			if pie && len(items) > 0 && !positive {
+				return fmt.Errorf("%s.items 各项均为零，无法计算占比，请换用柱状图", n.path)
 			}
 		case "gauge", "progress":
 			return n.source("query", "value")

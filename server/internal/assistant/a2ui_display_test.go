@@ -52,6 +52,14 @@ func TestReportFiguresFollowVisibleTree(t *testing.T) {
 	if got := p.reportFigures(); len(got) != 2 || got[0]["id"] != "b" || got[1]["id"] != "a" {
 		t.Fatalf("wrong order: %v", got)
 	}
+	p.args.Data = map[string]any{"rows": []any{map[string]any{"title": "CPU"}, map[string]any{"title": "RAM"}}}
+	b["label"] = map[string]any{"@path": "title"}
+	root["children"] = map[string]any{"componentId": "b", "path": "/rows"}
+	p.args.Components = []map[string]any{root, b}
+	if got := p.reportFigures(); len(got) != 2 || got[0]["label"] != "CPU" || got[1]["label"] != "RAM" {
+		t.Fatalf("template labels: %v", got)
+	}
+	p.args.Components = []map[string]any{a, root, b}
 	root["children"] = []string{"a"}
 	if got := p.reportFigures(); len(got) != 0 {
 		t.Fatal("published a malformed tree with hidden figures")
@@ -127,6 +135,20 @@ func TestDisplayReplayAndConversion(t *testing.T) {
 	var saved bool
 	if err := testPool.QueryRow(t.Context(), `SELECT presentation IS NOT NULL AND NOT (arguments::jsonb ? 'presentation') FROM agent_steps WHERE run_id=$1 AND name='show_ui'`, *reply.RunID).Scan(&saved); err != nil || !saved {
 		t.Fatalf("evidence isolation: %v", err)
+	}
+	for _, status := range []string{statusComplete, statusFailed} {
+		visual := Message{ID: reply.ID, Role: "assistant", Status: status, RunID: reply.RunID}
+		if status == statusFailed {
+			visual.Content = "unfinished draft"
+		}
+		turns, err := m.renderHistory(t.Context(), []Message{visual}, 0, true)
+		if err != nil || len(turns) != 1 || len(turns[0].messages) != 1 {
+			t.Fatalf("missing visual history: %v", err)
+		}
+		note := turns[0].messages[0].Text
+		if !strings.Contains(note, showUITool) || strings.Contains(note, "19.25") || strings.Contains(note, "unfinished") {
+			t.Fatal("visual history must contain only the display summary")
+		}
 	}
 	path := fmt.Sprintf("/api/v1/assistant/conversations/%d/report", conv.ID)
 	status, raw := api(t, "olivia", "POST", path, map[string]any{"template_key": pages.GeneralAnalysisKey, "message_id": reply.ID})

@@ -13,6 +13,20 @@ function sourceValid(name: string, props: Json) {
   if ('range' in props || 'legend' in props) return false;
   if (name === 'Sparkline') return key === 'values' && Array.isArray(props.values) && props.values.length >= 2;
   if (name === 'BarList') return key === 'items' && Array.isArray(props.items) && props.items.length > 0;
+  if (key === 'items' && Array.isArray(props.items)) {
+    const pie = props.kind === 'pie' || props.kind === 'donut';
+    const labels = new Set<string>();
+    let positive = false;
+    for (const item of props.items) {
+      if (!isObject(item) || typeof item.label !== 'string' || typeof item.value !== 'number') return false;
+      if (pie && item.value < 0) return false;
+      positive ||= item.value > 0;
+      const name = JSON.stringify([item.label.trim(), pie ? '' : String(item.series ?? '').trim()]);
+      if (labels.has(name)) return false;
+      labels.add(name);
+    }
+    if (pie && !positive) return false;
+  }
   switch (props.kind) {
     case 'progress':
     case 'gauge': return key === 'value';
@@ -41,8 +55,11 @@ function safeBindings(value: unknown, depth = 0): boolean {
 function validProps(name: string, props: Json, catalog: typeof assistantCatalog) {
   const schema = catalog.components.get(name)?.schema;
   if (!schema || !safeBindings(props)) return false;
-  const parsed = schema.safeParse(props);
-  if (!parsed.success || Object.keys(props).some(key => !Object.hasOwn(parsed.data, key))) return false;
+  // Layout weight is shared by every node, including Picus catalog components.
+  const { weight, ...fields } = props;
+  if (weight !== undefined && (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0)) return false;
+  const parsed = schema.safeParse(fields);
+  if (!parsed.success || Object.keys(fields).some(key => !Object.hasOwn(parsed.data, key))) return false;
   if (name === 'Chart' || name === 'Sparkline' || name === 'BarList') return sourceValid(name, props);
   if (name === 'Timeline') return ('incident' in props) !== ('items' in props);
   if (name === 'Table' && Array.isArray(props.rows)) {
@@ -68,6 +85,32 @@ function templateRows(rows: unknown[], data: Json | undefined, path: string): un
     children.push(...value);
   }
   return children;
+}
+
+// The SDK requires UAX #31 identifiers. Older turns and tool responses use
+// IDs such as cpu-1. Remap references only in the renderer, never in the audit record.
+export function rendererSurface(args: UiArgs) {
+  const originals = new Map<string, string>();
+  const names = new Map<string, string>();
+  const used = new Set(args.components.map(c => String(c.id)));
+  let next = 0;
+  for (const id of used) {
+    if (/^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(id)) continue;
+    let key: string;
+    do { key = '_picus_' + next++; } while (used.has(key));
+    names.set(id, key);
+    originals.set(key, id);
+  }
+  const ref = (value: unknown) => typeof value === 'string' ? names.get(value) ?? value : value;
+  const render = names.size === 0 ? args : { ...args, components: args.components.map(c => {
+    const node: Json = { ...c };
+    for (const field of ['id', 'child', 'trigger', 'content']) if (field in c) node[field] = ref(c[field]);
+    if (Array.isArray(c.children)) node.children = c.children.map(ref);
+    if (isObject(c.children)) node.children = { ...c.children, componentId: ref(c.children.componentId) };
+    if (Array.isArray(c.tabs)) node.tabs = c.tabs.map(tab => isObject(tab) ? { ...tab, child: ref(tab.child) } : tab);
+    return node;
+  }) };
+  return { render, names, originals };
 }
 
 /** Validate reachable definitions only. Repeated references cannot expand a DAG into a tree of copies. */

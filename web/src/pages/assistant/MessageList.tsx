@@ -184,7 +184,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
   const hasPublishBanner = Boolean((live && livePageState) || message.page_fallback || publishFailure);
-  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question);
+  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question) || message.steps?.some(isShowUi) === true;
   const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
   const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
 

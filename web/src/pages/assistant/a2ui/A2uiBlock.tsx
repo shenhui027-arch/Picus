@@ -6,6 +6,7 @@ import { ErrorBoundary, lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { A2uiFallback, A2uiPlaceholder } from './A2uiPlaceholder';
 import { assistantCatalog } from './catalog';
 import type { Step } from '../types';
+import { rendererSurface } from './surface';
 import { projectPanels, type Panel } from './panels';
 import { EvidenceContext } from './evidence';
 import { useA2uiReply } from './context';
@@ -57,9 +58,11 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
 
   // The processor owns only this step. Discard async actions after an update or unmount.
   const json = JSON.stringify(args);
-  const { processor, interactive } = useMemo(() => {
-    const triggers = modalTriggers(args);
-    const interactive = args.components.some(c => c.component === 'Button' && !triggers.has(String(c.id)));
+  const { processor, interactive, snapshots } = useMemo(() => {
+    const { render, names, originals } = rendererSurface(args);
+    const snapshots = new Map([...evidence].map(([key, value]) => [names.get(key) ?? key, value]));
+    const triggers = modalTriggers(render);
+    const interactive = render.components.some(c => c.component === 'Button' && !triggers.has(String(c.id)));
     const processor: MessageProcessor<ReactCatalogComponent> = new MessageProcessor([catalog], action => {
       if (active.current?.processor !== processor || !active.current.send || triggers.has(action.sourceComponentId)) return;
       const surface = processor.model.surfacesMap.get(action.surfaceId);
@@ -67,13 +70,13 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
       active.current.send(actionMessage({
         name: action.name, label: actionLabel(surface, action), context: action.context,
         source: {
-          step_id: id, component_id: action.sourceComponentId, panel_id: args.panel_id,
+          step_id: id, component_id: originals.get(action.sourceComponentId) ?? action.sourceComponentId, panel_id: args.panel_id,
           evidence: [...evidence].map(([component_id, { start, end, source }]) => ({ component_id, start, end, source })),
         },
       }));
     });
-    processor.processMessages(surfaceMessages(args) as unknown as ProcessableMessagePayload);
-    return { processor, interactive };
+    processor.processMessages(surfaceMessages(render) as unknown as ProcessableMessagePayload);
+    return { processor, interactive, snapshots };
   }, [catalog, id, json]);
 
   useLayoutEffect(() => {
@@ -83,7 +86,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
 
   return (
     <MarkdownComponentContext.Provider value={TextMarkdown}>
-      <EvidenceContext.Provider value={evidence}>
+      <EvidenceContext.Provider value={snapshots}>
         <div className="picus-a2ui ui-reveal flex flex-col gap-3" data-idle={onAction || historical ? undefined : ''}>
           {[...processor.model.surfacesMap.values()].map(surface => (
             <A2uiSurface key={surface.id} surface={surface} />

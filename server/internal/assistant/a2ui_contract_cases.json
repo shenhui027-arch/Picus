@@ -1,4 +1,9 @@
 {
+  "rendererIds": {"valid":true,"args":{"components":[{"id":"root","component":"Row","children":["cpu-1","_picus_0","a.b","0"]},{"id":"cpu-1","component":"Text","text":"A"},{"id":"_picus_0","component":"Text","text":"B"},{"id":"a.b","component":"Text","text":"C"},{"id":"0","component":"Text","text":"D"}]}},
+  "zeroPie": {"valid":false,"args":{"components":[{"id":"root","component":"Chart","kind":"pie","items":[{"label":"A","value":0}]}]}},
+  "duplicateCategories": {"valid":false,"args":{"components":[{"id":"root","component":"Chart","kind":"bar","items":[{"label":"A","value":40},{"label":"A","value":50}]}]}},
+  "weighted": {"valid":true,"args":{"components":[{"id":"root","component":"Row","children":["plot"]},{"id":"plot","component":"Chart","weight":1,"kind":"gauge","value":0}]}},
+  "badWeight": {"valid":false,"args":{"components":[{"id":"root","component":"Chart","weight":-1,"kind":"gauge","value":0}]}},
   "single": {"valid":true,"args":{"components":[{"id":"root","component":"Chart","kind":"bar","title":"OnlyChart","items":[{"label":"Test","value":12}]}]}},
   "sibling": {"valid":false,"args":{"components":[{"id":"root","component":"Column","children":["a","b"]},{"id":"a","component":"Column","children":["plot"]},{"id":"b","component":"Row","children":["plot"]},{"id":"plot","component":"Chart","kind":"bar","title":"OnlyChart","items":[{"label":"Test","value":12}]}]}},
   "repeated": {"valid":false,"args":{"components":[{"id":"root","component":"Column","children":["plot","plot"]},{"id":"plot","component":"Chart","kind":"bar","title":"OnlyChart","items":[{"label":"Test","value":12}]}]}},

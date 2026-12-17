@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -197,18 +198,21 @@ func (p uiPanel) reportFigures() []map[string]any {
 	if err != nil {
 		return nil
 	}
-	args, problems := checkShowUI(raw)
+	var figures []map[string]any
+	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
+		c := maps.Clone(node.props)
+		c["id"], c["component"] = id, node.name
+		for _, key := range []string{"title", "label"} {
+			if binding, ok := c[key].(map[string]any); ok {
+				path, _ := binding["@path"].(string)
+				v, _ := resolveUIPath(p.args.Data, base, path)
+				c[key], _ = v.(string)
+			}
+		}
+		figures = append(figures, c)
+	})
 	if len(problems) != 0 {
 		return nil
-	}
-	byID := make(map[string]map[string]any, len(p.args.Components))
-	for _, c := range p.args.Components {
-		id, _ := c["id"].(string)
-		byID[id] = c
-	}
-	var figures []map[string]any
-	for _, id := range args.figureIDs {
-		figures = append(figures, byID[id])
 	}
 	return figures
 }

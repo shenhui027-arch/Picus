@@ -220,6 +220,14 @@ var a2uiCatalog = map[string]uiFields{
 }
 
 func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
+	visible := map[string]bool{}
+	args, problems := inspectUI(raw, func(id string, _ uiNode, _ any) { visible[id] = true })
+	args.visible = visible
+	return args, problems
+}
+
+// A report can materialize chart labels in the same row scope as the renderer.
+func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArgs, []string) {
 	var args showUIArgs
 	if len(raw) > a2uiMaxBytes {
 		return args, []string{fmt.Sprintf("参数有 %d 字节，超过上限 %d；请精简组件或拆成两次调用", len(raw), a2uiMaxBytes)}
@@ -296,7 +304,7 @@ func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
 	if len(problems) != 0 {
 		return args, problems
 	}
-	if err := checkA2UITree(nodes, obj["data"], &args); err != nil {
+	if err := checkA2UITree(nodes, obj["data"], figure); err != nil {
 		return args, []string{err.Error()}
 	}
 	// Preserve the submitted component JSON for the snapshot and step record.

@@ -71,7 +71,7 @@ const showUISchema = `{
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
-	figureIDs  []string                     // reachable, nonempty subtrees in presentation order
+	visible    map[string]bool              // figure IDs with at least one rendered instance
 	PanelID    string                       `json:"panel_id,omitempty"`
 	Components []map[string]json.RawMessage `json:"components"`
 	Data       json.RawMessage              `json:"data,omitempty"`
@@ -113,7 +113,7 @@ func a2uiTitle(args showUIArgs) string {
 
 // showing is the show_ui tool of one reply: it counts the interfaces shown.
 type showing struct {
-	snapshot func(context.Context, auth.User, json.RawMessage) (json.RawMessage, error)
+	snapshot func(context.Context, auth.User, showUIArgs) (json.RawMessage, error)
 	mu       sync.Mutex
 	shown    int
 }
@@ -138,13 +138,11 @@ func (s *showing) tool() agent.Tool {
 			}
 			// Serialize validation of the reply budget and its bounded queries. A failed
 			// snapshot never consumes a slot or publishes a provisional panel.
-			var record struct{ Presentation json.RawMessage }
+			var evidence json.RawMessage
 			if s.snapshot != nil {
-				resolved, err := s.snapshot(ctx, user, raw)
+				var err error
+				evidence, err = s.snapshot(ctx, user, args)
 				if err != nil {
-					return agent.ToolResult{}, err
-				}
-				if err := json.Unmarshal(resolved, &record); err != nil {
 					return agent.ToolResult{}, err
 				}
 			}
@@ -153,7 +151,7 @@ func (s *showing) tool() agent.Tool {
 			if title := a2uiTitle(args); title != "" {
 				summary += "：" + title
 			}
-			return agent.ToolResult{Presentation: record.Presentation, Content: "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。", Summary: summary}, nil
+			return agent.ToolResult{Presentation: evidence, Content: "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。", Summary: summary}, nil
 		},
 	}
 }

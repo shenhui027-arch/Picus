@@ -19,6 +19,15 @@ import (
 	"picus/internal/telemetry"
 )
 
+func checkedUI(t *testing.T, raw string) showUIArgs {
+	t.Helper()
+	args, issues := checkShowUI(json.RawMessage(raw))
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	return args
+}
+
 func TestSnapshotUIFreezesOneWindowAndReusesQueries(t *testing.T) {
 	var calls atomic.Int32
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,21 +52,18 @@ func TestSnapshotUIFreezesOneWindowAndReusesQueries(t *testing.T) {
 		{"id":"rank","component":"BarList","query":"rate(x[$__rate_interval])","range":"15m"}],
 		"data":{"note":"keep"}}`
 	before := time.Now().Unix()
-	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, json.RawMessage(args))
+	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, args))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		showUIArgs
-		Presentation uiPresentation `json:"presentation"`
-	}
+	var got uiPresentation
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	snapshots := got.Presentation.Snapshots
+	snapshots := got.Snapshots
 	line, spark, rank := snapshots["line"], snapshots["spark"], snapshots["rank"]
-	if calls.Load() != 2 || got.Presentation.Version != 1 || len(snapshots) != 3 ||
-		len(got.Components) != 4 || string(got.Data) != `{"note":"keep"}` || strings.Contains(string(raw), prom.URL) ||
+	if calls.Load() != 2 || got.Version != 1 || len(snapshots) != 3 ||
+		strings.Contains(string(raw), prom.URL) ||
 		line.End < before || line.End > time.Now().Unix() || line.End-line.Start != 3600 ||
 		line.End != rank.End || rank.End-rank.Start != 900 || !reflect.DeepEqual(line, spark) ||
 		line.Query != "rate(x[$__rate_interval])" || line.Source != "Prometheus" || len(line.Items) != 1 ||
@@ -81,6 +87,9 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 		user             auth.User
 		requests         int32
 	}{
+		{"negative pie", strings.Replace(single, "line", "pie", 1), strings.Replace(valid, `"1"`, `"-1"`, 1), viewer, 1},
+		{"zero donut", strings.Replace(single, "line", "donut", 1), strings.Replace(valid, `"1"`, `"0"`, 1), viewer, 1},
+		{"duplicate labels", strings.Replace(single, "line", "bar", 1), valid + "," + valid, viewer, 1},
 		{"role", single, valid, auth.User{}, 0},
 		{"password change", single, valid, auth.User{Role: "admin", MustChangePassword: true}, 0},
 		{"sensitive query", strings.Replace(single, "up", `up{password=\"private-test-marker\"}`, 1), valid, viewer, 0},
@@ -113,7 +122,7 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 			defer prom.Close()
 			m := &Module{}
 			m.UseMetrics(telemetry.New(config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}, nil))
-			raw, err := m.snapshotUI(t.Context(), tc.user, json.RawMessage(tc.args))
+			raw, err := m.snapshotUI(t.Context(), tc.user, checkedUI(t, tc.args))
 			var userErr *agent.UserError
 			if calls.Load() != tc.requests || raw != nil || !errors.As(err, &userErr) ||
 				strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), prom.URL) {
@@ -126,8 +135,15 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 func TestSnapshotUIStaticNeedsNoSource(t *testing.T) {
 	const static = `{"components":[{"id":"root","component":"Chart","kind":"gauge","value":0}]}`
 	m := &Module{}
-	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, json.RawMessage(static))
-	if err != nil || string(raw) != static {
+	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, static))
+	if err != nil || raw != nil {
 		t.Fatalf("static = %s, error=%v", raw, err)
+	}
+}
+
+func TestNoQueryForEmptyTemplate(t *testing.T) {
+	args := checkedUI(t, `{"components":[{"id":"root","component":"List","children":{"componentId":"p","path":"/rows"}},{"id":"p","component":"Chart","kind":"line","query":"up"}],"data":{"rows":[]}}`)
+	if data, err := (&Module{}).snapshotUI(t.Context(), auth.User{}, args); err != nil || data != nil {
+		t.Fatalf("empty template queried: %s %v", data, err)
 	}
 }
