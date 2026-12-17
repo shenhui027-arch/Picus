@@ -2,13 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Shrink } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { fullTokens } from '../../lib/tokens';
 import { Badge, Button, Drawer, Expand, StackBar, Tooltip, type ChartSegment } from '../../ui';
 import { useSkills } from '../skills/api';
 import { fetchStep, useAssistantTools } from './api';
-import { contextParts, contextPercent } from './ContextRing';
+import { contextParts } from './ContextRing';
 import type { ShownMessage } from './MessageList';
 import { ModelCalls } from './ModelCalls';
 import { stepDuration } from './StepRow';
@@ -73,7 +73,7 @@ function WindowUsage({ usage, capacity, replied }: Pick<DetailsProps, 'usage' | 
   return (
     <section className="px-4 pt-1 pb-3">
       <div className="flex items-baseline justify-between gap-2 text-sm">
-        <strong className="font-medium text-fg">{t('usage.used')} {used !== undefined && capacity > 0 && contextPercent(used / capacity)}</strong>
+        <strong className="font-medium text-fg">{t('usage.used')} {used !== undefined && capacity > 0 && formatPercent(used / capacity)}</strong>
         <span>{used === undefined ? '—' : t('context.tokens', { value: fullTokens(used) })}</span>
       </div>
       {segments.length
@@ -95,7 +95,7 @@ function WindowUsage({ usage, capacity, replied }: Pick<DetailsProps, 'usage' | 
                   <span className="size-2.5 shrink-0 rounded-sm" style={{ background: color }} aria-hidden />{label}
                 </dt>
                 <dd className="m-0 text-right">{fullTokens(value)}</dd>
-                <dd className="m-0 text-right text-fg">{capacity > 0 ? contextPercent(value / capacity) : '—'}</dd>
+                <dd className="m-0 text-right text-fg">{capacity > 0 ? formatPercent(value / capacity) : '—'}</dd>
               </div>
             ))}
           </dl>

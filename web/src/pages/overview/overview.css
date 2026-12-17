@@ -166,10 +166,6 @@
   font-size: 13px;
 }
 
-.overview-meters > span {
-  width: 66px;
-}
-
 .overview-meters > span > span:first-child {
   font-size: 12px;
 }

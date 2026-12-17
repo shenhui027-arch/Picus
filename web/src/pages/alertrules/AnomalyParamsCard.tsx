@@ -13,7 +13,7 @@ import {
   type FieldChange,
   type SaveResult,
 } from '../../lib/catalog';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { useCanOperate } from '../../lib/session';
 import {
   Badge,
@@ -58,11 +58,6 @@ import {
 } from './anomalyEdit';
 import { anomalyProfilesDir, anomalyRulesDir, useRulesRefresh, type AnomalyInfo, type SeverityLevel } from './api';
 
-/** Formats a [0, 1] coverage ratio as a percentage string without the `%` suffix. */
-export function formatCoveragePercent(ratio: number): string {
-  return formatNumber(Math.round(ratio * 1000) / 10, { maximumFractionDigits: 1 });
-}
-
 type EditScope = 'rule' | 'profile';
 
 const missing = <span className="text-dim">—</span>;
@@ -98,7 +93,7 @@ function useAnomalyRuleFields(unit: string): FieldSpec[] {
     {
       path: 'growth.min_rise_ratio',
       label: t('anomaly.edit.growthMinRise'),
-      format: v => (typeof v === 'number' ? `${fractionToPercent(v)}%` : String(v ?? '')),
+      format: v => (typeof v === 'number' ? formatPercent(v) : String(v ?? '')),
     },
     { path: 'growth.day_window', label: t('anomaly.edit.growthDayWindow') },
     { path: 'signal.expr', label: t('anomaly.edit.signalExpr') },
@@ -120,7 +115,7 @@ function useAnomalyProfileFields(category: string): FieldSpec[] {
     {
       path: 'baseline.min_coverage',
       label: t('anomaly.field.coverage'),
-      format: v => (typeof v === 'number' ? `${fractionToPercent(v)}%` : String(v ?? '')),
+      format: v => (typeof v === 'number' ? formatPercent(v) : String(v ?? '')),
     },
     { path: 'seasonal.weekly', label: t('anomaly.field.weekly'), format: v => (v ? t('anomaly.edit.weeklyOn') : t('anomaly.field.weeklyOff')) },
     { path: 'seasonal.window', label: t('anomaly.edit.weeklyWindow') },
@@ -141,7 +136,7 @@ function useAnomalyProfileFields(category: string): FieldSpec[] {
     {
       path: 'growth.min_rise_ratio',
       label: t('anomaly.edit.growthMinRise'),
-      format: v => (typeof v === 'number' ? `${fractionToPercent(v)}%` : String(v ?? '')),
+      format: v => (typeof v === 'number' ? formatPercent(v) : String(v ?? '')),
     },
     { path: 'growth.day_window', label: t('anomaly.edit.growthDayWindow') },
   ], [t, unit]);
@@ -682,7 +677,7 @@ export function AnomalyParamsCard({
                 <dt className="text-dim">{t('anomaly.field.rise')}</dt>
                 <dd className="m-0 text-fg">
                   {t('anomaly.field.riseValue', {
-                    percent: formatNumber(anomaly.growth.min_rise_ratio * 100, { maximumFractionDigits: 1 }),
+                    percent: formatPercent(anomaly.growth.min_rise_ratio),
                     min: formatUnit(anomaly.absolute_min, anomaly.unit),
                   })}
                 </dd>
@@ -746,7 +741,7 @@ export function AnomalyParamsCard({
 
             <dt className="text-dim">{t('anomaly.field.coverage')}</dt>
             <dd className="m-0 text-fg">
-              {t('anomaly.field.coverageValue', { percent: formatCoveragePercent(anomaly.min_coverage) })}
+              {t('anomaly.field.coverageValue', { percent: formatPercent(anomaly.min_coverage) })}
             </dd>
 
             {!anomaly.growth && (

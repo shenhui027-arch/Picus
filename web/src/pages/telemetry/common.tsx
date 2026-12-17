@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { api, ApiError } from '../../lib/api';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, formatPercent } from '../../lib/format';
 import { fromFieldValue, toFieldValue } from '../../lib/zone';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, Input, Popover, PopoverContent, PopoverTrigger, Tooltip, type Tone } from '../../ui';
@@ -343,18 +343,12 @@ export function formatDuration(ms: number): string {
   return unit(ms / 60_000, 'minute', 1);
 }
 
-/** A ratio between 0 and 1 as a percentage: 0.124 → 12.4%, 0.0002 → 0.02%. */
-export function formatPercent(ratio: number): string {
-  return cachedNumber(ratio, { style: 'percent', maximumFractionDigits: ratio >= 0.1 ? 1 : 2 });
-}
-
 /** Values in a metric panel's unit, short enough for an axis tick. */
 export function formatUnit(value: number, unit: string): string {
   switch (unit) {
     case 'percent':
-      return cachedNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
     case 'ratio':
-      return cachedNumber(value, { style: 'percent', maximumFractionDigits: 2 });
+      return formatPercent(value, unit);
     case 'seconds':
       return formatDuration(value * 1000);
     case 'ms':

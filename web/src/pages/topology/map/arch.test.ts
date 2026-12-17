@@ -399,7 +399,7 @@ describe('buildArchModel and layoutArch', () => {
     expect(arch.model.links.some(l => l.via.some(v => v.from === orphan.key || v.to === orphan.key))).toBe(false);
     expect(arch.model.bands[0].items.map(i => i.key)).toEqual(['workload:keepalived-exporter']);
     for (const exported of [archToSvg(arch, baseExportOptions()), archToDrawio(arch, baseExportOptions())]) {
-      expect(exported).toContain('来源：Picus 拓扑图 · 另有 2 个未接入组件');
+      expect(exported).toContain('来源：Picus 拓扑图 · 另有 2 个组件无拓扑连线');
       expect(exported).not.toContain(orphan.name);
       expect(exported).not.toContain(orphanObserver.name);
     }

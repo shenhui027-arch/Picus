@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
-import { formatDuration } from '../../lib/format';
+import { formatDuration, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -15,7 +15,7 @@ import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents 
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { defaultRangeSeconds, formatDuration as formatLatency, formatPercent, useTimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, formatDuration as formatLatency, useTimeRange } from '../telemetry/common';
 import { fetchServices, identityKey, serviceStatusKey, type ServiceStatus } from '../telemetry/servicesApi';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
@@ -79,6 +79,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
       onRetry={() => void services.refetch()}
       partial={entries.isError || Boolean(services.data?.warnings.length)}
       title={t('common:overview.dashboard.servicesTitle')}
+      hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
       count={total}
       action={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -144,7 +145,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
                 <span className="col-span-2 flex items-center justify-between gap-3 text-xs tabular-nums @[520px]:contents">
                   <span className={cx('whitespace-nowrap tabular-nums @[520px]:text-right @[520px]:text-[13px]', errClass)}>
                     <span className="mr-1 text-dim @[520px]:hidden">{t('common:overview.dashboard.errorRate')}</span>
-                    {service.error_rate !== null ? formatPercent(service.error_rate) : '—'}
+                    {formatPercent(service.error_rate)}
                   </span>
                   <span className="whitespace-nowrap tabular-nums text-muted @[520px]:text-right">
                     <span className="mr-1 text-dim @[520px]:hidden">{t('common:overview.dashboard.latencyP99')}</span>

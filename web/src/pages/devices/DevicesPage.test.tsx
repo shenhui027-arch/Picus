@@ -86,15 +86,15 @@ it('keeps an offline sample out of current usage and distinguishes waiting, abse
   const metrics = { at: '2026-11-24T23:00:00Z', cpu_percent: 97, memory_percent: 0, disk_percent: null, disk_mountpoint: '' };
   const offline: Device = { ...host, status: 'offline', health: 'offline', last_seen_at: '2026-11-24T23:30:00Z', metrics };
   const waiting = { ...offline, id: 28, last_seen_at: null, metrics: null };
-  const warning: Device = { ...host, id: 29, health: 'warn', warning_codes: ['cpu'], last_seen_at: now, metrics: { ...metrics, at: now, cpu_percent: 90 } };
+  const warning: Device = { ...host, id: 29, health: 'warn', warning_codes: ['cpu'], last_seen_at: now, metrics: { ...metrics, at: now, cpu_percent: 90.126789 } };
   const html = await renderHosts([offline, waiting, warning, { ...host, id: 30, last_seen_at: now }]);
   expect(html).toContain(devices.status.offline);
   expect(html).toContain(devices.status.awaiting);
   expect(html).toContain(devices.detail.noMetrics);
   expect(html).toContain('Last sample');
-  expect(html).not.toContain('97%');
-  expect(html).toContain('90%');
-  expect(html).toContain('>0%</span>');
+  expect(html).not.toContain('97.00%');
+  expect(html).toContain('>90.13%</span>');
+  expect(html).toContain('>0.00%</span>');
   expect(html).toContain(devices.values.noData);
 });
 
@@ -141,7 +141,7 @@ it('distinguishes missing metrics from a disconnected host and keeps the two rep
   expect([...offline.matchAll(/<dd>(.*?)<\/dd>/g)].map(match => match[1])).toEqual([
     formatAt('2026-11-25T13:21:54Z', 'UTC'), formatAt('2026-11-25T12:13:49Z', 'UTC'),
   ]);
-  expect(offline).not.toContain('97%');
+  expect(offline).not.toContain('97.00%');
 });
 
 it('counts recorded container states beyond the preview and marks retained rows as historical', async () => {
@@ -209,11 +209,11 @@ it('keeps host snapshots separate from historical readings and matches the exact
     ],
   });
   const html = render('bound');
-  expect(html).toContain('40%');
-  expect(html).toContain('25%');
-  expect(html).not.toContain('91%');
+  expect(html).toContain('40.00%');
+  expect(html).toContain('25.00%');
+  expect(html).not.toContain('91.00%');
   expect(html).toContain(devices.history.gap);
   const ambiguous = render('ambiguous');
   expect(ambiguous).toContain(devices.metrics.unshown.ambiguous);
-  expect(ambiguous).not.toContain('25%');
+  expect(ambiguous).not.toContain('25.00%');
 });

@@ -1,3 +1,4 @@
+import { formatPercentLiteral } from '../../reports/format';
 import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react';
 import { Catalog } from '@a2ui/web_core';
 import { BASIC_FUNCTIONS } from '@a2ui/web_core/catalogs/basic/v1';
@@ -13,8 +14,9 @@ import { chartRanges, EvidenceContext, RankingWarnings } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
+import { LayoutContext } from './context';
 import { IconView } from './icons';
-import { catalogId, statReading } from './format';
+import { catalogId, statReading, tableReading } from './format';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -66,7 +68,7 @@ const Table = createComponentImplementation(TableApi, ({ props, context }) => {
     return values.length > 0 && values.every(isNumeric);
   });
   return (
-    <div className="overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
+    <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
       <table className="w-full border-collapse text-[13px] leading-5">
         {(props.caption || mismatch) && (
           <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">
@@ -84,8 +86,10 @@ const Table = createComponentImplementation(TableApi, ({ props, context }) => {
         <tbody>
           {props.rows.map((row, r) => (
             <tr key={r} className="border-t border-panel-2 hover:bg-panel-2/35">
-              {props.columns.map((_, c) => (
-                <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : '[overflow-wrap:anywhere]'}`}>{display(row[c]) || '—'}</td>
+              {props.columns.map((column, c) => (
+                <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
+                  <span className="inline-block w-max max-w-64 align-top [overflow-wrap:anywhere]">{tableReading(display(row[c]), column)}</span>
+                </td>
               ))}
             </tr>
           ))}
@@ -148,7 +152,7 @@ const KeyValue = createComponentImplementation(KeyValueApi, ({ props }) => (
     {props.items.map((item, index) => (
       <div key={index} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
         <dt className="text-muted">{item.label}</dt>
-        <dd className="m-0 text-fg tabular-nums">{display(item.value) || '—'}</dd>
+        <dd className="m-0 text-fg tabular-nums">{formatPercentLiteral(display(item.value)) || '—'}</dd>
       </div>
     ))}
   </dl>
@@ -231,7 +235,9 @@ const GridApi = {
   schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().int().min(1).max(4).optional() }),
 };
 
-const Grid = createComponentImplementation(GridApi, ({ props, buildChild }) => <GridView columns={props.columns} kids={drawKids(props.children, buildChild)} />);
+const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => (
+  <GridView mode={useContext(LayoutContext).get(context.componentModel.id)} columns={props.columns} kids={drawKids(props.children, buildChild)} />
+));
 
 const SectionApi = {
   name: 'Section',
@@ -265,8 +271,8 @@ const SummaryApi = {
   }),
 };
 
-const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild }) => (
-  <SummaryView title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
+const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild, context }) => (
+  <SummaryView compact={useContext(LayoutContext).get(context.componentModel.id) === 'compact'} title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
 ));
 
 const CodeBlockApi = {

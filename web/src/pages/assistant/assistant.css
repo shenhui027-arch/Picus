@@ -8,7 +8,7 @@
   height: 100%;
 }
 .assistant-chat[data-variant=panel] { --chat-inset: 16px; }
-.assistant-chat[data-welcome] {
+.assistant-chat[data-variant=page][data-welcome] {
   --chat-measure: 744px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -32,7 +32,22 @@
 .assistant-pane-actions { flex: none; gap: 5px; margin-inline-end: 8px; }
 .assistant-pane-actions:not([data-shown]) { display: none; }
 .assistant-reading { position: relative; flex: 1; min-height: 0; }
-.assistant-content, .assistant-compose, .assistant-examples {
+/* The scrollport owns absolute descendants, including screen-reader labels in charts. */
+.assistant-scroll {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+/* Only one anchor at a time. A late chart can otherwise pull the bottom back up by its own height. */
+.assistant-scroll[data-at-bottom] { overflow-anchor: none; }
+.assistant-chat[data-variant=panel] .assistant-scroll {
+  overscroll-behavior: contain;
+  scrollbar-color: var(--color-line-strong) transparent;
+  scrollbar-width: thin;
+  scrollbar-gutter: auto;
+}
+.assistant-content, .assistant-compose, .assistant-examples, .assistant-note {
   width: 100%;
   max-width: calc(var(--chat-measure) + 2 * var(--chat-inset));
   margin-inline: auto;
@@ -50,17 +65,25 @@
   overflow: hidden;
   scrollbar-gutter: stable both-edges;
 }
-.assistant-chat[data-welcome] .assistant-reading { flex: none; }
-.assistant-chat[data-welcome] .assistant-content { min-height: 0; padding-bottom: 20px; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-reading { flex: none; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-content { min-height: 0; padding-bottom: 20px; }
+.assistant-chat[data-variant=panel][data-welcome] .assistant-content { padding-block: 24px; }
 .assistant-spacer { flex: 1; min-height: 0; }
 .assistant-disclaimer { display: flex; align-items: end; justify-content: center; flex: 1.5; min-height: 64px; padding: 20px 12px; }
-.assistant-welcome { flex: 1; justify-content: center; align-items: start; gap: 18px; }
+.assistant-welcome { flex: none; align-items: start; gap: 18px; overflow-wrap: anywhere; }
+.assistant-chat[data-variant=panel] .assistant-welcome {
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+}
 .assistant-greeting { gap: 13px; }
 .assistant-greeting svg { flex-shrink: 0; }
 .assistant-greeting h2 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 640; letter-spacing: -.02em; text-wrap: balance; }
 .assistant-examples { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 18px; padding-bottom: 8px; }
 .assistant-examples button {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 10px;
   align-items: center;
   padding: 10px;
@@ -74,7 +97,7 @@
 .assistant-examples button svg:last-child { margin-inline-start: auto; opacity: 0; }
 .assistant-examples button:is(:hover, :focus-visible) { color: var(--color-fg); background: var(--color-panel-2); }
 .assistant-examples button:is(:hover, :focus-visible) svg { color: var(--color-accent-fg); opacity: 1; }
-.assistant-welcome .assistant-examples { padding-inline: 0; }
+.assistant-welcome .assistant-examples { padding: 0; }
 
 .assistant-compose { padding-block: 6px 12px; }
 .assistant-composer {
@@ -90,7 +113,7 @@
 .assistant-composer[data-disabled] { border-color: var(--color-line); box-shadow: none; }
 .assistant-field { display: block; padding: 15px 17px 8px; }
 .assistant-field textarea { max-height: min(240px, 30dvh); line-height: 24px; caret-color: var(--color-accent-fg); }
-.assistant-chat[data-welcome] .assistant-field textarea { min-height: 68px; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-field textarea { min-height: 68px; }
 .assistant-toolbar { flex-wrap: wrap; gap: 4px; padding: 4px 10px 10px; }
 .assistant-toolbar .assistant-model { max-width: min(260px, 32cqw); color: var(--color-fg); }
 .assistant-slash {
@@ -178,7 +201,7 @@
   .assistant-convert-label { display: none; }
 }
 @container (width < 560px) {
-  .assistant-compose, .assistant-content, .assistant-examples { padding-inline: 14px; }
+  .assistant-compose, .assistant-content, .assistant-examples, .assistant-note { padding-inline: 14px; }
   .assistant-titlebar { padding-inline: 12px; }
   .assistant-titlebar:has(h1:not(.sr-only)) [data-pane-trigger] span { display: none; }
   .assistant-greeting { gap: 9px; }

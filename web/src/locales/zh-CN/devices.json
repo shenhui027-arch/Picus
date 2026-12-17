@@ -168,7 +168,7 @@
     "host": "主机信息",
     "interfaces": "网卡与 IP",
     "disks": "磁盘",
-    "usageLabel": "{{label}} {{percent}}%",
+    "usageLabel": "{{label}} {{percent}}",
     "diskAt": "磁盘 {{mountpoint}}",
     "up": "已启用",
     "down": "已停用",
@@ -375,9 +375,9 @@
     "changeHint": "按 {{step}} 秒统计，记录首个区间及之后的分级变化。时间为区间结束时间，缺少样本时无法判断实例是否在线。",
     "noTraffic": "请求数为零",
     "noRate": "缺少错误率样本",
-    "high": "错误率 ≥ 5%",
-    "elevated": "错误率 1% 至不足 5%",
-    "low": "错误率低于 1%"
+    "high": "错误率 ≥ 5.00%",
+    "elevated": "错误率 1.00% 至不足 5.00%",
+    "low": "错误率低于 1.00%"
   },
   "metrics": {
     "groupTitle": "指标",
@@ -671,7 +671,7 @@
       },
       "assessment": "指标判定",
       "instanceUnknown": "数据不足",
-      "errorCheck": "错误率达到 1% 时标记异常，达到 5% 时突出显示。",
+      "errorCheck": "错误率达到 1.00% 时标记异常，达到 5.00% 时突出显示。",
       "latencyCheck": "列表中有效 P99 的中位数为 {{median}}，超过其 1.6 倍时标记偏慢。",
       "noMedian": "缺少有效的 P99 样本，无法比较。",
       "window": "观测时段"

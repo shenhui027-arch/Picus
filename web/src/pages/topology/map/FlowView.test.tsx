@@ -100,6 +100,37 @@ it('renders every orphan reason the server can send without crashing', () => {
   expect(render).not.toThrow();
 });
 
+it('keeps hidden links separate from observed orphan reasons without losing components', () => {
+  const api = comp('api');
+  const worker = comp('worker', 'workload');
+  const cache = comp('cache', 'middleware');
+  const store = comp('store', 'middleware');
+  const idle = comp('idle');
+  const untraced = comp('untraced');
+  const map: MapView = {
+    systems: [{ id: 'sys', name: 'shop', derived: true, entry_ids: ['api'] }],
+    components: [api, worker, cache, store, idle, untraced],
+    links: [
+      { from: api.key, to: worker.key, mode: 'sync', evidence: 'tcp', protocol: 'tcp', status: 'ok', edge_ids: ['e1'] },
+      { from: cache.key, to: store.key, mode: 'sync', evidence: 'tcp', protocol: 'tcp', status: 'ok', edge_ids: ['e2'] },
+    ],
+    orphans: [{ key: idle.key, reason: 'no_traffic' }, { key: untraced.key, reason: 'not_traced' }],
+    coverage: { with_health: 6, total: 6 }, hosts: [],
+  };
+  const enabledKinds = new Set(map.components.map(c => c.kind));
+  const project = (showWeak: boolean) => projectFlowMap(map, { selectedSystem: 'all', enabledKinds, showWeak });
+  const visible = project(true);
+  expect(visible.connectedComps).toEqual([api, worker]);
+  expect(visible.trayGroups.get('links_not_shown')).toEqual([cache, store]);
+  const hidden = project(false);
+  expect(hidden.trayGroups.get('links_not_shown')).toEqual([api, worker, cache, store]);
+  expect(hidden.trayGroups.get('no_traffic')).toEqual([idle]);
+  expect(hidden.trayGroups.get('not_traced')).toEqual([untraced]);
+  expect([...hidden.trayGroups.values()].flat()).toHaveLength(6);
+  enabledKinds.delete('workload');
+  expect(project(true).trayGroups.get('links_not_shown')).toEqual([api, cache, store]);
+});
+
 it('clamps fit zoom to >= 0.85 so 13px names stay >= 11px, keeps entry side visible, and aligns offscreen faults', () => {
   const bounds = { minX: 12, minY: 8, width: 1640, height: 520 };
   const container = { width: 1208, height: 720 };

@@ -61,11 +61,12 @@ import {
   ToggleChips,
   Tooltip,
 } from '../../../ui';
+import { formatPercent } from '../../../lib/format';
 import { useHomeIncidents } from '../../home/api';
 import { useResetLayout, useSaveLayout, useTopologyLayout } from './api';
 import { dropIntoOrder, flowLayoutScope, laneAt, layoutHints, positionsFromOrder } from './flowEdit';
 import { observationWindow, tracesHref } from '../../telemetry/links';
-import { codeText, formatCompactMs, formatCompactRps } from '../format';
+import { codeText, formatCompactMs, formatCompactRps, reasonText } from '../format';
 import { motionMs, viewMotion } from '../motion';
 import '../topology.css';
 import type { MapComponent, MapLink, MapOrphan, MapStatus, MapSystem, MapView } from './api';
@@ -96,10 +97,10 @@ import {
 } from './visual';
 
 type ComponentKind = MapComponent['kind'];
-type OrphanReason = MapOrphan['reason'];
+type OrphanReason = MapOrphan['reason'] | 'links_not_shown';
 
 const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
-const ORPHAN_REASONS: OrphanReason[] = ['not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
+const ORPHAN_REASONS: OrphanReason[] = ['links_not_shown', 'not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
 
 interface FlowActions {
   onClickComponent: (key: string) => void;
@@ -197,7 +198,7 @@ const FlowComponentNode = memo(function FlowComponentNode({ data }: NodeProps<No
         width={data.width}
         techLine={data.techLine ?? componentTechLine(component, t)}
         metricText={traffic && linkMetricsText(traffic)}
-        reasonLabel={reason ? codeText('reason', reason.code, reason.params ?? undefined) : undefined}
+        reasonLabel={reason ? reasonText(reason) : undefined}
         selected={data.selected}
         onPath={data.onPath}
         isNew={data.isNew}
@@ -538,8 +539,9 @@ export function projectFlowMap(
   for (const comp of kindFiltered) {
     if (!inScopeKeys.has(comp.key)) continue;
     if (!connectedKeys.has(comp.key) || orphanReasonByKey.has(comp.key)) {
-      const reason = orphanReasonByKey.get(comp.key) ?? 'no_traffic';
-      const group = trayGroups.get(reason) ?? trayGroups.get('no_traffic')!;
+      // Internal links and links outside the current filters say nothing about traffic.
+      const reason = orphanReasonByKey.get(comp.key) ?? 'links_not_shown';
+      const group = trayGroups.get(reason) ?? trayGroups.get('links_not_shown')!;
       group.push(comp);
     } else {
       connectedComps.push(comp);
@@ -1030,7 +1032,7 @@ const CoverageList = memo(function CoverageList({ components, onSelect }: { comp
       items={unknownComps}
       label={t('map.coverageTitle')}
       onSelect={comp => onSelect(comp.key)}
-      detail={comp => comp.reason ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined) : t('map.coverageUnknown')}
+      detail={comp => comp.reason ? reasonText(comp.reason) : t('map.coverageUnknown')}
     />
   );
 });
@@ -1752,7 +1754,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       const statusCls = worstStatus === 'bad' ? 'flow-edge-bad' : worstStatus === 'warn' ? 'flow-edge-warn' : '';
       const activeCls = onPath ? 'flow-edge-active' : '';
       const errorLabel = (worstStatus === 'bad' || worstStatus === 'warn') && maxErr !== undefined && maxErr >= 0.005
-        ? `${(maxErr * 100).toFixed(1)}%`
+        ? formatPercent(maxErr)
         : undefined;
       const metricLabel = onPath && agg.items.length === 1 ? linkMetricsText({ rps: totalRps, p95_ms: livePrimary.p95_ms }) : '';
       const stubGeom = layoutPlan.result.stubs.get(id);
@@ -2463,7 +2465,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
                   {hoverNodeComp.reason && (
                     <p className="text-xs text-muted">
-                      {codeText('reason', hoverNodeComp.reason.code, hoverNodeComp.reason.params ?? undefined)}
+                      {reasonText(hoverNodeComp.reason)}
                     </p>
                   )}
                   {hoverNodeComp.host_ids.length > 0 && (
@@ -2490,7 +2492,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                         hoverEdgeLink.rps !== undefined ? formatCompactRps(hoverEdgeLink.rps) : null,
                         hoverEdgeLink.p95_ms !== undefined ? `P95 ${formatCompactMs(hoverEdgeLink.p95_ms)}` : null,
                         hoverEdgeLink.err_rate !== undefined && hoverEdgeLink.err_rate >= 0.005
-                          ? t('node.metricErr', { value: `${(hoverEdgeLink.err_rate * 100).toFixed(1)}%` })
+                          ? t('node.metricErr', { value: formatPercent(hoverEdgeLink.err_rate) })
                           : null,
                       ]
                         .filter(Boolean)

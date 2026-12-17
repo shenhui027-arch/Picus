@@ -168,7 +168,7 @@
     "host": "主機資訊",
     "interfaces": "網路卡與 IP",
     "disks": "磁碟",
-    "usageLabel": "{{label}} {{percent}}%",
+    "usageLabel": "{{label}} {{percent}}",
     "diskAt": "磁碟 {{mountpoint}}",
     "up": "已啟用",
     "down": "已停用",
@@ -375,9 +375,9 @@
     "changeHint": "按 {{step}} 秒統計，記錄首個區間及之後的分級變化。時間為區間結束時間，缺少樣本時無法判斷實例是否線上。",
     "noTraffic": "請求數為零",
     "noRate": "缺少錯誤率樣本",
-    "high": "錯誤率 ≥ 5%",
-    "elevated": "錯誤率 1% 至不足 5%",
-    "low": "錯誤率低於 1%"
+    "high": "錯誤率 ≥ 5.00%",
+    "elevated": "錯誤率 1.00% 至不足 5.00%",
+    "low": "錯誤率低於 1.00%"
   },
   "metrics": {
     "groupTitle": "指標",
@@ -671,7 +671,7 @@
       },
       "assessment": "指標判定",
       "instanceUnknown": "資料不足",
-      "errorCheck": "錯誤率達到 1% 時標記異常，達到 5% 時突出顯示。",
+      "errorCheck": "錯誤率達到 1.00% 時標記異常，達到 5.00% 時突出顯示。",
       "latencyCheck": "列表中有效 P99 的中位數為 {{median}}，超過其 1.6 倍時標記偏慢。",
       "noMedian": "缺少有效的 P99 樣本，無法比較。",
       "window": "觀測時段"

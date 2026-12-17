@@ -55,14 +55,27 @@ describe('uiText', () => {
       { component: 'Stat', label: 'B', value: ' ', unit: 'ms' },
       { component: 'KeyValue', items: [{ label: 'C', value: null }] },
       { component: 'Table', columns: ['D', 'E'], rows: [[null, false]] },
-    ] })).toBe('A: 0%\n\nB: —\n\n- C: —\n\nD\tE\n—\tfalse');
+    ] })).toBe('A: 0.00%\n\nB: —\n\n- C: —\n\nD\tE\n—\tfalse');
   });
-  it('matches the visible ranking, scales ratios once and leaves existing percentages intact', () => {
+  it('matches the visible ranking, scales ratios once and does not rescale existing percentages', () => {
     expect(uiText({ components: [
       { component: 'BarList', unit: 'ratio', limit: 2, items: [{ label: 'A', value: 0.01 }, { label: 'B', value: 0.29 }, { label: 'C', value: 0.75 }] },
       { component: 'Stat', label: 'D', value: '29%', unit: 'ratio' },
       { component: 'Stat', label: 'E', value: 0, unit: 'pct' },
-    ] })).toBe('- C: 75%\n- B: 29%\n\nD: 29%\n\nE: 0%');
+    ] })).toBe('- C: 75.00%\n- B: 29.00%\n\nD: 29.00%\n\nE: 0.00%');
+  });
+  it('formats only standalone percentage cells and leaves comparisons and evidence intact', () => {
+    expect(uiText({ components: [
+      { component: 'Stat', label: 'change', value: '+2.5', unit: '%' },
+      { component: 'KeyValue', items: [{ label: 'rate', value: '2.5%' }, { label: 'limit', value: '<0.1%' }] },
+      { component: 'Table', columns: ['Name', 'Rate'], rows: [['worker', '42.1%'], ['api', '0%'], ['note', 'CPU 9%']] },
+    ] })).toBe('change: +2.50%\n\n- rate: 2.50%\n- limit: <0.1%\n\nName\tRate\nworker\t42.10%\napi\t0.00%\nnote\tCPU 9%');
+  });
+  it('uses explicit percentage column units once, preserving other readings and comparisons', () => {
+    expect(uiText({ components: [
+      { component: 'Table', columns: ['主机', 'CPU %', '内存 (%)', '磁盘（％）', 'P99', '≥99%'],
+        rows: [['hadoop101', 29.3, '63', '49.2%', 0.5, 2], ['hadoop102', 0, null, '<1%', 15, 0]] },
+    ] })).toBe('主机\tCPU %\t内存 (%)\t磁盘（％）\tP99\t≥99%\nhadoop101\t29.30\t63.00\t49.20\t0.5\t2\nhadoop102\t0.00\t—\t<1%\t15\t0');
   });
   it('keeps texts, figures, key values and tables', () => {
     expect(uiText({ components: [
@@ -72,12 +85,12 @@ describe('uiText', () => {
       { id: 't', component: 'Table', columns: ['a', 'b'], rows: [[1, 'x']] },
       { id: 'c', component: 'Chart', kind: 'line', title: 'CPU', query: 'up' },
       { id: 'b', component: 'Button', child: 'root', action: { event: { name: 'go' } } },
-    ] })).toBe('磁盘告警\n\n使用率: 93%\n\n- 主机: db-1\n\na\tb\n1\tx\n\nCPU');
+    ] })).toBe('磁盘告警\n\n使用率: 93.00%\n\n- 主机: db-1\n\na\tb\n1\tx\n\nCPU');
     expect(uiText({ components: [
       { id: 'root', component: 'Summary', title: '连接池将满', text: '慢查询堆积' },
       { id: 's', component: 'Steps', items: [{ title: '定位' }, { title: '扩容' }] },
       { id: 'b', component: 'BarList', unit: '%', items: [{ label: 'web-1', value: 80 }] },
-    ] })).toBe('连接池将满：慢查询堆积\n\n- 定位\n- 扩容\n\n- web-1: 80%');
+    ] })).toBe('连接池将满：慢查询堆积\n\n- 定位\n- 扩容\n\n- web-1: 80.00%');
   });
 });
 

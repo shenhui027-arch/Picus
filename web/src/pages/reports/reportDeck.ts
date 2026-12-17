@@ -27,7 +27,7 @@ import type {
   ReportSummary,
   ReportTable,
 } from './reportDoc';
-import { formatAbsDateTime, resolveExportTimezone } from './format';
+import { formatAbsDateTime, formatPercentLiteral, formatRelativePercent, resolveExportTimezone } from './format';
 import { createReportTranslator, formatDocMetric } from './reportDoc';
 import { labelVisualLength } from './blocks/chart/buildOption';
 import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
@@ -387,7 +387,7 @@ function deriveFigureNotes(
           const label = (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '';
           const val = pair.field
             ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn)
-            : pair.text || '—';
+            : formatPercentLiteral(pair.text || '—');
           if (label) {
             pushNote(notes, t.isEn ? `${label}: ${val}` : `${label}：${val}`, pageTitle);
           }
@@ -600,11 +600,6 @@ const DECK_COMPARISON_CARDS = 9;
 const HERO_MAX_ITEMS = 4;
 const HERO_MAX_VALUE_LENGTH = 16;
 
-function signedPercent(change: number): string {
-  const pct = Math.abs(change * 100).toFixed(1).replace(/\.0$/, '');
-  return `${change > 0 ? '+' : change < 0 ? '\u2212' : ''}${pct}%`;
-}
-
 /**
  * A slide holding only a few short key-value facts or before/after pairs reads as an empty table;
  * as large cards it fills the slide the way a KPI row does.
@@ -619,7 +614,7 @@ function heroKpisFor(block: ResolvedBlock, t: ReturnType<typeof createReportTran
       return {
         label: (item.label_key ? t.tr(item.label_key, undefined, item.label) : item.label) || '—',
         value: formatDocMetric(item.after?.value, item.after?.unit, t.isEn),
-        compare: [`${t.tr('doc.table.before')} ${before}`, item.change !== undefined ? signedPercent(item.change) : '']
+        compare: [`${t.tr('doc.table.before')} ${before}`, item.change !== undefined ? formatRelativePercent(item.change) : '']
           .filter(Boolean)
           .join(' · '),
         tone,
@@ -631,7 +626,7 @@ function heroKpisFor(block: ResolvedBlock, t: ReturnType<typeof createReportTran
     if (pairs.length === 0 || pairs.length > HERO_MAX_ITEMS) return undefined;
     const kpis = pairs.map(pair => ({
       label: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
-      value: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '—',
+      value: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : formatPercentLiteral(pair.text || '—'),
       compare: '',
       tone: 'neutral' as const,
     }));
@@ -661,7 +656,7 @@ function formatCellSummary(
     return formatDocMetric(val, undefined, t.isEn);
   }
   if (typeof val === 'boolean') return t.tr(val ? 'table.yes' : 'table.no');
-  const raw = String(val);
+  const raw = formatPercentLiteral(String(val));
   const lower = raw.toLowerCase();
   if (opts.isActionItems && colKey === 'type') {
     return t.lookup(`pages.postmortem.actionTypes.${lower}`) ?? raw;
@@ -905,7 +900,7 @@ function sliceRowsForDeck(
     const totalRows = pairs.length;
     const allRowSummaries = pairs.map(pair => ({
       title: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
-      body: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '—',
+      body: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : formatPercentLiteral(pair.text || '—'),
     }));
     return {
       block: { ...block, truncated: false, data: { ...kv, pairs: pairs.slice(0, shownRows) } },

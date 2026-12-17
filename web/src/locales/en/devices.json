@@ -168,7 +168,7 @@
     "host": "Host",
     "interfaces": "Network interfaces",
     "disks": "Disks",
-    "usageLabel": "{{label}} {{percent}}%",
+    "usageLabel": "{{label}} {{percent}}",
     "diskAt": "Disk {{mountpoint}}",
     "up": "Up",
     "down": "Down",
@@ -375,9 +375,9 @@
     "changeHint": "Shows the first {{step}}-second interval and each subsequent change of band. Times mark interval ends. Missing samples cannot establish whether an instance was online.",
     "noTraffic": "Zero requests",
     "noRate": "No error rate sample",
-    "high": "Error rate ≥ 5%",
-    "elevated": "Error rate 1% to under 5%",
-    "low": "Error rate under 1%"
+    "high": "Error rate ≥ 5.00%",
+    "elevated": "Error rate 1.00% to under 5.00%",
+    "low": "Error rate under 1.00%"
   },
   "metrics": {
     "groupTitle": "Metrics",
@@ -671,7 +671,7 @@
       },
       "assessment": "Assessment",
       "instanceUnknown": "Insufficient data",
-      "errorCheck": "Flag error rates of 1% or more and highlight those of 5% or more.",
+      "errorCheck": "Flag error rates of 1.00% or more and highlight those of 5.00% or more.",
       "latencyCheck": "The median positive P99 in this list is {{median}}. Values above 1.6 times this median are marked slow.",
       "noMedian": "No positive P99 samples are available for comparison.",
       "window": "Observation window"

@@ -1,4 +1,4 @@
-import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
+import { formatClock, formatDateTime, formatNumber, formatPercent } from '../../../../lib/format';
 import type { EChartsCoreOption } from '../../../../ui/chart/echartsCore';
 import type { ChartTheme } from '../../../../ui/chart/theme';
 import { chartWindow, cleanSeriesLabel, formatMetricValue, formatScaledValue, formatUnitLabel } from '../../format';
@@ -92,6 +92,9 @@ export interface CompileChartOpts {
   compact?: boolean;
   /** The chart's container is under NARROW_CHART_WIDTH: thin the axes and let labels fit instead of rotating. */
   narrow?: boolean;
+  /** Available chart box, in CSS pixels. Static exports may override the compiled height. */
+  width?: number;
+  height?: number;
   resolveSliceLabel: (key?: string, fallback?: string) => string;
   hiddenSeries?: ReadonlySet<string>;
   externalLegend?: boolean;
@@ -647,6 +650,7 @@ function buildLineOrAreaOption(
 
   const allSparseSingle = isSinglePanel && seriesShapes.every(sh => sh === 'sparse');
   const scaleByAxis = new Map<0 | 1, ValueScale>();
+  const bounds = new Map<0 | 1, { min?: number; max?: number; span: number }>();
   for (const axisId of panelAxes) {
     const axisVals: number[] = [];
     series.forEach((s, idx) => {
@@ -658,11 +662,42 @@ function buildLineOrAreaOption(
     if (axisId === 0 && thresholdVal !== null) axisVals.push(thresholdVal);
     const axisUnit = data.axis_units ? data.axis_units[axisId] : (visuals.find(v => v.axis === axisId)?.unit || unit || '');
     scaleByAxis.set(axisId, pickScale(axisVals, axisUnit ?? ''));
+    const fixed = data.scale === 'percent_fixed';
+    const allZero = axisVals.length > 0 && axisVals.every(v => v === 0);
+    const min = computeNiceAxisMin(axisVals, axisUnit, fixed);
+    const max = fixed ? (axisUnit === 'ratio' ? 1 : 100)
+      : allZero && (axisUnit === 'ratio' || axisUnit === '%') ? (axisUnit === 'ratio' ? 0.01 : 1) : undefined;
+    // Auto axes can grow to the next tick. Allow one extra interval when estimating label separation.
+    const span = (max ?? Math.max(0, ...axisVals)) - (min ?? Math.min(0, ...axisVals));
+    bounds.set(axisId, { min, max, span: max === undefined ? span * (1 + 1 / rt.axis.tickCount) : span });
   }
 
   const primaryScale = scaleByAxis.get(panelAxes[0])!;
-  // End labels need 112px+ of right gutter; a narrow chart names its series in the legend instead.
-  const useEndLabel = !narrow && !allSparseSingle && rt.line.endLabel && series.length <= 4;
+  const baseHeight = isSinglePanel ? (compact ? 200 : 236) : (compact ? 260 : 300);
+  const topPad = 28;
+  const axisPad = 24;
+  const panelGap = 36;
+  const topFraction = 0.44;
+  const plotHeight = (opts.height ?? baseHeight) - topPad - axisPad - rt.fontSize.tick - 12;
+  const canLabel = !narrow && !allSparseSingle && rt.line.endLabel && series.length <= 4;
+  const labelTexts = canLabel ? visuals.map(v => {
+    const name = middleEllipsis(v.name, 14);
+    const scale = scaleByAxis.get(v.axis) ?? primaryScale;
+    return v.lastValue === null ? name : `${name} ${formatScaledValue(v.lastValue, scale, true)}`;
+  }) : [];
+  const gutter = Math.max(isSlide ? 140 : 112, ...labelTexts.map(text => Math.ceil(labelVisualLength(text) * rt.fontSize.label * 0.6) + 14));
+  // A legend keeps the names and values accessible when adjacent endpoints cannot fit one text row.
+  // Check all series, including hidden ones, so toggling the legend never removes it.
+  const useEndLabel = canLabel && gutter <= 220 && (!opts.width || opts.width - gutter >= NARROW_CHART_WIDTH - rt.grid.right)
+    && panelAxes.every(axis => {
+      const values = visuals.filter(v => v.axis === axis).map(v => v.lastValue);
+      if (values.length < 2) return true;
+      const sorted = values.filter(v => v !== null).sort((a, b) => a - b);
+      if (sorted.length !== values.length) return false;
+      const height = isSinglePanel ? plotHeight : (plotHeight - panelGap) * topFraction;
+      const span = bounds.get(axis)!.span;
+      return span > 0 && sorted.every((value, i) => !i || (value - sorted[i - 1]) * height >= span * (rt.fontSize.label + 4));
+    });
   const showBottomLegend = !allSparseSingle && !useEndLabel && !externalLegend && series.length > 1;
   const selected: Record<string, boolean> = {};
   if (hiddenSeries && hiddenSeries.size > 0) {
@@ -722,45 +757,28 @@ function buildLineOrAreaOption(
     ]);
   }
 
-  const totalHeight = isSinglePanel
-    ? (compact ? 200 : 236) + (showBottomLegend ? 28 : 0)
-    : (compact ? 260 : 300) + (showBottomLegend ? 28 : 0);
-
-  // Reserve room for the longest end label so names and values are never clipped at the right edge.
-  const endLabelWidth = useEndLabel
-    ? Math.max(
-        0,
-        ...visuals.map(v => {
-          const name = middleEllipsis(v.name, 14);
-          const scale = scaleByAxis.get((v.axis ?? 0) as 0 | 1) ?? primaryScale;
-          const text = v.lastValue === null ? name : `${name} ${formatScaledValue(v.lastValue, scale, true)}`;
-          return Math.ceil(labelVisualLength(text) * rt.fontSize.label * 0.6) + 14;
-        }),
-      )
-    : 0;
-  const rightPad = useEndLabel ? Math.min(220, Math.max(isSlide ? 140 : 112, endLabelWidth)) : rt.grid.right;
+  const totalHeight = baseHeight + (showBottomLegend ? 28 : 0);
+  const rightPad = useEndLabel ? gutter : rt.grid.right;
   const grids = isSinglePanel
     ? [
         {
-          top: 28,
+          top: topPad,
           right: rightPad,
-          bottom: showBottomLegend ? 50 : 24,
+          bottom: showBottomLegend ? 50 : axisPad,
           left: isSlide ? 12 : rt.grid.left,
           outerBoundsMode: 'same',
           outerBoundsContain: 'axisLabel',
         },
       ]
     : (() => {
-        const topPad = 28;
         const bottomPad = showBottomLegend ? 54 : rt.grid.bottom;
-        const interGap = 36;
-        const availH = Math.max(120, totalHeight - topPad - bottomPad - interGap);
-        const h0 = Math.round(availH * 0.44);
+        const availH = Math.max(120, totalHeight - topPad - bottomPad - panelGap);
+        const h0 = Math.round(availH * topFraction);
         const h1 = availH - h0;
         const fixedLeft = isSlide ? 62 : 56;
         return [
           { top: topPad, height: h0, left: fixedLeft, right: rightPad },
-          { top: topPad + h0 + interGap, height: h1, left: fixedLeft, right: rightPad },
+          { top: topPad + h0 + panelGap, height: h1, left: fixedLeft, right: rightPad },
         ];
       })();
 
@@ -793,28 +811,13 @@ function buildLineOrAreaOption(
   const yAxes = panelAxes.map((axisId, pIdx) => {
     const scale = scaleByAxis.get(axisId)!;
     const axisUnit = data.axis_units ? data.axis_units[axisId] : (visuals.find(v => v.axis === axisId)?.unit || unit);
-    const axisVals: number[] = [];
-    series.forEach((s, idx) => {
-      if ((visuals[idx]?.axis ?? 0) !== axisId) return;
-      for (const [, v] of s.points) {
-        if (v !== null && Number.isFinite(v)) axisVals.push(v);
-      }
-    });
-    if (axisId === 0 && thresholdVal !== null) axisVals.push(thresholdVal);
-    const isPercentFixed = data.scale === 'percent_fixed';
-    const allZero = axisVals.length > 0 && axisVals.every(v => v === 0);
-    const axisMin = computeNiceAxisMin(axisVals, axisUnit, isPercentFixed);
-    const axisMax = isPercentFixed
-      ? (axisUnit === 'ratio' ? 1 : 100)
-      : allZero && (axisUnit === 'ratio' || axisUnit === '%')
-        ? (axisUnit === 'ratio' ? 0.01 : 1)
-        : undefined;
+    const { min, max } = bounds.get(axisId)!;
 
     return {
       type: 'value' as const,
       gridIndex: pIdx,
-      min: axisMin,
-      max: axisMax,
+      min,
+      max,
       name: scale.unit || undefined,
       nameLocation: 'end' as const,
       nameGap: 10,
@@ -1037,11 +1040,7 @@ function buildLineOrAreaOption(
             color: vis.color,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.label,
-            formatter: () => {
-              const shortName = middleEllipsis(vis.name, 14);
-              if (vis.lastValue === null) return safeRichText(shortName);
-              return safeRichText(`${shortName} ${formatScaledValue(vis.lastValue, scale, true)}`);
-            },
+            formatter: () => safeRichText(labelTexts[idx]),
           }
         : undefined,
       labelLayout: useEndLabel ? { moveOverlap: 'shiftY' as const } : undefined,
@@ -1485,8 +1484,8 @@ function buildPieOption(
               formatter: (raw: unknown) => {
                 const item = raw as { seriesName?: string; data?: { rawVal?: number; pct?: number; unit?: string } };
                 const rawVal = item.data?.rawVal ?? 0;
-                const pct = item.data?.pct ?? 0;
-                return `${safeRichText(item.seriesName || '')}: ${safeRichText(formatMetricValue(rawVal, item.data?.unit))} (${pct}%)`;
+                const pct = formatPercent(rawVal / total);
+                return `${safeRichText(item.seriesName || '')}: ${safeRichText(formatMetricValue(rawVal, item.data?.unit))} (${pct})`;
               },
             },
         legend: {
@@ -1498,8 +1497,8 @@ function buildPieOption(
           formatter: (name: string) => {
             const match = normalized.find(s => s.name === name);
             if (!match) return name;
-            const pct = Math.round((match.value / total) * 1000) / 10;
-            return `${name} ${formatMetricValue(match.value, match.unit)} (${pct}%)`;
+            const pct = formatPercent(match.value / total);
+            return `${name} ${formatMetricValue(match.value, match.unit)} (${pct})`;
           },
         },
         grid: { top: 12, right: 8, bottom: 38, left: 8 },
@@ -1521,7 +1520,7 @@ function buildPieOption(
               fontFamily: rt.fontFamily,
               fontSize: rt.fontSize.annotation,
               fontWeight: 600,
-              formatter: () => `${pct}%`,
+              formatter: () => formatPercent(s.value / total),
             },
             data: [{ value: pct, rawVal: s.value, pct, unit: s.unit }],
           };
@@ -1601,8 +1600,8 @@ function buildPieOption(
               const entry = raw as { dataIndex?: number };
               const item = collapsed[entry.dataIndex ?? 0];
               if (!item) return '';
-              const pct = Math.round((item.value / total) * 1000) / 10;
-              return safeRichText(`${formatMetricValue(item.value, item.unit)} (${pct}%)`);
+              const pct = formatPercent(item.value / total);
+              return safeRichText(`${formatMetricValue(item.value, item.unit)} (${pct})`);
             },
           },
           data: collapsed.map((s, idx) => ({
@@ -1773,7 +1772,7 @@ function buildGaugeOption(
           label: {
             show: true,
             position: 'end' as const,
-            formatter: () => `${Math.round(thrPct)}%`,
+            formatter: () => formatPercent(thrPct, 'percent'),
             color: rt.colors.bad,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.annotation,
@@ -1787,7 +1786,7 @@ function buildGaugeOption(
           label: {
             show: true,
             position: 'end' as const,
-            formatter: () => '80%',
+            formatter: () => formatPercent(80, 'percent'),
             color: rt.colors.warn,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.annotation,
@@ -1799,7 +1798,7 @@ function buildGaugeOption(
           label: {
             show: true,
             position: 'end' as const,
-            formatter: () => '90%',
+            formatter: () => formatPercent(90, 'percent'),
             color: rt.colors.bad,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.annotation,
@@ -1832,7 +1831,7 @@ function buildGaugeOption(
           color: rt.colors.muted,
           fontFamily: rt.fontFamily,
           fontSize: rt.fontSize.tick,
-          formatter: (val: number) => `${val}%`,
+          formatter: (val: number) => formatPercent(val, 'percent'),
         },
       },
       yAxis: {

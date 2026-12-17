@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { StateTimeline, TrendLine, type StateChange } from '../../../packages/ui/src/history.js';
+import { formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { BlockError, ChartSkeleton, InfoTip } from '../../ui';
 import { fetchApmLatency, type ApmLatencyResult, type ApmServiceSelector } from '../telemetry/apmApi';
-import { errorMessage, formatDuration, formatPercent, formatTime, formatUnit, type TimeRange } from '../telemetry/common';
+import { errorMessage, formatDuration, formatTime, formatUnit, type TimeRange } from '../telemetry/common';
 import { Missing } from './blocks';
 
 type ErrorBand = 'noSamples' | 'noTraffic' | 'noRate' | 'high' | 'elevated' | 'low';

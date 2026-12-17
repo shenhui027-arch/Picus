@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock, formatNumber } from '../../lib/format';
+import { formatClock, formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, CopyButton, Expand, StatusDot, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -443,7 +443,7 @@ export function RcaCandidates({ report, data }: { report: Report; data: Candidat
       {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
         <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warn">
           <span>{t('elevated')}</span>
-          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? formatNumber(item.baseline, { style: 'percent', maximumFractionDigits: 1 }) : t('missing')}</span>)}
+          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? formatPercent(item.baseline) : t('missing')}</span>)}
         </p>
       ) : null}
       {none || candidates.length === 0 ? null : (
@@ -516,7 +516,7 @@ function Anomalies({ data }: { data: AnomaliesData }) {
 
 function Traces({ data }: { data: TracesData }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const percent = (value: number | undefined) => (value === undefined ? t('missing') : formatNumber(value, { style: 'percent', maximumFractionDigits: 1 }));
+  const percent = (value: number | undefined) => (value === undefined ? t('missing') : formatPercent(value));
   const notes = [...(data.missing ?? []), ...(data.incomplete ?? [])].map(line);
   return (
     <div className="flex flex-col gap-1.5">

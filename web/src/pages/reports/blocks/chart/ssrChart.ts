@@ -179,6 +179,8 @@ export async function renderSingleChartSvg(
     timezone: opts.timezone,
     compact: opts.compact,
     narrow: opts.width < NARROW_CHART_WIDTH,
+    width: opts.width,
+    height: opts.height,
     resolveSliceLabel: opts.resolveSliceLabel,
     externalLegend: isTimeSeries,
     exportMode: true,

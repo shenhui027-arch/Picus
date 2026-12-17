@@ -68,7 +68,8 @@
     "expired": "固定数据已失效，请恢复实时更新",
     "title": "服务监控",
     "empty": "还没有发现任何服务",
-    "hint": "默认按异常程度排序。请求量、错误率和延迟来自最近 {{minutes}} 分钟的入站调用链指标。点状态查看依据。",
+    "hint": "$t(telemetry:services.healthWindow) 默认按异常程度排序，点状态查看依据。",
+    "healthWindow": "请求量、错误率和延迟按所选时段结束前 {{minutes}} 分钟的入站调用统计。告警规则的统计窗口可能不同，告警恢复后服务仍可能显示异常。",
     "status": {
       "ok": "正常",
       "degraded": "受影响",
@@ -198,7 +199,7 @@
       "no_recent_samples_ago": "样本已过期（{{minutes}} 分钟前）",
       "service_offline": "服务已下线",
       "service_offline_since": "服务已下线（{{since}}）",
-      "error_rate": "错误率 {{percent}}%",
+      "error_rate": "错误率 {{percent}}",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站样本缺失或过期",
@@ -443,7 +444,7 @@
       "details": "跨度详情",
       "total": "总耗时",
       "self": "自身",
-      "share": "占整条 {{pct}}%"
+      "share": "占整条 {{pct}}"
     },
     "table": {
       "selfTime": "自耗时",

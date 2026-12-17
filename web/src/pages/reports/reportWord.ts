@@ -1,7 +1,8 @@
+import { formatPercent } from '../../lib/format';
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 import {
-  computeColumnPercentDigits,
+  formatPercentLiteral,
   formatAbsDateTime,
   formatMetricValue,
   formatRelativePercent,
@@ -761,12 +762,6 @@ function formatTableBlockForWord(
       }
     });
 
-    const errorRateValues = rows
-      .map(row => row.error_rate)
-      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-    const errorRateIsRatio = errorRateValues.every(v => Math.abs(v) <= 1);
-    const errorRateDigits = computeColumnPercentDigits(errorRateValues, errorRateIsRatio);
-
     const headers = columns.map(col => {
       const pmHeader = isActionItems || isDisposal ? lookup(`pages.postmortem.columns.${col.key}`) : undefined;
       return pmHeader || col.label || lookup(`table.columns.${col.key}`) || col.key;
@@ -800,7 +795,7 @@ function formatTableBlockForWord(
           const highlight = (col.key === 'p99_seconds' || col.key === 'error_rate') && (rowSevere || rowWarn);
           const text =
             col.key === 'error_rate'
-              ? formatMetricValue(val, val > 1 ? '%' : 'ratio', '—', { fixedFractionDigits: errorRateDigits })
+              ? formatMetricValue(val, val > 1 ? '%' : 'ratio')
               : col.key === 'p99_seconds'
                 ? formatMetricValue(val, 's')
                 : formatMetricValue(val);
@@ -814,7 +809,7 @@ function formatTableBlockForWord(
           return { text: tr(val ? 'table.yes' : 'table.no'), color: val ? OK : INK_70 };
         }
 
-        const str = String(val);
+        const str = formatPercentLiteral(String(val));
         const lower = str.toLowerCase();
         if (isActionItems && col.key === 'type') {
           return { text: lookup(`pages.postmortem.actionTypes.${lower}`) ?? str };
@@ -1108,11 +1103,11 @@ function buildBlockElements(
         } else if (typeof field.value === 'number') {
           valText = formatMetricValue(field.value, field.unit);
         } else {
-          valText = String(field.value);
+          valText = formatPercentLiteral(String(field.value));
           mono = true;
         }
       } else if (pair.text) {
-        valText = pair.text;
+        valText = formatPercentLiteral(pair.text);
         mono = true;
       }
       return [
@@ -1258,7 +1253,7 @@ function buildBlockElements(
           headers: [tr('table.columns.category'), tr('chart.table.value')],
           rows: dims.map(d => [
             { text: lookup(`scorecard.dimensions.${d.key}`) ?? d.key },
-            { text: typeof d.score === 'number' ? `${Math.round(d.score)}%` : '—' },
+            { text: formatPercent(d.score, 'percent') },
           ]),
           rightAlignCols: new Set([1]),
           colRatios: [65, 35],

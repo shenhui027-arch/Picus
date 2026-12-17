@@ -17,7 +17,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { dayKey, formatDateTime } from '../../../lib/format';
+import { dayKey, formatDateTime, formatPercent } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import {
   Badge,
@@ -36,7 +36,7 @@ import {
 } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import {
-  computeColumnPercentDigits,
+  formatPercentLiteral,
   evidenceRowCount,
   formatAbsDateTime,
   formatMetricValue,
@@ -746,7 +746,7 @@ export function KvBlock({
           const isAgreement = pick === 'agreement' && rawStr in agreementTone;
           const isMissing = field && (field.state === 'missing' || field.value === null || field.value === undefined || field.value === '');
           const pairLabel = resolveLabel(pair.label_key, pair.key);
-          const strVal = field ? String(field.value ?? '') : (pair.text ?? '');
+          const strVal = formatPercentLiteral(field ? String(field.value ?? '') : (pair.text ?? ''));
           const valueClass = isCodeLikeValue(strVal, pick)
             ? 'block truncate font-mono text-[12px] text-code-fg'
             : 'block truncate font-sans text-[13px] font-medium text-fg';
@@ -774,24 +774,24 @@ export function KvBlock({
                     </span>
                   ) : staticMode ? (
                     <span className={valueClass}>
-                      {String(field.value)}
+                      {strVal}
                     </span>
                   ) : (
-                    <Tooltip content={String(field.value)}>
+                    <Tooltip content={strVal}>
                       <span className={valueClass}>
-                        {String(field.value)}
+                        {strVal}
                       </span>
                     </Tooltip>
                   )
                 ) : pair.text ? (
                   staticMode ? (
                     <span className={valueClass}>
-                      <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
+                      <InterpolatedText text={strVal} interpolations={interpolations} at={`pairs[${idx}].text`} />
                     </span>
                   ) : (
-                    <Tooltip content={pair.text}>
+                    <Tooltip content={strVal}>
                       <span className={valueClass}>
-                        <InterpolatedText text={pair.text} interpolations={interpolations} at={`pairs[${idx}].text`} />
+                        <InterpolatedText text={strVal} interpolations={interpolations} at={`pairs[${idx}].text`} />
                       </span>
                     </Tooltip>
                   )
@@ -1141,7 +1141,7 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
                   <div className="flex min-w-0 items-center justify-between gap-1 text-[12px] leading-4">
                     <span className="min-w-0 truncate text-muted">{t(`scorecard.dimensions.${dim.key}`, { defaultValue: dim.key })}</span>
                     <span className="shrink-0 font-semibold tabular-nums lining-nums text-fg">
-                      {dimScore === null ? '—' : `${dimScore}%`}
+                      {formatPercent(dim.score, 'percent')}
                     </span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
@@ -1456,9 +1456,6 @@ export function TableBlock({
   const errorRateValues = rows
     .map(row => row.error_rate)
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  const errorRateIsRatio = errorRateValues.every(v => Math.abs(v) <= 1);
-  const errorRateDigits = computeColumnPercentDigits(errorRateValues, errorRateIsRatio);
-
   const p99Values = rows
     .map(row => row.p99_seconds)
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
@@ -1493,9 +1490,7 @@ export function TableBlock({
     }
     if (typeof value === 'number') {
       if (colKey === 'error_rate') {
-        return formatMetricValue(value, value > 1 ? '%' : 'ratio', '—', {
-          fixedFractionDigits: errorRateDigits,
-        }).replace(/%$/, '');
+        return formatMetricValue(value, value > 1 ? '%' : 'ratio').replace(/%$/, '');
       }
       if (colKey === 'p99_seconds' && p99Scale) {
         return formatScaledValue(value, p99Scale, false);
@@ -1510,7 +1505,7 @@ export function TableBlock({
         </span>
       );
     }
-    const text = String(value);
+    const text = formatPercentLiteral(String(value));
     if (isActionItems && colKey === 'type') {
       return t(`pages.postmortem.actionTypes.${text.toLowerCase()}`, { defaultValue: text });
     }

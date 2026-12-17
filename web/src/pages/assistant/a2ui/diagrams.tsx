@@ -1,3 +1,4 @@
+import { formatPercent } from '../../../lib/format';
 import {
   ArrowUpRight, Box, Cloud, Database, DatabaseZap, Globe, HardDrive, Hexagon, Monitor, MessagesSquare, Network, Server, Split, User, Zap, type LucideIcon,
 } from 'lucide-react';
@@ -56,7 +57,7 @@ export function topologySlice(map: MapView, focus: string | undefined, depth = 1
 function linkLabel(link: MapLink): string | undefined {
   const parts: string[] = [];
   if (link.rps != null) parts.push(link.rps > 0 && link.rps < 0.05 ? '<0.1/s' : formatCompactRps(link.rps));
-  if (link.err_rate != null && link.err_rate > 0) parts.push(link.err_rate < 0.001 ? '<0.1%' : `${(link.err_rate * 100).toFixed(link.err_rate >= 0.1 ? 0 : 1)}%`);
+  if (link.err_rate != null && link.err_rate > 0) parts.push(formatPercent(link.err_rate));
   else if (link.p95_ms != null && link.status !== 'ok') parts.push(link.p95_ms > 0 && link.p95_ms < 0.05 ? '<0.1ms' : formatCompactMs(link.p95_ms));
   return parts.join(' · ') || undefined;
 }

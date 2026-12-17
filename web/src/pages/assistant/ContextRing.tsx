@@ -1,7 +1,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../lib/format';
+import { formatPercent } from '../../lib/format';
 import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
@@ -12,8 +12,6 @@ export const contextParts = [
   { key: 'history', color: 'var(--color-series-2)' },
   { key: 'tool_results', color: 'var(--color-series-3)' },
 ] as const;
-
-export const contextPercent = (ratio: number) => formatNumber(ratio, { style: 'percent', maximumFractionDigits: 1 });
 
 const radius = 7;
 const circumference = 2 * Math.PI * radius;
@@ -37,7 +35,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
   const used = usage?.context_tokens ?? 0;
   const ratio = capacity > 0 ? Math.min(1, used / capacity) : 0;
   const reported = !!usage && usage.parts !== null;
-  const percent = contextPercent(capacity > 0 ? used / capacity : 0);
+  const percent = formatPercent(capacity > 0 ? used / capacity : 0);
 
   function hover(next: boolean) {
     cancelHover();

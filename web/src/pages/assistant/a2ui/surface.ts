@@ -96,6 +96,55 @@ function templateRows(rows: unknown[], data: Json | undefined, path: string): un
   return children;
 }
 
+export type LayoutMode = 'compact' | 'smallPlot' | 'plot' | 'stack' | 'flow';
+
+// prepareSurface stores parents before their children. Measure each subtree once, from the leaves up.
+// A comparison fits beside another plot, but a group of comparisons needs its own row.
+function layoutSurface(args: UiArgs) {
+  const modes = new Map<string, LayoutMode>();
+  const footprint = new Map<string, LayoutMode>();
+  const components = args.components.slice();
+  for (let i = components.length - 1; i >= 0; i--) {
+    const node = components[i];
+    const type = String(node.component);
+    const id = String(node.id);
+    // Cards and tab panes expose one child at a time. Reserve space for the widest pane.
+    if (type === 'Card' || type === 'Tabs') {
+      const panes = Array.isArray(node.tabs) ? node.tabs.filter(isObject).map(tab => tab.child) : [node.child];
+      const sizes = panes.map(key => footprint.get(String(key)));
+      footprint.set(id, sizes.includes('stack') ? 'stack' : sizes.includes('plot') ? 'plot' : sizes.includes('smallPlot') ? 'smallPlot' : 'flow');
+      continue;
+    }
+    if (!layouts.has(type)) {
+      // Short single-series categories fit a half-width panel. Query labels are unknown until playback.
+      const small = type === 'Chart' && ['pie', 'donut', 'bar'].includes(String(node.kind))
+        && Array.isArray(node.items) && node.items.length <= 8
+        && node.items.every(item => isObject(item) && !item.series && typeof item.label === 'string'
+          && item.label.replace(/[^\x00-\x7f]/gu, 'xx').length <= 16);
+      footprint.set(id, small ? 'smallPlot' : ['Stat', 'Sparkline'].includes(type) ? 'compact'
+        : ['Chart', 'BarList', 'Diagram', 'Topology'].includes(type) ? 'plot'
+        : ['Table', 'Timeline', 'Steps', 'CodeBlock'].includes(type) ? 'stack' : 'flow');
+      continue;
+    }
+    const template = isObject(node.children) ? node.children : undefined;
+    const ids = Array.isArray(node.children) ? node.children : template ? [template.componentId] : [];
+    const children = ids.map(key => footprint.get(String(key)));
+    const plots = children.includes('plot') || children.includes('smallPlot');
+    const comparison = plots && children.every(mode => mode === 'plot' || mode === 'smallPlot' || mode === 'compact');
+    const full = children.includes('stack') || (plots && !comparison);
+    const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
+    if (plain && ((type === 'Column' && comparison) || (type === 'Row' && (plots || full)))) {
+      components[i] = { ...node, component: 'Grid', columns: 2 };
+    }
+    const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'
+      : children.length && children.every(child => child === 'compact') ? 'compact' : 'flow';
+    modes.set(id, mode);
+    const group = !!template || children.length > 1;
+    footprint.set(id, plots && group ? 'stack' : mode === 'compact' ? 'flow' : mode);
+  }
+  return { modes, render: { ...args, components } };
+}
+
 // The SDK requires UAX #31 identifiers. Older turns and tool responses use
 // IDs such as cpu-1. Remap references only in the renderer, never in the audit record.
 export function rendererSurface(args: UiArgs) {
@@ -111,7 +160,7 @@ export function rendererSurface(args: UiArgs) {
     originals.set(key, id);
   }
   const ref = (value: unknown) => typeof value === 'string' ? names.get(value) ?? value : value;
-  const render = names.size === 0 ? args : { ...args, components: args.components.map(c => {
+  const renamed = names.size === 0 ? args : { ...args, components: args.components.map(c => {
     const node: Json = { ...c };
     for (const field of ['id', 'child', 'trigger', 'content']) if (field in c) node[field] = ref(c[field]);
     if (Array.isArray(c.children)) node.children = c.children.map(ref);
@@ -125,7 +174,7 @@ export function rendererSurface(args: UiArgs) {
   for (const c of args.components) {
     if (c.component === 'Table' && typeof c.id === 'string' && conflicts.has(c.id)) warnings.add(names.get(c.id) ?? c.id);
   }
-  return { render, names, originals, warnings };
+  return { ...layoutSurface(renamed), names, originals, warnings };
 }
 
 /** Validate reachable definitions only. Repeated references cannot expand a DAG into a tree of copies. */

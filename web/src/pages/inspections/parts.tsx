@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { LoaderCircle, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
-import { formatClock, formatDateTime, formatNumber } from '../../lib/format';
+import { formatClock, formatDateTime, formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { IconButton, StatusDot, Tooltip, type Tone } from '../../ui';
 import type { CheckStatus, Counts, Reading, Unit } from './api';
@@ -67,20 +67,20 @@ export function RunCounts({ counts }: { counts: Counts }) {
   );
 }
 
-/** A reading in its unit: "83.1%", "12 天", "0.42", "0.8 秒", "active". Null means missing, never zero. */
+/** A reading in its unit: "83.10%", "12 天", "0.42", "0.8 秒", "active". Null means missing, never zero. */
 export function formatReading(t: TFunction, unit: Unit, reading: Pick<Reading, 'value' | 'text'>): string {
   const { value, text } = reading;
   if (unit === 'state') return text || (value === 1 ? t('value.active') : value === null ? '—' : t('value.inactive'));
   if (value === null) return '—';
   switch (unit) {
-    case 'percent': return `${formatNumber(value, { maximumFractionDigits: 1 })}%`;
+    case 'percent': return formatPercent(value, 'percent');
     case 'days': return value < 0 ? t('value.expired', { count: Math.ceil(-value) }) : t('value.days', { count: Math.floor(value) });
     case 'seconds': return Math.abs(value) < 1 ? t('value.underSecond') : t('value.seconds', { value: formatNumber(value, { maximumFractionDigits: value < 10 ? 1 : 0 }) });
     case 'ratio': return formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 }
 
-/** The thresholds in one line: "警告 ≥ 80% · 失败 ≥ 90%". */
+/** The thresholds in one line: "警告 ≥ 80.00% · 失败 ≥ 90.00%". */
 export function thresholdText(t: TFunction, unit: Unit, warn: number | null, fail: number | null): string {
   if (unit === 'state') return t('threshold.state');
   const sign = unit === 'days' ? '≤' : '≥';

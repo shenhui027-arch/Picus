@@ -7,7 +7,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { PicusMark } from '../../app/PicusMark';
 import type { Coded } from '../../lib/coded';
-import { formatClock, formatNumber } from '../../lib/format';
+import { formatClock, formatPercent } from '../../lib/format';
 import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { formatTokens } from '../../lib/tokens';
 import {
@@ -1041,7 +1041,7 @@ function ReportView({
     output: formatTokens(outputTokens),
   }) : '';
   const cacheHit = inputTokens > 0 && report.cache_read_tokens != null
-    ? t('runCacheHitRate', { rate: formatNumber(report.cache_read_tokens / inputTokens, { style: 'percent', maximumFractionDigits: 1 }) })
+    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / inputTokens) })
     : '';
   const runUsage = [runSummary, cacheHit].filter(Boolean).join(' · ');
 

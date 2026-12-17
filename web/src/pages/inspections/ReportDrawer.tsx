@@ -3,7 +3,7 @@ import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
-import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
+import { formatDateTime, formatNumber, formatPercent, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, Segmented, StaleStrip, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr } from '../../ui';
 import { formatSpan } from '../investigate/format';
@@ -178,7 +178,7 @@ function Summary({ run, results, pageSummary, pageDetail }: {
         <p className="m-0 mt-1 text-xs leading-5 text-muted">{meta.join(' · ')}</p>
         {done && total > 0 && (
           <p className="m-0 mt-1 flex flex-wrap gap-x-4 text-[13px] leading-5 tabular-nums text-muted">
-            <span>{t('summary.passRate')} <strong className="font-semibold text-fg">{judged ? `${formatNumber(100 * pass / judged, { maximumFractionDigits: 1 })}%` : '—'}</strong>
+            <span>{t('summary.passRate')} <strong className="font-semibold text-fg">{formatPercent(judged ? pass / judged : null)}</strong>
               {judged > 0 && <span className="ml-1 text-xs">({pass}/{judged})</span>}
             </span>
             <span>{t('summary.coverage')} <strong className="font-semibold text-fg">{covered}/{total}</strong></span>

@@ -73,7 +73,7 @@ it('distinguishes a lone zero, unsampled time and legacy point-only data in both
   for (const compact of [true, false]) {
     expect(render(compact, [])).toContain('No trend data');
     const single = render(compact, service.trend);
-    expect(single).toContain('1 sample · peak 0% · Some intervals have no samples');
+    expect(single).toContain('1 sample · peak 0.00% · Some intervals have no samples');
     expect(single).toContain(`<circle cx="${compact ? 32 : 60}"`);
     expect(single).not.toContain('<path');
     expect(single.includes('type="range"')).toBe(!compact);
@@ -82,12 +82,40 @@ it('distinguishes a lone zero, unsampled time and legacy point-only data in both
     expect(old).not.toContain('<path');
     expect(old.match(/<circle/g)).toHaveLength(2);
     const sparse = render(compact, [[1_000_000, 0], [1_300_000, 0.05], [1_600_000, 0]]);
-    expect(sparse).toContain('3 samples · peak 5% · Some intervals have no samples');
+    expect(sparse).toContain('3 samples · peak 5.00% · Some intervals have no samples');
     const dots = sparse.match(/<path d="([^"]+)"/)?.[1];
     // Every isolated sample has a visible round cap, with zero distance drawn between samples.
     expect(dots).toBe(compact ? 'M2 18h0M32 2h0M62 18h0' : 'M2 26h0M60 2h0M118 26h0');
     expect(sparse).toContain('stroke-linecap="round"');
   }
+});
+
+it('uses the measured error ratio in service reasons and falls back to the supplied percent only when necessary', () => {
+  const client = new QueryClient();
+  const range = { start: 1000, end: 22600 };
+  const filters = serviceFilters(new URLSearchParams('range=21600'));
+  const items: ServiceSummary[] = [0.09679835390946503, null].map((error_rate, index) => ({
+    name: `api-${index}`, namespace: '', environment: '', status: 'degraded', rps: 1, error_rate,
+    reason_code: 'error_rate', reason_params: { percent: '9.7' },
+    p99_seconds: null, instances: 1, trend: [], dependencies: [],
+  }));
+  client.setQueryData(servicePageQuery(range, filters).queryKey, {
+    items, service_count: 2, total: 2, page: 1, page_size: 25, namespaces: [], components: [],
+    window_seconds: 21600, status_counts: { degraded: 2 }, warnings: [],
+    stats: { count: 2, rps: 2, error_rate: 0, p99_seconds: null },
+  });
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={['/?range=21600']}>
+      <QueryClientProvider client={client}>
+        <ServiceRangeEnd.Provider value={range.end}>
+          <TooltipProvider><ServicesRoutes /></TooltipProvider>
+        </ServiceRangeEnd.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  expect(html).toContain('Error rate 9.68%');
+  expect(html).toContain('Error rate 9.70%');
+  expect(html).not.toContain('%%');
 });
 
 it('keeps each service link scoped to its own identity and time range as asset IDs arrive', async () => {

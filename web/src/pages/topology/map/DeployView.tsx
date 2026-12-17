@@ -37,7 +37,7 @@ import {
   Tooltip,
 } from '../../../ui';
 import { useGraph } from '../api';
-import { codeText } from '../format';
+import { reasonText } from '../format';
 import { goneState } from '../labels';
 import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
@@ -697,7 +697,7 @@ export function DeployView({
                       <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
                       <span className="shrink-0 text-[11px] text-dim">
                         {comp.reason
-                          ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
+                          ? reasonText(comp.reason)
                           : t('map.coverageUnknown')}
                       </span>
                     </button>
@@ -889,7 +889,7 @@ export function DeployView({
               )}
               {hoverComp?.reason && (
                 <p className="text-xs text-muted">
-                  {codeText('reason', hoverComp.reason.code, hoverComp.reason.params ?? undefined)}
+                  {reasonText(hoverComp.reason)}
                 </p>
               )}
               {hoverComp && hoverComp.host_ids.length > 0 && (

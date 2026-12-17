@@ -1,6 +1,7 @@
 import { ChevronRight, PanelRightOpen } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { formatPercent } from "../../lib/format";
 import { Button } from "../../ui";
 import { waterfallRows, type TraceWaterfallSpan } from "./TraceWaterfall";
 
@@ -300,10 +301,7 @@ export function TraceFlameGraph<T extends TraceWaterfallSpan>({
           (() => {
             const { span } = bars[hover.index];
             const self = selfTimes.get(span.span_id) ?? span.duration_ms;
-            const share =
-              totalDurationMs > 0
-                ? (span.duration_ms / totalDurationMs) * 100
-                : 0;
+            const share = totalDurationMs > 0 ? span.duration_ms / totalDurationMs : null;
             const flip = hover.x > width * 0.6;
             return (
               <div
@@ -323,7 +321,7 @@ export function TraceFlameGraph<T extends TraceWaterfallSpan>({
                   {formatSpanDuration(span.duration_ms)} ·{" "}
                   {t("traces.flame.self")} {formatSpanDuration(self)} ·{" "}
                   {t("traces.flame.share", {
-                    pct: share < 0.1 ? "<0.1" : share.toFixed(1),
+                    pct: formatPercent(share),
                   })}
                 </span>
                 {span.status === "error" && (

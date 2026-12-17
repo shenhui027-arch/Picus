@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree,
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExploreLink } from './exploreNavigation';
+import { formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, BlockError, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { hasEbpfInstrumentation } from './apmApi';
@@ -488,7 +489,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                           <span className="h-2 flex-1 overflow-hidden rounded-full bg-panel-2">
                             <span className={`block h-full ${bg}`} style={{ width: `${pct}%` }} />
                           </span>
-                          <span className="w-10 text-right font-mono text-[11px] text-dim">{pct.toFixed(0)}%</span>
+                          <span className="w-14 text-right font-mono text-[11px] text-dim">{formatPercent(pct, 'percent')}</span>
                         </div>
                       </Td>
                     </Tr>

@@ -1,11 +1,11 @@
 import { useId, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatDateTime } from '../../../lib/format';
+import { formatDateTime, formatPercent } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatMetricValue, splitMetricValue } from '../format';
+import { formatMetricValue, formatPercentLiteral, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
 import type {
   ActionListBlockData,
@@ -531,7 +531,7 @@ function MosaicComparison({ data }: { data: ComparisonBlockData }) {
   const items = (data.items ?? []).slice(0, 3);
   if (items.length === 0) return null;
   const fmt = (f?: ResolvedField) =>
-    typeof f?.value === 'number' ? formatMetricValue(f.value, f.unit) : String(f?.value ?? '—');
+    typeof f?.value === 'number' ? formatMetricValue(f.value, f.unit) : formatPercentLiteral(String(f?.value ?? '—'));
   return (
     <div className="grid h-full auto-cols-fr grid-flow-col items-center gap-2">
       {items.map((pair, idx) => {
@@ -1155,14 +1155,14 @@ function MosaicTable({ block }: { block: ResolvedBlock }) {
           ? undefined
           : rightCol === 'type'
             ? t(`pages.postmortem.actionTypes.${String(rightVal).toLowerCase()}`, { defaultValue: String(rightVal) })
-            : String(rightVal);
+            : formatPercentLiteral(String(rightVal));
       return { dot: rowToneDot(toneVal), label, value };
     });
   } else if (block.type === 'kv') {
     const kv = data as KvBlockData;
     rows = (kv.pairs ?? []).slice(0, 3).map(p => ({
       label: p.label_key ? t(p.label_key, { defaultValue: p.key ?? '' }) : (p.key ?? ''),
-      value: p.field ? formatMetricValue(p.field.value, p.field.unit) : (p.text ?? '—'),
+      value: p.field ? formatMetricValue(p.field.value, p.field.unit) : formatPercentLiteral(p.text ?? '—'),
     }));
   } else if (block.type === 'checklist') {
     const cl = data as ChecklistBlockData;
@@ -1266,8 +1266,9 @@ function MosaicCellContent({
       );
     }
     if (kind === 'gauge' || kind === 'progress') {
+      const unit = raw.field?.unit || raw.unit;
       const num = typeof raw.field?.value === 'number' ? raw.field.value : 0;
-      const pct = raw.field?.unit === 'ratio' ? Math.round(num * 100) : Math.round(num);
+      const pct = unit === 'ratio' ? Math.round(num * 100) : Math.round(num);
       const clamped = Math.max(0, Math.min(100, pct));
       return (
         <MosaicRing
@@ -1275,7 +1276,7 @@ function MosaicCellContent({
             { label: raw.field?.label ?? '', value: clamped, color: clamped >= 90 ? 'var(--color-bad)' : clamped >= 80 ? 'var(--color-warn)' : CAT_COLORS[0] },
             { label: '', value: Math.max(0, 100 - clamped), color: 'var(--color-line)' },
           ]}
-          centerText={`${clamped}%`}
+          centerText={formatMetricValue(raw.field?.value, unit)}
         />
       );
     }
@@ -1534,7 +1535,7 @@ function CoverSegments({ parts }: { parts: { label: string; value: number; color
             <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: colorOf(idx) }} />
             <span className="truncate text-dim">{part.label}</span>
             <span className="shrink-0 font-medium tabular-nums lining-nums text-fg">
-              {`${Math.round((part.value / total) * 100)}%`}
+              {formatPercent(part.value / total)}
             </span>
           </span>
         ))}
@@ -1790,7 +1791,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
         .map(s => ({ label: resolveSliceLabel(s.key, s.label), value: s.value, color: SLICE_STATE_COLOR[s.key ?? ''] }));
       return <CoverSegments parts={parts} />;
     }
-    if ((kind === 'gauge' || kind === 'progress') && raw.field) return <CoverMeter field={raw.field} />;
+    if ((kind === 'gauge' || kind === 'progress') && raw.field) return <CoverMeter field={{ ...raw.field, unit: raw.field.unit || raw.unit }} />;
     if (kind === 'heatmap') {
       return (
         <div className="h-[60px]">
@@ -1867,7 +1868,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
 
   if (block.type === 'comparison') {
     const fmt = (field?: ResolvedField) =>
-      typeof field?.value === 'number' ? formatMetricValue(field.value, field.unit) : String(field?.value ?? '—');
+      typeof field?.value === 'number' ? formatMetricValue(field.value, field.unit) : formatPercentLiteral(String(field?.value ?? '—'));
     return (
       <CoverRows
         rows={((data as ComparisonBlockData).items ?? []).slice(0, 3).map(pair => ({
@@ -1896,7 +1897,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
           const second = cols[1] ? row[cols[1].key] : undefined;
           return {
             label: String(row[cols[0].key] ?? '—'),
-            value: !cols[1] ? '' : typeof second === 'number' ? formatMetricValue(second) : String(second ?? '—'),
+            value: !cols[1] ? '' : typeof second === 'number' ? formatMetricValue(second) : formatPercentLiteral(String(second ?? '—')),
           };
         })}
       />
@@ -1934,7 +1935,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
                 ? '—'
                 : typeof rawVal === 'number'
                   ? formatMetricValue(rawVal, pair.field?.unit)
-                  : String(rawVal),
+                  : formatPercentLiteral(String(rawVal)),
           };
         })}
       />

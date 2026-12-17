@@ -196,6 +196,16 @@ func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.Host
 	if seen.Listeners == nil {
 		return // retain the previous facts when the sockets could not be read
 	}
+	// Keep private listeners out of the host's reachable ports. Only the original
+	// socket report proves ownership, never a scope inferred from runtime metadata.
+	private := map[string]any{}
+	for _, l := range seen.Listeners {
+		if l.Protocol == "tcp" && l.NetScope != edgeproto.NetScopeHost && l.Container != "" && l.PID > 0 {
+			ports, _ := private[l.Container].([]int)
+			private[l.Container] = append(ports, int(l.Port))
+		}
+	}
+	self.Attrs[AttrContainerListeners] = private
 	c := catalog.Active()
 	withDefault := map[string]map[string]bool{}
 	for _, g := range groups {
@@ -367,7 +377,7 @@ func observedListeners(seen edgeproto.HostObservation, containers map[string]edg
 			l.Container = byPID[l.PID]
 		}
 		// An explicit namespace on the listener is stronger than runtime metadata.
-		if l.NetScope == edgeproto.NetScopeHost && containers[l.Container].NetworkMode != "host" {
+		if !l.HostNetwork && l.NetScope == edgeproto.NetScopeHost && containers[l.Container].NetworkMode != "host" {
 			l.NetScope = containers[l.Container].NetScope
 		}
 	}
@@ -504,7 +514,7 @@ func listenerPorts(ls []edgeproto.Listener, protocol string) []int {
 
 // hostListenerSockets projects a container's private socket through its published bindings.
 func hostListenerSockets(c edgeproto.Container, l edgeproto.Listener) []edgeproto.Listener {
-	if l.Container == "" || c.NetworkMode == "host" {
+	if l.NetScope == edgeproto.NetScopeHost && (l.Container == "" || l.HostNetwork || c.NetworkMode == "host") {
 		return []edgeproto.Listener{l}
 	}
 	var out []edgeproto.Listener

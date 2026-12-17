@@ -1,4 +1,7 @@
 import { createContext, useContext } from 'react';
+import type { LayoutMode } from './surface';
+
+export const LayoutContext = createContext<ReadonlyMap<string, LayoutMode>>(new Map());
 
 /** What an interface needs from the reply it is in. */
 export interface A2uiReply {

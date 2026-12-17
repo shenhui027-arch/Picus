@@ -32,7 +32,7 @@
     "planDocuments": "New {{new}} · Updated {{update}} · Same {{same}} · Conflicts {{conflict}}",
     "conflictPaths": "Conflicts {{count}}",
     "failurePaths": "Failed {{count}}",
-    "vectorsAdopt": "About {{percent}}% of vectors can be reused; the rest will be computed locally after import",
+    "vectorsAdopt": "About {{percent}} of vectors can be reused; the rest will be computed locally after import",
     "vectorsAdoptSome": "Passages whose content is unchanged reuse the pack vectors; the rest will be computed locally after import",
     "vectorsNone": "This pack has no vectors; they will be computed locally after import",
     "vectorsDiscard": "Vectors will not be reused: {{reason}}. They will be computed locally after import",

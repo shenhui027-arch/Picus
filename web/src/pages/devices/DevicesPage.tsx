@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { lazyRetry } from '../../app/ErrorBoundary';
-import { formatAgo } from '../../lib/format';
+import { formatAgo, formatPercent } from '../../lib/format';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Pagination, PinnedPage, Panel, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
@@ -37,16 +37,16 @@ function matches(device: Device, query: string): boolean {
 /** A usage reading with a short bar, so a column of hosts can be compared at a glance. */
 function Percent({ value }: { value: number | null }) {
   const { t } = useTranslation('devices');
-  if (value === null) return <MissingValue label={t('values.noData')} />;
+  if (value === null || !Number.isFinite(value)) return <MissingValue label={t('values.noData')} />;
   const pct = Math.max(0, Math.min(100, value));
   const cls = value >= 90 ? 'font-semibold text-bad' : value >= 80 ? 'font-semibold text-warn' : '';
   const fill = value >= 90 ? 'bg-bad' : value >= 80 ? 'bg-warn' : 'bg-accent-fg/70';
   return (
     <span className="inline-flex items-center justify-end gap-2">
-      <span aria-hidden className="hidden h-1 w-10 overflow-hidden @[880px]:block @[1040px]:w-14 rounded-full bg-panel-2">
+      <span aria-hidden className="hidden h-1 w-6 overflow-hidden @[880px]:block @[1040px]:w-10 rounded-full bg-panel-2">
         <span className={`motion-chart block h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
       </span>
-      <span className={`w-9 whitespace-nowrap text-right tabular-nums ${cls}`}>{Math.round(value)}%</span>
+      <span className={`w-15 whitespace-nowrap text-right tabular-nums ${cls}`}>{formatPercent(value, 'percent')}</span>
     </span>
   );
 }

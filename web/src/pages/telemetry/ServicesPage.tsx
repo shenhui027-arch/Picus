@@ -6,11 +6,11 @@ import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { ApiError, errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterBox, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
-import { defaultRangeSeconds, fixedRange, formatDuration, formatPercent, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
+import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
 import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary, type ServiceTrendWindow } from './servicesApi';
 import { serviceContext } from './serviceContext';
@@ -201,7 +201,15 @@ function serviceReasonKey(code: string, params: Record<string, unknown> | undefi
 }
 
 /** The values of a status reason, ready for the sentence: a list of services becomes one phrase in the user's language. */
-function reasonValues(params: Record<string, unknown> | undefined, timeZone: string | undefined) {
+function reasonValues(service: ServiceSummary, timeZone: string | undefined) {
+  const params = service.reason_params;
+  if (service.reason_code === 'error_rate') {
+    // The reason carries a rounded percentage string. Prefer the original ratio when available.
+    if (service.error_rate != null) return { percent: formatPercent(service.error_rate) };
+    const percent = params?.percent;
+    const fallback = typeof percent === 'string' && percent.trim() ? Number(percent) : percent;
+    return { percent: formatPercent(typeof fallback === 'number' ? fallback : null, 'percent') };
+  }
   const names = Array.isArray(params?.names) ? new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(params.names.map(String)) : undefined;
   const since = typeof params?.since === 'string' ? formatTime(Date.parse(params.since), timeZone, 'date') : undefined;
   return { ...params, names, since };
@@ -249,7 +257,7 @@ const ServiceStats = memo(function ServiceStats({ data }: { data: ServicePage })
       />
       <StatCell
         label={t('services.stats.errorRate')}
-        value={errorRate === null ? '—' : formatPercent(errorRate)}
+        value={formatPercent(errorRate)}
         tone={errorRate !== null && errorRate >= 0.05 ? 'bad' : errorRate !== null && errorRate >= 0.01 ? 'warn' : undefined}
         sub={worst && worstRate !== null ? t('services.stats.highest', { name: worst, value: formatPercent(worstRate) }) : undefined}
       />
@@ -306,7 +314,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone, labels }: Pick
   const trafficUnknown = status === 'trafficUnknown';
   const mounted = useKept(activated || null);
   const { reason_code: code, reason_params: params } = service;
-  const reason = code && t(`services.reasons.${serviceReasonKey(code, params)}`, { ...reasonValues(params, timeZone), defaultValue: code });
+  const reason = code && t(`services.reasons.${serviceReasonKey(code, params)}`, { ...reasonValues(service, timeZone), defaultValue: code });
   // On wide screens the same value is already shown in the highlighted metric column.
   const repeated = (code === 'error_rate' && service.error_rate !== null) || (code === 'slow_p99' && service.p99_seconds !== null);
   const button = (
@@ -351,7 +359,7 @@ function ServiceStatusButton({ service, range, metrics, timeZone, labels }: Pick
 const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, metrics, timeZone, assistantRange, labels }: ServiceCellProps) {
   const { t } = labels;
   const rps = service.rps === null ? '—' : t('services.rate', { value: rateNumber(service.rps) });
-  const errors = service.error_rate === null ? '—' : formatPercent(service.error_rate);
+  const errors = formatPercent(service.error_rate);
   const p99 = service.p99_seconds === null ? '—' : formatDuration(service.p99_seconds * 1000);
   const instances = service.instances === null ? '—' : formatNumber(service.instances);
   const dependencies = dependencySummary(service.dependencies, t);

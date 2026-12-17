@@ -1,3 +1,4 @@
+import { createInstance } from 'i18next';
 import type { Rule } from './api';
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ const {
   matchesRuleSearch,
   ruleMetricsHref,
 } = await import('./api');
-const { formatCoveragePercent } = await import('./AnomalyParamsCard');
+const { formatPercent } = await import('../../lib/format');
 
 function sampleAnomalyRule(overrides: Partial<Rule> = {}): Rule {
   return {
@@ -117,11 +118,9 @@ describe('anomaly alert rules helpers', () => {
     expect(matchesRuleSearch(rule, 'svc_latency')).toBe(true);
     expect(matchesRuleSearch(rule, 'anomalysvclatency')).toBe(true);
     expect(matchesRuleSearch(rule, 'nonexistent')).toBe(false);
-    expect(formatCoveragePercent(0.5)).toBe('50');
-    expect(formatCoveragePercent(0.755)).toBe('75.5');
   });
 
-  it('translates alertrules.anomaly_invalid and keeps anomaly locale keys synchronized across zh-CN, en, zh-TW', () => {
+  it('translates alertrules.anomaly_invalid and keeps anomaly locale keys synchronized across zh-CN, en, zh-TW', async () => {
     const err = apiError(400, {
       error: '异常检测规则无法生成：bad expr',
       code: 'alertrules.anomaly_invalid',
@@ -146,6 +145,10 @@ describe('anomaly alert rules helpers', () => {
       expect(alertrulesJson.source.anomaly).toBeTruthy();
       expect(alertrulesJson.anomaly.editInCatalog).toBeTruthy();
       expect(alertrulesJson.anomaly.toggleHint).toBeTruthy();
+      const i18n = createInstance();
+      await i18n.init({ lng: lang, resources: { [lang]: { alertrules: alertrulesJson } } });
+      expect(i18n.t('alertrules:anomaly.field.coverageValue', { percent: formatPercent(0.5) })).toMatch(/50\.00%(?!%)/);
+      expect(i18n.t('alertrules:anomaly.field.riseValue', { percent: formatPercent(0.755), min: '1' })).toMatch(/75\.50%(?!%)/);
 
       const telemetryJson = JSON.parse(readFileSync(join(localesDir, lang, 'telemetry.json'), 'utf8')) as {
         metrics: Record<string, string>;

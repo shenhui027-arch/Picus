@@ -194,6 +194,10 @@ it('provides reportChartTheme across all modes with >=11px screen fonts and non-
 });
 
 it('unifies axis unit and decimal precision via pickScale and never mixes units on one axis', () => {
+  const percentScale = pickScale([0, 0.25], 'ratio');
+  expect(formatScaledValue(0, percentScale, false)).toBe('0.00');
+  expect(formatScaledValue(0.25, percentScale, true)).toBe('25.00%');
+
   const secScale = pickScale([0.9, 1.02], 's');
   expect(secScale).toEqual({ divisor: 1, unit: 's', digits: 2 });
   expect(formatScaledValue(0.9, secScale, false)).toBe('0.90');
@@ -390,13 +394,16 @@ it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportiona
   });
 });
 
-it('formats numbers according to §3.7 rules including Unicode minus and 0%', () => {
-  expect(formatMetricValue(0, 'ratio')).toBe('0%');
-  expect(formatMetricValue(0.000621, 'ratio')).toBe('0.062%');
+it('formats numbers according to §3.7 rules including Unicode minus and 0.00%', () => {
+  expect(formatMetricValue(0, 'ratio')).toBe('0.00%');
+  expect(formatMetricValue(42.1, '%')).toBe('42.10%');
+  expect(formatMetricValue('2.5%')).toBe('2.50%');
+  expect(formatMetricValue('<0.1%')).toBe('<0.1%');
+  expect(formatMetricValue(0.000621, 'ratio')).toBe('0.06%');
   expect(formatMetricValue(0.507, 's')).toBe('507 ms');
   expect(formatMetricValue(7.41, 's')).toBe('7.41 s');
   expect(formatSignedDelta(-0.37, 's')).toBe('\u2212370 ms');
-  expect(formatRelativePercent(-0.04)).toBe('\u22124%');
+  expect(formatRelativePercent(-0.04)).toBe('\u22124.00%');
 });
 
 it('colours the part of a line above its threshold with closed intervals and writes annotations in the report language', async () => {
@@ -507,6 +514,23 @@ it('keeps below-threshold lines in series color, handles all-over-threshold with
     xAxis: { type: 'category' },
     yAxis: { type: 'value' },
   });
+});
+
+it('keeps a usable legend when endpoints collide or the label gutter crowds the plot', () => {
+  const chart = (ends: number[], width = 774, hiddenSeries?: Set<string>) => compileChartOption({
+    kind: 'line', unit: '%', scale: 'percent_fixed',
+    series: ends.map((end, i) => ({
+      label: `hadoop10${i + 1}`,
+      points: Array.from({ length: 12 }, (_, j) => [1763956800000 + j * 60000, end + (j - 11) / 2] as [number, number]),
+    })),
+  }, reportChartTheme('screen-dark'), { compact: true, width, externalLegend: true, hiddenSeries, resolveSliceLabel: () => '' });
+  const crowded = [63.3, 93.4, 67.6];
+  expect(chart(crowded)?.usesEndLabel).toBe(false);
+  const toggled = chart(crowded, 774, new Set(['hadoop103']));
+  expect(toggled?.usesEndLabel).toBe(false);
+  expect(toggled?.option.legend).toMatchObject({ selected: { hadoop103: false } });
+  expect(chart([15, 47, 93])?.usesEndLabel).toBe(true);
+  expect(chart([15, 47, 93], 390)?.usesEndLabel).toBe(false);
 });
 
 it('switches a narrow chart to horizontal bars and legend-named lines', () => {

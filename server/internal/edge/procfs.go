@@ -58,9 +58,8 @@ type procScan struct {
 	// namespaces groups, by the target of their ns/net link, the processes of containers whose
 	// network namespace is not the Edge's own; each list is ordered by pid.
 	namespaces map[string][]nsMember
-	// containerOf is the container of every process that is in one, in any network namespace:
-	// a container on the host's network is found here and nowhere else.
-	containerOf map[int32]string
+	// hostContainerOf indexes hostMembers by PID for the host socket tables.
+	hostContainerOf map[int32]string
 	// members are each container's processes, lowest pid first.
 	members map[string][]int32
 	// scopes are the NetScope of the containers with a network namespace of their own.

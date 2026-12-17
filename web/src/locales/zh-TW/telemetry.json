@@ -68,7 +68,8 @@
     "expired": "固定資料已失效，請恢復即時更新",
     "title": "服務監控",
     "empty": "還沒有發現任何服務",
-    "hint": "預設按異常程度排序。請求量、錯誤率和延遲來自最近 {{minutes}} 分鐘的入站呼叫鏈指標。點狀態檢視依據。",
+    "hint": "$t(telemetry:services.healthWindow) 預設按異常程度排序，點狀態檢視依據。",
+    "healthWindow": "請求量、錯誤率和延遲按所選時段結束前 {{minutes}} 分鐘的入站呼叫統計。告警規則的統計視窗可能不同，告警恢復後服務仍可能顯示異常。",
     "status": {
       "ok": "正常",
       "degraded": "受影響",
@@ -198,7 +199,7 @@
       "no_recent_samples_ago": "樣本已過期（{{minutes}} 分鐘前）",
       "service_offline": "服務已下線",
       "service_offline_since": "服務已下線（{{since}}）",
-      "error_rate": "錯誤率 {{percent}}%",
+      "error_rate": "錯誤率 {{percent}}",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站樣本缺失或過期",
@@ -443,7 +444,7 @@
       "details": "跨度詳情",
       "total": "總耗時",
       "self": "自身",
-      "share": "佔整條 {{pct}}%"
+      "share": "佔整條 {{pct}}"
     },
     "table": {
       "selfTime": "自耗時",

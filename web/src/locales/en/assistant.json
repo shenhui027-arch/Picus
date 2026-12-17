@@ -386,6 +386,7 @@
     "rankingMismatch": "Services, order or values differ between the chart and table. Check each source separately.",
     "noSnapshot": "Historical snapshot unavailable",
     "snapshot": "{{source}} snapshot · {{start}} – {{end}}",
+    "trend": "Trend",
     "singleValue": "Only one value available for this trend",
     "topRows": "Showing top {{shown}} of {{total}}",
     "pastAction": "Actions can only be sent from the latest reply",

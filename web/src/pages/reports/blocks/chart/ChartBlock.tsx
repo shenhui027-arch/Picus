@@ -9,7 +9,7 @@ import { EChart } from '../../../../ui/chart/EChart';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
-import { useNarrowWidth } from '../useNarrowWidth';
+import { useContainerWidth } from '../useNarrowWidth';
 import { usePageRenderContext } from '../RichText';
 import {
   compileChartOption,
@@ -103,7 +103,8 @@ export default function ChartBlock({
   const [localTable, setLocalTable] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const narrow = useNarrowWidth(hostRef, NARROW_CHART_WIDTH);
+  const width = useContainerWidth(hostRef);
+  const narrow = width > 0 && width < NARROW_CHART_WIDTH;
 
   const showTable = viewMode ? viewMode === 'table' : localTable;
   const toggleTable = () => {
@@ -148,6 +149,7 @@ export default function ChartBlock({
       timezone,
       compact: compact || narrow,
       narrow,
+      width,
       resolveSliceLabel,
       hiddenSeries,
       externalLegend: isTimeSeries,
@@ -155,7 +157,7 @@ export default function ChartBlock({
       selectedAt: linkedEvent?.at,
     });
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, resolveSliceLabel, timezone, linkedEvent]);
+  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
