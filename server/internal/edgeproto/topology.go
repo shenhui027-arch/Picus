@@ -1,8 +1,13 @@
 package edgeproto
 
 import (
+	"net"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Topology discovery rides on request / response: the server asks, the Edge answers. Nothing
@@ -120,22 +125,99 @@ type TCPRTTMinute struct {
 
 // ServiceIdentity is the identity of the service a process runs.
 //
-// With Source empty it is the OpenTelemetry identity the process gives itself through its
-// environment: OTEL_SERVICE_NAME, else service.name in OTEL_RESOURCE_ATTRIBUTES. Only those two
-// variables are looked at; nothing else of the environment is kept, logged or reported.
+// With Source empty it is the process's own OpenTelemetry identity from its environment or JVM
+// options. It may also carry the sanitized authorities of explicitly configured OTLP endpoints.
 //
 // Otherwise it is inferred, weaker, for a process without one (IdentitySource*): only Name is set,
 // and an inferred identity never stands in for an OpenTelemetry one.
 type ServiceIdentity struct {
-	Name        string `json:"name"`                  // service.name
-	Namespace   string `json:"namespace,omitempty"`   // service.namespace
-	Environment string `json:"environment,omitempty"` // deployment.environment.name, else deployment.environment
-	Source      string `json:"source,omitempty"`      // "" for OpenTelemetry, else an IdentitySource*
+	Name        string        `json:"name"`                  // service.name
+	Namespace   string        `json:"namespace,omitempty"`   // service.namespace
+	Environment string        `json:"environment,omitempty"` // deployment.environment.name, else deployment.environment
+	Source      string        `json:"source,omitempty"`      // "" for OpenTelemetry, else an IdentitySource*
+	OTLPTargets [3]OTLPTarget `json:"otlp_targets,omitzero"`
+}
+
+// OTLPTarget is the configured destination for a signal, with no URL credentials or path.
+type OTLPTarget struct {
+	Signal   string `json:"signal"`
+	Endpoint string `json:"endpoint"`
+	Source   string `json:"source"`
+	Scope    string `json:"scope"`
+}
+
+// SafeOTLPEndpoint extracts the scheme and authority of a configured HTTP(S) endpoint,
+// or preserves a bare host:port. Invalid inputs return an empty string.
+func SafeOTLPEndpoint(raw string) string {
+	if len(raw) > 2048 || strings.ContainsRune(raw, '\\') ||
+		strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return ""
+	}
+
+	var scheme string
+	authority := raw
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return ""
+		}
+		scheme, authority = u.Scheme+"://", u.Host
+	}
+
+	host := authority
+	var port string
+	bracketed := strings.HasPrefix(authority, "[")
+	switch {
+	case scheme != "" && bracketed && strings.HasSuffix(authority, "]"):
+		host = authority[1 : len(authority)-1]
+	case scheme == "" || strings.Contains(authority, ":"):
+		var err error
+		host, port, err = net.SplitHostPort(authority)
+		if err != nil {
+			return ""
+		}
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return ""
+		}
+		port = strconv.FormatUint(number, 10)
+	}
+
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Is6() != bracketed || ip.Zone() != "" {
+			return ""
+		}
+	} else {
+		dns := strings.TrimSuffix(host, ".")
+		if bracketed || len(dns) > 253 {
+			return ""
+		}
+		for label := range strings.SplitSeq(dns, ".") {
+			if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return ""
+			}
+			for i := 0; i < len(label); i++ {
+				c := label[i]
+				if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+					return ""
+				}
+			}
+		}
+	}
+
+	host = strings.ToLower(host)
+	if port != "" {
+		return scheme + net.JoinHostPort(host, port)
+	}
+	if bracketed {
+		host = "[" + host + "]"
+	}
+	return scheme + host
 }
 
 // Where an inferred identity comes from.
 const (
-	IdentitySourceOTel    = ""        // the process's OpenTelemetry environment
+	IdentitySourceOTel    = ""        // the process's OpenTelemetry settings
 	IdentitySourceSystemd = "systemd" // the systemd unit the process runs in, without ".service"
 	IdentitySourceJVM     = "jvm"     // spring.application.name on a JVM's command line, else its jar's name without version
 	IdentitySourceLabel   = "label"   // the container's Compose or Kubernetes labels (derived by the server)

@@ -157,6 +157,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 		via := identitySource(l.Service)
 		svc := service(l.Service.Name, l.Service.Namespace, l.Service.Environment, via)
 		if edge := b.edge(svc, self.Ref, RunsOn, map[string]any{"via": via, "process": l.Process}); edge != nil {
+			addOTLPTargets(edge, l.Service)
 			processes, _ := edge.Detail[AttrServiceProcesses].([]string)
 			if l.Process != "" && !slices.Contains(processes, l.Process) {
 				edge.Detail[AttrServiceProcesses] = append(processes, l.Process)
@@ -201,7 +202,7 @@ func identityRunsOn(b *builder, self *Node, seen edgeproto.HostObservation, trac
 		from := ct
 		if name != "" {
 			from = service(name, ns, env, via)
-			b.edge(from, ct, RunsOn, map[string]any{"via": via})
+			addOTLPTargets(b.edge(from, ct, RunsOn, map[string]any{"via": via}), c.Service)
 			b.edge(from, self.Ref, RunsOn, map[string]any{"via": "container"})
 		}
 
