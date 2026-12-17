@@ -3,7 +3,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { Activity, Box, ChevronRight, Cpu, Network, Server, ShipWheel, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { BlockError, StatusPill, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { assetKinds, idleSplit, type Asset, type AssetHealth, type AssetKind, type HomeAssets } from './api';
@@ -146,7 +146,7 @@ function IssueSummary({ asset, health, footnote }: { asset: Asset; health: Asset
       return <span className="truncate text-muted">{t('assets.fine')}</span>;
     }
     if (health === 'unknown_majority' || health === 'unknown') {
-      const pct = asset.total > 0 ? Math.round((asset.unknown / asset.total) * 100) : 0;
+      const pct = formatPercent(asset.total > 0 ? asset.unknown / asset.total : null);
       return (
         <span className="truncate text-muted">
           {t('assets.unknownCount', { count: asset.unknown, pct })}

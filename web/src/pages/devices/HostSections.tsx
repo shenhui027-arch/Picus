@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DetailGrid, FactList } from '../../../packages/ui/src/detail.js';
 import { Info } from 'lucide-react';
+import { formatPercent } from '../../lib/format';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useRemoveDevice, type Device, type DeviceCapability } from './api';
 import { ConnectionsCommands } from './ConnectionsCommands';
@@ -52,19 +53,20 @@ export function hostSummary(device: Device, t: ReturnType<typeof useTranslation>
 /** One resource bar; a null percentage means the Edge could not read it, so there is no bar. */
 function UsageRow({ label, percent }: { label: string; percent: number | null }) {
   const { t } = useTranslation('devices');
+  const usage = formatPercent(percent, 'percent');
   const bad = percent !== null && percent >= 90;
   const warn = percent !== null && percent >= 80;
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,6rem)_1fr_auto] items-center gap-2 text-[13px] @[540px]:grid-cols-[minmax(0,1fr)_auto]">
       <span className="text-muted [overflow-wrap:anywhere]">{label}</span>
-      {percent === null ? (
+      {percent === null || !Number.isFinite(percent) ? (
         <span className="col-start-2 -col-end-1 text-right text-muted">{t('values.noData')}</span>
       ) : (
         <>
-          <div className="h-1.5 min-w-0 overflow-hidden rounded-full bg-panel-2 @[540px]:col-span-full @[540px]:row-start-2" role="img" aria-label={t('detail.usageLabel', { label, percent: Math.round(percent) })}>
+          <div className="h-1.5 min-w-0 overflow-hidden rounded-full bg-panel-2 @[540px]:col-span-full @[540px]:row-start-2" role="img" aria-label={t('detail.usageLabel', { label, percent: usage })}>
             <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }} />
           </div>
-          <span className={`min-w-10 text-right font-semibold tabular-nums @[540px]:col-start-2 @[540px]:row-start-1 @[540px]:text-base ${bad ? 'text-bad-text' : warn ? 'text-warn' : ''}`}>{Math.round(percent)}%</span>
+          <span className={`min-w-10 text-right font-semibold tabular-nums @[540px]:col-start-2 @[540px]:row-start-1 @[540px]:text-base ${bad ? 'text-bad-text' : warn ? 'text-warn' : ''}`}>{usage}</span>
         </>
       )}
     </div>

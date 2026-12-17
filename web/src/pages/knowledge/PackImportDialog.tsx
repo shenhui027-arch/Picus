@@ -2,13 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
+import { formatPercent } from '../../lib/format';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, Input, Spinner, toast } from '../../ui';
 import { cancelKnowledgeImport, getKnowledgeImport, getLatestKnowledgeImport, startKnowledgeImport, uploadKnowledgePack, type KnowledgeImportJob, type KnowledgeImportPlan } from './api';
 
 function VectorPlan({ vectors }: { vectors: KnowledgeImportPlan['vectors'] }) {
   const { t } = useTranslation('knowledge');
   const reason = vectors.reason ? t(`pack.vectorReasons.${vectors.reason}`, { cosine: vectors.min_cosine.toFixed(4) }) : '';
-  return <p className="text-muted">{vectors.decision === 'adopt' ? (vectors.reason === 'chunker_changed' ? t('pack.vectorsAdoptSome') : t('pack.vectorsAdopt', { percent: Math.round(vectors.adoptable_ratio * 100) })) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}{vectors.decision === 'adopt' && reason && ` · ${reason}`}</p>;
+  return <p className="text-muted">{vectors.decision === 'adopt' ? (vectors.reason === 'chunker_changed' ? t('pack.vectorsAdoptSome') : t('pack.vectorsAdopt', { percent: formatPercent(vectors.adoptable_ratio) })) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}{vectors.decision === 'adopt' && reason && ` · ${reason}`}</p>;
 }
 
 function Paths({ paths }: { paths: string[] }) {

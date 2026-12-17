@@ -6,9 +6,9 @@ import { Button } from '../../../packages/ui/src/controls.js';
 import { MissingValue, SkeletonRows } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, Disclosure, PropagationGraph, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
 import { Segmented } from '../../ui/Segmented';
-import { formatDateTime, formatNumber } from '../../lib/format';
+import { formatDateTime, formatNumber, formatPercent } from '../../lib/format';
 import { fetchApmLatency, type ApmLatencyResult } from '../telemetry/apmApi';
-import { formatDuration, formatPercent, formatUnit } from '../telemetry/common';
+import { formatDuration, formatUnit } from '../telemetry/common';
 import type { ImpactEntry, IncidentGroup } from './api';
 import { EntryEndpoints } from './EntryEndpoints';
 import { useIncidentOrigin } from './origin';
@@ -94,7 +94,11 @@ function ScreeningNote() {
   return (
     <details className="my-1 text-xs text-muted">
       <summary className="cursor-pointer">{t('group.red.ruleLabel')}</summary>
-      <p className="my-1">{t('group.red.rules', thresholds)}</p>
+      <p className="my-1">{t('group.red.rules', {
+        ...thresholds,
+        percent: formatPercent(thresholds.percent, 'percent'),
+        drop: formatPercent(thresholds.drop, 'percent'),
+      })}</p>
     </details>
   );
 }

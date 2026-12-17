@@ -19,7 +19,7 @@ import { CountFilter, DetailTable, type DetailColumn } from '../../../packages/u
 import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SearchBox, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
@@ -38,7 +38,7 @@ import {
   type ApmRedRow,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
-import { errorMessage, formatDuration, formatPercent, formatTime, type TimeRange } from '../telemetry/common';
+import { errorMessage, formatDuration, formatTime, type TimeRange } from '../telemetry/common';
 import { LatencyHeatmap } from '../telemetry/LatencyHeatmap';
 import { observationWindow, tracesHref } from '../telemetry/links';
 import { useAssetJump } from './AssetReturn';
@@ -70,7 +70,7 @@ function DeltaPill({
   const isGood = inverse ? !up : true;
   const tone = isBad ? 'text-bad-text bg-bad-soft border-bad-line' : isGood ? 'text-ok bg-ok-soft border-ok-line' : 'text-muted bg-panel-2 border-line';
   const Icon = up ? ArrowUpRight : ArrowDownRight;
-  const label = `${up ? '+' : ''}${pct.toFixed(Math.abs(pct) >= 10 ? 0 : 1)}%`;
+  const label = `${up ? '+' : ''}${formatPercent(baseline.change_ratio)}`;
 
   return (
     <Tooltip content={t('service.apm.baselineHint')}>
@@ -1036,7 +1036,7 @@ export function ApmAlertTemplatesDrawer({
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <span>{t('service.apm.templateFor', { duration: tpl.for })}</span>
                     <span>·</span>
-                    <span className="font-mono">{tpl.threshold} {tpl.unit}</span>
+                    <span className="font-mono">{tpl.unit === 'ratio' || tpl.unit === 'percent' ? formatPercent(tpl.threshold, tpl.unit) : `${tpl.threshold} ${tpl.unit}`}</span>
                   </p>
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => handleUse(tpl, query.data.labels)}>

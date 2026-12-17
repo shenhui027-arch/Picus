@@ -284,7 +284,7 @@ it('keeps a partial instance response readable and never iterates a zero-length 
       </I18nextProvider>,
     );
   };
-  expect(render(60)).toContain('8%');
+  expect(render(60)).toContain('8.00%');
   expect(render(0)).toContain(i18n.t('devices:service.apm.noChartData'));
   expect(instanceChanges({ ...historicalSummary, step: 0 }).changes).toEqual([]);
 });

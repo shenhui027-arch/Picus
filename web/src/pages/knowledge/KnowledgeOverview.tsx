@@ -2,7 +2,7 @@ import { ChevronRight, FileText, FolderGit2, Search, TextSearch } from 'lucide-r
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, BlockError, Button, Donut, EmptyState, Gauge, gridRow, PageHeader, Page, Panel, SkeletonRows, StatusPill, TagCell, type ChartSegment, type Tone } from '../../ui';
 import { OverviewCard } from '../overview/OverviewCard';
@@ -20,8 +20,6 @@ const typeShade: Record<DocType, string> = {
   manual: 'color-mix(in srgb, var(--color-accent) 24%, var(--color-panel))',
 };
 const recentCount = 6;
-
-const percent = (ratio: number) => formatNumber(ratio, { style: 'percent', maximumFractionDigits: 0 });
 
 /** The knowledge center's landing page: a way to search, the three sections as cards, and what changed lately. */
 export function KnowledgeOverview() {
@@ -63,7 +61,7 @@ export function KnowledgeOverview() {
   const docsBadge: { tone: Tone; label: string } | null =
     s && s.needs_review > 0 ? { tone: 'warn', label: t('overview.needsReview', { count: s.needs_review }) } : null;
   const indexBadge: { tone: Tone; label: string } | null = indexState
-    ? { tone: indexTone[indexState], label: indexState === 'partial' && activeSpace ? t('index.state.partial', { percent: percent(activeSpace.coverage) }) : t(`index.state.${indexState}`) }
+    ? { tone: indexTone[indexState], label: indexState === 'partial' && activeSpace ? t('index.state.partial', { percent: formatPercent(activeSpace.coverage) }) : t(`index.state.${indexState}`) }
     : null;
   const repoBadge: { tone: Tone; label: string } | null =
     failedRepos > 0
@@ -126,7 +124,7 @@ export function KnowledgeOverview() {
                   : index.isError ? t('common:overview.defaultErrorHint')
                   : indexState === 'off' || !activeSpace
                     ? t('index.off')
-                    : t('overview.semantic', { model: activeSpace.model, percent: percent(activeSpace.coverage) })
+                    : t('overview.semantic', { model: activeSpace.model, percent: formatPercent(activeSpace.coverage) })
               }
               action={t('common:overview.enter')}
             />
@@ -199,7 +197,7 @@ export function KnowledgeOverview() {
                         <span className="size-2 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
                         <span className="flex-1 truncate text-muted">{t(`type.${type}`)}</span>
                         <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
-                        <span className="w-9 text-right text-xs tabular-nums text-dim">{Math.round((s.by_type[type] / docs) * 100)}%</span>
+                        <span className="w-14 text-right text-xs tabular-nums text-dim">{formatPercent(s.by_type[type] / docs)}</span>
                       </Link>
                     </li>
                   ))}

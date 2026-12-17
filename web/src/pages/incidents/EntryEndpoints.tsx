@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, FactList } from '../../../packages/ui/src/detail.js';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { fetchApmCoverage, fetchApmEndpoints, type ApmCoverage, type ApmRedRow, type ApmServiceSelector } from '../telemetry/apmApi';
-import { formatPercent } from '../telemetry/common';
 import type { ImpactEntry } from './api';
 import { DownstreamSamples } from './DownstreamSamples';
 

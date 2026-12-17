@@ -32,7 +32,7 @@
     "planDocuments": "新增 {{new}} · 更新 {{update}} · 相同 {{same}} · 衝突 {{conflict}}",
     "conflictPaths": "衝突 {{count}}",
     "failurePaths": "失敗 {{count}}",
-    "vectorsAdopt": "向量可直接採用約 {{percent}}%，其餘匯入後在本地重算",
+    "vectorsAdopt": "向量可直接採用約 {{percent}}，其餘匯入後在本地重算",
     "vectorsAdoptSome": "內容未變的片段直接採用包內向量，其餘匯入後在本地重算",
     "vectorsNone": "包內沒有向量，匯入後在本地重算",
     "vectorsDiscard": "向量不會採用：{{reason}}，匯入後在本地重算",

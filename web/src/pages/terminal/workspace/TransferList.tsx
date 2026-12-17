@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, Copy, RotateCcw, X } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../../lib/format';
+import { formatNumber, formatPercent } from '../../../lib/format';
 import { toast, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import type { Transfer } from './api';
@@ -14,6 +14,7 @@ import { formatBytes } from './util';
 function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; sha: string | undefined }) {
   const { t } = useTranslation('terminalWorkspace');
   const share = item.size > 0 ? Math.min(1, item.loaded / item.size) : item.state === 'done' ? 1 : 0;
+  const progress = formatPercent(share);
   const running = item.state === 'running';
   const failed = item.state === 'failed';
   const Icon = item.direction === 'upload' ? ArrowUp : ArrowDown;
@@ -39,7 +40,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
         ) : null}
       </div>
       {(running || item.state === 'queued') && (
-        <div role="progressbar" aria-label={item.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} className="h-1 overflow-hidden rounded-full bg-panel-2">
+        <div role="progressbar" aria-label={item.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={progress} className="h-1 overflow-hidden rounded-full bg-panel-2">
           <div className="motion-base h-full origin-left rounded-full bg-accent transition-transform" style={{ transform: `scaleX(${share})` }} />
         </div>
       )}
@@ -47,7 +48,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
         <Tooltip content={status}>
           <span tabIndex={0} className={cx('min-w-0 flex-1 truncate rounded-sm tabular-nums outline-offset-2', failed ? 'text-bad-text' : 'text-dim')}>{status}</span>
         </Tooltip>
-        {running && <span className="shrink-0 tabular-nums text-dim">{formatNumber(share, { style: 'percent' })}</span>}
+        {running && <span className="shrink-0 tabular-nums text-dim">{progress}</span>}
       </div>
       {item.state === 'done' && sha && (
         <div className="flex min-w-0 items-center gap-1 text-[11px] text-dim">

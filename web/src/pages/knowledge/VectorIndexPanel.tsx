@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
-import { formatDateTime, formatNumber } from '../../lib/format';
+import { formatDateTime, formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, IconButton, InfoTip, Panel, StatusPill, Swap, toast, Tooltip } from '../../ui';
 import { useEmbedding } from '../llm/api';
@@ -15,7 +15,7 @@ import { indexTone, useKnowledgeAccess } from './common';
 const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'];
 const sourceCountKeys = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'] as const;
 
-export const percent = (value: number) => formatNumber(Math.min(Math.max(value, 0), 1), { style: 'percent', maximumFractionDigits: 0 });
+export const percent = (value: number) => formatPercent(Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : null);
 
 /** A reason code in words (search results use the same codes); an unknown code is shown as it is. */
 export function useReasonText() {
@@ -27,12 +27,13 @@ export function useReasonText() {
 function Coverage({ value, className = '' }: { value: number; className?: string }) {
   const { t } = useTranslation('knowledge');
   const clamped = Math.min(Math.max(value, 0), 1);
+  const label = percent(value);
   return (
     <span className={`flex items-center gap-2 ${className}`}>
-      <span role="progressbar" aria-label={t('index.coverage')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped * 100)} className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-panel-2">
+      <span role="progressbar" aria-label={t('index.coverage')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped * 100)} aria-valuetext={label} className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-panel-2">
         <span className="motion-slow block h-full origin-left rounded-full bg-accent transition-transform" style={{ transform: `scaleX(${clamped})` }} />
       </span>
-      <span className="w-9 shrink-0 text-right text-xs tabular-nums text-muted">{percent(clamped)}</span>
+      <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted">{label}</span>
     </span>
   );
 }

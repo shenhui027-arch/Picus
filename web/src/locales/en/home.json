@@ -101,7 +101,7 @@
     "incomplete": "Some asset classes couldn't be read completely",
     "setupHint": "Not connected yet",
     "k8sChildrenUnavailable": "Cluster unreachable; node and pod status unavailable",
-    "unknownCount": "{{count}} unknown ({{pct}}%)",
+    "unknownCount": "{{count}} unknown ({{pct}})",
     "partialCoverage": "Readable clusters only",
     "health": {
       "healthy": "Healthy",

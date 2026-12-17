@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { Badge, Count, StatusDot, ToggleChips, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatSpan } from '../investigate/format';
@@ -94,17 +94,17 @@ export function useRuleText(): (id: string, category?: Category) => RuleText {
   );
 }
 
-/** Words one reporting threshold of a rule ("Usage ≥ 80%"); falls back to "name value". */
+/** Words one reporting threshold of a rule ("Usage ≥ 80.00%"); falls back to "name value". */
 export function useRuleParamText(): (id: string, category: Category, name: string, value: number) => string {
-  const { t, i18n } = useTranslation(allRuleNamespaces);
+  const sentence = useRuleParamSentence();
   return useCallback(
     (id: string, category: Category, name: string, value: number): string => {
-      const ns = ruleNamespaces[category];
-      const shown = formatNumber(value, { maximumFractionDigits: 3 });
-      const key = `${id}.params.${name}`;
-      return i18n.exists(key, { ns }) ? t(key, { ns, value: shown }) : `${name} ${shown}`;
+      const template = sentence(id, category, name);
+      return template.includes('\u0000%')
+        ? template.replace('\u0000%', formatPercent(value, 'percent'))
+        : template.replace('\u0000', formatNumber(value, { maximumFractionDigits: 3 }));
     },
-    [t, i18n],
+    [sentence],
   );
 }
 

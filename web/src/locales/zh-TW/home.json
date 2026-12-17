@@ -101,7 +101,7 @@
     "incomplete": "部分資產讀取受限，展示資料可能不完整",
     "setupHint": "尚未配置接入",
     "k8sChildrenUnavailable": "叢集不可達，節點與 Pod 狀態暫不可用",
-    "unknownCount": "未知 {{count}}（{{pct}}%）",
+    "unknownCount": "未知 {{count}}（{{pct}}）",
     "partialCoverage": "僅覆蓋可讀取的叢集",
     "health": {
       "healthy": "正常",
