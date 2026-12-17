@@ -14,7 +14,7 @@ import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
-import { catalogId } from './format';
+import { catalogId, statReading } from './format';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -41,7 +41,7 @@ const toneDot: Record<NonNullable<Tone>, string> = { good: 'bg-ok', warn: 'bg-wa
 const display = (value: unknown): string => {
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+  return String(value).trim();
 };
 
 const isNumeric = (value: unknown) => typeof value === 'number' || (typeof value === 'string' && /^[-+]?[\d,.]+\s*[%a-zA-Z/]*$/.test(value.trim()));
@@ -109,6 +109,7 @@ const StatApi = {
 // The figure itself stays in the text color; its tone is a dot by the label, so a row of figures reads calmly.
 const Stat = createComponentImplementation(StatApi, ({ props }) => {
   const hint = props.hint?.trim();
+  const { reading, suffix } = statReading(display(props.value), props.unit);
   const tile = (
     <div data-tile tabIndex={hint ? 0 : undefined}
       className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
@@ -118,8 +119,8 @@ const Stat = createComponentImplementation(StatApi, ({ props }) => {
         {hint && <Info size={13} aria-hidden className="ml-auto shrink-0 text-dim" />}
       </span>
       <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
-        {display(props.value)}
-        {props.unit && <span className="ml-1 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
+        {reading}
+        {suffix && <span className="ml-1 text-[13px] font-normal tracking-normal text-muted">{suffix}</span>}
       </span>
     </div>
   );

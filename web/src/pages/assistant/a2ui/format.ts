@@ -77,6 +77,29 @@ export function modalTriggers(args: UiArgs): Set<string> {
   return new Set(args.components.flatMap(c => (c.component === 'Modal' && typeof c.trigger === 'string' ? [c.trigger] : [])));
 }
 
+export function reportUnit(unit: string | undefined, gauge: boolean): string | undefined {
+  const u = unit?.trim().toLowerCase();
+  if (!u) return gauge ? '%' : undefined;
+  if (u === 'percent' || u === 'pct') return '%';
+  if (u === 'ratio') return u;
+  if (u === 'seconds' || u === 'second' || u === 'sec') return 's';
+  if (u === 'milliseconds') return 'ms';
+  return unit?.trim();
+}
+
+export function statReading(value: string, unit = '') {
+  const reading = value.trim() || '—';
+  const suffix = reportUnit(unit, false) ?? '';
+  if (reading === '—' || reading.endsWith(suffix) || reading.endsWith(unit.trim())) return { reading, suffix: '' };
+  if (suffix === 'ratio') {
+    const percent = Number(reading) * 100;
+    return Number.isFinite(percent)
+      ? { reading: String(Number(percent.toPrecision(15))), suffix: '%' }
+      : { reading, suffix: '' };
+  }
+  return { reading, suffix };
+}
+
 /** The readable text of an interface, for when it cannot be shown. */
 export function uiText(args: UiArgs): string {
   const lines: string[] = [];
@@ -104,17 +127,25 @@ export function uiText(args: UiArgs): string {
         if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${[cell(item.time), cell(item.title)].filter(Boolean).join(' ')}`).join('\n'));
         break;
       case 'BarList':
-        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value)}${cell(c.unit)}`).join('\n'));
+        if (Array.isArray(c.items)) {
+          const rows = c.items.filter(isObject).sort((a, b) => Number(b.value) - Number(a.value)).slice(0, typeof c.limit === 'number' ? c.limit : 8);
+          lines.push(rows.map(item => {
+            const { reading, suffix } = statReading(cell(item.value), cell(c.unit));
+            return `- ${cell(item.label)}: ${reading}${suffix}`;
+          }).join('\n'));
+        }
         break;
-      case 'Stat':
-        if (cell(c.label) && cell(c.value)) lines.push(`${cell(c.label)}: ${cell(c.value)}${cell(c.unit)}`);
+      case 'Stat': {
+        const { reading, suffix } = statReading(cell(c.value), cell(c.unit));
+        if (cell(c.label)) lines.push(`${cell(c.label)}: ${reading}${suffix}`);
         break;
+      }
       case 'KeyValue':
-        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value)}`).join('\n'));
+        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value).trim() || '—'}`).join('\n'));
         break;
       case 'Table':
         if (Array.isArray(c.columns) && Array.isArray(c.rows)) {
-          lines.push([c.columns.map(cell).join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map(cell).join('\t'))].join('\n'));
+          lines.push([c.columns.map(cell).join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map(v => cell(v).trim() || '—').join('\t'))].join('\n'));
         }
         break;
     }

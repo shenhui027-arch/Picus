@@ -46,7 +46,7 @@ export function IncidentCardView({ incident: id }: { incident: number }) {
   const facts: [string, string][] = [
     [t('a2ui.incident.service'), incident.service || incident.object || '—'],
     [t('a2ui.incident.duration'), formatDuration(incidentDuration(incident))],
-    [t('a2ui.incident.alerts'), String(incident.firing_count || incident.alert_count)],
+    [t('a2ui.incident.alerts'), String(incident.alert_count)],
     [t('a2ui.incident.assignee'), assigneeName(incident) || '—'],
   ];
   return (
@@ -133,6 +133,10 @@ function IncidentTimeline({ id, limit, title }: { id: number; limit: number; tit
   const entries = [...detail.data.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-limit);
   return (
     <Frame live title={title}>
+      {entries.length === 0 && <span className="text-xs text-dim">{t('detail.timeline.empty')}</span>}
+      {entries.length < detail.data.timeline.length && (
+        <span className="text-xs text-dim">{t('assistant:steps.truncated')} · {entries.length} / {detail.data.timeline.length}</span>
+      )}
       <Rows rows={entries.map(e => ({ key: e.id, time: formatTime(e.at, timezone), title: timelineLine(e, t), tone: kindTone[e.kind], icon: kindIcon[e.kind] }))} />
     </Frame>
   );

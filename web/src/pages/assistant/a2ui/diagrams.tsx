@@ -21,15 +21,15 @@ export interface TopologyProps {
 }
 
 /** The components around `focus` (by name or key) within `depth` hops, or the whole map when it is small. */
-export function topologySlice(map: MapView, focus: string | undefined, depth = 1): { components: MapComponent[]; links: MapLink[]; center?: MapComponent } | null {
+export function topologySlice(map: MapView, focus: string | undefined, depth = 1): { components: MapComponent[]; links: MapLink[]; total: number; center?: MapComponent } | null {
   const wanted = focus?.trim().toLowerCase();
   let center: MapComponent | undefined;
   let keep: Set<string>;
   if (wanted) {
-    center =
-      map.components.find(c => c.name.toLowerCase() === wanted || c.key.toLowerCase() === wanted) ??
-      map.components.find(c => c.name.toLowerCase().includes(wanted));
-    if (!center) return null;
+    const exact = map.components.filter(c => c.key === focus?.trim() || c.name === focus?.trim());
+    const matches = exact.length ? exact : map.components.filter(c => c.key.toLowerCase() === wanted || c.name.toLowerCase() === wanted);
+    if (matches.length !== 1) return null;
+    center = matches[0];
     keep = new Set([center.key]);
     let edge = [center.key];
     for (let hop = 0; hop < Math.min(Math.max(depth, 1), 3); hop += 1) {
@@ -47,16 +47,17 @@ export function topologySlice(map: MapView, focus: string | undefined, depth = 1
   } else {
     keep = new Set(map.components.map(c => c.key));
   }
-  const components = map.components.filter(c => keep.has(c.key)).slice(0, maxNodes);
-  const shown = new Set(components.map(c => c.key));
-  return { components, links: map.links.filter(l => shown.has(l.from) && shown.has(l.to)), center };
+  // The breadth-first insertion order keeps the focus and closest neighbors when capped.
+  const selected = new Set([...keep].slice(0, maxNodes));
+  const components = map.components.filter(c => selected.has(c.key));
+  return { components, links: map.links.filter(l => selected.has(l.from) && selected.has(l.to)), center, total: keep.size };
 }
 
 function linkLabel(link: MapLink): string | undefined {
   const parts: string[] = [];
-  if (link.rps) parts.push(formatCompactRps(link.rps));
-  if (link.err_rate && link.err_rate >= 0.001) parts.push(`${(link.err_rate * 100).toFixed(link.err_rate >= 0.1 ? 0 : 1)}%`);
-  else if (link.p95_ms && link.status !== 'ok') parts.push(formatCompactMs(link.p95_ms));
+  if (link.rps != null) parts.push(link.rps > 0 && link.rps < 0.05 ? '<0.1/s' : formatCompactRps(link.rps));
+  if (link.err_rate != null && link.err_rate > 0) parts.push(link.err_rate < 0.001 ? '<0.1%' : `${(link.err_rate * 100).toFixed(link.err_rate >= 0.1 ? 0 : 1)}%`);
+  else if (link.p95_ms != null && link.status !== 'ok') parts.push(link.p95_ms > 0 && link.p95_ms < 0.05 ? '<0.1ms' : formatCompactMs(link.p95_ms));
   return parts.join(' · ') || undefined;
 }
 
@@ -104,6 +105,9 @@ export function TopologyView({ focus, depth, title }: TopologyProps) {
         </Link>
       </figcaption>
       {body}
+      {map.isSuccess && slice && slice.total > slice.components.length && (
+        <span className="text-xs text-dim">{t('steps.truncated')} · {slice.components.length} / {slice.total}</span>
+      )}
     </figure>
   );
 }
