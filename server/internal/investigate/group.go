@@ -1023,21 +1023,26 @@ func (m *Module) escalationNote(ctx context.Context, reportID int64, d incidentD
 		earlier.ID, conclusion, by)
 }
 
+type incidentStatusBatch struct {
+	Statuses map[int64]string `json:"statuses"`
+	Reasons  map[int64]string `json:"reasons,omitempty"`
+}
+
 // incidentStatuses prefers the latest own report, otherwise the latest covering group investigation.
-func (m *Module) incidentStatuses(ctx context.Context, ids []int64) (map[int64]string, error) {
-	statuses := make(map[int64]string, len(ids))
+func (m *Module) incidentStatuses(ctx context.Context, ids []int64) (incidentStatusBatch, error) {
+	batch := incidentStatusBatch{Statuses: make(map[int64]string, len(ids)), Reasons: make(map[int64]string)}
 	if len(ids) == 0 {
-		return statuses, nil
+		return batch, nil
 	}
 	// As in groupReports, a report follows its incident after its original group disappears
 	// only if it was created during the current group. Pending incidents have no own reports, so
 	// the latest candidate can be shared across all pending incidents of that group.
 	rows, err := m.pool.Query(ctx, `
 		WITH own AS (
-			SELECT requested.incident_id, latest.status
+			SELECT requested.incident_id, latest.status, latest.reason_code
 			FROM (SELECT DISTINCT unnest($1::bigint[]) AS incident_id) requested
 			LEFT JOIN LATERAL (
-				SELECT status FROM investigation_reports
+				SELECT status, reason_code FROM investigation_reports
 				WHERE incident_id = requested.incident_id ORDER BY id DESC LIMIT 1
 			) latest ON true
 		), pending AS (
@@ -1067,10 +1072,10 @@ func (m *Module) incidentStatuses(ctx context.Context, ids []int64) (map[int64]s
 				ORDER BY id DESC LIMIT 1
 			) last
 		)
-		SELECT incident_id, status, NULL::timestamptz, NULL::jsonb, NULL::timestamptz, NULL::timestamptz
+		SELECT incident_id, status, reason_code, NULL::timestamptz, NULL::jsonb, NULL::timestamptz, NULL::timestamptz
 		FROM own WHERE status IS NOT NULL
 		UNION ALL
-		SELECT pending.incident_id, r.status, r.started_at,
+		SELECT pending.incident_id, r.status, r.reason_code, r.started_at,
 		       jsonb_build_object($4::text, r.reason_params -> $4::text, $5::text, r.reason_params -> $5::text),
 		       pending.joined_at, COALESCE(
 		           (SELECT e.started_at FROM incident_episodes e WHERE e.incident_id = pending.incident_id
@@ -1088,27 +1093,29 @@ func (m *Module) incidentStatuses(ctx context.Context, ids []int64) (map[int64]s
 		)`,
 		ids, m.incidents != nil, StatusSkipped, paramSeen, paramSeenEpisodes)
 	if err != nil {
-		return nil, fmt.Errorf("list investigation statuses: %w", err)
+		return incidentStatusBatch{}, fmt.Errorf("list investigation statuses: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var gm incidents.GroupMember
 		var report Report
 		var joinedAt *time.Time
-		if err := rows.Scan(&gm.ID, &report.Status, &report.StartedAt, &report.ReasonParams, &joinedAt, &gm.EpisodeStartedAt); err != nil {
-			return nil, fmt.Errorf("list investigation statuses: %w", err)
+		if err := rows.Scan(&gm.ID, &report.Status, &report.ReasonCode, &report.StartedAt, &report.ReasonParams, &joinedAt, &gm.EpisodeStartedAt); err != nil {
+			return incidentStatusBatch{}, fmt.Errorf("list investigation statuses: %w", err)
 		}
-		if joinedAt == nil {
-			statuses[gm.ID] = report.Status
-			continue
+		if joinedAt != nil {
+			gm.JoinedAt = *joinedAt
+			if !looked(report, gm) {
+				continue
+			}
 		}
-		gm.JoinedAt = *joinedAt
-		if looked(report, gm) {
-			statuses[gm.ID] = report.Status
+		batch.Statuses[gm.ID] = report.Status
+		if report.Status == StatusInconclusive && report.ReasonCode != "" {
+			batch.Reasons[gm.ID] = report.ReasonCode
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list investigation statuses: %w", err)
+		return incidentStatusBatch{}, fmt.Errorf("list investigation statuses: %w", err)
 	}
-	return statuses, nil
+	return batch, nil
 }
