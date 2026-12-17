@@ -110,7 +110,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
     requestedScrollRef.current = false;
     detail.focus({ preventScroll: true });
     const list = listRef.current;
-    if (list && detail.offsetTop > list.offsetTop + 20) {
+    if (list && detail.offsetLeft === list.offsetLeft) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       detail.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
     }
@@ -189,9 +189,9 @@ function HostList({ origin }: { origin: AssetOrigin }) {
           />
         </Panel>
       )}
+      {devices.data && !isEmpty && hasConflict && <MachineConflictBanner />}
       {devices.data && !isEmpty && (
-        <>
-          {hasConflict && <MachineConflictBanner />}
+        <div className="md:min-h-0 md:flex-1 md:[container-type:size]">
           <div className="flex flex-wrap items-start gap-4">
             <section ref={listRef} aria-label={t('list.regionLabel')} className="ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]">
               {filtered.length === 0 ? (
@@ -287,7 +287,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
               </Suspense>
             )}
           </div>
-        </>
+        </div>
       )}
     </PinnedPage>
   );
