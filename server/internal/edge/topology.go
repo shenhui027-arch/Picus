@@ -145,6 +145,8 @@ func (c *collector) sockets(ctx context.Context) {
 		switch {
 		case c.scan.cut:
 			c.incomplete(section, edgeproto.IncompleteDeadline)
+		case c.scan.socketLimited || section == "listeners" && c.scan.udpLimited:
+			c.incomplete(section, edgeproto.IncompleteSocketTableLimit)
 		case c.scan.denied != nil:
 			c.incomplete(section, edgeproto.IncompletePermissionDenied+": "+c.scan.denied.Error())
 		}
