@@ -8,15 +8,15 @@ import { z } from 'zod';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
+import { TableView } from './TableView';
 import { Tooltip } from '../../../ui/Tooltip';
-import { chartRanges, EvidenceContext, RankingWarnings } from './evidence';
+import { chartRanges, EvidenceContext } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { LayoutContext } from './context';
 import { IconView } from './icons';
-import { catalogId, statReading, tableReading } from './format';
+import { catalogId, statReading } from './format';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -46,8 +46,6 @@ const display = (value: unknown): string => {
   return String(value).trim();
 };
 
-const isNumeric = (value: unknown) => typeof value === 'number' || (typeof value === 'string' && /^[-+]?[\d,.]+\s*[%a-zA-Z/]*$/.test(value.trim()));
-
 const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
 const TableApi = {
@@ -59,45 +57,9 @@ const TableApi = {
   }),
 };
 
-const Table = createComponentImplementation(TableApi, ({ props, context }) => {
-  const { t } = useTranslation('assistant');
-  const mismatch = useContext(RankingWarnings).has(context.componentModel.id);
-  // Decide once for the entire column, including its header and any missing readings.
-  const numeric = props.columns.map((_, c) => {
-    const values = props.rows.map(row => row[c]).filter(v => v != null && v !== '' && v !== '—');
-    return values.length > 0 && values.every(isNumeric);
-  });
-  return (
-    <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
-      <table className="w-full border-collapse text-[13px] leading-5">
-        {(props.caption || mismatch) && (
-          <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">
-            {props.caption}
-            {mismatch && <span className="block text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
-          </caption>
-        )}
-        <thead className="bg-panel-2/60">
-          <tr>
-            {props.columns.map((column, index) => (
-              <th key={index} scope="col" className={`whitespace-nowrap px-3 py-2 text-xs font-medium text-muted ${numeric[index] ? 'text-right' : 'text-left'}`}>{column}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {props.rows.map((row, r) => (
-            <tr key={r} className="border-t border-panel-2 hover:bg-panel-2/35">
-              {props.columns.map((column, c) => (
-                <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
-                  <span className="inline-block w-max max-w-64 align-top [overflow-wrap:anywhere]">{tableReading(display(row[c]), column)}</span>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-});
+const Table = createComponentImplementation(TableApi, ({ props, context }) => (
+  <TableView {...props} componentId={context.componentModel.id} />
+));
 
 const StatApi = {
   name: 'Stat',
