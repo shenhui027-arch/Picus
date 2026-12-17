@@ -36,8 +36,16 @@ export function DeviceDetail({
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name };
   usePageSubject(subject);
   return (
-    <aside ref={ref} id="host-preview" tabIndex={-1} aria-label={t('detail.label', { name: device.name })} className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4">
-      <div className="flex flex-col gap-2">
+    // Only pin the preview when the list (520px), gap (16px) and card (340px) fit side by side.
+    <aside
+      ref={ref}
+      id="host-preview"
+      tabIndex={-1}
+      aria-label={t('detail.label', { name: device.name })}
+      className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4
+        @[876px]:sticky @[876px]:top-0 @[876px]:max-h-[100cqh] @[876px]:overflow-y-auto @[876px]:overscroll-y-contain @[876px]:scroll-pt-36"
+    >
+      <div className="flex flex-col gap-2 @[876px]:sticky @[876px]:-top-4 @[876px]:z-10 @[876px]:-my-4 @[876px]:bg-panel @[876px]:py-4">
         <div className="flex items-start gap-1.5">
           <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>
