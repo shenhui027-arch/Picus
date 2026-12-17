@@ -584,14 +584,30 @@ func (r *run) loop(l *loop) outcome {
 	}
 }
 
-// withIDs gives every call an ID: some OpenAI-compatible servers leave it empty, and each tool
-// result has to name the call it answers.
+// Some providers omit or reuse IDs. Preserve the first occurrence and reserve
+// every supplied ID before generating replacements, including future positions.
 func withIDs(calls []llm.ToolCall, turn int) []llm.ToolCall {
 	calls = slices.Clone(calls)
-	for i := range calls {
-		if calls[i].ID == "" {
-			calls[i].ID = fmt.Sprintf("call_%d_%d", turn, i+1)
+	reserved := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		if call.ID != "" {
+			reserved[call.ID] = false
 		}
+	}
+	for i := range calls {
+		id := calls[i].ID
+		if id == "" || reserved[id] {
+			base := fmt.Sprintf("call_%d_%d", turn, i+1)
+			id = base
+			for n := 2; ; n++ {
+				if _, exists := reserved[id]; !exists {
+					break
+				}
+				id = fmt.Sprintf("%s_%d", base, n)
+			}
+			calls[i].ID = id
+		}
+		reserved[id] = true
 	}
 	return calls
 }
@@ -1000,6 +1016,14 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 	// Credentials in what the tool returned, its failure message included, are masked here, before
 	// the model reads any of it and before the step is stored: every tool goes through here,
 	// built-in or external, the first calls made for the run (Prefetch) too.
+	if len(res.Presentation) != 0 && runErr == nil {
+		masked := r.e.redact(string(res.Presentation), &step.Redacted)
+		if !json.Valid([]byte(masked)) {
+			runErr = &UserError{Message: "展示数据脱敏后格式无效，请精简查询后重试"}
+		} else {
+			res.Presentation = json.RawMessage(masked)
+		}
+	}
 	var userErr *UserError
 	res.Content = r.e.redact(res.Content, &step.Redacted)
 	res.Conclusion = r.e.redact(res.Conclusion, &step.Redacted)
@@ -1149,6 +1173,7 @@ func (r *run) finish(l *loop, p *pending, res ToolResult, runErr error, timedOut
 	if step.Status != StepOK {
 		done.summary = "调用失败：" + step.Error
 	} else {
+		step.Presentation = res.Presentation
 		fingerprint := queryFingerprint(call.Name, p.args, res.Content, res.Conclusion)
 		l.turnResults = append(l.turnResults, fingerprint)
 		if p.tool.ReadOnly {

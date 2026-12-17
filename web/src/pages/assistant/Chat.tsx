@@ -423,12 +423,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       let stopRequested = false;
       stopSendRef.current = () => {
         if (replyId === null) stopRequested = true;
-        else stopRun(target);
+        else stopRun(target, replyId);
       };
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           replyId = event.assistant_message.id;
-          if (stopRequested) stopRun(target);
+          if (stopRequested) stopRun(target, replyId);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           void client.invalidateQueries({ queryKey: conversationsKey });
@@ -477,11 +477,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     }
   }
 
-  function stopRun(target: string) {
+  function stopRun(target: string, messageId: number) {
     const op = opRef.current;
-    void stopReply(target).then(() => {
+    void stopReply(target, messageId).then(() => {
       if (op !== opRef.current || idRef.current !== target) return;
-      setLiveState(previous => previous?.convId === target ? { ...previous, live: stopLocally(previous.live) } : previous);
+      setLiveState(previous => previous?.convId === target && previous.live.assistant.id === messageId ? { ...previous, live: stopLocally(previous.live) } : previous);
     }).catch((error: unknown) => {
       if (op === opRef.current && idRef.current === target) {
         setSendError(error instanceof ApiError ? error.message : t('page.stopFailed'));
@@ -492,7 +492,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   function stop() {
     if (stopSendRef.current) stopSendRef.current();
     else if (sendingRef.current === 'pending') abortRef.current?.abort();
-    else if (id) stopRun(id);
+    else if (id && elsewhere) stopRun(id, elsewhere.id);
   }
 
   // Adds the text in the box to the reply being written. It leaves the box at once, so it cannot go twice;

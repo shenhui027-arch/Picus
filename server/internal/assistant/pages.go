@@ -144,8 +144,13 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if templateKey != template.Key {
 		template, _ = pages.Template(templateKey)
 	}
+	if len(p.panels) > 0 {
+		if issue := p.appendFigures(&doc, sources); issue != nil {
+			return out, []pages.Issue{*issue}, nil
+		}
+	}
 	for _, msg := range excerpts {
-		if len(doc.Blocks) == 12 {
+		if len(doc.Blocks) >= 12 {
 			break
 		}
 		body := literalPageText(msg.Content, 200)
@@ -274,7 +279,15 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	newest := replies[0].ID
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
 	d := pages.Draft{TemplateKey: req.TemplateKey, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
-	if req.Bindings == nil {
+	// Only automatic conversion consumes the final answer. Explicit bindings and
+	// personal templates remain authoritative and never acquire extra blocks.
+	if req.Bindings == nil && !pages.IsPersonalTemplate(req.TemplateKey) {
+		p.panels, err = readUIPanels(ctx, tx, id, newest)
+		if m.failed(w, r, err) {
+			return
+		}
+	}
+	if req.Bindings == nil && !(template.Key == pages.GeneralAnalysisKey && hasFrozenFigures(p.panels)) {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
 			return

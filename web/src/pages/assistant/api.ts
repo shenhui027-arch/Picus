@@ -108,8 +108,8 @@ export function discardConversation(id: string) {
 }
 
 /** Cancels the reply being written in a conversation; succeeds when there is none, too. */
-export function stopReply(id: string) {
-  return api<void>(`/assistant/conversations/${id}/stop`, { method: 'POST', body: {} });
+export function stopReply(id: string, messageId: number) {
+  return api<void>(`/assistant/conversations/${id}/stop?message_id=${messageId}`, { method: 'POST', body: {} });
 }
 
 /** Adds to the reply being written: the run takes it after its current tool calls. Fails with 409 when no reply is being written. */

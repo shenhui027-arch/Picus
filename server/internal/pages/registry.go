@@ -37,6 +37,7 @@ var blockPicks = map[string]map[string][]string{
 	"waterfall":   {"get_trace": {"spans"}, "incident": {"ranges"}, "report": {"ranges"}, "platform": {"ranges"}},
 	"log_excerpt": {"query_logql": {"lines"}, "log_samples": {"lines"}},
 	"chart": {
+		"show_ui":      {"frozen"},
 		"query_promql": {"series", "histogram", "value", "series.last", "series.max", "series.min", "series.avg", "vector.topk"}, "inspection_run": {"slices", "rows"},
 		"log_stats": {"series", "categories", "levels", "services"}, "log_overview": {"patterns"},
 		"platform": {"series", "categories", "slices", "points", "links", "value", "rows"}, "security": {"categories", "slices", "rows"},
@@ -374,6 +375,14 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 	data, err := r.object(s)
 	if err != nil {
 		return nil, false, "", err
+	}
+	// Only the authenticated conversation converter supplies this source. It is
+	// already materialized, not a query to rerun or a user-defined renderer.
+	if s.Kind == "show_ui" {
+		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
+			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}
+		}
+		return data, false, "ok", nil
 	}
 	switch b.Type {
 	case "scorecard":

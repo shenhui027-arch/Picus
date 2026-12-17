@@ -244,7 +244,9 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 		if msg.RunID != nil {
 			t.steps = append(t.steps, byRun[*msg.RunID]...)
 		}
-		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil)) {
+		// Pure visual answers carry a bounded tool note. Never place raw chart series
+		// into the model history or leave adjacent user messages after a chart.
+		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming) {
 			continue
 		}
 		e := llm.Message{Role: llm.RoleUser, Text: msg.Content}
@@ -263,6 +265,9 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 			}
 			if msg.Question != nil {
 				note += msg.Question.note()
+			}
+			if strings.TrimSpace(e.Text+note) == "" {
+				continue
 			}
 			// The thinking goes along as stored where the model takes it back across turns; the llm
 			// client still decides, by the model's profile, what of it is sent.

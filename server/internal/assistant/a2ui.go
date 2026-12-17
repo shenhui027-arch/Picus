@@ -561,8 +561,9 @@ func a2uiTitle(args showUIArgs) string {
 
 // showing is the show_ui tool of one reply: it counts the interfaces shown.
 type showing struct {
-	mu    sync.Mutex
-	shown int
+	snapshot func(context.Context, auth.User, json.RawMessage) (json.RawMessage, error)
+	mu       sync.Mutex
+	shown    int
 }
 
 func (s *showing) tool() agent.Tool {
@@ -573,7 +574,7 @@ func (s *showing) tool() agent.Tool {
 		Resident:    []string{agent.RoleAssistant},
 		Schema:      json.RawMessage(showUISchema),
 		MinRole:     "viewer", Source: "builtin", ReadOnly: true,
-		Run: func(_ context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 			args, problems := checkShowUI(raw)
 			if len(problems) > 0 {
 				return agent.ToolResult{}, &agent.UserError{Message: "界面没有显示，请逐条改正后重新调用 show_ui：\n- " + strings.Join(problems, "\n- ")}
@@ -583,12 +584,24 @@ func (s *showing) tool() agent.Tool {
 			if s.shown >= a2uiMaxPerReply {
 				return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("这一轮已经显示了 %d 个界面，不能再加；请用文字作答", a2uiMaxPerReply)}
 			}
+			// Serialize validation of the reply budget and its bounded queries. A failed
+			// snapshot never consumes a slot or publishes a provisional panel.
+			var record struct{ Presentation json.RawMessage }
+			if s.snapshot != nil {
+				resolved, err := s.snapshot(ctx, user, raw)
+				if err != nil {
+					return agent.ToolResult{}, err
+				}
+				if err := json.Unmarshal(resolved, &record); err != nil {
+					return agent.ToolResult{}, err
+				}
+			}
 			s.shown++
 			summary := "显示界面"
 			if title := a2uiTitle(args); title != "" {
 				summary += "：" + title
 			}
-			return agent.ToolResult{Content: "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。", Summary: summary}, nil
+			return agent.ToolResult{Presentation: record.Presentation, Content: "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。", Summary: summary}, nil
 		},
 	}
 }

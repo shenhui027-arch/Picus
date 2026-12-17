@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -148,7 +149,17 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if _, err := conversation(r.Context(), m.pool, user.ID, id); m.failed(w, r, err) {
 		return
 	}
-	m.replies.stop(id)
+	if target := r.URL.Query().Get("message_id"); target != "" {
+		message, err := strconv.ParseInt(target, 10, 64)
+		if err != nil || message <= 0 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.invalid_request", "回复编号无效")
+			return
+		}
+		m.replies.stopMessage(id, message)
+	} else {
+		// Older consoles stop by conversation only.
+		m.replies.stop(id)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -269,6 +280,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if m.failed(w, r, err) {
 		return
 	}
+	m.replies.bind(active, turn.assistant.ID)
 	asker := capped(user, turn.conversation)
 	// Only here, in the console, is someone there to answer.
 	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
@@ -361,7 +373,7 @@ func (m *Module) replyTools(ctx context.Context, tools []agent.Tool, asker auth.
 		// Onto a copy: the toolbox may hand out its own slice.
 		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, content)...)
 	}
-	return append(tools[:len(tools):len(tools)], ask.tool(), (&showing{}).tool())
+	return append(tools[:len(tools):len(tools)], ask.tool(), (&showing{snapshot: m.snapshotUI}).tool())
 }
 
 // runInput is what a started turn is answered with.

@@ -260,8 +260,11 @@ func (m Message) public() Message {
 	return m
 }
 
-// publicStep removes the ask_user cursor from the browser's copy of a step.
+// publicStep attaches trusted display evidence and removes private question state.
 func publicStep(step agent.Step) agent.Step {
+	if step.Kind == agent.StepTool && step.Name == showUITool {
+		return displayStep(step)
+	}
 	if step.Kind != agent.StepTool || step.Name != askUserTool {
 		return step
 	}

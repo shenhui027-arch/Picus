@@ -214,6 +214,9 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 		if err != nil {
 			return fmt.Errorf("load steps of replies: %w", err)
 		}
+		if err := loadUIPresentations(ctx, m.pool, found); err != nil {
+			return err
+		}
 		for _, step := range found {
 			if step.Name == agenttools.PublishPageName && step.Status == agent.StepOK {
 				continue
@@ -263,7 +266,11 @@ func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": publicStep(step)})
+	steps := []agent.Step{step}
+	if m.failed(w, r, loadUIPresentations(ctx, m.pool, steps)) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": publicStep(steps[0])})
 }
 
 // stepThinking gives the stored thinking text of one model turn of the user's own conversation, on
