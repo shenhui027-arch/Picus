@@ -383,6 +383,30 @@
     "issueFallback": "部分内容未满足模板要求"
   },
   "a2ui": {
+    "table": {
+      "filter": "筛选表格",
+      "whole": "选择整表",
+      "gesture": "点击选择整表。拖动或按 Shift 连选，Alt + 右键取消。",
+      "all": "整表（{{count}} 行）",
+      "selected": "已选 {{count}} 行",
+      "compare": "只看已选（{{count}}）",
+      "back": "返回全部",
+      "clear": "取消选择",
+      "selectRow": "选择第 {{row}} 行",
+      "copyRow": "复制第 {{row}} 行",
+      "copyCell": "复制 {{column}}",
+      "noMatch": "没有匹配的行",
+      "empty": "暂无数据",
+      "limit": "每次最多选择 {{count}} 行"
+    },
+    "period": {
+      "title": "图表时段",
+      "choose": "选择时段",
+      "from": "从",
+      "to": "至",
+      "add": "加入追问",
+      "empty": "所选时段没有采样数据，请重新选择。"
+    },
     "building": "正在加载界面…",
     "failed": "这部分界面无法显示",
     "action": "界面操作",

@@ -517,7 +517,7 @@ func (m *Module) begin(ctx context.Context, user auth.User, id int64, content st
 				if !selection.valid() {
 					return errSelectionInvalid
 				}
-				panels, err := readUIDisplays(ctx, tx, id, selection.MessageID)
+				panels, err := readUIDisplays(ctx, tx, id, selection.MessageID, true)
 				if err != nil {
 					return err
 				}

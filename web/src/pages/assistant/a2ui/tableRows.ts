@@ -11,6 +11,20 @@ export function selectedRows(previous: number[], index: number): number[] {
   return [...previous, index].sort((a, b) => a - b);
 }
 
+/** A range follows the visible order, but the reference always addresses the saved rows. */
+export function rowRange(order: number[], previous: number[], anchor: number, end: number, remove = false) {
+  const first = order.indexOf(anchor);
+  const last = order.indexOf(end);
+  if (first < 0 || last < 0) return previous;
+  const next = new Set(previous);
+  for (let i = Math.min(first, last); i <= Math.max(first, last); i++) {
+    if (remove) next.delete(order[i]);
+    else next.add(order[i]);
+    if (next.size > tableSelectionLimit) return null;
+  }
+  return [...next].sort((a, b) => a - b);
+}
+
 const timeFactors = new Map([
   ['ns', 1e-6], ['μs', 1e-3], ['µs', 1e-3], ['us', 1e-3], ['ms', 1], ['s', 1000], ['min', 60000],
 ]);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { bindRangeGesture } from '../rangeGesture';
 import { Button } from '../Button';
 import { ChartSkeleton } from '../ChartSkeleton';
 import { loadECharts, type EChartsCoreOption, type EChartsType } from './echartsCore';
@@ -12,6 +13,7 @@ export interface EChartProps {
   ariaLabel?: string;
   timeSelection?: {
     range?: [number, number];
+    onClear: () => void;
     onSelect: (from: number, to: number) => void;
   };
 }
@@ -80,7 +82,7 @@ export function EChart({
     const band = bandRef.current;
     if (status !== 'ready' || !chart || !host || !band || !timeSelection) return;
     const axis = { xAxisIndex: 0 };
-    let drag: { id: number; start: number } | undefined;
+    let dragging = false;
     const position = (event: PointerEvent) => {
       const rect = host.getBoundingClientRect();
       return [(event.clientX - rect.left) * host.clientWidth / rect.width,
@@ -93,41 +95,36 @@ export function EChart({
       band.style.width = Math.max(2, Math.abs(b - a)) + 'px';
     }
     const restore = () => {
-      if (drag) return;
+      if (dragging) return;
       const range = timeSelection.range;
       if (range) paint(chart.convertToPixel(axis, range[0]), chart.convertToPixel(axis, range[1]));
       else band.hidden = true;
     };
-    const start = (e: PointerEvent) => {
-      if (!e.isPrimary || e.button !== 0 || !chart.containPixel({ gridIndex: 0 }, position(e))) return;
-      host.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, start: position(e)[0] };
-    };
-    const move = (e: PointerEvent) => {
-      if (drag?.id === e.pointerId) paint(drag.start, position(e)[0]);
-    };
-    const finish = (e: PointerEvent) => {
-      if (drag?.id !== e.pointerId) return;
-      const x = drag.start;
-      drag = undefined;
-      restore();
-      if (e.type !== 'pointerup') return;
-      const a = chart.convertFromPixel(axis, x);
-      const b = chart.convertFromPixel(axis, position(e)[0]);
-      if (Number.isFinite(a) && Number.isFinite(b)) timeSelection.onSelect(Math.min(a, b), Math.max(a, b));
-    };
+    const detach = bindRangeGesture(host, e => {
+      if (!chart.containPixel({ gridIndex: 0 }, position(e))) return;
+      const x = position(e)[0];
+      dragging = true;
+      return {
+        move(event) {
+          paint(x, position(event)[0]);
+          return true;
+        },
+        finish(event) {
+          dragging = false;
+          restore();
+          if (!event) return;
+          const end = position(event)[0];
+          const a = chart.convertFromPixel(axis, x);
+          const b = Math.abs(x - end) < 3 ? a : chart.convertFromPixel(axis, end);
+          if (Number.isFinite(a) && Number.isFinite(b)) timeSelection.onSelect(Math.min(a, b), Math.max(a, b));
+        },
+      };
+    });
     restore();
     chart.on('rendered', restore);
-    host.addEventListener('pointerdown', start);
-    host.addEventListener('pointermove', move);
-    host.addEventListener('pointerup', finish);
-    host.addEventListener('lostpointercapture', finish);
     return () => {
       if (!chart.isDisposed()) chart.off('rendered', restore);
-      host.removeEventListener('pointerdown', start);
-      host.removeEventListener('pointermove', move);
-      host.removeEventListener('pointerup', finish);
-      host.removeEventListener('lostpointercapture', finish);
+      detach();
     };
   }, [status, timeSelection]);
 
@@ -135,6 +132,11 @@ export function EChart({
     <div
       className={className ? `relative w-full ${className}` : 'relative w-full'}
       style={{ height }}
+      onContextMenu={e => {
+        if (!e.altKey || !timeSelection?.range) return;
+        e.preventDefault();
+        timeSelection.onClear();
+      }}
     >
       {status === 'loading' && <ChartSkeleton height={height} className="absolute inset-0" />}
       {status === 'failed' && (

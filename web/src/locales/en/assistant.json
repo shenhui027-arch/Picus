@@ -390,6 +390,30 @@
     "issueFallback": "Some content did not match the template requirements"
   },
   "a2ui": {
+    "table": {
+      "filter": "Filter table",
+      "whole": "Select entire table",
+      "gesture": "Click to select the table. Drag or Shift-click for a range. Alt-right-click to deselect.",
+      "all": "Entire table ({{count}} rows)",
+      "selected": "{{count}} rows selected",
+      "compare": "Compare selected ({{count}})",
+      "back": "Show all",
+      "clear": "Clear selection",
+      "selectRow": "Select row {{row}}",
+      "copyRow": "Copy row {{row}}",
+      "copyCell": "Copy {{column}}",
+      "noMatch": "No matching rows",
+      "empty": "No data",
+      "limit": "Select up to {{count}} rows"
+    },
+    "period": {
+      "title": "Chart interval",
+      "choose": "Select interval",
+      "from": "From",
+      "to": "To",
+      "add": "Add to question",
+      "empty": "No samples in this interval. Select a different range."
+    },
     "building": "Loading the view…",
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",

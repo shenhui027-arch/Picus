@@ -170,11 +170,12 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 
 // Read only masked successful displays of the selected reply, under the
 // conversation lock, in the transaction publishing a report or starting a follow-up.
-func readUIDisplays(ctx context.Context, tx pgx.Tx, conversation, message int64) ([]uiPanel, error) {
+func readUIDisplays(ctx context.Context, tx pgx.Tx, conversation, message int64, requireComplete bool) ([]uiPanel, error) {
 	rows, err := tx.Query(ctx, `SELECT s.id,s.seq,s.arguments::text,s.presentation,s.started_at
  FROM assistant_messages m JOIN agent_steps s ON s.run_id=m.run_id
  WHERE m.conversation_id=$1 AND m.id=$2 AND m.role='assistant' AND m.status<>'streaming'
- AND s.kind='tool' AND s.name='show_ui' AND s.status='ok' ORDER BY s.seq`, conversation, message)
+ AND (NOT $3 OR m.status='complete')
+ AND s.kind='tool' AND s.name='show_ui' AND s.status='ok' ORDER BY s.seq`, conversation, message, requireComplete)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +193,7 @@ func readUIDisplays(ctx context.Context, tx pgx.Tx, conversation, message int64)
 }
 
 func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) ([]uiPanel, error) {
-	panels, err := readUIDisplays(ctx, tx, conversation, message)
+	panels, err := readUIDisplays(ctx, tx, conversation, message, false)
 	if err != nil {
 		return nil, err
 	}

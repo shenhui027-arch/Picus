@@ -1,11 +1,11 @@
-import { ChartPie, MousePointer2, Table } from 'lucide-react';
+import { ChartLine, ChartPie, MousePointer2, Table } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 import { exactReading, reportUnit } from './format';
 import { Button, Donut, IconButton, Tooltip } from '../../../ui';
-import { formatDateTime } from '../../../lib/format';
+import { formatClock, formatDateTime } from '../../../lib/format';
 import { useA2uiReply } from './context';
 import { useSource } from './source';
 import { sampleRange, sampleTimes } from './chartRange';
@@ -175,6 +175,7 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
   const source = useSource(componentId);
   const { messageId, selection, onSelect, timezone } = useA2uiReply();
   const [editing, setEditing] = useState(false);
+  const [table, setTable] = useState(false);
   const [empty, setEmpty] = useState(false);
   const times = evidence && (props.kind === 'line' || props.kind === 'area') && source && messageId && onSelect
     ? sampleTimes(evidence) : [];
@@ -187,12 +188,18 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
     if (!source || !messageId || !onSelect) return;
     const span = sampleRange(times, from, to);
     setEmpty(!span);
-    if (!span) return;
+    if (!span) {
+      if (range) onSelect(null);
+      return;
+    }
     const [from_ms, to_ms] = span;
+    const date = (at: number) => formatDateTime(at, timezone, { dateStyle: 'short' });
+    const end = date(from_ms) === date(to_ms) ? formatClock(to_ms, timezone) : time(to_ms);
+    const detail = from_ms === to_ms ? time(from_ms) : time(from_ms) + ' – ' + end;
     onSelect({
       ref: { ...source, kind: 'chart', message_id: messageId, from_ms, to_ms },
       label: props.title || t('a2ui.period.title'),
-      detail: from_ms === to_ms ? time(from_ms) : time(from_ms) + ' – ' + time(to_ms),
+      detail,
     });
     setEditing(false);
   }
@@ -203,8 +210,13 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
         <>
           {(props.title || times.length > 0) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
             <span className="[overflow-wrap:anywhere]">{props.title || t('a2ui.period.title')}</span>
-            {times.length > 0 && <Button type="button" size="sm" variant="ghost" aria-expanded={editing}
-              onClick={() => setEditing(!editing)}><MousePointer2 size={14} aria-hidden />{t('a2ui.period.choose')}</Button>}
+            {times.length > 0 && <span className="inline-flex items-center gap-1">
+              <IconButton label={t('a2ui.period.choose')} aria-expanded={editing}
+                onClick={() => setEditing(!editing)}><MousePointer2 size={15} aria-hidden /></IconButton>
+              <IconButton label={t(table ? 'reports:chart.showChart' : 'reports:chart.showTable')} aria-pressed={table} onClick={() => setTable(!table)}>
+                {table ? <ChartLine size={15} /> : <Table size={15} />}
+              </IconButton>
+            </span>}
           </figcaption>}
           {editing && times.length > 0 && <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={e => {
             e.preventDefault();
@@ -224,7 +236,9 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
           {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
           {data ? (
             <Suspense fallback={<ChartSkeleton height={180} />}>
-              <ChartBlock data={data} compact timeSelection={times.length ? { range, onSelect: select } : undefined} />
+              <ChartBlock data={data} compact hideToolbar={times.length > 0}
+                viewMode={times.length ? (table ? 'table' : 'chart') : undefined}
+                timeSelection={times.length ? { range, onSelect: select, onClear: () => onSelect?.(null) } : undefined} />
             </Suspense>
           ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
         </>

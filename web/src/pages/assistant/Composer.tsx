@@ -170,12 +170,16 @@ function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: Page
 function SelectionChip({ selection, clear }: { selection: FollowupSelection; clear: () => void }) {
   const { t } = useTranslation('assistant');
   const Icon = selection.ref.kind === 'table' ? Table2 : ChartLine;
-  const source = [selection.label, selection.detail].filter(Boolean).join(' · ');
+  const { ref } = selection;
+  const summary = [selection.label, selection.detail].filter(Boolean).join(' · ');
+  const source = [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
+    t('followup.step', { id: ref.step_id }), summary,
+    ref.rows && t('followup.rows', { rows: ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
   return (
     <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
       <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
       <Tooltip content={source}>
-        <span role="status" className="min-w-0 truncate font-medium">{source}</span>
+        <span role="status" tabIndex={0} className="min-w-0 truncate font-medium">{summary}</span>
       </Tooltip>
       <Tooltip content={t('followup.remove')}>
         <button type="button" aria-label={t('followup.remove')} onClick={clear}

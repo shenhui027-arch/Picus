@@ -1,12 +1,13 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, MessageSquarePlus, Square, SquareCheck, X } from 'lucide-react';
-import { useContext, useMemo, useState, type MouseEvent } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Search, Square, SquareCheck, SquareMinus, X } from 'lucide-react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, CopyButton, IconButton, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox } from '../../../ui';
+import { Button, CopyButton, IconButton, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, Tooltip } from '../../../ui';
+import { bindRangeGesture } from '../../../ui/rangeGesture';
 import { useA2uiReply } from './context';
 import { RankingWarnings } from './evidence';
 import { tableReading } from './format';
 import { useSource } from './source';
-import { rowTsv, selectedRows, tablePageSize, tableSelectionLimit, visibleRows, type TableCell, type TableSort } from './tableRows';
+import { rowRange, rowTsv, selectedRows, tablePageSize, tableSelectionLimit, visibleRows, type TableCell, type TableSort } from './tableRows';
 
 interface TableProps {
   componentId: string;
@@ -60,6 +61,11 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
   const whole = own && !ref.rows;
   const atLimit = selected.length >= tableSelectionLimit;
 
+  const body = useRef<HTMLTableSectionElement>(null);
+  const anchor = useRef<number | null>(null);
+  const [preview, setPreview] = useState<number[]>();
+  const [overflow, setOverflow] = useState(false);
+  const [search, setSearch] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<TableSort>();
   const [page, setPage] = useState(1);
@@ -92,56 +98,119 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
       : sort.direction === 'ascending' ? { column, direction: 'descending' } : undefined);
   }
 
-  function choose(index?: number) {
+  function choose(index: number, shift: boolean) {
+    const start = anchor.current;
+    if (shift && start != null && selected.includes(start) && indices.includes(start)) {
+      commit(rowRange(indices, selected, start, index));
+      return;
+    }
+    anchor.current = index;
+    commit(selectedRows(selected, index));
+  }
+
+  function commit(ids?: number[] | null) {
     if (!onSelect || !source || !messageId) return;
-    const ids = index == null ? undefined : selectedRows(selected, index);
+    setOverflow(ids === null);
+    if (ids === null) return;
     if (ids === selected) return;
     if ((!ids && whole) || ids?.length === 0) {
       onSelect(null);
       return;
     }
     const label = ids ? t('a2ui.table.selected', { count: ids.length }) : t('a2ui.table.all', { count: rows.length });
-    const detail = ids ? ids.map(id => columns.map((column, c) =>
-      `${column}=${tableReading(String(rows[id][c] ?? ''), column)}`).join(' · ')).join('\n') : columns.join(' · ');
+    const examples = ids?.slice(0, 2).map(id => String(rows[id][0] ?? '').trim()).filter(Boolean);
     onSelect({
       ref: { message_id: messageId, step_id: source.step_id, component_id: source.component_id, kind: 'table', ...(ids && { rows: ids }) },
       label: caption ? `${caption} · ${label}` : label,
-      detail,
+      detail: examples?.join(i18n.language.startsWith('zh') ? '、' : ', '),
     });
   }
 
+  useLayoutEffect(() => {
+    const host = body.current;
+    setPreview(undefined);
+    setOverflow(false);
+    if (!canAsk || !host) return;
+    return bindRangeGesture(host, e => {
+      const target = e.target;
+      if (!(target instanceof Element) || target.closest('td:last-child,a,input,select,textarea')) return;
+      const row = target.closest('tr');
+      if (!row || row.parentElement !== host || !shown.length) return;
+      const start = shown[row.sectionRowIndex];
+      const remove = selected.includes(start);
+      let last = start;
+      let next: number[] | null | undefined;
+      return {
+        move(event) {
+          // Leave horizontal text selection alone. Start a row gesture only on crossing a row.
+          const end = Array.from(host.rows).findIndex(r => event.clientY < r.getBoundingClientRect().bottom);
+          const index = shown[end < 0 ? shown.length - 1 : end];
+          if (index !== last) {
+            last = index;
+            next = rowRange(indices, selected, start, last, remove);
+            setPreview(next ?? selected);
+          }
+          return next !== undefined;
+        },
+        finish(event) {
+          setPreview(undefined);
+          if (!event || next === undefined) return;
+          anchor.current = start;
+          commit(next);
+        },
+      };
+    });
+  }, [indices, current, selection, canAsk]);
+
+  function cancel(event: MouseEvent) {
+    if (!event.altKey || !own) return;
+    event.preventDefault();
+    const row = event.target instanceof Element ? event.target.closest('tr') : null;
+    if (row && row.parentElement === body.current && !whole) {
+      const index = shown[row.sectionRowIndex];
+      if (selected.includes(index)) commit(selectedRows(selected, index));
+    } else onSelect?.(null);
+  }
+
   return (
-    <div className="min-w-0 max-w-full overflow-hidden rounded-xl border border-panel-2 bg-bg/45">
-      {rows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-panel-2 px-2 py-1.5">
-          {comparing ? <span className="mr-auto px-1 text-xs text-muted">{t('a2ui.table.selected', { count: selected.length })}</span>
-            : <SearchBox className="flex-[1_1_9rem]" value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
-                onChange={value => { setQuery(value); setPage(1); }} />}
+    <div className="min-w-0 max-w-full overflow-hidden rounded-xl border border-panel-2 bg-bg/45" onContextMenu={cancel}>
+      {(caption || mismatch || rows.length > tablePageSize || own) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium">
+          {caption && (canAsk
+            ? <Tooltip content={t('a2ui.table.gesture')}>
+                <button type="button" aria-pressed={whole} className="min-w-0 rounded px-1 text-left [overflow-wrap:anywhere] hover:text-accent-fg aria-pressed:text-accent-fg" onClick={() => commit()}>{caption}</button>
+              </Tooltip>
+            : <span className="px-1 [overflow-wrap:anywhere]">{caption}</span>)}
+          <span className="flex-1" />
           {selected.length > 0 && (
             <Button size="sm" variant="ghost" aria-pressed={comparing} onClick={() => { setComparing(!comparing); setPage(1); }}>
               {comparing ? t('a2ui.table.back') : t('a2ui.table.compare', { count: selected.length })}
             </Button>
           )}
-          {canAsk && (
-            <Button size="sm" variant="ghost" aria-pressed={whole} className="aria-pressed:bg-accent-soft aria-pressed:text-accent-fg" onClick={() => choose()}>
-              <MessageSquarePlus size={14} aria-hidden />{t('a2ui.table.whole')}
-            </Button>
+          {!comparing && rows.length > tablePageSize && (
+            <IconButton label={t('a2ui.table.filter')} aria-expanded={search} onClick={() => { setSearch(!search); setQuery(''); setPage(1); }}>
+              <Search size={15} aria-hidden />
+            </IconButton>
           )}
           {own && <IconButton label={t('a2ui.table.clear')} onClick={() => onSelect?.(null)}><X size={14} aria-hidden /></IconButton>}
-          {atLimit && <span role="status" className="basis-full px-1 text-xs text-warn">{t('a2ui.table.limit', { count: tableSelectionLimit })}</span>}
+          {search && !comparing && <SearchBox className="basis-full" value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
+            onChange={value => { setQuery(value); setPage(1); }} />}
+          {mismatch && <span className="basis-full px-1 text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
+          {(atLimit || overflow) && <span role="status" className="basis-full px-1 text-xs text-warn">{t('a2ui.table.limit', { count: tableSelectionLimit })}</span>}
         </div>
       )}
       <div className="overflow-x-auto overscroll-x-contain">
-        <table className="w-full border-collapse text-[13px] leading-5">
-          {(caption || mismatch) && (
-            <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">
-              {caption}
-              {mismatch && <span className="block text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
-            </caption>
-          )}
+        <table aria-label={caption} className="w-full border-collapse text-[13px] leading-5">
           <thead className="bg-panel-2/60">
             <tr>
-              {canAsk && <th scope="col" className="w-9" />}
+              {canAsk && <th scope="col" className="w-9 pl-1">
+                <Tooltip content={t('a2ui.table.gesture')}>
+                  <button type="button" aria-label={t('a2ui.table.whole')} aria-pressed={whole}
+                    className="grid size-7 place-items-center rounded-md text-dim hover:text-fg aria-pressed:text-accent-fg" onClick={() => commit()}>
+                    {whole ? <SquareCheck size={15} /> : selected.length ? <SquareMinus size={15} /> : <Square size={15} />}
+                  </button>
+                </Tooltip>
+              </th>}
               {columns.map((column, c) => {
                 const direction = sort?.column === c ? sort.direction : undefined;
                 const Icon = !direction ? ArrowUpDown : direction === 'ascending' ? ArrowUp : ArrowDown;
@@ -157,18 +226,18 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
               <th scope="col" className="w-9" />
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body} className={preview ? 'select-none' : undefined} onMouseDown={e => { if (canAsk && e.shiftKey && e.button === 0) e.preventDefault(); }}>
             {shown.map(index => {
-              const checked = selected.includes(index);
+              const checked = preview ? preview.includes(index) : whole || selected.includes(index);
               const disabled = !canAsk || (atLimit && !checked);
               const cells = columns.map((column, c) => tableReading(String(rows[index][c] ?? ''), column));
               return (
-                <tr key={index} onClick={event => { if (!disabled && clickedRow(event)) choose(index); }}
+                <tr key={index} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
                   className={`border-t border-panel-2 motion-fast transition-colors ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-accent-soft' : 'hover:bg-panel-2/50'}`}>
                   {canAsk && (
                     <td className="pt-1 pl-1 align-top">
                       <button type="button" role="checkbox" aria-checked={checked} disabled={disabled}
-                        aria-label={t('a2ui.table.selectRow', { row: index + 1 })} onClick={() => choose(index)}
+                        aria-label={t('a2ui.table.selectRow', { row: index + 1 })} onClick={event => choose(index, event.shiftKey)}
                         className="grid size-7 place-items-center rounded-md text-dim hover:text-fg disabled:opacity-40 aria-checked:text-accent-fg">
                         {checked ? <SquareCheck size={15} aria-hidden /> : <Square size={15} aria-hidden />}
                       </button>

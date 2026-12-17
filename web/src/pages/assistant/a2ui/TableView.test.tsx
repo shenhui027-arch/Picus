@@ -5,12 +5,19 @@ import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../ui';
 import { A2uiReplyContext } from './context';
 import { RankingWarnings } from './evidence';
-import { rowTsv, selectedRows, tablePageSize, visibleRows } from './tableRows';
+import { rowRange, rowTsv, selectedRows, tablePageSize, visibleRows } from './tableRows';
 import { TableView } from './TableView';
 
 vi.mock('./source', () => ({
   useSource: (id: string) => id === '_picus_0' ? { step_id: 7, component_id: 'raw-table' } : undefined,
 }));
+
+it('selects and subtracts ranges in displayed order across pages without partial overflow', () => {
+  const order = [8, 16, 12, 7, 6, 9, 3, 1, 2, 5, 4, 10];
+  expect(rowRange(order, [8], 4, 12)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 12]);
+  expect(rowRange(order, [8, 16, 7], 16, 7, true)).toEqual([8]);
+  expect(rowRange(Array.from({ length: 101 }, (_, i) => i), [], 0, 100)).toBeNull();
+});
 
 it('keeps source indices across pages, filtering and selected-only comparison', () => {
   const source = Array.from({ length: 28 }, (_, i) => ['app-' + i, 100 - i]);
