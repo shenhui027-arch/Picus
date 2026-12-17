@@ -7,7 +7,7 @@ import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
-import { chartWindow, dateParts, evidenceBreakdown, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
+import { chartWindow, dateParts, formatMetricValue, formatPercentLiteral, evidenceBreakdown, formatAbsDateTime, referenceTopologyLabel, resolveExportTimezone } from './format';
 import { cleanReportConclusion, extractEvidenceRefText, formatReportLabelParams, investigationVerdictKey } from './labels';
 import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
 import type {
@@ -447,7 +447,7 @@ function formatDurationSec(seconds: number, isEn: boolean, isTraditional = false
 
 export function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
   if (value === null || value === undefined || value === '') return empty;
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return formatPercentLiteral(value);
   if (typeof value === 'boolean') return isEn ? (value ? 'Yes' : 'No') : value ? '是' : '否';
   if (typeof value !== 'number' || Number.isNaN(value)) return empty;
 
@@ -473,18 +473,7 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
     const suffix = u.endsWith('/s') ? `${units[idx]}/s` : units[idx];
     return `${num} ${suffix}`;
   }
-  if (u === 'ratio' || u === '%') {
-    const pct = u === 'ratio' ? value * 100 : value;
-    if (Math.abs(pct) < 1e-12) return '0%';
-    const abs = Math.abs(pct);
-    const opts: Intl.NumberFormatOptions =
-      abs >= 10
-        ? { maximumFractionDigits: 1 }
-        : abs >= 1
-          ? { maximumFractionDigits: 2 }
-          : { maximumSignificantDigits: 2 };
-    return `${formatNum(pct, isEn, opts)}%`;
-  }
+  if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') return formatMetricValue(value, u);
   if (u === 'pp') {
     const abs = Math.abs(value);
     const num = formatNum(value, isEn, { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 });

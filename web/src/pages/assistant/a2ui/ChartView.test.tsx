@@ -22,7 +22,7 @@ it('renders a donut immediately and keeps the smallest category distinct in the 
   const rows = [...html.matchAll(/<li\b[^>]*>(.*?)<\/li>/g)].map(([, row]) => row.replace(/<[^>]+>/g, ' ').trim().split(/\s+/));
   expect(rows).toHaveLength(items.length);
   expect(html.match(/<li[^>]*tabindex="0"/gi)).toHaveLength(items.length);
-  expect(rows).toContainEqual(['down', '69', '6.9%']);
+  expect(rows).toContainEqual(['down', '69', '6.90%']);
 });
 
 it('keeps close readings distinct in the ranking without printing the source beside the label', async () => {
@@ -50,10 +50,10 @@ it('preserves sample times and gaps in snapshot sparklines', async () => {
     </I18nextProvider>,
   );
   expect(html).toMatch(/d="M12\.0,[\d.]+L24\.0,[\d.]+M84\.0,[\d.]+L120\.0,[\d.]+"/);
-  expect(html.replace(/<[^>]+>/g, '')).toContain((0.001).toLocaleString() + '%');
+  expect(html.replace(/<[^>]+>/g, '')).toContain('0.00%');
 });
 
-it('uses a 100 percent scale for aliases and never rounds small non-zero readings to zero', async () => {
+it('uses a 100 percent scale for aliases and rounds displayed readings to two decimal places', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
   const html = renderToStaticMarkup(
@@ -62,7 +62,7 @@ it('uses a 100 percent scale for aliases and never rounds small non-zero reading
     </I18nextProvider>,
   );
   expect(html).toContain('width:42%');
-  expect(html.replace(/<[^>]+>/g, '')).toContain((0.001).toLocaleString() + '%');
+  expect(html.replace(/<[^>]+>/g, '')).toContain('0.00%');
 });
 
 it('keeps a trailing gap without presenting the previous reading as current', async () => {
@@ -92,7 +92,7 @@ it('displays ratios as percentages while retaining the raw ranking scale', async
     </I18nextProvider>,
   );
   expect(html).toContain('width:50%');
-  expect(html.replace(/<[^>]+>/g, '').match(/25%/g)).toHaveLength(2);
+  expect(html.replace(/<[^>]+>/g, '').match(/25\.00%/g)).toHaveLength(2);
 });
 
 it('does not label a small positive donut share as zero or the rest as 100%', async () => {
@@ -106,11 +106,11 @@ it('does not label a small positive donut share as zero or the rest as 100%', as
   const arcs = [...html.matchAll(/stroke-dasharray="([\d.]+) /g)];
   expect(arcs).toHaveLength(2);
   expect(Number(arcs[1][1])).toBeGreaterThan(0);
-  expect(html).toContain('&lt;0.1%');
-  expect(html).toContain('&gt;99.9%');
+  expect(html).toContain('0.01%');
+  expect(html).toContain('99.99%');
 });
 
-it('exposes the precise sample and ordinal to keyboard readers without rounding to the headline', async () => {
+it('exposes the same two-decimal sample and ordinal to keyboard readers', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
   const html = renderToStaticMarkup(
@@ -118,6 +118,6 @@ it('exposes the precise sample and ordinal to keyboard readers without rounding 
       <Sparkline label="CPU" values={[0.1, 0.29012345]} unit="ratio" />
     </I18nextProvider>,
   );
-  expect(html).toContain('aria-valuetext="#2 · 29.012345%"');
+  expect(html).toContain('aria-valuetext="#2 · 29.01%"');
   expect(html).toContain('aria-label="CPU"');
 });

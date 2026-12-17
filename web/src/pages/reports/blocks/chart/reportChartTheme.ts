@@ -252,18 +252,9 @@ export function pickScale(values: number[], unit: string): ValueScale {
     return { divisor: 1000 ** idx, unit: units[idx], digits: idx === 0 ? 0 : 1 };
   }
 
-  if (u === 'ratio' || u === '%' || u === 'percent') {
+  if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') {
     const divisor = u === 'ratio' ? 0.01 : 1;
-    const maxPct = maxAbs / divisor;
-    if (maxPct === 0) return { divisor, unit: '%', digits: 0 };
-    if (maxPct >= 10) {
-      return { divisor, unit: '%', digits: areScaledIntegers(nonZero, divisor) ? 0 : 1 };
-    }
-    if (maxPct >= 1) {
-      return { divisor, unit: '%', digits: areScaledIntegers(nonZero, divisor) ? 0 : 2 };
-    }
-    const sigDigits = Math.max(2, Math.min(4, 1 - Math.floor(Math.log10(maxPct))));
-    return { divisor, unit: '%', digits: sigDigits };
+    return { divisor, unit: '%', digits: 2 };
   }
 
   if (u === 'pp') {

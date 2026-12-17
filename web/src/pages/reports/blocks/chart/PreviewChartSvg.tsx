@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatClock, formatDateTime, formatNumber } from '../../../../lib/format';
+import { formatClock, formatDateTime, formatNumber, formatPercent } from '../../../../lib/format';
 import { useTimezone } from '../../../../lib/session';
 import { formatMetricValue, formatScaledValue, pickScale } from '../../format';
 import { usePageLabels } from '../../labels';
@@ -832,7 +832,7 @@ export function PreviewChartSvg({
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
           {slices.map((s, idx) => {
-            const pct = Math.round((Math.max(0, s.value) / total) * 1000) / 10;
+            const pct = formatPercent(Math.max(0, s.value) / total);
             return (
               <div key={idx} className="flex items-center justify-between gap-3">
                 <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -841,7 +841,7 @@ export function PreviewChartSvg({
                 </span>
                 <span className="shrink-0 font-semibold tabular-nums text-fg">
                   {formatMetricValue(s.value, s.unit || data.unit)}
-                  <span className="ml-1 font-normal text-dim">{pct}%</span>
+                  <span className="ml-1 font-normal text-dim">{pct}</span>
                 </span>
               </div>
             );
@@ -875,7 +875,7 @@ export function PreviewChartSvg({
             {val === null ? '—' : formatMetricValue(val, unit)}
           </span>
           <span className="text-[11px] tabular-nums text-dim">
-            {markers.map(m => `${Math.round(m)}%`).join(' / ')}
+            {markers.map(m => formatPercent(m, 'percent')).join(' / ')}
           </span>
         </div>
         <div className="relative h-3 w-full bg-panel-2">

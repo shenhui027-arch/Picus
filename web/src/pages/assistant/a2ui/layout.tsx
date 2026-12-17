@@ -29,8 +29,9 @@ const toneStyle: Record<LayoutTone, { ink: string; soft: string; edge: string; I
  */
 export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: ReactNode[]; mode?: LayoutMode }) {
   const n = Math.min(Math.max(Math.round(columns), 1), 4);
-  // Budget a 2:1 drawing area at the 180px skeleton height, plus axes/legend and panel padding.
-  const least = mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem)' : n >= 3 ? '8.5rem' : '13rem';
+  // Reserve a 2:1 plot at the 180px skeleton height, padding and borders. Dense plots also need an axis gutter.
+  const least = mode === 'smallPlot' ? 'calc(2 * 180px + 1.5rem + 2px)'
+    : mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem + 2px)' : n >= 3 ? '8.5rem' : '13rem';
   const style = {
     '--picus-cols': mode === 'stack' ? 'minmax(0, 1fr)'
       : `repeat(auto-fit, minmax(min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n}))), 1fr))`,

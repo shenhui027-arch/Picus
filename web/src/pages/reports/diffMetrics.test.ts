@@ -53,21 +53,21 @@ describe('diffMetrics', () => {
       direction: 'up',
       tone: 'bad',
       deltaText: '+1 s',
-      percentText: '+200%',
+      percentText: '+200.00%',
     });
     expect(byKey.get('Error rate')).toMatchObject({
       kind: 'changed',
       direction: 'down',
       tone: 'ok',
       deltaText: '\u22121 pp',
-      percentText: '\u221250%',
+      percentText: '\u221250.00%',
     });
     expect(byKey.get('Throughput')).toMatchObject({
       kind: 'changed',
       direction: 'up',
       tone: 'ok',
       deltaText: '+250 rps',
-      percentText: '+25%',
+      percentText: '+25.00%',
     });
     expect(byKey.get('Dropped metric')).toMatchObject({
       kind: 'removed',
@@ -130,8 +130,8 @@ describe('diffMetrics', () => {
     };
     const tableDeltas = extractBlockMetricDeltas(bTable, aTable, resolveLabel, tMock);
     expect(tableDeltas).toHaveLength(2);
-    expect(tableDeltas[0]).toMatchObject({ tone: 'ok', direction: 'down', percentText: '\u221275%' });
-    expect(tableDeltas[1]).toMatchObject({ tone: 'ok', direction: 'down', percentText: '\u221250%' });
+    expect(tableDeltas[0]).toMatchObject({ tone: 'ok', direction: 'down', percentText: '\u221275.00%' });
+    expect(tableDeltas[1]).toMatchObject({ tone: 'ok', direction: 'down', percentText: '\u221250.00%' });
 
     const emptyDiff: VersionDiff = { from: 1, to: 2, blocks: [] };
     expect(isEmptyDiff(emptyDiff)).toBe(true);

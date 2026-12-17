@@ -1,3 +1,5 @@
+import { formatPercentLiteral } from '../../reports/format';
+import { formatPercent } from '../../../lib/format';
 import components from './components.json';
 
 /**
@@ -99,14 +101,28 @@ export function exactReading(value: number | null, unit = ''): string {
 export function statReading(value: string, unit = '') {
   const reading = value.trim() || '—';
   const suffix = reportUnit(unit, false) ?? '';
-  if (reading === '—' || reading.endsWith(suffix) || reading.endsWith(unit.trim())) return { reading, suffix: '' };
-  if (suffix === 'ratio') {
-    const percent = Number(reading) * 100;
-    return Number.isFinite(percent)
-      ? { reading: String(Number(percent.toPrecision(15))), suffix: '%' }
-      : { reading, suffix: '' };
+  if (reading.endsWith('%')) {
+    const formatted = formatPercentLiteral(reading);
+    return { reading: formatted.slice(0, -1), suffix: '%' };
   }
+  if (suffix === '%' || suffix === 'ratio') {
+    const raw = Number(reading);
+    if (!Number.isFinite(raw)) return { reading, suffix: '' };
+    const percent = formatPercent(raw, suffix === 'ratio' ? 'ratio' : 'percent');
+    return { reading: (reading.startsWith('+') ? '+' : '') + percent.slice(0, -1), suffix: '%' };
+  }
+  if (reading === '—' || reading.endsWith(suffix) || reading.endsWith(unit.trim())) return { reading, suffix: '' };
   return { reading, suffix };
+}
+
+export function tableReading(value: string, column: string): string {
+  const text = value.trim() || '—';
+  // A column unit already labels each value, including cells that carry their own %.
+  const percent = /(?:^|[^\d.])[%％]$|[(（\[]\s*[%％]\s*[)）\]]$/.test(column.trim());
+  if (percent && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*[%％]?$/.test(text)) {
+    return statReading(text.replace(/[%％]$/, ''), '%').reading;
+  }
+  return formatPercentLiteral(text);
 }
 
 /** The readable text of an interface, for when it cannot be shown. */
@@ -150,11 +166,12 @@ export function uiText(args: UiArgs): string {
         break;
       }
       case 'KeyValue':
-        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${cell(item.value).trim() || '—'}`).join('\n'));
+        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${cell(item.label)}: ${formatPercentLiteral(cell(item.value).trim()) || '—'}`).join('\n'));
         break;
       case 'Table':
         if (Array.isArray(c.columns) && Array.isArray(c.rows)) {
-          lines.push([c.columns.map(cell).join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map(v => cell(v).trim() || '—').join('\t'))].join('\n'));
+          const columns = c.columns.map(cell);
+          lines.push([columns.join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map((v, i) => tableReading(cell(v), columns[i] ?? '')).join('\t'))].join('\n'));
         }
         break;
     }

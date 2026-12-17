@@ -1381,8 +1381,8 @@ it('prefers the new headline and surfaces structured refutation with its evidenc
 
 it('shows the aggregate cache hit rate when the provider reported it, including zero', () => {
   const report = { ...legacyReport, input_tokens: 470_000, output_tokens: 1200 };
-  expect(renderInvestigation({ ...report, cache_read_tokens: 376_000 })).toContain('Cache hit rate 80%');
-  expect(renderInvestigation({ ...report, cache_read_tokens: 0 })).toContain('Cache hit rate 0%');
+  expect(renderInvestigation({ ...report, cache_read_tokens: 376_000 })).toContain('Cache hit rate 80.00%');
+  expect(renderInvestigation({ ...report, cache_read_tokens: 0 })).toContain('Cache hit rate 0.00%');
   expect(renderInvestigation({ ...report, cache_read_tokens: null })).not.toContain('Cache hit rate');
 });
 

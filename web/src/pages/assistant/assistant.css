@@ -8,8 +8,7 @@
   height: 100%;
 }
 .assistant-chat[data-variant=panel] { --chat-inset: 16px; }
-.assistant-chat[data-layout=dashboard] { --chat-measure: 1120px; }
-.assistant-chat[data-variant=page][data-layout=welcome] {
+.assistant-chat[data-variant=page][data-welcome] {
   --chat-measure: 744px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -27,7 +26,7 @@
   padding: 9px var(--page-gutter);
   border-bottom: 1px solid var(--color-line);
 }
-.assistant-chat[data-layout=welcome] .assistant-titlebar { border-color: transparent; }
+.assistant-chat[data-welcome] .assistant-titlebar { border-color: transparent; }
 .assistant-titlebar:has([role=group]) { flex-wrap: wrap; }
 .assistant-titlebar h1 { margin-inline-end: 2px; }
 .assistant-pane-actions { flex: none; gap: 5px; margin-inline-end: 8px; }
@@ -66,9 +65,9 @@
   overflow: hidden;
   scrollbar-gutter: stable both-edges;
 }
-.assistant-chat[data-variant=page][data-layout=welcome] .assistant-reading { flex: none; }
-.assistant-chat[data-variant=page][data-layout=welcome] .assistant-content { min-height: 0; padding-bottom: 20px; }
-.assistant-chat[data-variant=panel][data-layout=welcome] .assistant-content { padding-block: 24px; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-reading { flex: none; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-content { min-height: 0; padding-bottom: 20px; }
+.assistant-chat[data-variant=panel][data-welcome] .assistant-content { padding-block: 24px; }
 .assistant-spacer { flex: 1; min-height: 0; }
 .assistant-disclaimer { display: flex; align-items: end; justify-content: center; flex: 1.5; min-height: 64px; padding: 20px 12px; }
 .assistant-welcome { flex: none; align-items: start; gap: 18px; overflow-wrap: anywhere; }
@@ -114,7 +113,7 @@
 .assistant-composer[data-disabled] { border-color: var(--color-line); box-shadow: none; }
 .assistant-field { display: block; padding: 15px 17px 8px; }
 .assistant-field textarea { max-height: min(240px, 30dvh); line-height: 24px; caret-color: var(--color-accent-fg); }
-.assistant-chat[data-variant=page][data-layout=welcome] .assistant-field textarea { min-height: 68px; }
+.assistant-chat[data-variant=page][data-welcome] .assistant-field textarea { min-height: 68px; }
 .assistant-toolbar { flex-wrap: wrap; gap: 4px; padding: 4px 10px 10px; }
 .assistant-toolbar .assistant-model { max-width: min(260px, 32cqw); color: var(--color-fg); }
 .assistant-slash {

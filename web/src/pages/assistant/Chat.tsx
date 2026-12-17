@@ -14,7 +14,6 @@ import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
 import { MessageList, type ShownMessage } from './MessageList';
-import { isShowUi } from './a2ui/ShownUi';
 import { unusedSteers } from './activity';
 import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
@@ -577,7 +576,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // can be a render with nothing to show, and the input must not bounce back to the middle for it.
   const welcome = !busy && messages.length === 0 && (id === undefined || (!detail.isPending && !detail.isError));
   const centered = !panel && welcome;
-  const layout = welcome ? 'welcome' : messages.some(({ message }) => message.steps?.some(isShowUi)) ? 'dashboard' : 'conversation';
 
   // Another conversation's content settles in; a conversation that a send has just created is already on screen.
   const revealedRef = useRef<string | null>(null);
@@ -640,12 +638,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     );
   }
 
-  // Notes share the reading width of the messages and composer, including wide dashboards.
+  // Notes share the reading width of the messages and composer.
   const note = 'assistant-note m-0';
   return (
     <div ref={workspace} className="flex h-full min-w-0">
       {/* A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's. */}
-      <div className="@container assistant-chat flex-1" data-variant={variant} data-layout={layout}>
+      <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={welcome || undefined}>
         {header({
           id: unavailable ? undefined : id,
           title,

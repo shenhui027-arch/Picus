@@ -18,7 +18,7 @@ it('stacks compound sections while fitting the plots inside each section to the 
   expect(modes.get('root')).toBe('stack');
   expect(modes.get('grid')).toBe('stack');
   const group = names.get('plot-group')!;
-  expect(modes.get(group)).toBe('plot');
+  expect(modes.get(group)).toBe('smallPlot');
   expect(render.components.find(c => c.id === group)).toMatchObject({ component: 'Grid', columns: 2 });
   expect(panel.args.components.find(c => c.id === 'plot-group')?.component).toBe('Column');
 });
@@ -45,4 +45,16 @@ it('reserves plot width through cards and inactive tab panes', () => {
     { id: 'chart', component: 'Chart', kind: 'line', query: 'up' },
   ] });
   expect(modes.get('root')).toBe('plot');
+});
+
+it('allows short category comparisons but reserves full reading width for dense siblings', () => {
+  const items = [{ label: '结算', value: 42 }, { label: 'orders', value: 8 }];
+  const grid = { id: 'root', component: 'Grid', children: ['a', 'b'] };
+  const pie = { id: 'a', component: 'Chart', kind: 'pie', items };
+  const mode = (other: object) => rendererSurface({ components: [grid, pie, { id: 'b', ...other }] }).modes.get('root');
+  expect(mode({ component: 'Chart', kind: 'donut', items })).toBe('smallPlot');
+  expect(mode({ component: 'Chart', kind: 'line', query: 'up' })).toBe('plot');
+  expect(mode({ component: 'Chart', kind: 'bar', items: [{ label: 'checkout-production-01', value: 1 }] })).toBe('plot');
+  expect(mode({ component: 'Table' })).toBe('stack');
+  expect(mode({ component: 'Timeline' })).toBe('stack');
 });

@@ -1,5 +1,5 @@
 import i18n from '../../i18n';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
 import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
@@ -205,6 +205,10 @@ export function formatBytes(bytes: number): string {
 /** Formats a number using a pre-computed axis/column scale so every tick/cell shares unit and precision (§3.7). */
 export function formatScaledValue(value: number, scale: ValueScale, withUnit = false): string {
   if (!Number.isFinite(value)) return '—';
+  if (scale.unit === '%') {
+    const formatted = withMinus(formatPercent(value, scale.divisor === 0.01 ? 'ratio' : 'percent'));
+    return withUnit ? formatted : formatted.replace(/%$/, '');
+  }
   const rawScaled = value / scale.divisor;
   const scaled = Math.abs(rawScaled) < 1e-12 ? 0 : rawScaled;
   const num =
@@ -218,7 +222,7 @@ export function formatScaledValue(value: number, scale: ValueScale, withUnit = f
           }),
         );
   if (!withUnit || !scale.unit) return num;
-  if (scale.unit === '%' || scale.unit === 'K' || scale.unit === 'M' || scale.unit === 'G' || /[\u4e00-\u9fff]/.test(scale.unit)) {
+  if (scale.unit === 'K' || scale.unit === 'M' || scale.unit === 'G' || /[\u4e00-\u9fff]/.test(scale.unit)) {
     return `${num}${scale.unit}`;
   }
   return `${num} ${scale.unit}`;
@@ -227,25 +231,9 @@ export function formatScaledValue(value: number, scale: ValueScale, withUnit = f
 export function formatUnitLabel(unit?: string): string {
   const u = (unit ?? '').trim();
   if (!u || u === 'count') return '';
-  if (u === 'ratio') return '%';
+  if (u === 'ratio' || u === 'percent' || u === 'pct') return '%';
   if (u === 'bytes') return 'B';
   return u;
-}
-
-/** Determines uniform decimal precision across a percentage/ratio table column. */
-export function computeColumnPercentDigits(values: number[], isRatio: boolean): number {
-  let digits = 0;
-  for (const raw of values) {
-    if (!Number.isFinite(raw) || raw === 0) continue;
-    const pct = isRatio && Math.abs(raw) <= 1 ? raw * 100 : raw;
-    if (Math.abs(pct - Math.round(pct)) >= 1e-6) {
-      if (Math.abs(pct * 10 - Math.round(pct * 10)) >= 1e-6) {
-        return 2;
-      }
-      digits = 1;
-    }
-  }
-  return digits;
 }
 
 function formatDurationSpan(ms: number): string {
@@ -261,22 +249,9 @@ function formatDurationSpan(ms: number): string {
   return `${sign}${remMin === 0 ? i18n.t('duration.hours', { hours }) : i18n.t('duration.hoursMinutes', { hours, minutes: remMin })}`;
 }
 
-function formatPercentCore(pct: number, fixedDigits?: number): string {
-  if (Math.abs(pct) < 1e-12) return '0%';
-  if (fixedDigits !== undefined) {
-    return `${withMinus(formatNumber(pct, { minimumFractionDigits: fixedDigits, maximumFractionDigits: fixedDigits }))}%`;
-  }
-  const abs = Math.abs(pct);
-  if (abs >= 99 && abs < 100) {
-    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 2 }))}%`;
-  }
-  if (abs >= 10) {
-    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 1 }))}%`;
-  }
-  if (abs >= 1) {
-    return `${withMinus(formatNumber(pct, { maximumFractionDigits: 2 }))}%`;
-  }
-  return `${withMinus(formatNumber(pct, { maximumSignificantDigits: 2 }))}%`;
+export function formatPercentLiteral(text: string): string {
+  const match = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*%$/.exec(text.trim());
+  return match ? (match[1].startsWith('+') ? '+' : '') + formatPercent(Number(match[1]), 'percent') : text;
 }
 
 /** Formats a resolved scalar metric with its unit for display in stats, kv, comparison, and tables (§3.7). */
@@ -284,10 +259,9 @@ export function formatMetricValue(
   value: unknown,
   unit?: string,
   empty = '—',
-  opts?: { fixedFractionDigits?: number },
 ): string {
   if (value === null || value === undefined || value === '') return empty;
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return formatPercentLiteral(value);
   if (typeof value === 'boolean') {
     const isZh = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh');
     return isZh ? (value ? '是' : '否') : (value ? 'Yes' : 'No');
@@ -332,19 +306,12 @@ export function formatMetricValue(
   if (u === 'bytes/s' || u === 'B/s') {
     return `${formatBytes(value)}/s`;
   }
-  if (u === 'ratio') {
-    return formatPercentCore(value * 100, opts?.fixedFractionDigits);
-  }
-  if (u === '%') {
-    return formatPercentCore(value, opts?.fixedFractionDigits);
+  if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') {
+    return withMinus(formatPercent(value, u === 'ratio' ? 'ratio' : 'percent'));
   }
   if (u === 'pp') {
-    const digits = opts?.fixedFractionDigits ?? (Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1);
-    const numOpts =
-      opts?.fixedFractionDigits !== undefined
-        ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
-        : { maximumFractionDigits: digits };
-    return `${withMinus(formatNumber(value, numOpts))} pp`;
+    const digits = Math.abs(value) > 0 && Math.abs(value) < 10 ? 2 : 1;
+    return `${withMinus(formatNumber(value, { maximumFractionDigits: digits }))} pp`;
   }
   if (u === 'count') {
     return withMinus(formatNumber(value, { maximumFractionDigits: 0, useGrouping: Math.abs(value) >= 10_000 }));
@@ -415,10 +382,8 @@ export function formatSignedDelta(delta: number, unit?: string): string {
 }
 
 export function formatRelativePercent(change: number): string {
-  const pct = change * 100;
-  if (Math.abs(pct) < 1e-12) return '0%';
-  const sign = pct > 0 ? '+' : MINUS;
-  return `${sign}${formatNumber(Math.abs(pct), { maximumFractionDigits: 1 })}%`;
+  const percent = withMinus(formatPercent(change));
+  return change > 0 && percent !== formatPercent(0) ? `+${percent}` : percent;
 }
 
 /** Resolves the effective timezone for exports: export tz -> snapshot tz -> site tz -> browser local tz -> 'UTC'. */

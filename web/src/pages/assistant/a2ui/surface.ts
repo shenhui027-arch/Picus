@@ -96,7 +96,7 @@ function templateRows(rows: unknown[], data: Json | undefined, path: string): un
   return children;
 }
 
-export type LayoutMode = 'compact' | 'plot' | 'stack' | 'flow';
+export type LayoutMode = 'compact' | 'smallPlot' | 'plot' | 'stack' | 'flow';
 
 // prepareSurface stores parents before their children. Measure each subtree once, from the leaves up.
 // A comparison fits beside another plot, but a group of comparisons needs its own row.
@@ -112,11 +112,16 @@ function layoutSurface(args: UiArgs) {
     if (type === 'Card' || type === 'Tabs') {
       const panes = Array.isArray(node.tabs) ? node.tabs.filter(isObject).map(tab => tab.child) : [node.child];
       const sizes = panes.map(key => footprint.get(String(key)));
-      footprint.set(id, sizes.includes('stack') ? 'stack' : sizes.includes('plot') ? 'plot' : 'flow');
+      footprint.set(id, sizes.includes('stack') ? 'stack' : sizes.includes('plot') ? 'plot' : sizes.includes('smallPlot') ? 'smallPlot' : 'flow');
       continue;
     }
     if (!layouts.has(type)) {
-      footprint.set(id, ['Stat', 'Sparkline'].includes(type) ? 'compact'
+      // Short single-series categories fit a half-width panel. Query labels are unknown until playback.
+      const small = type === 'Chart' && ['pie', 'donut', 'bar'].includes(String(node.kind))
+        && Array.isArray(node.items) && node.items.length <= 8
+        && node.items.every(item => isObject(item) && !item.series && typeof item.label === 'string'
+          && item.label.replace(/[^\x00-\x7f]/gu, 'xx').length <= 16);
+      footprint.set(id, small ? 'smallPlot' : ['Stat', 'Sparkline'].includes(type) ? 'compact'
         : ['Chart', 'BarList', 'Diagram', 'Topology'].includes(type) ? 'plot'
         : ['Table', 'Timeline', 'Steps', 'CodeBlock'].includes(type) ? 'stack' : 'flow');
       continue;
@@ -124,18 +129,18 @@ function layoutSurface(args: UiArgs) {
     const template = isObject(node.children) ? node.children : undefined;
     const ids = Array.isArray(node.children) ? node.children : template ? [template.componentId] : [];
     const children = ids.map(key => footprint.get(String(key)));
-    const plots = children.includes('plot');
-    const comparison = plots && children.every(mode => mode === 'plot' || mode === 'compact');
+    const plots = children.includes('plot') || children.includes('smallPlot');
+    const comparison = plots && children.every(mode => mode === 'plot' || mode === 'smallPlot' || mode === 'compact');
     const full = children.includes('stack') || (plots && !comparison);
     const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
     if (plain && ((type === 'Column' && comparison) || (type === 'Row' && (plots || full)))) {
       components[i] = { ...node, component: 'Grid', columns: 2 };
     }
-    const mode = full ? 'stack' : plots ? 'plot'
+    const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'
       : children.length && children.every(child => child === 'compact') ? 'compact' : 'flow';
     modes.set(id, mode);
     const group = !!template || children.length > 1;
-    footprint.set(id, mode === 'plot' && group ? 'stack' : mode === 'compact' ? 'flow' : mode);
+    footprint.set(id, plots && group ? 'stack' : mode === 'compact' ? 'flow' : mode);
   }
   return { modes, render: { ...args, components } };
 }
