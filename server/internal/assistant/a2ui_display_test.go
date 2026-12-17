@@ -44,6 +44,20 @@ func TestDisplayLifecycle(t *testing.T) {
 		t.Fatal("accepted model evidence")
 	}
 }
+func TestReportFiguresFollowVisibleTree(t *testing.T) {
+	a := map[string]any{"id": "a", "component": "Chart", "kind": "progress", "value": 0}
+	b := map[string]any{"id": "b", "component": "Sparkline", "values": []int{0, 1}}
+	root := map[string]any{"id": "root", "component": "Column", "children": []string{"b", "a"}}
+	p := uiPanel{args: uiRecord{Components: []map[string]any{a, root, b}}}
+	if got := p.reportFigures(); len(got) != 2 || got[0]["id"] != "b" || got[1]["id"] != "a" {
+		t.Fatalf("wrong order: %v", got)
+	}
+	root["children"] = []string{"a"}
+	if got := p.reportFigures(); len(got) != 0 {
+		t.Fatal("published a malformed tree with hidden figures")
+	}
+}
+
 func TestLateStopDoesNotCancelNewReply(t *testing.T) {
 	var r replies
 	old, cancelOld := context.WithCancelCause(context.Background())

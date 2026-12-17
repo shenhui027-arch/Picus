@@ -122,7 +122,7 @@ func (n uiNode) checkBindings(data, base any) error {
 // Visit each definition once, carrying at most one budget's worth of row
 // contexts. A template may expand many times, or zero times: even in an empty
 // list the template itself must still be a valid, uniquely owned subtree.
-func checkA2UITree(nodes map[string]uiNode, data any) error {
+func checkA2UITree(nodes map[string]uiNode, data any, args *showUIArgs) error {
 	if _, ok := nodes["root"]; !ok {
 		return fmt.Errorf("components 没有 id 为 root 的入口组件")
 	}
@@ -149,6 +149,9 @@ func checkA2UITree(nodes map[string]uiNode, data any) error {
 			return fmt.Errorf("%s 展开后超过 %d 个组件", ref, a2uiMaxComponents)
 		}
 		c := n.props
+		if len(bases) > 0 && (n.name == "Chart" || n.name == "Sparkline" || n.name == "BarList") {
+			args.figureIDs = append(args.figureIDs, id)
+		}
 		if inButton {
 			switch n.name {
 			case "Button", "Modal", "Tabs", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Video", "AudioPlayer":

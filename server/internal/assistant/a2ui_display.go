@@ -69,9 +69,9 @@ func displayStep(s agent.Step) agent.Step {
 }
 
 type uiRecord struct {
-	PanelID    string           `json:"panel_id"`
+	PanelID    string           `json:"panel_id,omitempty"`
 	Components []map[string]any `json:"components"`
-	Data       map[string]any   `json:"data"`
+	Data       map[string]any   `json:"data,omitempty"`
 }
 type uiPanel struct {
 	step     agent.Step
@@ -182,5 +182,33 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 	if err != nil {
 		return nil, err
 	}
-	return finalUIPanels(steps), nil
+	// Old steps could contain unreferenced definitions, malformed graphs or an
+	// empty template. Publish only figures in a valid tree, in its reading order.
+	panels := finalUIPanels(steps)
+	for i := range panels {
+		panels[i].args.Components = panels[i].reportFigures()
+	}
+	return panels, nil
+}
+
+func (p uiPanel) reportFigures() []map[string]any {
+	// jsonb text includes extra whitespace; re-encode before applying the byte limit.
+	raw, err := json.Marshal(p.args)
+	if err != nil {
+		return nil
+	}
+	args, problems := checkShowUI(raw)
+	if len(problems) != 0 {
+		return nil
+	}
+	byID := make(map[string]map[string]any, len(p.args.Components))
+	for _, c := range p.args.Components {
+		id, _ := c["id"].(string)
+		byID[id] = c
+	}
+	var figures []map[string]any
+	for _, id := range args.figureIDs {
+		figures = append(figures, byID[id])
+	}
+	return figures
 }

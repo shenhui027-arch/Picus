@@ -71,6 +71,7 @@ const showUISchema = `{
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
+	figureIDs  []string                     // reachable, nonempty subtrees in presentation order
 	PanelID    string                       `json:"panel_id,omitempty"`
 	Components []map[string]json.RawMessage `json:"components"`
 	Data       json.RawMessage              `json:"data,omitempty"`

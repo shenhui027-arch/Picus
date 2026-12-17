@@ -296,7 +296,7 @@ func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
 	if len(problems) != 0 {
 		return args, problems
 	}
-	if err := checkA2UITree(nodes, obj["data"]); err != nil {
+	if err := checkA2UITree(nodes, obj["data"], &args); err != nil {
 		return args, []string{err.Error()}
 	}
 	// Preserve the submitted component JSON for the snapshot and step record.
