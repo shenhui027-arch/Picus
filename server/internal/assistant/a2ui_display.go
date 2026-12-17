@@ -224,7 +224,7 @@ func (p uiPanel) reportFigures() []map[string]any {
 	}
 	var figures []map[string]any
 	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
-		if node.name == "Table" {
+		if node.name != "Chart" && node.name != "Sparkline" && node.name != "BarList" {
 			return
 		}
 		c := maps.Clone(node.props)

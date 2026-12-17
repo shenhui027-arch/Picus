@@ -70,8 +70,10 @@ type Message struct {
 	Pages       []pages.Receipt `json:"pages,omitempty"`
 	Context     *pageContext    `json:"context,omitempty"`
 	Selection   *uiSelection    `json:"selection,omitempty"`
+	Selections  []uiSelection   `json:"selections,omitempty"`
 	// The frozen selection is model context only. Never return it with the message.
 	selectedData json.RawMessage
+	references   []selectionEvidence
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
@@ -104,6 +106,10 @@ func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 			m.Context = &stored.pageContext
 		}
 		m.Selection, m.selectedData = stored.Selection, stored.Data
+		m.references = stored.References
+		for _, item := range stored.References {
+			m.Selections = append(m.Selections, item.Ref)
+		}
 	}
 	return m, err
 }
