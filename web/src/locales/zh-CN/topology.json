@@ -383,6 +383,25 @@
     "metrics_scrape": "Prometheus 抓取目标",
     "metrics_exporter": "Prometheus 指标（exporter）"
   },
+  "collection": {
+    "scrape": "Prometheus 抓取",
+    "scrapeHelp": "表示采集端能否读取指标，业务健康需单独判断。",
+    "up": "抓取成功",
+    "down": "抓取失败",
+    "unknown": "状态未知",
+    "unavailable": "暂未获取抓取状态",
+    "expired": "抓取记录已过期",
+    "unmatched": "未匹配到抓取目标",
+    "ambiguous": "无法唯一确定抓取目标",
+    "missing_health": "目标未返回抓取状态",
+    "routes": "OTLP 上报配置",
+    "routesHelp": "地址来自进程配置。链路记录按服务统计，无法据此确认每个地址都已收到数据。",
+    "traces": "调用链",
+    "metrics": "指标",
+    "logs": "日志",
+    "traceSeen": "平台最近观测到调用链",
+    "noTrace": "平台暂无该服务的调用链记录"
+  },
   "panel": {
     "label": "所选节点",
     "discovery": "发现状态",
@@ -612,6 +631,7 @@
   },
   "incomplete": {
     "permission_denied": "部分进程没有权限读取",
+    "socket_table_limit": "套接字表超过读取上限",
     "deadline_exceeded": "超时"
   },
   "table": {

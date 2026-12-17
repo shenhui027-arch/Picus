@@ -394,6 +394,25 @@
     "metrics_scrape": "Prometheus scrape targets",
     "metrics_exporter": "Prometheus metrics (exporter)"
   },
+  "collection": {
+    "scrape": "Prometheus scrape",
+    "scrapeHelp": "A successful scrape confirms that metrics can be read. Service health is assessed separately.",
+    "up": "Scrape successful",
+    "down": "Scrape failed",
+    "unknown": "Unknown status",
+    "unavailable": "Scrape status unavailable",
+    "expired": "Scrape record expired",
+    "unmatched": "No matching scrape target",
+    "ambiguous": "Multiple possible scrape targets",
+    "missing_health": "Target health not reported",
+    "routes": "Configured OTLP endpoints",
+    "routesHelp": "Addresses come from process settings. Trace activity is recorded per service and does not confirm delivery to each address.",
+    "traces": "Traces",
+    "metrics": "Metrics",
+    "logs": "Logs",
+    "traceSeen": "Last trace activity",
+    "noTrace": "No trace activity recorded for this service"
+  },
   "panel": {
     "label": "Selected node",
     "discovery": "Discovery",
@@ -630,6 +649,7 @@
   },
   "incomplete": {
     "permission_denied": "some processes not readable",
+    "socket_table_limit": "socket table exceeded the read limit",
     "deadline_exceeded": "ran out of time"
   },
   "table": {

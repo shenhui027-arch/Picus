@@ -70,6 +70,54 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
   );
 }
 
+function CollectionEvidence({ detail }: { detail: NodeDetail }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const check = detail.auto_checks?.find(item => item.id === 'prometheus_scrape');
+  const routes = new Map<string, Set<string>>();
+  for (const relation of detail.relations ?? []) {
+    for (const { endpoint, signal } of relation.otlp_targets ?? []) {
+      const signals = routes.get(endpoint) ?? new Set<string>();
+      signals.add(t(`collection.${signal}`));
+      routes.set(endpoint, signals);
+    }
+  }
+  if (!check && !routes.size) return null;
+  const lastSpan = detail.node.attrs?.last_span_at;
+  return (
+    <div className={section}>
+      {check && (
+        <>
+          <h3 className={heading}>{t('collection.scrape')}<InfoTip side="left">{t('collection.scrapeHelp')}</InfoTip></h3>
+          <p className="flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
+            <StatusDot size="xs" tone={check.state === 'up' ? 'ok' : check.state === 'down' ? 'bad' : 'neutral'} />
+            {t(`collection.${check.reason ?? check.state}`)}
+            {check.observed_at && <Ago at={check.observed_at} timezone={timezone} className="ml-auto text-xs tabular-nums" />}
+          </p>
+        </>
+      )}
+      {routes.size > 0 && (
+        <>
+          <h3 className={heading}>{t('collection.routes')}<InfoTip side="left">{t('collection.routesHelp')}</InfoTip></h3>
+          <dl className="flex flex-col gap-2 text-xs leading-5">
+            {[...routes].map(([endpoint, signals]) => (
+              <div key={endpoint}>
+                <dt className="text-muted">{[...signals].join(t('list.clauses'))}</dt>
+                <dd className="font-mono [overflow-wrap:anywhere]">{endpoint}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-xs leading-5 text-muted">
+            {typeof lastSpan === 'string' && lastSpan
+              ? <>{t('collection.traceSeen')} <Ago at={lastSpan} timezone={timezone} /></>
+              : t('collection.noTrace')}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Relations({ detail, onSelect, canOperate }: { detail: NodeDetail; onSelect: Locate; canOperate: boolean }) {
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
@@ -398,6 +446,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         </dl>
       )}
 
+      <CollectionEvidence detail={detail} />
       {node.kind === 'container' && node.attrs && (
         <div className={section}>
           <ContainerFacts attrs={node.attrs} />

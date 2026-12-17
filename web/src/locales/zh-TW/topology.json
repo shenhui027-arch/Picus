@@ -383,6 +383,25 @@
     "metrics_scrape": "Prometheus 抓取目標",
     "metrics_exporter": "Prometheus 指標（exporter）"
   },
+  "collection": {
+    "scrape": "Prometheus 抓取",
+    "scrapeHelp": "表示採集端能否讀取指標，業務健康需單獨判斷。",
+    "up": "抓取成功",
+    "down": "抓取失敗",
+    "unknown": "狀態未知",
+    "unavailable": "暫未獲取抓取狀態",
+    "expired": "抓取記錄已過期",
+    "unmatched": "未匹配到抓取目標",
+    "ambiguous": "無法唯一確定抓取目標",
+    "missing_health": "目標未返回抓取狀態",
+    "routes": "OTLP 上報配置",
+    "routesHelp": "地址來自程序配置。鏈路記錄按服務統計，無法據此確認每個地址都已收到資料。",
+    "traces": "呼叫鏈",
+    "metrics": "指標",
+    "logs": "日誌",
+    "traceSeen": "平台最近觀測到呼叫鏈",
+    "noTrace": "平台暫無該服務的呼叫鏈記錄"
+  },
   "panel": {
     "label": "所選節點",
     "discovery": "發現狀態",
@@ -612,6 +631,7 @@
   },
   "incomplete": {
     "permission_denied": "部分程序沒有權限讀取",
+    "socket_table_limit": "套接字表超過讀取上限",
     "deadline_exceeded": "超時"
   },
   "table": {

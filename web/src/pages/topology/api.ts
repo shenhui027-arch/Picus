@@ -170,6 +170,7 @@ export interface SummaryItem {
 }
 
 export interface NodeDetail {
+  auto_checks?: { id: 'prometheus_scrape'; state: 'up' | 'down' | 'unknown'; reason?: 'unavailable' | 'expired' | 'unmatched' | 'ambiguous' | 'missing_health'; observed_at?: string }[];
   node: TopoNode & {
     attrs: Record<string, unknown> | null;
     aliases: { type: string; value: string }[] | null;
@@ -177,6 +178,7 @@ export interface NodeDetail {
   };
   summary: SummaryItem[] | null;
   relations: {
+    otlp_targets?: { signal: 'traces' | 'metrics' | 'logs'; endpoint: string; source: 'env' | 'jvm'; scope: 'signal' | 'global' }[];
     relation: Relation;
     direction: 'out' | 'in';
     peer: { id: number; kind: NodeKind; name: string; status: NodeStatus; stale: boolean; presence: PresenceState };
