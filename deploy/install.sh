@@ -302,6 +302,14 @@ bind_host() {  # bind_host <port setting>: the address to show for it
 
 access_url() { p=$(env_get HTTP_PORT); printf 'http://%s:%s' "$(bind_host "$p")" "${p##*:}"; }
 
+delivery_notice() {
+  case $(env_get HTTP_PORT) in
+    127.*:*) say "控制台仅绑定回环地址，生产交付前请核验反向代理的 HTTPS 入口。" ;;
+    *) warn "控制台直连端口使用明文 HTTP。请限制直连范围，生产交付前核验反向代理的 HTTPS 入口（见部署文档第 12 节）。" ;;
+  esac
+  say "请核对平台启动日志中的初始密码告警和默认模型配置。服务就绪不代表模型连通。"
+}
+
 picus_healthy() { dc exec -T picus wget -q -O /dev/null http://127.0.0.1:8080/healthz > /dev/null 2>&1; }
 
 picus_running() { dc ps --status running --services 2> /dev/null | grep -qx picus; }
@@ -1230,6 +1238,12 @@ cmd_install() {
 
   load_platform
   render "$VERSION" "$ENVF"
+  if [ -z "$HAVE_CONFIG" ]; then
+    warn "首次安装使用公开的默认管理员密码。请先限制访问，首次登录后立即改密，再开放控制台。"
+  elif [ -n "$PLACED" ]; then
+    warn "首次创建管理员时，security.initial_admin_password 留空会使用公开的默认密码。请先限制访问并核对初始密码。"
+  fi
+  delivery_notice
   DATA_ROOT=$(env_get DATA_ROOT)
   prepare_images
   [ -z "$DATA_ROOT" ] || prepare_data_root
@@ -1244,11 +1258,11 @@ cmd_install() {
     *external-observability*) ;;
     *) say "  Grafana：http://$(bind_host "$gp"):${gp##*:}（账号 admin，密码是 application.yaml 里的 deploy.observability.grafana_admin_password）" ;;
   esac
-  say "  初始账号 admin，初始密码为产品默认初始密码（见 docs/部署.md「首次登录」），首次登录会提示修改（可以跳过）；如在 application.yaml 里设了 security.initial_admin_password 则以它为准。"
+  say "  首次创建的管理员为 admin。请按部署文档「首次登录」核对并修改初始密码，已有账号的密码不随安装更新。"
   say "  配置文件：$DIR/application.yaml，改完执行 sh $DIR/install.sh apply。请另行备份其中的 security.master_key：没有它就解不开平台里加密保存的凭据。"
   say ""
   say "下一步：在控制台「设置 → Edge 代理」生成一次性令牌，在被管机器上执行页面给出的安装命令。"
-  say "被管机器只需要能外连到 $(access_url)。"
+  say "生产环境请让被管机器外连到已核验的 HTTPS 入口。"
   say ""
   say "常用命令："
   say "  sh $DIR/install.sh status      查看状态"
@@ -1762,6 +1776,7 @@ cmd_status() {
     return 1
   fi
   say "健康检查：通过"
+  delivery_notice
 }
 
 # A docker-group installer can read the catalog but only picus can remove files inside ui/.

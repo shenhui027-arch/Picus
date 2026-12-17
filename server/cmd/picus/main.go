@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -265,7 +266,12 @@ func run(log *slog.Logger, path string) error {
 	if inUse, err := authService.InitialPasswordInUse(ctx); err != nil {
 		return err
 	} else if inUse {
-		log.Warn("an account still uses the initial password; sign in and change it", "username", "admin")
+		log.Warn("an active account still uses the initial password; change it before exposing the console")
+	}
+	publicHTTPS := strings.HasPrefix(cfg.Server.PublicURL, "https://")
+	if !publicHTTPS || !cfg.Server.CookieSecure {
+		log.Warn("verify HTTPS at the reverse proxy and restrict direct HTTP access before production",
+			"public_url_https", publicHTTPS, "cookie_secure", cfg.Server.CookieSecure)
 	}
 
 	secretBox, err := secrets.Load(cfg.Security.MasterKey, cfg.DataDir)
@@ -434,6 +440,14 @@ func run(log *slog.Logger, path string) error {
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
+	for _, purpose := range []string{llm.PurposeChat, llm.PurposeInvestigation} {
+		enabled, err := llmService.HasDefault(ctx, pool, purpose)
+		if err != nil {
+			log.Warn("could not check default model configuration", "purpose", purpose, "error", err)
+			continue
+		}
+		log.Info("default model configuration (connectivity not tested)", "purpose", purpose, "enabled", enabled)
+	}
 	// Change records distilled into skill drafts; drafts share the terminal purge job.
 	changeSkillModule := changeskill.New(pool, changesModule, llmService, skillsModule,
 		changeskill.Options{DraftRetentionDays: cfg.Changes.DraftRetentionDays})
