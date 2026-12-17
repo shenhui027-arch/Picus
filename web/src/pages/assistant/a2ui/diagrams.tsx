@@ -1,7 +1,7 @@
 import {
-  Box, Cloud, Database, DatabaseZap, Globe, HardDrive, Hexagon, Monitor, MessagesSquare, Network, Server, Split, User, Zap, type LucideIcon,
+  ArrowUpRight, Box, Cloud, Database, DatabaseZap, Globe, HardDrive, Hexagon, Monitor, MessagesSquare, Network, Server, Split, User, Zap, type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
@@ -10,19 +10,6 @@ import { formatCompactMs, formatCompactRps } from '../../topology/format';
 import { iconForKey } from '../../topology/icons';
 import { useTopologyMap, type MapComponent, type MapLink, type MapView } from '../../topology/map/api';
 import { GraphPicture, type GraphLink, type GraphNode, type GraphStatus } from './graph';
-
-/** Whether the element is narrower than `px`: a phone draws the calls top to bottom instead of left to right. */
-function useNarrow(ref: RefObject<HTMLElement | null>, px = 520): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < px));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ref, px]);
-  return narrow;
-}
 
 /** Components a live topology shows at most; past that the reader is sent to the topology page. */
 const maxNodes = 24;
@@ -76,8 +63,6 @@ function linkLabel(link: MapLink): string | undefined {
 /** The live topology around a service: what calls it, what it calls, and how healthy each link is. Drawn from the topology the console measured, so it never shows a link that is not there. */
 export function TopologyView({ focus, depth, title }: TopologyProps) {
   const { t } = useTranslation('assistant');
-  const frame = useRef<HTMLElement>(null);
-  const narrow = useNarrow(frame);
   useCatalog();
   const map = useTopologyMap(null);
   const slice = useMemo(() => (map.data ? topologySlice(map.data, focus, depth) : undefined), [map.data, focus, depth]);
@@ -103,19 +88,19 @@ export function TopologyView({ focus, depth, title }: TopologyProps) {
   else if (map.isError) body = <p className="m-0 py-6 text-center text-xs text-bad-text">{t('a2ui.topologyFailed', { error: map.error.message })}</p>;
   else if (slice === null) body = <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.topologyMissing', { name: focus })}</p>;
   else if (!picture || picture.nodes.length === 0) body = <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>;
-  else body = <GraphPicture nodes={picture.nodes} links={picture.links} direction={narrow ? 'TB' : 'LR'} />;
+  else body = <GraphPicture nodes={picture.nodes} links={picture.links} />;
 
   const node = slice?.center?.node_ids[0];
   return (
-    <figure ref={frame} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       <figcaption className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted">
+        <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-fg">
           <Network size={13} aria-hidden className="shrink-0 text-accent-fg" />
-          <span className="truncate">{title ?? (focus ? t('a2ui.topologyAround', { name: slice?.center?.name ?? focus }) : t('a2ui.topology'))}</span>
-          <span className="shrink-0 rounded-full bg-ok-soft px-1.5 text-[10px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>
+          <span className="min-w-0">{title ?? (focus ? t('a2ui.topologyAround', { name: slice?.center?.name ?? focus }) : t('a2ui.topology'))}</span>
+          {map.isSuccess && picture && picture.nodes.length > 0 && <span className="shrink-0 rounded-full bg-ok-soft px-1.5 text-[10px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>}
         </span>
-        <Link to={node ? `/topology?node=${node}` : '/topology'} className="shrink-0 text-xs text-accent-fg hover:underline">
-          {t('a2ui.openTopology')}
+        <Link to={node ? `/topology?node=${node}` : '/topology'} className="inline-flex shrink-0 items-center gap-1 rounded-sm py-1 text-xs text-accent-fg hover:underline focus-visible:underline">
+          {t('a2ui.openTopology')}<ArrowUpRight size={13} aria-hidden />
         </Link>
       </figcaption>
       {body}
@@ -150,8 +135,6 @@ export interface DiagramProps {
 /** A drawn architecture or flow: a proposal, an explanation, a path the model reasoned about. Marked as a sketch, unlike the live topology. */
 export function DiagramView({ title, direction, nodes, edges }: DiagramProps) {
   const { t } = useTranslation('assistant');
-  const frame = useRef<HTMLElement>(null);
-  const narrow = useNarrow(frame);
   const picture = useMemo(() => {
     const known = new Set(nodes.map(n => n.id));
     // Groups are tiers, top to bottom in the order the model first named them; a node without one joins the first.
@@ -163,12 +146,12 @@ export function DiagramView({ title, direction, nodes, edges }: DiagramProps) {
     };
   }, [nodes, edges]);
   return (
-    <figure ref={frame} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
-      <figcaption className="flex items-center gap-1.5 text-xs font-medium text-muted">
-        <span className="truncate">{title}</span>
+    <figure className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+      <figcaption className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+        <span className="min-w-0">{title}</span>
         <span className="shrink-0 rounded-full border border-panel-2 px-1.5 text-[10px] font-medium leading-4 text-dim">{t('a2ui.sketch')}</span>
       </figcaption>
-      <GraphPicture nodes={picture.nodes} links={picture.links} direction={narrow ? 'TB' : direction} tiers={picture.tiers} />
+      <GraphPicture nodes={picture.nodes} links={picture.links} direction={direction} tiers={picture.tiers} />
     </figure>
   );
 }

@@ -1,6 +1,7 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Tooltip } from '../../../ui/Tooltip';
 import { seriesName } from '../../telemetry/metricsApi';
 import { lastValue } from './ChartView';
 import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
@@ -72,16 +73,16 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
     <div data-tile className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
       <div className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
-          {props.label && <span className="truncate text-xs text-muted">{props.label}</span>}
-          <div className="flex items-center gap-2">
-            <span className="picus-a2ui-figure text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
+          {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="picus-a2ui-figure [overflow-wrap:anywhere] text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
               {latest === undefined ? '—' : figure(latest)}
               {latest !== undefined && props.unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
             </span>
             {change !== null && Math.abs(change) >= 0.5 && (
               <span className={`flex items-center rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums ${pill}`}>
                 {change > 0 ? <ArrowUpRight size={11} aria-hidden /> : <ArrowDownRight size={11} aria-hidden />}
-                {figure(Math.abs(change))}%
+                <span className="sr-only">{change > 0 ? '+' : '−'}</span>{figure(Math.abs(change))}%
               </span>
             )}
           </div>
@@ -125,9 +126,8 @@ export interface BarListProps {
 
 /** Decimal places a figure needs at most (two), so a list's figures line up on one precision. */
 function decimals(value: number): number {
-  const abs = Math.abs(value);
-  if (Number.isInteger(value) || abs >= 100) return 0;
-  return abs >= 10 ? 1 : 2;
+  if (Number.isInteger(value)) return 0;
+  return Number.isInteger(value * 10) ? 1 : 2;
 }
 
 /** The rows a bar list shows: its own items or each series' latest value, largest first. */
@@ -152,31 +152,28 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
   const digits = Math.max(0, ...rows.map(r => decimals(r.value)));
 
   return (
-    <div className="flex min-w-[14rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
-      {props.title && <span className="text-xs font-medium text-muted">{props.title}</span>}
+    <div className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+      {props.title && <span className="text-[13px] font-medium text-fg">{props.title}</span>}
       {rows.length > 0 && (
-        <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+        <ol className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
           {rows.map((row, index) => {
             const tone = row.tone ?? props.tone ?? 'neutral';
             const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
             return (
-              <li key={index} className="flex items-center gap-3 text-[13px] leading-5">
-                <span className="relative flex h-7 min-w-0 flex-1 items-center overflow-hidden rounded-md px-2">
-                  <span
-                    aria-hidden
-                    className="absolute inset-y-0 left-0 rounded-md transition-[width] duration-500 ease-out"
-                    style={{ width: `${width}%`, background: `color-mix(in oklab, ${figureInk[tone]} ${tone === 'neutral' ? 16 : 20}%, transparent)` }}
-                  />
-                  <span className="relative min-w-0 truncate text-fg" title={row.label}>
-                    {row.label}
-                    {row.hint && <span className="ml-1.5 text-xs text-dim">{row.hint}</span>}
+              <Tooltip key={index} content={
+                <span className="[overflow-wrap:anywhere]">{row.label}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
+              }>
+                <li tabIndex={0} className="col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
+                  <span className="truncate text-fg">{row.label}</span>
+                  <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
+                    <span className="block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }} />
                   </span>
-                </span>
-                <span className="w-16 shrink-0 text-right font-medium tabular-nums text-fg">
-                  {row.value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
-                  {props.unit && <span className="ml-0.5 text-xs font-normal text-muted">{props.unit}</span>}
-                </span>
-              </li>
+                  <span className="text-right font-medium tabular-nums text-fg">
+                    {row.value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
+                    {props.unit && <span className="ml-0.5 text-xs font-normal text-muted">{props.unit}</span>}
+                  </span>
+                </li>
+              </Tooltip>
             );
           })}
         </ol>

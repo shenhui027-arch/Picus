@@ -1,4 +1,4 @@
-import { Bot, Siren, User, Wrench } from 'lucide-react';
+import { ArrowUpRight, Bot, Siren, User, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -15,11 +15,16 @@ import { timelineLine } from '../../incidents/timeline';
  * the incident as it is now, not as the model last saw it.
  */
 
-function Frame({ children, live = true }: { children: ReactNode; live?: boolean }) {
+function Frame({ children, live, title }: { children: ReactNode; live?: boolean; title?: string }) {
   const { t } = useTranslation('assistant');
   return (
-    <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
-      {live && <span className="self-start rounded-full bg-ok-soft px-1.5 text-[10px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>}
+    <div className="@container flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+      {(title || live) && (
+        <div className="flex items-center gap-2">
+          {title && <span className="min-w-0 text-[13px] font-medium text-fg">{title}</span>}
+          {live && <span className="shrink-0 rounded-full bg-ok-soft px-1.5 text-[11px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>}
+        </div>
+      )}
       {children}
     </div>
   );
@@ -45,7 +50,7 @@ export function IncidentCardView({ incident: id }: { incident: number }) {
     [t('a2ui.incident.assignee'), assigneeName(incident) || '—'],
   ];
   return (
-    <Frame>
+    <Frame live>
       <div className="flex items-start gap-2.5">
         <span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ${incident.status === 'firing' ? 'bg-bad-soft text-bad' : 'bg-panel-2 text-muted'}`}>
           <Siren size={16} aria-hidden />
@@ -56,16 +61,17 @@ export function IncidentCardView({ incident: id }: { incident: number }) {
             <IncidentStatusPill status={incident.status} incident={incident} />
             <span className="text-xs text-dim">#{incident.id}</span>
           </div>
-          <Link to={`/incidents/${incident.id}`} className="text-sm font-semibold leading-5 text-fg hover:text-accent-text hover:underline">
-            {incidentTitle(incident, tIncidents)}
+          <Link to={`/incidents/${incident.id}`} className="flex items-start justify-between gap-2 rounded-sm text-sm font-semibold leading-5 text-fg hover:text-accent-text hover:underline focus-visible:text-accent-text">
+            <span className="min-w-0">{incidentTitle(incident, tIncidents)}</span>
+            <ArrowUpRight size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
           </Link>
         </div>
       </div>
-      <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+      <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-1.5 @min-[30rem]:grid-cols-4">
         {facts.map(([label, value]) => (
           <div key={label} className="flex min-w-0 flex-col">
-            <dt className="text-[11px] text-dim">{label}</dt>
-            <dd className="m-0 truncate text-[13px] font-medium tabular-nums text-fg" title={value}>{value}</dd>
+            <dt className="text-xs text-muted">{label}</dt>
+            <dd className="m-0 text-[13px] font-medium tabular-nums text-fg">{value}</dd>
           </div>
         ))}
       </dl>
@@ -96,10 +102,10 @@ const kindTone: Record<TimelineEntry['kind'], TimelineTone> = { alert: 'bad', hu
 /** A row of a timeline: time on the left, a dot on the rail, the event on the right. */
 function Rows({ rows }: { rows: { key: string | number; time: string; title: string; detail?: string; tone: TimelineTone; icon?: typeof Siren }[] }) {
   return (
-    <ol className="m-0 flex list-none flex-col p-0">
+    <ol className="m-0 grid list-none grid-cols-[fit-content(7rem)_1rem_minmax(0,1fr)] gap-x-2 p-0">
       {rows.map((row, index) => (
-        <li key={row.key} className="relative grid grid-cols-[3.25rem_1rem_1fr] gap-x-2 pb-3 last:pb-0">
-          <time className="pt-px text-right font-mono text-[11px] leading-5 tabular-nums text-dim">{row.time}</time>
+        <li key={row.key} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
+          <time className="text-right text-xs leading-5 tabular-nums text-muted">{row.time}</time>
           <span className="relative flex justify-center">
             {index < rows.length - 1 && <span className="absolute bottom-[-0.75rem] top-5 w-px bg-line" aria-hidden />}
             <span className={`mt-[7px] size-2 rounded-full ring-4 ring-panel ${toneDot[row.tone]}`} aria-hidden />
@@ -109,7 +115,7 @@ function Rows({ rows }: { rows: { key: string | number; time: string; title: str
               {row.icon && <row.icon size={13} aria-hidden className="mt-[3px] shrink-0 text-dim" />}
               <span className="min-w-0 break-words">{row.title}</span>
             </span>
-            {row.detail && <span className="text-xs leading-4 text-dim">{row.detail}</span>}
+            {row.detail && <span className="text-xs leading-5 text-muted">{row.detail}</span>}
           </div>
         </li>
       ))}
@@ -118,14 +124,18 @@ function Rows({ rows }: { rows: { key: string | number; time: string; title: str
 }
 
 /** An incident's history as the console recorded it, newest last. */
-function IncidentTimeline({ id, limit }: { id: number; limit: number }) {
+function IncidentTimeline({ id, limit, title }: { id: number; limit: number; title?: string }) {
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
   const detail = useIncident(String(id));
-  if (detail.isPending) return <SkeletonRows rows={3} />;
-  if (detail.isError || !detail.data) return <Missing id={id} error={detail.error?.message} />;
+  if (detail.isPending) return <Frame title={title}><SkeletonRows rows={3} /></Frame>;
+  if (detail.isError || !detail.data) return <Frame title={title}><Missing id={id} error={detail.error?.message} /></Frame>;
   const entries = [...detail.data.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-limit);
-  return <Rows rows={entries.map(e => ({ key: e.id, time: formatTime(e.at, timezone), title: timelineLine(e, t), tone: kindTone[e.kind], icon: kindIcon[e.kind] }))} />;
+  return (
+    <Frame live title={title}>
+      <Rows rows={entries.map(e => ({ key: e.id, time: formatTime(e.at, timezone), title: timelineLine(e, t), tone: kindTone[e.kind], icon: kindIcon[e.kind] }))} />
+    </Frame>
+  );
 }
 
 export interface TimelineProps {
@@ -137,14 +147,10 @@ export interface TimelineProps {
 
 /** What happened, in order: an incident's own history, or events the model found and lists. */
 export function TimelineView({ title, incident, limit, items }: TimelineProps) {
+  if (incident) return <IncidentTimeline id={incident} limit={limit ?? 12} title={title} />;
   return (
-    <Frame live={!!incident}>
-      {title && <span className="text-xs font-medium text-muted">{title}</span>}
-      {incident ? (
-        <IncidentTimeline id={incident} limit={limit ?? 12} />
-      ) : (
-        <Rows rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
-      )}
+    <Frame title={title}>
+      <Rows rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
     </Frame>
   );
 }

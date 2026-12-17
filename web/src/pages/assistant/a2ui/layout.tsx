@@ -47,14 +47,14 @@ export function GridView({ columns = 2, kids }: { columns?: number; kids: ReactN
 export function SectionView({ title, subtitle, icon, kids }: { title: string; subtitle?: string; icon?: string; kids: ReactNode[] }) {
   return (
     <section className="flex flex-col gap-3 pt-1">
-      <header className="flex min-w-0 items-center gap-2">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {icon && (
           <span className="flex w-5 shrink-0 justify-center text-accent-fg">
             <IconView name={icon} size={16} inherit />
           </span>
         )}
-        <h3 className="m-0 shrink-0 text-sm font-semibold text-fg">{title}</h3>
-        {subtitle && <span className="min-w-0 shrink truncate text-xs text-dim">{subtitle}</span>}
+        <h3 className="m-0 min-w-0 text-sm font-semibold text-fg">{title}</h3>
+        {subtitle && <span className="min-w-0 text-xs text-muted">{subtitle}</span>}
         <span className="h-px min-w-4 flex-1 bg-line" aria-hidden />
       </header>
       <div className="flex flex-col gap-3">{kids}</div>
@@ -120,28 +120,24 @@ export function CodeView({ code, language, title }: { code: string; language?: s
   const { t } = useTranslation('assistant');
   return (
     <figure className="m-0 overflow-hidden rounded-xl border border-panel-2 bg-code-bg">
-      <figcaption className="flex h-9 items-center gap-2 border-b border-panel-2 pl-3 pr-1.5">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted">{title}</span>
-        {language && <span className="shrink-0 font-mono text-[11px] uppercase text-dim">{language}</span>}
+      <figcaption className="flex min-h-9 items-center gap-2 border-b border-panel-2 pl-3 pr-1.5">
+        <span className="min-w-0 flex-1 py-1.5 text-[13px] font-medium text-fg">{title}</span>
+        {language && <span className="max-w-[35%] font-mono text-[11px] uppercase text-dim">{language}</span>}
         <CopyButton text={code} label={t('a2ui.copyCode')} showText={false} size="sm" />
       </figcaption>
-      {/* A long line scrolls sideways; the fade at the right edge says there is more. */}
-      <div className="relative">
-        <pre className="m-0 max-h-80 overflow-auto px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
-          <code>
-            {highlight(code, language).map((token, index) =>
-              token.kind ? (
-                <span key={index} className={tokenClass[token.kind]}>
-                  {token.text}
-                </span>
-              ) : (
-                token.text
-              ),
-            )}
-          </code>
-        </pre>
-        <span className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-code-bg to-transparent" aria-hidden />
-      </div>
+      <pre className="m-0 max-h-80 overflow-auto overscroll-x-contain px-3 focus-visible:-outline-offset-2 py-2.5 font-mono text-xs leading-5 text-code-fg">
+        <code>
+          {highlight(code, language).map((token, index) =>
+            token.kind ? (
+              <span key={index} className={tokenClass[token.kind]}>
+                {token.text}
+              </span>
+            ) : (
+              token.text
+            ),
+          )}
+        </code>
+      </pre>
     </figure>
   );
 }
@@ -184,7 +180,7 @@ export function StepsView({ items }: { items: StepItem[] }) {
       {items.map((item, index) => {
         const state = item.state ?? 'pending';
         return (
-          <li key={index} className="relative flex gap-2.5 pb-3 last:pb-0">
+          <li key={index} aria-current={state === 'current' ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
             {index < items.length - 1 && (
               <span className={`absolute bottom-0 left-[9.25px] top-6 w-[1.5px] rounded-full ${state === 'done' ? 'bg-ok/45' : 'bg-line-strong'}`} aria-hidden />
             )}
