@@ -41,8 +41,7 @@ const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: 
 const defaultStatus = 'active';
 /** Columns that only fit a wide container; on a narrow one the title cell carries status and duration. */
 const wide = 'hidden @[760px]:table-cell';
-const targetColumn = 'hidden @[960px]:table-cell';
-const columns = 7;
+const columns = 6;
 
 function primaryMember(group: IncidentGroup) {
   return group.members.find(member => member.id === group.primary_id) ?? group.members[0];
@@ -234,17 +233,21 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
     const active = progress?.firstActive;
     const scope = many && [
       t('group.members', { count: group.member_count }),
-      progress?.counts && t('group.activeCount', { count: progress.counts.active }),
+      progress?.counts && progress.counts.active > 0 && t('group.activeCount', { count: progress.counts.active }),
     ].filter(Boolean).join(' · ');
     const expanded = many && open.has(group.id);
     const duration = formatDuration(groupDuration(group));
     const started = t('list.startedAt', { time: formatTime(group.started_at, timezone) });
-    const target = primary.object || primary.service;
-    const service = primary.service !== target && primary.service;
+    const target = [primary.object, primary.service !== primary.object && primary.service].filter(Boolean).join(' · ');
+    const stillFiring = primary.firing_count > 0 && (primary.status === 'resolved' || primary.status === 'closed');
     const assignee = assigneeName(primary);
     const owner = <span className={assignee ? 'text-fg' : group.status === 'firing' ? 'text-warn' : 'text-muted'}>{assignee || t('unassigned')}</span>;
     const investigation = investigationCell(primary);
-    const state = <span className="incident-progress"><IncidentStatusPill status={group.status} incident={many ? undefined : primary} /></span>;
+    const state = (
+      <span className="incident-progress">
+        <IncidentStatusPill status={group.status} incident={many ? undefined : primary} firing={(active ?? primary).firing_count > 0} />
+      </span>
+    );
     const rememberGroup = rememberRow(`incident-group-${group.id}`);
     const out = [
       <Tr key={group.id} onClickCapture={rememberGroup} className={cx('incident-group motion-fast relative transition-colors hover:bg-panel-2', expanded && 'bg-panel-2/60')}>
@@ -263,13 +266,11 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             <FlappingBadge member={primary} />
           </span>
           <span className="incident-meta">
-            <span className="text-fg @[960px]:hidden">{target ? [target, service].filter(Boolean).join(' · ') : <MissingValue label={t('list.noTarget')} />}</span>
-            <span>{[
-              many && t('group.title', { id: group.id }),
-              many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`,
-              many && t(`status.${primary.status}`),
-              t('list.triggers', { count: primary.alert_count }),
-            ].filter(Boolean).join(' · ')}</span>
+            <span className="tabular-nums">{many ? t('group.primarySummary', { id: primary.id }) : `#${primary.id}`}</span>
+            {many && primary.status !== group.status && <span>{t(`status.${primary.status}`)}</span>}
+            {target && <span className="incident-target">{target}</span>}
+            <span>{t('list.triggers', { count: primary.alert_count })}</span>
+            {stillFiring && <span className="font-medium text-bad-text">{t('detail.stillFiring', { count: primary.firing_count })}</span>}
             {many && (
               <button
                 type="button"
@@ -282,7 +283,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                 )}
               >
                 <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
-                {scope}
+                {t('group.title', { id: group.id })} · {scope}
               </button>
             )}
             {entry && (
@@ -294,9 +295,6 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             )}
             <time dateTime={group.started_at} className="ml-auto @[760px]:hidden">{started}</time>
           </span>
-          {primary.firing_count > 0 && (primary.status === 'resolved' || primary.status === 'closed') && (
-            <span className="mt-1 block text-xs text-bad-text">{t('group.firingAlerts', { count: primary.firing_count })}</span>
-          )}
           {active && active.id !== primary.id && (
             <span className="mt-1 flex items-center gap-2 text-xs">
               <span className="min-w-0 [&>a]:truncate"><ActiveMember member={active} /></span>
@@ -315,12 +313,8 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </span>
           <ChevronRight size={16} aria-hidden className="incident-open" />
         </Td>
-        <Td className={targetColumn}>
-          {target || <MissingValue label={t('list.noTarget')} />}
-          {service && <span className="block text-xs text-muted">{service}</span>}
-        </Td>
         <Td className={wide} align="center">{state}</Td>
-        <Td className={cx(wide, 'incident-review-cell')} align="center">{investigation ?? <MissingValue label={t('list.noInvestigation')} />}</Td>
+        <Td className={wide} align="center">{investigation ?? <MissingValue label={t('list.noInvestigation')} />}</Td>
         <Td className={cx(wide, 'text-right')}>
           <Tooltip content={formatDateTime(group.started_at, timezone)}>
             <TimeLabel tabIndex={0} dateTime={group.started_at} className="relative z-10 inline-block rounded-sm" secondary={started}>{duration}</TimeLabel>
@@ -395,7 +389,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             {analysis}
           </span>
         </Td>
-        <Td className={cx(wide, 'incident-alert-cell')} align="center">{alertStatusCell(alert)}</Td>
+        <Td className={wide} align="center">{alertStatusCell(alert)}</Td>
         <Td className={cx(wide, 'text-right tabular-nums')}>
           <span className={cx(cycle.trigger_count > 1 && 'font-semibold text-fg')}>{cycle.trigger_count}</span>
         </Td>
@@ -545,7 +539,6 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
                   <Tr>
                     <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
                     <Th>{t(calm ? 'list.recent' : 'list.columns.incident')}</Th>
-                    <Th className={cx(targetColumn, 'incident-target-col')}>{t('list.columns.target')}</Th>
                     <Th align="center" className={cx(wide, 'incident-state-col')}>{t('list.columns.groupStatus')}</Th>
                     <Th align="center" className={cx(wide, 'incident-review-col')}>{t('list.columns.investigation')}</Th>
                     <Th className={cx(wide, 'incident-time-col text-right')}>{t('list.columns.duration')}</Th>
