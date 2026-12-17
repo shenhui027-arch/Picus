@@ -667,18 +667,38 @@ func TestOneReplyAtATime(t *testing.T) {
 	waitSettled(t, conv.ID)
 }
 
+func TestAutomaticReportTitle(t *testing.T) {
+	const prompt = "合成演练，虚构商店 300 个请求里成功 200 个，失败 100 个，请展示分布和失败率。"
+	if got := autoTitle("  " + prompt + "\n第二行"); got != prompt {
+		t.Fatalf("automatic title = %q, want %q", got, prompt)
+	}
+	exact := strings.Repeat("字", 80)
+	if got := autoTitle(exact); got != exact {
+		t.Fatalf("title at the limit = %q, want %q", got, exact)
+	}
+	long := exact + "尾"
+	want := strings.Repeat("字", 79) + "…"
+	if got := autoTitle(long); got != want {
+		t.Fatalf("clipped automatic title = %q, want %q", got, want)
+	}
+	if got := clipReportTitle(long); got != want {
+		t.Fatalf("clipped report title = %q, want %q", got, want)
+	}
+}
+
 func TestTitleRenameAndValidation(t *testing.T) {
 	setup(t)
 	testModels.set(llmtest.NewScripted(llmtest.Text("a"), llmtest.Text("b")))
 	conv := newConversation(t, "alice")
-	long := strings.Repeat("字", 40)
+	long := strings.Repeat("字", 100)
+	title := strings.Repeat("字", 79) + "…"
 	chat(t, "alice", conv.ID, "  "+long+"\n第二行", nil)
 	c, _ := detail(t, "alice", conv.ID)
-	if c.Title != strings.Repeat("字", 30) {
+	if c.Title != title {
 		t.Fatalf("title = %q", c.Title)
 	}
 	chat(t, "alice", conv.ID, "another", nil)
-	if c, _ = detail(t, "alice", conv.ID); c.Title != strings.Repeat("字", 30) {
+	if c, _ = detail(t, "alice", conv.ID); c.Title != title {
 		t.Fatalf("title changed to %q", c.Title)
 	}
 

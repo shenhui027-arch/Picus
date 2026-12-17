@@ -79,6 +79,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
       onRetry={() => void services.refetch()}
       partial={entries.isError || Boolean(services.data?.warnings.length)}
       title={t('common:overview.dashboard.servicesTitle')}
+      hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
       count={total}
       action={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -260,6 +260,7 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 			return nil
 		}
 		if c["component"] == "BarList" {
+			out["orientation"] = "horizontal"
 			slices.SortStableFunc(items, func(a, b figureValue) int { return cmp.Compare(b.Value, a.Value) })
 			limit := 8
 			if n, ok := c["limit"].(float64); ok {

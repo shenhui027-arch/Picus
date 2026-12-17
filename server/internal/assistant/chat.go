@@ -21,11 +21,12 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/llm"
 	"picus/internal/pages"
+	"picus/internal/textutil"
 )
 
 const (
-	maxContentLength = 8000
-	autoTitleLength  = 30
+	maxContentLength  = 8000
+	reportTitleLength = 80
 
 	maxToolNotes   = 10
 	maxNoteSummary = 120
@@ -620,14 +621,17 @@ func lockOwned(ctx context.Context, tx pgx.Tx, userID, id int64) error {
 	return err
 }
 
-// autoTitle is the first line of the message, cut to a short title.
+// autoTitle uses the first line of the message and fits the report header.
 func autoTitle(content string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
-	line = strings.TrimSpace(line)
-	if utf8.RuneCountInString(line) <= autoTitleLength {
-		return line
+	return clipReportTitle(strings.TrimSpace(line))
+}
+
+func clipReportTitle(title string) string {
+	if utf8.RuneCountInString(title) > reportTitleLength {
+		return textutil.ClipRunes(title, reportTitleLength-1)
 	}
-	return string([]rune(line)[:autoTitleLength])
+	return title
 }
 
 // abandon marks a reply that never started as stopped or failed, and returns it as stored.

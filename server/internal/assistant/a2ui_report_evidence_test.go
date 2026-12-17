@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"picus/internal/agent"
@@ -72,6 +73,41 @@ func TestReportSnapshotEvidence(t *testing.T) {
 				t.Fatalf("lost zero or gap: %s", src.Result)
 			}
 		})
+	}
+}
+
+func TestFrozenBarListReport(t *testing.T) {
+	const args = `{"components":[{"id":"root","component":"BarList","title":"请求分布","unit":"次","items":[{"label":"失败","value":100},{"label":"成功","value":200}]}]}`
+	step := agent.Step{ID: 7, Kind: agent.StepTool, Name: showUITool, Status: agent.StepOK, Arguments: json.RawMessage(args)}
+	panels := finalUIPanels([]agent.Step{step})
+	panels[0].prepareReport()
+	var doc pages.Document
+	sources := map[string]pages.Source{}
+	if issue := (pageRefs{user: auth.User{Role: "viewer"}, panels: panels}).appendFigures(&doc, sources); issue != nil {
+		t.Fatal(issue)
+	}
+	snapshot, err := pages.ResolveValidated(doc, sources)
+	if err != nil || len(snapshot.Blocks) != 1 || len(snapshot.Sources) != 1 {
+		t.Fatalf("resolve: %v, %+v", err, snapshot)
+	}
+	block := snapshot.Blocks[0]
+	wire, err := json.Marshal(block.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data struct {
+		Orientation string
+		Unit        string
+		Categories  []figureValue
+	}
+	want := []figureValue{{Label: "成功", Value: 200, Unit: "次"}, {Label: "失败", Value: 100, Unit: "次"}}
+	if err := json.Unmarshal(wire, &data); err != nil || data.Orientation != "horizontal" ||
+		data.Unit != "次" || !slices.Equal(data.Categories, want) {
+		t.Fatalf("invalid frozen ranking: %s", wire)
+	}
+	source := snapshot.Sources[0]
+	if !slices.Equal(block.Refs, []string{source.Ref}) || source.StepID != step.ID {
+		t.Fatalf("lost frozen display source: refs=%v source=%+v", block.Refs, source)
 	}
 }
 

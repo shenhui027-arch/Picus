@@ -278,7 +278,8 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	newest := replies[0].ID
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
-	d := pages.Draft{TemplateKey: req.TemplateKey, Title: literalPageText(c.Title, 80), Bindings: req.Bindings}
+	title := clipReportTitle(literalPageText(c.Title, maxTitleLength))
+	d := pages.Draft{TemplateKey: req.TemplateKey, Title: title, Bindings: req.Bindings}
 	// Only automatic conversion consumes the final answer. Explicit bindings and
 	// personal templates remain authoritative and never acquire extra blocks.
 	if req.Bindings == nil && !pages.IsPersonalTemplate(req.TemplateKey) {

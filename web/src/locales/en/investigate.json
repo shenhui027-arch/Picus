@@ -238,7 +238,7 @@
       "severity_off_impact": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service, so none was started. You can still choose Investigate.",
       "severity_off_persist": "Automatic investigation is not turned on for this severity. If it is still unresolved after {{persist_minutes}} minutes, the fault group is investigated automatically. You can still choose Investigate.",
       "severity_off_impact_persist": "Automatic investigation is not turned on for this severity, and nothing in the group was seen to reach an entry service. If it is still unresolved after {{persist_minutes}} minutes, the fault group is investigated automatically. You can still choose Investigate.",
-      "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
+      "no_model": "Automatic investigation was skipped because no default model was available. Once an admin sets the default investigation model in Settings → Models, you can start an investigation manually.",
       "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
       "flapping": "This alert keeps firing and clearing on its own, so it is not investigated automatically when it is alone. You can still choose Investigate.",
       "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again.",
@@ -260,7 +260,7 @@
       "run_failed": "The investigation did not complete. You can analyze again."
     },
     "inconclusive": {
-      "no_model": "No investigation model is configured. Configure one, then analyze again.",
+      "no_model": "This investigation used algorithms to collect evidence and skipped AI analysis because no default model was available. You can rerun it after an admin sets the default investigation model in Settings → Models.",
       "model_unavailable": "The investigation model is unavailable. Analyze again when it is available.",
       "no_final_answer": "The model answered in text instead of submitting a structured conclusion, so no root cause is given. The evidence gathered is below; you can analyze again.",
       "max_steps": "The model reached its step limit without submitting a conclusion. The evidence gathered is below; you can analyze again.",
@@ -339,7 +339,7 @@
     "retry": "Retry",
     "modelOk": "Default model for investigations: {{name}}",
     "modelMissing": "No default model for investigations",
-    "modelMissingHint": "Automatic investigations will use algorithmic evidence only.",
+    "modelMissingHint": "Automatic investigations will collect evidence using algorithms and skip AI analysis. An admin can set the default investigation model in Settings → Models.",
     "modelGo": "Set up a model",
     "modelUnknown": "Can't read the model settings right now.",
     "useMcp": "Use external MCP tools in investigations",

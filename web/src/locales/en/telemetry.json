@@ -68,7 +68,8 @@
     "expired": "This snapshot has expired. Resume live updates to continue.",
     "title": "Services",
     "empty": "No services found yet",
-    "hint": "Sorted by severity by default. Requests, errors and latency use inbound trace metrics from the last {{minutes}} minutes. Select a status to check the evidence.",
+    "hint": "$t(telemetry:services.healthWindow) Sorted by severity by default. Select a status to see why.",
+    "healthWindow": "Request rate, error rate and latency use inbound traces from the {{minutes}} minutes before the selected end time. Alert rules can use different windows, so service health may lag behind alert recovery.",
     "status": {
       "ok": "Healthy",
       "degraded": "Degraded",
