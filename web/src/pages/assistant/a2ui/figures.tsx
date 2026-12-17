@@ -2,9 +2,9 @@ import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../../ui/Tooltip';
-import { seriesName } from '../../telemetry/metricsApi';
 import { lastValue } from './ChartView';
-import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
+import { reportUnit } from './format';
+import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 
 /** Status tones as the model writes them, and their ink. */
 export type FigureTone = 'good' | 'warn' | 'bad' | 'neutral';
@@ -27,6 +27,7 @@ export const figureInk: Record<FigureTone, string> = {
 /** A number as an operations figure reads: a few significant digits, thousands grouped. */
 export function figure(value: number): string {
   const abs = Math.abs(value);
+  if (abs > 0 && abs < 0.01) return value.toLocaleString(undefined, { maximumSignificantDigits: 3 });
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
   return value.toLocaleString(undefined, { maximumFractionDigits: digits });
 }
@@ -43,16 +44,33 @@ export interface SparklineProps {
 }
 
 /** The path of a line through `values`, scaled into a width × height box, and the area under it. */
-export function sparkPath(values: number[], width: number, height: number): { line: string; area: string } | null {
+export function sparkPath(values: number[], width: number, height: number, evidence?: Snapshot): { line: string; area: string } | null {
   if (values.length < 2) return null;
   const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const top = 2;
-  const bottom = 6;
-  const pts = values.map((v, i) => [(i / (values.length - 1)) * width, top + (1 - (v - min) / span) * (height - top - bottom)] as const);
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
-  return { line, area: `${line}L${width},${height}L0,${height}Z` };
+  const span = Math.max(...values) - min || 1;
+  const points = evidence?.items[0].points ?? values.map((v, i) => [i, v] as const);
+  const start = evidence ? evidence.start * 1000 : 0;
+  const duration = evidence ? (evidence.end - evidence.start) * 1000 : values.length - 1;
+  let line = '';
+  let area = '';
+  let first = '';
+  for (const [i, [t, v]] of points.entries()) {
+    if (v === null) continue;
+    const x = ((t - start) / duration * width).toFixed(1);
+    const y = (2 + (1 - (v - min) / span) * (height - 8)).toFixed(1);
+    const segment = `${first ? 'L' : 'M'}${x},${y}`;
+    line += segment;
+    area += segment;
+    // Close each observed run independently, including isolated samples.
+    if (points[i + 1]?.[1] == null) {
+      if (!first) line += 'l0,0';
+      area += `L${x},${height}L${first || x},${height}Z`;
+      first = '';
+    } else if (!first) {
+      first = x;
+    }
+  }
+  return { line, area };
 }
 
 /** A figure with its recent trend: the latest value, the change over the window, and a small line. */
@@ -60,9 +78,14 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
   const { t } = useTranslation('assistant');
   const gradient = useId();
   const values = props.values ?? evidence?.items[0].points.flatMap(([, v]) => v === null ? [] : [v]) ?? [];
-  const path = sparkPath(values, 120, 40);
-  const latest = values.at(-1);
-  const change = values.length > 1 && values[0] !== 0 ? ((values[values.length - 1] - values[0]) / Math.abs(values[0])) * 100 : null;
+  const path = sparkPath(values, 120, 40, evidence);
+  const unit = reportUnit(props.unit, false);
+  const samples = evidence?.items[0].points;
+  const end = samples?.at(-1);
+  const latest = evidence ? (end?.[0] === evidence.end * 1000 ? end[1] ?? undefined : undefined) : values.at(-1);
+  const first = evidence ? (samples?.[0]?.[0] === evidence.start * 1000 ? samples[0][1] : null) : values[0];
+  const change = values.length > 1 && first !== null && first !== 0 && latest !== undefined
+    ? ((latest - first) / Math.abs(first)) * 100 : null;
   const ink = figureInk[props.tone ?? 'neutral'];
 
   const tinted = props.tone && props.tone !== 'neutral';
@@ -76,10 +99,10 @@ export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: 
           {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="picus-a2ui-figure [overflow-wrap:anywhere] text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
-              {latest === undefined ? '—' : figure(latest)}
-              {latest !== undefined && props.unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
+              {latest === undefined ? '—' : figure(unit === 'ratio' ? latest * 100 : latest)}
+              {latest !== undefined && unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
             </span>
-            {change !== null && Math.abs(change) >= 0.5 && (
+            {change !== null && Number.isFinite(change) && Math.abs(change) >= 0.5 && (
               <span className={`flex items-center rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums ${pill}`}>
                 {change > 0 ? <ArrowUpRight size={11} aria-hidden /> : <ArrowDownRight size={11} aria-hidden />}
                 <span className="sr-only">{change > 0 ? '+' : '−'}</span>{figure(Math.abs(change))}%
@@ -136,7 +159,7 @@ export function barRows(props: BarListProps, series: { labels: Record<string, st
     ? props.items
     : (series ?? []).flatMap(s => {
         const value = lastValue(s.points);
-        return value === null ? [] : [{ label: seriesName(props.legend ?? '', s.labels), value }];
+        return value === null ? [] : [{ label: snapshotSeriesName(props.legend ?? '', s.labels), value }];
       });
   return [...rows].sort((a, b) => b.value - a.value).slice(0, props.limit ?? 8);
 }
@@ -147,9 +170,10 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
   const rows = barRows(props, evidence?.items ?? null);
   const total = props.items?.length ?? evidence?.items.length ?? 0;
   // A percentage is drawn against 100, so 86 % does not read as full; anything else against the largest.
-  const percent = props.unit?.trim() === '%';
-  const top = props.max ?? (percent ? 100 : Math.max(...rows.map(r => r.value), 0));
-  const digits = Math.max(0, ...rows.map(r => decimals(r.value)));
+  const unit = reportUnit(props.unit, false);
+  const top = props.max ?? (unit === '%' ? 100 : unit === 'ratio' ? 1 : Math.max(...rows.map(r => r.value), 0));
+  const readings = rows.map(r => unit === 'ratio' ? r.value * 100 : r.value);
+  const digits = Math.max(0, ...readings.map(decimals));
 
   return (
     <div className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
@@ -169,8 +193,10 @@ export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snap
                     <span className="block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }} />
                   </span>
                   <span className="text-right font-medium tabular-nums text-fg">
-                    {row.value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
-                    {props.unit && <span className="ml-0.5 text-xs font-normal text-muted">{props.unit}</span>}
+                    {readings[index] !== 0 && Math.abs(readings[index]) < 0.01
+                      ? figure(readings[index])
+                      : readings[index].toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
+                    {unit && <span className="ml-0.5 text-xs font-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
                   </span>
                 </li>
               </Tooltip>

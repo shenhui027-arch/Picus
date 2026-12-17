@@ -382,6 +382,7 @@
     "building": "Loading the view…",
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",
+    "scopeMismatch": "These metrics may include non-inbound spans. Check their scope before comparing them. {{metrics}}",
     "rankingMismatch": "Services, order or values differ between the chart and table. Check each source separately.",
     "noSnapshot": "Historical snapshot unavailable",
     "snapshot": "{{source}} snapshot · {{start}} – {{end}}",

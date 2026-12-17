@@ -12,7 +12,8 @@ function sourceValid(name: string, props: Json) {
   if (key === 'query') return typeof props.query === 'string' && !!props.query.trim() && !['scatter', 'sankey'].includes(String(props.kind));
   if ('range' in props || 'legend' in props) return false;
   if (name === 'Sparkline') return key === 'values' && Array.isArray(props.values) && props.values.length >= 2;
-  if (name === 'BarList') return key === 'items' && Array.isArray(props.items) && props.items.length > 0;
+  if (name === 'BarList') return key === 'items' && Array.isArray(props.items) && props.items.length > 0 &&
+    new Set(props.items.map(item => String(item.label).trim())).size === props.items.length;
   if (key === 'items' && Array.isArray(props.items)) {
     const pie = props.kind === 'pie' || props.kind === 'donut';
     const labels = new Set<string>();
@@ -21,7 +22,7 @@ function sourceValid(name: string, props: Json) {
       if (!isObject(item) || typeof item.label !== 'string' || typeof item.value !== 'number') return false;
       if (pie && item.value < 0) return false;
       positive ||= item.value > 0;
-      const name = JSON.stringify([item.label.trim(), pie ? '' : String(item.series ?? '').trim()]);
+      const name = JSON.stringify([item.label.trim(), pie ? '' : String(item.series || 'value').trim()]);
       if (labels.has(name)) return false;
       labels.add(name);
     }
@@ -30,9 +31,11 @@ function sourceValid(name: string, props: Json) {
   switch (props.kind) {
     case 'progress':
     case 'gauge': return key === 'value';
-    case 'scatter':
-    case 'heatmap': return key === 'points' && Array.isArray(props.points) && props.points.length > 0 &&
-      props.points.every(p => (props.kind === 'scatter' || typeof p.value === 'number') && String(p.x).trim() && String(p.y).trim());
+    case 'heatmap':
+      if (!Array.isArray(props.points) || new Set(props.points.map(p => JSON.stringify([String(p.x), String(p.y)]))).size !== props.points.length) return false;
+      return key === 'points' && props.points.length > 0 && props.points.every(p => typeof p.value === 'number' && String(p.x).trim() && String(p.y).trim());
+    case 'scatter': return key === 'points' && Array.isArray(props.points) && props.points.length > 0 &&
+      props.points.every(p => String(p.x).trim() && String(p.y).trim());
     case 'sankey': return key === 'links' && Array.isArray(props.links) && props.links.length > 0;
     case 'line':
     case 'area': return false;
@@ -61,6 +64,12 @@ function validProps(name: string, props: Json, catalog: typeof assistantCatalog)
   const parsed = schema.safeParse(fields);
   if (!parsed.success || Object.keys(fields).some(key => !Object.hasOwn(parsed.data, key))) return false;
   if (name === 'Chart' || name === 'Sparkline' || name === 'BarList') return sourceValid(name, props);
+  if (name === 'Diagram' && Array.isArray(props.nodes) && Array.isArray(props.edges)) {
+    const keys = new Set(props.nodes.map(node => node.id));
+    return keys.size === props.nodes.length &&
+      props.edges.every(edge => edge.from !== edge.to && keys.has(edge.from) && keys.has(edge.to)) &&
+      new Set(props.edges.map(edge => JSON.stringify([edge.from, edge.to]))).size === props.edges.length;
+  }
   if (name === 'Timeline') return ('incident' in props) !== ('items' in props);
   if (name === 'Table' && Array.isArray(props.rows)) {
     const columns = props.columns as string[];

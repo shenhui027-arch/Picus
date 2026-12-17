@@ -1,8 +1,12 @@
+import { Hexagon } from 'lucide-react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { TooltipProvider } from '../../../ui';
 import type { MapView } from '../../topology/map/api';
 import { topologySlice } from './diagrams';
 import { barRows, sparkPath } from './figures';
-import { graphRanks } from './graph';
+import { GraphPicture, graphRanks } from './graph';
 
 describe('graphRanks', () => {
   it('ranks along the links and survives a cycle', () => {
@@ -11,6 +15,14 @@ describe('graphRanks', () => {
     ]);
     expect(Object.fromEntries(ranks)).toEqual({ gw: 0, api: 1, db: 2, cache: 2 });
   });
+});
+
+it('routes distinct endpoint pairs independently when ids contain the route separator', () => {
+  const nodes = ['a>b', 'c', 'a', 'b>c'].map(key => ({ key, icon: Hexagon, label: key }));
+  const links = [{ from: 'a>b', to: 'c' }, { from: 'a', to: 'b>c' }];
+  const html = renderToStaticMarkup(createElement(TooltipProvider, { children: createElement(GraphPicture, { nodes, links }) }));
+  const routes = [...html.matchAll(/<path d="([^"]+)"[^>]*marker-end=/g)].map(m => m[1]);
+  expect(new Set(routes).size).toBe(2);
 });
 
 const comp = (key: string) => ({ key, name: key, kind: 'service', family: '', abbr: '', tier: 'app', role: '', system_ids: [], depth: 0, instances: 1, topology: '', host_ids: [], node_ids: [1], status: 'ok' }) as unknown as MapView['components'][number];
@@ -22,6 +34,17 @@ describe('topologySlice', () => {
     expect(topologySlice(map, 'API', 1)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db']);
     expect(topologySlice(map, 'api', 2)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db', 'far']);
     expect(topologySlice(map, 'api', 1)!.links).toHaveLength(2);
+  });
+  it('keeps the center and nearest neighbors even when the input lists distant nodes first', () => {
+    const far = Array.from({ length: 30 }, (_, i) => 'far-' + i);
+    const slice = topologySlice({ ...map, components: [...far, 'api', 'db'].map(comp), links: [link('api', 'db'), ...far.map(k => link('db', k))] }, 'api', 2)!;
+    expect(slice.components).toHaveLength(24);
+    expect(slice.links).toContainEqual(link('api', 'db'));
+    expect(slice.total).toBe(32);
+  });
+  it('does not substitute a similarly named service or pick an ambiguous name', () => {
+    expect(topologySlice(map, 'ap')).toBeNull();
+    expect(topologySlice({ ...map, components: [comp('api'), comp('API')] }, 'Api')).toBeNull();
   });
   it('says when the focus is not on the map', () => {
     expect(topologySlice(map, 'nope')).toBeNull();

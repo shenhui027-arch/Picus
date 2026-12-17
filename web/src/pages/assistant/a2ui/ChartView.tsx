@@ -2,13 +2,15 @@ import { ChartPie, Table } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
-import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
+import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
+import { reportUnit } from './format';
 import { Donut, IconButton } from '../../../ui';
+import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
-import { seriesName, type RangeSeries } from '../../telemetry/metricsApi';
+import type { RangeSeries } from '../../telemetry/metricsApi';
 
 // The report pages' chart renderer: the same ECharts look, legend and table toggle.
 const ChartBlock = lazy(() => import('../../reports/blocks/chart/ChartBlock'));
@@ -61,27 +63,16 @@ function heatPoints(named: { name: string; points: [number, number | null][] }[]
   });
 }
 
-
-/** The unit as the report renderer writes it: percent as %, seconds as s; a gauge is in percent unless told otherwise. */
-function reportUnit(unit: string | undefined, gauge: boolean): string | undefined {
-  const u = unit?.trim().toLowerCase();
-  if (!u) return gauge ? '%' : undefined;
-  if (u === 'percent' || u === 'pct') return '%';
-  if (u === 'seconds' || u === 'second' || u === 'sec') return 's';
-  if (u === 'milliseconds') return 'ms';
-  return unit?.trim();
-}
-
 export const lastValue = (points: [number, number | null][]): number | null => {
   for (let i = points.length - 1; i >= 0; i -= 1) if (points[i][1] !== null) return points[i][1];
   return null;
 };
 
 /** What the report renderer takes, from the chart's own items or value, or from the series its query returned. */
-export function chartData(props: ChartProps, series: RangeSeries[] | null): ChartBlockData | null {
+export function chartData(props: ChartProps, series: RangeSeries[] | null, window?: [number, number]): ChartBlockData | null {
   const { kind } = props;
   const unit = reportUnit(props.unit, kind === 'gauge' || kind === 'progress');
-  const named = (series ?? []).map(s => ({ name: seriesName(props.legend ?? '', s.labels), points: s.points }));
+  const named = (series ?? []).map(s => ({ name: snapshotSeriesName(props.legend ?? '', s.labels), points: s.points }));
   if (kind === 'scatter') return props.points?.length ? { kind, unit, points: props.points } : null;
   if (kind === 'sankey') return props.links?.length ? { kind, unit, links: props.links } : null;
   if (kind === 'heatmap') {
@@ -91,7 +82,7 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
   }
   if (kind === 'line' || kind === 'area') {
     if (named.length === 0) return null;
-    return { kind, unit, time_x: true, series: named.map(s => ({ label: s.name, points: s.points, unit })) };
+    return { kind, unit, time_x: true, window, series: named.map(s => ({ label: s.name, points: s.points, unit })) };
   }
   const items: ChartItem[] = props.items?.length
     ? props.items
@@ -151,7 +142,7 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
                     {label}
                   </span>
                   <span className="text-right font-medium">{formatMetricValue(value, data.unit)}</span>
-                  <span className="text-right text-muted">{Math.round(value / total * 1000) / 10}%</span>
+                  <span className="text-right text-muted">{formatShare(value, total)}</span>
                 </li>
               ))}
             </ul>
@@ -164,7 +155,7 @@ function DonutFigure({ title, data }: { title?: string; data: ChartBlockData }) 
 
 export function ChartView({ evidence, ...props }: ChartProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
-  const data = chartData(props, evidence?.items ?? null);
+  const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000]);
   return (
     <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {data?.kind === 'donut' ? <DonutFigure title={props.title} data={data} /> : (

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatNumber } from '../../../../lib/format';
+import { formatShare } from '../../../../ui/MiniCharts';
 import { Pagination, Table, TBody, Td, Th, THead, Tr } from '../../../../ui';
 import { cleanSeriesLabel, formatMetricValue, formatScaledValue, pickScale } from '../../format';
 import { usePageLabels } from '../../labels';
@@ -66,7 +67,7 @@ export function SeriesDataTable({ data, timezone, initialPage = 1 }: { data: Cha
           <THead>
             <Tr>
               <Th>{t('chart.table.series')}</Th>
-              <Th>{t('chart.table.time')}</Th>
+              <Th>{data.time_x === false ? '#' : t('chart.table.time')}</Th>
               <Th className="text-right">{headerWithUnit(t('chart.table.value'), sharedScale?.unit ?? '')}</Th>
             </Tr>
           </THead>
@@ -74,7 +75,7 @@ export function SeriesDataTable({ data, timezone, initialPage = 1 }: { data: Cha
             {rows.slice(offset, offset + samplePageSize).map(({ name, ts, value, scale }, idx) => (
               <Tr key={offset + idx}>
                 <Td>{name}</Td>
-                <Td className="tabular-nums text-muted">{formatSeriesTime(ts, timezone)}</Td>
+                <Td className="tabular-nums text-muted">{data.time_x === false ? ts + 1 : formatSeriesTime(ts, timezone)}</Td>
                 <Td className={value === null ? 'text-right text-dim' : 'text-right tabular-nums'}>
                   {value === null ? t('blocks.missingShort') : formatScaledValue(value, scale, hasMixedAxes)}
                 </Td>
@@ -101,6 +102,7 @@ export function ChartDataTable({
   const { t } = useTranslation('reports');
   const { resolveSliceLabel } = usePageLabels();
   const unit = data.unit;
+  const [pointPage, setPointPage] = useState(1);
 
   if (data.field) {
     const val =
@@ -135,7 +137,7 @@ export function ChartDataTable({
 
   if ((data.slices?.length ?? 0) > 0) {
     const slices = data.slices!;
-    const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
+    const total = slices.some(s => s.value < 0) ? NaN : slices.reduce((sum, s) => sum + s.value, 0);
     const scale = pickScale(slices.map(s => s.value), unit ?? '');
     return (
       <Table className="text-xs">
@@ -148,7 +150,6 @@ export function ChartDataTable({
         </THead>
         <TBody>
           {slices.map((s, idx) => {
-            const pct = total > 0 ? Math.round((Math.max(0, s.value) / total) * 1000) / 10 : 0;
             return (
               <Tr key={`${s.key ?? s.label ?? idx}`}>
                 <Td>{resolveSliceLabel(s.key, s.label)}</Td>
@@ -157,7 +158,7 @@ export function ChartDataTable({
                     ? formatMetricValue(s.value, s.unit)
                     : formatScaledValue(s.value, scale, false)}
                 </Td>
-                <Td className="text-right tabular-nums text-muted">{pct}%</Td>
+                <Td className="text-right tabular-nums text-muted">{formatShare(s.value, total)}</Td>
               </Tr>
             );
           })}
@@ -214,7 +215,7 @@ export function ChartDataTable({
               <Tr key={`${link.from}-${link.to}-${idx}`}>
                 <Td>{link.from}</Td>
                 <Td>{link.to}</Td>
-                <Td className="text-right tabular-nums">{formatNumber(link.value)}</Td>
+                <Td className="text-right tabular-nums">{unit ? formatMetricValue(link.value, unit) : formatNumber(link.value)}</Td>
               </Tr>
             ))}
           </TBody>
@@ -225,44 +226,55 @@ export function ChartDataTable({
 
   if ((data.points?.length ?? 0) > 0) {
     const pts = data.points!;
+    const current = Math.min(pointPage, Math.ceil(pts.length / samplePageSize));
+    const offset = (current - 1) * samplePageSize;
+    const hasSeries = pts.some(p => p.series);
+    const hasLabel = pts.some(p => p.label);
     const hasVal = pts.some(p => typeof p.value === 'number');
     const valScale = hasVal
       ? pickScale(
           pts.map(p => p.value).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
-          unit ?? '',
+          data.kind === 'heatmap' ? unit ?? '' : '',
         )
       : null;
     const numericY = pts.every(p => typeof p.y === 'number' && Number.isFinite(p.y));
-    const yScale = numericY && !hasVal ? pickScale(pts.map(p => Number(p.y)), unit ?? '') : null;
+    const yScale = numericY && data.kind === 'scatter' ? pickScale(pts.map(p => Number(p.y)), unit ?? '') : null;
 
     return (
-      <div className="max-h-64 overflow-y-auto">
-        <Table className="text-xs">
-          <THead>
-            <Tr>
-              <Th>X</Th>
-              <Th>{headerWithUnit('Y', yScale?.unit ?? '')}</Th>
-              {hasVal && <Th className="text-right">{headerWithUnit(t('chart.table.value'), valScale?.unit ?? '')}</Th>}
-            </Tr>
-          </THead>
-          <TBody>
-            {pts.slice(0, 80).map((p, idx) => (
-              <Tr key={`${String(p.x)}-${String(p.y)}-${idx}`}>
-                <Td className="tabular-nums">{formatAxisPoint(p.x, timezone)}</Td>
-                <Td className="tabular-nums">
-                  {typeof p.y === 'number'
-                    ? (yScale ? formatScaledValue(p.y, yScale, false) : formatMetricValue(p.y, unit))
-                    : String(p.y)}
-                </Td>
-                {hasVal && (
-                  <Td className="text-right tabular-nums">
-                    {typeof p.value === 'number' && valScale ? formatScaledValue(p.value, valScale, false) : '—'}
-                  </Td>
-                )}
+      <div>
+        <div key={current} className="max-h-64 overflow-y-auto">
+          <Table className="text-xs">
+            <THead>
+              <Tr>
+                {hasSeries && <Th>{t('chart.table.series')}</Th>}
+                {hasLabel && <Th>{t('chart.table.category')}</Th>}
+                <Th>X</Th>
+                <Th>{headerWithUnit('Y', yScale?.unit ?? '')}</Th>
+                {hasVal && <Th className="text-right">{headerWithUnit(t('chart.table.value'), valScale?.unit ?? '')}</Th>}
               </Tr>
-            ))}
-          </TBody>
-        </Table>
+            </THead>
+            <TBody>
+              {pts.slice(offset, offset + samplePageSize).map((p, idx) => (
+                <Tr key={`${String(p.x)}-${String(p.y)}-${idx}`}>
+                  {hasSeries && <Td>{p.series || '—'}</Td>}
+                  {hasLabel && <Td>{p.label || '—'}</Td>}
+                  <Td className="tabular-nums">{formatAxisPoint(p.x, timezone)}</Td>
+                  <Td className="tabular-nums">
+                    {typeof p.y === 'number' && yScale ? formatScaledValue(p.y, yScale, false) : String(p.y)}
+                  </Td>
+                  {hasVal && (
+                    <Td className="text-right tabular-nums">
+                      {typeof p.value === 'number' && valScale ? formatScaledValue(p.value, valScale, false) : '—'}
+                    </Td>
+                  )}
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        </div>
+        {pts.length > samplePageSize && (
+          <Pagination page={current} pageSize={samplePageSize} total={pts.length} onPage={setPointPage} jump />
+        )}
       </div>
     );
   }

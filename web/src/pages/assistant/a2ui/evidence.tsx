@@ -2,6 +2,7 @@ import { createContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { formatDateTime } from '../../../lib/format';
+import { seriesName } from '../../telemetry/metricsApi';
 import { useA2uiReply } from './context';
 import type { Json, UiArgs } from './format';
 
@@ -15,12 +16,18 @@ const snapshot = z.object({
   items: z.array(z.object({
     labels: z.record(z.string()),
     points: z.array(z.tuple([z.number().int(), z.number().finite().nullable()])).min(1).max(241),
-  })).min(1),
+  })).min(1).max(8),
 });
 
 export type Snapshot = z.infer<typeof snapshot>;
 export const RankingWarnings = createContext(new Set<string>());
 export const EvidenceContext = createContext(new Map<string, Snapshot>());
+
+// Keep fallback label ordering identical to the server even after a JSONB round trip.
+export function snapshotSeriesName(legend: string, labels: Record<string, string>) {
+  const sorted = Object.fromEntries(Object.keys(labels).sort().map(key => [key, labels[key]]));
+  return seriesName(legend, sorted);
+}
 
 /** Match by both component and request. Missing or invalid evidence never falls back to a live query. */
 export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
@@ -31,10 +38,23 @@ export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
   const range = (c.range ?? '1h') as keyof typeof chartRanges;
   if (result.query !== c.query.trim() || result.end - result.start !== chartRanges[range]) return;
   if ((c.component === 'Sparkline' || c.kind === 'gauge' || c.kind === 'progress') && result.items.length !== 1) return;
-  for (const { points } of result.items) {
+  const names = new Set<string>();
+  const pie = c.kind === 'pie' || c.kind === 'donut';
+  const current = pie || c.component === 'BarList' || ['bar', 'stacked_bar', 'gauge', 'progress'].includes(String(c.kind));
+  let positive = false;
+  for (const { labels, points } of result.items) {
+    const label = snapshotSeriesName(typeof c.legend === 'string' ? c.legend : '', labels);
+    if (names.has(label)) return;
+    names.add(label);
+    if (current) {
+      const [at, value] = points[points.length - 1];
+      if (at !== result.end * 1000 || value === null || (pie && value < 0)) return;
+      positive ||= value > 0;
+    }
     if (!points.some(([, v]) => v !== null)) return;
     if (points.some(([t], i) => t < result.start * 1000 || t > result.end * 1000 || (i > 0 && t <= points[i - 1][0]))) return;
   }
+  if (pie && !positive) return;
   return result;
 }
 

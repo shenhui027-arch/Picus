@@ -531,3 +531,14 @@ it('switches a narrow chart to horizontal bars and legend-named lines', () => {
   expect(compileChartOption(line, theme, base)?.usesEndLabel).toBe(true);
   expect(compileChartOption(line, theme, { ...base, narrow: true })?.usesEndLabel).toBe(false);
 });
+
+it('uses ordinal axis labels and tooltips for frozen sparklines with no timestamps', () => {
+  const opts = { resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };
+  const option = compileChartOption({ kind: 'line', time_x: false, series: [{ label: 'samples',
+    points: [[0, 2], [1, 5], [2, 3], [3, 1], [4, 8], [5, 3]] }] }, readChartTheme(), opts)?.option;
+  expect(option?.xAxis).toMatchObject({ type: 'value', minInterval: 1 });
+  const axis = option?.xAxis as { axisLabel: { formatter: (n: number) => string } };
+  expect(axis.axisLabel.formatter(2)).toBe('3');
+  const tooltip = option?.tooltip as { formatter: (items: unknown[]) => string };
+  expect(tooltip.formatter([{ value: [2, 3], seriesIndex: 0 }])).toContain('#3');
+});

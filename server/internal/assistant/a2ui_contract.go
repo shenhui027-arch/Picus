@@ -223,6 +223,9 @@ func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
 	visible := map[string]bool{}
 	args, problems := inspectUI(raw, func(id string, _ uiNode, _ any) { visible[id] = true })
 	args.visible = visible
+	if len(args.scopeConflicts) > 0 {
+		problems = append(problems, `服务请求量和错误率必须按入站请求统计。请在分子、分母均按 span_kind 筛选 SERVER 和 CONSUMER（含 SPAN_KIND_ 前缀），或明确标注为原始 Span 统计。请勿混合两个口径。`)
+	}
 	return args, problems
 }
 
@@ -311,6 +314,7 @@ func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArg
 		return args, []string{err.Error()}
 	}
 	args.rankGroups = serviceRankings(originals)
+	args.scopeConflicts = scopeConflicts(originals)
 	// Preserve the submitted component JSON for the snapshot and step record.
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return args, []string{err.Error()}

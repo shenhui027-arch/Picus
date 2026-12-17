@@ -71,12 +71,13 @@ const showUISchema = `{
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
-	rankGroups []serviceRanking
-	rankings   map[string]uiServiceRanking
-	visible    map[string]bool              // figure IDs with at least one rendered instance
-	PanelID    string                       `json:"panel_id,omitempty"`
-	Components []map[string]json.RawMessage `json:"components"`
-	Data       json.RawMessage              `json:"data,omitempty"`
+	scopeConflicts []string
+	rankGroups     []serviceRanking
+	rankings       map[string]uiServiceRanking
+	visible        map[string]bool              // figure IDs with at least one rendered instance
+	PanelID        string                       `json:"panel_id,omitempty"`
+	Components     []map[string]json.RawMessage `json:"components"`
+	Data           json.RawMessage              `json:"data,omitempty"`
 }
 
 // a2uiMediaURL allows media from the console's own site only: a path such as /api/v1/…, or for an

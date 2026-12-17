@@ -49,6 +49,21 @@ describe('mediaAllowed', () => {
 });
 
 describe('uiText', () => {
+  it('keeps missing readings distinct from zero and avoids duplicate units', () => {
+    expect(uiText({ components: [
+      { component: 'Stat', label: 'A', value: '0%', unit: '%' },
+      { component: 'Stat', label: 'B', value: ' ', unit: 'ms' },
+      { component: 'KeyValue', items: [{ label: 'C', value: null }] },
+      { component: 'Table', columns: ['D', 'E'], rows: [[null, false]] },
+    ] })).toBe('A: 0%\n\nB: —\n\n- C: —\n\nD\tE\n—\tfalse');
+  });
+  it('matches the visible ranking, scales ratios once and leaves existing percentages intact', () => {
+    expect(uiText({ components: [
+      { component: 'BarList', unit: 'ratio', limit: 2, items: [{ label: 'A', value: 0.01 }, { label: 'B', value: 0.29 }, { label: 'C', value: 0.75 }] },
+      { component: 'Stat', label: 'D', value: '29%', unit: 'ratio' },
+      { component: 'Stat', label: 'E', value: 0, unit: 'pct' },
+    ] })).toBe('- C: 75%\n- B: 29%\n\nD: 29%\n\nE: 0%');
+  });
   it('keeps texts, figures, key values and tables', () => {
     expect(uiText({ components: [
       { id: 'root', component: 'Text', text: '磁盘告警' },

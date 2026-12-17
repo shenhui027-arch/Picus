@@ -8,7 +8,8 @@ const series = [
 
 describe('chartData', () => {
   it('draws query series over time for line and area', () => {
-    const data = chartData({ kind: 'line', unit: 'percent', legend: '{{instance}}', query: 'up' }, series)!;
+    const data = chartData({ kind: 'line', unit: 'percent', legend: '{{instance}}', query: 'up' }, series, [0, 900000])!;
+    expect(data.window).toEqual([0, 900000]);
     expect(data.time_x).toBe(true);
     expect(data.series?.map(s => s.label)).toEqual(['a', 'b']);
     expect(chartData({ kind: 'area', query: 'up' }, [])).toBeNull();

@@ -375,6 +375,7 @@
     "building": "正在載入介面…",
     "failed": "這部分介面無法顯示",
     "action": "介面操作",
+    "scopeMismatch": "以下指標未限定入站請求，可能包含其他類型的 Span。請分別核對統計口徑。 {{metrics}}",
     "rankingMismatch": "圖表和表格的服務、順序或數值不一致，請分別核對來源。",
     "noSnapshot": "歷史快照不可用",
     "snapshot": "{{source}} 快照 · {{start}} – {{end}}",

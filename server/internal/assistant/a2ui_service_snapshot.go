@@ -129,7 +129,8 @@ func rankedDisplayArgs(args map[string]json.RawMessage, raw json.RawMessage) {
 		return
 	}
 	groups := serviceRankings(components)
-	if len(groups) == 0 {
+	scope := scopeConflicts(components)
+	if len(groups) == 0 && len(scope) == 0 {
 		return
 	}
 	p := uiPresentation{Version: 1, Snapshots: make(map[string]uiSnapshot)}
@@ -143,8 +144,9 @@ func rankedDisplayArgs(args map[string]json.RawMessage, raw json.RawMessage) {
 		}
 	}
 	// Diagnostics are a display projection only, never persisted into the audit log.
-	if conflicts := rankingConflicts(groups, p); len(conflicts) > 0 {
-		p.Conflicts = conflicts
+	p.ScopeConflicts = scope
+	p.Conflicts = rankingConflicts(groups, p)
+	if len(p.Conflicts) > 0 || len(scope) > 0 {
 		if out, err := json.Marshal(p); err == nil {
 			args["presentation"] = out
 		}

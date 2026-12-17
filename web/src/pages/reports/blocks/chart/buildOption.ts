@@ -764,16 +764,17 @@ function buildLineOrAreaOption(
         ];
       })();
 
+  const indexed = data.time_x === false;
   const xAxes = panelAxes.map((_, pIdx) => {
     const isBottom = pIdx === panelAxes.length - 1;
     return {
-      type: 'time' as const,
+      type: indexed ? 'value' as const : 'time' as const,
       gridIndex: pIdx,
       min: winStart,
       max: winEnd,
       boundaryGap: false,
       splitNumber: narrow ? 3 : isSlide ? 5 : 6,
-      minInterval: spanMs > 5 * 60_000 && spanMs <= 24 * 3_600_000 ? 60_000 : undefined,
+      minInterval: indexed ? 1 : spanMs > 5 * 60_000 && spanMs <= 24 * 3_600_000 ? 60_000 : undefined,
       axisLine: { show: true, lineStyle: { color: rt.colors.axis, width: isSlide ? 1.5 : 1 } },
       axisTick: { show: isBottom, length: isSlide ? 6 : 4, lineStyle: { color: rt.colors.axis } },
       splitLine: { show: false },
@@ -784,7 +785,7 @@ function buildLineOrAreaOption(
         fontSize: rt.fontSize.tick,
         hideOverlap: true,
         formatter: (val: number, index?: number) =>
-          safeRichText(formatTimePoint(val, timezone, spanMs, index === 0)),
+          indexed ? String(val + 1) : safeRichText(formatTimePoint(val, timezone, spanMs, index === 0)),
       },
     };
   });
@@ -1094,7 +1095,7 @@ function buildLineOrAreaOption(
               const ts = items[0]?.value?.[0];
               const header =
                 typeof ts === 'number'
-                  ? formatDateTime(ts, timezone, {
+                  ? indexed ? '#' + (ts + 1) : formatDateTime(ts, timezone, {
                       month: '2-digit',
                       day: '2-digit',
                       hour: '2-digit',

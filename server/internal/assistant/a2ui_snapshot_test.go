@@ -89,6 +89,9 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 	}{
 		{"negative pie", strings.Replace(single, "line", "pie", 1), strings.Replace(valid, `"1"`, `"-1"`, 1), viewer, 1},
 		{"zero donut", strings.Replace(single, "line", "donut", 1), strings.Replace(valid, `"1"`, `"0"`, 1), viewer, 1},
+		{"stale bar", strings.Replace(single, "line", "bar", 1), strings.Replace(valid, "END", "START", 1), viewer, 1},
+		{"missing gauge endpoint", strings.Replace(single, "line", "gauge", 1), `{"metric":{},"values":[[START,"99"],[END,"NaN"]]}`, viewer, 1},
+		{"duplicate line", single, valid + "," + valid, viewer, 1},
 		{"duplicate labels", strings.Replace(single, "line", "bar", 1), valid + "," + valid, viewer, 1},
 		{"role", single, valid, auth.User{}, 0},
 		{"password change", single, valid, auth.User{Role: "admin", MustChangePassword: true}, 0},
@@ -117,7 +120,7 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 					warnings = `"warnings":["private-test-marker"],`
 				}
 				fmt.Fprintf(w, `{"status":"success",%s"data":{"resultType":"matrix","result":[%s]}}`,
-					warnings, strings.ReplaceAll(tc.rows, "END", r.FormValue("end")))
+					warnings, strings.NewReplacer("END", r.FormValue("end"), "START", r.FormValue("start")).Replace(tc.rows))
 			}))
 			defer prom.Close()
 			m := &Module{}

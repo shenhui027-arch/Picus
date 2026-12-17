@@ -130,6 +130,9 @@ export function labelPoint(points: readonly { x: number; y: number }[]): { x: nu
   return best ?? points[0];
 }
 
+// The shared layout joins endpoint keys with '>'. Keep that separator out of user-supplied ids.
+const layoutKey = (key: string) => key.replaceAll('%', '%25').replaceAll('>', '%3E');
+
 /** Room at the left of a tier band for its name. */
 const tierLabel = 76;
 
@@ -157,8 +160,8 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
     const singleColumn = !tiers && new Set(ranks.values()).size === nodes.length;
     const columnWidth = Math.max(nodeW, Math.min(320, available - pad * 2));
     const draw = (dir: 'LR' | 'TB') => layoutLayered(
-      nodes.map(n => ({ key: n.key, w: dir === 'TB' && singleColumn ? columnWidth : nodeW, h: nodeH, rank: ranks.get(n.key) ?? 0 })),
-      links.filter(l => l.from !== l.to).map(l => ({ from: l.from, to: l.to, weight: l.weight })),
+      nodes.map(n => ({ key: layoutKey(n.key), w: dir === 'TB' && singleColumn ? columnWidth : nodeW, h: nodeH, rank: ranks.get(n.key) ?? 0 })),
+      links.filter(l => l.from !== l.to).map(l => ({ from: layoutKey(l.from), to: layoutKey(l.to), weight: l.weight })),
       {
         direction: dir,
         // Labels need a straight run between ranks to sit on.
@@ -179,7 +182,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
   const bands = useMemo(() => {
     if (!tiers) return [];
     return tiers.flatMap(name => {
-      const boxes = nodes.filter(n => n.group === name).flatMap(n => layout.nodes.get(n.key) ?? []);
+      const boxes = nodes.filter(n => n.group === name).flatMap(n => layout.nodes.get(layoutKey(n.key)) ?? []);
       if (boxes.length === 0) return [];
       const top = Math.min(...boxes.map(b => b.y));
       const bottom = Math.max(...boxes.map(b => b.y + b.h));
@@ -210,7 +213,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
         ))}
         <g transform={`translate(${pad + shift} ${top})`}>
           {links.map((link, index) => {
-            const route = layout.routes.get(`${link.from}>${link.to}`);
+            const route = layout.routes.get(`${layoutKey(link.from)}>${layoutKey(link.to)}`);
             if (!route) return null;
             const status = link.status ?? 'ok';
             const adjacent = active === link.from || active === link.to;
@@ -245,7 +248,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers }: { nodes:
             );
           })}
           {nodes.map(node => {
-            const box = layout.nodes.get(node.key);
+            const box = layout.nodes.get(layoutKey(node.key));
             if (!box) return null;
             const status = node.status ?? 'unknown';
             return (
