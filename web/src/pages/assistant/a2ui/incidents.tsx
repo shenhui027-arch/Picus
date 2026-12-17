@@ -15,8 +15,14 @@ import { timelineLine } from '../../incidents/timeline';
  * the incident as it is now, not as the model last saw it.
  */
 
-function Frame({ children }: { children: ReactNode }) {
-  return <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">{children}</div>;
+function Frame({ children, live = true }: { children: ReactNode; live?: boolean }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+      {live && <span className="self-start rounded-full bg-ok-soft px-1.5 text-[10px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>}
+      {children}
+    </div>
+  );
 }
 
 function Missing({ id, error }: { id: number; error?: string }) {
@@ -132,10 +138,10 @@ export interface TimelineProps {
 /** What happened, in order: an incident's own history, or events the model found and lists. */
 export function TimelineView({ title, incident, limit, items }: TimelineProps) {
   return (
-    <Frame>
+    <Frame live={!!incident}>
       {title && <span className="text-xs font-medium text-muted">{title}</span>}
       {incident ? (
-        <IncidentTimeline id={incident} limit={Math.min(Math.max(limit ?? 12, 1), 50)} />
+        <IncidentTimeline id={incident} limit={limit ?? 12} />
       ) : (
         <Rows rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
       )}

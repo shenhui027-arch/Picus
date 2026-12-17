@@ -8,7 +8,7 @@ import { Chat, type ChatHeader } from './Chat';
 import { HistoryMenu } from './HistoryMenu';
 
 /** One compact row: the title, then recent, new, open as a page and close. Rename and delete live on the page. */
-function DockHeader({ id, title, busy, canNew, canConvert, onConvert, onNew, onOpen, onClose }: ChatHeader & { onOpen: (id: string | undefined) => void; onClose: () => void }) {
+function DockHeader({ id, title, contextToggle, busy, canNew, canConvert, onConvert, onNew, onOpen, onClose }: ChatHeader & { onOpen: (id: string | undefined) => void; onClose: () => void }) {
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   return (
@@ -24,6 +24,7 @@ function DockHeader({ id, title, busy, canNew, canConvert, onConvert, onNew, onO
           <FileText size={14} aria-hidden />
         </IconButton>
       )}
+      {contextToggle}
       <HistoryMenu currentId={id} onOpen={onOpen} />
       <IconButton label={t('newConversation')} disabled={!canNew} onClick={onNew}>
         <SquarePen size={15} aria-hidden />

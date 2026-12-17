@@ -1,0 +1,185 @@
+package assistant
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"picus/internal/agent"
+)
+
+// Shared with the console. The server must reject a malformed new interface
+// even when a historical renderer can salvage part of the same input.
+func TestA2UIContractCases(t *testing.T) {
+	raw, err := os.ReadFile("a2ui_contract_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]struct {
+		Valid bool
+		Args  json.RawMessage
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			args, issues := agent.CheckArguments(json.RawMessage(showUISchema), tc.Args)
+			if len(issues) > 0 {
+				t.Fatal(issues)
+			}
+			checked, problems := checkShowUI(args)
+			if (len(problems) == 0) != tc.Valid {
+				t.Fatalf("valid = %t, got %v", tc.Valid, problems)
+			}
+			if tc.Valid {
+				var expected showUIArgs
+				if err := json.Unmarshal(tc.Args, &expected); err != nil {
+					t.Fatal(err)
+				}
+				if checked.PanelID != expected.PanelID || len(checked.Components) != len(expected.Components) {
+					t.Fatal("panel id or components changed")
+				}
+			}
+		})
+	}
+}
+
+func TestA2UIContractFields(t *testing.T) {
+	for _, tc := range []struct{ body, path string }{
+		{`"Text","text":false`, "text"},
+		{`"Text","text":{"@path":"/x","@call":"openUrl"}`, "text.@call"},
+		{`"Text","text":"x","presentation":{}`, "presentation"},
+		{`"Button","child":"go","action":{"event":{"name":"go"},"functionCall":{}}`, "action.functionCall"},
+		{`"Button","child":"go","action":{"event":{"name":"go","context":{"host":{"@path":"/__proto__/x"}}}}`, "action.event.context.host.@path"},
+		{`"Button","child":"go","action":{"event":{"name":"go","context":{"host":{"@call":"openUrl"}}}}`, "action.event.context.host.@call"},
+		{`"Button","child":"go","action":{"event":{"name":"go","userMessage":false}}`, "action.event.userMessage"},
+		{`"Button","child":"go","action":{"event":{"name":"go","context":[]}}`, "action.event.context"},
+		{`"Image","url":"/a","fit":"clip"`, "fit"},
+		{`"Video","url":"/a","posterUrl":"//example.test/x"`, "posterUrl"},
+		{`"AudioPlayer","url":"/a","description":1`, "description"},
+		{`"Icon","name":{"svgPath":false}`, "name.svgPath"},
+		{`"Card","child":1`, "child"},
+		{`"Row","children":["a"],"align":"left"`, "align"},
+		{`"Column","children":[]`, "children"},
+		{`"List","children":{"componentId":"x","path":"bad~9"}`, "children.path"},
+		{`"Divider","axis":"z"`, "axis"},
+		{`"Modal","trigger":false,"content":"x"`, "trigger"},
+		{`"Tabs","tabs":[{"child":"x"}]`, "tabs[0].title"},
+		{`"TextField","label":"x","value":2`, "value"},
+		{`"CheckBox","label":"x","value":"true"`, "value"},
+		{`"ChoicePicker","options":[{"label":"x","value":"a"}],"value":["b"]`, "value[0]"},
+		{`"ChoicePicker","options":[{"label":"x","value":"a"},{"label":"y","value":"a"}],"value":[]`, "options[1].value"},
+		{`"Slider","value":0,"max":0`, "max"},
+		{`"Slider","value":2,"max":1`, "value"},
+		{`"DateTimeInput","value":"2024-02-30","enableDate":true`, "value"},
+		{`"DateTimeInput","value":"","min":"2024-05-02","max":"2024-05-01"`, "max"},
+		{`"DateTimeInput","enableTime":true,"value":"09:30","min":"10:00"`, "value"},
+		{`"Table","columns":["a"],"rows":[[{}]]`, "rows[0][0]"},
+		{`"Stat","label":"x","value":null`, "value"},
+		{`"Badge","text":"x","tone":null`, "tone"},
+		{`"KeyValue","items":[{"label":"x","value":[] }]`, "items[0].value"},
+		{`"Chart","kind":"progress","value":0,"query":"x"`, "value"},
+		{`"Chart","kind":"bar","query":"up","points":[{"x":1,"y":2}]`, "points"},
+		{`"Chart","kind":"sankey","links":[{"from":"a","to":"b","value":1},{"from":"b","to":"a","value":1}]`, "links[0]"},
+		{`"Chart","kind":"pie","items":[{"label":"A","value":-1}]`, "items[0].value"},
+		{`"Sparkline","values":[0,null]`, "values[1]"},
+		{`"BarList","query":"up","limit":21`, "limit"},
+		{`"BarList","query":"up","max":0`, "max"},
+		{`"Grid","children":["x"],"columns":1.5`, "columns"},
+		{`"Section","title":"a","children":["b"],"icon":[]`, "icon"},
+		{`"Callout","text":"x","tone":true`, "tone"},
+		{`"Summary","title":"x","status":false`, "status"},
+		{`"CodeBlock","code":"x","language":[]`, "language"},
+		{`"Steps","items":[{"title":"x","detail":0}]`, "items[0].detail"},
+		{`"Topology","focus":[]`, "focus"},
+		{`"Diagram","nodes":[{"id":"x","label":"X"}],"edges":[{"from":"x","to":"x","dashed":1}]`, "edges[0].dashed"},
+		{`"Timeline","incident":1,"limit":51`, "limit"},
+		{`"IncidentCard","incident":9007199254740992`, "incident"},
+	} {
+		raw := `{"components":[{"id":"root","component":` + tc.body + `}]}`
+		_, p := checkShowUI(json.RawMessage(raw))
+		if len(p) != 1 || !strings.HasPrefix(p[0], "components[0]."+tc.path+" ") {
+			t.Errorf("%s: want %s, got %v", raw, tc.path, p)
+		}
+	}
+}
+
+func TestA2UIContractEnvelope(t *testing.T) {
+	for _, field := range []string{`"panel_id":""`, `"panel_id":"x y"`, `"panel_id":null`, `"panel_id":3`, `"panel_id":"` + strings.Repeat("x", 65) + `"`, `"presentation":{}`, `"revision":1`, `"data":null`, `"Components":[]`} {
+		if _, p := checkShowUI(json.RawMessage(`{` + field + `,"components":[{"id":"root","component":"Text","text":"ok"}]}`)); len(p) == 0 {
+			t.Errorf("%s accepted", field)
+		}
+	}
+}
+
+func TestA2UIContractTree(t *testing.T) {
+	for _, tc := range []struct{ json, want string }{
+		{`{"components":[{"id":"root","component":"Text","text":{"@path":"/x"}}],"data":{"x":{}}}`, ".text"},
+		{`{"components":[{"id":"root","component":"Text","text":{"@path":"/x~1y"}}],"data":{"x/y":"ok"}}`, ""},
+		{`{"components":[{"id":"root","component":"Modal","trigger":"x","content":"y"},{"id":"x","component":"Text","text":"x"},{"id":"y","component":"Text","text":"y"}]}`, ".trigger"},
+		{`{"components":[{"id":"root","component":"Button","child":"layout","action":{"event":{"name":"choose"}}},{"id":"layout","component":"Row","children":["a"]},{"id":"a","component":"CheckBox","label":"a","value":true}]}`, ".children[0]"},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"Card","child":"root"}],"data":{"rows":[]}}`, "环"},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"CheckBox","label":"x","value":{"@path":"b"}}],"data":{"rows":[{"b":false},{"b":"true"}]}}`, ".value"},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"Text","text":"ok"}],"data":{"rows":false}}`, ".children.path"},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"List","children":{"componentId":"b","path":"/rows"}},{"id":"b","component":"Text","text":"ok"}],"data":{"rows":[1,2,3,4,5,6,7,8,9]}}`, "展开"},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"List","children":{"componentId":"b","path":"chosen"}},{"id":"b","component":"ChoicePicker","options":[{"label":"x","value":"a"}],"value":{"@path":"."}}],"data":{"rows":[{"chosen":[["a"],[]]}]}}`, ""},
+		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"Chart","kind":"area","query":"up"}],"data":{"rows":[1,2,3,4,5,6,7,8,9]}}`, ".query"},
+		{`{"components":[{"id":"root","component":"Tabs","tabs":[{"child":"a","title":"A"},{"child":"b","title":"B"}]},{"id":"a","component":"CheckBox","label":"x","value":false},{"id":"b","component":"Slider","value":0,"min":-1,"max":1}]}`, ""},
+	} {
+		_, p := checkShowUI(json.RawMessage(tc.json))
+		if (tc.want == "") != (len(p) == 0) || !strings.Contains(strings.Join(p, " "), tc.want) {
+			t.Errorf("%s: want %q, got %v", tc.json, tc.want, p)
+		}
+	}
+}
+
+func TestA2UIContractQueryBudget(t *testing.T) {
+	for _, tc := range []struct {
+		n, distinct int
+		valid       bool
+	}{{8, 4, true}, {9, 4, false}, {5, 5, false}} {
+		var ids, charts []string
+		for i := range tc.n {
+			id := fmt.Sprintf("c%d", i)
+			ids = append(ids, id)
+			r := []string{"", "15m", "6h", "24h", "7d"}[i%tc.distinct]
+			if i == 4 && tc.distinct == 4 {
+				r = "1h"
+			}
+			if r != "" {
+				r = `,"range":"` + r + `"`
+			}
+			charts = append(charts, fmt.Sprintf(`{"id":%q,"component":"Chart","kind":"line","query":"up"%s}`, id, r))
+		}
+		kids, _ := json.Marshal(ids)
+		raw := `{"components":[{"id":"root","component":"Grid","children":` + string(kids) + `},` + strings.Join(charts, ",") + `]}`
+		if _, p := checkShowUI(json.RawMessage(raw)); (len(p) == 0) != tc.valid {
+			t.Errorf("%+v: %v", tc, p)
+		}
+	}
+}
+
+func TestA2UIContractDepth(t *testing.T) {
+	for _, depth := range []int{32, 33} {
+		var parts []string
+		id := "root"
+		for i := range depth {
+			child := fmt.Sprintf("c%d", i)
+			parts = append(parts, fmt.Sprintf(`{"id":%q,"component":"Card","child":%q}`, id, child))
+			id = child
+		}
+		parts = append(parts, fmt.Sprintf(`{"id":%q,"component":"Text","text":"ok"}`, id))
+		raw := `{"components":[` + strings.Join(parts, ",") + `]}`
+		if _, p := checkShowUI(json.RawMessage(raw)); (len(p) == 0) != (depth == 32) {
+			t.Errorf("depth %d: %v", depth, p)
+		}
+	}
+	deep := strings.Repeat("[", 60) + "0" + strings.Repeat("]", 60)
+	raw := `{"components":[{"id":"root","component":"Stat","label":"value","value":` + deep + `}]}`
+	if _, p := checkShowUI(json.RawMessage(raw)); len(p) == 0 {
+		t.Fatal("deeply nested value was accepted")
+	}
+}

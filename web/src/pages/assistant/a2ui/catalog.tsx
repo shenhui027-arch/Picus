@@ -5,8 +5,9 @@ import { CommonSchemas } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
-import type { ReactNode } from 'react';
-import { chartKinds, chartRanges, ChartView } from './ChartView';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { chartRanges, EvidenceContext } from './evidence';
+import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
@@ -159,7 +160,9 @@ const ChartApi = {
   }),
 };
 
-const Chart = createComponentImplementation(ChartApi, ({ props }) => <ChartView {...props} />);
+const Chart = createComponentImplementation(ChartApi, ({ props, context }) => (
+  <ChartView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+));
 
 const SparklineApi = {
   name: 'Sparkline',
@@ -173,7 +176,9 @@ const SparklineApi = {
   }),
 };
 
-const Sparkline = createComponentImplementation(SparklineApi, ({ props }) => <SparklineView {...props} />);
+const Sparkline = createComponentImplementation(SparklineApi, ({ props, context }) => (
+  <SparklineView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+));
 
 const BarListApi = {
   name: 'BarList',
@@ -183,19 +188,22 @@ const BarListApi = {
     items: z.array(z.object({ label: z.string(), value: z.number(), hint: z.string().optional(), tone: tones })).optional(),
     query: z.string().optional(),
     legend: z.string().optional(),
-    limit: z.number().optional(),
-    max: z.number().optional(),
+    range,
+    limit: z.number().int().min(1).max(20).optional(),
+    max: z.number().positive().optional(),
     tone: tones,
   }),
 };
 
-const BarList = createComponentImplementation(BarListApi, ({ props }) => <BarListView {...props} />);
+const BarList = createComponentImplementation(BarListApi, ({ props, context }) => (
+  <BarListView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+));
 
 const layoutTones = z.enum(['info', 'good', 'warn', 'bad', 'neutral']).optional();
 
 const GridApi = {
   name: 'Grid',
-  schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().optional() }),
+  schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().int().min(1).max(4).optional() }),
 };
 
 const Grid = createComponentImplementation(GridApi, ({ props, buildChild }) => <GridView columns={props.columns} kids={drawKids(props.children, buildChild)} />);
@@ -254,12 +262,27 @@ const Steps = createComponentImplementation(StepsApi, ({ props }) => <StepsView 
 
 const graphStatus = z.enum(['ok', 'warn', 'bad', 'unknown']).optional();
 
+/** Live cards are the only A2UI panels that fetch data while reading a reply. */
+function WhenVisible({ children }: { children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (visible || !frame.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true);
+    });
+    observer.observe(frame.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  return visible ? children : <div ref={frame} aria-busy className="min-h-24 rounded-xl bg-bg/45" />;
+}
+
 const TopologyApi = {
   name: 'Topology',
-  schema: z.object({ focus: z.string().optional(), depth: z.number().optional(), title: z.string().optional() }),
+  schema: z.object({ focus: z.string().optional(), depth: z.number().int().min(1).max(3).optional(), title: z.string().optional() }),
 };
 
-const Topology = createComponentImplementation(TopologyApi, ({ props }) => <TopologyView focus={props.focus} depth={props.depth} title={props.title} />);
+const Topology = createComponentImplementation(TopologyApi, ({ props }) => <WhenVisible><TopologyView {...props} /></WhenVisible>);
 
 const DiagramApi = {
   name: 'Diagram',
@@ -277,20 +300,22 @@ const TimelineApi = {
   name: 'Timeline',
   schema: z.object({
     title: z.string().optional(),
-    incident: z.number().optional(),
-    limit: z.number().optional(),
+    incident: z.number().int().positive().optional(),
+    limit: z.number().int().min(1).max(50).optional(),
     items: z.array(z.object({ time: z.string(), title: z.string(), detail: z.string().optional(), tone: layoutTones })).optional(),
   }),
 };
 
-const Timeline = createComponentImplementation(TimelineApi, ({ props }) => <TimelineView {...props} />);
+const Timeline = createComponentImplementation(TimelineApi, ({ props }) => props.incident
+  ? <WhenVisible><TimelineView {...props} /></WhenVisible>
+  : <TimelineView {...props} />);
 
 const IncidentCardApi = {
   name: 'IncidentCard',
-  schema: z.object({ incident: z.number() }),
+  schema: z.object({ incident: z.number().int().positive() }),
 };
 
-const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props }) => <IncidentCardView incident={props.incident} />);
+const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props }) => <WhenVisible><IncidentCardView incident={props.incident} /></WhenVisible>);
 
 const own: ReactCatalogComponent[] = [
   Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard,

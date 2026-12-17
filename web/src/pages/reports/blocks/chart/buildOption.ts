@@ -824,7 +824,8 @@ function buildLineOrAreaOption(
         align: 'left' as const,
       },
       splitNumber: narrow ? 3 : rt.axis.tickCount,
-      minInterval: valueAxisInterval(axisUnit),
+      // Never request finer ticks than the axis labels can distinguish (e.g. up = 0/1).
+      minInterval: Math.max(valueAxisInterval(axisUnit) ?? 0, scale.divisor / 10 ** scale.digits),
       axisLine: { show: false },
       axisTick: { show: false },
       splitLine: {
@@ -1241,7 +1242,7 @@ function buildBarOption(
     max: isPercentFixed ? (unit === 'ratio' ? 1 : 100) : undefined,
     interval: isPercentFixed ? (unit === 'ratio' ? 0.25 : 25) : undefined,
     splitNumber: rt.axis.tickCount,
-    minInterval: isPercentFixed ? undefined : valueAxisInterval(unit),
+    minInterval: isPercentFixed ? undefined : Math.max(valueAxisInterval(unit) ?? 0, scale.divisor / 10 ** scale.digits),
     name: !directLabeledSingle && scale.unit ? scale.unit : undefined,
     nameTextStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.tick },
     axisLine: { show: false },

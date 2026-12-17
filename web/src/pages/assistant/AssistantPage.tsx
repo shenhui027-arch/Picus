@@ -3,11 +3,10 @@ import { Check, FileText, History, MoreHorizontal, Pencil, SquarePen, Trash2, X 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../lib/api';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, toast, Tooltip } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Tooltip } from '../../ui';
 import { Chat, type ChatHeader } from './Chat';
 import { ConversationPane, paneFold, paneWidth, usePaneFolded, usePaneNarrow } from './ConversationPane';
-import { useCompactConversation, useDeleteConversation, useRenameConversation } from './api';
+import { useDeleteConversation, useRenameConversation } from './api';
 
 /** Opens the pane (folded, or a drawer on a narrow window), and starts a new conversation while the pane's own button is out of sight. */
 function PaneButtons({ shown, onOpen, onNew }: { shown: boolean; onOpen: () => void; onNew: () => void }) {
@@ -26,23 +25,13 @@ function PaneButtons({ shown, onOpen, onNew }: { shown: boolean; onOpen: () => v
 }
 
 /** Title of the open conversation, with rename, compaction and delete behind its menu. */
-function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, onBeforeDelete, paneShown, onOpenPane }: ChatHeader & { onDeleted: () => void; paneShown: boolean; onOpenPane: () => void }) {
+function TitleBar({ id, title, busy, compacting, compactNow, contextToggle, canConvert, onConvert, onNew, onDeleted, onBeforeDelete, paneShown, onOpenPane }: ChatHeader & { onDeleted: () => void; paneShown: boolean; onOpenPane: () => void }) {
   const { t } = useTranslation('assistant');
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
   const rename = useRenameConversation(id ?? '');
   const remove = useDeleteConversation(id ?? '');
-  const compact = useCompactConversation(id ?? '');
-  const compactNow = () =>
-    compact.mutate(undefined, {
-      onSuccess: () => toast({ title: t('compaction.done'), tone: 'ok' }),
-      onError: error =>
-        // Stopped by the person: said as it is, not as a failure.
-        error instanceof ApiError && error.code === 'assistant.compact_canceled'
-          ? toast({ title: error.message, tone: 'info' })
-          : toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
-    });
   // Another conversation is another title bar's state; an earlier failure is not about it.
   useEffect(() => {
     setEditing(false);
@@ -111,9 +100,9 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
                   {t('pane.rename')}
                 </DropdownMenuItem>
                 {/* Not while a reply is being written: the summary would miss it. */}
-                <DropdownMenuItem disabled={busy || compact.isPending} onSelect={compactNow}>
+                <DropdownMenuItem disabled={busy || compacting} onSelect={compactNow}>
                   <span aria-hidden className="w-3.5" />
-                  {compact.isPending ? t('compaction.running') : t('compaction.action')}
+                  {compacting ? t('compaction.running') : t('compaction.action')}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -169,6 +158,7 @@ function TitleBar({ id, title, busy, canConvert, onConvert, onNew, onDeleted, on
           )}
         </>
       )}
+      {!editing && !confirming && <span className={canConvert ? 'flex' : 'ml-auto flex'}>{contextToggle}</span>}
     </header>
   );
 }
@@ -257,6 +247,7 @@ function ChatRoute() {
         <Chat
           id={id}
           variant="page"
+          narrow={narrow}
           initialTemplateKey={initialTemplateKey}
           onTemplateConsumed={() => {
             if (!searchParams.has('template')) return;

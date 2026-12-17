@@ -37,6 +37,7 @@ type pageRefs struct {
 	before       int64
 	onlyMessage  int64
 	tools        map[string]agent.Tool
+	panels       []uiPanel
 	current      map[string]agent.Step
 	saved        map[int64]map[string]agent.Step
 }

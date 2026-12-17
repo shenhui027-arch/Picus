@@ -244,8 +244,28 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 		if msg.RunID != nil {
 			t.steps = append(t.steps, byRun[*msg.RunID]...)
 		}
-		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil)) {
-			continue
+		// Pure visual answers carry a bounded tool note. Never place raw chart series
+		// into the model history or leave adjacent user messages after a chart.
+		if msg.Role == "assistant" {
+			if msg.Status == statusStreaming {
+				continue
+			}
+			if msg.Status == statusFailed || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil) {
+				// A model can fail after showing a figure. Keep the successful display
+				// notes alone, never its unfinished prose, reasoning or failed calls.
+				var displays []agent.Step
+				if msg.RunID != nil {
+					for _, step := range byRun[*msg.RunID] {
+						if isDisplayStep(step) {
+							displays = append(displays, step)
+						}
+					}
+				}
+				if len(displays) > 0 {
+					t.messages = append(t.messages, llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(toolNote(displays))})
+				}
+				continue
+			}
 		}
 		e := llm.Message{Role: llm.RoleUser, Text: msg.Content}
 		if msg.Role == "user" {

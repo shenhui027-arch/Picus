@@ -137,7 +137,9 @@ type Target struct {
 
 // ToolResult is what a call produced.
 type ToolResult struct {
-	Rejected bool // Content is structured feedback for a rejected checked call.
+	// Presentation is read-only evidence for the console, never tool output for the model.
+	Presentation json.RawMessage
+	Rejected     bool // Content is structured feedback for a rejected checked call.
 	// RejectedResult overrides the recorded result of a rejected call with a diagnostic-only payload.
 	RejectedResult string
 	TextOnly       bool   // Finish the current reply with a tool-free model turn.
@@ -405,6 +407,7 @@ const (
 
 // Step is one recorded step of a run, in the order they happened.
 type Step struct {
+	Presentation json.RawMessage `json:"-"` // only the owning surface may expose this evidence
 	ID           int64           `json:"id"`
 	RunID        int64           `json:"run_id"`
 	Seq          int             `json:"seq"`

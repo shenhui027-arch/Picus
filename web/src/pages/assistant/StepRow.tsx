@@ -101,7 +101,8 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
   );
 }
 
-function seconds(ms: number): string {
+export function stepDuration(ms: number): string {
+  if (ms < 100) return formatNumber(ms, { style: 'unit', unit: 'millisecond', unitDisplay: 'narrow' });
   return formatNumber(ms / 1000, { style: 'unit', unit: 'second', unitDisplay: 'narrow', maximumFractionDigits: ms < 10_000 ? 1 : 0 });
 }
 
@@ -243,9 +244,7 @@ const ToolRow = memo(function ToolRow({ step, steps, loadStep, timeline }: { ste
         )}
         {step.status !== 'running' && (timeline || step.duration_ms >= 100) && (
           <span className="step-duration shrink-0 text-xs tabular-nums text-dim">
-            {step.duration_ms < 100
-              ? formatNumber(step.duration_ms, { style: 'unit', unit: 'millisecond', unitDisplay: 'narrow' })
-              : seconds(step.duration_ms)}
+            {stepDuration(step.duration_ms)}
           </span>
         )}
         <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-base transition-transform group-hover:text-muted ${open ? 'rotate-90' : ''}`} />

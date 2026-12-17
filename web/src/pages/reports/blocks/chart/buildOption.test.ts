@@ -120,6 +120,15 @@ it('uses integer intervals on the value axis of count charts', () => {
   expect(chart?.option).toMatchObject({ yAxis: { minInterval: 1 } });
 });
 
+it('keeps binary availability ticks distinct for A2UI and report replay', () => {
+  const compiled = compileChartOption(
+    { kind: 'line', series: [{ label: 'up', unit: '', points: [[0, 1], [1, 0], [2, 1], [3, 0]] }] },
+    readChartTheme(),
+    { resolveSliceLabel: () => '' },
+  );
+  expect(compiled?.option).toMatchObject({ yAxis: { minInterval: 1 } });
+});
+
 it('keeps interior nulls in the chart and draws separate segments in static export', async () => {
   const start = 1763956800000;
   const at = (minute: number) => start + 60_000 * minute;

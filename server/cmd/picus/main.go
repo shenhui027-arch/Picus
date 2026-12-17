@@ -452,6 +452,7 @@ func run(log *slog.Logger, path string) error {
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
+	assistantModule.UseMetrics(telemetryModule)
 	assistantModule.UsePages(pagesModule)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)

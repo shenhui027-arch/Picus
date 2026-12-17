@@ -160,13 +160,14 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
   /** Given while what the reader does with an interface block can be sent. */
   onUiAction?: (content: string) => void;
+  historical: boolean;
   /** Given once the conversation is stored: its replies take feedback. */
   conversationId?: number;
   feedback: Feedback | null;
@@ -178,12 +179,12 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const { t } = useTranslation('assistant');
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
-  const ui = useMemo(() => ({ onAction: onUiAction }), [onUiAction]);
+  const ui = useMemo(() => ({ onAction: historical || live ? undefined : onUiAction, timezone, historical }), [onUiAction, timezone, historical, live]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
   const hasPublishBanner = Boolean((live && livePageState) || message.page_fallback || publishFailure);
-  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question);
+  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question) || message.steps?.some(isShowUi) === true;
   const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
   const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
 
@@ -381,6 +382,7 @@ export function MessageList({
                   onRetry={message.id === retryId ? onRetry : undefined}
                   answering={answering?.messageId === message.id ? answering : null}
                   onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
+                  historical={message !== messages.at(-1)?.message}
                   onUiAction={onUiAction}
                   conversationId={conversationId}
                   feedback={feedbackOf.get(message.id) ?? null}

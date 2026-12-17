@@ -1,16 +1,15 @@
-import { useQuery } from '@tanstack/react-query';
-import { Suspense, useState } from 'react';
+import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
+import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
 import { ChartSkeleton } from '../../../ui/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
-import { rangeQuery, seriesName, type RangeSeries } from '../../telemetry/metricsApi';
+import { seriesName, type RangeSeries } from '../../telemetry/metricsApi';
 
 // The report pages' chart renderer: the same ECharts look, legend and table toggle.
 const ChartBlock = lazy(() => import('../../reports/blocks/chart/ChartBlock'));
 
 export const chartKinds = ['line', 'area', 'bar', 'stacked_bar', 'pie', 'donut', 'gauge', 'progress', 'heatmap', 'scatter', 'sankey'] as const;
-export const chartRanges = { '15m': 15 * 60, '1h': 60 * 60, '6h': 6 * 60 * 60, '24h': 24 * 60 * 60, '7d': 7 * 24 * 60 * 60 } as const;
 
 export interface ChartItem {
   label: string;
@@ -29,22 +28,6 @@ export interface ChartProps {
   value?: number;
   points?: ChartPoint[];
   links?: ChartSankeyLink[];
-}
-
-/** The window a component's query covers, fixed when it is first drawn. */
-export function useWindow(range: keyof typeof chartRanges | undefined) {
-  const [span] = useState(() => {
-    const end = Math.floor(Date.now() / 1000);
-    return { start: end - chartRanges[range ?? '1h'], end };
-  });
-  return span;
-}
-
-/** The series a component's PromQL query returns over its window; the numbers come from the metrics source, never from the model. */
-export function useSeries(query: string | undefined, range: keyof typeof chartRanges | undefined, enabled = true) {
-  const span = useWindow(range);
-  const q = query?.trim() ?? '';
-  return useQuery({ ...rangeQuery(q, span), enabled: enabled && q !== '' });
 }
 
 /** Heatmap columns a query is averaged into, at most; each is a whole number of clock minutes. */
@@ -74,7 +57,6 @@ function heatPoints(named: { name: string; points: [number, number | null][] }[]
   });
 }
 
-const maxSeries = 8;
 
 /** The unit as the report renderer writes it: percent as %, seconds as s; a gauge is in percent unless told otherwise. */
 function reportUnit(unit: string | undefined, gauge: boolean): string | undefined {
@@ -95,7 +77,7 @@ export const lastValue = (points: [number, number | null][]): number | null => {
 export function chartData(props: ChartProps, series: RangeSeries[] | null): ChartBlockData | null {
   const { kind } = props;
   const unit = reportUnit(props.unit, kind === 'gauge' || kind === 'progress');
-  const named = (series ?? []).slice(0, maxSeries).map(s => ({ name: seriesName(props.legend ?? '', s.labels), points: s.points }));
+  const named = (series ?? []).map(s => ({ name: seriesName(props.legend ?? '', s.labels), points: s.points }));
   if (kind === 'scatter') return props.points?.length ? { kind, unit, points: props.points } : null;
   if (kind === 'sankey') return props.links?.length ? { kind, unit, links: props.links } : null;
   if (kind === 'heatmap') {
@@ -114,7 +96,7 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
         return value === null ? [] : [{ label: s.name, value }];
       });
   if (kind === 'gauge' || kind === 'progress') {
-    const value = props.value ?? items[0]?.value;
+    const value = props.value ?? (items.length === 1 ? items[0].value : undefined);
     if (value === undefined) return null;
     const field: ResolvedField = { ref: 'a2ui', pick: 'value', value, unit, state: 'ok', label: props.title };
     return { kind, unit, field };
@@ -124,30 +106,18 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null): Char
   return { kind: kind as ChartKind, unit, stack: kind === 'stacked_bar', categories: items.map(item => ({ label: item.label, value: item.value, series: item.series, unit })) };
 }
 
-/** A chart in an interface block. With a query it reads the metrics source itself, so the numbers are never the model's. */
-export function ChartView(props: ChartProps) {
+export function ChartView({ evidence, ...props }: ChartProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
-  const own = Boolean(props.items?.length || props.points?.length || props.links?.length || (props.value !== undefined && (props.kind === 'gauge' || props.kind === 'progress')));
-  const live = (props.query?.trim() ?? '') !== '' && !own;
-  const result = useSeries(props.query, props.range, live);
-
-  let body;
-  if (live && result.isPending) body = <ChartSkeleton height={180} />;
-  else if (live && result.isError) body = <p className="m-0 py-6 text-center text-xs text-bad-text">{t('a2ui.chartFailed', { error: result.error.message })}</p>;
-  else {
-    const data = chartData(props, live ? (result.data?.items ?? []) : null);
-    body = data ? (
-      <Suspense fallback={<ChartSkeleton height={180} />}>
-        <ChartBlock data={data} compact />
-      </Suspense>
-    ) : (
-      <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>
-    );
-  }
+  const data = chartData(props, evidence?.items ?? null);
   return (
-    <figure className="m-0 flex min-w-[16rem] flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {props.title && <figcaption className="text-xs font-medium text-muted">{props.title}</figcaption>}
-      {body}
+      {data ? (
+        <Suspense fallback={<ChartSkeleton height={180} />}>
+          <ChartBlock data={data} compact />
+        </Suspense>
+      ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
+      {props.query && <SnapshotNote evidence={evidence} />}
     </figure>
   );
 }

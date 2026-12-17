@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowDown, ArrowUpLeft, ArrowUpRight, Bell, BookOpen, ChartLine, Info, MessageSquareOff, Server } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUpLeft, ArrowUpRight, Bell, BookOpen, ChartLine, Info, MessageSquareOff, PanelRightClose, PanelRightOpen, Server } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -7,14 +7,15 @@ import { PicusMark } from '../../app/PicusMark';
 import { ApiError } from '../../lib/api';
 import type { PageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
-import { Button, buttonClass, EmptyState, SkeletonRows, Tooltip, toast } from '../../ui';
+import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
 import { Composer, type ComposerSettings } from './Composer';
+import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
 import { MessageList, type ShownMessage } from './MessageList';
 import { unusedSteers } from './activity';
-import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useConversation } from './api';
+import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -101,6 +102,9 @@ export interface ChatHeader {
   onNew: () => void;
   canConvert: boolean;
   onConvert: () => void;
+  contextToggle: ReactNode;
+  compactNow: () => void;
+  compacting: boolean;
 }
 
 interface ChatProps {
@@ -109,6 +113,7 @@ interface ChatProps {
   /** Moves to another conversation (or a new one): a navigation on the page, a state change in the drawer. */
   onOpen: (id: string | undefined) => void;
   variant: ChatVariant;
+  narrow?: boolean;
   header: (info: ChatHeader) => ReactNode;
   /** What the reader is looking at; sent with a new message while shown. */
   subject?: PageSubject | null;
@@ -123,12 +128,37 @@ interface ChatProps {
 }
 
 /** One conversation: its messages, the stream of the reply being written, and the input. Shared by the page and the drawer. */
-export function Chat({ id, onOpen, variant, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
+export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
   const client = useQueryClient();
   const { t, i18n } = useTranslation('assistant');
   const isAdmin = useIsAdmin();
   const models = useChatModels();
   const detail = useConversation(id);
+  const panel = variant === 'panel';
+  const workspace = useRef<HTMLDivElement>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [toolsRequest, setToolsRequest] = useState(0);
+  const [compactWidth, setCompactWidth] = useState(false);
+  useLayoutEffect(() => {
+    const box = workspace.current;
+    if (!box || variant === 'panel' || narrow) return;
+    const measure = () => setCompactWidth(box.clientWidth < 780);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [variant, narrow]);
+  const compact = useCompactConversation(id ?? '');
+  const compactNow = () =>
+    compact.mutate(undefined, {
+      onSuccess: () => toast({ title: t('compaction.done'), tone: 'ok' }),
+      onError: error =>
+        // Stopped by the person: said as it is, not as a failure.
+        error instanceof ApiError && error.code === 'assistant.compact_canceled'
+          ? toast({ title: error.message, tone: 'info' })
+          : toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
+    });
+
   const templatesQuery = usePageTemplates(true, 'assistant');
   const templateItems = templatesQuery.data?.items ?? [];
 
@@ -183,6 +213,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const elsewhere = busy ? undefined : detail.data?.messages.find(message => message.status === 'streaming');
   const working = busy || elsewhere !== undefined;
   const follow = useFollow(scrollRef, contentRef, working);
+
+  function showContext(open: boolean, tools = false) {
+    if (!panel && !narrow && !compactWidth && follow.atBottom) follow.settle();
+    setToolsRequest(request => tools ? request + 1 : 0);
+    setContextOpen(open);
+  }
   const pacer = useFramePacer((events: StreamEvent[]) =>
     setLiveState(previous => {
       const target = targetRef.current;
@@ -423,12 +459,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       let stopRequested = false;
       stopSendRef.current = () => {
         if (replyId === null) stopRequested = true;
-        else stopRun(target);
+        else stopRun(target, replyId);
       };
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           replyId = event.assistant_message.id;
-          if (stopRequested) stopRun(target);
+          if (stopRequested) stopRun(target, replyId);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
           void client.invalidateQueries({ queryKey: conversationsKey });
@@ -477,11 +513,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     }
   }
 
-  function stopRun(target: string) {
+  function stopRun(target: string, messageId: number) {
     const op = opRef.current;
-    void stopReply(target).then(() => {
+    void stopReply(target, messageId).then(() => {
       if (op !== opRef.current || idRef.current !== target) return;
-      setLiveState(previous => previous?.convId === target ? { ...previous, live: stopLocally(previous.live) } : previous);
+      setLiveState(previous => previous?.convId === target && previous.live.assistant.id === messageId ? { ...previous, live: stopLocally(previous.live) } : previous);
     }).catch((error: unknown) => {
       if (op === opRef.current && idRef.current === target) {
         setSendError(error instanceof ApiError ? error.message : t('page.stopFailed'));
@@ -492,7 +528,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   function stop() {
     if (stopSendRef.current) stopSendRef.current();
     else if (sendingRef.current === 'pending') abortRef.current?.abort();
-    else if (id) stopRun(id);
+    else if (id && elsewhere) stopRun(id, elsewhere.id);
   }
 
   // Adds the text in the box to the reply being written. It leaves the box at once, so it cannot go twice;
@@ -519,7 +555,6 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     inputRef.current?.focus();
   }
 
-  const panel = variant === 'panel';
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
   const unavailable = id !== undefined && messages.length === 0 && (notFound || detail.isError);
   const title = detail.data?.conversation.title || t('newConversation');
@@ -606,110 +641,140 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // On the page the messages and the input share one reading width (800px of text), centered in the room there is.
   const note = `m-0 mx-auto w-full ${panel ? 'max-w-[840px] px-5' : 'max-w-[848px] px-6'}`;
   return (
-    // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
-    <div className="@container assistant-chat" data-variant={variant} data-welcome={centered || undefined}>
-      {header({
-        id: unavailable ? undefined : id,
-        title,
-        busy: working,
-        canNew,
-        onNew: startNew,
-        canConvert: unavailable ? false : canConvert,
-        onConvert: () => setConvertState({ open: true }),
-        onBeforeDelete: () => working && stop(),
-      })}
-      {centered && <div aria-hidden className="assistant-spacer" />}
-      <div className="assistant-reading">
-        <div
-          ref={scrollRef}
-          onScroll={follow.onScroll}
-          className={`h-full overflow-y-auto ${panel ? 'overscroll-contain [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]' : '[scrollbar-gutter:stable_both-edges]'}`}
-        >
-          <div ref={contentRef} className="assistant-content">
-            {body}
-          </div>
-        </div>
-        <Tooltip content={t('page.toBottom')}>
-          <button
-            type="button"
-            aria-label={t('page.toBottom')}
-            tabIndex={follow.atBottom ? -1 : 0}
-            aria-hidden={follow.atBottom}
-            onClick={() => follow.toBottom()}
-            className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-panel text-muted shadow-lg shadow-code-bg/60 motion-base transition-[opacity,transform,color] hover:text-fg ${
-              follow.atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'opacity-100'
-            }`}
+    <div ref={workspace} className="flex h-full min-w-0">
+      {/* A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's. */}
+      <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={centered || undefined}>
+        {header({
+          id: unavailable ? undefined : id,
+          title,
+          busy: working,
+          canNew,
+          onNew: startNew,
+          canConvert: unavailable ? false : canConvert,
+          onConvert: () => setConvertState({ open: true }),
+          onBeforeDelete: () => working && stop(),
+          compactNow,
+          compacting: compact.isPending,
+          contextToggle: (
+            <IconButton
+              label={t(contextOpen ? 'context.close' : 'context.open')}
+              aria-expanded={contextOpen}
+              data-state={contextOpen ? 'open' : 'closed'}
+              onClick={() => showContext(!contextOpen)}
+            >
+              {contextOpen ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
+            </IconButton>
+          ),
+        })}
+        {centered && <div aria-hidden className="assistant-spacer" />}
+        <div className="assistant-reading">
+          <div
+            ref={scrollRef}
+            onScroll={follow.onScroll}
+            className={`h-full overflow-y-auto ${panel ? 'overscroll-contain [scrollbar-color:var(--color-line-strong)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]' : '[scrollbar-gutter:stable_both-edges]'}`}
           >
-            <ArrowDown size={15} aria-hidden />
-            {follow.unread && <span className="chat-pop absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-bg bg-accent-fg" />}
-          </button>
-        </Tooltip>
-      </div>
-      {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
-      {!unavailable && (
-        <div ref={composerRef} className="assistant-controls">
-          {detail.data?.conversation.role_cap === 'viewer' && (
-            <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
-              <Info size={13} aria-hidden className="shrink-0" />
-              {t('page.viewerCap')}
-            </p>
-          )}
-          {sendError && (
-            <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-              {sendError}
-            </p>
-          )}
-          <Composer
-            variant={variant}
-            models={enabled}
-            defaultId={defaultId}
-            modelsLoading={models.isPending}
-            modelsError={models.error?.message}
-            missing={missing}
-            empty={messages.length === 0}
-            hideDisclaimer={centered}
-            onRetryModels={() => void models.refetch()}
-            isAdmin={isAdmin}
-            busy={working}
-            draft={draft}
-            onDraft={setDraft}
-            inputRef={inputRef}
-            settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
-            onSettings={next => {
-              if (next.modelId !== undefined) setPicked(next.modelId);
-              if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
-              if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
-            }}
-            subject={subject}
-            lastSubject={lastSubject}
-            onDismissSubject={onDismissSubject}
-            templates={templateItems}
-            template={selectedTemplate}
-            onTemplateChange={setSelectedTemplate}
-            usage={detail.data?.usage}
-            replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
-            onSend={() => void reply(draft.trim())}
-            onStop={stop}
-            onSteer={busy ? steer : undefined}
+            <div ref={contentRef} className="assistant-content">
+              {body}
+            </div>
+          </div>
+          <Tooltip content={t('page.toBottom')}>
+            <button
+              type="button"
+              aria-label={t('page.toBottom')}
+              tabIndex={follow.atBottom ? -1 : 0}
+              aria-hidden={follow.atBottom}
+              onClick={() => follow.toBottom()}
+              className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-panel text-muted shadow-lg shadow-code-bg/60 motion-base transition-[opacity,transform,color] hover:text-fg ${
+                follow.atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'opacity-100'
+              }`}
+            >
+              <ArrowDown size={15} aria-hidden />
+              {follow.unread && <span className="chat-pop absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-bg bg-accent-fg" />}
+            </button>
+          </Tooltip>
+        </div>
+        {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
+        {!unavailable && (
+          <div ref={composerRef} className="assistant-controls">
+            {detail.data?.conversation.role_cap === 'viewer' && (
+              <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>
+                <Info size={13} aria-hidden className="shrink-0" />
+                {t('page.viewerCap')}
+              </p>
+            )}
+            {sendError && (
+              <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
+                {sendError}
+              </p>
+            )}
+            <Composer
+              variant={variant}
+              models={enabled}
+              defaultId={defaultId}
+              modelsLoading={models.isPending}
+              modelsError={models.error?.message}
+              missing={missing}
+              empty={messages.length === 0}
+              hideDisclaimer={centered}
+              onRetryModels={() => void models.refetch()}
+              isAdmin={isAdmin}
+              busy={working}
+              draft={draft}
+              onDraft={setDraft}
+              inputRef={inputRef}
+              settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
+              onSettings={next => {
+                if (next.modelId !== undefined) setPicked(next.modelId);
+                if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
+                if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
+              }}
+              subject={subject}
+              lastSubject={lastSubject}
+              onDismissSubject={onDismissSubject}
+              templates={templateItems}
+              template={selectedTemplate}
+              onTemplateChange={setSelectedTemplate}
+              usage={detail.data?.usage}
+              replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
+              onSend={() => void reply(draft.trim())}
+              onOpenTools={() => showContext(true, true)}
+              onStop={stop}
+              onSteer={busy ? steer : undefined}
+            />
+            {centered && !missing && <Examples onPick={pick} />}
+          </div>
+        )}
+        {centered && (
+          <div className="assistant-spacer assistant-disclaimer">
+            <p className="text-center text-xs leading-5 text-dim">{t('page.disclaimer')}</p>
+          </div>
+        )}
+        {numericConvId && (
+          <ConvertReportDialog
+            open={convertState.open}
+            onOpenChange={open => setConvertState(s => ({ ...s, open }))}
+            conversationId={id!}
+            messageId={convertState.messageId}
+            defaultTemplateKey={selectedTemplate?.key}
+            language={i18n.resolvedLanguage ?? 'zh-CN'}
           />
-          {centered && !missing && <Examples onPick={pick} />}
-        </div>
-      )}
-      {centered && (
-        <div className="assistant-spacer assistant-disclaimer">
-          <p className="text-center text-xs leading-5 text-dim">{t('page.disclaimer')}</p>
-        </div>
-      )}
-      {numericConvId && (
-        <ConvertReportDialog
-          open={convertState.open}
-          onOpenChange={open => setConvertState(s => ({ ...s, open }))}
-          conversationId={id!}
-          messageId={convertState.messageId}
-          defaultTemplateKey={selectedTemplate?.key}
-          language={i18n.resolvedLanguage ?? 'zh-CN'}
-        />
-      )}
+        )}
+      </div>
+      <ContextPanel
+        key={id ?? 'new'}
+        open={contextOpen}
+        overlay={panel || !!narrow || compactWidth}
+        onClose={() => showContext(false)}
+        toolsRequest={toolsRequest}
+        usage={detail.data?.usage}
+        capacity={model?.context_window ?? detail.data?.usage?.context_window ?? 0}
+        messages={messages}
+        hasMore={hasMore}
+        useKnowledge={useKnowledge}
+        canCompact={numericConvId && !working && !!newest.length}
+        compacting={compact.isPending}
+        onCompact={compactNow}
+      />
     </div>
   );
 }

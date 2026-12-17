@@ -43,6 +43,7 @@ func (r *replies) stopAll(ctx context.Context) {
 
 type activeReply struct {
 	conversation int64
+	message      int64
 	user         int64
 	cancel       context.CancelCauseFunc
 	done         chan struct{}
@@ -127,6 +128,23 @@ func (r *replies) untrack(a *activeReply) {
 	defer r.mu.Unlock()
 	delete(r.active, a)
 	close(a.done)
+}
+
+func (r *replies) bind(a *activeReply, messageID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a.message = messageID
+}
+
+// A late request from a second tab must not stop the next turn.
+func (r *replies) stopMessage(conversationID, messageID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID && a.message == messageID && messageID > 0 {
+			a.cancel(agent.ErrUserCancelled)
+		}
+	}
 }
 
 // stop cancels every reply going on in a conversation.
