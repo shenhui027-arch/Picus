@@ -19,6 +19,7 @@ const snapshot = z.object({
 });
 
 export type Snapshot = z.infer<typeof snapshot>;
+export const RankingWarnings = createContext(new Set<string>());
 export const EvidenceContext = createContext(new Map<string, Snapshot>());
 
 /** Match by both component and request. Missing or invalid evidence never falls back to a live query. */

@@ -8,8 +8,7 @@ import { assistantCatalog } from './catalog';
 import type { Step } from '../types';
 import { rendererSurface } from './surface';
 import { projectPanels, type Panel } from './panels';
-import { RankingWarnings, rankingWarnings } from './ranking';
-import { EvidenceContext } from './evidence';
+import { EvidenceContext, RankingWarnings } from './evidence';
 import { useA2uiReply } from './context';
 import { TextMarkdown } from './markdown';
 import { actionMessage, componentNames, modalTriggers, surfaceMessages, uiArgs } from './format';
@@ -60,7 +59,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
   // The processor owns only this step. Discard async actions after an update or unmount.
   const json = JSON.stringify(args);
   const { processor, interactive, snapshots, warnings } = useMemo(() => {
-    const { render, names, originals } = rendererSurface(args);
+    const { render, names, originals, warnings } = rendererSurface(args);
     const snapshots = new Map([...evidence].map(([key, value]) => [names.get(key) ?? key, value]));
     const triggers = modalTriggers(render);
     const interactive = render.components.some(c => c.component === 'Button' && !triggers.has(String(c.id)));
@@ -77,7 +76,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
       }));
     });
     processor.processMessages(surfaceMessages(render) as unknown as ProcessableMessagePayload);
-    return { processor, interactive, snapshots, warnings: rankingWarnings(render) };
+    return { processor, interactive, snapshots, warnings };
   }, [catalog, id, json]);
 
   useLayoutEffect(() => {

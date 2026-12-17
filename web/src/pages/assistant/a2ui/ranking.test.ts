@@ -1,39 +1,34 @@
 import { expect, it } from 'vitest';
-import { rankingWarnings } from './ranking';
+import { uiArgs } from './format';
 import { rendererSurface } from './surface';
 
-const section = { id: 'root', component: 'Section', title: '② 错误率 Top 2 · BarList + Table', children: ['bl1', 'tbl-1'] };
-const bar = {
-  id: 'bl1', component: 'BarList', title: '错误率 Top 2（服务，[E4] 15:41:57 瞬时）', unit: '%', limit: 2,
-  items: [{ label: 'lab/a/checkout', value: 12.34 }, { label: 'lab/b/checkout', value: 32.0121, hint: '[E4]' }, { label: 'cart', value: 1 }],
-};
-const table = {
-  id: 'tbl-1', component: 'Table', columns: ['服务', '状态', 'RPS', '错误率'],
-  rows: [['lab/b/checkout', 'down', '1.0', '32.01%'], ['lab/a/checkout', 'down', '1.0', 0.1234]],
-};
+const components = [
+  { id: 'root', component: 'Section', title: '错误率 Top 5', children: ['tbl-1', 'other'] },
+  { id: 'tbl-1', component: 'Table', columns: ['服务', '错误率'], rows: [['checkout-017', '32.07%']] },
+  { id: 'other', component: 'Table', columns: ['服务'], rows: [['checkout-242']] },
+];
 
-it('flags only the conflicting table under its renderer id and preserves the original evidence', () => {
-  const rows = [['checkout-017', 'down', '1.0', '32.07%'], table.rows[1]];
-  const args = { components: [section, bar, { ...table, rows }] };
-  const original = structuredClone(args);
-  const { render, names } = rendererSurface(args);
-  expect([...rankingWarnings(render)]).toEqual([names.get(table.id)]);
-  expect(args).toEqual(original);
+it('maps only flagged original tables to renderer IDs without rewriting historical evidence', () => {
+  const input = { components, presentation: { version: 1, snapshots: {}, ranking_conflicts: ['tbl-1', 'root', 'tbl-1'] } };
+  const original = structuredClone(input);
+  const { render, warnings } = rendererSurface(uiArgs(input)!);
+  expect(render.components[1].id).not.toBe('tbl-1');
+  expect([...warnings]).toEqual([render.components[1].id]);
+  expect(input).toEqual(original);
 });
 
-it('uses the visible order, full service identity, rounding and explicit units', () => {
-  const check = (rows: (string | number)[][]) => rankingWarnings({ components: [section, bar, { ...table, rows }] }).has(table.id);
-  expect(check(table.rows)).toBe(false);
-  expect(check([...table.rows].reverse())).toBe(true);
-  expect(check([table.rows[0], ['lab/b/checkout', 'down', '1.0', '12.34%']])).toBe(true);
-  expect(check([table.rows[0], ['lab/a/checkout', 'down', '1.0', '0.1234%']])).toBe(true);
-  expect(check([table.rows[0]])).toBe(true);
+it('filters malformed entries and ignores stale IDs even when they collide with a generated name', () => {
+  const presentation = { version: 1, snapshots: {}, ranking_conflicts: [null, 42, {}, '', ' ', 'other', '_picus_0'] };
+  const args = uiArgs({ components, presentation })!;
+  expect(args.presentation?.ranking_conflicts).toEqual(['other', '_picus_0']);
+  expect([...rendererSurface(args).warnings]).toEqual(['other']);
 });
 
-it('does not compare unrelated, ambiguous or independently captioned tables', () => {
-  const other = { ...table, id: 'other' };
-  const empty = { ...table, rows: [] };
-  expect(rankingWarnings({ components: [section, bar, { ...empty, columns: ['主机', '错误率'] }] }).size).toBe(0);
-  expect(rankingWarnings({ components: [section, bar, { ...empty, caption: '昨日流量' }] }).size).toBe(0);
-  expect(rankingWarnings({ components: [{ ...section, children: [...section.children, other.id] }, bar, empty, other] }).size).toBe(0);
+it('keeps snapshots without inferring warnings when the conflict list is missing or invalid', () => {
+  const snapshots = { plot: { source: 'Prometheus' } };
+  for (const ranking_conflicts of [undefined, 'tbl-1', { id: 'tbl-1' }]) {
+    const args = uiArgs({ components, presentation: { version: 1, snapshots, ranking_conflicts } })!;
+    expect(args.presentation?.snapshots).toEqual(snapshots);
+    expect(rendererSurface(args).warnings.size).toBe(0);
+  }
 });
