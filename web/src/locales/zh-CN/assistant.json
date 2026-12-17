@@ -51,8 +51,27 @@
     "disclaimer": "由模型生成，结论需人工确认。"
   },
   "followup": {
-    "remove": "移除追问选区",
-    "placeholder": "想了解所选数据的什么情况？",
+    "clear": "清空引用（{{count}}）",
+    "count": "已引用 {{count}} 项",
+    "limit": "最多引用 {{count}} 项，请先移除部分引用。",
+    "quote": "引用消息，选中文字可只引用片段",
+    "invalidQuote": "请在同一条消息正文内选择连续的原文。",
+    "question": "提问",
+    "reply": "回复",
+    "message": "消息 #{{message}}",
+    "component": "回复 #{{message}} · 组件 {{component}}",
+    "fields": {
+      "items": "条目",
+      "points": "数据点",
+      "links": "连接",
+      "nodes": "节点",
+      "edges": "边",
+      "values": "值",
+      "series": "序列",
+      "events": "事件"
+    },
+    "remove": "移除引用",
+    "placeholder": "对引用的内容提问…",
     "table": "回复 #{{message}} · 表格 {{component}}",
     "chart": "回复 #{{message}} · 图表 {{component}}",
     "step": "步骤 #{{id}}",
@@ -61,7 +80,7 @@
   },
   "errors": {
     "selection_invalid": "选区无效或原回复已不可用，请重新选择。",
-    "selection_too_large": "选区内容过多，请减少选中行或缩短时间范围。",
+    "selection_too_large": "引用内容过多，请减少引用或缩小选区。",
     "no_stream": "服务器没有返回数据流",
     "no_model": "暂无可用模型",
     "too_many": "同时进行的回复太多，请等其中一个结束",

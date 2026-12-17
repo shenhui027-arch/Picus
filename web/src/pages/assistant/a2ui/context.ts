@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { FollowupSelection } from './followup';
+import type { FollowupRef, FollowupSelection } from './followup';
 import type { LayoutMode } from './surface';
 
 export const LayoutContext = createContext<ReadonlyMap<string, LayoutMode>>(new Map());
@@ -10,8 +10,8 @@ export interface A2uiReply {
   historical?: boolean;
   /** A selection edits the draft, even on historical replies. It never dispatches an action. */
   messageId?: number;
-  selection?: FollowupSelection;
-  onSelect?: (selection: FollowupSelection | null) => void;
+  selections?: FollowupSelection[];
+  onSelect?: (selection: FollowupSelection | null, replace?: FollowupRef) => void;
   /** Only the latest reply can send a UI action. */
   onAction?: (content: string) => void;
 }

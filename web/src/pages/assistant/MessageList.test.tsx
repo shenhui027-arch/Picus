@@ -33,7 +33,11 @@ it('allows historical follow-ups only on saved, complete UI replies and shows th
   const messages: Message[] = [
     message,
     { ...message, role: 'user', id: 13, steps: [], content: 'Why?', selection: selection.ref },
-    { ...message, id: 14, status: 'failed' },
+    { ...message, id: 14, status: 'failed', content: 'Failed' },
+    { ...message, id: 17, role: 'user', content: 'Compare', steps: [], selections: [
+      { kind: 'message', message_id: 13, quote: 'Why?' },
+      { kind: 'component', message_id: 12, step_id: 9, component_id: 'routes', field: 'nodes', rows: [3] },
+    ] },
     { ...message, id: 15, steps: [{ ...step, id: 0 }] },
     { ...message, id: 16, status: 'streaming' },
     { ...message, id: -2 },
@@ -45,16 +49,21 @@ it('allows historical follow-ups only on saved, complete UI replies and shows th
           <TooltipProvider>
             <MessageList messages={messages.map(message => ({ message }))} conversationId={5} liveId={16}
               enterAfter={20} retryId={null} notices={[]} loadStep={vi.fn()} onRetry={vi.fn()} answering={null}
-              onUiAction={vi.fn()} onSelect={onSelect} selection={selection} />
+              onUiAction={vi.fn()} onSelect={onSelect} selections={[selection, { ref: { kind: "message", message_id: 13 }, label: "Question" }]} />
           </TooltipProvider>
         </MemoryRouter>
       </QueryClientProvider>
     </I18nextProvider>,
   );
-  expect(replies[0]).toMatchObject({ historical: true, messageId: 12, selection, onSelect, onAction: undefined });
-  expect(replies.slice(1).every(reply => !reply.onSelect && !reply.selection && !reply.messageId)).toBe(true);
+  expect(replies[0]).toMatchObject({ historical: true, messageId: 12, selections: [selection], onSelect, onAction: undefined });
+  expect(replies.slice(1).every(reply => !reply.onSelect && !reply.selections && !reply.messageId)).toBe(true);
   expect(onSelect).not.toHaveBeenCalled();
   expect(html).toContain('Reply #12 · Table disk');
   expect(html).toContain('Rows 1, 3');
   expect(html).toContain('Why?');
+  expect(html).toContain('Message #13');
+  expect(html).toContain('Reply #12 · Component routes');
+  expect(html).toContain('Nodes');
+  expect(html).toContain('Rows 4');
+  expect(html.split(assistant.followup.quote)).toHaveLength(3);
 });
