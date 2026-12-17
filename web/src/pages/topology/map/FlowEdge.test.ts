@@ -3,10 +3,10 @@ import { edgeLabelChoices, fitPill } from './FlowEdge';
 import { computeFitViewport } from './FlowView';
 
 it('shortens an edge label to what fits between the cards, then drops it', () => {
-  const choices = edgeLabelChoices({ onPath: true, label: '41/s · P95 76ms', errorLabel: '7.0%' });
-  expect(choices).toEqual(['41/s · P95 76ms · 7.0%', '7.0%']);
-  expect(fitPill(choices, 400).text).toBe('41/s · P95 76ms · 7.0%');
-  expect(fitPill(choices, 80).text).toBe('7.0%');
+  const choices = edgeLabelChoices({ onPath: true, label: '41/s · P95 76ms', errorLabel: '7.00%' });
+  expect(choices).toEqual(['41/s · P95 76ms · 7.00%', '7.00%']);
+  expect(fitPill(choices, 400).text).toBe('41/s · P95 76ms · 7.00%');
+  expect(fitPill(choices, 80).text).toBe('7.00%');
   expect(fitPill(choices, 30).text).toBe('');
 
   const rateOnly = edgeLabelChoices({ onPath: true, label: '20/s · P95 40ms' });

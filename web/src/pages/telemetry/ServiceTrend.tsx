@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatPercent, formatTime, type TimeRange } from './common';
+import { formatPercent } from '../../lib/format';
+import { formatTime, type TimeRange } from './common';
 import type { ServiceStatus, ServiceSummary, ServiceTrendWindow } from './servicesApi';
 
 const colors: Partial<Record<ServiceStatus, string>> = {

@@ -1,6 +1,7 @@
 import { Maximize2, RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatPercent } from '../../lib/format';
 import { Button, Dialog, DialogContent, EmptyState, IconButton, Panel, SearchBox, Segmented, Switch, Tooltip } from '../../ui';
 import type { ApmProfilesResult, ApmServiceSelector } from './apmApi';
 
@@ -180,7 +181,7 @@ function FlameRow({
 
   return (
     <div className="flex flex-col" style={{ width: `${Math.max(0.5, pct)}%` }}>
-      <Tooltip content={`${node.name} (${pct.toFixed(1)}%)`}>
+      <Tooltip content={`${node.name} (${formatPercent(pct, 'percent')})`}>
         <button
           type="button"
           onClick={() => onSelect(node)}
@@ -335,7 +336,7 @@ export function FlamegraphPanel({
                   </Tooltip>
                   <span className="relative flex shrink-0 items-center gap-3 font-mono tabular-nums text-muted">
                     <span>{formatProfileValue(spot.self, data.unit)}</span>
-                    <span className="w-12 text-right text-dim">{share.toFixed(1)}%</span>
+                    <span className="w-14 text-right text-dim">{formatPercent(share, 'percent')}</span>
                   </span>
                 </div>
               );

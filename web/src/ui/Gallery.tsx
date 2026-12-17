@@ -1,5 +1,6 @@
 import { MoreHorizontal, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { formatPercent } from '../lib/format';
 import {
   Badge, BlockError, Button, buttonClass, CopyButton, Count, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, Donut, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Expand, Field,
@@ -240,9 +241,9 @@ export function Gallery() {
           </div>
         </div>
         <Gauge ratio={0.78} tone="accent" label="索引完成度" />
-        <div className="flex w-52 flex-col gap-2">
+        <div className="flex max-w-full flex-col gap-2">
           <StackBar segments={chartSegments} />
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Meter label="CPU" value={42} />
             <Meter label="内存" value={84} />
             <Meter label="磁盘" value={94} />
@@ -296,8 +297,8 @@ export function Gallery() {
             </THead>
             <TBody>
               {[
-                ['web-01', 'ok', '在线', '23%', '5 秒前'],
-                ['db-02', 'warn', '负载高', '91%', '12 秒前'],
+                ['web-01', 'ok', '在线', formatPercent(23, 'percent'), '5 秒前'],
+                ['db-02', 'warn', '负载高', formatPercent(91, 'percent'), '12 秒前'],
                 ['edge-07', 'bad', '离线', '无数据', '3 小时前'],
               ].map(([name, tone, label, cpu, seen], index) => (
                 <Tr key={name} selected={index === 1} onClick={() => undefined}>

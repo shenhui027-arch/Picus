@@ -200,7 +200,7 @@
       "no_recent_samples_ago": "Stale sample ({{minutes}} min ago)",
       "service_offline": "Service offline",
       "service_offline_since": "Service offline since {{since}}",
-      "error_rate": "Error rate {{percent}}%",
+      "error_rate": "Error rate {{percent}}",
       "slow_p99": "P99 latency {{seconds}} s",
       "downstream_down": "Downstream {{names}} down",
       "metrics_stale": "Missing or stale samples",
@@ -445,7 +445,7 @@
       "details": "Span details",
       "total": "Total",
       "self": "Self",
-      "share": "{{pct}}% of trace"
+      "share": "{{pct}} of trace"
     },
     "table": {
       "selfTime": "Self time",

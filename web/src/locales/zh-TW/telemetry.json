@@ -199,7 +199,7 @@
       "no_recent_samples_ago": "樣本已過期（{{minutes}} 分鐘前）",
       "service_offline": "服務已下線",
       "service_offline_since": "服務已下線（{{since}}）",
-      "error_rate": "錯誤率 {{percent}}%",
+      "error_rate": "錯誤率 {{percent}}",
       "slow_p99": "P99 延遲 {{seconds}} 秒",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站樣本缺失或過期",
@@ -444,7 +444,7 @@
       "details": "跨度詳情",
       "total": "總耗時",
       "self": "自身",
-      "share": "佔整條 {{pct}}%"
+      "share": "佔整條 {{pct}}"
     },
     "table": {
       "selfTime": "自耗時",

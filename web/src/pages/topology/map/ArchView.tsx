@@ -25,7 +25,7 @@ import {
   Switch,
   Tooltip,
 } from '../../../ui';
-import { codeText } from '../format';
+import { reasonText } from '../format';
 import type { MapStatus, MapView } from './api';
 import { ArchExportDialog } from './ArchExportDialog';
 import {
@@ -1486,7 +1486,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
                         <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
                         <span className="shrink-0 text-[11px] text-dim">
                           {comp.reason
-                            ? codeText('reason', comp.reason.code, comp.reason.params ?? undefined)
+                            ? reasonText(comp.reason)
                             : t('map.coverageUnknown')}
                         </span>
                       </button>
@@ -1690,7 +1690,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
                     </div>
                     {tooltipInfo.comp.reason && (
                       <p className="text-[11px] text-muted">
-                        {codeText('reason', tooltipInfo.comp.reason.code, tooltipInfo.comp.reason.params ?? undefined)}
+                        {reasonText(tooltipInfo.comp.reason)}
                       </p>
                     )}
                     {tooltipInfo.relatedLinks.length > 0 && (

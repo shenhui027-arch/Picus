@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { canVisitPath } from '../../app/nav';
 import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
+import { formatPercent } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
 import { Ago, Badge, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -72,7 +73,7 @@ const levelInk: Record<Level, string> = {
 function averagePercent(values: (number | null | undefined)[]): string {
   const valid = values.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
   if (valid.length === 0) return '—';
-  return `${Math.round(valid.reduce((sum, v) => sum + v, 0) / valid.length)}%`;
+  return formatPercent(valid.reduce((sum, v) => sum + v, 0) / valid.length, 'percent');
 }
 
 function HostsOverviewPanel({

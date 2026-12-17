@@ -1,6 +1,6 @@
 import { i18n } from '../../i18n';
 import { errorText } from '../../lib/api';
-import { formatDateTime, formatNumber } from '../../lib/format';
+import { formatDateTime, formatNumber, formatPercent } from '../../lib/format';
 import type { Coded, EdgeSource, Impact, NodeKind, Relation, RunError, SummaryItem, TopoNode } from './api';
 import { catalogEntry } from './catalog';
 
@@ -19,11 +19,6 @@ export function tt(key: string, params?: Params): string {
 /** The words for a code from the server (`reason.error_rate`, `subtype.mysql`); an unknown code is shown as is. */
 export function codeText(group: string, code: string, params?: Params): string {
   return i18n.t(`${group}.${code}`, { ns, defaultValue: code, ...params });
-}
-
-/** A 0–1 ratio as a percentage, with more precision for small values. */
-function formatRatio(ratio: number): string {
-  return formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio < 0.1 ? 2 : 1 });
 }
 
 /** Seconds as "380 ms" below one second, "2.4 s" above. */
@@ -77,14 +72,14 @@ export function reasonText(reason: Coded): string {
   switch (reason.code) {
     case 'error_rate':
     case 'call_failures':
-      return tt(`reason.${reason.code}`, { value: formatRatio(asNumber(params.value)) });
+      return tt(`reason.${reason.code}`, { value: formatPercent(typeof params.value === 'number' ? params.value : null) });
     case 'latency_p99':
       return tt('reason.latency_p99', { value: formatSeconds(asNumber(params.seconds)) });
     case 'downstream_down':
       return tt('reason.downstream_down', { names: asList(params.names) });
     case 'high_usage': {
       const metrics = Array.isArray(params.metrics) ? (params.metrics as { name: string; percent: number }[]) : [];
-      const items = metrics.map(metric => tt('usage.item', { name: codeText('usage', metric.name), percent: formatNumber(metric.percent / 100, { style: 'percent' }) }));
+      const items = metrics.map(metric => tt('usage.item', { name: codeText('usage', metric.name), percent: formatPercent(metric.percent, 'percent') }));
       return tt('reason.high_usage', { metrics: items.join(tt('list.separator')) });
     }
     case 'source_unavailable':
@@ -129,9 +124,9 @@ export function summaryValue(item: SummaryItem): string {
   if (item.value === null) return tt('list.dash');
   switch (item.unit) {
     case 'per_second': return tt('unit.per_second', { value: formatNumber(item.value, { maximumFractionDigits: item.value < 0.1 ? 2 : 1 }) });
-    case 'ratio': return formatRatio(item.value);
+    case 'ratio': return formatPercent(item.value);
     case 'seconds': return formatSeconds(item.value);
-    case 'percent': return formatNumber(item.value / 100, { style: 'percent' });
+    case 'percent': return formatPercent(item.value, 'percent');
     default: return formatNumber(item.value, { maximumFractionDigits: 0 });
   }
 }

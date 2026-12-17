@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { formatPercent } from '../../../lib/format';
 import { Tooltip } from '../../../ui';
 import type { MapTier } from './api';
 import { dualEdgeRuntimes, type DeployCard, type DeployChip, type DeployHostInfo } from './deployModel';
@@ -97,12 +98,12 @@ function HostMetricBar({ label, value }: { label: string; value: number }) {
   const barCls = pct >= 90 ? 'bg-bad' : pct >= 80 ? 'bg-warn' : 'bg-muted/70';
   const textCls = pct >= 90 ? 'font-medium text-bad-text' : pct >= 80 ? 'font-medium text-warn' : 'text-muted';
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-1 @[380px]:flex-nowrap">
       <span className="shrink-0 text-[11px] font-medium text-dim">{label}</span>
-      <span className="h-1 min-w-[20px] flex-1 overflow-hidden rounded-full bg-panel-2">
+      <span className="order-last h-1 w-full overflow-hidden rounded-full bg-panel-2 @[380px]:order-none @[380px]:flex-1">
         <span className={`block h-full rounded-full ${barCls}`} style={{ width: `${pct}%` }} />
       </span>
-      <span className={`shrink-0 font-mono text-[11px] tabular-nums ${textCls}`}>{pct}%</span>
+      <span className={`shrink-0 font-mono text-[11px] tabular-nums ${textCls}`}>{formatPercent(value, 'percent')}</span>
     </div>
   );
 }
@@ -234,7 +235,7 @@ export function DeployHostCard({
 
       {/* Optional CPU / MEM / DISK metrics row (omitted entirely when no metrics exist) */}
       {hasAnyMetric && (
-        <div className="flex items-center gap-3 pb-2 pl-4 pr-3">
+        <div className="@container flex items-center gap-3 pb-2 pl-4 pr-3">
           {hasCpu && <HostMetricBar label={t('summary.cpu')} value={metrics!.cpu!} />}
           {hasMem && <HostMetricBar label={t('summary.memory')} value={metrics!.memory!} />}
           {hasDisk && <HostMetricBar label={t('summary.disk')} value={metrics!.disk!} />}

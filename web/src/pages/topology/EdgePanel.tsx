@@ -3,9 +3,10 @@ import { ArrowRight, GitBranch, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { formatPercent } from '../../lib/format';
 import { Badge, Button, EmptyState, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui';
 import { fetchApmBaseline, fetchApmEdges, fetchApmLatency, type ApmEdgeSelector } from '../telemetry/apmApi';
-import { formatDuration, formatPercent } from '../telemetry/common';
+import { formatDuration } from '../telemetry/common';
 import { tracesHref } from '../telemetry/links';
 import { TimeSeriesChart, type ChartSeries } from '../telemetry/TimeSeriesChart';
 import type { TopoEdge, TopoNode } from './api';
@@ -184,14 +185,14 @@ export function EdgePanel({
                   </dd>
                   {baseByMetric.get('rps')?.change_ratio != null && (
                     <p className="text-[10px] text-dim tabular-nums">
-                      7d {(baseByMetric.get('rps')!.change_ratio! * 100).toFixed(0)}%
+                      7d {formatPercent(baseByMetric.get('rps')?.change_ratio)}
                     </p>
                   )}
                 </div>
                 <div className="rounded-lg border border-line bg-panel px-2.5 py-2">
                   <dt className="text-[11px] text-muted">{t('edgePanel.errorRate')}</dt>
                   <dd className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${(firstEdge?.error_rate ?? 0) >= 0.05 ? 'text-bad' : (firstEdge?.error_rate ?? 0) >= 0.01 ? 'text-warn' : 'text-fg'}`}>
-                    {firstEdge?.error_rate != null ? formatPercent(firstEdge.error_rate) : '—'}
+                    {formatPercent(firstEdge?.error_rate)}
                   </dd>
                 </div>
                 <div className="rounded-lg border border-line bg-panel px-2.5 py-2">

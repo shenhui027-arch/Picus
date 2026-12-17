@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { formatPercent } from '../lib/format';
 import type { Tone } from './Badge';
 
 /** Tones as chart ink: a status is always drawn in its own color. */
@@ -23,10 +24,7 @@ const inkOf = (segment: ChartSegment) => segment.color ?? toneInk[segment.tone ?
 
 export function formatShare(value: number, total: number): string {
   if (!(total > 0) || !Number.isFinite(total) || !(value >= 0 && value <= total)) return '—';
-  const rounded = Math.round(value / total * 1000) / 10;
-  if (value > 0 && rounded === 0) return '<0.1%';
-  if (value < total && rounded === 100) return '>99.9%';
-  return `${rounded}%`;
+  return formatPercent(value / total);
 }
 
 /**
@@ -93,14 +91,15 @@ export function Donut({
 
 /** One share of a whole as a ring, e.g. how much of the index is filled; tone follows the caller's judgement. */
 export function Gauge({ ratio, tone = 'accent', size = 56, thickness = 6, label }: { ratio: number; tone?: Tone; size?: number; thickness?: number; label: string }) {
-  const clamped = Math.max(0, Math.min(1, ratio));
+  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
+  const percent = formatPercent(clamped);
   return (
     <Donut
       size={size}
       thickness={thickness}
-      segments={[{ value: clamped, tone, label }, { value: 1 - clamped, color: 'transparent', label: 'rest' }]}
-      center={`${Math.round(clamped * 100)}%`}
-      summary={`${label} ${Math.round(clamped * 100)}%`}
+      segments={clamped === null ? [] : [{ value: clamped, tone, label }, { value: 1 - clamped, color: 'transparent', label: 'rest' }]}
+      center={<span className="text-[10px] tracking-tight">{percent}</span>}
+      summary={`${label} ${percent}`}
     />
   );
 }
@@ -124,13 +123,14 @@ export function StackBar({ segments, className = '' }: { segments: ChartSegment[
 export function Meter({ label, value, warn = 80, bad = 90 }: { label: string; value: number | null | undefined; warn?: number; bad?: number }) {
   const missing = value === null || value === undefined || !Number.isFinite(value);
   const pct = missing ? 0 : Math.max(0, Math.min(100, value));
+  const percent = formatPercent(missing ? null : pct, 'percent');
   const tone: Tone = pct >= bad ? 'bad' : pct >= warn ? 'warn' : 'ok';
   return (
-    <span className="inline-flex w-14 flex-col gap-1" title={missing ? `${label} —` : `${label} ${Math.round(pct)}%`}>
+    <span className="inline-flex w-20 flex-col gap-1" title={`${label} ${percent}`}>
       <span className="flex items-baseline justify-between text-[11px] leading-none tabular-nums">
         <span className="text-dim">{label}</span>
         <span className={missing ? 'text-dim' : tone === 'ok' ? 'text-muted' : tone === 'warn' ? 'font-semibold text-warn' : 'font-semibold text-bad-text'}>
-          {missing ? '—' : `${Math.round(pct)}%`}
+          {percent}
         </span>
       </span>
       <span className="h-1 overflow-hidden rounded-full bg-panel-2">
