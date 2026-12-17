@@ -506,7 +506,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"node": view, "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
+		"node": view, "auto_checks": m.autoChecks(n, g.now), "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
 	})
 }
 

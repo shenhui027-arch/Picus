@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -75,6 +76,7 @@ type Module struct {
 	log       *slog.Logger
 
 	prometheusAddr string
+	scrapes        atomic.Pointer[scrapeSnapshot]
 
 	interval      time.Duration // traces, devices, edge; 0: no background discovery
 	snmpInterval  time.Duration
@@ -214,6 +216,7 @@ func (m *Module) Register(r *httpapi.Router) {
 func (m *Module) Stop(ctx context.Context) {
 	m.mu.Lock()
 	m.stopped = true
+	m.scrapes.Store(nil)
 	m.mu.Unlock()
 	m.cancel()
 	done := make(chan struct{})
