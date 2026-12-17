@@ -335,6 +335,24 @@ it.each([403, 404])('offers retry without substituting another report on HTTP %i
   expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 822 }));
 });
 
+it('rejects missing and mismatched evidence, then retries the original citation without caching a bad response', async () => {
+  const client = new QueryClient();
+  const source = { ref: 'E3', step_id: 3, tool: 'query_traces', finding: 'timeout' };
+  const citation = reportCitation(client, 11, source);
+  const read = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ step: { id: 2 }, availability: 'full' }))
+    .mockResolvedValueOnce(Response.json({ step: { id: 3, name: source.tool, summary: 'timeout' }, availability: 'summary' }));
+  vi.stubGlobal('fetch', read);
+  try {
+    await expect(citation.loadFull!()).rejects.toThrow(i18n.t('investigate:stepMissing'));
+    await expect(citation.loadFull!()).rejects.toThrow(i18n.t('investigate:stepMissing'));
+    await expect(citation.loadFull!()).resolves.toMatchObject({ stepId: 3, ref: 'E3', summaryOnly: true });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('loads only the cited archive, sharing an in-flight read across aliases while preserving the original reference', async () => {
   const client = new QueryClient();
   const fetch = vi.fn(async () => new Response(JSON.stringify({

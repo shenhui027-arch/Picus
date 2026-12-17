@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import i18n from '../../i18n';
 import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
@@ -14,7 +15,13 @@ export interface EvidenceRecord {
 // Only keep the payload while the reader is open. Concurrent drawers share an in-flight request.
 export const evidenceQuery = (reportId: number, stepId: number) => ({
   queryKey: ['investigate', 'evidence', reportId, stepId],
-  queryFn: () => api<EvidenceRecord>(`/investigations/${reportId}/evidence/${stepId}`),
+  queryFn: async () => {
+    const record = await api<EvidenceRecord>(`/investigations/${reportId}/evidence/${stepId}`);
+    if (record?.step?.id !== stepId || !['full', 'truncated', 'summary'].includes(record.availability)) {
+      throw new Error(i18n.t('investigate:stepMissing'));
+    }
+    return record;
+  },
   retry: false,
   staleTime: Infinity,
   gcTime: 0,
