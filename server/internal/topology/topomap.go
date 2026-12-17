@@ -748,6 +748,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 	}
 	ranks := []string{MapEvidenceTCP, MapEvidenceDeclared, MapEvidenceTrace, MapEvidenceManual}
 	links := map[[2]string]*MapLink{}
+	current := map[[2]string]bool{}
 	failures := map[[2]string]float64{}
 	add := func(e *gedge, from, to string, ports []int) {
 		if from == "" || to == "" || from == to || components[from].orphan != "" || components[to].orphan != "" {
@@ -760,6 +761,17 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 			links[pair] = link
 		}
 		link.EdgeIDs = append(link.EdgeIDs, e.ID)
+		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
+			link.Status = statusBad
+		}
+		if e.Stale && current[pair] {
+			return
+		}
+		if !e.Stale && !current[pair] {
+			// Keep historical evidence only when no current edge reaches this pair.
+			link.Evidence, link.Mode, link.Port = "", MapModeSync, 0
+			current[pair] = true
+		}
 		// Trace messaging edges already point downstream. TCP preserves the observed socket direction.
 		fromFamily, toFamily := components[from].Family, components[to].Family
 		async := queues[fromFamily] || queues[toFamily] || mapEdgeVia(e, "messaging")
@@ -779,7 +791,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 					link.messagingDestinations[name] = struct{}{}
 				}
 			}
-			if s.Source != string(discover.SourceTraces) {
+			if s.Source != string(discover.SourceTraces) || (s.Stale && !e.Stale) {
 				continue
 			}
 			evidence = MapEvidenceTrace
@@ -797,9 +809,6 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 		}
 		if e.Manual {
 			evidence = MapEvidenceManual
-		}
-		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
-			link.Status = statusBad
 		}
 		if slices.Index(ranks, evidence) > slices.Index(ranks, link.Evidence) {
 			link.Evidence = evidence

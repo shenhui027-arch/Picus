@@ -260,6 +260,42 @@ func TestMapComponentsAndRoles(t *testing.T) {
 	}
 }
 
+func TestMapLinksPreferCurrentEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, relation, evidence, mode string
+		reverse                        bool
+		port                           int
+		ids                            []string
+	}{
+		{"current TCP first", relationTalksTo, MapEvidenceTCP, MapModeSync, true, 8443, []string{"e10", "e11"}},
+		{"current TCP last", relationTalksTo, MapEvidenceTCP, MapModeSync, false, 8443, []string{"e10", "e11"}},
+		{"current declaration on same edge", relationDependsOn, MapEvidenceDeclared, MapModeSync, false, 0, []string{"e10"}},
+		{"only historical trace", "", MapEvidenceTrace, MapModeAsync, false, 80, []string{"e10"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.node(1, MapKindService, "caller", 0)
+			f.node(2, MapKindService, "target", 0)
+			mapFixtureEdge(f, 10, 1, 2, relationDependsOn, "traces", map[string]any{"via": "messaging", "rate": 42.0, "port": 80})
+			f.snap.edges[0].LastSeen = f.snap.now.Add(-2 * staleAfter("traces"))
+			switch tc.relation {
+			case relationTalksTo:
+				f.edge(11, 1, 2, relationTalksTo, map[string]any{"port": 8443}, 0)
+			case relationDependsOn:
+				f.edge(11, 1, 2, relationDependsOn, map[string]any{"via": "declared"}, 0)
+			}
+			if tc.reverse {
+				slices.Reverse(f.snap.edges)
+			}
+			links := buildMap(build(f.snap, staleAfter, true, false), nil).Links
+			if len(links) != 1 || links[0].Evidence != tc.evidence || links[0].Mode != tc.mode ||
+				links[0].Port != tc.port || links[0].RPS != nil || links[0].ErrRate != nil || !slices.Equal(links[0].EdgeIDs, tc.ids) {
+				t.Fatalf("unexpected merged links: %+v", links)
+			}
+		})
+	}
+}
+
 func TestMapLinks(t *testing.T) {
 	f := newFixture()
 	f.node(1, MapKindService, "producer", 0)
