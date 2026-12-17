@@ -15,20 +15,28 @@ const surfaceId = 'ui';
 /** One protocol message as the processor takes it. */
 export type A2uiMessage = { version: '1.0' } & Record<string, unknown>;
 
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** The arguments of a show_ui call. */
 export interface UiArgs {
   components: Json[];
   data?: Json;
+  panel_id?: string;
+  presentation?: { version: 1; snapshots: Json };
 }
 
 /** The arguments of a show_ui step, or null when they are not an interface. */
 export function uiArgs(value: unknown): UiArgs | null {
-  if (!isObject(value) || !Array.isArray(value.components) || value.components.length === 0 || !value.components.every(isObject)) return null;
-  return { components: value.components, data: isObject(value.data) ? value.data : undefined };
+  if (!isObject(value) || !Array.isArray(value.components) || value.components.length === 0) return null;
+  const components = value.components.filter(isObject);
+  if (!components.length) return null;
+  const args: UiArgs = { components, data: isObject(value.data) ? value.data : undefined };
+  if (typeof value.panel_id === 'string' && value.panel_id.trim()) args.panel_id = value.panel_id;
+  const p = value.presentation;
+  if (isObject(p) && p.version === 1 && isObject(p.snapshots)) args.presentation = { version: 1, snapshots: p.snapshots };
+  return args;
 }
 
 /** The protocol messages that draw the interface: its surface, its components and their data. */
@@ -48,13 +56,14 @@ export function componentNames(args: UiArgs): string[] {
 
 /** Media must come from the console's own site: a path such as /api/v1/…, or for an image an embedded picture. */
 export function mediaAllowed(args: UiArgs): boolean {
+  const local = (url: string) => url.startsWith('/') && !url.startsWith('//') && !/[\s\\]/.test(url);
   return args.components.every(c => {
     if (!['Image', 'Video', 'AudioPlayer'].includes(String(c.component))) return true;
     const url = c.url;
     if (typeof url !== 'string') return false;
-    const sitePath = url.startsWith('/') && !url.startsWith('//') && !/[\s\\]/.test(url);
+    if (c.component === 'Video' && 'posterUrl' in c && (typeof c.posterUrl !== 'string' || !local(c.posterUrl))) return false;
     const picture = c.component === 'Image' && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(url);
-    return sitePath || picture;
+    return local(url) || picture;
   });
 }
 
@@ -114,6 +123,19 @@ export interface UiAction {
   /** What the button said it does, or its label. */
   label: string;
   context: Record<string, unknown>;
+  source?: {
+    step_id: number;
+    component_id: string;
+    panel_id?: string;
+    evidence: { component_id: string; source: string; start: number; end: number }[];
+  };
+}
+
+function isSource(value: unknown): value is NonNullable<UiAction['source']> {
+  return isObject(value) && Number.isSafeInteger(value.step_id) && typeof value.component_id === 'string' &&
+    (value.panel_id === undefined || typeof value.panel_id === 'string') &&
+    Array.isArray(value.evidence) && value.evidence.every(e => isObject(e) &&
+      typeof e.component_id === 'string' && typeof e.source === 'string' && Number.isSafeInteger(e.start) && Number.isSafeInteger(e.end));
 }
 
 const actionOpen = '```a2ui-action\n';
@@ -132,6 +154,7 @@ export function parseAction(content: string): UiAction | null {
     if (!isObject(value) || typeof value.name !== 'string') return null;
     return {
       name: value.name,
+      ...(isSource(value.source) && { source: value.source }),
       label: typeof value.label === 'string' ? value.label : value.name,
       context: isObject(value.context) ? value.context : {},
     };

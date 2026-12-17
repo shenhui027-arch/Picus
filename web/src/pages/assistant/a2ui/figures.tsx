@@ -1,8 +1,9 @@
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { seriesName } from '../../telemetry/metricsApi';
-import { chartRanges, lastValue, useSeries } from './ChartView';
+import { lastValue } from './ChartView';
+import { chartRanges, SnapshotNote, type Snapshot } from './evidence';
 
 /** Status tones as the model writes them, and their ink. */
 export type FigureTone = 'good' | 'warn' | 'bad' | 'neutral';
@@ -54,16 +55,10 @@ export function sparkPath(values: number[], width: number, height: number): { li
 }
 
 /** A figure with its recent trend: the latest value, the change over the window, and a small line. */
-export function Sparkline(props: SparklineProps) {
+export function Sparkline({ evidence, ...props }: SparklineProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const gradient = useId();
-  const live = !props.values?.length;
-  const result = useSeries(props.query, props.range, live);
-  const values = useMemo(() => {
-    if (!live) return props.values ?? [];
-    const first = result.data?.items[0];
-    return (first?.points ?? []).flatMap(p => (p[1] === null ? [] : [p[1]]));
-  }, [live, props.values, result.data]);
+  const values = props.values ?? evidence?.items[0].points.flatMap(([, v]) => v === null ? [] : [v]) ?? [];
   const path = sparkPath(values, 120, 40);
   const latest = values.at(-1);
   const change = values.length > 1 && values[0] !== 0 ? ((values[values.length - 1] - values[0]) / Math.abs(values[0])) * 100 : null;
@@ -80,7 +75,7 @@ export function Sparkline(props: SparklineProps) {
           {props.label && <span className="truncate text-xs text-muted">{props.label}</span>}
           <div className="flex items-center gap-2">
             <span className="picus-a2ui-figure text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
-              {latest === undefined ? (live && result.isPending ? '…' : '—') : figure(latest)}
+              {latest === undefined ? '—' : figure(latest)}
               {latest !== undefined && props.unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{props.unit}</span>}
             </span>
             {change !== null && Math.abs(change) >= 0.5 && (
@@ -102,10 +97,9 @@ export function Sparkline(props: SparklineProps) {
             <path d={path.area} fill={`url(#${gradient})`} />
             <path d={path.line} fill="none" stroke={ink} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </svg>
-        ) : (
-          <span className="h-10 text-[11px] leading-10 text-dim">{live && result.isError ? t('a2ui.chartFailed', { error: result.error.message }) : live && result.isPending ? '' : t('a2ui.chartEmpty')}</span>
-        )}
+        ) : latest !== undefined && <span className="text-xs text-dim">{t('a2ui.singleValue')}</span>}
       </div>
+      {props.query && <SnapshotNote evidence={evidence} />}
     </div>
   );
 }
@@ -122,6 +116,7 @@ export interface BarListProps {
   unit?: string;
   items?: BarListItem[];
   query?: string;
+  range?: Range;
   legend?: string;
   limit?: number;
   max?: number;
@@ -143,15 +138,14 @@ export function barRows(props: BarListProps, series: { labels: Record<string, st
         const value = lastValue(s.points);
         return value === null ? [] : [{ label: seriesName(props.legend ?? '', s.labels), value }];
       });
-  return [...rows].sort((a, b) => b.value - a.value).slice(0, Math.min(Math.max(props.limit ?? 8, 1), 20));
+  return [...rows].sort((a, b) => b.value - a.value).slice(0, props.limit ?? 8);
 }
 
 /** A ranking: one row per item with a bar in proportion to the largest, as for the busiest hosts. */
-export function BarList(props: BarListProps) {
+export function BarList({ evidence, ...props }: BarListProps & { evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
-  const live = !props.items?.length;
-  const result = useSeries(props.query, '15m', live);
-  const rows = barRows(props, live ? (result.data?.items ?? []) : null);
+  const rows = barRows(props, evidence?.items ?? null);
+  const total = props.items?.length ?? evidence?.items.length ?? 0;
   // A percentage is drawn against 100, so 86 % does not read as full; anything else against the largest.
   const percent = props.unit?.trim() === '%';
   const top = props.max ?? (percent ? 100 : Math.max(...rows.map(r => r.value), 0));
@@ -160,11 +154,7 @@ export function BarList(props: BarListProps) {
   return (
     <div className="flex min-w-[14rem] flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       {props.title && <span className="text-xs font-medium text-muted">{props.title}</span>}
-      {rows.length === 0 ? (
-        <p className="m-0 py-3 text-center text-xs text-dim">
-          {live && result.isPending ? '…' : live && result.isError ? t('a2ui.chartFailed', { error: result.error.message }) : t('a2ui.chartEmpty')}
-        </p>
-      ) : (
+      {rows.length > 0 && (
         <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
           {rows.map((row, index) => {
             const tone = row.tone ?? props.tone ?? 'neutral';
@@ -191,6 +181,8 @@ export function BarList(props: BarListProps) {
           })}
         </ol>
       )}
+      {total > rows.length && <span className="text-xs text-dim">{t('a2ui.topRows', { shown: rows.length, total })}</span>}
+      {props.query && <SnapshotNote evidence={evidence} />}
     </div>
   );
 }

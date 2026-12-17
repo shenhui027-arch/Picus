@@ -42,6 +42,7 @@ describe('mediaAllowed', () => {
     expect(mediaAllowed(one('Image', 'data:image/png;base64,AA=='))).toBe(true);
     expect(mediaAllowed(one('Image', 'https://evil.example/x.png'))).toBe(false);
     expect(mediaAllowed(one('Video', '//evil.example/x.mp4'))).toBe(false);
+    expect(mediaAllowed({ components: [{ component: 'Video', url: '/clip', posterUrl: '//evil.example/x' }] })).toBe(false);
     expect(mediaAllowed(one('Video', 'data:image/png;base64,AA=='))).toBe(false);
     expect(mediaAllowed(one('AudioPlayer', { '@path': '/u' }))).toBe(false);
   });
@@ -71,6 +72,11 @@ describe('actions', () => {
     const content = actionMessage(action);
     expect(content.startsWith('```a2ui-action\n')).toBe(true);
     expect(parseAction(content)).toEqual(action);
+    const source = {
+      step_id: 7, component_id: 'inspect', panel_id: 'cpu',
+      evidence: [{ component_id: 'plot', start: 10, end: 3610, source: 'Prometheus' }],
+    };
+    expect(parseAction(actionMessage({ ...action, source }))).toEqual({ ...action, source });
   });
 
   it('leaves typed messages alone', () => {

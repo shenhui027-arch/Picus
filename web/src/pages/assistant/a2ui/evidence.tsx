@@ -1,0 +1,50 @@
+import { createContext } from 'react';
+import { useTranslation } from 'react-i18next';
+import { z } from 'zod';
+import { formatDateTime } from '../../../lib/format';
+import { useA2uiReply } from './context';
+import type { Json, UiArgs } from './format';
+
+export const chartRanges = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 } as const;
+
+const snapshot = z.object({
+  start: z.number().int().nonnegative(),
+  end: z.number().int().max(8_640_000_000_000),
+  query: z.string().trim().min(1),
+  source: z.string().trim().min(1),
+  items: z.array(z.object({
+    labels: z.record(z.string()),
+    points: z.array(z.tuple([z.number().int(), z.number().finite().nullable()])).min(1).max(241),
+  })).min(1),
+});
+
+export type Snapshot = z.infer<typeof snapshot>;
+export const EvidenceContext = createContext(new Map<string, Snapshot>());
+
+/** Match by both component and request. Missing or invalid evidence never falls back to a live query. */
+export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
+  if (typeof c.id !== 'string' || typeof c.query !== 'string') return;
+  const parsed = snapshot.safeParse(args.presentation?.snapshots[c.id]);
+  if (!parsed.success) return;
+  const result = parsed.data;
+  const range = (c.range ?? '1h') as keyof typeof chartRanges;
+  if (result.query !== c.query.trim() || result.end - result.start !== chartRanges[range]) return;
+  if ((c.component === 'Sparkline' || c.kind === 'gauge' || c.kind === 'progress') && result.items.length !== 1) return;
+  for (const { points } of result.items) {
+    if (!points.some(([, v]) => v !== null)) return;
+    if (points.some(([t], i) => t < result.start * 1000 || t > result.end * 1000 || (i > 0 && t <= points[i - 1][0]))) return;
+  }
+  return result;
+}
+
+export function SnapshotNote({ evidence }: { evidence?: Snapshot }) {
+  const { t } = useTranslation('assistant');
+  const { timezone } = useA2uiReply();
+  if (!evidence) return <p className="m-0 py-2 text-xs text-muted">{t('a2ui.noSnapshot')}</p>;
+  const date = (seconds: number) => formatDateTime(seconds * 1000, timezone, { dateStyle: 'short', timeStyle: 'medium' });
+  return (
+    <span className="text-xs break-words text-dim">
+      {t('a2ui.snapshot', { source: evidence.source, start: date(evidence.start), end: date(evidence.end) })}
+    </span>
+  );
+}

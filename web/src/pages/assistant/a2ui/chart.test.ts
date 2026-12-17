@@ -24,7 +24,8 @@ describe('chartData', () => {
     expect(chartData({ kind: 'gauge', value: 73 }, null)!.field?.value).toBe(73);
     expect(chartData({ kind: 'gauge', value: 73 }, null)!.unit).toBe('%');
     expect(chartData({ kind: 'line', unit: 'percent', query: 'up' }, series)!.unit).toBe('%');
-    expect(chartData({ kind: 'progress', query: 'up', legend: '{{instance}}' }, series)!.field?.value).toBe(3);
+    expect(chartData({ kind: 'progress', query: 'up', legend: '{{instance}}' }, series.slice(0, 1))!.field?.value).toBe(3);
+    expect(chartData({ kind: 'progress', query: 'up' }, series)).toBeNull();
     expect(chartData({ kind: 'gauge' }, null)).toBeNull();
   });
 });
