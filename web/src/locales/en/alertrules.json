@@ -291,7 +291,7 @@
         "baselineWindowRange": "Must be 1h–7d",
         "baselineWindowGrowthRange": "Growth baseline window must be 1d–7d",
         "quantileRange": "Must be between 0 and 1",
-        "coverageRange": "Must be > 0.00% and ≤ 100.00%",
+        "coverageRange": "Must be > 0% and ≤ 100%",
         "excludeRecentRange": "Must be ≥ duration and < baseline window",
         "excludeRecentGrowth": "Must be at least the growth window",
         "seasonalWindowRange": "Must be 10m–6h",

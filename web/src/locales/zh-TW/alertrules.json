@@ -291,7 +291,7 @@
         "baselineWindowRange": "須在 1h 到 7d 之間",
         "baselineWindowGrowthRange": "增長類基線視窗須在 1d 到 7d 之間",
         "quantileRange": "須大於 0 且小於 1",
-        "coverageRange": "須大於 0 且不超過 100.00%",
+        "coverageRange": "須大於 0 且不超過 100%",
         "excludeRecentRange": "須不短於持續時長且短於基線視窗",
         "excludeRecentGrowth": "增長類的近期排除時間須不短於增長視窗",
         "seasonalWindowRange": "須在 10m 到 6h 之間",
