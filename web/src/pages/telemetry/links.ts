@@ -55,6 +55,12 @@ function withWindow(params: URLSearchParams, window: FixedWindow | undefined, se
   return params;
 }
 
+/** Open the operational map in the incident's observation window, not the report selector's scope. */
+export function incidentTopologyHref(incidentId: number | string, search: URLSearchParams) {
+  const { interval, seconds } = observationWindow(search);
+  return `/topology?${withWindow(new URLSearchParams({ incident: String(incidentId) }), interval, seconds)}`;
+}
+
 export function scopedLogsHref(scope: ServiceIdentity & FixedWindow & { service?: string; host?: string }, seconds?: number): string {
   const params = new URLSearchParams({ tab: 'logs' });
   if (scope.service) params.set('service', scope.service);

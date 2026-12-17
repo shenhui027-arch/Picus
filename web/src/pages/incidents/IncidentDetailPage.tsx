@@ -43,7 +43,7 @@ import { ReportPanel } from '../investigate/ReportPanel';
 import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
-import { observationWindow } from '../telemetry/links';
+import { incidentTopologyHref } from '../telemetry/links';
 import { useSilences } from '../silences/api';
 import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
 import { AlertsPanel } from './AlertList';
@@ -60,7 +60,7 @@ import {
   type TimelineEntry,
 } from './api';
 import { FlappingBadge, GroupPanel, MoveGroupDialog } from './group';
-import { GroupImpact } from './Impact';
+import { GroupImpact, impactEntries } from './Impact';
 import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -381,15 +381,7 @@ function HeaderActions({
             <BellOff size={14} aria-hidden />
             <span>{tSilence('button.label')}</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => {
-            const query = new URLSearchParams({ incident: String(incident.id) });
-            const { interval, seconds } = observationWindow(params);
-            if (interval) {
-              query.set('from', String(interval.from));
-              query.set('to', String(interval.to));
-            } else if (seconds) query.set('range', String(seconds));
-            void navigate(`/topology?${query}`);
-          }}>
+          <DropdownMenuItem onSelect={() => void navigate(incidentTopologyHref(incident.id, params))}>
             <Network size={14} aria-hidden />
             <span>{t('detail.topology')}</span>
           </DropdownMenuItem>
@@ -508,6 +500,7 @@ export function IncidentDetailPage() {
   const duration = formatDuration(incidentDuration(incident));
   const over = incident.status === 'resolved' || incident.status === 'closed';
   const stillFiring = over && incident.firing_count > 0;
+  const impactCount = impactEntries(group?.impact ?? null).length;
 
   return (
     <div className="incident-detail">
@@ -571,6 +564,12 @@ export function IncidentDetailPage() {
                   <span className="sr-only">{t('detail.assignee')} </span>
                   {assigneeName(incident) || t('unassigned')}
                 </span>
+                {impactCount > 0 && params.get('tab') !== postmortemTab && (
+                  <a className="inline-flex items-center gap-1 text-accent-fg hover:underline" href="#incident-impact">
+                    <Network size={13} aria-hidden />
+                    {t(group?.impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: impactCount })}
+                  </a>
+                )}
                 <RunbookLinks alerts={alerts} />
                 {params.get('tab') !== postmortemTab && (
                   <a className="incident-jump" href="#incident-activity"><History size={13} aria-hidden />{t('detail.timeline.title')}</a>

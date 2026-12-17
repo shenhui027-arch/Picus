@@ -145,8 +145,8 @@
 }
 .incident-table .picus-td[align="center"] .incident-progress > * { max-width: 100%; }
 .incident-investigation:is(:hover, :focus-visible) { outline: 1px solid var(--color-accent-fg); }
-.incident-membership .picus-group-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.incident-membership .picus-group-meta { margin: 0; }
+.incident-membership .picus-group-count { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.incident-membership .picus-group-meta { margin-block-start: 6px; }
 .incident-membership .incident-member { padding-inline: 12px; }
 .incident-member-basis { overflow-wrap: anywhere; }
 
@@ -251,6 +251,9 @@
   padding: 14px var(--panel-gutter, 16px);
 }
 .incident-history .picus-timeline-item:not(:last-child) { padding-bottom: 16px; }
+.incident-history .picus-timeline-item { color: var(--color-muted); }
+.incident-context .ui-panel-heading { min-height: 48px; }
+.incident-context .ui-panel-heading > h2 { font-size: 14px; }
 .incident-history .picus-timeline-time {
   color: var(--color-muted);
   text-align: right;
@@ -309,8 +312,6 @@
 @container (max-width: 480px) {
   .incident-member { grid-template-columns: auto minmax(0, 1fr); padding-inline: 10px; }
   .incident-member-state { grid-column: 2; justify-content: flex-start; }
-  .incident-membership .picus-group-main { gap: 2px 10px; }
-  .incident-membership .picus-group-meta { flex-basis: 100%; }
   .incident-detail .picus-group-end {
     width: 100%;
     margin-inline-start: 0;
