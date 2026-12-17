@@ -145,6 +145,9 @@ func (n uiNode) check() error {
 				label := row["label"].(string)
 				series, _ := row["series"].(string)
 				value := row["value"].(float64)
+				if series == "" {
+					series = "value"
+				}
 				if pie {
 					series = ""
 					if value < 0 {
@@ -168,8 +171,15 @@ func (n uiNode) check() error {
 				return err
 			}
 			points, _ := c["points"].([]any)
+			seen := map[[2]string]bool{}
 			for i, p := range points {
-				if _, ok := p.(map[string]any)["value"]; !ok {
+				row := p.(map[string]any)
+				key := [2]string{fmt.Sprint(row["x"]), fmt.Sprint(row["y"])}
+				if seen[key] {
+					return fmt.Errorf("%s.points[%d] 热力图坐标重复，请先聚合", n.path, i)
+				}
+				seen[key] = true
+				if _, ok := row["value"]; !ok {
 					return fmt.Errorf("%s.points[%d].value 热力图缺少数值", n.path, i)
 				}
 			}
@@ -184,7 +194,18 @@ func (n uiNode) check() error {
 	case "Sparkline":
 		return n.source("query", "values")
 	case "BarList":
-		return n.source("query", "items")
+		if err := n.source("query", "items"); err != nil {
+			return err
+		}
+		items, _ := c["items"].([]any)
+		seen := map[string]bool{}
+		for i, item := range items {
+			label := strings.TrimSpace(item.(map[string]any)["label"].(string))
+			if seen[label] {
+				return fmt.Errorf("%s.items[%d] 排行名称重复，请区分名称", n.path, i)
+			}
+			seen[label] = true
+		}
 	case "Timeline":
 		if err := n.source("incident", "items"); err != nil {
 			return err
@@ -212,9 +233,15 @@ func (n uiNode) check() error {
 			}
 			ids[id] = true
 		}
+		edges := map[[2]string]bool{}
 		for i, edge := range c["edges"].([]any) {
 			e := edge.(map[string]any)
 			from, to := e["from"].(string), e["to"].(string)
+			key := [2]string{from, to}
+			if from == to || edges[key] {
+				return fmt.Errorf("%s.edges[%d] 无法区分自环或重复连线", n.path, i)
+			}
+			edges[key] = true
 			if !ids[from] || !ids[to] {
 				return fmt.Errorf("%s.edges[%d] 连线 %s→%s 指向不存在的节点", n.path, i, from, to)
 			}

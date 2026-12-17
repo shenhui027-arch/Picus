@@ -29,6 +29,9 @@ func hasFrozenFigures(panels []uiPanel) bool {
 
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
 	for _, panel := range p.panels {
+		if len(panel.evidence.ScopeConflicts) > 0 {
+			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史指标未区分入站请求与其他 Span，请核对统计口径后重新生成"}
+		}
 		if len(panel.conflicts) > 0 {
 			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史服务错误率排行与明细表不一致，请重新生成回复后再转换"}
 		}

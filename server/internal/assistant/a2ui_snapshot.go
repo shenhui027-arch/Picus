@@ -18,10 +18,11 @@ const (
 )
 
 type uiPresentation struct {
-	Conflicts []string                    `json:"ranking_conflicts,omitempty"`
-	Rankings  map[string]uiServiceRanking `json:"service_rankings,omitempty"`
-	Version   int                         `json:"version"`
-	Snapshots map[string]uiSnapshot       `json:"snapshots"`
+	ScopeConflicts []string                    `json:"scope_conflicts,omitempty"`
+	Conflicts      []string                    `json:"ranking_conflicts,omitempty"`
+	Rankings       map[string]uiServiceRanking `json:"service_rankings,omitempty"`
+	Version        int                         `json:"version"`
+	Snapshots      map[string]uiSnapshot       `json:"snapshots"`
 }
 
 type uiSnapshot struct {
@@ -62,7 +63,7 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs
 		}
 		_ = json.Unmarshal(component["kind"], &kind)
 		_ = json.Unmarshal(component["range"], &span)
-		seconds := map[string]int64{"": 3600, "15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}[span]
+		seconds := uiRangeSeconds(span)
 		key := window{query, end - seconds}
 		if read == nil {
 			if m.metrics == nil {
@@ -83,35 +84,10 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs
 			snapshot = uiSnapshot{Start: key.start, End: end, Query: query, Source: "Prometheus", Items: items}
 			cache[key] = snapshot
 		}
-		if len(snapshot.Items) > 1 && (name == "Sparkline" || kind == "gauge" || kind == "progress") {
-			return nil, &agent.UserError{Message: fmt.Sprintf("界面未显示，components[%d] 只能显示一条序列，请用聚合或筛选减少序列", i)}
-		}
-		if kind == "bar" || kind == "stacked_bar" || kind == "pie" || kind == "donut" {
-			var legend string
-			_ = json.Unmarshal(component["legend"], &legend)
-			labels := map[string]bool{}
-			positive := false
-			for _, series := range snapshot.Items {
-				label := displayLegend(legend, series.Labels)
-				if labels[label] {
-					return nil, &agent.UserError{Message: fmt.Sprintf("components[%d] 产生同名序列，请调整图例或聚合查询", i)}
-				}
-				labels[label] = true
-				if kind == "pie" || kind == "donut" {
-					for j := len(series.Points) - 1; j >= 0; j-- {
-						if value, ok := series.Points[j][1].(float64); ok {
-							if value < 0 {
-								return nil, &agent.UserError{Message: "饼图不能包含负数，请换用柱状图"}
-							}
-							positive = positive || value > 0
-							break
-						}
-					}
-				}
-			}
-			if (kind == "pie" || kind == "donut") && !positive {
-				return nil, &agent.UserError{Message: "各项均为零，无法计算占比，请换用柱状图"}
-			}
+		var legend string
+		_ = json.Unmarshal(component["legend"], &legend)
+		if err := validateSnapshotSeries(name, kind, legend, snapshot); err != nil {
+			return nil, &agent.UserError{Message: fmt.Sprintf("界面未显示，components[%d]：%s", i, err)}
 		}
 		presentation.Snapshots[id] = snapshot
 	}
@@ -123,4 +99,48 @@ func (m *Module) snapshotUI(ctx context.Context, user auth.User, args showUIArgs
 		return nil, &agent.UserError{Message: "界面快照过大，请减少组件或用聚合减少序列后重试"}
 	}
 	return out, nil
+}
+
+func uiRangeSeconds(span string) int64 {
+	return map[string]int64{"": 3600, "15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}[span]
+}
+
+// Trends can have gaps. A comparison or current reading must use the actual
+// endpoint of this range, never the last available sample of each series.
+func validateSnapshotSeries(name, kind, legend string, snap uiSnapshot) error {
+	single := name == "Sparkline" || kind == "gauge" || kind == "progress"
+	if len(snap.Items) == 0 || len(snap.Items) > a2uiMaxSeries || single && len(snap.Items) != 1 {
+		return fmt.Errorf("序列数量不符合要求，请调整聚合或筛选条件")
+	}
+	pie := kind == "pie" || kind == "donut"
+	current := pie || name == "BarList" || kind == "bar" || kind == "stacked_bar" || kind == "gauge" || kind == "progress"
+	labels := map[string]bool{}
+	positive := false
+	for _, series := range snap.Items {
+		label := displayLegend(legend, series.Labels)
+		if labels[label] {
+			return fmt.Errorf("产生同名序列，请调整图例或聚合查询")
+		}
+		labels[label] = true
+		if !current {
+			continue
+		}
+		if len(series.Points) == 0 {
+			return fmt.Errorf("缺少采样数据")
+		}
+		last := series.Points[len(series.Points)-1]
+		// The reader supplies int64, while persisted JSON decodes to float64.
+		value, ok := last[1].(float64)
+		if !ok || (last[0] != snap.End*1000 && last[0] != float64(snap.End*1000)) {
+			return fmt.Errorf("时间窗口结束时缺少有效样本，请调整查询或改用趋势图")
+		}
+		if pie && value < 0 {
+			return fmt.Errorf("饼图不能包含负数，请换用柱状图")
+		}
+		positive = positive || value > 0
+	}
+	if pie && !positive {
+		return fmt.Errorf("各项均为零，无法计算占比，请换用柱状图")
+	}
+	return nil
 }
