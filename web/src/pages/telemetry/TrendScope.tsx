@@ -32,6 +32,8 @@ export function useTrendBrush(metric: string, name: string, points: Point[], for
     ranges,
     onClear: pick.clear,
     onSelect(from, to, append) {
+      const present = ([at, value]: Point) => at >= from && at <= to && value != null && Number.isFinite(value);
+      if (!points.some(present) && !failures?.some(present)) return;
       const range: [number, number] = [from, to];
       const key = JSON.stringify([nodeId ?? 'overview', metric, from, to]);
       // Capture the displayed measurements now. Polling must not change an existing attachment.

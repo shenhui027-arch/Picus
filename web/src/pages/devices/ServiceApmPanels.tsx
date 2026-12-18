@@ -259,6 +259,7 @@ export function ServiceLatencyGrid({
     retry: false,
   });
 
+  const subject = [selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ');
   const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
 
   const throughputSeries = useMemo(() => requestRateSeries(query.data, {
@@ -330,7 +331,7 @@ export function ServiceLatencyGrid({
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
-          <TimeSeriesChart title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
       </Panel>
 
@@ -340,7 +341,7 @@ export function ServiceLatencyGrid({
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
-          <TimeSeriesChart title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          <TimeSeriesChart subject={subject} title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
       </Panel>
 
@@ -351,7 +352,7 @@ export function ServiceLatencyGrid({
           </div>
         ) : (
           <LatencyHeatmap
-            subject={[selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ')}
+            subject={subject}
             buckets={query.data.heatmap}
             window={query.data.window}
             stepSec={query.data.step}
@@ -385,6 +386,7 @@ export function ServiceLatencyGrid({
           </div>
         ) : (
           <TimeSeriesChart
+            subject={subject}
             title={t('service.apm.charts.errorAndApdex')}
             series={qualitySeries}
             unit="ratio"

@@ -110,6 +110,7 @@ const maxTooltipItems = 8;
 /** `legend` false leaves out the series list (a single series its caption already names). */
 export function TimeSeriesChart({
   title,
+  subject,
   series,
   unit,
   y2Unit,
@@ -121,6 +122,7 @@ export function TimeSeriesChart({
   onZoom,
 }: {
   title: string;
+  subject?: string;
   series: ChartSeries[];
   unit: string;
   y2Unit?: string;
@@ -344,7 +346,7 @@ export function TimeSeriesChart({
           style={{ height }}
         />
         {overlay && createPortal(
-          <RangePick source={`series:${title}`} title={title} timeZone={timeZone} style={{ inset: 0 }}
+          <RangePick source={`series:${subject ?? ''}:${title}`} title={[subject, title].filter(Boolean).join(' · ')} timeZone={timeZone} style={{ inset: 0 }}
             start={range.start * 1000} end={range.end * 1000}
             zoom={onZoom && ((from, to) => onZoom({ start: Math.floor(from / 1000), end: Math.ceil(to / 1000) }))}
             summarize={(from, to) => {

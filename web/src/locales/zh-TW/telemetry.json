@@ -1,8 +1,6 @@
 {
   "traffic": {
     "summary": "{{valid}} / {{count}} 個取樣點 · 最低 {{low}} · 最高 {{high}} · 末值 {{last}}",
-    "selected": "已選擇 {{count}} 個區間",
-    "removeRange": "移除選區",
     "limit": "已達選區上限",
     "rps": "請求速率",
     "errorRate": "錯誤率",

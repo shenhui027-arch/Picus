@@ -1,8 +1,6 @@
 {
   "traffic": {
     "summary": "{{valid}} / {{count}} samples · Min {{low}} · Max {{high}} · Last {{last}}",
-    "selected": "{{count}} intervals selected",
-    "removeRange": "Remove selection",
     "limit": "Selection limit reached",
     "rps": "Request rate",
     "errorRate": "Error rate",

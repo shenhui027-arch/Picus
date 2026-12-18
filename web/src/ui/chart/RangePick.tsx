@@ -99,7 +99,7 @@ export function RangePick(props: RangePickProps) {
   const pct = (ms: number) => (ms - start) * 100 / (end - start);
   const stripe = 'absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15';
   return (
-    <span aria-hidden className="pointer-events-none absolute overflow-hidden" style={props.style} ref={layer}>
+    <span aria-hidden data-export-hide="" className="pointer-events-none absolute overflow-hidden print:hidden" style={props.style} ref={layer}>
       {pick.items.map(item => {
         if (!item.range) return null;
         const [from, to] = item.range;
