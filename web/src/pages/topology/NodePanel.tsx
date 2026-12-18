@@ -19,6 +19,7 @@ import { catalogEntry, useCatalog } from './catalog';
 import { iconForKey } from './icons';
 import { motionMs } from './motion';
 import { ComponentPack, MetricChart } from './ComponentPack';
+import { ResourceTrends } from './ResourceTrends';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, nodeDisplayName, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { goneState, impactStatusClass, layerOrder, statusLabelKey, statusTone } from './labels';
@@ -592,6 +593,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         </div>
       )}
 
+      {(node.kind === 'service' || node.kind === 'container' || node.kind === 'middleware') && (
+        <ResourceTrends key={node.id} nodeId={node.id} />
+      )}
       {node.kind === 'container' && node.attrs && (
         <div className={section}>
           <ContainerFacts attrs={node.attrs} />

@@ -71,10 +71,14 @@ func (m *Module) recordResources(device int64, containers []edgeproto.Container,
 	}
 	for _, c := range containers {
 		if c.State != "running" || c.Runtime == "" || c.ID == "" || c.SampledAt == nil ||
-			c.SampledAt.Before(cutoff) || c.SampledAt.After(now) || (c.StartedAt != nil && c.SampledAt.Before(*c.StartedAt)) {
+			c.SampledAt.Before(cutoff) || c.SampledAt.After(now.Add(5*time.Second)) || (c.StartedAt != nil && c.SampledAt.Before(*c.StartedAt)) {
 			continue
 		}
 		point := resourcePoint{At: c.SampledAt.UTC()}
+		// A slightly fast Edge clock must not lose every sample or create a future bucket.
+		if point.At.After(now) {
+			point.At = now.UTC()
+		}
 		if c.CPUCores != nil && *c.CPUCores >= 0 && !math.IsInf(*c.CPUCores, 0) {
 			cpu := *c.CPUCores
 			point.CPUCores = &cpu
