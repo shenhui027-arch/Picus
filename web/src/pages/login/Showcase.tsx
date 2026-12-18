@@ -332,9 +332,21 @@ export function Showcase() {
   const held = hover || focused;
 
   useEffect(() => {
-    if (held || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = setTimeout(() => setActive(current => (current + 1) % scenes.length), scenes[active].dwell);
-    return () => clearTimeout(timer);
+    if (held) return;
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!motion.matches) {
+        timer = window.setTimeout(() => setActive(current => (current + 1) % scenes.length), scenes[active].dwell);
+      }
+    };
+    schedule();
+    motion.addEventListener('change', schedule);
+    return () => {
+      window.clearTimeout(timer);
+      motion.removeEventListener('change', schedule);
+    };
   }, [active, held]);
 
   return (

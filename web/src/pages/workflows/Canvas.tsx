@@ -180,7 +180,7 @@ function ZoomButtons({ onFit }: { onFit: () => void }) {
   const { t } = useTranslation('workflows');
   const flow = useReactFlow();
   return (
-    <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg shadow-black/30">
+    <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel shadow-float">
       <Tooltip content={t('canvas.zoomIn')} side="right">
         <IconButton size="md" tooltip={false} label={t('canvas.zoomIn')} className="rounded-none border-b border-line text-muted" onClick={() => void flow.zoomIn(viewMotion())}><Plus size={15} aria-hidden /></IconButton>
       </Tooltip>
