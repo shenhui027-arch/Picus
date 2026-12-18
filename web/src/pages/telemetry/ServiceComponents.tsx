@@ -318,7 +318,7 @@ function CategoryCell({ category, items, total, onOpen }: { category: Category; 
           <Count value={items.length} className={`text-xl font-semibold leading-7 tabular-nums ${alarm ? 'text-bad-text' : 'text-fg'}`} />
           {items.length !== total && <span className="text-xs tabular-nums text-dim">/{total}</span>}
         </span>
-        <StackBar className="min-w-8 flex-1" segments={[
+        <StackBar subject={t(`services.components.groups.${category}`)} className="min-w-8 flex-1" segments={[
           { label: t('services.liveness.down'), value: counts.down, tone: 'bad' },
           { label: t('services.liveness.partial'), value: counts.partial, tone: 'warn' },
           { label: t('services.liveness.up'), value: counts.up, tone: 'ok' },

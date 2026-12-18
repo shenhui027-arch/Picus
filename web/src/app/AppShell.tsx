@@ -18,6 +18,7 @@ import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, useSy
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
+import { ChartWorkspace } from '../ui/chart/ChartWorkspace';
 import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { useConversations } from '../pages/assistant/api';
@@ -523,7 +524,7 @@ export function AppShell({ user }: { user: User }) {
         <main ref={content} className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
           <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={pathname}>
-              <Outlet />
+              <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>
             </ErrorBoundary>
           </div>
         </main>

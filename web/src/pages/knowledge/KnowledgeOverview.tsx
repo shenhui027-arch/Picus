@@ -103,7 +103,7 @@ export function KnowledgeOverview() {
               value={s ? formatNumber(docs) : '—'}
               unit={s ? t('overview.docUnit') : undefined}
               live={docs > 0}
-              visual={docs > 0 && <Donut segments={typeSegments} size={52} />}
+              visual={docs > 0 && <Donut subject={t('overview.composition')} segments={typeSegments} size={52} />}
               detail={
                 !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
               }
@@ -136,7 +136,7 @@ export function KnowledgeOverview() {
               value={repos.data ? repoItems.length : '—'}
               unit={repos.data ? t('overview.repoUnit') : undefined}
               live={repoItems.length > 0}
-              visual={repoItems.length > 0 && <Donut segments={repoSegments} size={52} />}
+              visual={repoItems.length > 0 && <Donut subject={t('tabs.repos')} segments={repoSegments} size={52} />}
               detail={repos.data && repoItems.length === 0 ? t('repos.empty') : repoItems.map(repo => repo.name).join(' · ')}
               footer={lastSynced ? <>{t('overview.lastSynced')} · <Ago at={lastSynced} timezone={timezone} /></> : null}
               action={t('common:overview.enter')}
@@ -186,7 +186,7 @@ export function KnowledgeOverview() {
           {docs > 0 && s && (
             <Panel title={t('overview.composition')}>
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-4 p-3">
-                <Donut segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
+                <Donut subject={t('overview.composition')} segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
                 <ul className="-my-1 flex min-w-0 flex-[1_1_180px] flex-col">
                   {docTypes.map(type => (
                     <li key={type}>

@@ -148,9 +148,9 @@ function HostsOverviewPanel({
                 </TagCell>
                 {metrics ? (
                   <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
-                    <Meter label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
-                    <Meter label={t('overview.dashboard.mem')} value={metrics.memory_percent} />
-                    <Meter label={t('overview.dashboard.disk')} value={metrics.disk_percent} />
+                    <Meter subject={device.name} label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
+                    <Meter subject={device.name} label={t('overview.dashboard.mem')} value={metrics.memory_percent} />
+                    <Meter subject={device.name} label={t('overview.dashboard.disk')} value={metrics.disk_percent} />
                   </span>
                 ) : (
                   <span className="col-span-full text-xs text-muted @[520px]:col-auto @[520px]:text-right @[680px]:col-span-2">
@@ -227,7 +227,7 @@ function SecurityFindingsPanel({
       }
     >
       <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-3">
-        <StackBar segments={levelSegments} />
+        <StackBar subject={t('overview.dashboard.securityFindingsTitle')} segments={levelSegments} />
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {total > sorted.length && (
             <span className="text-xs tabular-nums text-muted">{t('overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>

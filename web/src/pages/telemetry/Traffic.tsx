@@ -7,7 +7,7 @@ import { EChart } from '../../ui/chart/EChart';
 import { readChartTheme } from '../../ui/chart/theme';
 import { usePaletteKey } from '../../ui/useColorMode';
 import { formatTime, formatUnit, useAutoRefresh, useTimeRange, type TimeRange, type TraceMetricNames } from './common';
-import { TrendActions, TrendScope, useTrendBrush } from './TrendScope';
+import { TrendScope, useTrendBrush } from './TrendScope';
 import { rangeQuery } from './metricsApi';
 import { failureRates, samples, trafficQueries, type Metric, type Scope } from './trafficSeries';
 
@@ -138,7 +138,6 @@ export function TrafficChart({ traffic, title }: { traffic: Traffic; title: stri
       </div>
     </header>
     <div className="min-h-0 flex-1 pt-1"><Plot traffic={traffic} /></div>
-    <TrendActions group="traffic" />
   </div></TrendScope>;
 }
 
@@ -175,6 +174,5 @@ export function ServiceTraffic({ service, namespace, environment, metrics, secon
       })}
     </div>
     <div key={metric} className="page-enter h-32"><Plot traffic={traffic} metric={metric} /></div>
-    <TrendActions group="traffic" />
   </div>;
 }

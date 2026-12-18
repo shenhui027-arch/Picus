@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 export type ChartItem = { key: string; label: string; detail: string; range?: readonly [number, number] };
 type Action = { label: string; run: () => void };
@@ -60,4 +60,26 @@ export function ChartSelectionProvider({ scope, limit, children, renderControls 
 }) {
   const store = useMemo(() => createSelection(limit), [scope, limit]);
   return <Context.Provider value={store}>{children}<Controls store={store} render={renderControls} /></Context.Provider>;
+}
+
+export function useChartMark(subject?: string, source = subject) {
+  const pick = useChartPick('mark:' + source);
+  return (key: string, detail: string) => {
+    if (!subject || !pick.enabled) return {};
+    function activate(e: MouseEvent | KeyboardEvent) {
+      e.preventDefault();
+      e.stopPropagation();
+      pick.select({ key, label: subject + (key === subject ? '' : ' · ' + key), detail }, e.shiftKey);
+    }
+    const selected = pick.items.some(item => item.key === key);
+    return {
+      role: 'button', tabIndex: 0, 'aria-label': subject + ' · ' + detail, 'aria-pressed': selected,
+      onClick: activate,
+      onKeyDown(e: KeyboardEvent) { if (e.key === 'Enter' || e.key === ' ') activate(e); },
+      onContextMenu(e: MouseEvent) {
+        if (!e.altKey) return;
+        e.preventDefault(); e.stopPropagation(); pick.clear();
+      },
+    };
+  };
 }

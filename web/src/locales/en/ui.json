@@ -1,4 +1,5 @@
 {
+  "chart": {"zoomIn": "Zoom to selection", "picked": "{{count}} selected", "undo": "Undo last selection", "clear": "Clear selections"},
   "pagination": {
     "label": "Pagination",
     "range": "{{from, number}}–{{to, number}} of {{total, number}}",

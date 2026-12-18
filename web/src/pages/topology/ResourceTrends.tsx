@@ -1,4 +1,3 @@
-import { TrendActions } from '../telemetry/TrendScope';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
@@ -111,7 +110,6 @@ function ResourcePlot({ data }: { data: Resources }) {
           <span className="absolute inset-x-2 top-0 hidden rounded-md border border-line bg-panel px-2 py-1 text-xs peer-focus-visible:block">{readout}</span>
         </> : <div role="status" className="grid h-full place-items-center text-xs text-muted">{t('history.noSamples')}</div>}
       </div>
-      <TrendActions group="resources" />
     </div>
   );
 }

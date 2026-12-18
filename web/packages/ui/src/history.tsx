@@ -1,3 +1,4 @@
+import { useChartPick } from './chartSelection.js';
 import { useState, type ReactNode } from 'react';
 import { Segmented, type SegmentedProps } from './controls.js';
 import { StatusDot, Table, TableScroll, TBody, Td, Th, THead, Tr, type SortDirection, type Tone } from './data.js';
@@ -7,6 +8,8 @@ import { cx } from './cx.js';
 export type TrendPoint = readonly [time: number, value: number | null];
 export interface TrendLineProps {
   label: string;
+  subject?: string;
+  describeTime?: (timestamp: number) => string;
   /** Ascending timestamps, in the same units as range and step. */
   points: readonly TrendPoint[];
   range: readonly [number, number];
@@ -20,8 +23,10 @@ export interface TrendLineProps {
 }
 
 /** A compact, inspectable series. Omitted samples and explicit nulls both break the line. */
-export function TrendLine({ label, points, range: [start, end], step, formatTime, formatValue, missing, gapLabel, bounds }: TrendLineProps) {
+export function TrendLine({ subject, describeTime, label, points, range: [start, end], step, formatTime, formatValue, missing, gapLabel, bounds }: TrendLineProps) {
   const [selected, setSelected] = useState<number | null>(null);
+  const pick = useChartPick(JSON.stringify(['history', subject, label]));
+  const [drag, setDrag] = useState<readonly [number, number] | null>(null);
   const samples = points.filter(([at]) => at >= start && at <= end);
   const observed = samples.filter((point): point is readonly [number, number] => point[1] !== null && Number.isFinite(point[1]));
   if (!observed.length) return <div className="picus-trend-empty">{label} · {missing}</div>;
@@ -45,12 +50,32 @@ export function TrendLine({ label, points, range: [start, end], step, formatTime
   const index = Math.min(selected ?? observed.length - 1, observed.length - 1);
   const [at, value] = observed[index];
   const gaps = lines.length > 1 || samples.length !== observed.length || observed[0][0] - start >= step || end - observed[observed.length - 1][0] >= step;
+  const interactive = !!subject && pick.enabled;
+  function nearest(clientX: number, input: HTMLInputElement) {
+    const rect = input.getBoundingClientRect();
+    const time = start + (clientX - rect.left) / rect.width * (end - start);
+    return observed.reduce((best, [t], i) => Math.abs(t - time) < Math.abs(observed[best][0] - time) ? i : best, 0);
+  }
+  function choose(a: number, b: number, append: boolean) {
+    if (!interactive) return;
+    const range = [Math.min(a, b), Math.max(a, b)] as const;
+    const rows = observed.filter(([t]) => t >= range[0] && t <= range[1]);
+    if (!rows.length) return;
+    const describe = describeTime ?? formatTime;
+    const limits = rows.map(([, v]) => v);
+    const detail = rows.length === 1 ? describe(rows[0][0]) + ' · ' + formatValue(rows[0][1])
+      : `${describe(range[0])} – ${describe(range[1])} · n=${rows.length} · min=${formatValue(Math.min(...limits))} · max=${formatValue(Math.max(...limits))}`;
+    pick.select({ key: range.join(':'), label: subject + ' · ' + label, detail, range }, append);
+  }
   const readout = `${formatTime(at)} · ${formatValue(value)}`;
   return (
     <div className="picus-trend">
       <div className="picus-trend-caption"><span>{label}</span><span>{readout}</span></div>
       <div className="picus-trend-plot">
         <svg viewBox="0 0 240 48" aria-hidden preserveAspectRatio="none" fill="none">
+          {interactive && [...pick.items.map(item => item.range), drag].map((band, i) => band &&
+            <rect key={i} data-export-hide="" x={x(Math.min(...band))} y="0" height="48"
+              width={Math.max(2, Math.abs(x(band[1]) - x(band[0])))} fill="currentColor" opacity=".18" />)}
           <path d="M0 43H240" stroke="var(--picus-line)" vectorEffect="non-scaling-stroke" />
           <path d={lines.map(line => line.includes('L') ? line : line + 'h0.01').join('')} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </svg>
@@ -58,12 +83,28 @@ export function TrendLine({ label, points, range: [start, end], step, formatTime
         <input type="range" aria-label={label} min={0} max={observed.length - 1}
           value={index}
           aria-valuetext={readout} onChange={event => setSelected(Number(event.target.value))}
-          onPointerMove={event => {
-            if (event.pointerType !== 'mouse') return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            const time = start + (event.clientX - rect.left) / rect.width * (end - start);
-            setSelected(observed.reduce((nearest, [t], index) => Math.abs(t - time) < Math.abs(observed[nearest][0] - time) ? index : nearest, 0));
+          onPointerDown={e => {
+            if (!interactive || !e.isPrimary || e.button !== 0 || e.pointerType === 'touch') return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            const time = observed[nearest(e.clientX, e.currentTarget)][0];
+            setDrag([time, time]);
           }}
+          onPointerMove={e => {
+            if (e.pointerType === 'touch') return;
+            const i = nearest(e.clientX, e.currentTarget);
+            setSelected(i);
+            if (drag) setDrag([drag[0], observed[i][0]]);
+          }}
+          onPointerUp={e => {
+            if (drag && e.button === 0) choose(drag[0], observed[nearest(e.clientX, e.currentTarget)][0], e.shiftKey);
+            setDrag(null);
+          }}
+          onLostPointerCapture={() => setDrag(null)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') choose(at, at, e.shiftKey);
+            if (e.key === 'Escape' && drag) { e.stopPropagation(); setDrag(null); }
+          }}
+          onContextMenu={e => { if (interactive && e.altKey) { e.preventDefault(); setDrag(null); pick.clear(); } }}
           onPointerLeave={event => { if (!event.currentTarget.matches(':focus-visible')) setSelected(null); }}
           onBlur={() => setSelected(null)} />
       </div>

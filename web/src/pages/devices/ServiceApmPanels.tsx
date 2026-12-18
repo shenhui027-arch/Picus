@@ -351,6 +351,7 @@ export function ServiceLatencyGrid({
           </div>
         ) : (
           <LatencyHeatmap
+            subject={[selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ')}
             buckets={query.data.heatmap}
             window={query.data.window}
             stepSec={query.data.step}

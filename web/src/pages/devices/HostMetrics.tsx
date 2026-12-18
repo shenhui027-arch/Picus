@@ -88,7 +88,7 @@ export function ObjectMetrics({ object, title, target, range, onRetry }: { objec
   return <HomePanel title={title}>{body}</HomePanel>;
 }
 
-function HostTrend({ panel, sel, range, mount }: { panel: MetricPanel; sel: string; range: TimeRange; mount?: string }) {
+function HostTrend({ subject, panel, sel, range, mount }: { subject: string; panel: MetricPanel; sel: string; range: TimeRange; mount?: string }) {
   const jump = useAssetJump();
   const { t } = useTranslation(['devices', 'telemetry']);
   const timezone = useTimezone();
@@ -107,7 +107,7 @@ function HostTrend({ panel, sel, range, mount }: { panel: MetricPanel; sel: stri
   const series = candidates[0];
   return (
     <div className="min-w-0">
-      <TrendLine label={series?.labels.mountpoint ? t('detail.diskAt', { mountpoint: series.labels.mountpoint }) : label}
+      <TrendLine subject={subject} describeTime={at => new Date(at).toISOString()} label={series?.labels.mountpoint ? t('detail.diskAt', { mountpoint: series.labels.mountpoint }) : label}
         points={series?.points ?? []} step={query.data.step * 1000} bounds={[0, 100]}
         range={[range.start * 1000, range.end * 1000]} gapLabel={t('history.gap')} missing={t('history.noSamples')}
         formatTime={at => formatTime(at, timezone, range.end - range.start >= 86400 ? 'date' : 'minute')}
@@ -132,7 +132,7 @@ function HostHistory({ device, range }: { device: Device; range: TimeRange }) {
     <div className="grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6">
       {hostPanels.slice(0, 3).map(id => {
         const panel = panels.data.items?.find(item => item.id === id && item.unit === 'percent');
-        return panel ? <HostTrend key={id} panel={panel} range={range} sel={bound.sel}
+        return panel ? <HostTrend subject={device.name} key={id} panel={panel} range={range} sel={bound.sel}
           mount={id === 'disk_usage' ? device.metrics?.disk_mountpoint : undefined} />
           : <span key={id} className="text-xs text-muted">{t('history.unsupported', { metric: t(`telemetry:metrics.panels.${id}`) })}</span>;
       })}

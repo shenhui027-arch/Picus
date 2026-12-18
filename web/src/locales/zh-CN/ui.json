@@ -1,4 +1,5 @@
 {
+  "chart": {"zoomIn": "缩放至选区", "picked": "已选择 {{count}} 项", "undo": "撤销上次选择", "clear": "清空选区"},
   "pagination": {
     "label": "分页",
     "range": "第 {{from, number}}–{{to, number}} 条，共 {{total, number}} 条",

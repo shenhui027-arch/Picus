@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { useChartMark } from '../../packages/ui/src/chartSelection.js';
 import { formatPercent } from '../lib/format';
 import type { Tone } from './Badge';
 
@@ -32,6 +33,7 @@ export function formatShare(value: number, total: number): string {
  * Its title lists every part, so the split can be read without the colors.
  */
 export function Donut({
+  subject,
   onSegment,
   segments,
   size = 56,
@@ -40,6 +42,7 @@ export function Donut({
   summary: summaryText,
   className = '',
 }: {
+  subject?: string;
   onSegment?: (index: number, shift: boolean) => void;
   segments: ChartSegment[];
   size?: number;
@@ -49,6 +52,7 @@ export function Donut({
   summary?: string;
   className?: string;
 }) {
+  const mark = useChartMark(subject);
   const parts = segments.filter(segment => segment.value > 0);
   const total = parts.reduce((sum, segment) => sum + segment.value, 0);
   const radius = (size - thickness) / 2;
@@ -59,7 +63,7 @@ export function Donut({
   const summary = summaryText ?? parts.map(segment => `${segment.label} ${segment.value}`).join(' · ');
 
   return (
-    <span className={`relative inline-grid shrink-0 place-items-center ${className}`} style={{ width: size, height: size }} role="img" aria-label={summary} title={summary}>
+    <span className={`relative inline-grid shrink-0 place-items-center ${className}`} style={{ width: size, height: size }} role={subject ? 'group' : 'img'} aria-label={summary} title={summary}>
       <span className="chart-ring-enter grid place-items-center">
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
         <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--color-panel-2)" strokeWidth={thickness} />
@@ -70,8 +74,8 @@ export function Donut({
             const circle = (
               <circle
                 key={segment.label}
-                onClick={onSegment && (event => onSegment(segments.indexOf(segment), event.shiftKey))}
-                style={onSegment ? { cursor: 'pointer' } : undefined}
+                {...(onSegment ? { onClick: (event: MouseEvent) => onSegment(segments.indexOf(segment), event.shiftKey) }
+                  : mark(segment.label, `${segment.label} · ${segment.value} / ${total} · ${formatShare(segment.value, total)}`))}
                 cx={size / 2}
                 cy={size / 2}
                 r={radius}
@@ -80,7 +84,7 @@ export function Donut({
                 strokeWidth={thickness}
                 strokeDasharray={`${dash} ${circumference - dash}`}
                 strokeDashoffset={-offset}
-                className="motion-chart"
+                className="motion-chart aria-pressed:opacity-60 [&[role=button]]:cursor-pointer"
               />
             );
             offset += length;
@@ -95,9 +99,11 @@ export function Donut({
 
 /** One share of a whole as a ring, e.g. how much of the index is filled; tone follows the caller's judgement. */
 export function Gauge({ ratio, tone = 'accent', size = 56, thickness = 6, label }: { ratio: number; tone?: Tone; size?: number; thickness?: number; label: string }) {
+  const mark = useChartMark(label);
   const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
   const percent = formatPercent(clamped);
   return (
+    <span {...(clamped === null ? {} : mark(label, percent))} className="inline-flex rounded-full aria-pressed:ring-2 aria-pressed:ring-accent-fg [&[role=button]]:cursor-pointer">
     <Donut
       size={size}
       thickness={thickness}
@@ -105,32 +111,35 @@ export function Gauge({ ratio, tone = 'accent', size = 56, thickness = 6, label 
       center={<span className="text-[10px] tracking-tight">{percent}</span>}
       summary={`${label} ${percent}`}
     />
+    </span>
   );
 }
 
 /** Parts of a whole laid end to end in one slim bar. */
-export function StackBar({ segments, className = '' }: { segments: ChartSegment[]; className?: string }) {
+export function StackBar({ subject, segments, className = '' }: { subject?: string; segments: ChartSegment[]; className?: string }) {
+  const mark = useChartMark(subject);
   const parts = segments.filter(segment => segment.value > 0);
   const total = parts.reduce((sum, segment) => sum + segment.value, 0);
   const summary = parts.map(segment => `${segment.label} ${segment.value}`).join(' · ');
   return (
-    <span className={`chart-bar-enter flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-panel-2 ${className}`} role="img" aria-label={summary} title={summary}>
+    <span className={`chart-bar-enter flex h-1.5 w-full gap-0.5 overflow-hidden rounded-full bg-panel-2 ${className}`} role={subject ? 'group' : 'img'} aria-label={summary} title={summary}>
       {total > 0 &&
         parts.map(segment => (
-          <span key={segment.label} className="motion-chart h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(segment.value / total) * 100}%`, background: inkOf(segment) }} />
+          <span key={segment.label} {...mark(segment.label, `${segment.label} · ${segment.value} / ${total} · ${formatShare(segment.value, total)}`)} className="motion-chart aria-pressed:opacity-60 [&[role=button]]:cursor-pointer h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(segment.value / total) * 100}%`, background: inkOf(segment) }} />
         ))}
     </span>
   );
 }
 
 /** A usage percentage as a short bar with its number; warm from `warn`, red from `bad`. */
-export function Meter({ label, value, warn = 80, bad = 90 }: { label: string; value: number | null | undefined; warn?: number; bad?: number }) {
+export function Meter({ subject, label, value, warn = 80, bad = 90 }: { subject?: string; label: string; value: number | null | undefined; warn?: number; bad?: number }) {
+  const mark = useChartMark(subject);
   const missing = value === null || value === undefined || !Number.isFinite(value);
   const pct = missing ? 0 : Math.max(0, Math.min(100, value));
   const percent = formatPercent(missing ? null : pct, 'percent');
   const tone: Tone = pct >= bad ? 'bad' : pct >= warn ? 'warn' : 'ok';
   return (
-    <span className="inline-flex w-20 flex-col gap-1" title={`${label} ${percent}`}>
+    <span {...(missing ? {} : mark(label, label + ' · ' + percent))} className="inline-flex w-20 flex-col gap-1 aria-pressed:ring-1 aria-pressed:ring-accent-fg [&[role=button]]:cursor-pointer" title={`${label} ${percent}`}>
       <span className="flex items-baseline justify-between text-[11px] leading-none tabular-nums">
         <span className="text-dim">{label}</span>
         <span className={missing ? 'text-dim' : tone === 'ok' ? 'text-muted' : tone === 'warn' ? 'font-semibold text-warn' : 'font-semibold text-bad-text'}>
