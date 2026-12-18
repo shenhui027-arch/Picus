@@ -16,6 +16,8 @@ export interface MapSystem {
 export interface MapComponent {
   key: string;
   name: string;
+  /** Present only on the canvas projection, never sent to the API. */
+  fullName?: string;
   kind: 'service' | 'middleware' | 'external' | 'workload';
   family: string;
   abbr: string;
@@ -58,7 +60,7 @@ export interface MapView {
   links: MapLink[];
   orphans: MapOrphan[];
   coverage: { with_health: number; total: number };
-  hosts: { id: number; name: string }[];
+  hosts: { id: number; name: string; code?: string }[];
   /** Corrections whose component is no longer on the map. */
   stale_overrides?: number[];
 }

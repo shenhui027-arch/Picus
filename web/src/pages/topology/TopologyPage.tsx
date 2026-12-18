@@ -8,6 +8,7 @@ import { Button, EmptyState, Popover, PopoverContent, PopoverTrigger, Segmented,
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, useMiddlewareSnapshot, usePresenceWatch, useRunDiscovery, type GraphQuery, type TopoNode } from './api';
 import { formatAge, siteTime } from './format';
 import { openComponents, useComponentsRequest, useProfilesRequest } from './rules/api';
+import { InstanceNames, instanceNames } from './map/instanceNames';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { FlowView } from './map/FlowView';
@@ -89,18 +90,19 @@ function scopeMapByApp(raw: MapView | undefined, app: number | null): MapView | 
 function ArchViewPane({
   selectedId,
   mapQuery,
+  scopedMap,
   app,
   onSelect,
   onClearApp,
 }: {
   selectedId: number | null;
   mapQuery: ReturnType<typeof useTopologyMap>;
+  scopedMap: MapView | undefined;
   app: number | null;
   onSelect: (id: number | null) => void;
   onClearApp: () => void;
 }) {
   const { t } = useTranslation('topology');
-  const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.hosts.length > 0));
 
   return (
@@ -138,6 +140,7 @@ function ArchViewPane({
 function FlowViewPane({
   selectedId,
   mapQuery,
+  scopedMap,
   app,
   incidentNodes,
   autoFocus,
@@ -148,6 +151,7 @@ function FlowViewPane({
 }: {
   selectedId: number | null;
   mapQuery: ReturnType<typeof useTopologyMap>;
+  scopedMap: MapView | undefined;
   app: number | null;
   incidentNodes?: readonly number[];
   autoFocus: boolean;
@@ -167,7 +171,6 @@ function FlowViewPane({
         onError: error => toast({ title: t('edit.failed'), description: error.message, tone: 'bad' }),
       },
     );
-  const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
 
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
 
@@ -216,6 +219,7 @@ function FlowViewPane({
 
 function DeployViewPane({
   mapQuery,
+  scopedMap,
   app,
   selectedId,
   selectedCompKey,
@@ -223,6 +227,7 @@ function DeployViewPane({
   onClearApp,
 }: {
   mapQuery: ReturnType<typeof useTopologyMap>;
+  scopedMap: MapView | undefined;
   app: number | null;
   selectedId: number | null;
   selectedCompKey: string | null;
@@ -230,7 +235,6 @@ function DeployViewPane({
   onClearApp: () => void;
 }) {
   const { t } = useTranslation('topology');
-  const scopedMap = useMemo(() => scopeMapByApp(mapQuery.data, app), [mapQuery.data, app]);
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.hosts.length > 0));
 
   const effectiveSelectedKey = useMemo(() => {
@@ -342,10 +346,12 @@ export function TopologyPage() {
   const matched = incidentMatch?.matched?.length ? incidentMatch.matched : null;
   // One request serves all views, node selection and the editor, including when data arrives before translations.
   const mapQuery = useTopologyMap(null);
+  const display = useMemo(() => mapQuery.data && instanceNames(mapQuery.data), [mapQuery.data]);
+  const scopedMap = useMemo(() => scopeMapByApp(display?.map, app), [display, app]);
   const incidentHit = useMemo(() => {
-    const components = scopeMapByApp(mapQuery.data, app)?.components;
+    const components = scopedMap?.components;
     return matched && components ? pickIncidentHit(components, matched) : null;
-  }, [mapQuery.data, app, matched]);
+  }, [scopedMap, matched]);
   const flowKnown = mapQuery.data !== undefined || mapQuery.isError;
   const incidentNode = matched ? incidentHit?.node ?? (flowKnown ? matched[0] : null) : null;
   const selectedId = params.has('node') ? positiveInt(params.get('node')) ?? null : incidentNode;
@@ -613,6 +619,7 @@ export function TopologyPage() {
           <ArchViewPane
             selectedId={selectedId}
             mapQuery={mapQuery}
+            scopedMap={scopedMap}
             app={app}
             onSelect={handleSelectFromMap}
             onClearApp={clearApp}
@@ -621,6 +628,7 @@ export function TopologyPage() {
           <FlowViewPane
             selectedId={selectedId}
             mapQuery={mapQuery}
+            scopedMap={scopedMap}
             key={incident ?? 'all'}
             app={app}
             incidentNodes={incidentMatch?.matched ?? undefined}
@@ -633,6 +641,7 @@ export function TopologyPage() {
         ) : (
           <DeployViewPane
             mapQuery={mapQuery}
+            scopedMap={scopedMap}
             app={app}
             selectedId={selectedId}
             selectedCompKey={selectedCompKey}
@@ -656,16 +665,18 @@ export function TopologyPage() {
           </Suspense>
         ) : (
           <OnFirstOpen open={selectedId !== null}>
-            <NodePanel
-              selectedId={selectedId}
-              impact={impact}
-              boxSelected={noNodes}
-              onClearBox={() => undefined}
-              canOperate={canOperate}
-              candidates={graph.data?.nodes ?? noNodes}
-              onSelect={handleSelectFromMap}
-              onLocate={id => handleSelectFromMap(id)}
-            />
+            <InstanceNames.Provider value={display?.nodes ?? new Map()}>
+              <NodePanel
+                selectedId={selectedId}
+                impact={impact}
+                boxSelected={noNodes}
+                onClearBox={() => undefined}
+                canOperate={canOperate}
+                candidates={graph.data?.nodes ?? noNodes}
+                onSelect={handleSelectFromMap}
+                onLocate={id => handleSelectFromMap(id)}
+              />
+            </InstanceNames.Provider>
           </OnFirstOpen>
         )}
       </div>

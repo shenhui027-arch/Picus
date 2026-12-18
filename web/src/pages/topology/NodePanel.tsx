@@ -1,5 +1,6 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { InstanceNames } from './map/instanceNames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -112,7 +113,8 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
 function ImpactRow({ item, onSelect }: { item: ImpactItem; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   const { node } = item;
-  const previous = item.path_names.at(-2);
+  const names = useContext(InstanceNames);
+  const previous = names.get(item.path[item.path.length - 2]) ?? item.path_names.at(-2);
   const via = item.hops > 1 && previous ? t('panel.via', { name: previous })
     : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct');
   return (
@@ -120,7 +122,7 @@ function ImpactRow({ item, onSelect }: { item: ImpactItem; onSelect: Locate }) {
       <button type="button" onClick={() => onSelect(node.id, { kind: node.kind })}
         className="block w-full rounded py-1.5 text-left text-xs leading-5 hover:bg-panel-2">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="font-medium [overflow-wrap:anywhere]">{nodeDisplayName(node)}</span>
+          <span className="font-medium [overflow-wrap:anywhere]">{names.get(node.id) ?? nodeDisplayName(node)}</span>
           <span className="shrink-0 text-dim">{t(`kind.${node.kind}`)}</span>
         </span>
         <span className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
@@ -228,6 +230,7 @@ function PeerRow({ branch, detail, onSelect, canOperate }: { branch: PeerBranch;
   const [expanded, setExpanded] = useState(false);
   const { node: peer, edges } = branch;
   const name = nodeDisplayName(peer);
+  const label = useContext(InstanceNames).get(peer.id) ?? name;
   const Arrow = edges.some(edge => edge.direction !== edges[0].direction) ? ArrowLeftRight
     : edges[0].direction === 'in' ? ArrowLeft : ArrowRight;
   const labels = [...new Set(edges.map(edge => edge.relation))];
@@ -235,7 +238,7 @@ function PeerRow({ branch, detail, onSelect, canOperate }: { branch: PeerBranch;
     <li className="topo-branch">
       <Arrow size={15} aria-hidden className="absolute left-0 top-2.5 text-muted" />
       <button type="button" className="motion-fast min-w-0 text-left text-[13px] font-medium leading-5 transition-colors [overflow-wrap:anywhere] hover:text-accent-fg hover:underline"
-        title={name} onClick={() => onSelect(peer.id, { kind: peer.kind })}>{name}</button>
+        title={name} onClick={() => onSelect(peer.id, { kind: peer.kind })}>{label}</button>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
         className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 rounded py-1 text-[11px] text-muted hover:text-fg">
         <span className="sr-only left-0">{name} · {t('panel.relations')}</span>
@@ -461,6 +464,7 @@ function useHostCpuQuery(deviceId: number | undefined) {
 function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost, focusHops, onFocusHops }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null; focusHops?: number | null; onFocusHops?: (hops: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  const label = useContext(InstanceNames).get(node.id);
   useCatalog(); // the type chip reads as the catalog says once it has arrived
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
@@ -510,7 +514,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center gap-2.5 pr-7">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-fg"><Icon size={19} aria-hidden /></span>
-          <h2 className="min-w-0 text-lg font-semibold leading-6 tracking-tight [overflow-wrap:anywhere]">{nodeDisplayName(node)}</h2>
+          <h2 title={label && nodeDisplayName(node)} className="min-w-0 text-lg font-semibold leading-6 tracking-tight [overflow-wrap:anywhere]">{label ?? nodeDisplayName(node)}</h2>
           <span className="flex shrink-0 flex-col items-start gap-1 text-xs leading-5">
             {/* Health is of when it was last seen: shown only while it still is. */}
             {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(statusLabelKey(node))}</Badge>}
