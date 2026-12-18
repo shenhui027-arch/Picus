@@ -1309,9 +1309,11 @@ func (r *run) storableArgs(raw json.RawMessage, n *int) json.RawMessage {
 // then the run ends as StopFinalRejected, that call recorded as sent back like the others.
 // Submissions are not counted as tool calls.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
-	// Some models repeat the final closing brace. Accept only a complete object
-	// followed by exactly one extra brace. Schema and evidence checks still run.
-	if raw := bytes.TrimSpace(call.Arguments); len(raw) > 2 && raw[0] == '{' && raw[len(raw)-1] == '}' && !json.Valid(raw) {
+	// Only tolerate a repeated closing brace on a checked investigation report
+	// after evidence was collected. All other malformed submissions stay refused.
+	raw := bytes.TrimSpace(call.Arguments)
+	if r.req.Kind == KindInvestigation && l.final.Check != nil && len(raw) > 2 &&
+		raw[0] == '{' && raw[len(raw)-1] == '}' && !json.Valid(raw) && slices.ContainsFunc(r.steps, Step.Citable) {
 		if obj := bytes.TrimSpace(raw[:len(raw)-1]); json.Valid(obj) {
 			call.Arguments = obj
 		}
