@@ -253,7 +253,6 @@ function CategoryDialog({ category, items, onClose }: { category: Category | nul
       {shown && (
         <DialogContent
           size="xl"
-          align="top"
           title={(
             <span className="flex items-center gap-2">
               {t(`services.components.groups.${shown}`)}

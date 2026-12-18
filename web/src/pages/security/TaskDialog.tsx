@@ -175,7 +175,7 @@ export function TaskDialog({
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !saveTask.isPending) onClose(); }}>
-      <DialogContent size="lg" align="top" title={t(task ? 'taskDialog.editTitle' : 'taskDialog.createTitle')}>
+      <DialogContent size="lg" title={t(task ? 'taskDialog.editTitle' : 'taskDialog.createTitle')}>
         <form id={formId} onSubmit={submit} noValidate className="flex flex-col gap-4">
           <Field label={t('taskDialog.name')} error={tried && missingName ? t('taskDialog.required') : undefined}>
             {control => (

@@ -608,7 +608,7 @@ export function TopologyPage() {
         />
       )}
 
-      <div className={`topo-workspace relative mx-(--page-gutter) mb-4 flex flex-1 flex-col gap-3.5 lg:min-h-0 lg:flex-row ${selectedId !== null && !editing ? 'lg:pr-[354px]' : ''}`}>
+      <div className="topo-workspace relative mx-(--page-gutter) mb-4 flex flex-1 flex-col gap-3.5 lg:min-h-0 lg:flex-row" data-inspecting={selectedId !== null || (editing && resolvedView === 'flow')}>
         {resolvedView === 'arch' ? (
           <ArchViewPane
             selectedId={selectedId}

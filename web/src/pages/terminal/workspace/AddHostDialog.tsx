@@ -49,7 +49,7 @@ export function AddHostDialog({ open, attached, onOpenChange, onPick, onClosed }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" align="top" title={t('hosts.addTitle')} onCloseAutoFocus={event => { event.preventDefault(); onClosed(); }}>
+      <DialogContent size="sm" title={t('hosts.addTitle')} onCloseAutoFocus={event => { event.preventDefault(); onClosed(); }}>
         {windows.isPending ? (
           <SkeletonRows rows={3} />
         ) : windows.isError && !windows.data ? (
@@ -65,7 +65,7 @@ export function AddHostDialog({ open, attached, onOpenChange, onPick, onClosed }
           <EmptyState
             compact
             title={t('hosts.none')}
-            action={<Link to="/terminal" target="_blank" className="inline-flex items-center gap-1 text-sm text-accent hover:underline">{t('hosts.request')}<ArrowUpRight size={14} aria-hidden /></Link>}
+            action={<Link to="/terminal" target="_blank" className="inline-flex items-center gap-1 text-sm text-accent-fg hover:underline">{t('hosts.request')}<ArrowUpRight size={14} aria-hidden /></Link>}
           />
         ) : (
           <ul className="-mx-2 flex max-h-[50vh] flex-col overflow-y-auto">

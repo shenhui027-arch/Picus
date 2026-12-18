@@ -817,7 +817,7 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
           )}
           {finding && focusedPane && <FindBar pane={focusedPane} focusKey={findAsked} seed={findSeed} onClose={() => { setFinding(false); focusActive(); }} />}
           {zoomSize !== null && (
-            <div role="status" className="ui-pop pointer-events-none absolute left-1/2 top-4 z-30 -translate-x-1/2 rounded-full border border-line-strong bg-panel/90 px-3 py-1 font-mono text-xs font-medium tabular-nums text-fg shadow-lg shadow-black/50 backdrop-blur-sm">
+            <div role="status" className="ui-pop pointer-events-none absolute left-1/2 top-4 z-30 -translate-x-1/2 rounded-full border border-line-strong bg-panel/90 px-3 py-1 font-mono text-xs font-medium tabular-nums text-fg shadow-float backdrop-blur-sm">
               {zoomSize}px
             </div>
           )}
@@ -825,8 +825,9 @@ export function Workspace({ window: primary, fetchedAt: primaryFetchedAt }: { wi
 
         {filesAllowed && filesPhase !== 'closed' && (
           <div
-            className={cx('motion-slow absolute inset-y-0 right-0 z-20 w-[min(340px,100%)] border-l border-line transition-transform max-md:shadow-2xl max-md:shadow-black/50 md:w-(--files-w)', !docked && 'shadow-2xl shadow-black/50')}
-            style={{ transform: filesShown ? 'translateX(0)' : 'translateX(100%)' }}
+            className={cx('motion-slow absolute inset-y-0 right-0 z-20 w-[min(340px,100%)] border-l border-line transition-[transform,opacity] max-md:shadow-modal md:w-(--files-w)', !docked && 'shadow-modal')}
+            inert={!filesShown}
+            style={{ opacity: filesShown ? 1 : 0, transform: filesShown ? 'translateX(0)' : 'translateX(12px)' }}
             onTransitionEnd={event => {
               if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
               setFilesPhase(phase => (phase === 'opening' ? 'open' : phase === 'closing' ? 'closed' : phase));

@@ -10,7 +10,7 @@ import { Workspace } from './Workspace';
 function Card({ title, note, tone = 'neutral', action }: { title: string; note?: string; tone?: 'neutral' | 'bad'; action: ReactNode }) {
   return (
     <div className="grid h-full place-items-center p-6">
-      <section aria-label={title} className="page-enter w-[min(420px,100%)] rounded-[10px] border border-line-strong bg-panel shadow-2xl shadow-black/50">
+      <section aria-label={title} className="page-enter w-[min(420px,100%)] rounded-[10px] border border-line-strong bg-panel shadow-modal">
         <EmptyState
           tone={tone}
           icon={<Unplug size={18} aria-hidden />}

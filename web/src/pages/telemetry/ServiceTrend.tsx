@@ -143,7 +143,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
         onKeyDown={e => { if (e.key === 'Escape') { setHover(null); setFocus(null); } }}
       />
       {cursor !== null && (
-        <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-lg tabular-nums">
+        <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-float tabular-nums">
           {sample ? describe(sample) : t('services.sparkline.missing')}
           <span className="ml-1.5 text-muted">({peakLabel})</span>
           {!step && <div className="text-muted">{coverage}</div>}

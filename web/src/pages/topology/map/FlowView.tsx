@@ -2101,7 +2101,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               />
             </label>
             {searchOpen && (
-              <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-6rem)] w-[320px] max-h-[min(404px,48dvh)] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-panel shadow-xl">
+              <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-6rem)] w-[320px] max-h-[min(404px,48dvh)] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-panel shadow-float">
                 {searchMatches.length === 0 ? (
                   <p role="status" className="px-3 py-2 text-xs text-muted">{t('canvas.searchNone', { query: searchQuery.trim() })}</p>
                 ) : (
@@ -2116,7 +2116,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                         onMouseDown={e => e.preventDefault()}
                         onClick={() => pickSearchComp(comp)}
                         className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          idx === searchActiveIdx ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-panel-2'
+                          idx === searchActiveIdx ? 'bg-accent-soft text-accent-text' : 'text-fg hover:bg-panel-2'
                         }`}
                       >
                         <span className="min-w-0 flex-1">
@@ -2249,6 +2249,20 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           </div>
         </div>
 
+        {editing && (
+          <div className="topo-fade-in flex shrink-0 items-center justify-center gap-2 border-b border-line bg-panel px-4 py-1 text-xs">
+            <span className="font-medium text-accent-fg">{t('edit.dragHint')}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={Object.keys(savedLayout.data ?? {}).length === 0 || resetLayout.isPending}
+              onClick={() => resetLayout.mutate()}
+            >
+              {t('edit.resetLayout')}
+            </Button>
+          </div>
+        )}
+
         {/* Flow Canvas */}
         <div
           ref={containerRef}
@@ -2257,7 +2271,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           <style>{highlightCss}</style>
 
           {stableStructure.tcpOnlyGraph && (
-            <div className="absolute left-4 top-3 z-20 inline-flex items-center gap-2 rounded-lg border border-line-strong bg-panel/95 px-3 py-1.5 text-xs text-muted shadow-md">
+            <div className="absolute left-4 top-3 z-20 inline-flex items-center gap-2 rounded-lg border border-line-strong bg-panel/95 px-3 py-1.5 text-xs text-muted shadow-float">
               <span>{t('map.tcpOnlyHint')}</span>
               <Link to="/settings/edge" className="font-medium text-accent-fg hover:underline">
                 {t('map.setupTracing')}
@@ -2268,7 +2282,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           {/* Path Mode Breadcrumb Bar (§5.4) */}
           {focusKey && crumbs.length > 0 && (
             <div
-              className={`absolute left-4 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-3.5 py-2 shadow-xl backdrop-blur-sm ${
+              className={`topo-fade-in absolute left-4 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-3.5 py-2 shadow-float backdrop-blur-sm ${
                 stableStructure.tcpOnlyGraph ? 'top-12' : 'top-3'
               }`}
             >
@@ -2376,22 +2390,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
             </div>
           )}
 
-          {editing && (
-            <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
-              <div className="topo-edit-bar pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-panel/95 py-1 pl-3 pr-1 text-xs shadow-lg backdrop-blur">
-                <span className="font-medium text-accent">{t('edit.dragHint')}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={Object.keys(savedLayout.data ?? {}).length === 0 || resetLayout.isPending}
-                  onClick={() => resetLayout.mutate()}
-                >
-                  {t('edit.resetLayout')}
-                </Button>
-              </div>
-            </div>
-          )}
-
           <ReactFlow<FlowCanvasNode, FlowCanvasEdge>
             nodes={canvasNodes}
             edges={flowEdges}
@@ -2466,7 +2464,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               key={hovered.kind === 'edge' ? hovered.edgeId : hovered.key}
               ref={tooltipRef}
               role="tooltip"
-              className="pointer-events-none absolute z-40 w-max max-w-[340px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+              className="pointer-events-none absolute z-40 w-max max-w-[340px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
               style={{
                 left: Math.min(hovered.x + 14, Math.max(8, (viewportSize.width || 900) - 356)),
                 top: hovered.y + 14,
@@ -2524,7 +2522,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           {totalOrphans > 0 && (
             <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
               {!trayOpen ? (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                   <button
                     type="button"
                     aria-expanded={false}
@@ -2564,7 +2562,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   </IconButton>
                 </div>
               ) : (
-                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
                   <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                     <div className="flex items-center gap-2">
                       <EyeOff size={14} aria-hidden className="text-muted" />

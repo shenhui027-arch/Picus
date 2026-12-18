@@ -143,7 +143,7 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
               style={style}
               className={cx(
                 'term-tab-in group relative flex h-8 w-[180px] min-w-[96px] shrink cursor-default select-none items-center gap-1.5 rounded-t-md pl-2.5 pr-1 text-xs',
-                dragged ? 'z-10 shadow-lg shadow-black/40' : 'motion-base transition-[transform,background-color,color]',
+                dragged ? 'z-10 shadow-float' : 'motion-base transition-[transform,background-color,color]',
                 selected ? 'bg-panel font-medium text-fg shadow-[inset_0_2px_0_var(--color-accent-fg)]' : 'text-muted hover:bg-panel/60 hover:text-fg',
               )}
               onPointerDown={event => {

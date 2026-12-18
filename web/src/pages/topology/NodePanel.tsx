@@ -732,7 +732,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
       aria-label={t('panel.label')}
       aria-hidden={!open}
       inert={!open}
-      className={`topo-panel topo-inspector relative flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:w-[340px] ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
+      className={`topo-panel topo-inspector ${open ? 'topo-panel-open' : ''}`}
     >
       {(shownId !== null || shownBox.length > 0) && (
         <IconButton size="sm" label={t('panel.deselect')} onClick={close} className="absolute right-3 top-4 z-10 bg-panel">

@@ -360,7 +360,7 @@ export function TimeSeriesChart({
         {hover !== null && hoverX != null && tooltipItems.length > 0 && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-20 w-56 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-56 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 text-[11px] shadow-float backdrop-blur-sm"
             style={{
               top: Math.max(4, Math.min(hover.top - 12, Math.max(8, height - 110))),
               ...(flipLeft ? { right: Math.max(8, hostWidth - hover.left + 12) } : { left: Math.min(hover.left + 12, Math.max(8, hostWidth - 232)) }),

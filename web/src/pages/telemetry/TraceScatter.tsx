@@ -248,7 +248,7 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
       {active && (
         <div
           role="presentation"
-          className="pointer-events-none absolute z-10 max-w-[280px] rounded-lg border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-lg shadow-black/30"
+          className="pointer-events-none absolute z-10 max-w-[280px] rounded-lg border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-float"
           style={{
             top: Math.max(4, active.y - active.r - 62),
             ...(active.x > width / 2 ? { right: width - active.x + 10 } : { left: active.x + 10 }),
