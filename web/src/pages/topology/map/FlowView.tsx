@@ -1363,6 +1363,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     [projection.trayGroups],
   );
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
+  const compactTray = viewportSize.width < 1024;
   // Budget a label, per-hop metrics and separator per hop. Stack metrics under
   // their destination before falling back to horizontal scrolling on long paths.
   const stackPathMetrics = viewportSize.width < 170 + crumbs.length * 206;
@@ -1894,6 +1895,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     });
   }, [editing, flowNodes, drag]);
 
+  const [locatedKey, setLocatedKey] = useState<string | null>(null);
   const handleSelectKey = useCallback((key: string) => {
     if (key.startsWith('collapsed:')) {
       const sysId = key.slice('collapsed:'.length);
@@ -1913,6 +1915,10 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     }
     const comp = rawCompByKey.get(key);
     if (comp && comp.node_ids.length > 0) {
+      // Keep the clicked node in frame as the inspector takes space from the canvas.
+      userInteractedRef.current = true;
+      setLocatedKey(key);
+      setHovered(null);
       onSelectNode(comp.node_ids[0]);
     }
   }, [rawCompByKey, onSelectNode, fitScope, editing, onEditComponent]);
@@ -1940,7 +1946,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const [origin, setOrigin] = useState<{
     viewport: Viewport; focus: string | null; forks: Map<string, string>; node: number | null;
   } | null>(null);
-  const [locatedKey, setLocatedKey] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
   // Following a relation changes the selected ID outside the canvas. Clear the old
@@ -2007,7 +2012,10 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
         const nextKey = crumbs[nextIdx].key;
         setFocusKey(nextKey);
         const comp = rawCompByKey.get(nextKey);
-        if (comp && comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
+        if (comp && comp.node_ids.length > 0) {
+          setLocatedKey(nextKey);
+          onSelectNode(comp.node_ids[0]);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2065,6 +2073,10 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     const rect = containerRef.current?.getBoundingClientRect();
     return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
   };
+  const tooltipPosition = ({ x, y }: { x: number; y: number }) => ({
+    translate: `${Math.min(x + 14, Math.max(8, viewportSize.width - 356))}px ${y}px`,
+    transform: y > viewportSize.height / 2 ? 'translateY(calc(-100% - 14px))' : 'translateY(14px)',
+  });
 
   const displayOverrides = (ALL_KINDS.length - enabledKinds.size) + (!showWeak ? 1 : 0) + (showDeployDots ? 1 : 0);
   const activeForkCrumb = useMemo(() => {
@@ -2441,10 +2453,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
             onEdgeMouseMove={event => {
               // Moving along the same edge changes only the tooltip position.
               if (!tooltipRef.current || hovered?.kind !== 'edge') return;
-              const { x, y } = where(event);
-              const right = Math.max(8, viewportSize.width - 356);
-              const dx = Math.min(x + 14, right) - Math.min(hovered.x + 14, right);
-              tooltipRef.current.style.translate = `${dx}px ${y - hovered.y}px`;
+              Object.assign(tooltipRef.current.style, tooltipPosition(where(event)));
             }}
             onEdgeMouseLeave={() => setHovered(null)}
             onMoveStart={event => {
@@ -2483,17 +2492,14 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               key={hovered.kind === 'edge' ? hovered.edgeId : hovered.key}
               ref={tooltipRef}
               role="tooltip"
-              className="pointer-events-none absolute z-40 w-max max-w-[340px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
-              style={{
-                left: Math.min(hovered.x + 14, Math.max(8, (viewportSize.width || 900) - 356)),
-                top: hovered.y + 14,
-              }}
+              className="pointer-events-none absolute left-0 top-0 z-40 w-max max-w-[min(340px,calc(100%-1rem))] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
+              style={tooltipPosition(hovered)}
             >
               {hoverNodeComp ? (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] font-semibold text-fg">{hoverNodeComp.name}</span>
-                    <span className="text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
+                    <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
                   </div>
                   <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
                   {hoverNodeComp.reason && (
@@ -2539,9 +2545,9 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
           {/* Unconnected Orphans Tray grouped by reason (§5.4) */}
           {totalOrphans > 0 && (
-            <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-22rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
+            <div className={`absolute left-4 flex max-h-[calc(100%-5rem)] flex-col ${viewportSize.width < 640 ? 'bottom-14' : 'bottom-4'} ${compactTray || trayOpen ? 'max-w-[calc(100%-2rem)]' : 'max-w-[calc(100%-22rem)]'} ${trayOpen ? 'z-30' : 'z-20'}`}>
               {!trayOpen ? (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
+                <div className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                   <button
                     type="button"
                     aria-expanded={false}
@@ -2554,8 +2560,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                       {totalOrphans}
                     </span>
                   </button>
-                  <span aria-hidden className="h-3.5 w-px bg-line max-sm:hidden" />
-                  <div className="flex flex-wrap items-center gap-1 max-sm:hidden">
+                  <span aria-hidden className={compactTray ? 'hidden' : 'h-3.5 w-px bg-line'} />
+                  <div className={compactTray ? 'hidden' : 'flex flex-wrap items-center gap-1'}>
                     {ORPHAN_REASONS.map(reason => {
                       const items = projection.trayGroups.get(reason) ?? [];
                       if (items.length === 0) return null;
@@ -2581,7 +2587,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   </IconButton>
                 </div>
               ) : (
-                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
+                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[390px] max-w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
                   <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                     <div className="flex items-center gap-2">
                       <EyeOff size={14} aria-hidden className="text-muted" />

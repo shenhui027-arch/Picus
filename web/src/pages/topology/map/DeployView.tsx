@@ -106,6 +106,7 @@ export function DeployView({
     host: DeployHostInfo;
     x: number;
     y: number;
+    above: boolean;
   } | null>(null);
   const [hoverOverlay, setHoverOverlay] = useState<{
     width: number;
@@ -328,6 +329,23 @@ export function DeployView({
     }
   }, [selectedKey, activeModel.cards, fullCardByHostId]);
 
+  // Opening the inspector can move a card to another column. Keep the actual
+  // host instance in view without scrolling the page or a neighbouring panel.
+  const pickedHost = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || !selectedKey) return;
+    const selected = scroller.querySelectorAll<HTMLElement>('button[aria-pressed="true"]');
+    const target = [...selected].find(el => el.dataset.deployHost === String(pickedHost.current)) ?? selected[0];
+    if (!target) return;
+    const bounds = scroller.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    const visibleHeight = bounds.height - parseFloat(getComputedStyle(scroller).paddingBottom);
+    if (rect.top < bounds.top || rect.bottom > bounds.top + visibleHeight) {
+      scroller.scrollTop += rect.top - bounds.top - (visibleHeight - rect.height) / 2;
+    }
+  }, [selectedKey, containerWidth, expandedSections]);
+
   const hoveredKey = hovered?.chip.key ?? null;
   const hoveredMembers = useMemo(() => {
     if (!hoveredKey) return null;
@@ -445,7 +463,9 @@ export function DeployView({
   }, []);
 
   const handleSelectCompKey = useCallback(
-    (key: string) => {
+    (key: string, hostId?: number) => {
+      pickedHost.current = hostId ?? null;
+      setHovered(null);
       const comp = compByKey.get(key);
       onSelect(key, comp?.node_ids[0]);
     },
@@ -471,6 +491,7 @@ export function DeployView({
         host: info.host,
         x: info.event.clientX - (rect?.left ?? 0),
         y: info.event.clientY - (rect?.top ?? 0),
+        above: !!rect && info.event.clientY > rect.top + rect.height / 2,
       });
     },
     [],
@@ -846,7 +867,7 @@ export function DeployView({
                         hoveredMembers={hoveredMembers}
                         onToggleSection={handleToggleSection}
                         onSelectHost={handleSelectHost}
-                        onSelectChip={chip => handleSelectCompKey(chip.key)}
+                        onSelectChip={chip => handleSelectCompKey(chip.key, card.host.id)}
                         onHoverChip={handleHoverChip}
                       />
                     ))}
@@ -861,10 +882,10 @@ export function DeployView({
         {hovered && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
+            className="pointer-events-none absolute z-40 w-max max-w-[min(320px,calc(100%-1rem))] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
             style={{
               left: Math.min(hovered.x + 14, Math.max(8, containerWidth - 336)),
-              top: hovered.y + 14,
+              ...(hovered.above ? { bottom: `calc(100% - ${hovered.y - 14}px)` } : { top: hovered.y + 14 }),
             }}
           >
             <div className="flex flex-col gap-1">
@@ -872,7 +893,7 @@ export function DeployView({
                 <span className="font-mono text-[13px] font-semibold text-fg">
                   {hoverComp?.name ?? hovered.chip.label}
                 </span>
-                <span className="text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
+                <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
               </div>
               {hovered.chip.member && (
                 <p className="text-xs text-muted">
@@ -903,7 +924,7 @@ export function DeployView({
 
         {/* Tray for offline hosts, empty hosts, and unassigned components */}
         {trayTotal > 0 && (
-          <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-10rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
+          <div className={`absolute bottom-4 left-4 flex max-h-[calc(100%-2rem)] flex-col ${trayOpen ? 'z-30 max-w-[calc(100%-2rem)]' : 'z-20 max-w-[calc(100%-7rem)]'}`}>
             {!trayOpen ? (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                 <button
@@ -918,8 +939,8 @@ export function DeployView({
                     {trayTotal}
                   </span>
                 </button>
-                <span aria-hidden className="h-3.5 w-px bg-line max-sm:hidden" />
-                <div className="flex flex-wrap items-center gap-1 max-sm:hidden">
+                <span aria-hidden className={containerWidth < 660 ? 'hidden' : 'h-3.5 w-px bg-line'} />
+                <div className={containerWidth < 660 ? 'hidden' : 'flex flex-wrap items-center gap-1'}>
                   {trayOffline.length > 0 && (
                     <button
                       type="button"
@@ -960,7 +981,7 @@ export function DeployView({
                 </IconButton>
               </div>
             ) : (
-              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
+              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[390px] max-w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                   <div className="flex items-center gap-2">
                     <EyeOff size={14} aria-hidden className="text-muted" />
