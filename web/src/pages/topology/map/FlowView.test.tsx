@@ -54,23 +54,19 @@ const comp = (key: string, kind: MapComponent['kind'] = 'service'): MapComponent
   system_ids: ['sys'], depth: 0, instances: 1, topology: 'single', host_ids: [], node_ids: [1], status: 'ok',
 });
 
-it('keeps host codes stable and separate from trace identities and same-host ports', () => {
-  const hosts = [{ id: 42, name: 'hadoop102' }, { id: 9, name: 'hadoop101' }];
+it('uses server instance labels without changing search, edit or trace identities', () => {
+  const hosts = [{ id: 42, name: 'renamed-host', code: '103' }];
   const components = [
-    { ...comp('r', 'middleware'), name: 'Redis · hadoop101:6379', family: 'redis', host_ids: [9] },
-    { ...comp('s'), name: 'agent@hadoop102', host_ids: [42], node_ids: [2] },
+    { ...comp('r', 'middleware'), name: 'Redis · renamed-host:6379', short_name: 'redis-103', host_ids: [42] },
     { ...comp('cluster'), name: 'redis', host_ids: [42, 9], node_ids: [3, 4] },
   ];
-  const raw: MapView = { hosts, components, systems: [], links: [], orphans: [], coverage: { total: 3, with_health: 0 } };
+  const raw: MapView = { hosts, components, systems: [], links: [], orphans: [], coverage: { total: 2, with_health: 0 } };
   const { map, nodes } = instanceNames(raw);
-  expect(map.components.map(c => c.name)).toEqual(['redis-01', 'agent-02', 'redis']);
-  expect(nodes.get(1)).toBe('redis-01');
-  expect(map.components[0].fullName).toBe('Redis · hadoop101:6379');
-  expect(components[1].name).toBe('agent@hadoop102');
-  const other = { ...components[0], key: 'b', name: 'Redis · hadoop101:6380', node_ids: [5] };
-  const more = instanceNames({ ...raw, hosts: [...hosts].reverse(), components: [other, ...components] });
-  expect(more.nodes.get(1)).toBe('redis-01:6379');
-  expect(more.nodes.get(5)).toBe('redis-01:6380');
+  expect(map.components.map(c => c.name)).toEqual(['redis-103', 'redis']);
+  expect(nodes.get(1)).toBe('redis-103');
+  expect(map.components[0].fullName).toBe('Redis · renamed-host:6379');
+  expect(components[0].name).toBe('Redis · renamed-host:6379');
+  expect(map.components[0].key).toBe('r');
 });
 
 it('finds exact and visible matches before truncating the list and identifies the matching host', () => {

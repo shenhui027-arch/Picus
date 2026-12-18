@@ -3,7 +3,7 @@ import type { MapView } from './api';
 
 export function HostLegend({ hosts }: { hosts: MapView['hosts'] }) {
   const { t } = useTranslation('topology');
-  const coded = hosts.filter(host => host.code).sort((a, b) => Number(a.code) - Number(b.code));
+  const coded = hosts.filter(host => host.code).sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'en', { numeric: true }));
   if (!coded.length) return null;
   return (
     <div className="min-w-0 border-t border-line pt-2">

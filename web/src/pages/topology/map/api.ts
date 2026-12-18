@@ -16,6 +16,7 @@ export interface MapSystem {
 export interface MapComponent {
   key: string;
   name: string;
+  short_name?: string;
   /** Present only on the canvas projection, never sent to the API. */
   fullName?: string;
   kind: 'service' | 'middleware' | 'external' | 'workload';

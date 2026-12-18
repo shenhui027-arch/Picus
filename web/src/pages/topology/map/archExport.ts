@@ -48,7 +48,7 @@ function hostLegendRows(arch: ArchLayout, width: number): string[] {
   const band = arch.model.bands.find(b => b.row === 'infra');
   if (!band || !arch.model.hosts) return [];
   const ids = new Set(band.items.flatMap(item => item.hostIds ?? []));
-  const hosts = arch.model.hosts.filter(h => h.code && ids.has(h.id)).sort((a, b) => Number(a.code) - Number(b.code));
+  const hosts = arch.model.hosts.filter(h => h.code && ids.has(h.id)).sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'en', { numeric: true }));
   const rows: string[] = [];
   let row = '';
   for (const host of hosts) {
