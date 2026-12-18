@@ -219,6 +219,15 @@ func TestIncidentStatusesPreferOwnThenCovered(t *testing.T) {
 	if len(got) != 2 || got[a] != StatusSkipped || got[b] != StatusConfirmed {
 		t.Fatalf("want own skipped on %d, covered on %d and absent on %d, got %v", a, b, c, got)
 	}
+	if _, err := testPool.Exec(t.Context(), `UPDATE investigation_reports SET status = 'inconclusive', reason_code = 'no_model'
+		WHERE incident_id = $1 AND trigger = 'auto'`, a); err != nil {
+		t.Fatal(err)
+	}
+	_, body = api(t, "viewer", "GET", path+fmt.Sprintf("%d,%d,%d", a, b, c), nil)
+	batch := decode[incidentStatusBatch](t, body)
+	if len(batch.Reasons) != 1 || batch.Reasons[b] != "no_model" || batch.Statuses[b] != StatusInconclusive {
+		t.Fatalf("reason must follow the displayed report and only covered members: %+v", batch)
+	}
 	if status, _ := api(t, "", "GET", path+"1", nil); status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated status: %d", status)
 	}

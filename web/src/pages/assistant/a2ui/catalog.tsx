@@ -9,14 +9,18 @@ import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { Badge as UiBadge, type Tone as UiTone } from '../../../ui/Badge';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TextMarkdown } from './markdown';
+import { figureTarget, useFigureRows } from './figureTarget';
+import { useFigureSelection } from './useFigureSelection';
+import { TableView } from './TableView';
 import { Tooltip } from '../../../ui/Tooltip';
-import { chartRanges, EvidenceContext, RankingWarnings } from './evidence';
+import { chartRanges, EvidenceContext } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { LayoutContext } from './context';
 import { IconView } from './icons';
-import { catalogId, statReading, tableReading } from './format';
+import { catalogId, statReading } from './format';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -46,9 +50,29 @@ const display = (value: unknown): string => {
   return String(value).trim();
 };
 
-const isNumeric = (value: unknown) => typeof value === 'number' || (typeof value === 'string' && /^[-+]?[\d,.]+\s*[%a-zA-Z/]*$/.test(value.trim()));
-
 const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+// Repeated templates share a component id. That id alone cannot identify a resolved instance.
+function referenceId(context: { componentModel: { id: string }; dataContext: { path: string; explicitIndex?: number } }) {
+  const { path, explicitIndex } = context.dataContext;
+  return explicitIndex != null || (path && path !== '/') ? '' : context.componentModel.id;
+}
+
+const TextApi = {
+  name: 'Text',
+  schema: z.object({ text: CommonSchemas.DynamicString, variant: z.enum(['caption', 'body']).optional() }),
+};
+
+const Text = createComponentImplementation(TextApi, ({ props, context }) => {
+  const id = referenceId(context);
+  const actionLabel = Array.from(context.surfaceComponents.values).some(c => c.type === 'Button' && c.properties.child === id);
+  const choice = useFigureSelection(actionLabel ? '' : id, props.text?.slice(0, 64) ?? '');
+  return (
+    <div {...figureTarget(choice)} className={props.variant === 'caption' ? 'text-xs text-dim' : 'text-[13px] leading-5 text-fg'}>
+      <TextMarkdown markdown={props.text ?? ''} />
+    </div>
+  );
+});
 
 const TableApi = {
   name: 'Table',
@@ -59,45 +83,9 @@ const TableApi = {
   }),
 };
 
-const Table = createComponentImplementation(TableApi, ({ props, context }) => {
-  const { t } = useTranslation('assistant');
-  const mismatch = useContext(RankingWarnings).has(context.componentModel.id);
-  // Decide once for the entire column, including its header and any missing readings.
-  const numeric = props.columns.map((_, c) => {
-    const values = props.rows.map(row => row[c]).filter(v => v != null && v !== '' && v !== '—');
-    return values.length > 0 && values.every(isNumeric);
-  });
-  return (
-    <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-panel-2 bg-bg/45">
-      <table className="w-full border-collapse text-[13px] leading-5">
-        {(props.caption || mismatch) && (
-          <caption className="px-3 py-2 text-left text-[13px] font-medium text-fg">
-            {props.caption}
-            {mismatch && <span className="block text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
-          </caption>
-        )}
-        <thead className="bg-panel-2/60">
-          <tr>
-            {props.columns.map((column, index) => (
-              <th key={index} scope="col" className={`whitespace-nowrap px-3 py-2 text-xs font-medium text-muted ${numeric[index] ? 'text-right' : 'text-left'}`}>{column}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {props.rows.map((row, r) => (
-            <tr key={r} className="border-t border-panel-2 hover:bg-panel-2/35">
-              {props.columns.map((column, c) => (
-                <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
-                  <span className="inline-block w-max max-w-64 align-top [overflow-wrap:anywhere]">{tableReading(display(row[c]), column)}</span>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-});
+const Table = createComponentImplementation(TableApi, ({ props, context }) => (
+  <TableView {...props} componentId={referenceId(context)} />
+));
 
 const StatApi = {
   name: 'Stat',
@@ -111,11 +99,12 @@ const StatApi = {
 };
 
 // The figure itself stays in the text color; its tone is a dot by the label, so a row of figures reads calmly.
-const Stat = createComponentImplementation(StatApi, ({ props }) => {
+const Stat = createComponentImplementation(StatApi, ({ props, context }) => {
+  const choice = useFigureSelection(referenceId(context), props.label);
   const hint = props.hint?.trim();
   const { reading, suffix } = statReading(display(props.value), props.unit);
   const tile = (
-    <div data-tile tabIndex={hint ? 0 : undefined}
+    <div data-tile tabIndex={hint ? 0 : undefined} {...figureTarget(choice)}
       className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
         {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
@@ -138,7 +127,10 @@ const BadgeApi = {
   schema: z.object({ text: CommonSchemas.DynamicString, tone: tones }),
 };
 
-const Badge = createComponentImplementation(BadgeApi, ({ props }) => <UiBadge className="self-start justify-self-start" tone={uiTone(props.tone)}>{props.text}</UiBadge>);
+const Badge = createComponentImplementation(BadgeApi, ({ props, context }) => {
+  const choice = useFigureSelection(referenceId(context), props.text);
+  return <UiBadge {...figureTarget(choice)} className="self-start justify-self-start" tone={uiTone(props.tone)}>{props.text}</UiBadge>;
+});
 
 const KeyValueApi = {
   name: 'KeyValue',
@@ -147,16 +139,20 @@ const KeyValueApi = {
   }),
 };
 
-const KeyValue = createComponentImplementation(KeyValueApi, ({ props }) => (
-  <dl className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line rounded-xl border border-panel-2 bg-bg/45 px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
-    {props.items.map((item, index) => (
-      <div key={index} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
-        <dt className="text-muted">{item.label}</dt>
-        <dd className="m-0 text-fg tabular-nums">{formatPercentLiteral(display(item.value)) || '—'}</dd>
-      </div>
-    ))}
-  </dl>
-));
+const KeyValue = createComponentImplementation(KeyValueApi, ({ props, context }) => {
+  const { t } = useTranslation('assistant');
+  const target = useFigureRows(referenceId(context), t('a2ui.figure.keyValue'), 'items', props.items.map((_, i) => i));
+  return (
+    <dl {...target.frame} className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line rounded-xl border border-panel-2 bg-bg/45 px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
+      {props.items.map((item, index) => (
+        <div key={index} {...target.row(index)} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
+          <dt className="text-muted">{item.label}</dt>
+          <dd className="m-0 text-fg tabular-nums">{formatPercentLiteral(display(item.value)) || '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+});
 
 const IconApi = {
   name: 'Icon',
@@ -190,7 +186,7 @@ const ChartApi = {
 };
 
 const Chart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <ChartView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <ChartView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
 ));
 
 const SparklineApi = {
@@ -206,7 +202,7 @@ const SparklineApi = {
 };
 
 const Sparkline = createComponentImplementation(SparklineApi, ({ props, context }) => (
-  <SparklineView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <SparklineView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
 ));
 
 const BarListApi = {
@@ -225,7 +221,7 @@ const BarListApi = {
 };
 
 const BarList = createComponentImplementation(BarListApi, ({ props, context }) => (
-  <BarListView {...props} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <BarListView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
 ));
 
 const layoutTones = z.enum(['info', 'good', 'warn', 'bad', 'neutral']).optional();
@@ -249,8 +245,8 @@ const SectionApi = {
   }),
 };
 
-const Section = createComponentImplementation(SectionApi, ({ props, buildChild }) => (
-  <SectionView title={props.title} subtitle={props.subtitle} icon={props.icon} kids={drawKids(props.children, buildChild)} />
+const Section = createComponentImplementation(SectionApi, ({ props, buildChild, context }) => (
+  <SectionView componentId={referenceId(context)} title={props.title} subtitle={props.subtitle} icon={props.icon} kids={drawKids(props.children, buildChild)} />
 ));
 
 const CalloutApi = {
@@ -258,7 +254,7 @@ const CalloutApi = {
   schema: z.object({ text: CommonSchemas.DynamicString, title: CommonSchemas.DynamicString.optional(), tone: layoutTones }),
 };
 
-const Callout = createComponentImplementation(CalloutApi, ({ props }) => <CalloutView text={props.text} title={props.title} tone={props.tone} />);
+const Callout = createComponentImplementation(CalloutApi, ({ props, context }) => <CalloutView componentId={referenceId(context)} text={props.text} title={props.title} tone={props.tone} />);
 
 const SummaryApi = {
   name: 'Summary',
@@ -272,7 +268,7 @@ const SummaryApi = {
 };
 
 const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild, context }) => (
-  <SummaryView compact={useContext(LayoutContext).get(context.componentModel.id) === 'compact'} title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
+  <SummaryView componentId={referenceId(context)} compact={useContext(LayoutContext).get(context.componentModel.id) === 'compact'} title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
 ));
 
 const CodeBlockApi = {
@@ -280,7 +276,7 @@ const CodeBlockApi = {
   schema: z.object({ code: CommonSchemas.DynamicString, language: z.string().optional(), title: CommonSchemas.DynamicString.optional() }),
 };
 
-const CodeBlock = createComponentImplementation(CodeBlockApi, ({ props }) => <CodeView code={props.code} language={props.language} title={props.title} />);
+const CodeBlock = createComponentImplementation(CodeBlockApi, ({ props, context }) => <CodeView componentId={referenceId(context)} code={props.code} language={props.language} title={props.title} />);
 
 const StepsApi = {
   name: 'Steps',
@@ -289,7 +285,7 @@ const StepsApi = {
   }),
 };
 
-const Steps = createComponentImplementation(StepsApi, ({ props }) => <StepsView items={props.items} />);
+const Steps = createComponentImplementation(StepsApi, ({ props, context }) => <StepsView componentId={referenceId(context)} items={props.items} />);
 
 const graphStatus = z.enum(['ok', 'warn', 'bad', 'unknown']).optional();
 
@@ -313,7 +309,7 @@ const TopologyApi = {
   schema: z.object({ focus: z.string().optional(), depth: z.number().int().min(1).max(3).optional(), title: z.string().optional() }),
 };
 
-const Topology = createComponentImplementation(TopologyApi, ({ props }) => <WhenVisible><TopologyView {...props} /></WhenVisible>);
+const Topology = createComponentImplementation(TopologyApi, ({ props, context }) => <WhenVisible><TopologyView componentId={referenceId(context)} {...props} /></WhenVisible>);
 
 const DiagramApi = {
   name: 'Diagram',
@@ -325,7 +321,7 @@ const DiagramApi = {
   }),
 };
 
-const Diagram = createComponentImplementation(DiagramApi, ({ props }) => <DiagramView {...props} />);
+const Diagram = createComponentImplementation(DiagramApi, ({ props, context }) => <DiagramView componentId={referenceId(context)} {...props} />);
 
 const TimelineApi = {
   name: 'Timeline',
@@ -337,19 +333,19 @@ const TimelineApi = {
   }),
 };
 
-const Timeline = createComponentImplementation(TimelineApi, ({ props }) => props.incident
-  ? <WhenVisible><TimelineView {...props} /></WhenVisible>
-  : <TimelineView {...props} />);
+const Timeline = createComponentImplementation(TimelineApi, ({ props, context }) => props.incident
+  ? <WhenVisible><TimelineView componentId={referenceId(context)} {...props} /></WhenVisible>
+  : <TimelineView componentId={referenceId(context)} {...props} />);
 
 const IncidentCardApi = {
   name: 'IncidentCard',
   schema: z.object({ incident: z.number().int().positive() }),
 };
 
-const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props }) => <WhenVisible><IncidentCardView incident={props.incident} /></WhenVisible>);
+const IncidentCard = createComponentImplementation(IncidentCardApi, ({ props, context }) => <WhenVisible><IncidentCardView componentId={referenceId(context)} incident={props.incident} /></WhenVisible>);
 
 const own: ReactCatalogComponent[] = [
-  Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard,
+  Text, Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard,
 ];
 const functions = BASIC_FUNCTIONS.filter(f => f.name !== 'openUrl');
 export const assistantCatalog = new Catalog<ReactCatalogComponent>(catalogId, '1.0', own, functions);

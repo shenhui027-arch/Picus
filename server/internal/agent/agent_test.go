@@ -1131,6 +1131,15 @@ func TestFinalTool(t *testing.T) {
 		checks       int
 	}{
 		{
+			name: "extra closing brace still requires verified evidence",
+			turns: []turn{
+				use("", call("query_promql", `{}`)),
+				use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}}`)),
+				use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}}`)),
+			},
+			status: StatusCompleted, final: `{"root_cause":"磁盘满","evidence":["E1"]}`, checks: 2,
+		},
+		{
 			name: "corrected after a failed check",
 			turns: []turn{
 				use("", call("query_promql", `{}`)),

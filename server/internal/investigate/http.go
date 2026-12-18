@@ -537,10 +537,10 @@ func (m *Module) statuses(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			ids = append(ids, id)
 		}
 	}
-	statuses, err := m.incidentStatuses(r.Context(), ids)
+	batch, err := m.incidentStatuses(r.Context(), ids)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"statuses": statuses})
+	httpapi.WriteJSON(w, http.StatusOK, batch)
 }

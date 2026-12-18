@@ -304,11 +304,11 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 		}
 	}
 	byFamily := map[string][]string{}
-	type hostFamily struct {
-		host   int64
-		family string
+	type hostLabel struct {
+		host  int64
+		label string
 	}
-	singletons := map[hostFamily][]*MapComponent{}
+	singletons := map[hostLabel][]*MapComponent{}
 	for _, u := range buildUnits(g, keep) {
 		for _, id := range u.Members {
 			add(u.Key, "", MapKindMiddleware, u.Family, u.Topology, id)
@@ -318,9 +318,10 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 		c.Name = cmp.Or(families[u.Family].Display, u.Family, g.nodes[u.Members[0]].row.Name)
 		if u.Instances == 1 && len(c.HostIDs) > 0 {
 			host := slices.Min(c.HostIDs)
-			c.Name += " · " + g.nodes[host].row.Name
+			hostName := g.nodes[host].row.Name
+			c.Name = cmp.Or(instanceLabel(g.nodes[u.Members[0]], hostName), c.Name+" · "+hostName)
 			if u.Family != "" {
-				group := hostFamily{host, u.Family}
+				group := hostLabel{host, c.Name}
 				singletons[group] = append(singletons[group], c)
 			}
 		}
@@ -413,11 +414,10 @@ func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]
 	return components, keys
 }
 
-// mapNameInstances adds a suffix when several single instances of one family are on a host.
+// mapNameInstances adds a suffix when several instances still have the same label on a host.
 func mapNameInstances(g *graph, group []*MapComponent, containers map[string]*gnode) {
 	type label struct {
 		container, service string
-		port               int
 	}
 	labels := make([]label, len(group))
 	containerNames := map[string]int{}
@@ -426,7 +426,6 @@ func mapNameInstances(g *graph, group []*MapComponent, containers map[string]*gn
 		for _, id := range component.NodeIDs {
 			row := g.nodes[id].row
 			socket := instanceSocket(row.Attrs, row.Key)
-			l.port = cmp.Or(l.port, socket.port)
 			name, _ := row.Attrs[discover.AttrContainerName].(string)
 			runtimeNames := discover.NewContainerNames([]string{socket.containerID}, nil)
 			serviceID := g.placements[id]
@@ -459,10 +458,8 @@ func mapNameInstances(g *graph, group []*MapComponent, containers map[string]*gn
 		case suffix != "" && containerNames[suffix] == 1:
 		case l.service != "" && serviceNames[l.service] == 1 && !used[l.service]:
 			suffix = l.service
-		case l.port > 0:
-			suffix = strconv.Itoa(l.port)
 		default:
-			continue
+			suffix = "#" + strconv.FormatInt(group[i].NodeIDs[0], 10)
 		}
 		group[i].Name += " · " + suffix
 	}

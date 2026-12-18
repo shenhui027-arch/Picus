@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import i18n from '../../i18n';
 import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
@@ -14,20 +15,29 @@ export interface EvidenceRecord {
 // Only keep the payload while the reader is open. Concurrent drawers share an in-flight request.
 export const evidenceQuery = (reportId: number, stepId: number) => ({
   queryKey: ['investigate', 'evidence', reportId, stepId],
-  queryFn: () => api<EvidenceRecord>(`/investigations/${reportId}/evidence/${stepId}`),
+  queryFn: async () => {
+    const record = await api<EvidenceRecord>(`/investigations/${reportId}/evidence/${stepId}`);
+    if (record?.step?.id !== stepId || !['full', 'truncated', 'summary'].includes(record.availability)) {
+      throw new Error(i18n.t('investigate:stepMissing'));
+    }
+    return record;
+  },
   retry: false,
   staleTime: Infinity,
   gcTime: 0,
 });
 
 export function evidenceRecord(ref: string, step: EvidenceRecord['step'], item?: Evidence, citedText?: string, availability?: EvidenceRecord['availability']): EvidenceItem {
+  // A trace search returns a JSON object. Some older records repeat the finding in the result field.
+  const summaryOnly = availability === 'summary' || (step.name === 'query_traces' && !step.full_result &&
+    !step.truncated && step.status === 'ok' && !!step.summary && step.result === step.summary && !step.result.trimStart().startsWith('{'));
   return {
     ref, stepId: step.id, tool: step.name, args: step.arguments, at: step.started_at ?? '',
     durationMs: step.duration_ms, status: step.status, redacted: step.redacted,
     truncated: availability ? availability === 'truncated' : step.truncated,
-    summaryOnly: availability === 'summary',
+    summaryOnly,
     summary: item?.finding || step.summary || step.error || '',
-    result: availability === 'summary' ? undefined : step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
+    result: summaryOnly ? undefined : step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,
     conclusion: step.concluded ? step.result : undefined,
     citedText: citedText || item?.finding,
     source: item?.source,

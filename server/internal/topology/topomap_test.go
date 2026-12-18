@@ -673,14 +673,14 @@ func TestMapInstanceAliasesKeepDistinctContainers(t *testing.T) {
 		t.Fatalf("expected two databases, got %+v", view.Components)
 	}
 	a, b := mapComponent(t, view, "unit:3"), mapComponent(t, view, "unit:6")
-	if a.Name != "PostgreSQL · node-a · postgres" || b.Name != "PostgreSQL · node-a · postgresql" ||
+	if a.Name != "PostgreSQL · node-a:5432 · postgres" || b.Name != "PostgreSQL · node-a:5432 · postgresql" ||
 		a.Topology != "single" || a.Instances != 1 || b.Instances != 1 ||
 		!slices.Equal(a.NodeIDs, []int64{3, 4, 5}) || !slices.Equal(a.HostIDs, []int64{1}) {
 		t.Fatalf("instance identity or label: %+v, %+v", a, b)
 	}
 }
 
-func TestMapSingleInstanceNamesUseServiceThenPort(t *testing.T) {
+func TestMapSingleInstanceNamesUsePortThenService(t *testing.T) {
 	f := newFixture()
 	f.node(1, "host", "node-a", 0)
 	f.node(2, "host", "node-b", 0)
@@ -699,12 +699,15 @@ func TestMapSingleInstanceNamesUseServiceThenPort(t *testing.T) {
 	f.attr(3, discover.AttrContainerID, unnamedContainer)
 	f.node(8, MapKindService, "catalog-db", 0)
 	f.edge(1, 8, 7, relationRunsOn, map[string]any{"via": "declared"}, 0)
+	a := mapFixtureNode(f, 9, MapKindMiddleware, "postgres", "postgresql", 1)
+	a[discover.AttrPort], a[discover.AttrContainerID], a[discover.AttrContainerName] = 5432, "second", "same-name"
 	view := buildMap(build(f.snap, staleAfter, true, false), nil)
 	for key, want := range map[string]string{
-		"unit:3": "PostgreSQL · node-a · catalog-db",
-		"unit:4": "PostgreSQL · node-a · 5433",
-		"unit:5": "PostgreSQL · node-a · 5434",
-		"unit:6": "PostgreSQL · node-b",
+		"unit:3": "PostgreSQL · node-a:5432 · catalog-db",
+		"unit:9": "PostgreSQL · node-a:5432 · #9",
+		"unit:4": "PostgreSQL · node-a:5433",
+		"unit:5": "PostgreSQL · node-a:5434",
+		"unit:6": "PostgreSQL · node-b:5432",
 	} {
 		if got := mapComponent(t, view, key).Name; got != want {
 			t.Errorf("%s name = %q, want %q", key, got, want)

@@ -385,8 +385,14 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
           )}
         </Fold>
       )}
-      {parts.rest.length > 0 && <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />}
-      {message.status !== 'streaming' && !parts.answering && message.content.trim() !== '' && <MarkdownBlocks body={message.content} />}
+      {parts.rest.length > 0 && (
+        <div className="contents" data-answer-steps>
+          <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />
+        </div>
+      )}
+      {message.status !== 'streaming' && !parts.answering && message.content.trim() !== '' && (
+        <div data-message-body><MarkdownBlocks body={message.content} /></div>
+      )}
     </AssistantStepsContext.Provider>
   );
 });

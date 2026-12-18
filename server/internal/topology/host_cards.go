@@ -55,6 +55,7 @@ func graphNodes(g *graph, aliases []aliasRow, deviceList map[int64]devices.Devic
 		}
 		n := g.nodes[id]
 		view := presentNode(n)
+		view.DisplayName = g.instanceDisplayName(n)
 		if n.kind() == string(discover.KindHost) {
 			d, managed := deviceList[attrInt(n.row.Attrs, discover.AttrDeviceID)]
 			host, identities := presentHost(n, byHost[id], d, managed)

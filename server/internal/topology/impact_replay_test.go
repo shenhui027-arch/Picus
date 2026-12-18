@@ -60,14 +60,12 @@ func TestImpactReplayIncludesContainers(t *testing.T) {
 		t.Run(relation, func(t *testing.T) {
 			f := impactReplay(relation)
 			g := build(f.snap, staleAfter, true, true)
-			mysql := []int64{19, 5, 7, 6, 9}
-			if relation == relationTalksTo {
-				mysql = []int64{19, 5, 8, 7, 6, 9}
-			}
+			// TCP and monitoring observations are not proof of business impact.
+			// A declared dependency and its confirmed upstream calls still count.
 			for _, tc := range []struct {
 				start int64
 				want  []int64
-			}{{4, mysql}, {10, []int64{15, 13, 16, 14}}} {
+			}{{4, nil}, {10, nil}, {5, []int64{7, 9}}} {
 				items := g.impact(tc.start)
 				var ids []int64
 				for _, item := range items {
@@ -115,6 +113,8 @@ func TestImpactReplayIncludesContainers(t *testing.T) {
 
 func TestImpactThroughVisibleContainers(t *testing.T) {
 	f := impactReplay(relationMonitors)
+	f.edge(700, 13, 10, relationDependsOn, nil, 0)
+	f.edge(701, 15, 10, relationDependsOn, nil, 0)
 	g := build(f.snap, staleAfter, true, true)
 	items := g.impact(10)
 	if len(items) != 4 {
@@ -124,7 +124,7 @@ func TestImpactThroughVisibleContainers(t *testing.T) {
 		id, container int64
 	}{{15, 15}, {13, 13}, {16, 15}, {14, 13}} {
 		item := items[i]
-		via, path := relationTalksTo, []int64{10, want.container}
+		via, path := relationDependsOn, []int64{10, want.container}
 		if want.id != want.container {
 			via, path = relationRunsOn, append(path, want.id)
 		}
@@ -140,7 +140,7 @@ func TestImpactContinuesFromLaterUnavailablePath(t *testing.T) {
 	f.node(2, "container", "container", 1)
 	f.node(3, "workload", "workload", 0)
 	f.node(4, "process", "member", 0)
-	f.edge(10, 2, 1, relationTalksTo, nil, 0)
+	f.edge(10, 2, 1, relationDependsOn, nil, 0)
 	f.edge(11, 3, 1, relationRunsOn, nil, 0)
 	f.edge(12, 2, 3, relationRunsOn, nil, 0)
 	f.edge(13, 4, 2, relationBelongsTo, nil, 0)
@@ -160,7 +160,66 @@ func TestImpactContinuesFromLaterUnavailablePath(t *testing.T) {
 	if hits := g.walk(1, "upstream", nil, 2); len(hits) != 3 {
 		t.Fatalf("two-hop upstream = %+v", hits)
 	}
-	if hits := g.walk(1, "upstream", map[string]bool{relationTalksTo: true, relationBelongsTo: true}, 3); len(hits) != 2 {
+	if hits := g.walk(1, "upstream", map[string]bool{relationDependsOn: true, relationBelongsTo: true}, 3); len(hits) != 2 {
 		t.Fatalf("degraded container must not pass impact through belongs_to: %+v", hits)
 	}
+}
+
+func TestImpactRequiresLiveEvidenceBeyondTheFault(t *testing.T) {
+	f := newFixture()
+	f.node(1, "middleware", "redis", 0)
+	f.node(2, "service", "api", 0)
+	f.node(3, "service", "shop", 0)
+	f.edge(10, 2, 1, relationDependsOn, nil, 0)
+	f.edge(11, 3, 2, relationCalls, nil, 0)
+	g := build(f.snap, staleAfter, true, true)
+	g.nodes[1].presence.State = presenceDisconnected
+	if got := g.impact(1); len(got) != 2 || got[1].id != 3 {
+		t.Fatalf("a fault at the source suppressed live dependents: %+v", got)
+	}
+	for _, state := range []string{presenceUnknown, presenceKnownOffline, presenceDisconnected, presencePending, presenceDormant} {
+		g.nodes[2].presence.State = state
+		if got := g.impact(1); len(got) != 0 {
+			t.Fatalf("propagated through %s node: %+v", state, got)
+		}
+		g.nodes[2].presence.State = presenceOnline
+		g.edges[0].presence.State = state
+		if got := g.impact(1); len(got) != 0 {
+			t.Fatalf("propagated through %s link: %+v", state, got)
+		}
+		g.edges[0].presence.State = presenceOnline
+	}
+	g.edges[0].candidate = true
+	if got := g.impact(1); len(got) != 0 {
+		t.Fatalf("propagated through unresolved candidate: %+v", got)
+	}
+}
+
+func TestImpactRedundancyNeedsIndependentLivePlacement(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "h1", 0)
+	f.node(2, "host", "h2", 0)
+	f.node(3, "container", "api", 1)
+	f.node(4, "service", "api", 0)
+	f.node(5, "service", "shop", 0)
+	f.edge(10, 4, 1, relationRunsOn, nil, 0)
+	f.edge(11, 4, 3, relationRunsOn, nil, 0)
+	f.edge(12, 5, 4, relationCalls, nil, 0)
+	g := build(f.snap, staleAfter, true, true)
+	check := func(redundant bool) {
+		t.Helper()
+		got := g.impact(1)
+		if len(got) == 0 || got[0].id != 4 || got[0].redundant != redundant || got[0].unavailable == redundant ||
+			(redundant && len(got) != 1) || (!redundant && (len(got) != 2 || got[1].id != 5)) {
+			t.Fatalf("expected redundancy %t, got %+v", redundant, got)
+		}
+	}
+	check(false) // two records of the same deployment
+	g.nodes[3].row.OwnerID = 2
+	check(true)
+	g.nodes[2].presence.State = presenceDisconnected
+	check(false)
+	g.nodes[2].presence.State = presenceOnline
+	g.edges[1].presence.State = presencePending
+	check(false)
 }

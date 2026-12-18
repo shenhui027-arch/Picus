@@ -420,7 +420,7 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
     );
   };
   return (
-    <section aria-label={t('group.impactPath')} className="incident-impact space-y-2 border-t border-line pt-3 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+    <section id="incident-impact" tabIndex={-1} aria-label={t('group.impactPath')} className="ui-panel incident-impact scroll-mt-4 space-y-2 p-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       {entries.length ? (
         <>
           {eligible.length > 0 && start != null && start > step

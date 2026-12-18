@@ -417,11 +417,11 @@
     "ownedBy": "属于 {{name}}",
     "inContainer": "在容器 {{name}} 里",
     "snmpProfile": "厂商档案 {{name}}",
-    "impact": "影响面",
+    "impact": "潜在影响",
     "impactLoading": "正在计算影响面",
     "impactFailed": "影响面计算失败：{{message}}",
-    "impactNone": "没有发现依赖它的服务或应用",
-    "impactSentence": "它不可用时，会影响 {{parts}}",
+    "impactNone": "暂无足够依据判断影响范围。仅有 TCP 连接或监控记录时，不推断业务依赖。",
+    "impactSentence": "可能涉及 {{parts}}",
     "direct": "直接依赖",
     "directRunsOn": "运行在它上面",
     "directLink": "直接连接",
@@ -495,7 +495,7 @@
     "help": "滚轮缩放 · 拖动平移 · 按住 Shift 拖动框选 · 点层名折叠"
   },
   "help": {
-    "impact": "沿依赖、调用、部署关系向上找：它不可用时，谁会跟着出问题。网络设备仅影响直连的主机，不在交换机之间传递，所以只有直连主机的交换机才有影响面。",
+    "impact": "根据当前有效的调用、依赖、部署和归属关系推算，网络设备仅沿直连主机传播。资源按节点计数，存在冗余时可能只有部分实例受影响。已断开、待确认、纯 TCP 和监控关系不参与推算。",
     "relations": "每条关系由谁发现、最后一次看到是什么时候。长时间没再看到的关系会标为已过期。",
     "unmanaged": "被别的设备看到（如 LLDP 邻居、ARP 表），但还没装 Edge、也没有 SNMP 轮询的机器。"
   },
@@ -737,6 +737,7 @@
   },
   "presence": {
     "state": {
+      "unobserved": "近期未观测到",
       "online": "在线",
       "disconnected": "已断开",
       "unknown": "无法确认",

@@ -16,6 +16,30 @@ import (
 	"picus/internal/config"
 )
 
+func TestAPMEdgesForService(t *testing.T) {
+	q := url.Values{"service": {"ledger"}, "namespace": {"shop"}, "environment": {"prod"}}
+	s, err := apmSelect(q, "edges")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, buckets := range []bool{true, false} {
+		expr := s.aggregate("metric", "", "increase", 60, 0, buckets)
+		for _, side := range []string{"client", "server"} {
+			match := side + `="ledger",` + side + `_service_namespace="shop",` + side + `_deployment_environment="prod"`
+			if !strings.Contains(expr, match) || strings.Count(expr, " or ") != 1 || strings.Contains(expr, ",le)") != buckets {
+				t.Fatal(expr)
+			}
+		}
+	}
+	for _, key := range []string{"client", "server", "endpoint", "instance"} {
+		q.Set(key, "other")
+		if _, err := apmSelect(q, "edges"); err == nil {
+			t.Fatalf("accepted conflicting %s", key)
+		}
+		q.Del(key)
+	}
+}
+
 func TestApmLatencyHistoricalSummaryIncludesScopedBaseline(t *testing.T) {
 	const start, end = "1769999940", "1770000000"
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

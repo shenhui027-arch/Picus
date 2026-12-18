@@ -39,6 +39,17 @@ func agentNodeOf(n *gnode, detail bool) map[string]any {
 	return out
 }
 
+func (g *graph) agentNode(n *gnode, detail bool) map[string]any {
+	out := agentNodeOf(n, detail)
+	if name := g.instanceDisplayName(n); name != "" {
+		out["display_name"] = name
+	}
+	if owner := g.ownerServiceID(n); owner != 0 {
+		out["owner_service_id"] = owner
+	}
+	return out
+}
+
 func agentNodeStatus(n *gnode) string {
 	if n.reason != nil && n.reason.Code == reasonTrafficUnknown {
 		return reasonTrafficUnknown
@@ -157,11 +168,12 @@ func (m *Module) Impact(ctx context.Context, user auth.User, node string) (json.
 }
 
 type reached struct {
-	id     int64
-	hops   int
-	parent int64   // 0 for start
-	via    string  // the relation it was reached by
-	path   []int64 // upstream can reach a parent through a different impact state
+	redundant bool
+	id        int64
+	hops      int
+	parent    int64   // 0 for start
+	via       string  // the relation it was reached by
+	path      []int64 // upstream can reach a parent through a different impact state
 }
 
 // walk is the nodes reached from start within hops, nearest first (ties by name, then id), each with
@@ -176,7 +188,7 @@ func (g *graph) walkWhere(start int64, direction string, relations map[string]bo
 	out := []reached{{id: start}}
 	if direction == "upstream" {
 		for _, hit := range g.walkImpact(start, relations, max(0, hops)) {
-			out = append(out, reached{id: hit.id, hops: hit.hops, parent: hit.path[hit.hops-1], via: hit.via, path: hit.path})
+			out = append(out, reached{id: hit.id, hops: hit.hops, parent: hit.path[hit.hops-1], via: hit.via, path: hit.path, redundant: hit.redundant})
 		}
 		return out
 	}
@@ -250,17 +262,20 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 		path := make([]string, hit.hops+1)
 		if hit.path != nil {
 			for i, id := range hit.path {
-				path[i] = g.nodes[id].row.Name
+				path[i] = g.displayName(g.nodes[id])
 			}
 		} else {
 			for step := hit; ; step = byID[step.parent] {
-				path[step.hops] = g.nodes[step.id].row.Name
+				path[step.hops] = g.displayName(g.nodes[step.id])
 				if step.hops == 0 {
 					break
 				}
 			}
 		}
-		item := agentNodeOf(n, q.Detail)
+		item := g.agentNode(n, q.Detail)
+		if hit.redundant {
+			item["redundant"] = true
+		}
 		item["hops"], item["path"] = hit.hops, path
 		if hit.via == agentPossibleBackend {
 			item["via"] = agentPossibleBackend
@@ -272,7 +287,7 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 	var candidates []*gedge
 	for id := range kept {
 		for _, e := range g.adj[id] {
-			if e.From != id || (e.presence.State == presenceDormant && !e.Manual) ||
+			if e.From != id || (q.Direction == "upstream" && !g.impactEdgeFrom(e, start)) || (e.presence.State == presenceDormant && !e.Manual) ||
 				(len(relations) == 0 && e.Relation == relationMonitors) ||
 				(len(relations) > 0 && !relations[e.Relation]) {
 				continue
@@ -309,12 +324,14 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 				item["last_traffic_at"] = e.LastTraffic
 			}
 		}
+		if q.Detail || g.nodes[e.From].kind() == string(discover.KindMiddleware) || g.nodes[e.To].kind() == string(discover.KindMiddleware) {
+			item["from_id"], item["to_id"] = e.From, e.To
+		}
 		if q.Detail {
 			sources := make([]agentSource, 0, len(e.Sources))
 			for _, s := range e.Sources {
 				sources = append(sources, agentSource{Source: s.Source, Via: s.Via})
 			}
-			item["from_id"], item["to_id"] = e.From, e.To
 			item["sources"], item["last_seen_at"] = sources, e.presence.LastSeen
 		}
 		if e.presence.State == presencePending {
@@ -324,7 +341,7 @@ func (g *graph) agentQuery(start int64, q agent.TopologyQuery, limits agentLimit
 		}
 	}
 	out := map[string]any{
-		"node": agentNodeOf(g.nodes[start], q.Detail), "direction": q.Direction, "hops": q.Hops,
+		"node": g.agentNode(g.nodes[start], q.Detail), "direction": q.Direction, "hops": q.Hops,
 		"nodes": nodes, "edges": edges, "pending_edges": pending, "warnings": warnings,
 	}
 	if omittedEdges := len(candidates) - count; len(omittedNodes) > 0 || omittedEdges > 0 {
@@ -341,7 +358,7 @@ func (g *graph) agentOverview(warnings []*reason) map[string]any {
 	omitted := map[string]int{}
 	for _, id := range g.order {
 		n := g.nodes[id]
-		kind, name := n.kind(), n.row.Name
+		kind, name := n.kind(), g.displayName(n)
 		kinds[kind]++
 		if kind == string(discover.KindService) && n.row.Attrs[discover.AttrEntry] == true {
 			if len(entries) < listLimit {
@@ -385,16 +402,18 @@ func (g *graph) agentOverview(warnings []*reason) map[string]any {
 
 func (g *graph) agentImpact(start int64, limit int) map[string]any {
 	type item struct {
-		ID        int64    `json:"id"`
-		Name      string   `json:"name"`
-		Kind      string   `json:"kind"`
-		Status    string   `json:"status"`
-		Hops      int      `json:"hops"`
-		Via       string   `json:"via"`
-		PathNames []string `json:"path_names"`
-		Stale     bool     `json:"stale"`
-		Redundant bool     `json:"redundant"`
-		Presence  string   `json:"presence"`
+		ID             int64    `json:"id"`
+		Name           string   `json:"name"`
+		DisplayName    string   `json:"display_name,omitempty"`
+		OwnerServiceID int64    `json:"owner_service_id,omitempty"`
+		Kind           string   `json:"kind"`
+		Status         string   `json:"status"`
+		Hops           int      `json:"hops"`
+		Via            string   `json:"via"`
+		PathNames      []string `json:"path_names"`
+		Stale          bool     `json:"stale"`
+		Redundant      bool     `json:"redundant"`
+		Presence       string   `json:"presence"`
 	}
 	counts := newImpactCounts()
 	items := []item{}
@@ -411,11 +430,12 @@ func (g *graph) agentImpact(start int64, limit int) map[string]any {
 		}
 		names := make([]string, 0, len(x.path))
 		for _, p := range x.path {
-			names = append(names, g.nodes[p].row.Name)
+			names = append(names, g.displayName(g.nodes[p]))
 		}
-		items = append(items, item{n.row.ID, n.row.Name, n.kind(), agentNodeStatus(n), x.hops, x.via, names, x.stale, x.redundant, n.presence.State})
+		items = append(items, item{ID: n.row.ID, Name: n.row.Name, DisplayName: g.instanceDisplayName(n), OwnerServiceID: g.ownerServiceID(n),
+			Kind: n.kind(), Status: agentNodeStatus(n), Hops: x.hops, Via: x.via, PathNames: names, Stale: x.stale, Redundant: x.redundant, Presence: n.presence.State})
 	}
-	out := map[string]any{"node": agentNodeOf(g.nodes[start], false), "counts": counts, "items": items}
+	out := map[string]any{"node": g.agentNode(g.nodes[start], false), "counts": counts, "items": items}
 	if len(omitted) > 0 {
 		out["omitted"] = omitted
 	}
@@ -546,6 +566,15 @@ func (g *graph) resolveNode(node, kind string) (int64, error) {
 		n := g.nodes[id]
 		if (kind == "" || n.kind() == kind) && strings.EqualFold(n.row.Name, node) {
 			found = append(found, n)
+		}
+	}
+	// A label shown by the console is also usable in a follow-up. Original names keep priority.
+	if len(found) == 0 && strings.Contains(node, " · ") {
+		for _, id := range g.order {
+			n := g.nodes[id]
+			if (kind == "" || n.kind() == kind) && strings.EqualFold(g.instanceDisplayName(n), node) {
+				found = append(found, n)
+			}
 		}
 	}
 	if i := strings.LastIndexByte(node, '@'); len(found) == 0 && i > 0 && i < len(node)-1 {

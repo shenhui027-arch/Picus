@@ -74,6 +74,7 @@ export interface TopoNode {
   id: number;
   kind: NodeKind;
   name: string;
+  display_name?: string;
   /** The source's subtype code (mysql, switch, ...); empty when there is none. */
   subtype: string;
   /** The Kubernetes namespace of a workload. */
@@ -181,7 +182,7 @@ export interface NodeDetail {
     otlp_targets?: { signal: 'traces' | 'metrics' | 'logs'; endpoint: string; source: 'env' | 'jvm'; scope: 'signal' | 'global' }[];
     relation: Relation;
     direction: 'out' | 'in';
-    peer: { id: number; kind: NodeKind; name: string; status: NodeStatus; stale: boolean; presence: PresenceState };
+    peer: { id: number; kind: NodeKind; name: string; display_name?: string; subtype?: string; status: NodeStatus; stale: boolean; presence: PresenceState };
     from_port: string;
     to_port: string;
     stale: boolean;
@@ -201,7 +202,8 @@ export interface NodeDetail {
 }
 
 export interface ImpactItem {
-  node: { id: number; kind: NodeKind; name: string; status: NodeStatus; stale: boolean };
+  owner_service_id?: number;
+  node: { id: number; kind: NodeKind; name: string; display_name?: string; subtype?: string; status: NodeStatus; stale: boolean };
   hops: number;
   via: Relation;
   path: number[];

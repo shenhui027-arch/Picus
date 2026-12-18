@@ -36,7 +36,7 @@ func TestDraftProblemsKeepModelWording(t *testing.T) {
 		{
 			code: "root_cause_empty",
 			args: `{"conclusion":"root_cause"}`,
-			want: "conclusion 为 root_cause 时 root_cause 不能为空",
+			want: "conclusion 为 root_cause 时 root_cause 不能为空。请仅补交 root_cause 字段，用证据说明故障机制和影响，不能只写标题或候选编号。证据不足时改为 inconclusive 并说明缺口",
 		},
 		{
 			code: "root_cause_no_evidence",

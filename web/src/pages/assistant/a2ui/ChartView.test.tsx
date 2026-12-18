@@ -4,7 +4,34 @@ import { I18nextProvider } from 'react-i18next';
 import { expect, it } from 'vitest';
 import { TooltipProvider } from '../../../ui';
 import { ChartView } from './ChartView';
+import { sampleRange, sampleTimes, selectedSpans } from './chartRange';
+import { SourceContext, useSource } from './source';
 import { BarList, Sparkline } from './figures';
+
+it('selects only observed timestamps from the original component, including reverse drags', () => {
+  const times = sampleTimes({
+    start: 0, end: 4, source: 'test', query: 'demo',
+    items: [
+      { labels: {}, points: [[0, 1], [1000, null], [2000, 0]] },
+      { labels: {}, points: [[0, 2], [3000, 1]] },
+    ],
+  });
+  expect(times).toEqual([0, 2000, 3000]);
+  expect(sampleRange(times, 3100, 1500)).toEqual([2000, 3000]);
+  expect(sampleRange(times, 200, 1700)).toBeUndefined();
+  expect(sampleRange(times, 2400, 2400)).toEqual([2000, 2000]);
+  expect(selectedSpans(times, new Set([0, 1000, 3000]))).toEqual([[0, 0], [3000, 3000]]);
+  function Probe() {
+    const source = useSource('_picus_0');
+    return source ? <span>{source.step_id}/{source.component_id}</span> : null;
+  }
+  expect(renderToStaticMarkup(<Probe />)).toBe('');
+  expect(renderToStaticMarkup(
+    <SourceContext.Provider value={{ stepId: 73, originals: new Map([['_picus_0', 'errors-plot']]) }}>
+      <Probe />
+    </SourceContext.Provider>,
+  )).toBe('<span>73/errors-plot</span>');
+});
 
 it('renders a donut immediately and keeps the smallest category distinct in the legend', async () => {
   const i18n = createInstance();

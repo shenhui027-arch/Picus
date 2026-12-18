@@ -35,6 +35,8 @@ export interface LayeredLink {
 export interface LayeredOptions {
   direction: 'LR' | 'TB';
   rankGap: number; // between ranks (columns in LR)
+  /** Vertical clearance for edge captions before horizontal tracks start (TB). */
+  captionSpace?: number;
   nodeGap: number; // between nodes in a rank
   groupGap: number; // between groups
   groupPad: { top: number; right: number; bottom: number; left: number };
@@ -1173,7 +1175,7 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       const to = placedNodes.get(link.to)!;
       const rFrom = rankToIdx.get(nodeByKey.get(link.from)!.rank)!;
       const rTo = rankToIdx.get(nodeByKey.get(link.to)!.rank)!;
-      const gapIdx = Math.min(Math.max(0, Math.min(rFrom, rTo)), Math.max(0, uniqueRanks.length - 2));
+      const gapIdx = options.captionSpace && rFrom === rTo ? -1 - rFrom : Math.min(Math.max(0, Math.min(rFrom, rTo)), Math.max(0, uniqueRanks.length - 2));
       const fx = from.x + from.w / 2;
       const tx = to.x + to.w / 2;
       if (Math.abs(fx - tx) > 1 || rFrom === rTo) {
@@ -1206,6 +1208,7 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       const { link, idx, from, to, rFrom, rTo, gapIdx } = item;
       const id = `${link.from}>${link.to}`;
       const down = rTo >= rFrom;
+      const clearance = options.captionSpace ?? 0;
       const start: Point = { x: from.x + from.w / 2, y: down ? from.y + from.h : from.y };
       const end: Point = { x: to.x + to.w / 2, y: down ? to.y : to.y + to.h };
       const tracks = trackCounts.get(gapIdx) ?? 1;
@@ -1213,34 +1216,37 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
 
       let pts: Point[];
       if (rFrom === rTo) {
-        const laneY = from.y + from.h + 14 + tr * 10;
+        const laneY = from.y + from.h + (clearance ? 26 : 14) + tr * 10;
         pts = [
           { x: start.x, y: from.y + from.h },
           { x: start.x, y: laneY },
           { x: end.x, y: laneY },
           { x: end.x, y: to.y + to.h },
         ];
-      } else if (Math.abs(start.x - end.x) < 1 && Math.abs(rTo - rFrom) === 1) {
+      } else if (!clearance && Math.abs(start.x - end.x) < 1 && Math.abs(rTo - rFrom) === 1) {
         pts = [start, end];
       } else {
         const gapTop = rankY[gapIdx] + rankH[gapIdx];
         const gapBottom = gapIdx + 1 < rankY.length ? rankY[gapIdx + 1] : gapTop + options.rankGap;
-        const laneY = gapTop + ((tr + 1) / (tracks + 1)) * (gapBottom - gapTop);
+        const fraction = (tr + 1) / (tracks + 1);
+        const laneY = clearance
+          ? gapTop + clearance + (1 - fraction) * (gapBottom - gapTop - clearance - 12)
+          : gapTop + fraction * (gapBottom - gapTop);
         pts = [start, { x: start.x, y: laneY }, { x: end.x, y: laneY }, end];
       }
       rawPts.set(id, pts);
 
       const sKey = `${link.from}|${pts[0].y}`;
-      sideBuckets.set(sKey, [...(sideBuckets.get(sKey) ?? []), { point: pts[0], toward: pts[1].x, id, box: from }]);
+      sideBuckets.set(sKey, [...(sideBuckets.get(sKey) ?? []), { point: pts[0], toward: clearance ? end.x : pts[1].x, id, box: from }]);
       const eKey = `${link.to}|${pts[pts.length - 1].y}`;
-      sideBuckets.set(eKey, [...(sideBuckets.get(eKey) ?? []), { point: pts[pts.length - 1], toward: pts[pts.length - 2].x, id, box: to }]);
+      sideBuckets.set(eKey, [...(sideBuckets.get(eKey) ?? []), { point: pts[pts.length - 1], toward: clearance ? start.x : pts[pts.length - 2].x, id, box: to }]);
     }
 
     for (const list of sideBuckets.values()) {
       if (list.length < 2) continue;
       list.sort((a, b) => a.toward - b.toward || compare(a.id, b.id));
       const box = list[0].box;
-      const gap = Math.min(PORT_GAP, Math.max(2, (box.w - 16) / (list.length - 1)));
+      const gap = Math.min(options.captionSpace ? 16 : PORT_GAP, Math.max(2, (box.w - 16) / (list.length - 1)));
       const center = box.x + box.w / 2;
       list.forEach((item, i) => {
         const nextX = round(center + (i - (list.length - 1) / 2) * gap);

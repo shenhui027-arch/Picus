@@ -645,10 +645,10 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
                 {eventTime(event, sameMinute)}
               </span>
               <span aria-hidden className={cx('mt-2 size-2 shrink-0 rounded-full', eventDotClass(event.kind))} />
-              <span className="min-w-0 flex-1 break-words text-fg @[400px]:flex @[400px]:max-w-[76ch] @[400px]:items-start @[400px]:gap-3">
+              <span className={cx('min-w-0 flex-1 [overflow-wrap:anywhere] text-fg @[400px]:flex @[400px]:items-start @[400px]:gap-3', !investigation && '@[400px]:max-w-[76ch]')}>
                 <span className="min-w-0 flex-1">{label}</span>
                 {event.ref && (
-                  <RefChips refs={[event.ref]} compact={investigation} className="text-muted! hover:text-accent-fg! focus-visible:text-accent-fg! @[400px]:min-w-20" />
+                  <RefChips refs={[event.ref]} compact={investigation} className="text-muted! hover:text-accent-fg! focus-visible:text-accent-fg! @[400px]:shrink-0 @[400px]:justify-end" />
                 )}
               </span>
             </li>

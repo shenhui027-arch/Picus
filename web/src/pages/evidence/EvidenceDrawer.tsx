@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, Drawer, Segmented, SkeletonRows, useKept, type Tone } from '../../ui';
+import { Badge, BlockError, Drawer, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import { formatSpan } from '../investigate/format';
-import { useTelemetryConfig } from '../telemetry/common';
+import { formatDuration, useTelemetryConfig } from '../telemetry/common';
 import { EvidenceReader } from './EvidenceReader';
-import { extractPrimaryQuery, extractResultFacts, recordedLogs, sourceLinkFor, stripStepHeader } from './sourceLink';
+import { extractPrimaryQuery, extractResultFacts, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader } from './sourceLink';
 
 export interface EvidenceItem {
   ref: string;
@@ -57,6 +57,53 @@ function Invocation({ item, serviceLabel, logQuery }: { item: EvidenceItem; serv
   );
 }
 
+function TraceResults({ traces }: { traces: NonNullable<ReturnType<typeof recordedTraces>> }) {
+  const { t } = useTranslation('evidence', { useSuspense: false });
+  const timezone = useTimezone();
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {traces.rows.length > 0 && (
+        <TableScroll className="rounded-lg border border-line">
+          <Table className="min-w-[560px] text-xs" aria-label={t('drawer.traceResults')}>
+            <THead>
+              <Tr>
+                <Th>{t('drawer.traceEntry')}</Th>
+                <Th>{t('drawer.traceStart')}</Th>
+                <Th className="text-right">{t('drawer.traceDuration')}</Th>
+                <Th className="text-right">{t('drawer.traceErrors')}</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {traces.rows.map(row => {
+                const link = sourceLinkFor({ tool: 'get_trace', args: { trace_id: row.id }, at: row.start });
+                return (
+                  <Tr key={row.id}>
+                    <Td>
+                      <div className="font-medium">{[row.service, row.operation].filter(Boolean).join(' · ')}</div>
+                      {link ? <Link to={link.href} target="_blank" rel="noreferrer" title={t('source.traces')}
+                        className="inline-flex min-h-6 items-center gap-1 font-mono text-xs text-accent-fg hover:underline">
+                        {row.id}<ExternalLink size={12} aria-hidden />
+                      </Link> : <code className="text-xs text-muted">{row.id}</code>}
+                    </Td>
+                    <Td><time dateTime={row.start} title={formatClock(row.start, timezone, true)}
+                      className="tabular-nums">{formatClock(row.start, timezone)}</time></Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{formatDuration(row.duration)}</Td>
+                    <Td className="text-right tabular-nums">
+                      <span className={row.errors ? 'text-bad' : ''}>{row.errors}</span>
+                      <span className="text-muted"> / {row.spans}</span>
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </TBody>
+          </Table>
+        </TableScroll>
+      )}
+      {(traces.note || !traces.rows.length) && <p className="m-0 text-xs text-muted">{traces.note || t('drawer.noTraces')}</p>}
+    </div>
+  );
+}
+
 /** Only use archived call fields. Opening the source keeps this record available for comparison. */
 function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compact?: boolean; children?: ReactNode }) {
   const { t } = useTranslation('evidence', { useSuspense: false });
@@ -65,8 +112,9 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
   const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const result = useMemo(() => stripStepHeader(item.result ?? ''), [item.result]);
   const logs = useMemo(() => recordedLogs(item.tool, result), [item.tool, result]);
-  const [view, setView] = useState<'logs' | 'record'>('logs');
-  const showLogs = !!logs?.text && view === 'logs';
+  const traces = useMemo(() => recordedTraces(item.tool, result), [item.tool, result]);
+  const [view, setView] = useState<'results' | 'record'>('results');
+  const showLogs = !!logs?.text && view === 'results';
   const facts = useMemo(() => {
     const entries = new Map(item.facts?.map(fact => [fact.label, fact.value]));
     for (const fact of logs ? [] : extractResultFacts(item.tool, result)) {
@@ -115,14 +163,16 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
       <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.args?.query : undefined} />
       {children}
       {item.conclusion && <EvidenceReader compact text={stripStepHeader(item.conclusion)} title={t('drawer.conclusion')} />}
-      {logs?.text && (
+      {(logs?.text || traces) && (
         <div className="flex flex-wrap items-center gap-2">
           <Segmented label={t('drawer.view')} value={view} onChange={setView}
-            options={[{ value: 'logs', label: t('drawer.logs') }, { value: 'record', label: t('drawer.rawResult') }]} />
-          {logs.partial && <span className="text-xs text-warn">{t('drawer.partialLogs')}</span>}
+            options={[{ value: 'results', label: traces ? t('drawer.traceResults') + ' (' + traces.rows.length + ')' : t('drawer.logs') },
+              { value: 'record', label: t('drawer.rawResult') }]} />
+          {traces?.source && <span className="text-xs text-muted">{traces.source}</span>}
+          {logs?.partial && <span className="text-xs text-warn">{t('drawer.partialLogs')}</span>}
         </div>
       )}
-      {result ? (
+      {traces && view === 'results' ? <TraceResults traces={traces} /> : result ? (
         <EvidenceReader key={view} text={showLogs ? logs.text : result}
           title={t(showLogs ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
       ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}

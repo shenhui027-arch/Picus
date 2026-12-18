@@ -9,11 +9,16 @@ import { formatTime } from './time';
 const statusTone: Record<IncidentStatus, Tone> = { firing: 'bad', acknowledged: 'info', resolved: 'ok', closed: 'neutral' };
 const severityTone: Record<Severity, Tone> = { P1: 'bad', P2: 'bad', P3: 'warn', P4: 'neutral' };
 
-export function IncidentStatusPill({ status, incident }: { status: IncidentStatus; incident?: Incident }) {
+export function IncidentStatusPill({ status, incident, firing = (incident?.firing_count ?? 0) > 0 }: {
+  status: IncidentStatus;
+  incident?: Incident;
+  firing?: boolean;
+}) {
   const { t } = useTranslation('incidents');
+  const stillFiring = status === 'resolved' && firing;
   return (
     <>
-      <StatusPill tone={statusTone[status]}>{t(`status.${status}`)}</StatusPill>
+      <StatusPill tone={stillFiring ? 'warn' : statusTone[status]}>{t(`status.${status}`)}</StatusPill>
       {incident?.suppressed && <IncidentSuppressionPill incident={incident} />}
     </>
   );

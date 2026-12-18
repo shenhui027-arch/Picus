@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { exploreLogQuery, logServiceScope, metricsHref, scopedLogsHref, serviceSamplesQuery, tracesHref, traceServiceScope } from './links';
+import { exploreLogQuery, incidentTopologyHref, logServiceScope, metricsHref, scopedLogsHref, serviceSamplesQuery, tracesHref, traceServiceScope } from './links';
+
+it('keeps only the incident and its selected window when opening the operational map', () => {
+  const params = new URLSearchParams('report=21&range=900&from=1800000000&to=1800000300&tab=overview');
+  expect(incidentTopologyHref(11, params)).toBe('/topology?incident=11&from=1800000000&to=1800000300');
+  expect(incidentTopologyHref('11', new URLSearchParams('range=900'))).toBe('/topology?incident=11&range=900');
+  expect(incidentTopologyHref(11, new URLSearchParams())).toBe('/topology?incident=11');
+});
 
 it('carries the selected service identity and absolute time into logs and traces', () => {
   const identity = { namespace: 'shop', environment: 'prod', from: 1800000000, to: 1800000300 };

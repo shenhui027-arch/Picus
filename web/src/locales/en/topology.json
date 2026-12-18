@@ -428,11 +428,11 @@
     "ownedBy": "On {{name}}",
     "inContainer": "In container {{name}}",
     "snmpProfile": "Vendor profile {{name}}",
-    "impact": "Impact",
+    "impact": "Potential impact",
     "impactLoading": "Working out the impact",
     "impactFailed": "Couldn't work out the impact: {{message}}",
-    "impactNone": "Nothing depends on it",
-    "impactSentence": "If it goes down: {{parts}}",
+    "impactNone": "Insufficient evidence to estimate impact. TCP connections and monitoring alone do not establish a dependency.",
+    "impactSentence": "Potentially affected: {{parts}}",
     "direct": "direct",
     "directRunsOn": "runs on it",
     "directLink": "linked",
@@ -506,7 +506,7 @@
     "help": "Scroll to zoom · drag to pan · Shift-drag to select · click a layer name to collapse it"
   },
   "help": {
-    "impact": "Follows dependencies, calls and deployments upward: who breaks if this goes down. Network devices only affect hosts plugged into them, not other switches, so only switches with hosts attached have an impact.",
+    "impact": "Uses current calls, dependencies, deployments and ownership. Network impact starts at directly connected hosts. Counts are per node. Redundancy can limit the impact to some instances. Disconnected, pending, TCP-only and monitoring links are excluded.",
     "relations": "Who found each relation and when it was last seen. Relations not seen for a while are marked expired.",
     "unmanaged": "A machine other devices can see (an LLDP neighbor, an ARP entry) that runs no Edge and isn't polled over SNMP."
   },
@@ -755,6 +755,7 @@
   },
   "presence": {
     "state": {
+      "unobserved": "Not recently observed",
       "online": "Online",
       "disconnected": "Disconnected",
       "unknown": "Unverifiable",

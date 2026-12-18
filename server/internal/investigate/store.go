@@ -210,15 +210,16 @@ func orEmpty[T any](items []T) []T {
 
 // historyItem is one past investigation of an incident, for the list beside the report.
 type historyItem struct {
-	ID        int64     `json:"id"`
-	Status    string    `json:"status"`
-	Trigger   string    `json:"trigger"`
-	CreatedAt time.Time `json:"created_at"`
+	ReasonCode string    `json:"reason_code,omitempty"`
+	ID         int64     `json:"id"`
+	Status     string    `json:"status"`
+	Trigger    string    `json:"trigger"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func incidentHistory(ctx context.Context, db llm.Querier, incidentID int64) ([]historyItem, error) {
 	rows, err := db.Query(ctx,
-		`SELECT id, status, trigger, created_at FROM investigation_reports WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
+		`SELECT reason_code, id, status, trigger, created_at FROM investigation_reports WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
 	if err != nil {
 		return nil, err
 	}

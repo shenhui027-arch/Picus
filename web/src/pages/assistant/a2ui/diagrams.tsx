@@ -10,12 +10,15 @@ import { catalogEntry, useCatalog } from '../../topology/catalog';
 import { formatCompactMs, formatCompactRps } from '../../topology/format';
 import { iconForKey } from '../../topology/icons';
 import { useTopologyMap, type MapComponent, type MapLink, type MapView } from '../../topology/map/api';
+import { useFigureSelection } from './useFigureSelection';
+import { figureTarget } from './figureTarget';
 import { GraphPicture, type GraphLink, type GraphNode, type GraphStatus } from './graph';
 
 /** Components a live topology shows at most; past that the reader is sent to the topology page. */
 const maxNodes = 24;
 
 export interface TopologyProps {
+  componentId?: string;
   focus?: string;
   depth?: number;
   title?: string;
@@ -63,8 +66,10 @@ function linkLabel(link: MapLink): string | undefined {
 }
 
 /** The live topology around a service: what calls it, what it calls, and how healthy each link is. Drawn from the topology the console measured, so it never shows a link that is not there. */
-export function TopologyView({ focus, depth, title }: TopologyProps) {
+export function TopologyView({ componentId = '', focus, depth, title }: TopologyProps) {
   const { t } = useTranslation('assistant');
+  const label = title ?? (focus ? t('a2ui.topologyAround', { name: focus }) : t('a2ui.topology'));
+  const choice = useFigureSelection(componentId, label + ' · ' + t('a2ui.figure.liveReference'));
   useCatalog();
   const map = useTopologyMap(null);
   const slice = useMemo(() => (map.data ? topologySlice(map.data, focus, depth) : undefined), [map.data, focus, depth]);
@@ -94,7 +99,7 @@ export function TopologyView({ focus, depth, title }: TopologyProps) {
 
   const node = slice?.center?.node_ids[0];
   return (
-    <figure className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure {...figureTarget(choice, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       <figcaption className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-fg">
           <Network size={13} aria-hidden className="shrink-0 text-accent-fg" />
@@ -106,6 +111,7 @@ export function TopologyView({ focus, depth, title }: TopologyProps) {
         </Link>
       </figcaption>
       {body}
+      {choice.enabled && <span className="text-xs text-dim">{t('a2ui.figure.liveReference')}</span>}
       {map.isSuccess && slice && slice.total > slice.components.length && (
         <span className="text-xs text-dim">{t('steps.truncated')} · {slice.components.length} / {slice.total}</span>
       )}
@@ -131,6 +137,7 @@ export const diagramKinds: Record<string, LucideIcon> = {
 };
 
 export interface DiagramProps {
+  componentId?: string;
   title?: string;
   direction?: 'LR' | 'TB';
   nodes: { id: string; label: string; kind?: string; sub?: string; group?: string; status?: GraphStatus }[];
@@ -138,25 +145,32 @@ export interface DiagramProps {
 }
 
 /** A drawn architecture or flow: a proposal, an explanation, a path the model reasoned about. Marked as a sketch, unlike the live topology. */
-export function DiagramView({ title, direction, nodes, edges }: DiagramProps) {
+export function DiagramView({ componentId = '', title, direction, nodes, edges }: DiagramProps) {
   const { t } = useTranslation('assistant');
+  const label = title || t('a2ui.sketch');
+  const nodeSelection = useFigureSelection(componentId, label, 'nodes', undefined, i => nodes[i]?.label);
+  const edgeSelection = useFigureSelection(componentId, label, 'edges', undefined, i => {
+    const edge = edges[i];
+    const name = (id: string) => nodes.find(node => node.id === id)?.label ?? id;
+    return edge && name(edge.from) + ' → ' + name(edge.to);
+  });
   const picture = useMemo(() => {
-    const known = new Set(nodes.map(n => n.id));
     // Groups are tiers, top to bottom in the order the model first named them; a node without one joins the first.
     const named = [...new Set(nodes.flatMap(n => (n.group ? [n.group] : [])))];
     return {
       tiers: named.length > 0 ? named : undefined,
       nodes: nodes.map(n => ({ key: n.id, label: n.label, sub: n.sub, icon: diagramKinds[n.kind ?? ''] ?? Hexagon, status: n.status, group: n.group ?? named[0] })),
-      links: edges.filter(e => known.has(e.from) && known.has(e.to)).map(e => ({ from: e.from, to: e.to, label: e.label, dashed: e.dashed, status: e.status })),
+      links: edges.map(e => ({ from: e.from, to: e.to, label: e.label, dashed: e.dashed, status: e.status })),
     };
   }, [nodes, edges]);
   return (
-    <figure className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure {...figureTarget(nodeSelection, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
       <figcaption className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
         <span className="min-w-0">{title}</span>
         <span className="shrink-0 rounded-full border border-panel-2 px-1.5 text-[10px] font-medium leading-4 text-dim">{t('a2ui.sketch')}</span>
       </figcaption>
-      <GraphPicture nodes={picture.nodes} links={picture.links} direction={direction} tiers={picture.tiers} />
+      <GraphPicture nodes={picture.nodes} links={picture.links} direction={direction} tiers={picture.tiers}
+        nodeSelection={nodeSelection} edgeSelection={edgeSelection} />
     </figure>
   );
 }

@@ -12,3 +12,15 @@ export const reportTone: Record<ReportStatus, Tone> = {
   failed: 'bad',
   skipped: 'neutral',
 };
+
+// The same terminal state can mean a missing model, exhausted retries or a model
+// that explicitly reported insufficient evidence. Keep the original status for actions.
+export function investigationLabel(status: ReportStatus, reason?: string) {
+  if (status === 'confirmed') return 'panel.humanConfirmed';
+  if (status === 'inconclusive') {
+    if (reason === 'no_model') return 'outcome.algorithm';
+    if (reason === 'model_unavailable') return 'outcome.unavailable';
+    if (reason === 'model_inconclusive') return 'outcome.insufficient';
+  }
+  return `status.${status}`;
+}

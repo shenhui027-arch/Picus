@@ -333,6 +333,7 @@ export function useRevokeEnrollmentToken() {
 
 /** A topology node as the asset pages see it; `device_id` is set on a machine with an Edge. */
 export interface AssetNode {
+  display_name?: string;
   id: number;
   kind: NodeKind;
   name: string;

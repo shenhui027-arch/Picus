@@ -1,5 +1,5 @@
 import { DetailHeader, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail';
-import { Bell, BellOff, BookOpen, Bot, Check, ChevronLeft, ChevronRight, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, UserRound } from 'lucide-react';
+import { Bell, BellOff, BookOpen, Bot, Check, ChevronLeft, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, UserRound } from 'lucide-react';
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
@@ -43,7 +43,7 @@ import { ReportPanel } from '../investigate/ReportPanel';
 import { useReviewReturn } from '../postmortem/ReviewReturn';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
-import { observationWindow } from '../telemetry/links';
+import { incidentTopologyHref } from '../telemetry/links';
 import { useSilences } from '../silences/api';
 import { alertSeed, SilenceDialog } from '../silences/SilenceDialog';
 import { AlertsPanel } from './AlertList';
@@ -60,7 +60,7 @@ import {
   type TimelineEntry,
 } from './api';
 import { FlappingBadge, GroupPanel, MoveGroupDialog } from './group';
-import { GroupImpact } from './Impact';
+import { GroupImpact, impactEntries } from './Impact';
 import { isHomeOrigin, useIncidentOrigin } from './origin';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime } from './time';
@@ -235,62 +235,13 @@ function RunbookLinks({ alerts }: { alerts: IncidentAlert[] }) {
   );
 }
 
-function CompactIncidentBrief({ incident }: { incident: Incident }) {
+function IncidentBrief({ incident }: { incident: Incident }) {
   const { t } = useTranslation('incidents');
-  const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const descRef = useRef<HTMLParagraphElement>(null);
-
-  const titleNorm = incidentTitle(incident, t).replace(/\s+/g, ' ').trim();
-  const description = useMemo(() => {
-    const raw = incident.description.trim();
-    if (!raw) return '';
-    const lines = raw.split(/\r?\n/);
-    const firstClean = lines[0]
-      .replace(/^\[(?:critical|high|medium|low|info|p[1-4])\]\s*/i, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (firstClean && firstClean === titleNorm) {
-      return lines.slice(1).join('\n').trim();
-    }
-    return raw;
-  }, [incident.description, titleNorm]);
-
-  useEffect(() => {
-    const el = descRef.current;
-    if (!el || expanded) return;
-    const check = () => setClipped(el.scrollHeight > el.clientHeight + 2);
-    check();
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [description, expanded]);
-
-  if (!description) return null;
-
+  if (!incident.description.trim()) return null;
   return (
-    <div className="flex flex-col gap-1">
-      <p
-        ref={descRef}
-        className={cx(
-          'm-0 max-w-4xl whitespace-pre-line break-words text-[13px] leading-5 text-muted',
-          !expanded && 'line-clamp-2',
-        )}
-      >
-        {description}
-      </p>
-      {(clipped || expanded) && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(prev => !prev)}
-          className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
-        >
-          <ChevronRight size={12} aria-hidden className={cx('motion-base transition-transform', expanded && 'rotate-90')} />
-          {expanded ? t('detail.collapseBrief') : t('detail.expandBrief')}
-        </button>
-      )}
-    </div>
+    <Disclosure title={t('detail.background')}>
+      <p className="m-0 whitespace-pre-wrap px-4 text-[13px] leading-5 text-muted">{incident.description}</p>
+    </Disclosure>
   );
 }
 
@@ -300,11 +251,13 @@ function HeaderActions({
   group,
   alertRouteLabels,
   subject,
+  onInvestigationSlot,
 }: {
   incident: Incident;
   group: IncidentGroup | null;
   alertRouteLabels?: Record<string, string>;
   subject: PageSubject | null;
+  onInvestigationSlot: (element: HTMLDivElement | null) => void;
 }) {
   const { t } = useTranslation('incidents');
   const { t: tSilence } = useTranslation('silences');
@@ -387,6 +340,7 @@ function HeaderActions({
         </WithReason>
       ))}
 
+      <div className="flex items-center empty:hidden" ref={onInvestigationSlot} />
       {subject && <AskAssistant variant="button" subject={subject} />}
 
       <DropdownMenu>
@@ -430,15 +384,7 @@ function HeaderActions({
             <BellOff size={14} aria-hidden />
             <span>{tSilence('button.label')}</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => {
-            const query = new URLSearchParams({ incident: String(incident.id) });
-            const { interval, seconds } = observationWindow(params);
-            if (interval) {
-              query.set('from', String(interval.from));
-              query.set('to', String(interval.to));
-            } else if (seconds) query.set('range', String(seconds));
-            void navigate(`/topology?${query}`);
-          }}>
+          <DropdownMenuItem onSelect={() => void navigate(incidentTopologyHref(incident.id, params))}>
             <Network size={14} aria-hidden />
             <span>{t('detail.topology')}</span>
           </DropdownMenuItem>
@@ -508,6 +454,7 @@ function HeaderActions({
 
 export function IncidentDetailPage() {
   const { t } = useTranslation('incidents');
+  const [investigationSlot, setInvestigationSlot] = useState<HTMLDivElement | null>(null);
   const { id = '' } = useParams();
   const [params] = useSearchParams();
   const detail = useIncident(id);
@@ -556,23 +503,19 @@ export function IncidentDetailPage() {
   const manual = resolution === 'marked_resolved' || resolution === 'marked_resolved_while_firing';
   const duration = formatDuration(incidentDuration(incident));
   const over = incident.status === 'resolved' || incident.status === 'closed';
+  const stillFiring = over && incident.firing_count > 0;
+  const impactCount = impactEntries(group?.impact ?? null).length;
 
   return (
     <div className="incident-detail">
       <Sections
         key={incident.id}
         incident={incident}
-        header={hasTabs => (
+        header={tabs => (
           <DetailHeader
-            className={cx('incident-header', hasTabs && 'border-b-0 pb-0')}
-            back={<BackLink />}
+            className="incident-header"
+            back={<><BackLink />{tabs}</>}
             title={incidentTitle(incident, t)}
-            status={(
-              <span className="inline-flex items-center gap-2">
-                <SeverityBadge severity={incident.severity} />
-                <IncidentStatusPill status={incident.status} incident={incident} />
-              </span>
-            )}
             actions={(
               <HeaderActions
                 key={incident.id}
@@ -580,11 +523,17 @@ export function IncidentDetailPage() {
                 group={group}
                 alertRouteLabels={detail.data.alert_route?.labels}
                 subject={subject}
+                onInvestigationSlot={setInvestigationSlot}
               />
             )}
             metadata={(
               <>
-                <span className="tabular-nums">#{incident.id}</span>
+                <SeverityBadge severity={incident.severity} />
+                <IncidentStatusPill status={incident.status} incident={incident} />
+                {stillFiring && (
+                  <StatusPill tone="bad">{t('detail.stillFiring', { count: incident.firing_count })}</StatusPill>
+                )}
+                <span className="font-mono">#{incident.id}</span>
                 {incident.group_id > 0 && (!group || group.member_count <= 1) && <span>{t('group.title', { id: incident.group_id })}</span>}
                 {self && <FlappingBadge member={self} />}
                 {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
@@ -608,17 +557,26 @@ export function IncidentDetailPage() {
                     : t('detail.resolvedAt', { time: formatTime(incident.resolved_at, timezone) })}</time>
                 )}
                 {incident.closed_at && <time className="tabular-nums" dateTime={incident.closed_at}>{t('detail.closedAt', { time: formatTime(incident.closed_at, timezone) })}</time>}
-                <span className={cx('inline-flex items-center gap-1.5', incident.firing_count > 0 && 'text-bad-text')}>
+                <span className="inline-flex flex-wrap items-center gap-x-1.5">
                   <Bell size={13} aria-hidden />
-                  {t('detail.alerts', { count: incident.alert_count, firing: incident.firing_count })}
+                  {t('list.triggers', { count: incident.alert_count })}
+                  {!stillFiring && (
+                    <span className={cx(incident.firing_count > 0 && 'text-bad-text')}>{t('group.firingAlerts', { count: incident.firing_count })}</span>
+                  )}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <UserRound size={13} aria-hidden />
                   <span className="sr-only">{t('detail.assignee')} </span>
                   {assigneeName(incident) || t('unassigned')}
                 </span>
+                {impactCount > 0 && params.get('tab') !== postmortemTab && (
+                  <a className="inline-flex items-center gap-1 text-accent-fg hover:underline" href="#incident-impact">
+                    <Network size={13} aria-hidden />
+                    {t(group?.impact?.truncated ? 'group.impactAtLeast' : 'group.impactCount', { count: impactCount })}
+                  </a>
+                )}
                 <RunbookLinks alerts={alerts} />
-                {(!hasTabs || params.get('tab') !== postmortemTab) && (
+                {params.get('tab') !== postmortemTab && (
                   <a className="incident-jump" href="#incident-activity"><History size={13} aria-hidden />{t('detail.timeline.title')}</a>
                 )}
               </>
@@ -628,21 +586,21 @@ export function IncidentDetailPage() {
       >
         <div className="incident-workspace">
           <div className="incident-main">
-            <CompactIncidentBrief key={incident.id} incident={incident} />
+            <ReportPanel incidentId={incident.id} actionHost={investigationSlot} />
             <GroupImpact key={group?.id} impact={group?.impact ?? null} current={incident.id} group={group} timezone={timezone}
               resolved={over && !recoveryUnknown ? incident.resolved_at : null} manual={manual}
               firing={incident.firing_count} signalResolved={resolution === 'auto_resolved' && incident.firing_count === 0} />
-            <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
-            <ReportPanel incidentId={incident.id} />
             <HistoryDisclosure incidentId={incident.id} />
           </div>
-          <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
-            <Activity entries={timeline} />
-            <aside className="incident-context">
-              <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
-              <AlertsPanel incident={incident} alerts={alerts} />
-            </aside>
-          </div>
+          <aside className="incident-context">
+            <div id="incident-activity" tabIndex={-1} aria-label={t('detail.timeline.activityTitle')} role="region" className="incident-activity">
+              <Activity entries={timeline} />
+            </div>
+            <AlertsPanel incident={incident} alerts={alerts} />
+            <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
+            <IncidentBrief incident={incident} />
+            <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
+          </aside>
         </div>
       </Sections>
     </div>
@@ -690,7 +648,7 @@ function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, 
 const postmortemTab = 'postmortem';
 const PostmortemPanel = lazyRetry(async () => ({ default: (await import('../postmortem/PostmortemPanel')).PostmortemPanel }));
 
-function Sections({ incident, header, children }: { incident: Incident; header: (hasTabs: boolean) => ReactNode; children: ReactNode }) {
+function Sections({ incident, header, children }: { incident: Incident; header: (tabs: ReactNode) => ReactNode; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -706,29 +664,23 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
     if (tab === postmortemTab) setVisited(true);
   }, [tab]);
 
-  if (!available) {
-    return (
-      <>
-        {header(false)}
-        {children}
-      </>
-    );
-  }
   const select = (value: string) => {
     const next = new URLSearchParams(params);
     if (value === postmortemTab) next.set('tab', value);
     else next.delete('tab');
     setParams(next, { replace: true, state });
   };
+  // Keep the header mounted if a poll unlocks the review while an action dialog is open.
   return (
-    <>
-      {header(true)}
-      <Tabs value={tab} onValueChange={select} className="pt-2">
-        <TabsList>
+    <Tabs value={tab} onValueChange={select}>
+      {header(available && (
+        <TabsList className="incident-sections" aria-label={incidentTitle(incident, t)}>
           <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
           <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status.status} previous={!over || status.previous} />}</TabsTrigger>
         </TabsList>
-        <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent>
+      ))}
+      {available ? <TabsContent value="overview" className="page-enter !pt-0">{children}</TabsContent> : children}
+      {available && (
         <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
           {(tab === postmortemTab || visited) && (
             <Suspense fallback={<SkeletonRows rows={3} />}>
@@ -736,7 +688,7 @@ function Sections({ incident, header, children }: { incident: Incident; header: 
             </Suspense>
           )}
         </TabsContent>
-      </Tabs>
-    </>
+      )}
+    </Tabs>
   );
 }

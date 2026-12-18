@@ -203,7 +203,7 @@ export function useInvestigationStatuses(incidentIds: number[]) {
   const ids = [...new Set(incidentIds)].sort((a, b) => a - b);
   return useQuery({
     queryKey: ['investigate', 'incident', 'status', ids],
-    queryFn: () => api<{ statuses: Partial<Record<number, ReportStatus>> }>(`/investigations/status?incident_ids=${ids.join(',')}`),
+    queryFn: () => api<{ statuses: Partial<Record<number, ReportStatus>>; reasons?: Partial<Record<number, string>> }>(`/investigations/status?incident_ids=${ids.join(',')}`),
     enabled: ids.length > 0,
     refetchInterval: refreshMs,
     retry: false,

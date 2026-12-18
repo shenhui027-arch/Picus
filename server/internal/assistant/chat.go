@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,7 +70,9 @@ func (o *replyOptions) check(w http.ResponseWriter, fallback string) bool {
 }
 
 type sendRequest struct {
-	Content string `json:"content"`
+	Selections []uiSelection `json:"selections,omitempty"`
+	Selection  *uiSelection  `json:"selection,omitempty"`
+	Content    string        `json:"content"`
 	replyOptions
 }
 
@@ -84,13 +85,13 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if !httpapi.ReadJSON(w, r, &body) || !body.check(w, m.language) {
 		return
 	}
-	content := strings.TrimSpace(body.Content)
-	if content == "" || utf8.RuneCountInString(content) > maxContentLength {
+	body.Content = strings.TrimSpace(body.Content)
+	if body.Content == "" || utf8.RuneCountInString(body.Content) > maxContentLength {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.content_invalid", fmt.Sprintf("消息不能为空，且不超过 %d 个字", maxContentLength))
 		return
 	}
 	m.respond(w, r, user, id, body.replyOptions, func(ctx context.Context, modelName string) (turn, error) {
-		return m.begin(ctx, user, id, content, body.ModelID, modelName, body.Context)
+		return m.begin(ctx, user, id, modelName, body)
 	})
 }
 
@@ -266,6 +267,14 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	defer m.replies.finish(active)
 
 	turn, err := begin(ctx, model.Name)
+	if errors.Is(err, errSelectionInvalid) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.selection_invalid", "选区无效或原回复已不可用，请重新选择。")
+		return
+	}
+	if errors.Is(err, errSelectionTooLarge) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.selection_too_large", "引用内容过多，请减少引用数量、选中行或缩短时间范围。")
+		return
+	}
 	if errors.Is(err, errCompacting) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.compacting_busy", "正在压缩对话，请稍候")
 		return
@@ -305,10 +314,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	var pagePrefix string
-	if subject := cmp.Or(turn.user.Context, opts.Context); subject != nil {
-		pagePrefix = subject.framed() + "\n\n"
-	}
+	pagePrefix := turn.user.contextPrefix(opts.Context)
 	if selected != nil {
 		content += pageTemplateNote(*selected)
 	}
@@ -496,18 +502,24 @@ type turn struct {
 }
 
 // begin stores the user message and the empty assistant message that the stream will fill.
-func (m *Module) begin(ctx context.Context, user auth.User, id int64, content string, modelID *int64, modelName string, subject *pageContext) (turn, error) {
-	return m.startTurn(ctx, user, id, modelID, modelName, "assistant.message", func(tx pgx.Tx, t *turn) error {
+func (m *Module) begin(ctx context.Context, user auth.User, id int64, modelName string, body sendRequest) (turn, error) {
+	return m.startTurn(ctx, user, id, body.ModelID, modelName, "assistant.message", func(tx pgx.Tx, t *turn) error {
 		var err error
 		if t.prior, err = messages(ctx, tx, id); err != nil {
+			return err
+		}
+		attached, err := body.attachment(t.prior, func(messageID int64) ([]uiPanel, error) {
+			return readUIDisplays(ctx, tx, id, messageID, true)
+		})
+		if err != nil {
 			return err
 		}
 		if err := skipQuestions(ctx, tx, id, t.prior); err != nil {
 			return err
 		}
-		t.content = content
+		t.content = body.Content
 		t.user, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, content, page_context) VALUES ($1, 'user', $2, $3)
-			RETURNING `+messageColumns, id, content, subject))
+			RETURNING `+messageColumns, id, body.Content, attached))
 		return err
 	})
 }

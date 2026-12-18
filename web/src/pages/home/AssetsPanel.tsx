@@ -268,6 +268,7 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
   return (
     <HomePanel
       title={t('assets.title')}
+      scrollHeight="fill"
       warning={hasProblems ? t('assets.incomplete') : undefined}
       className={className}
     >

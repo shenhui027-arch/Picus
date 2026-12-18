@@ -169,12 +169,13 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 }
 
 // Read only masked successful displays of the selected reply, under the
-// conversation lock and in the same transaction as report publication.
-func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) ([]uiPanel, error) {
+// conversation lock, in the transaction publishing a report or starting a follow-up.
+func readUIDisplays(ctx context.Context, tx pgx.Tx, conversation, message int64, requireComplete bool) ([]uiPanel, error) {
 	rows, err := tx.Query(ctx, `SELECT s.id,s.seq,s.arguments::text,s.presentation,s.started_at
  FROM assistant_messages m JOIN agent_steps s ON s.run_id=m.run_id
  WHERE m.conversation_id=$1 AND m.id=$2 AND m.role='assistant' AND m.status<>'streaming'
- AND s.kind='tool' AND s.name='show_ui' AND s.status='ok' ORDER BY s.seq`, conversation, message)
+ AND (NOT $3 OR m.status='complete')
+ AND s.kind='tool' AND s.name='show_ui' AND s.status='ok' ORDER BY s.seq`, conversation, message, requireComplete)
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +189,16 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 	if err != nil {
 		return nil, err
 	}
+	return finalUIPanels(steps), nil
+}
+
+func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) ([]uiPanel, error) {
+	panels, err := readUIDisplays(ctx, tx, conversation, message, false)
+	if err != nil {
+		return nil, err
+	}
 	// Old steps could contain unreferenced definitions, malformed graphs or an
 	// empty template. Publish only figures in a valid tree, in its reading order.
-	panels := finalUIPanels(steps)
 	for i := range panels {
 		panels[i].prepareReport()
 	}
@@ -216,6 +224,9 @@ func (p uiPanel) reportFigures() []map[string]any {
 	}
 	var figures []map[string]any
 	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
+		if node.name != "Chart" && node.name != "Sparkline" && node.name != "BarList" {
+			return
+		}
 		c := maps.Clone(node.props)
 		c["id"], c["component"] = id, node.name
 		for _, key := range []string{"title", "label"} {

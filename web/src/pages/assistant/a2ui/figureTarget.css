@@ -1,0 +1,18 @@
+.picus-a2ui [data-figure-target] {
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.picus-a2ui [data-figure-target]:not([data-figure-picked]):hover:not(:has([data-figure-target]:hover, a:hover, button:hover)),
+.picus-a2ui [data-figure-target]:focus-visible {
+  outline: 1px solid var(--color-accent-fg);
+}
+.picus-a2ui [data-figure-picked] {
+  outline: 2px solid var(--color-accent-fg);
+  background-color: var(--color-accent-soft);
+}
+.picus-a2ui g[data-figure-target] { outline: none !important; }
+.picus-a2ui g[data-figure-target]:is(:focus-within, :hover, [data-figure-picked]) > path:first-child {
+  stroke: var(--color-accent-fg);
+  stroke-width: 3;
+  stroke-opacity: 1;
+}

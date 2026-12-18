@@ -9,10 +9,11 @@ import { formatTime } from './time';
 export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: IncidentAlert[] }) {
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
+  const unavailable = alerts.length === 0 && (incident.alert_count > 0 || incident.firing_count > 0);
   return (
-    <Panel title={<>{t('detail.alertList.title')} <span className="incident-count">{alerts.length}</span></>}>
+    <Panel title={<>{t('detail.alertList.title')} {!unavailable && <span className="incident-count">{alerts.length}</span>}</>}>
       {alerts.length === 0 && (
-        <p className="incident-empty">{t(incident.alert_count ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
+        <p className="incident-empty">{t(unavailable ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
       )}
       {alerts.length > 0 && incident.alert_count > alerts.length && (
         <p className="px-[var(--panel-gutter,16px)] pt-3 text-xs leading-5 text-muted">{t('detail.alertList.scope')}</p>

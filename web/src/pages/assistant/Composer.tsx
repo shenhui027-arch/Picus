@@ -1,6 +1,6 @@
 import { PopoverAnchor } from '@radix-ui/react-popover';
-import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useId, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, Quote, ScrollText, Server, Siren, Square, Table2, Wrench, X, type LucideIcon } from 'lucide-react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
@@ -12,6 +12,7 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import type { ModelOption } from './api';
+import { followupKey, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
@@ -166,6 +167,32 @@ function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: Page
   );
 }
 
+function SelectionChip({ selection, clear }: { selection: FollowupSelection; clear: () => void }) {
+  const { t } = useTranslation('assistant');
+  const { ref } = selection;
+  const Icon = { table: Table2, chart: ChartLine, component: Boxes, message: Quote }[ref.kind];
+  const summary = [selection.label, selection.detail].filter(Boolean).join(' · ');
+  const source = [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
+    ref.step_id && t('followup.step', { id: ref.step_id }), summary,
+    ref.field && t(`followup.fields.${ref.field}`),
+    ref.rows && t('followup.rows', { rows: ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
+  return (
+    <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
+      <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
+      <span className="shrink-0 tabular-nums text-muted">#{ref.message_id}</span>
+      <Tooltip content={<span className="block max-h-[40dvh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{source}</span>}>
+        <span tabIndex={0} className="min-w-0 truncate font-medium">{summary}</span>
+      </Tooltip>
+      <Tooltip content={t('followup.remove')}>
+        <button type="button" aria-label={t('followup.remove')} aria-description={summary} onClick={clear}
+          className="motion-fast grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-line hover:text-fg">
+          <X size={12} aria-hidden />
+        </button>
+      </Tooltip>
+    </span>
+  );
+}
+
 export interface ComposerSettings {
   modelId: number | null;
   reasoning: Reasoning;
@@ -193,6 +220,10 @@ export function Composer({
   subject = null,
   lastSubject = null,
   onDismissSubject,
+  selections,
+  selectionOverflow,
+  onRemoveSelection,
+  onClearSelections,
   templates,
   template = null,
   onTemplateChange,
@@ -226,6 +257,10 @@ export function Composer({
   subject?: PageSubject | null;
   lastSubject?: PageSubject | null;
   onDismissSubject?: () => void;
+  selections?: FollowupSelection[];
+  selectionOverflow?: boolean;
+  onRemoveSelection?: (ref: FollowupRef) => void;
+  onClearSelections?: () => void;
   templates?: PageTemplate[];
   template?: PageTemplate | null;
   onTemplateChange?: (template: PageTemplate | null) => void;
@@ -243,6 +278,10 @@ export function Composer({
   const [slashIndex, setSlashIndex] = useState(0);
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
   const slashMenuId = useId();
+  const sources = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (sources.current) sources.current.scrollTop = sources.current.scrollHeight;
+  }, [selections?.length]);
 
   const model = models.find(item => item.id === settings.modelId);
   const capacity = model ? model.context_window : (usage?.context_window ?? 0);
@@ -308,21 +347,30 @@ export function Composer({
               inputRef.current?.focus();
             }) : undefined
           }
-          trailing={
-            template ? (
-              <TemplateChip
-                template={template}
-                onDismiss={
-                  onTemplateChange &&
-                  (() => {
-                    onTemplateChange(null);
-                    inputRef.current?.focus();
-                  })
-                }
-              />
-            ) : undefined
-          }
+          trailing={template && (
+            <TemplateChip template={template} onDismiss={onTemplateChange && (() => {
+              onTemplateChange(null);
+              inputRef.current?.focus();
+            })} />
+          )}
         />
+        {!!selections?.length && (
+          <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
+            <div ref={sources} aria-label={t('followup.count', { count: selections.length })} role="group"
+              className="flex max-h-[min(84px,16dvh)] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto overscroll-contain p-0.5 [scrollbar-width:thin]">
+              {selections.map(item => (
+                <SelectionChip key={followupKey(item.ref)} selection={item} clear={() => onRemoveSelection?.(item.ref)} />
+              ))}
+            </div>
+            {selections.length > 1 && (
+              <button type="button" onClick={onClearSelections}
+                className="motion-fast min-h-7 shrink-0 rounded px-1 text-xs tabular-nums text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+                {t('followup.clear', { count: selections.length })}
+              </button>
+            )}
+          </div>
+        )}
+        {selectionOverflow && <p role="alert" className="m-0 px-4 pt-1 text-xs text-warn">{t('followup.limit', { count: maxFollowups })}</p>}
         {busy && onSteer && (
           <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
             <span aria-hidden className="home-pulse size-1.5 shrink-0 rounded-full bg-accent-fg" />
@@ -357,7 +405,7 @@ export function Composer({
             rows={1}
             value={draft}
             disabled={missing}
-            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t('composer.placeholder')}
+            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t(selections?.length ? 'followup.placeholder' : 'composer.placeholder')}
             style={{ outline: 'none' }}
             onChange={event => {
               setDismissedDraft(null);

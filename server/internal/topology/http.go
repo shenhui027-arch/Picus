@@ -75,25 +75,26 @@ func (m *Module) catalogHandler(w http.ResponseWriter, _ *http.Request, _ auth.U
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"families": result})
 }
 
-// nodeView is a node as the graph shows it. Nothing in it is worded: the console turns kinds,
+// nodeView preserves source names for lookups. The console turns kinds,
 // subtypes, statuses and reason codes into text in the viewer's language.
 type nodeView struct {
-	ID         int64        `json:"id"`
-	Kind       string       `json:"kind"`
-	Name       string       `json:"name"`
-	Subtype    string       `json:"subtype"`
-	Role       string       `json:"role"`
-	Namespace  string       `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
-	Layer      string       `json:"layer"`
-	Status     string       `json:"status"`
-	Reason     *reason      `json:"reason"`
-	Hints      []*reason    `json:"hints,omitempty"` // more to tell that does not decide the status
-	Stale      bool         `json:"stale"`
-	Manual     bool         `json:"manual"`
-	Discovered bool         `json:"discovered"`
-	Sources    []string     `json:"sources"`
-	LastSeenAt *time.Time   `json:"last_seen_at"`
-	Presence   presenceView `json:"presence"`
+	ID          int64        `json:"id"`
+	Kind        string       `json:"kind"`
+	Name        string       `json:"name"`
+	DisplayName string       `json:"display_name,omitempty"`
+	Subtype     string       `json:"subtype"`
+	Role        string       `json:"role"`
+	Namespace   string       `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
+	Layer       string       `json:"layer"`
+	Status      string       `json:"status"`
+	Reason      *reason      `json:"reason"`
+	Hints       []*reason    `json:"hints,omitempty"` // more to tell that does not decide the status
+	Stale       bool         `json:"stale"`
+	Manual      bool         `json:"manual"`
+	Discovered  bool         `json:"discovered"`
+	Sources     []string     `json:"sources"`
+	LastSeenAt  *time.Time   `json:"last_seen_at"`
+	Presence    presenceView `json:"presence"`
 
 	Host          *hostView   `json:"host,omitempty"`
 	SameMachineAs int64       `json:"same_machine_as,omitempty"`
@@ -413,17 +414,19 @@ func configuredTargets(n *gnode, e *gedge) []any {
 }
 
 type peerView struct {
-	ID     int64  `json:"id"`
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Stale  bool   `json:"stale"`
+	ID          int64  `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	Subtype     string `json:"subtype,omitempty"`
+	Status      string `json:"status"`
+	Stale       bool   `json:"stale"`
 	// Presence is the peer's presence state.
 	Presence string `json:"presence"`
 }
 
-func peerOf(n *gnode) peerView {
-	return peerView{ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Status: n.status, Stale: n.stale, Presence: n.presence.State}
+func (g *graph) peerOf(n *gnode) peerView {
+	return peerView{ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, DisplayName: g.instanceDisplayName(n), Subtype: mapSubtype(n), Status: n.status, Stale: n.stale, Presence: n.presence.State}
 }
 
 // summaryItem is one figure of a node's summary; the console labels and formats it.
@@ -474,6 +477,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		Aliases []aliasView    `json:"aliases"`
 		Owner   any            `json:"owner"`
 	}{presentNode(n), attrs, aliasList, owner}
+	view.DisplayName = g.instanceDisplayName(n)
 
 	relations := []relationView{}
 	for _, e := range g.adj[id] {
@@ -484,7 +488,7 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 		}
 		relations = append(relations, relationView{
 			OTLPTargets: configuredTargets(n, e),
-			Relation:    e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
+			Relation:    e.Relation, Direction: direction, Peer: g.peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
 			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, ManualIDs: e.ManualIDs, LastTrafficAt: e.LastTraffic,
 			Sources: e.Sources, Presence: e.presence,
 		})
@@ -680,13 +684,14 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 		}
 	}
 	type itemView struct {
-		Node      peerView `json:"node"`
-		Hops      int      `json:"hops"`
-		Via       string   `json:"via"`
-		Path      []int64  `json:"path"`
-		PathNames []string `json:"path_names"`
-		Stale     bool     `json:"stale"`
-		Redundant bool     `json:"redundant"`
+		Node           peerView `json:"node"`
+		Hops           int      `json:"hops"`
+		Via            string   `json:"via"`
+		Path           []int64  `json:"path"`
+		PathNames      []string `json:"path_names"`
+		Stale          bool     `json:"stale"`
+		Redundant      bool     `json:"redundant"`
+		OwnerServiceID int64    `json:"owner_service_id,omitempty"`
 	}
 	counts := newImpactCounts()
 	items := []itemView{}
@@ -705,9 +710,9 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 		}
 		names := make([]string, 0, len(item.path))
 		for _, p := range item.path {
-			names = append(names, g.nodes[p].row.Name)
+			names = append(names, g.displayName(g.nodes[p]))
 		}
-		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
+		items = append(items, itemView{Node: g.peerOf(n), Hops: item.hops, Via: item.via, Path: item.path, PathNames: names, Stale: item.stale, Redundant: item.redundant, OwnerServiceID: g.ownerServiceID(n)})
 		for _, e := range item.edges {
 			for _, rowID := range e.IDs {
 				if visible := visibleEdges[rowID]; visible != "" && !seenEdge[visible] {

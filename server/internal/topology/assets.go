@@ -33,13 +33,14 @@ const (
 
 // AssetNode is a node as the resource pages show it.
 type AssetNode struct {
-	ID      int64   `json:"id"`
-	Kind    string  `json:"kind"`
-	Name    string  `json:"name"`
-	Subtype string  `json:"subtype"`
-	Status  string  `json:"status"`
-	Reason  *reason `json:"reason"`
-	Stale   bool    `json:"stale"`
+	ID          int64   `json:"id"`
+	Kind        string  `json:"kind"`
+	Name        string  `json:"name"`
+	DisplayName string  `json:"display_name,omitempty"`
+	Subtype     string  `json:"subtype"`
+	Status      string  `json:"status"`
+	Reason      *reason `json:"reason"`
+	Stale       bool    `json:"stale"`
 	// DeviceID is the id in package devices of a host running an Edge, else 0.
 	DeviceID int64 `json:"device_id,omitempty"`
 }
@@ -423,7 +424,7 @@ func (a *Assets) Node(id int64) (AssetNode, bool) {
 	}
 	v := presentNode(n)
 	return AssetNode{
-		ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype,
+		ID: v.ID, Kind: v.Kind, Name: v.Name, DisplayName: a.g.instanceDisplayName(n), Subtype: v.Subtype,
 		Status: v.Status, Reason: v.Reason, Stale: v.Stale,
 		DeviceID: attrInt(n.row.Attrs, discover.AttrDeviceID),
 	}, true

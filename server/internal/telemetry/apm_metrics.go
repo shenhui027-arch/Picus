@@ -67,6 +67,8 @@ func APMErrorMatcher(metric, label, value string, alternatives bool) bool {
 
 type apmSelector struct {
 	match []string
+	// For edges of a service, select both directions before ranking or limiting.
+	peer  [2][]string
 	group string
 	edges bool
 	trace traceMetrics
@@ -101,9 +103,20 @@ func apmSelect(q url.Values, mode string) (apmSelector, error) {
 		{"namespace", "service_namespace"}, {"environment", "deployment_environment"},
 	}
 	if s.edges {
+		bothSides := mode == "edges" && !edgeFilter && strings.TrimSpace(q.Get("service")) != ""
 		for _, pair := range fields {
-			if q.Has(pair[0]) {
+			if !q.Has(pair[0]) {
+				continue
+			}
+			if !bothSides || pair[0] == "endpoint" || pair[0] == "instance" {
 				return s, badRequest("telemetry.apm_scope_conflict", "服务筛选与调用边筛选只能选一种")
+			}
+			for i, side := range []string{"client", "server"} {
+				label := side
+				if pair[0] != "service" {
+					label += "_" + pair[1]
+				}
+				s.peer[i] = append(s.peer[i], label+"="+strconv.Quote(q.Get(pair[0])))
 			}
 		}
 		fields = nil
@@ -151,7 +164,15 @@ func (s apmSelector) aggregate(metric, extra, fn string, seconds, days int, buck
 	if days > 0 {
 		offset = fmt.Sprintf(" offset %dd", days)
 	}
-	return fmt.Sprintf("sum by (%s) (%s(%s{%s}[%ds]%s))", group, fn, metric, strings.Join(match, ","), seconds, offset)
+	series := func(side []string) string {
+		return fmt.Sprintf("%s(%s{%s}[%ds]%s)", fn, metric, strings.Join(slices.Concat(match, side), ","), seconds, offset)
+	}
+	expr := series(s.peer[0])
+	if len(s.peer[1]) > 0 {
+		// Vector union keeps self-calls once, including each distinct histogram bucket.
+		expr += " or " + series(s.peer[1])
+	}
+	return fmt.Sprintf("sum by (%s) (%s)", group, expr)
 }
 
 func (s apmSelector) histogram(fn string, seconds, days int) string {

@@ -5,7 +5,7 @@ import { useTimezone } from '../../../../lib/session';
 import { dayKey, formatClock } from '../../../../lib/format';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
-import { EChart } from '../../../../ui/chart/EChart';
+import { EChart, type EChartProps } from '../../../../ui/chart/EChart';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
@@ -79,6 +79,9 @@ export default function ChartBlock({
   data,
   blockKey,
   compact,
+  timeSelection,
+  scatterSelection,
+  onMark,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
@@ -86,6 +89,9 @@ export default function ChartBlock({
   data: ChartBlockData;
   blockKey?: string;
   compact?: boolean;
+  timeSelection?: EChartProps['timeSelection'];
+  scatterSelection?: EChartProps['scatterSelection'];
+  onMark?: (rows: number[], shift: boolean) => void;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
@@ -285,6 +291,12 @@ export default function ChartBlock({
       ) : (
         <>
           <EChart
+            scatterSelection={scatterSelection}
+            timeSelection={timeSelection && { ...timeSelection, categories: compiled.timeCategories }}
+            onMark={onMark && compiled.sourceRows && ((series, index, type, shift) => {
+              const rows = compiled.sourceRows?.(series, index, type);
+              if (rows?.length) onMark(rows, shift);
+            })}
             option={compiled.option}
             height={compiled.height}
             ariaLabel={ariaLabel}

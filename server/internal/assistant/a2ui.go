@@ -74,7 +74,7 @@ type showUIArgs struct {
 	scopeConflicts []string
 	rankGroups     []serviceRanking
 	rankings       map[string]uiServiceRanking
-	visible        map[string]bool              // figure IDs with at least one rendered instance
+	visible        map[string]bool              // component IDs with at least one rendered instance
 	PanelID        string                       `json:"panel_id,omitempty"`
 	Components     []map[string]json.RawMessage `json:"components"`
 	Data           json.RawMessage              `json:"data,omitempty"`

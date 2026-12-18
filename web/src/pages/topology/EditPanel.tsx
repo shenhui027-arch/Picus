@@ -2,6 +2,7 @@ import { EyeOff, GitMerge, Pencil, Undo2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, EmptyState, Field, IconButton, Input, ScrollFade, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast } from '../../ui';
+import { nodeDisplayName } from './format';
 import { AddRelationButton } from './ManualRelation';
 import type { TopoNode } from './api';
 import { useDeleteOverride, useSaveOverride, useTopologyOverrides, type MapComponent, type MapView, type OverrideAction, type TopologyOverride } from './map/api';
@@ -194,7 +195,7 @@ function ComponentEditor({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-line/60 pt-3">
-        {node && <AddRelationButton node={{ id: node.id, name: node.name, kind: node.kind, subtype: node.subtype }} nodes={nodes} canOperate />}
+        {node && <AddRelationButton node={{ id: node.id, name: nodeDisplayName(node), kind: node.kind, subtype: node.subtype }} nodes={nodes} canOperate />}
         <Button variant="ghost" disabled={save.isPending} onClick={() => apply('hide', '', t('edit.hidden', { name: comp.name }))}>
           <EyeOff size={14} aria-hidden />{t('edit.hide')}
         </Button>

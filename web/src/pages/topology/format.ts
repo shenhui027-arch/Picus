@@ -149,7 +149,11 @@ export function describeSource(source: EdgeSource, now: string): string {
 
 const impactKinds: NodeKind[] = ['service', 'process', 'workload', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
 
-/** "If it goes down: 3 services, 2 applications", leaving out kinds with none. */
+/** Keep the collected name for identity and queries, and use the qualified label for display. */
+export function nodeDisplayName(node: { name: string; display_name?: string }): string {
+  return node.display_name || node.name;
+}
+
 export function impactSentence(impact: Impact): string {
   if (impact.counts.total === 0) return tt('panel.impactNone');
   const parts = impactKinds.flatMap(kind => {

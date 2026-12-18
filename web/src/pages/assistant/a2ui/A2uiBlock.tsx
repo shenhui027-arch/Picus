@@ -7,6 +7,7 @@ import { A2uiFallback, A2uiPlaceholder, MetricScopeWarning } from './A2uiPlaceho
 import { assistantCatalog } from './catalog';
 import type { Step } from '../types';
 import { rendererSurface } from './surface';
+import { SourceContext } from './source';
 import { projectPanels, type Panel } from './panels';
 import { EvidenceContext, RankingWarnings } from './evidence';
 import { LayoutContext, useA2uiReply } from './context';
@@ -58,7 +59,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
 
   // The processor owns only this step. Discard async actions after an update or unmount.
   const json = JSON.stringify(args);
-  const { processor, interactive, snapshots, warnings, modes } = useMemo(() => {
+  const { processor, interactive, snapshots, warnings, modes, source } = useMemo(() => {
     const { render, names, originals, warnings, modes } = rendererSurface(args);
     const snapshots = new Map([...evidence].map(([key, value]) => [names.get(key) ?? key, value]));
     const triggers = modalTriggers(render);
@@ -76,7 +77,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
       }));
     });
     processor.processMessages(surfaceMessages(render) as unknown as ProcessableMessagePayload);
-    return { processor, interactive, snapshots, warnings, modes };
+    return { processor, interactive, snapshots, warnings, modes, source: { stepId: id, originals } };
   }, [catalog, id, json]);
 
   useLayoutEffect(() => {
@@ -91,9 +92,11 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
           <MetricScopeWarning args={args} />
           <RankingWarnings.Provider value={warnings}>
             <LayoutContext.Provider value={modes}>
-              {[...processor.model.surfacesMap.values()].map(surface => (
-                <A2uiSurface key={surface.id} surface={surface} />
-              ))}
+              <SourceContext.Provider value={source}>
+                {[...processor.model.surfacesMap.values()].map(surface => (
+                  <A2uiSurface key={surface.id} surface={surface} />
+                ))}
+              </SourceContext.Provider>
             </LayoutContext.Provider>
           </RankingWarnings.Provider>
           {panel.partial && <span className="text-xs text-muted">{t('a2ui.failed')}</span>}

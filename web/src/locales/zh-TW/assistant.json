@@ -50,7 +50,37 @@
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，結論需人工確認。"
   },
+  "followup": {
+    "clear": "清空引用（{{count}}）",
+    "count": "已引用 {{count}} 項",
+    "limit": "最多引用 {{count}} 項，請先移除部分引用。",
+    "quote": "引用訊息，選中文字可只引用片段",
+    "invalidQuote": "請在同一條訊息正文內選擇連續的原文。",
+    "question": "提問",
+    "reply": "回覆",
+    "message": "訊息 #{{message}}",
+    "component": "回覆 #{{message}} · 元件 {{component}}",
+    "fields": {
+      "items": "條目",
+      "points": "資料點",
+      "links": "連線",
+      "nodes": "節點",
+      "edges": "邊",
+      "values": "值",
+      "series": "序列",
+      "events": "事件"
+    },
+    "remove": "移除引用",
+    "placeholder": "對引用的內容提問…",
+    "table": "回覆 #{{message}} · 表格 {{component}}",
+    "chart": "回覆 #{{message}} · 圖表 {{component}}",
+    "step": "步驟 #{{id}}",
+    "rowCount": "已選 {{count}} 行",
+    "rows": "第 {{rows}} 行"
+  },
   "errors": {
+    "selection_invalid": "選區無效或原回覆已不可用，請重新選擇。",
+    "selection_too_large": "引用內容過多，請減少引用或縮小選區。",
     "no_stream": "伺服器沒有返回資料流",
     "no_model": "暫無可用模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
@@ -372,6 +402,40 @@
     "issueFallback": "部分內容未滿足模板要求"
   },
   "a2ui": {
+    "figure": {
+      "barList": "排名",
+      "timeline": "時間線",
+      "steps": "步驟",
+      "keyValue": "鍵值列表",
+      "code": "程式碼",
+      "incident": "事件 #{{id}}",
+      "liveReference": "僅引用物件，不含即時資料",
+      "selected": "已選 {{count}} 項"
+    },
+    "table": {
+      "filter": "篩選表格",
+      "whole": "選擇整表",
+      "gesture": "點選選擇整表。拖動或按 Shift 連選，Alt + 右鍵取消。",
+      "all": "整表（{{count}} 行）",
+      "selected": "已選 {{count}} 行",
+      "compare": "只看已選（{{count}}）",
+      "back": "返回全部",
+      "clear": "取消選擇",
+      "selectRow": "選擇第 {{row}} 行",
+      "copyRow": "複製第 {{row}} 行",
+      "copyCell": "複製 {{column}}",
+      "noMatch": "沒有匹配的行",
+      "empty": "暫無資料",
+      "limit": "每次最多選擇 {{count}} 行"
+    },
+    "period": {
+      "title": "圖表時段",
+      "choose": "選擇時段",
+      "from": "從",
+      "to": "至",
+      "add": "加入追問",
+      "empty": "所選時段沒有采樣資料，請重新選擇。"
+    },
     "building": "正在載入介面…",
     "failed": "這部分介面無法顯示",
     "action": "介面操作",

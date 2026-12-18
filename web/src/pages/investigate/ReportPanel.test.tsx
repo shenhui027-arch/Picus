@@ -7,6 +7,8 @@ import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
 import { ReportPanel } from './ReportPanel';
+import { ReviewForm } from './ReviewForm';
+import type { Report } from './api';
 import { reportCitation } from './reportEvidence';
 
 vi.mock('../../i18n', async () => {
@@ -28,7 +30,8 @@ function renderReport(role: string, status: string) {
   client.setQueryData(['me'], { role });
   client.setQueryData(['investigate', 'incident', '24'], {
     report: {
-      id: 90, incident_id: 24, status, run_id: null, reason_code: '', root_cause: 'Connection refused', object: 'payments',
+      id: 90, incident_id: 24, status, run_id: 505, reason_code: '', root_cause: 'Connection refused', object: 'payments',
+      headline: 'Payment errors', rca_agreement: 'top',
       gaps: ['No trace coverage'], refutation_checks: [{ check: 'Check for retries', result: 'inconclusive', refs: [] }],
       tool_calls: 1, duration_ms: 300, window_start: '2026-11-01T07:30:00Z', window_end: '2026-11-01T08:00:00Z', created_at: '2026-11-01T08:05:00Z',
       evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
@@ -65,15 +68,48 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(operator).toContain('Three refused requests');
   expect(operator).toContain('Inspect upstream logs');
   expect(operator.indexOf('Three refused requests')).toBeLessThan(operator.indexOf('Inspect upstream logs'));
-  expect(operator.indexOf('Inspect upstream logs')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator).toContain('Payment errors');
+  expect(operator).toContain(i18n.t('investigate:agreement.top'));
+  expect(operator.indexOf('Payment errors')).toBeLessThan(operator.indexOf('Connection refused'));
+  expect(operator.indexOf('Connection refused')).toBeLessThan(operator.indexOf(confirm));
+  expect(operator.indexOf(confirm)).toBeLessThan(operator.indexOf('Three refused requests'));
+  expect(operator).toContain('aria-haspopup="dialog"');
+  expect(operator).not.toContain('type="submit"');
   expect(operator).not.toContain(i18n.t('investigate:panel.faultTimeline'));
-  expect(operator.indexOf('No trace coverage')).toBeLessThan(operator.indexOf(confirm));
   expect(operator).toContain('Errors by service');
   expect(operator).toContain(i18n.t('reports:blocks.missingData'));
   expect(renderReport('viewer', 'awaiting_review')).not.toContain(confirm);
   const confirmed = renderReport('operator', 'confirmed');
   expect(confirmed).not.toContain(i18n.t('investigate:panel.candidate'));
   expect(confirmed).toContain(i18n.t('investigate:panel.humanConfirmed'));
+});
+
+it.each(['confirm', 'reject'] as const)('presents evidence, gaps, checks and suggestions before submitting %s', decision => {
+  const report = {
+    root_cause: 'Connection refused [E1]', object: 'payments',
+    evidence: [{ ref: 'E1', step_id: 1, tool: 'logs', finding: 'Three refused requests' }],
+    gaps: ['No trace coverage'],
+    refutation_checks: [{ check: 'Check for retries', result: 'refuted', refs: ['E1'] }],
+    actions: [{ kind: 'readonly', title: 'Inspect upstream logs' }],
+  } as Report;
+  const form = (pending: boolean) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <ReviewForm report={report} cited={['E1']} systemGaps={['Missing metrics']} decision={decision}
+            pending={pending} error={null} onCancel={vi.fn()} onSubmit={vi.fn()} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+  const html = form(false);
+  const submit = html.indexOf('type="submit"');
+  expect(submit).toBeGreaterThan(0);
+  for (const finding of ['Three refused requests', 'No trace coverage', 'Missing metrics', 'Check for retries',
+    i18n.t('reports:refutation.fail'), 'Inspect upstream logs']) {
+    expect(html.slice(0, submit)).toContain(finding);
+  }
+  expect(form(true)).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
 });
 
 it('links the latest ranked evidence and a refuted first choice without confirming a candidate', () => {
@@ -211,20 +247,36 @@ it('provides both the newer group coverage and the incident’s own report witho
   });
   const group = renderPanel(client, 808);
   expect(group).toContain(i18n.t('investigate:group.joinedLate', { id: 808 }));
-  expect(group).toContain(i18n.t('investigate:group.viewOwn', { id: 808, report: 112 }));
-  expect(group).not.toContain(report.root_cause);
+  expect(group).toContain('href="/incidents/822?report=441#investigation"');
+  expect(group).toContain(report.root_cause);
   const own = renderPanel(client, 808, 112);
   expect(own).toContain(report.root_cause);
   expect(own).toContain('href="/incidents/807"');
-  expect(own).toContain(i18n.t('investigate:group.coverage', { id: 441 }));
+  expect(own).toContain(i18n.t('investigate:group.viewReport', { id: 441 }));
   expect(own).not.toContain(i18n.t('investigate:rerun'));
+});
+
+it('keeps a member’s pending decision visible when another incident has a newer covering report', () => {
+  const client = new QueryClient();
+  client.setQueryData(['me'], { role: 'viewer' });
+  const report = {
+    id: 112, incident_id: 808, status: 'awaiting_review', trigger: 'manual', root_cause: 'Member candidate',
+    reason_code: '', reason_params: {}, run_id: null, created_at: '2026-11-01T08:05:00Z', duration_ms: 100, tool_calls: 0,
+  };
+  client.setQueryData(['investigate', 'incident', '808'], {
+    report, history: [report], auto: { model_configured: true },
+    group: { group_id: 309, covered_by: { incident_id: 822, report_id: 441, status: 'confirmed' } },
+  });
+  const html = renderPanel(client, 808);
+  expect(html).toContain('Member candidate');
+  expect(html).toContain('href="/incidents/822?report=441#investigation"');
 });
 
 it('keeps an explicit report pinned while resolving its current incident, even if history is stale', () => {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: 'operator' });
   const requested = {
-    id: 441, incident_id: 808, status: 'awaiting_review', trigger: 'auto', root_cause: 'Original finding',
+    id: 441, incident_id: 808, status: 'awaiting_review', trigger: 'auto', root_cause: 'Original finding', object: 'payments',
     run_id: null, reason_code: '', created_at: '2026-11-01T08:05:00Z', duration_ms: 300, tool_calls: 0,
   };
   const latest = { ...requested, id: 901, incident_id: 822, root_cause: 'Unrelated finding' };
@@ -281,6 +333,24 @@ it.each([403, 404])('offers retry without substituting another report on HTTP %i
   expect(panel).toContain(i18n.t('investigate:retry'));
   expect(panel).not.toContain('#999');
   expect(panel).not.toContain(i18n.t('investigate:startOwn', { id: 822 }));
+});
+
+it('rejects missing and mismatched evidence, then retries the original citation without caching a bad response', async () => {
+  const client = new QueryClient();
+  const source = { ref: 'E3', step_id: 3, tool: 'query_traces', finding: 'timeout' };
+  const citation = reportCitation(client, 11, source);
+  const read = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ step: { id: 2 }, availability: 'full' }))
+    .mockResolvedValueOnce(Response.json({ step: { id: 3, name: source.tool, summary: 'timeout' }, availability: 'summary' }));
+  vi.stubGlobal('fetch', read);
+  try {
+    await expect(citation.loadFull!()).rejects.toThrow(i18n.t('investigate:stepMissing'));
+    await expect(citation.loadFull!()).rejects.toThrow(i18n.t('investigate:stepMissing'));
+    await expect(citation.loadFull!()).resolves.toMatchObject({ stepId: 3, ref: 'E3', summaryOnly: true });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('loads only the cited archive, sharing an in-flight read across aliases while preserving the original reference', async () => {

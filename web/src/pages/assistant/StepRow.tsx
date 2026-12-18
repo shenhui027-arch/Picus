@@ -280,7 +280,7 @@ const noSteps: Step[] = [];
 /** A finished piece of text renders once; only the one being written re-renders as it grows. */
 const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: string; quiet: boolean; writing: boolean }) {
   return (
-    <div className={`${quiet ? 'text-muted' : ''} ${writing ? 'chat-caret' : ''}`}>
+    <div data-model-text={!quiet || undefined} className={`${quiet ? 'text-muted' : ''} ${writing ? 'chat-caret' : ''}`}>
       <MarkdownBlocks body={text} />
     </div>
   );

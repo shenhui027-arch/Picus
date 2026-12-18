@@ -17,7 +17,7 @@ const apmSchema = `{
   "required": ["view"],
   "properties": {
     "view": {"type":"string","enum":["capabilities","endpoints","instances","edges","latency","coverage","baseline","alert-templates","profiles","compare","trace-logs"]},
-    "service": {"type":"string","description":"服务名。端点、实例、调用覆盖、基线、模板和剖析查询均需服务名。"},
+    "service": {"type":"string","description":"服务名。edges 传 service 查询该服务的入边和出边，指定方向时改用 client 或 server，不混用。端点、实例、调用覆盖、基线、模板和剖析查询均需服务名。"},
     "endpoint": {"type":"string","description":"入口 span_name。compare 必填。"},
     "instance": {"type":"string","description":"service_instance_id。"},
     "namespace": {"type":"string"},

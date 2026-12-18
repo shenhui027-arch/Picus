@@ -195,7 +195,7 @@ func offline(g *graph, state string) []offlineItem {
 		}
 		n := g.nodes[id]
 		index[id] = len(items)
-		items = append(items, offlineItem{Object: nodeObject(id), Type: "node", ID: id, Kind: n.kind(), Name: n.row.Name,
+		items = append(items, offlineItem{Object: nodeObject(id), Type: "node", ID: id, Kind: n.kind(), Name: g.displayName(n),
 			Presence: n.presence, Managed: attrInt(n.row.Attrs, discover.AttrDeviceID) > 0, Incidents: []incidentRef{}})
 	}
 	for _, id := range g.order {
@@ -215,8 +215,8 @@ func offline(g *graph, state string) []offlineItem {
 			}
 			continue
 		}
-		from, to := peerOf(g.nodes[e.From]), peerOf(g.nodes[e.To])
-		items = append(items, offlineItem{Object: e.objects[0], Type: "edge", Relation: e.Relation, Name: from.Name + " → " + to.Name,
+		from, to := g.peerOf(g.nodes[e.From]), g.peerOf(g.nodes[e.To])
+		items = append(items, offlineItem{Object: e.objects[0], Type: "edge", Relation: e.Relation, Name: g.displayName(g.nodes[e.From]) + " → " + g.displayName(g.nodes[e.To]),
 			From: &from, To: &to, Presence: e.presence, Incidents: []incidentRef{}})
 	}
 	sort.SliceStable(items, func(i, j int) bool {

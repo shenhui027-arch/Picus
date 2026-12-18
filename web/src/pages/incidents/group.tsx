@@ -269,7 +269,7 @@ export function ActiveMember({ member, current }: { member: GroupMember; current
   const label = t(member.firing_count > 0 ? 'group.firingMember' : 'group.activeMember', { id: member.id });
   if (member.id === current) return <div className={member.firing_count > 0 ? 'text-bad-text' : 'text-muted'}>{label}</div>;
   return (
-    <Link to={`/incidents/${member.id}`} state={origin} className="relative z-10 block text-accent-fg hover:underline">
+    <Link to={`/incidents/${member.id}`} state={origin} title={incidentTitle(member, t)} className="relative z-10 block text-accent-fg hover:underline">
       {label} · {incidentTitle(member, t)}
     </Link>
   );
@@ -293,16 +293,16 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
       <GroupSummary
         className="py-1"
         title={<h2 className="m-0 text-sm font-semibold">{title}</h2>}
-        count={t('group.members', { count: group.member_count })}
+        count={<>
+          {t('group.members', { count: group.member_count })}
+          {counts && counts.active > 0 && <Badge tone="warn">{t('group.activeCount', { count: counts.active })}</Badge>}
+        </>}
         metadata={<>
           {primary ? <span>{leadLabel}</span> : <Link to={`/incidents/${group.primary_id}`} state={origin} className="text-accent-fg hover:underline">{leadLabel}</Link>}
           {lead && <span>{t(`status.${lead.status}`)}</span>}
           <span>· {formatDuration(groupDuration(group))}</span>
-        </>}
-        status={counts && <>
-          {counts.active > 0 && <Badge tone="warn">{t('group.activeCount', { count: counts.active })}</Badge>}
-          {counts.resolved > 0 && <span className="text-xs text-muted">{t('group.resolvedCount', { count: counts.resolved })}</span>}
-          {counts.closed > 0 && <span className="text-xs text-muted">{t('group.closedCount', { count: counts.closed })}</span>}
+          {counts && counts.resolved > 0 && <span>{t('group.resolvedCount', { count: counts.resolved })}</span>}
+          {counts && counts.closed > 0 && <span>{t('group.closedCount', { count: counts.closed })}</span>}
         </>}
         actions={<Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(prev => !prev)}>
           <ChevronRight size={14} aria-hidden className={cx('motion-base transition-transform', open && 'rotate-90')} />

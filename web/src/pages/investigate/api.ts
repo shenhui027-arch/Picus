@@ -130,6 +130,7 @@ export interface SteerNote {
 }
 
 export interface HistoryEntry {
+  reason_code?: string;
   id: number;
   status: ReportStatus;
   trigger: 'auto' | 'manual';
@@ -146,11 +147,11 @@ export interface AutoState {
 interface GroupCoverage {
   group_id: number;
   /** The group's latest investigation, of another member and newer than this incident's own. */
-  covered_by: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  covered_by: { report_id: number; incident_id: number; status: ReportStatus; reason_code?: string } | null;
   /** That investigation when it never looked at this incident: it joined the group too late. */
-  joined_late: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  joined_late: { report_id: number; incident_id: number; status: ReportStatus; reason_code?: string } | null;
   /** That investigation when this incident was in the group as it started but never reached it. */
-  not_shown?: { report_id: number; incident_id: number; status: ReportStatus } | null;
+  not_shown?: { report_id: number; incident_id: number; status: ReportStatus; reason_code?: string } | null;
   /** Members that joined the group after the shown report started. */
   joined_after: number;
   /** Members already in the group when the shown report started that never reached it. */
@@ -340,10 +341,13 @@ function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknow
   });
 }
 
-/** Starts an investigation, or a new analysis of an incident that already has one. */
-/** Starts an investigation by hand; the model writes the report in the language of the person who started it. */
+/** Keep the launch action busy until the incident query reflects the new run. */
 export function useRunInvestigation(incidentId: string | number) {
-  return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }));
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['investigate'] }),
+  });
 }
 
 /** Adds a clue to a running investigation: its run takes it after its current tool calls. 409 when it is not running. */
