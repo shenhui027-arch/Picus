@@ -87,11 +87,13 @@ function scopeMapByApp(raw: MapView | undefined, app: number | null): MapView | 
 }
 
 function ArchViewPane({
+  selectedId,
   mapQuery,
   app,
   onSelect,
   onClearApp,
 }: {
+  selectedId: number | null;
   mapQuery: ReturnType<typeof useTopologyMap>;
   app: number | null;
   onSelect: (id: number | null) => void;
@@ -125,7 +127,7 @@ function ArchViewPane({
         )}
         {scopedMap && hasContent && (
           <div className="topo-fade-in absolute inset-0">
-            <ArchView map={scopedMap} onSelectNode={onSelect} />
+            <ArchView selectedId={selectedId} map={scopedMap} onSelectNode={onSelect} />
           </div>
         )}
       </div>
@@ -170,7 +172,7 @@ function FlowViewPane({
   const hasContent = Boolean(scopedMap && (scopedMap.components.length > 0 || scopedMap.orphans.length > 0));
 
   return (
-    <section aria-label={t('canvas.label')} className={`flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0 ${selectedId !== null && !editing ? 'lg:mr-[340px]' : ''}`}>
+    <section aria-label={t('canvas.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
       {scopedMap && mapQuery.isError && (
         <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
@@ -525,7 +527,7 @@ export function TopologyPage() {
 
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
-      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-(--page-gutter) py-3">
+      <header className="flex flex-col gap-2.5 px-(--page-gutter) py-4">
         {/* Title, view switch and actions share one row so the canvas keeps the height. */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5 md:gap-x-4">
           <h1 className="ui-page-heading">{t('page.title')}</h1>
@@ -606,9 +608,10 @@ export function TopologyPage() {
         />
       )}
 
-      <div className="relative flex flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-x-clip">
+      <div className={`topo-workspace relative mx-(--page-gutter) mb-4 flex flex-1 flex-col gap-3.5 lg:min-h-0 lg:flex-row ${selectedId !== null && !editing ? 'lg:pr-[354px]' : ''}`}>
         {resolvedView === 'arch' ? (
           <ArchViewPane
+            selectedId={selectedId}
             mapQuery={mapQuery}
             app={app}
             onSelect={handleSelectFromMap}
