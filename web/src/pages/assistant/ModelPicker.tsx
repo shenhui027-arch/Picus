@@ -255,7 +255,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, faile
               ref={levelsRef}
               id={levelsId}
               style={place === 'over' ? undefined : { width: levelsWidth }}
-              className={`ui-pop absolute z-10 flex flex-col rounded-lg border border-line-strong bg-panel p-1 shadow-xl shadow-black/50 ${place === 'right' ? 'bottom-0 left-[calc(100%+6px)]' : place === 'left' ? 'bottom-0 right-[calc(100%+6px)]' : 'inset-x-1 bottom-11'}`}
+              className={`ui-pop absolute z-10 flex flex-col rounded-lg border border-line-strong bg-float p-1 shadow-float ${place === 'right' ? 'bottom-0 left-[calc(100%+6px)]' : place === 'left' ? 'bottom-0 right-[calc(100%+6px)]' : 'inset-x-1 bottom-11'}`}
             >
               <p className="m-0 px-2.5 pb-1.5 pt-1.5 text-xs leading-[18px] text-dim">{t('reasoning.hint')}</p>
               <div

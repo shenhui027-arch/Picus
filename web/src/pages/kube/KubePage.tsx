@@ -13,7 +13,7 @@ import { EventsTab } from './EventsTab';
 import { KubeDrawer } from './KubeDrawer';
 import { NetworkTab } from './NetworkTab';
 import { NodesTab } from './NodesTab';
-import { OverviewTab } from './OverviewTab';
+import { OverviewTab, StatsSkeleton } from './OverviewTab';
 import { reasonOf, useReasonText } from './parts';
 import { PodsTab } from './PodsTab';
 import { WorkloadsTab } from './WorkloadsTab';
@@ -242,9 +242,7 @@ function HeaderSkeleton() {
       <PageHeader title={t('title')} actions={<span aria-hidden className="ui-skeleton h-8 w-72 max-w-full rounded-lg" />} />
       <div role="status" aria-label={t('loading')} className="flex flex-col gap-3">
         <span className="ui-skeleton h-[34px] w-[420px] max-w-full rounded-md" />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[0, 1, 2, 3].map(index => <span key={index} className="ui-skeleton h-[92px] rounded-[10px]" />)}
-        </div>
+        <StatsSkeleton />
       </div>
     </Page>
   );

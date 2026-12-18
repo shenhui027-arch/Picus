@@ -89,7 +89,7 @@ function CollectionDetails({ coverage, singleHost, empty, to }: { coverage: Cove
     ? t('coverage.syncing', { time: formatRecent(through, timezone) }) : t(`coverage.${coverage.state}`);
   return (
     <details open={empty && gaps.length > 0} className="border-b border-panel-2 px-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
-      <summary className={cx('cursor-pointer py-2 font-medium hover:text-accent-fg', gaps.length > 0 && 'text-warn')}>{heading}</summary>
+      <summary className={cx('motion-fast cursor-pointer py-2 font-medium transition-colors hover:text-accent-fg pointer-coarse:min-h-11', gaps.length > 0 && 'text-warn')}>{heading}</summary>
       <div className="divide-y divide-panel-2 pb-2">
         <CheckList aria-label={heading} items={coverageRows(coverage.forms).map(({ info, types }) => {
           const state = info.state === 'observed' && (!info.through || Date.parse(info.through) < Date.parse(to)) ? 'syncing' : info.state;
@@ -176,7 +176,7 @@ function Row({ record, arrived, timezone }: { record: RestartRecord; arrived: bo
           {record.restarts !== null && <span className="text-xs tabular-nums text-dim">{t('row.total', { count: record.restarts })}</span>}
           {record.missed > 0 && <span className="text-xs tabular-nums text-dim">{t('row.missed', { count: record.missed })}</span>}
           {record.incident_id !== null && (
-            <Link to={`/incidents/${record.incident_id}`} className="motion-fast ml-auto rounded text-xs font-medium text-accent-fg transition-colors hover:text-accent-text">
+            <Link to={`/incidents/${record.incident_id}`} className="motion-fast ml-auto inline-flex items-center rounded text-xs font-medium text-muted underline decoration-line-strong underline-offset-4 transition-colors hover:text-accent-fg focus-visible:text-accent-fg pointer-coarse:min-h-11">
               {t('row.incident', { id: record.incident_id })}
             </Link>
           )}

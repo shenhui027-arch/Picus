@@ -40,11 +40,11 @@ function Percent({ value }: { value: number | null }) {
   if (value === null || !Number.isFinite(value)) return <MissingValue label={t('values.noData')} />;
   const pct = Math.max(0, Math.min(100, value));
   const cls = value >= 90 ? 'font-semibold text-bad' : value >= 80 ? 'font-semibold text-warn' : '';
-  const fill = value >= 90 ? 'bg-bad' : value >= 80 ? 'bg-warn' : 'bg-accent-fg/70';
+  const fill = value >= 90 ? 'bg-bad' : value >= 80 ? 'bg-warn' : 'bg-ok';
   return (
     <span className="inline-flex items-center justify-end gap-2">
       <span aria-hidden className="hidden h-1 w-6 overflow-hidden @[880px]:block @[1040px]:w-10 rounded-full bg-panel-2">
-        <span className={`motion-chart block h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
+        <span className={`motion-slow block h-full origin-left rounded-full transition-transform ${fill}`} style={{ transform: `scaleX(${pct / 100})` }} />
       </span>
       <span className={`w-15 whitespace-nowrap text-right tabular-nums ${cls}`}>{formatPercent(value, 'percent')}</span>
     </span>

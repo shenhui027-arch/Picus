@@ -221,7 +221,7 @@ function ChatRoute() {
       {narrow && (
         <Dialog.Root open={drawer} onOpenChange={setDrawer}>
           <Dialog.Portal>
-            <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/55" />
+            <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
             <Dialog.Content
               aria-describedby={undefined}
               data-quiet-focus
@@ -235,7 +235,7 @@ function ChatRoute() {
                 event.preventDefault();
                 document.querySelector<HTMLElement>('[data-pane-trigger]')?.focus({ preventScroll: true });
               }}
-              className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] border-r border-panel-2 bg-sidebar text-fg shadow-2xl shadow-black/60 outline-none"
+              className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] border-r border-line bg-sidebar text-fg shadow-modal outline-none"
             >
               <Dialog.Title className="sr-only">{t('pane.label')}</Dialog.Title>
               {pane(() => setDrawer(false), t('drawer.close'))}

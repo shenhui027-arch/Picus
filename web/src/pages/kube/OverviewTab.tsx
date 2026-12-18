@@ -56,10 +56,13 @@ function Missing({ text }: { text: string }) {
   return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><StatusDot tone="warn" className="mt-1.5" />{text}</p>;
 }
 
-function Card({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
+const statsStrip = 'grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-line bg-line lg:grid-cols-4';
+const statsCell = 'flex min-h-[96px] min-w-0 flex-col gap-1 bg-panel px-[var(--panel-gutter)] py-3 [overflow-wrap:anywhere]';
+
+function Stat({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="flex min-h-[92px] flex-col gap-1 rounded-[10px] border border-line bg-panel px-4 py-3">
-      <span className="text-xs text-muted">{label}</span>
+    <div className={statsCell}>
+      <span className="text-[13px] text-muted">{label}</span>
       {children}
       {sub && <div className="mt-auto text-xs text-muted">{sub}</div>}
     </div>
@@ -69,7 +72,7 @@ function Card({ label, children, sub }: { label: string; children: ReactNode; su
 /** A figure that eases in when it changes on a refresh. */
 function Figure({ value, unit }: { value: string; unit?: string }) {
   return (
-    <span className="flex items-baseline gap-1 text-[22px] font-semibold leading-8 tabular-nums">
+    <span className="flex flex-wrap items-baseline gap-x-1 text-[clamp(21px,1.8vw,30px)] font-semibold leading-8 tracking-tight tabular-nums">
       <Swap token={value}>{value}</Swap>
       {unit && <span className="text-[13px] font-normal text-muted">{unit}</span>}
     </span>
@@ -84,34 +87,34 @@ function Stats({ data }: { data: Overview }) {
   const podsCut = cutOf(data, 'pods');
   const partial = <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.partial')}</span>;
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Card
+    <div className={statsStrip}>
+      <Stat
         label={t('overview.nodes')}
         sub={nodes && (nodes.healthy < nodes.total
           ? <span className="inline-flex items-center gap-1.5 text-bad"><StatusDot tone="bad" />{t('overview.nodesNotReady', { count: nodes.total - nodes.healthy })}</span>
           : nodesCut ? partial : <span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" />{t('overview.allReady')}</span>)}
       >
         {nodes ? <Figure value={`${formatNumber(nodes.healthy)}/${formatNumber(nodes.total)}${nodesCut ? '+' : ''}`} /> : <Missing text={missing('nodes')} />}
-      </Card>
-      <Card label={t('overview.namespaces')}>
+      </Stat>
+      <Stat label={t('overview.namespaces')}>
         {data.namespaces !== null ? <Figure value={`${formatNumber(data.namespaces)}${cutOf(data, 'namespaces') ? '+' : ''}`} /> : <Missing text={missing('namespaces')} />}
-      </Card>
-      <Card
+      </Stat>
+      <Stat
         label={t('overview.pods')}
         sub={pods && (pods.unhealthy > 0
           ? <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
           : podsCut ? partial : <span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" />{t('overview.podsFine')}</span>)}
       >
         {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}${podsCut ? '+' : ''}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
-      </Card>
-      <Card
+      </Stat>
+      <Stat
         label={t('overview.capacity')}
         sub={data.memory_bytes !== null && t('overview.memory', { value: `${formatBytes(data.memory_bytes)}${nodesCut ? '+' : ''}` })}
       >
         {data.cpu_cores !== null
           ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores', { count: data.cpu_cores })} />
           : <Missing text={missing('nodes')} />}
-      </Card>
+      </Stat>
     </div>
   );
 }
@@ -287,18 +290,24 @@ function Warnings({ cluster, data, scrollHeight, scrollAt }: { cluster: number; 
   );
 }
 
+export function StatsSkeleton() {
+  return (
+    <div aria-hidden className={statsStrip}>
+      {[0, 1, 2, 3].map(index => (
+        <div key={index} className={statsCell}>
+          <span className="ui-skeleton h-4 w-16 max-w-full rounded" />
+          <span className="ui-skeleton mt-1 h-6 w-24 max-w-full rounded" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function OverviewSkeleton() {
   const { t } = useTranslation('kube');
   return (
     <div role="status" aria-label={t('loading')} className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[0, 1, 2, 3].map(index => (
-          <div key={index} className="flex h-[92px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-4 py-3">
-            <span className="ui-skeleton h-3 w-16 rounded" />
-            <span className="ui-skeleton h-6 w-24 rounded" />
-          </div>
-        ))}
-      </div>
+      <StatsSkeleton />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {[0, 1].map(index => (
           <div key={index} className="flex flex-col gap-3 rounded-[10px] border border-line bg-panel p-4">

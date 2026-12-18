@@ -33,7 +33,7 @@ function Toggle({ on, onToggle, children, invalid }: { on: boolean; onToggle: ()
         aria-hidden
         className={cx(
           'motion-fast grid size-3.5 shrink-0 place-items-center rounded-[4px] border transition-colors',
-          on ? 'border-accent-fg bg-accent-fg text-bg' : 'border-dim',
+          on ? 'border-accent bg-accent text-on-accent' : 'border-dim',
         )}
       >
         <CheckIcon
