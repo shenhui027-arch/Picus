@@ -36,6 +36,7 @@ import {
   StatusDot,
   TagCell,
   Tooltip,
+  useKept,
   type Tone,
 } from '../../ui';
 import { buttonClass } from '../../ui/Button';
@@ -684,7 +685,8 @@ function ReportView({
   const ranking = useMemo(() => candidates.data && !candidates.isError && report.run_id !== null
     ? parseStep<CandidatesData>(candidates.data) : null, [candidates.data, candidates.isError, report.run_id]);
   const unreview = useUnreview(report.id);
-  const [reviewing, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
+  const [openReview, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
+  const reviewing = useKept(openReview);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
   const record = useRecordRootCause(report.id);
@@ -1063,7 +1065,7 @@ function ReportView({
                   </div>
                 )}
                 {showReview && reviewing && (reviewing === 'manual' ? canRecord : needsReview) && (
-                  <Dialog open onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
+                  <Dialog open={openReview !== null} onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
                     <DialogContent
                       size="lg"
                       className="investigation-review-dialog"

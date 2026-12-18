@@ -24,7 +24,7 @@ import { hasPhaseTimeline } from './blocks/phaseModel';
 import { kpiToneClass } from './ReportDocumentView';
 import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';
 import { nowrapTableColumns, usePageLabels } from './labels';
-import { DECK_LAYOUT, DECK_SLOTS } from './layoutTokens';
+import { DECK_LAYOUT, DECK_SLOTS, REPORT_PALETTE } from './layoutTokens';
 import type { Deck, DeckPage } from './reportDeck';
 import { prepareDocTimelineEvents, reportConfirmation, type ReportAppendix, type ReportFigure, type ReportKpi } from './reportDoc';
 
@@ -294,7 +294,7 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
           const bad = node.status === 'bad' || node.status === 'down';
           const warn = node.status === 'warn' || node.status === 'degraded';
           const fill = bad ? '#FDECEC' : warn ? '#FEF5E0' : '#FFFFFF';
-          const stroke = bad ? '#C62828' : node.highlight ? '#4F46E5' : warn ? '#B45309' : '#CBD5E1';
+          const stroke = bad ? '#C62828' : node.highlight ? REPORT_PALETTE.accent : warn ? '#B45309' : '#CBD5E1';
           const dotColor = bad ? '#C62828' : warn ? '#B45309' : '#0B7A53';
           const statusGlyph = bad ? '✕' : warn ? '▲' : '●';
           const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);

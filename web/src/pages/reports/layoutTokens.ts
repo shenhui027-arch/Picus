@@ -1,3 +1,4 @@
+import { PRESENTATION_LIGHT_THEME } from '../../ui/chart/exportTheme';
 import type { ChartBlockData, ResolvedBlock } from './types';
 
 /**
@@ -23,8 +24,8 @@ export const REPORT_RADIUS = {
 } as const;
 
 export const REPORT_PALETTE = {
-  accent: '#4F46E5',
-  accentSoft: '#EEF2FF',
+  accent: PRESENTATION_LIGHT_THEME.accent,
+  accentSoft: '#ebf0fc',
   darkBg: '#1E293B',
   darkFg: '#F8FAFC',
   darkMuted: '#94A3B8',

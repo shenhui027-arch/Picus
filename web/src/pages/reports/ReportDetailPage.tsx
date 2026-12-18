@@ -47,7 +47,7 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Ago } from '../../ui/Time';
-import { EvidenceDrawer, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import { EvidenceDialog, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { reportCitation } from '../investigate/reportEvidence';
 import type { EvidenceRowData, SnapshotSource } from './types';
 import { dateParts } from './format';
@@ -766,7 +766,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
       )}
 
       {page && investigation && !reading && (
-        <EvidenceDrawer key={`${page.id}:${page.version}`} onClose={() => setRecord(null)}
+        <EvidenceDialog key={`${page.id}:${page.version}`} onClose={() => setRecord(null)}
           item={record?.snapshot === page ? record.item : null} />
       )}
       {page && !reading && shareOpen && (

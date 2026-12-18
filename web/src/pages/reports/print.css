@@ -34,8 +34,8 @@ html.report-print-active body {
   --rpt-radius-lg: 12px;
 
   /* Neutral slate + Picus accent + status colors */
-  --rpt-accent: #4F46E5;
-  --rpt-accent-soft: #EEF2FF;
+  --rpt-accent: var(--color-accent);
+  --rpt-accent-soft: var(--color-accent-soft);
   --rpt-dark-bg: #1E293B;
   --rpt-dark-fg: #F8FAFC;
   --rpt-dark-muted: #94A3B8;

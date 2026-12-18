@@ -1,38 +1,5 @@
-.ui-dialog.investigation-dialog {
-  max-width: 680px;
-  max-height: min(84dvh, 900px);
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.ui-dialog.investigation-dialog > :first-child {
-  align-items: center;
-  padding: 13px 18px;
-  border-block-end: 1px solid var(--color-line);
-}
-.investigation-dialog-body {
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 16px 18px;
-  font-size: 13px;
-  line-height: 21px;
-}
-.ui-dialog.investigation-compare { max-width: 1120px; }
+.ui-dialog.investigation-dialog.investigation-compare { max-width: 1120px; }
 .investigation-compare .investigation-dialog-body { padding: 0; }
-.investigation-dialog .evidence-reader { max-height: none; }
-.investigation-dialog .evidence-controls {
-  position: sticky;
-  top: -16px;
-  z-index: 1;
-  background: var(--color-panel);
-  padding-block: 4px;
-}
-@media (max-width: 639px) {
-  .ui-dialog.investigation-dialog { max-height: calc(100dvh - 24px); width: calc(100vw - 24px); }
-  .ui-dialog.investigation-dialog > :first-child, .investigation-dialog-body { padding-inline: 12px; }
-}
 
 .ui-dialog.investigation-review-dialog {
   max-width: 720px;
