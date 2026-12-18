@@ -98,7 +98,7 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
           {index >= 0 && (
             <span
               aria-hidden
-              className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected shadow-[inset_0_0_0_1px_var(--color-line-strong)] transition-transform"
+              className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected transition-transform"
               style={{ height: ROW, transform: `translateY(${index * (ROW + GAP)}px)` }}
             />
           )}
@@ -112,10 +112,10 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
                   aria-current={active ? 'true' : undefined}
                   onClick={() => onSelect(provider.id)}
                   style={{ height: ROW }}
-                  className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
+                  className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'font-semibold text-accent-text' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
                 >
                   <Monogram name={provider.name} muted={!provider.enabled} />
-                  <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
+                  <span className={`min-w-0 flex-1 truncate ${active || provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
                   <Tooltip content={t(`status.${status}`)} side="right">
                     <span className="-m-1.5 grid size-5 place-items-center">
                       <StatusDot tone={providerDotTone[status]} className={status === 'untested' ? 'border border-dim !bg-transparent' : undefined} />

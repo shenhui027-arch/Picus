@@ -67,7 +67,7 @@ function PlatformList({ items, selected, onSelect }: { items: Platform[]; select
         {index >= 0 && (
           <span
             aria-hidden
-            className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected shadow-[inset_0_0_0_1px_var(--color-line-strong)] transition-transform"
+            className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected transition-transform"
             style={{ height: ROW, transform: `translateY(${index * (ROW + GAP)}px)` }}
           />
         )}
@@ -81,10 +81,10 @@ function PlatformList({ items, selected, onSelect }: { items: Platform[]; select
                 aria-current={active ? 'true' : undefined}
                 onClick={() => onSelect(item.platform)}
                 style={{ height: ROW }}
-                className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
+                className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'font-semibold text-accent-text' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
               >
                 <Monogram name={t(`platform.${item.platform}`)} muted={state === 'disabled'} />
-                <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${state === 'disabled' ? 'text-dim' : ''}`}>{t(`platform.${item.platform}`)}</span>
+                <span className={`min-w-0 flex-1 truncate ${!active && state === 'disabled' ? 'text-dim' : ''}`}>{t(`platform.${item.platform}`)}</span>
                 <StatusDot tone={stateTone[state]} />
                 <span className="sr-only">{t(`state.${state}`)}</span>
               </button>
