@@ -3,12 +3,12 @@ import { useId, useMemo, useState, type FormEvent, type KeyboardEvent } from 're
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast, Tooltip } from '../../ui';
 import { useCreateRelation, useDeleteManualRelation, type NodeKind, type Relation, type TopoNode } from './api';
-import { relationLabel, typeName } from './format';
+import { nodeDisplayName, relationLabel, typeName } from './format';
 import { manualRelations } from './marks';
 
 const maxMatches = 6;
 
-type End = { id: number; name: string; kind: NodeKind; subtype?: string };
+type End = { id: number; name: string; display_name?: string; kind: NodeKind; subtype?: string };
 
 /** The pin that marks a hand-made relation, wherever one is listed. */
 export function ManualPin({ className = '' }: { className?: string }) {
@@ -46,9 +46,9 @@ export function AddRelationButton({ node, nodes, canOperate }: { node: End; node
 
 function EndChip({ end, placeholder }: { end: End | null; placeholder?: string }) {
   return (
-    <Tooltip content={end?.name ?? ''} disabled={!end?.name}>
+    <Tooltip content={end ? nodeDisplayName(end) : ''} disabled={!end?.name}>
       <span className={`min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-center font-mono text-xs leading-5 transition-colors ${end ? 'border-line-strong bg-panel-2 text-fg' : 'border-dashed border-line text-dim'}`}>
-        {end ? end.name : placeholder}
+        {end ? nodeDisplayName(end) : placeholder}
       </span>
     </Tooltip>
   );
@@ -80,7 +80,7 @@ function AddRelationForm({ node, nodes, create, onDone }: { node: End; nodes: To
     const found: TopoNode[] = [];
     for (const item of nodes) {
       if (item.id === node.id) continue;
-      if (text && !item.name.toLowerCase().includes(text) && !typeName(item.kind, item.subtype).toLowerCase().includes(text)) continue;
+      if (text && !item.name.toLowerCase().includes(text) && !nodeDisplayName(item).toLowerCase().includes(text) && !typeName(item.kind, item.subtype).toLowerCase().includes(text)) continue;
       found.push(item);
       if (found.length === maxMatches) break;
     }
@@ -90,7 +90,7 @@ function AddRelationForm({ node, nodes, create, onDone }: { node: End; nodes: To
   const to = outgoing ? target : node;
 
   const pick = (item: TopoNode) => {
-    setTarget({ id: item.id, name: item.name, kind: item.kind, subtype: item.subtype });
+    setTarget({ id: item.id, name: nodeDisplayName(item), kind: item.kind, subtype: item.subtype });
     create.reset();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -103,7 +103,7 @@ function AddRelationForm({ node, nodes, create, onDone }: { node: End; nodes: To
     if (!from || !to) return;
     create.mutate({ from: from.id, to: to.id, relation }, {
       onSuccess: () => {
-        toast({ title: t('manual.added'), description: `${from.name} → ${to.name}`, tone: 'ok' });
+        toast({ title: t('manual.added'), description: `${nodeDisplayName(from)} → ${nodeDisplayName(to)}`, tone: 'ok' });
         onDone();
       },
     });
@@ -163,7 +163,7 @@ function AddRelationForm({ node, nodes, create, onDone }: { node: End; nodes: To
                     className={`motion-fast flex cursor-pointer items-center gap-2 px-3 py-1.5 transition-colors ${index === active ? 'bg-panel-2' : ''}`}
                   >
                     <span className={`grid size-3.5 shrink-0 place-items-center text-accent-fg transition-opacity ${chosen ? 'opacity-100' : 'opacity-0'}`}><Check size={13} strokeWidth={2.4} aria-hidden /></span>
-                    <span className={`min-w-0 flex-1 truncate font-mono text-xs ${chosen ? 'text-accent-fg' : 'text-fg'}`}>{item.name}</span>
+                    <span className={`min-w-0 flex-1 truncate font-mono text-xs ${chosen ? 'text-accent-fg' : 'text-fg'}`}>{nodeDisplayName(item)}</span>
                     <span className="shrink-0 text-xs text-dim">{typeName(item.kind, item.subtype)}</span>
                   </li>
                 );

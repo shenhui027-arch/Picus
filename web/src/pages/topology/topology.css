@@ -609,3 +609,52 @@ html[data-theme='light'] .flow-card {
     display: none;
   }
 }
+
+/* Subtype headings and owned resources stay compact until expanded. */
+.topo-instances > summary, .topo-resources > summary {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--color-muted);
+  list-style: none;
+}
+.topo-instances > summary::-webkit-details-marker,
+.topo-resources > summary::-webkit-details-marker { display: none; }
+.topo-instances > summary:hover, .topo-resources > summary:hover { color: var(--color-accent-fg); }
+.topo-instances[open] > summary > svg:last-child,
+.topo-resources[open] > summary > svg:last-child { transform: rotate(180deg); }
+.topo-resources { margin-left: 12px; }
+.topo-resources > summary { min-height: 28px; margin-top: -4px; }
+.topo-resources > ul, .topo-instances > ul { padding-left: 12px; border-left: 1px solid var(--color-line); }
+
+/* Each branch owns its connector, so expanding evidence also extends the trunk. */
+.topo-neighbors > ul { padding: 4px 0 0 16px; }
+.topo-branch-group { position: relative; padding-left: 19px; }
+.topo-branch-group::after { content: ''; position: absolute; left: 0; top: 17px; width: 14px; height: 1px; background: var(--color-line); }
+.topo-branch-group > .topo-instances > ul { border: 0; padding-left: 6px; }
+.topo-branch {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: center;
+  min-height: 34px;
+  padding: 2px 0 2px 24px;
+  position: relative;
+}
+.topo-branch::before, .topo-branch-group::before, .topo-history > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-line);
+}
+.topo-neighbors > ul > :first-child::before { top: -4px; }
+.topo-neighbors li:last-child::before { bottom: auto; height: 17px; }
+.topo-neighbors > ul > :only-child::before { height: 21px; }
+.topo-history > li { position: relative; }
+.topo-history > li:not(:last-child)::before { left: 2.5px; top: 15px; bottom: -10px; }

@@ -19,8 +19,8 @@ const topologySchema = `{
   "properties": {
     "node": {"type": "string", "description": "起点的名称或 ID；同名时可写「名称@主机」，也可用 kind 指定起点类型。仍有多个候选时，使用返回的 ID；只查概览时可省略。"},
     "kind": {"type": "string", "enum": ["application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface"], "description": "起点的节点类型，用于区分同名节点，例如同一主机上的 service 和 container。需同时提供 node。"},
-    "direction": {"type": "string", "enum": ["downstream", "upstream", "both"], "default": "both", "description": "下游是起点依赖的节点，上游是依赖起点、可能受它影响的节点。"},
-    "relations": {"type": "array", "items": {"type": "string", "enum": ["calls", "depends_on", "talks_to", "runs_on", "belongs_to", "connects", "monitors"]}, "description": "只沿指定关系遍历；默认包含监控关系以外的连线。"},
+    "direction": {"type": "string", "enum": ["downstream", "upstream", "both"], "default": "both", "description": "上游按当前有效依赖推算潜在影响，冗余路径不继续传播。下游和双向查询可查看原始观测，只有 TCP 连接或监控记录不能判定业务依赖。"},
+    "relations": {"type": "array", "items": {"type": "string", "enum": ["calls", "depends_on", "talks_to", "runs_on", "belongs_to", "connects", "monitors"]}, "description": "只沿指定关系遍历；上游排除纯 TCP、监控和待确认关系。查看原始连接用 both，查看监控还需显式指定 monitors。"},
     "kinds": {"type": "array", "items": {"type": "string", "enum": ["application", "service", "process", "workload", "middleware", "external", "cluster", "host", "container", "network_device", "interface"]}, "description": "只列出指定类型的节点和起点，遍历仍可经过其他类型。"},
     "hops": {"type": "integer", "minimum": 1, "maximum": 5, "default": 2, "description": "最多向外走几跳。"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "最多列出几个节点；省略时使用平台配置。"},

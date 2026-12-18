@@ -271,35 +271,39 @@ func TestImpactHandlerLimits(t *testing.T) {
 
 func TestImpactEntrypointsUseTheSameView(t *testing.T) {
 	e := setup(t)
+	e.devices.list = []devices.Device{{ID: 7, Name: "host", Status: "online", Health: "ok"}}
 	res := e.apply(obs(discover.SourceEdge, []discover.Node{
 		managed("host", 7, "host"),
 		{Ref: "interface", Kind: discover.KindInterface, Owner: "host", Key: "eth0", Name: "eth0"},
-		{Ref: "container", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("c", 64), Name: "container"},
-		{Ref: "batch", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("b", 64), Name: "batch-worker"},
+		{Ref: "container", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("c", 64), Name: "container", Attrs: map[string]any{discover.AttrContainerState: "running"}},
+		{Ref: "batch", Kind: discover.KindContainer, Owner: "host", Key: strings.Repeat("b", 64), Name: "batch-worker", Attrs: map[string]any{discover.AttrContainerState: "running"}},
 		{Ref: "api", Kind: discover.KindService, Key: discover.ServiceKey("", "", "api"), Name: "api"},
 		{Ref: "db", Kind: discover.KindService, Key: discover.ServiceKey("", "", "db"), Name: "db"},
+		{Ref: "tcp", Kind: discover.KindService, Key: discover.ServiceKey("", "", "tcp"), Name: "tcp"},
 	}, edge("interface", "host", discover.BelongsTo), edge("container", "host", discover.BelongsTo),
 		edge("batch", "host", discover.BelongsTo), edge("api", "container", discover.RunsOn),
-		edge("container", "db", discover.TalksTo), edge("batch", "db", discover.TalksTo)))
+		edge("container", "tcp", discover.TalksTo), edge("container", "db", discover.DependsOn), edge("batch", "db", discover.DependsOn)))
+	// Container-backed services require a successful collection for the owning host.
+	e.run("edge", "7", "host", 0, true)
 	var view struct {
 		Edges []edgeView `json:"edges"`
 	}
 	if status := e.do("GET", "/api/v1/topology/graph", "viewer", nil, &view); status != http.StatusOK {
 		t.Fatalf("default graph: %d", status)
 	}
-	var talksTo, runsOn string
+	var dependsOn, runsOn string
 	for _, e := range view.Edges {
 		switch e.Relation {
-		case relationTalksTo:
+		case relationDependsOn:
 			if len(e.IDs) != 2 {
 				t.Fatalf("folded dependency edge = %+v, want two original rows", e)
 			}
-			talksTo = e.ID
+			dependsOn = e.ID
 		case relationRunsOn:
 			runsOn = e.ID
 		}
 	}
-	if talksTo == "" || runsOn == "" {
+	if dependsOn == "" || runsOn == "" {
 		t.Fatalf("default graph edges = %+v", view.Edges)
 	}
 	all := []int64{res.ids["batch"], res.ids["container"], res.ids["api"]}
@@ -310,7 +314,8 @@ func TestImpactEntrypointsUseTheSameView(t *testing.T) {
 		edges          []string
 		containers     int
 	}{
-		{"db", "db", all, []string{talksTo, runsOn}, 2},
+		{"db", "db", all, []string{dependsOn, runsOn}, 2},
+		{"tcp", "tcp", nil, nil, 0},
 		{"host", "host", all, []string{runsOn}, 2},
 		{"interface", "host", all, []string{runsOn}, 2},
 		{"container", "container", []int64{res.ids["api"]}, []string{runsOn}, 0},

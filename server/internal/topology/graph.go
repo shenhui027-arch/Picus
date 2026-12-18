@@ -747,14 +747,59 @@ func (g *graph) impact(start int64) []impacted {
 	return g.walkImpact(start, nil, -1)
 }
 
-// walkImpact reports the shortest path to each affected node, preferring current edges among
-// equal lengths. A later unavailable path can still propagate where a degraded path could not.
+// impactEdge is deliberately stricter than excluded: connection evidence remains
+// available to discovery and historical queries without implying a dependency.
+func (g *graph) impactEdge(e *gedge) bool {
+	return g.impactEdgeFrom(e, 0)
+}
+
+// At the fault under investigation the endpoint itself may already be down.
+// Its links still need current evidence, as do all other nodes on the path.
+func (g *graph) impactEdgeFrom(e *gedge, start int64) bool {
+	if e.excluded() || e.Relation == relationTalksTo || e.Stale {
+		return false
+	}
+	// A manually declared dependency still applies while its traffic is idle.
+	if state := e.presence.State; state != "" && state != presenceOnline && !(e.Manual && state == presenceDormant) {
+		return false
+	}
+	for _, id := range [...]int64{e.From, e.To} {
+		n := g.nodes[id]
+		if n == nil || (id != start && !n.currentForImpact()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (n *gnode) currentForImpact() bool {
+	if n.status == statusOffline {
+		return false
+	}
+	if n.kind() == string(discover.KindContainer) {
+		if state, _ := n.row.Attrs[discover.AttrContainerState].(string); state != "" && state != "running" {
+			return false
+		}
+	}
+	// A service can be online by placement even when its last span is old.
+	// A raw snapshot without presence judgments uses the source freshness.
+	return n.presence.State == presenceOnline || (n.presence.State == "" && !n.stale)
+}
+
+// walkImpact reports the shortest current path to each affected node.
+// A later unavailable path can still propagate where a degraded path could not.
 func (g *graph) walkImpact(start int64, relations map[string]bool, maxHops int) []impacted {
+	return g.walkImpactWhere(start, relations, maxHops, nil)
+}
+
+// Incident entry searches may additionally restrict the first service and stop at hubs.
+func (g *graph) walkImpactWhere(start int64, relations map[string]bool, maxHops int, allow func(hop int, n *gnode) bool) []impacted {
 	type state struct {
 		id          int64
 		unavailable bool
+		redundant   bool
 	}
-	visited := map[state]bool{{start, true}: true, {start, false}: true}
+	visited := map[state]bool{}
 	best := map[int64]*impacted{}
 	frontier := []*impacted{{id: start, path: []int64{start}, unavailable: true}}
 	for hop := 1; len(frontier) > 0 && (maxHops < 0 || hop <= maxHops); hop++ {
@@ -762,28 +807,23 @@ func (g *graph) walkImpact(start int64, relations map[string]bool, maxHops int) 
 		for _, parent := range frontier {
 			x := parent.id
 			xn := g.nodes[x]
-			if xn == nil || (x != start && xn.kind() == string(discover.KindApplication)) {
+			if xn == nil || parent.redundant || (x != start && xn.kind() == string(discover.KindApplication)) {
 				continue
 			}
 			for _, e := range g.adj[x] {
-				if e.excluded() || (len(relations) > 0 && !relations[e.Relation]) {
+				if !g.impactEdgeFrom(e, start) || (len(relations) > 0 && !relations[e.Relation]) {
 					continue
 				}
 				y, ok := g.affected(x, parent.unavailable, e)
-				key := state{y.id, y.unavailable}
-				if !ok || visited[key] {
-					continue
-				}
-				stale := parent.stale || e.Stale
-				if prev := next[key]; prev != nil && (!prev.stale || stale) {
+				key := state{y.id, y.unavailable, y.redundant}
+				if !ok || y.id == start || visited[key] || next[key] != nil || (allow != nil && !allow(hop, g.nodes[y.id])) {
 					continue
 				}
 				next[key] = &impacted{
 					id: y.id, hops: hop, via: e.Relation,
 					path:        append(append([]int64{}, parent.path...), y.id),
 					edges:       append(append([]*gedge{}, parent.edges...), e),
-					stale:       stale,
-					redundant:   parent.redundant || y.redundant,
+					redundant:   y.redundant,
 					unavailable: y.unavailable,
 				}
 			}
@@ -798,10 +838,13 @@ func (g *graph) walkImpact(start int64, relations map[string]bool, maxHops int) 
 			if a.id != b.id {
 				return a.id < b.id
 			}
+			if a.redundant != b.redundant {
+				return !a.redundant
+			}
 			return a.unavailable && !b.unavailable
 		})
 		for _, item := range frontier {
-			if prev := best[item.id]; prev == nil || (prev.hops == hop && prev.stale && !item.stale) {
+			if prev := best[item.id]; prev == nil || (prev.redundant && !item.redundant) {
 				best[item.id] = item
 			}
 		}
@@ -832,7 +875,7 @@ type impactTarget struct {
 func (g *graph) affected(x int64, unavailable bool, e *gedge) (impactTarget, bool) {
 	kind := discover.Kind(g.nodes[x].kind())
 	switch e.Relation {
-	case relationCalls, relationDependsOn, relationTalksTo:
+	case relationCalls, relationDependsOn:
 		if from := g.nodes[e.From]; e.To == x && from != nil && !isMachine(discover.Kind(from.kind())) {
 			return impactTarget{id: e.From}, true
 		}
@@ -843,8 +886,9 @@ func (g *graph) affected(x int64, unavailable bool, e *gedge) (impactTarget, boo
 		// Something that also runs elsewhere loses instances, not all of itself.
 		y := impactTarget{id: e.From, unavailable: unavailable}
 		for _, other := range g.adj[e.From] {
-			if !other.Stale && other.Relation == relationRunsOn && other.From == e.From && other.To != x {
-				y.redundant = true
+			if other.Relation == relationRunsOn && other.From == e.From && other.To != x &&
+				g.impactEdge(other) && g.independentPlacement(x, other.To) {
+				y.redundant, y.unavailable = true, false
 				break
 			}
 		}
@@ -866,14 +910,28 @@ func (g *graph) affected(x int64, unavailable bool, e *gedge) (impactTarget, boo
 			return impactTarget{}, false
 		}
 		for _, other := range g.adj[y] {
-			if z := other.other(y); !other.Stale && other.Relation == relationConnects && z != x && g.nodes[z] != nil &&
-				g.nodes[z].kind() == string(discover.KindNetworkDevice) {
-				return impactTarget{id: y, unavailable: true, redundant: true}, true
+			if z := other.other(y); other.Relation == relationConnects && z != x && g.impactEdge(other) &&
+				g.nodes[z].kind() == string(discover.KindNetworkDevice) && g.nodes[z].status != statusBad {
+				return impactTarget{id: y, redundant: true}, true
 			}
 		}
 		return impactTarget{id: y, unavailable: true}, true
 	}
 	return impactTarget{}, false
+}
+
+// A container and its host can describe the same deployment. An alternative
+// placement needs a different, live host before it can be counted as redundancy.
+func (g *graph) independentPlacement(current, other int64) bool {
+	host := func(id int64) *gnode {
+		n := g.nodes[id]
+		if n.kind() == string(discover.KindHost) {
+			return n
+		}
+		return g.hostOf(id)
+	}
+	a, b := host(current), host(other)
+	return a != nil && b != nil && a != b && b.currentForImpact() && b.status != statusBad
 }
 
 func processLevel(kind discover.Kind) bool {

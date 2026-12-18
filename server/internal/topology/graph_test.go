@@ -173,23 +173,18 @@ func TestImpact(t *testing.T) {
 	}
 	want := map[string]got{
 		"order-api": {1, "depends_on", false, false},
-		"web":       {2, "calls", true, false},
 		"shop":      {2, "belongs_to", false, false},
 	}
 	if g := collect(1); !reflect.DeepEqual(g, want) {
 		t.Fatalf("mysql: %+v", g)
 	}
-	if g := collect(2); g["mysql"].hops != 1 || g["order-api"].hops != 2 || !g["s2"].redundant || len(g) != 5 {
+	if g := collect(2); g["mysql"].hops != 1 || g["order-api"].hops != 2 || !g["s2"].redundant || len(g) != 4 {
 		t.Fatalf("db-host: %+v", g)
 	}
 	want = map[string]got{
-		"db-host":   {1, "connects", false, true},
-		"h2":        {1, "connects", false, false},
-		"mysql":     {2, "runs_on", false, true},
-		"s2":        {2, "runs_on", false, true},
-		"order-api": {3, "depends_on", false, true},
-		"web":       {4, "calls", true, true},
-		"shop":      {4, "belongs_to", false, true},
+		"db-host": {1, "connects", false, true},
+		"h2":      {1, "connects", false, false},
+		"s2":      {2, "runs_on", false, true},
 	}
 	if g := collect(6); !reflect.DeepEqual(g, want) {
 		t.Fatalf("sw1: %+v", g)

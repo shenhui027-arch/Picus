@@ -291,3 +291,33 @@ func TestFusionEntriesRespectHostScopeCyclesAndIdentity(t *testing.T) {
 		t.Fatalf("unknown: %+v", got)
 	}
 }
+
+func TestFusionUsesCurrentImpactPaths(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "h1", 0)
+	f.node(2, "host", "h2", 0)
+	f.node(3, "service", "redis", 0)
+	f.node(4, "service", "entry", 0)
+	f.node(5, "service", "probe", 0)
+	f.snap.nodes[3].Attrs[discover.AttrEntry] = true
+	f.snap.nodes[4].Attrs[discover.AttrEntry] = true
+	f.edge(10, 3, 1, relationRunsOn, nil, 0)
+	f.edge(11, 3, 2, relationRunsOn, nil, 0)
+	f.edge(12, 4, 3, relationCalls, nil, 0)
+	f.edge(13, 5, 3, relationTalksTo, nil, 0)
+	g := build(f.snap, staleAfter, true, true)
+	v := newFusionView(g, nil)
+	if got := v.Entries([]int64{1}, 4, ""); len(got) != 0 {
+		t.Fatalf("redundant deployment propagated through its caller: %+v", got)
+	}
+	if got := v.Entries([]int64{3}, 4, ""); len(got) != 1 || got[0].NodeID != 4 {
+		t.Fatalf("unexpected entries from actual calls and TCP observations: %+v", got)
+	}
+	if got := v.Link([]int64{5}, []int64{3}, 1); len(got.Path) > 0 {
+		t.Fatalf("grouped via a TCP observation: %+v", got)
+	}
+	g.nodes[2].presence.State = presenceDisconnected
+	if got := newFusionView(g, nil).Entries([]int64{1}, 4, ""); len(got) != 1 || got[0].NodeID != 4 {
+		t.Fatalf("offline deployment masked real dependency: %+v", got)
+	}
+}

@@ -1,9 +1,13 @@
 package topology
 
 import (
+	"cmp"
+	"net"
+	"slices"
 	"strconv"
 	"strings"
 
+	"picus/internal/topology/catalog"
 	"picus/internal/topology/discover"
 )
 
@@ -88,4 +92,64 @@ func (s instanceEndpoint) reachablePorts(attrs map[string]any) []int {
 		return nil // never expose an unpublished port as a host endpoint
 	}
 	return []int{s.port}
+}
+
+// displayName is for labels and paths only. Lookups and telemetry still need row.Name.
+func (g *graph) displayName(n *gnode) string {
+	return cmp.Or(g.instanceDisplayName(n), n.row.Name)
+}
+
+// instanceDisplayName is empty when the source name should be shown unchanged.
+// The port identifies the instance, not necessarily a published host listener.
+func (g *graph) instanceDisplayName(n *gnode) string {
+	if n.kind() != string(discover.KindMiddleware) || n.row.Manual {
+		return ""
+	}
+	host := g.hostOf(n.row.ID)
+	if host == nil || host.row.Name == "" {
+		return ""
+	}
+	return instanceLabel(n, host.row.Name)
+}
+
+func instanceLabel(n *gnode, host string) string {
+	label := catalog.Active().DisplayLabel(mapSubtype(n))
+	if label == "" {
+		return ""
+	}
+	if port := instanceSocket(n.row.Attrs, n.row.Key).port; port > 0 && port <= 65535 {
+		host = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	return label + " · " + host
+}
+
+// A process or container can be grouped only under a uniquely evidenced service.
+// Co-location, a matching name, and a connection to the same peer prove no ownership.
+func (g *graph) ownerServiceID(n *gnode) int64 {
+	if n.kind() != string(discover.KindContainer) && n.kind() != string(discover.KindProcess) {
+		return 0
+	}
+	var owner int64
+	for _, e := range g.adj[n.row.ID] {
+		placement := e.To == n.row.ID && e.Relation == relationRunsOn
+		membership := e.From == n.row.ID && e.Relation == relationBelongsTo
+		if (!placement && !membership) || !g.impactEdge(e) {
+			continue
+		}
+		id := e.other(n.row.ID)
+		if g.nodes[id].kind() != string(discover.KindService) {
+			continue
+		}
+		// Discovery may add a weak edge when only the container name matched.
+		if !slices.ContainsFunc(e.Sources, func(s edgeSource) bool {
+			return !s.Stale && s.Via != "container_name"
+		}) {
+			continue
+		}
+		if owner != 0 && owner != id {
+			return 0
+		}
+		owner = id
+	}
+	return owner
 }

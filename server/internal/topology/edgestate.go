@@ -20,7 +20,7 @@ func trafficRelation(relation string) bool {
 }
 
 const (
-	presencePending = "pending" // an end came back after the last traffic; drawn dashed, still in impact
+	presencePending = "pending" // an end came back after the last traffic; observation only until seen again
 	presenceDormant = "dormant" // both ends up, no traffic for edge_idle_after; left out of impact
 )
 

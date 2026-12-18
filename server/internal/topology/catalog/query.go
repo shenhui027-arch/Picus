@@ -402,6 +402,20 @@ func (r Role) Label() string {
 	return r.Role
 }
 
+// DisplayLabel uses the same product and role names as the console catalog.
+// Discovery's InstanceLabel is intentionally independent of presentation overrides.
+func (c *Catalog) DisplayLabel(subtype string) string {
+	family := c.byFamily[c.RoleFamily(subtype)]
+	if family.Kind != Middleware {
+		return ""
+	}
+	label := cmp.Or(family.Display, family.Family)
+	if role, ok := c.byRole[subtype]; ok {
+		label += " " + role.role.Label()
+	}
+	return label
+}
+
 func (c *Catalog) InstanceLabel(subtype string) string {
 	if role, ok := c.byRole[subtype]; ok {
 		return role.family + " " + role.role.Role

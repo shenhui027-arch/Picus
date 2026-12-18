@@ -1,6 +1,7 @@
 package topology
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -77,7 +78,7 @@ func newFusionView(g *graph, aliases []aliasRow) *fusionView {
 	seen := map[[2]int64]bool{}
 	for _, id := range g.order {
 		for _, e := range g.adj[id] {
-			if e.To != id || !trafficRelation(e.Relation) || e.excluded() || seen[[2]int64{e.From, e.To}] {
+			if e.To != id || !trafficRelation(e.Relation) || !g.impactEdge(e) || seen[[2]int64{e.From, e.To}] {
 				continue
 			}
 			seen[[2]int64{e.From, e.To}] = true
@@ -290,7 +291,7 @@ func (v *fusionView) steps(x int64) []step {
 	var out []step
 	xn := v.g.nodes[x]
 	for _, e := range v.g.adj[x] {
-		if e.excluded() {
+		if !v.g.impactEdge(e) {
 			continue
 		}
 		y := e.other(x)
@@ -303,7 +304,7 @@ func (v *fusionView) steps(x int64) []step {
 			dir = -1
 		}
 		switch e.Relation {
-		case relationCalls, relationDependsOn, relationTalksTo, relationRunsOn:
+		case relationCalls, relationDependsOn, relationRunsOn:
 		case relationBelongsTo:
 			if xn.kind() == string(discover.KindApplication) || yn.kind() == string(discover.KindApplication) {
 				continue
@@ -363,8 +364,8 @@ func (v *fusionView) Link(a, b []int64, maxHops int) incidents.Link {
 	return link
 }
 
-// Entries walks against calls, dependencies and placement. Sorting each
-// frontier also fixes the predecessor when several shortest paths tie.
+// Entries uses the same impact paths as the node panel and AI. When several
+// incident objects reach one entry, prefer its shortest path, then the lowest start ID.
 func (v *fusionView) Entries(nodes []int64, maxHops int, firstService string) []incidents.ImpactEntry {
 	key := fmt.Sprint(nodes, maxHops, ":", firstService)
 	v.mu.Lock()
@@ -374,68 +375,54 @@ func (v *fusionView) Entries(nodes []int64, maxHops int, firstService string) []
 		return result
 	}
 
-	parents := map[int64]int64{}
-	var frontier []int64
+	paths := map[int64][]int64{}
+	relations := map[string]bool{relationCalls: true, relationDependsOn: true, relationRunsOn: true, relationBelongsTo: true}
+	allow := func(hop int, n *gnode) bool {
+		return !hub(n.kind()) && (hop != 1 || firstService == "" || strings.EqualFold(firstService, strings.TrimSpace(n.row.Name)))
+	}
+	add := func(id int64, path []int64) {
+		n := v.g.nodes[id]
+		if n.kind() != string(discover.KindService) || n.row.Attrs[discover.AttrEntry] != true {
+			return
+		}
+		prev := paths[id]
+		if prev == nil || len(path) < len(prev) || (len(path) == len(prev) && path[0] < prev[0]) {
+			paths[id] = path
+		}
+	}
 	for _, id := range nodes {
 		if n := v.g.nodes[id]; n == nil || hub(n.kind()) {
 			continue
 		}
-		if _, seen := parents[id]; !seen {
-			parents[id] = id
-			frontier = append(frontier, id)
+		if firstService == "" {
+			add(id, []int64{id})
+		}
+		for _, hit := range v.g.walkImpactWhere(id, relations, max(0, maxHops), allow) {
+			add(hit.id, hit.path)
 		}
 	}
-	for hop := 0; len(frontier) > 0; hop++ {
-		slices.Sort(frontier)
-		for _, id := range frontier {
-			n := v.g.nodes[id]
-			if hop == 0 && firstService != "" || n.kind() != string(discover.KindService) || n.row.Attrs[discover.AttrEntry] != true {
-				continue
-			}
-			path := make([]string, hop+1)
-			for i, x := hop, id; i >= 0; i-- {
-				path[i] = v.g.nodes[x].row.Name
-				x = parents[x]
-			}
-			namespace, _ := n.row.Attrs[discover.AttrNamespace].(string)
-			environment, _ := n.row.Attrs[discover.AttrEnvironment].(string)
-			result = append(result, incidents.ImpactEntry{NodeID: id, Path: path, Namespace: namespace, Environment: environment})
-			if len(result) > incidents.MaxImpactEntries {
-				break
-			}
+	ids := make([]int64, 0, len(paths))
+	for id := range paths {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b int64) int {
+		if diff := len(paths[a]) - len(paths[b]); diff != 0 {
+			return diff
 		}
+		return cmp.Compare(a, b)
+	})
+	for _, id := range ids {
+		n := v.g.nodes[id]
+		path := make([]string, 0, len(paths[id]))
+		for _, step := range paths[id] {
+			path = append(path, v.g.displayName(v.g.nodes[step]))
+		}
+		namespace, _ := n.row.Attrs[discover.AttrNamespace].(string)
+		environment, _ := n.row.Attrs[discover.AttrEnvironment].(string)
+		result = append(result, incidents.ImpactEntry{NodeID: id, Path: path, Namespace: namespace, Environment: environment})
 		if len(result) > incidents.MaxImpactEntries {
 			break
 		}
-		if hop >= maxHops {
-			break
-		}
-		var next []int64
-		for _, x := range frontier {
-			for _, e := range v.g.adj[x] {
-				if e.To != x || e.excluded() {
-					continue
-				}
-				switch e.Relation {
-				case relationCalls, relationDependsOn, relationRunsOn:
-				default:
-					continue
-				}
-				y := e.other(x)
-				if _, seen := parents[y]; seen {
-					continue
-				}
-				if n := v.g.nodes[y]; n == nil || hub(n.kind()) {
-					continue
-				}
-				if hop == 0 && firstService != "" && !strings.EqualFold(firstService, strings.TrimSpace(v.g.nodes[y].row.Name)) {
-					continue
-				}
-				parents[y] = x
-				next = append(next, y)
-			}
-		}
-		frontier = next
 	}
 	v.mu.Lock()
 	if v.entries == nil || len(v.entries) >= maxMemo {
@@ -561,7 +548,7 @@ func (v *fusionView) link(a, b []int64, maxHops int) incidents.Link {
 func (v *fusionView) describe(p path) incidents.Link {
 	link := incidents.Link{Hops: len(p.relations)}
 	for _, id := range p.nodes {
-		link.Path = append(link.Path, v.g.nodes[id].row.Name)
+		link.Path = append(link.Path, v.g.displayName(v.g.nodes[id]))
 	}
 	up, down, network, calls := false, false, false, false
 	for i, rel := range p.relations {
@@ -574,7 +561,7 @@ func (v *fusionView) describe(p path) incidents.Link {
 		switch rel {
 		case relationConnects:
 			network = true
-		case relationCalls, relationDependsOn, relationTalksTo:
+		case relationCalls, relationDependsOn:
 			calls = true
 		}
 	}

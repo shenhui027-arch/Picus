@@ -8,7 +8,7 @@ import { AskAssistant, Badge, Button, buttonClass, EmptyState, gridRow, Page, Pa
 import { HomePanel } from '../home/parts';
 import { useTelemetryConfig } from '../telemetry/common';
 import { instanceCallsQuery, metricsHref, scopedLogsHref, tracesHref } from '../telemetry/links';
-import { reasonText } from '../topology/format';
+import { nodeDisplayName, reasonText } from '../topology/format';
 import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
 import { AssetHeader, Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, ObservedTime, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
@@ -205,7 +205,7 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
       <AssetHeader
         crumbs={crumbs}
         now={now}
-        name={instance.name}
+        name={nodeDisplayName(instance)}
         badges={<><TypeChip node={instance} /><AskAssistant subject={subject} /></>}
         metadata={
           <FactList layout="inline" className="text-[13px] leading-5" facts={[

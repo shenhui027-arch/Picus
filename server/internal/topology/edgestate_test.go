@@ -320,7 +320,7 @@ func TestTrafficEdgeFollowsTheContainer(t *testing.T) {
 	}
 }
 
-func TestImpactSkipsDormantAndDisconnectedTraffic(t *testing.T) {
+func TestImpactSkipsDormantAndPendingTraffic(t *testing.T) {
 	f := stateFixture()
 	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 3, Kind: "service", Name: "c", CreatedAt: testNow.Add(-30 * 24 * time.Hour),
 		Attrs: map[string]any{discover.AttrLastSpanAt: testNow.Add(-time.Minute).Format(time.RFC3339),
@@ -332,7 +332,7 @@ func TestImpactSkipsDormantAndDisconnectedTraffic(t *testing.T) {
 	if got := g.impact(2); len(got) != 0 {
 		t.Fatalf("impact of b through a dormant call: %+v", got)
 	}
-	if got := g.impact(3); len(got) != 1 || got[0].id != 1 {
+	if got := g.impact(3); len(got) != 0 {
 		t.Fatalf("impact of c through a pending call: %+v", got)
 	}
 	v := newFusionView(g, nil)

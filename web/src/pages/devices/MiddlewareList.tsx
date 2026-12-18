@@ -5,7 +5,7 @@ import { MissingValue } from '../../../packages/ui/src/data.js';
 import { formatAgo } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Pagination, PinnedPage, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
-import { siteTime, typeName } from '../topology/format';
+import { nodeDisplayName, siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
 import { LivenessBadge, sourceText } from './blocks';
@@ -27,7 +27,7 @@ function Dependents({ items, traced }: { items: AssetNode[]; traced: boolean }) 
   if (items.length === 0) return traced
     ? <MissingValue label={t('middleware.noDependents')} />
     : <span className="block truncate text-xs text-muted" title={t('middleware.noTraces')}>{t('middleware.noTraces')}</span>;
-  const names = items.map(item => item.name);
+  const names = items.map(nodeDisplayName);
   const preview = names.slice(0, shownDependents).join(t('middleware.separator'));
   const head = <span title={preview} className="truncate font-mono text-xs">{preview}</span>;
   if (names.length <= shownDependents) return <span className="flex min-w-0">{head}</span>;
@@ -56,12 +56,12 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
   return (
     <Tr data-asset-row={item.id} onClick={() => navigate(to, { state })} className="motion-fast transition-colors">
       <Td>
-        <Link to={to} state={state} title={item.name} className="motion-fast block truncate rounded-sm font-mono font-medium leading-5 text-fg transition-colors hover:text-accent-fg">
-          {item.name}
+        <Link to={to} state={state} title={nodeDisplayName(item)} className="motion-fast block truncate rounded-sm font-mono font-medium leading-5 text-fg transition-colors hover:text-accent-fg">
+          {nodeDisplayName(item)}
         </Link>
         <div className="flex items-baseline gap-1.5 text-xs text-muted">
           <span className="max-w-[45%] shrink-0 truncate @[740px]:hidden" title={type}>{type}</span>
-          {item.host && <span className="max-w-[55%] truncate font-mono @[560px]:hidden" title={item.host.name}>{item.host.name}</span>}
+          {!item.display_name && item.host && <span className="max-w-[55%] truncate font-mono @[560px]:hidden" title={item.host.name}>{item.host.name}</span>}
           <span title={address} className={`truncate ${address ? 'font-mono' : ''} ${item.host ? 'hidden @[560px]:block' : ''}`}>
             {address || t('middleware.noAddress')}
           </span>
