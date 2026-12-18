@@ -362,7 +362,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
-          <Panel className="p-4"><TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope></Panel>
+          <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
           <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
 
           <TopEndpointsPair

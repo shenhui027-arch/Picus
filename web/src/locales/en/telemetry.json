@@ -73,6 +73,9 @@
     "run": "Run query"
   },
   "services": {
+    "directory": "All services",
+    "directoryHint": "Includes services identified in topology without trace data",
+    "directoryEmpty": "No matching services",
     "freeze": "Freeze data",
     "freezeHint": "Keep service status and trends consistent across pages for up to 5 minutes.",
     "freezing": "Freezing data…",

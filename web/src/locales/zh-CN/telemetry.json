@@ -73,6 +73,9 @@
     "run": "查询"
   },
   "services": {
+    "directory": "全部服务",
+    "directoryHint": "包含拓扑已识别但没有调用链数据的服务",
+    "directoryEmpty": "没有匹配的服务",
     "freeze": "固定数据",
     "freezeHint": "固定当前时段的服务状态和趋势，便于跨页核对。最多保留 5 分钟。",
     "freezing": "正在固定数据…",

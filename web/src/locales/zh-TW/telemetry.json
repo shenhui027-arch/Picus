@@ -73,6 +73,9 @@
     "run": "查詢"
   },
   "services": {
+    "directory": "全部服務",
+    "directoryHint": "包含拓撲已識別但沒有呼叫鏈資料的服務",
+    "directoryEmpty": "沒有匹配的服務",
     "freeze": "固定資料",
     "freezeHint": "固定當前時段的服務狀態和趨勢，便於跨頁核對。最多保留 5 分鐘。",
     "freezing": "正在固定資料…",

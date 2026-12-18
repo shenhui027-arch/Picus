@@ -7,6 +7,8 @@ import { Badge, BlockError, Button, buttonClass, Drawer, useKept, StatusPill, Ta
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
+import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
+import { TrendScope } from '../telemetry/TrendScope';
 import { formatCpuCores, ResourceTrends } from '../topology/ResourceTrends';
 import { useHostContainers, type ContainerPort, type HostContainers } from './api';
 import { Missing, Rows } from './blocks';
@@ -183,7 +185,11 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       {detail && (
         <div className="space-y-4 p-4 sm:p-5">
           {historical && <p role="status" className="text-[13px] text-warn">{t('containers.historicalHint')}</p>}
-          <ResourceTrends nodeId={detail.id} />
+          <ChartWorkspace scope={'container:' + detail.id} onAsk={() => setSelected(null)}>
+            <TrendScope nodeId={detail.id} title={detail.name || detail.container_id}>
+              <ResourceTrends nodeId={detail.id} />
+            </TrendScope>
+          </ChartWorkspace>
           <DetailGrid missing={t('values.missing')} fields={[
             { label: t('containers.id'), value: <span className="font-mono text-xs">{detail.container_id}</span>, fullWidth: true },
             { label: t('containers.columns.image'), value: detail.image || null, fullWidth: true },
