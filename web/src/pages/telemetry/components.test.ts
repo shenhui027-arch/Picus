@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupComponents, instancesByName } from './components';
+import { componentServiceId, groupComponents, instancesByName } from './components';
 import type { ServiceComponent } from './servicesApi';
 
 const component = (name: string, more: Partial<ServiceComponent> = {}): ServiceComponent => ({
@@ -8,6 +8,19 @@ const component = (name: string, more: Partial<ServiceComponent> = {}): ServiceC
 });
 
 const names = (list: ServiceComponent[]) => list.map(item => item.name);
+
+it('links a component only to a unique service within the known scope', () => {
+  const nodes = [
+    { id: 1, name: 'worker', namespace: '', environment: 'prod' },
+    { id: 2, name: 'worker', namespace: 'web', environment: 'test' },
+    { id: 3, name: 'worker', namespace: 'ops', environment: 'test' },
+  ];
+  expect(componentServiceId(component('worker', { environment: 'prod' }), nodes)).toBe(1);
+  expect(componentServiceId(component('worker', { environment: 'test' }), nodes)).toBeUndefined();
+  expect(componentServiceId(component('worker'), nodes)).toBeUndefined();
+  expect(componentServiceId(component('worker'), [nodes[1]])).toBe(2);
+  expect(componentServiceId(component('api'), nodes)).toBeUndefined();
+});
 
 describe('groupComponents', () => {
   const items = [

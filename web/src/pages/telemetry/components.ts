@@ -1,5 +1,18 @@
 import type { ComponentRole, ServiceComponent } from './servicesApi';
 
+type ServiceNode = { id: number; name: string; environment: string; namespace: string };
+
+/** Component evidence has no namespace and may have no environment. Never guess between scopes. */
+export function componentServiceId(component: ServiceComponent, nodes: readonly ServiceNode[]) {
+  let id: number | undefined;
+  for (const node of nodes) {
+    if (node.name !== component.name || (component.environment && node.environment !== component.environment)) continue;
+    if (id !== undefined && id !== node.id) return undefined;
+    id = node.id;
+  }
+  return id;
+}
+
 /** A component whose liveness check failed: never folded away. */
 export const componentAbnormal = (component: ServiceComponent) => component.liveness === 'down' || component.liveness === 'partial';
 
