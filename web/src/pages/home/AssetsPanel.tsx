@@ -74,7 +74,7 @@ function idleLabel(asset: Asset, t: TFunction<'home'>): string {
 }
 
 /** Keep the legend and the bar in the same order, including idle assets without samples. */
-function HealthDistribution({ asset }: { asset: Asset }) {
+export function HealthDistribution({ asset }: { asset: Asset }) {
   const { t } = useTranslation('home');
   const { idle, trafficUnknown } = idleSplit(asset);
   const entries = [

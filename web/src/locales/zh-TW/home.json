@@ -1,4 +1,31 @@
 {
+  "dashboard": {
+    "title": "總覽",
+    "watch": "值班",
+    "demo": "含演示資料",
+    "updated": "更新於 {{time}}",
+    "period": "趨勢時間範圍",
+    "periods": {
+      "900": "15 分鐘",
+      "3600": "1 小時",
+      "21600": "6 小時",
+      "86400": "24 小時"
+    },
+    "rps": "請求速率",
+    "errorRate": "錯誤率",
+    "p99": "P99 延遲",
+    "traffic": "請求與失敗",
+    "started": "{{time}} 開始",
+    "elapsed": "持續 {{time}}",
+    "focus": "需要關注的服務",
+    "allServices": "全部服務",
+    "serviceName": "服務名稱",
+    "trend": "錯誤趨勢",
+    "rate": "請求 / 秒",
+    "assets": "檢視資產",
+    "online": "線上",
+    "good": "{{ok}} / {{total}} 正常"
+  },
   "title": "值班概覽",
   "situation": {
     "critical_one": "{{count}} 個 P1 故障組",

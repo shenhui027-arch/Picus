@@ -1,4 +1,31 @@
 {
+  "dashboard": {
+    "title": "Overview",
+    "watch": "On call",
+    "demo": "Includes demo data",
+    "updated": "Updated at {{time}}",
+    "period": "Trend time range",
+    "periods": {
+      "900": "15 min",
+      "3600": "1 hour",
+      "21600": "6 hours",
+      "86400": "24 hours"
+    },
+    "rps": "Request rate",
+    "errorRate": "Error rate",
+    "p99": "P99 latency",
+    "traffic": "Requests and failures",
+    "started": "Started {{time}}",
+    "elapsed": "Open for {{time}}",
+    "focus": "Services to watch",
+    "allServices": "All services",
+    "serviceName": "Service name",
+    "trend": "Error trend",
+    "rate": "Requests/s",
+    "assets": "View assets",
+    "online": "online",
+    "good": "{{ok}} / {{total}} healthy"
+  },
   "title": "Shift overview",
   "situation": {
     "critical_one": "{{count}} P1 fault group",

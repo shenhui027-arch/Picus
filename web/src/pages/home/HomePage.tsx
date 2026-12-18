@@ -1,8 +1,8 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, CircleAlert, CircleCheck, PlugZap, RefreshCw, TriangleAlert, Unplug } from 'lucide-react';
-import { Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { formatClock, formatRecent } from '../../lib/format';
 import { useComponents, useMe, useTimezone } from '../../lib/session';
 import { Button, buttonClass, Tooltip } from '../../ui';
@@ -13,6 +13,7 @@ import { AssetsPanel } from './AssetsPanel';
 import { ChangesPanel } from './ChangesPanel';
 import { ComponentsStrip } from './ComponentsStrip';
 import { CurrentPanel, RecentResolved } from './CurrentPanel';
+import { Dashboard } from './Dashboard';
 import { panelLink, SkeletonRows } from './parts';
 import { byPriority, situation, type Situation } from './situation';
 import { Tiles } from './Tiles';
@@ -102,6 +103,14 @@ function Summary({ status, admin, retry }: { status: Situation; admin: boolean; 
 }
 
 export function HomePage() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  const anchor = hash === '#home-todo' || hash === '#home-components' ? hash.slice(1) : '';
+  return params.get('view') === 'watch' || params.has('incident') || anchor
+    ? <Watch anchor={anchor} /> : <Dashboard />;
+}
+
+function Watch({ anchor }: { anchor: string }) {
   const { t } = useTranslation('home');
   const role = useMe().data?.role;
   const viewer = role !== 'admin' && role !== 'operator';
@@ -130,13 +139,19 @@ export function HomePage() {
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const items = status.active?.items ?? [];
   const showTodo = !viewer && !todoEmpty;
+  useEffect(() => {
+    if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'nearest' });
+  }, [anchor, showTodo]);
   const compact = !showTodo && !items.length && !status.active?.unmerged_alerts?.length && !status.alerts;
 
   return (
-    <div className="watch-viewport h-full">
+    <div className="watch-viewport home-enter h-full">
       <div className="watch-board">
         <header className="watch-heading">
-          <h1>{t('title')}</h1>
+          <div className="flex items-center gap-3">
+            <h1>{t('title')}</h1>
+            <Link className="home-switch" to="/">{t('dashboard.title')}</Link>
+          </div>
           <Tooltip content={failed ? t('refresh.failedTip') : t('refresh.tip')}>
             <button
               type="button" onClick={refresh} aria-label={t('refresh.now')}
