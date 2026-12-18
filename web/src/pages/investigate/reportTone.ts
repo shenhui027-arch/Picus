@@ -1,11 +1,11 @@
 import type { Tone } from '../../ui';
 import type { ReportStatus } from './api';
 
-// A candidate needs a human decision. Reserve amber for a gap in the evidence.
+// The review badge marks a pending decision, separate from the candidate itself.
 export const reportTone: Record<ReportStatus, Tone> = {
   queued: 'info',
   investigating: 'info',
-  awaiting_review: 'accent',
+  awaiting_review: 'warn',
   confirmed: 'ok',
   rejected: 'neutral',
   inconclusive: 'warn',
