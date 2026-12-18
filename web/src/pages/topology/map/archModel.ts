@@ -85,6 +85,9 @@ export interface ArchLink {
 export interface ArchModel {
   blocks: ArchBlock[];
   links: ArchLink[];
+  /** Original component names for tooltips, keyed by stable component identity. */
+  fullNames?: ReadonlyMap<string, string>;
+  hosts?: MapView['hosts'];
   orphanCount: number;
   /** Bottom bands: observability units and hosts (with how many components each carries). */
   bands: { row: 'observability' | 'infra'; items: ArchBandItem[] }[];
@@ -622,7 +625,9 @@ export function buildArchModel(map: MapView, options: ArchOptions): ArchModel {
   });
   if (hostItems.length) bands.push({ row: 'infra', items: hostItems });
 
-  return { blocks, links, bands, orphanCount: scopedOrphans.length };
+  const fullNames = new Map<string, string>();
+  for (const c of scopedComps) if (c.fullName) fullNames.set(c.key, c.fullName);
+  return { blocks, links, bands, fullNames, hosts: map.hosts, orphanCount: scopedOrphans.length };
 }
 
 /** The laid-out picture shared by the screen and every export (one geometry, §5.5 导出). */
