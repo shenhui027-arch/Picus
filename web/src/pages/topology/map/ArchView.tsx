@@ -1623,7 +1623,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
               <div
                 id={tooltipInfo.kind === 'overflow' ? overflowTooltipId : undefined}
                 role="tooltip"
-                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
                 style={tooltipStyle}
               >
                 {tooltipInfo.kind === 'overflow' && overflowPreview ? (

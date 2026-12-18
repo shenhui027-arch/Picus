@@ -255,7 +255,7 @@ export function LatencyHeatmap({
         {hover && !drag && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-20 w-48 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-48 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-1.5 text-[11px] shadow-float backdrop-blur-sm"
             style={{
               top: Math.max(4, Math.min(hover.py - 12, Math.max(8, height - 76))),
               ...(flipLeft ? { right: Math.max(8, wrapWidth - hover.px + 12) } : { left: Math.min(hover.px + 12, Math.max(8, wrapWidth - 200)) }),

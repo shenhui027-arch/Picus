@@ -306,7 +306,7 @@ export function TraceFlameGraph<T extends TraceWaterfallSpan>({
             return (
               <div
                 role="tooltip"
-                className="pointer-events-none absolute z-20 flex max-w-[min(420px,90%)] flex-col gap-0.5 rounded-md border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-lg shadow-black/30"
+                className="pointer-events-none absolute z-20 flex max-w-[min(420px,90%)] flex-col gap-0.5 rounded-md border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-float"
                 style={{
                   left: hover.x,
                   top: hover.y - 10,

@@ -600,7 +600,7 @@ export function DeployView({
             />
           </label>
           {searchFocused && trimmedSearch !== '' && (
-            <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[270px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
+            <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[270px] max-h-[min(404px,48dvh)] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-panel shadow-float">
               {searchMatches.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-muted">
                   {t('canvas.searchNone', { query: searchQuery.trim() })}
@@ -614,7 +614,7 @@ export function DeployView({
                         onMouseEnter={() => setSearchActiveIdx(idx)}
                         onMouseDown={e => { e.preventDefault(); pickSearchItem(item); }}
                         className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
+                          idx === searchActiveIdx ? 'bg-accent-soft text-accent-text' : 'text-muted hover:text-fg'
                         }`}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -861,7 +861,7 @@ export function DeployView({
         {hovered && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+            className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
             style={{
               left: Math.min(hovered.x + 14, Math.max(8, containerWidth - 336)),
               top: hovered.y + 14,
@@ -905,7 +905,7 @@ export function DeployView({
         {trayTotal > 0 && (
           <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-10rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
             {!trayOpen ? (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                 <button
                   type="button"
                   aria-expanded={false}
@@ -960,7 +960,7 @@ export function DeployView({
                 </IconButton>
               </div>
             ) : (
-              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                   <div className="flex items-center gap-2">
                     <EyeOff size={14} aria-hidden className="text-muted" />

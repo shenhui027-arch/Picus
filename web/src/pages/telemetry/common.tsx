@@ -211,7 +211,7 @@ export function TimeRangePicker({ seconds, onChange, fixed, onFixed }: {
                   className={`motion-fast flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-panel-2 ${active ? 'text-fg' : 'text-muted hover:text-fg'}`}
                 >
                   {t(`common.ranges.${item.key}`)}
-                  {active && <Check size={13} aria-hidden className="text-accent" />}
+                  {active && <Check size={13} aria-hidden className="text-accent-fg" />}
                 </button>
               </li>
             );

@@ -48,7 +48,29 @@
   background: var(--color-bg);
 }
 
+@media (width < 64rem) {
+  .topo-inspector:not(.topo-panel-open) { display: none; }
+}
+.topo-inspector {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
 @media (width >= 64rem) {
+  .topo-workspace { --inspector-width: 340px; --inspector-gap: 14px; }
+  .topo-workspace[data-inspecting='true'] { padding-right: calc(var(--inspector-width) + var(--inspector-gap)); }
+  .topo-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 30;
+    width: var(--inspector-width);
+  }
   .topo-panel {
     opacity: 0;
     transform: translateX(12px);
@@ -107,17 +129,13 @@
   border-radius: 12px;
   border: 1px solid var(--color-topo-card-line);
   background: var(--color-topo-card);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 3px rgb(0 0 0 / 0.42);
+  box-shadow: var(--picus-shadow-node);
   transition:
     height var(--motion-base) var(--ease-smooth),
     border-color var(--motion-fast) var(--ease-smooth),
     background-color var(--motion-fast) var(--ease-smooth),
     box-shadow var(--motion-base) var(--ease-smooth),
     opacity var(--motion-base) var(--ease-smooth);
-}
-
-html[data-theme='light'] .deploy-card:not(.deploy-card-focus) {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 3px rgb(15 23 42 / 0.08);
 }
 
 .deploy-card:not(.deploy-card-warn, .deploy-card-bad, .deploy-card-focus):hover {
@@ -350,16 +368,13 @@ html[data-theme='light'] .deploy-card:not(.deploy-card-focus) {
   border-radius: 10px;
   border: 1px solid var(--color-topo-card-line);
   background: var(--color-topo-card);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 2px rgb(0 0 0 / 0.45);
+  box-shadow: var(--picus-shadow-node);
   text-align: left;
   cursor: pointer;
   transition:
     border-color var(--motion-fast) var(--ease-smooth),
     background-color var(--motion-fast) var(--ease-smooth),
     box-shadow var(--motion-base) var(--ease-smooth);
-}
-html[data-theme='light'] .flow-card:not(.flow-card-focus) {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 1px 2px rgb(15 23 42 / 0.08);
 }
 .flow-card:not(.flow-card-warn, .flow-card-bad, .flow-card-focus):hover {
   border-color: var(--color-accent-fg);
@@ -598,9 +613,14 @@ html[data-theme='light'] .flow-card:not(.flow-card-focus) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .topo-panel,
+  .topo-pop,
+  .topo-inspector details > summary > svg:last-child,
   .picus-flow.flow-moving .react-flow__node {
     transition: none !important;
   }
+  .topo-fade-in,
+  .topo-inspector details[open] > ul,
   .picus-flow .flow-edge-draw,
   .picus-flow .flow-edge-stream {
     animation: none !important;

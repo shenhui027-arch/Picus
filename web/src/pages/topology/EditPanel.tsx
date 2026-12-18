@@ -33,13 +33,13 @@ export function EditPanel({
   return (
     <aside
       aria-label={t('edit.panel')}
-      className="topo-panel topo-panel-open w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:flex lg:w-[340px] lg:flex-col lg:overflow-hidden lg:border-l lg:border-t-0"
+      className="topo-panel topo-inspector topo-panel-open"
     >
-      <IconButton size="sm" label={comp ? t('panel.deselect') : t('edit.done')} onClick={comp ? onDeselect : onClose} className="absolute right-3 top-3 z-10">
+      <IconButton size="sm" label={comp ? t('panel.deselect') : t('edit.done')} onClick={comp ? onDeselect : onClose} className="absolute right-3 top-4 z-10 bg-panel">
         <X size={15} aria-hidden />
       </IconButton>
-      <ScrollFade surface="sidebar">
-        <div key={comp?.key ?? 'list'} className="topo-fade-in flex min-h-full flex-col gap-4 px-5 py-4">
+      <ScrollFade key={comp?.key ?? 'list'}>
+        <div className="topo-fade-in flex min-h-full flex-col gap-4 p-4">
           {comp ? (
             <ComponentEditor comp={comp} map={map!} nodes={nodes} overrides={(overrides.data ?? []).filter(o => o.component_key === comp.key)} names={names} />
           ) : (
@@ -77,7 +77,7 @@ function OverrideList({ items, names, stale, showTarget }: { items: TopologyOver
               {showTarget && <span className="block truncate font-medium">{names.get(item.component_key) ?? keyLabel(item.component_key)}</span>}
               <span className="block truncate text-muted">
                 {t(`edit.action.${item.action}`, { value })}
-                {stale?.has(item.id) && <span className="ml-1.5 text-warn-text">{t('edit.stale')}</span>}
+                {stale?.has(item.id) && <span className="ml-1.5 text-warn">{t('edit.stale')}</span>}
               </span>
             </span>
             <IconButton size="sm" label={t('edit.undo')} disabled={remove.isPending} onClick={() => remove.mutate(item.id)}>
