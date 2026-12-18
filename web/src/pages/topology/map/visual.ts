@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+export { useColorMode } from '../../../ui/useColorMode';
 import type { MapComponent, MapLink, MapStatus } from './api';
 
 export const CARD_HEIGHT = 44;
@@ -221,23 +221,6 @@ export function statusDotClass(status: MapStatus): string {
   return 'flow-dot-unknown';
 }
 
-/** Observes `<html data-theme>` for canvas libraries that need `'light' | 'dark'`. */
-export function useColorMode(): 'dark' | 'light' {
-  const read = (): 'dark' | 'light' =>
-    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light'
-      ? 'light'
-      : 'dark';
-  const [mode, setMode] = useState<'dark' | 'light'>(read);
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => setMode(read()));
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-    setMode(read());
-    return () => observer.disconnect();
-  }, []);
-  return mode;
-}
 
 export interface MapHealthSummary {
   tone: MapStatus;

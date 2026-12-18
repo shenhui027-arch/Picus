@@ -1,4 +1,15 @@
 {
+  "traffic": {
+    "rps": "请求速率",
+    "errorRate": "错误率",
+    "p99": "P99 延迟",
+    "requests": "请求速率（次/秒）",
+    "failures": "失败速率（次/秒）",
+    "empty": "暂无趋势数据",
+    "failed": "查询指标异常",
+    "loading": "正在加载趋势",
+    "window": "最近 5 分钟滑动窗口"
+  },
   "common": {
     "time": "时间",
     "ranges": {

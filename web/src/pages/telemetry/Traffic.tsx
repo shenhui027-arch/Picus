@@ -1,0 +1,150 @@
+import { useQuery } from '@tanstack/react-query';
+import { useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
+import { EChart } from '../../ui/chart/EChart';
+import { readChartTheme } from '../../ui/chart/theme';
+import { useColorMode } from '../../ui/useColorMode';
+import { formatTime, formatUnit, useAutoRefresh, useTimeRange, type TimeRange, type TraceMetricNames } from './common';
+import { rangeQuery } from './metricsApi';
+import { failureRates, samples, trafficQueries, type Metric, type Scope } from './trafficSeries';
+
+function useSeries(query: string, range: TimeRange) {
+  const result = useQuery({
+    ...rangeQuery(query, range), enabled: !!query, gcTime: 60_000,
+    // Only keep a completed frame during a rolling refresh of the same scope.
+    placeholderData: (data, previous) => {
+      const key = previous?.queryKey;
+      if (key && key[3] === query && Number(key[5]) - Number(key[4]) === range.end - range.start) return data;
+    },
+  });
+  const points = useMemo(() => {
+    const data = result.data;
+    if (result.isPlaceholderData) return data?.warnings?.length ? [] : data?.items?.[0]?.points ?? [];
+    return samples(range, data);
+  }, [result.data, result.isPlaceholderData, range]);
+  return { points, loading: result.isLoading, failed: result.isError, refetch: result.refetch,
+    partial: !!result.data?.warnings?.length, enabled: !!query };
+}
+
+export function useTraffic(range: TimeRange, metrics?: TraceMetricNames | null, scope?: Scope) {
+  const q = trafficQueries(metrics, scope);
+  const requests = useSeries(q.rps, range);
+  const errors = useSeries(q.errorRate, range);
+  const latency = useSeries(q.p99, range);
+  const sources = [requests, errors, latency];
+  const series = useMemo(() => ({ rps: requests.points, errorRate: errors.points, p99: latency.points,
+    failures: failureRates(requests.points, errors.points) }), [requests.points, errors.points, latency.points]);
+  return { series, rps: series.rps.at(-1)?.[1] ?? null, errorRate: series.errorRate.at(-1)?.[1] ?? null,
+    p99: series.p99.at(-1)?.[1] ?? null, loading: sources.some(s => s.loading), failed: sources.some(s => s.failed),
+    partial: sources.some(s => s.partial), retry: () => { for (const s of sources) if (s.enabled) void s.refetch(); } };
+}
+
+type Traffic = ReturnType<typeof useTraffic>;
+const units = { rps: 'rps', errorRate: 'ratio', p99: 'ms' };
+
+export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Metric }) {
+  const id = useId();
+  const data = traffic.series[metric];
+  const values = data.flatMap(([, v]) => v == null ? [] : [v]);
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const span = Math.max(...values) - min;
+  const lines: string[][] = [];
+  data.forEach(([, v], i) => {
+    if (v == null) return;
+    if (data[i - 1]?.[1] == null) lines.push([]);
+    lines.at(-1)!.push(`${100 * i / (data.length - 1)},${span ? 32 - (v - min) * 29 / span : 24}`);
+  });
+  return <svg className={`size-full ${{ rps: 'text-accent-fg', errorRate: 'text-bad', p99: 'text-warn' }[metric]}`}
+    viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden>
+    <defs><linearGradient id={id} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".24" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient></defs>
+    {lines.map((line, i) => <g key={i}>
+      <polygon fill={`url(#${id})`} points={`${line[0].split(',')[0]},36 ${line.join(' ')} ${line.at(-1)!.split(',')[0]},36`} />
+      <polyline points={line.join(' ')} stroke="currentColor" fill="none" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+    </g>)}
+  </svg>;
+}
+
+function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
+  const { t } = useTranslation('telemetry');
+  const zone = useTimezone();
+  const mode = useColorMode();
+  const { series, loading, failed, partial } = traffic;
+  const key = metric ?? 'rps';
+  const option = useMemo(() => {
+    const theme = readChartTheme();
+    const color = { rps: theme.accent, errorRate: theme.danger, p99: theme.warn }[key];
+    const label = (n: number) => metric ? formatUnit(n, units[key]) : formatNumber(n, { maximumFractionDigits: 2 });
+    const axis = { type: 'value', splitNumber: metric ? 2 : 4, min: 0,
+      axisLabel: { color: theme.dim, fontSize: 11, formatter: label },
+      splitLine: { lineStyle: { color: theme.line, type: 'dashed' } } };
+    return {
+      textStyle: { fontFamily: theme.fontSans, color: theme.muted },
+      grid: { top: 16, left: 12, right: 14, bottom: 12, containLabel: true },
+      tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, backgroundColor: theme.panel2, borderColor: theme.lineStrong,
+        textStyle: { color: theme.text, fontSize: 12 }, axisPointer: { label: { formatter: ({ value }: { value: string }) => formatTime(Number(value), zone) } } },
+      xAxis: { type: 'category', data: series[key].map(([at]) => String(at)), axisTick: { show: false },
+        axisLine: { lineStyle: { color: theme.lineStrong } },
+        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
+      yAxis: metric ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
+      series: [{ type: 'line', name: t(`traffic.${key}`), data: series[key].map(([, v]) => v), showSymbol: false,
+        lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, units[key]) },
+        areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: 'transparent' }] }, opacity: 0.22 } },
+      ...metric ? [] : [{ type: 'bar', name: t('traffic.failures'), yAxisIndex: 1, data: series.failures.map(([, v]) => v),
+        tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, 'rps') },
+        barMaxWidth: 10, itemStyle: { color: theme.danger, borderRadius: [2, 2, 0, 0] } }]],
+    };
+  }, [series, mode, t, zone, metric, key]);
+  if (!series[key].some(([, v]) => v != null)) return (
+    <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted">
+      {t(loading ? 'traffic.loading' : failed || partial ? 'traffic.failed' : 'traffic.empty')}
+      {!loading && (failed || partial) && <button type="button" className="text-accent-fg" onClick={traffic.retry}>{t('common.retry')}</button>}
+    </div>
+  );
+  return <EChart option={option} ariaLabel={t(`traffic.${key}`)} className="h-full!" />;
+}
+
+export function TrafficChart({ traffic, title }: { traffic: Traffic; title: string }) {
+  const { t } = useTranslation('telemetry');
+  return <div className="flex h-full min-h-0 flex-1 flex-col">
+    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      <div className="flex items-center gap-4 text-xs text-muted" title={t('traffic.window')}>
+        <span className="flex items-center gap-2"><i className="h-0.5 w-4 bg-accent-fg" />{t('traffic.requests')}</span>
+        <span className="flex items-center gap-2"><i className="size-2 rounded-xs bg-bad" />{t('traffic.failures')}</span>
+      </div>
+    </header>
+    <div className="min-h-0 flex-1 pt-1"><Plot traffic={traffic} /></div>
+  </div>;
+}
+
+type Tone = 'neutral' | 'warn' | 'bad';
+type Snapshot = Partial<Record<Metric, number | null>> & { errorTone?: Tone; p99Tone?: Tone };
+
+export function ServiceTraffic({ service, namespace, environment, metrics, seconds, interval, snapshot }: Scope & {
+  metrics?: TraceMetricNames | null; seconds?: number; interval?: { from: number; to: number }; snapshot?: Snapshot;
+}) {
+  const { t } = useTranslation('telemetry');
+  const { range, refresh } = useTimeRange(seconds, interval && { start: interval.from, end: interval.to });
+  useAutoRefresh(refresh, interval ? 0 : 60);
+  const traffic = useTraffic(range, metrics, { service, namespace, environment });
+  const [metric, select] = useState<Metric>('rps');
+  return <div className="rounded-lg border border-line bg-bg/40">
+    <div className="grid grid-cols-3 gap-1 p-1">
+      {(['rps', 'errorRate', 'p99'] as const).map(key => {
+        const tone = key === 'p99' ? snapshot?.p99Tone : key === 'errorRate' ? snapshot?.errorTone : undefined;
+        const value = snapshot?.[key] ?? traffic[key];
+        return <button type="button" aria-pressed={key === metric} key={key} onClick={() => select(key)}
+          className="motion-fast rounded-md px-2 py-1.5 text-left transition-colors hover:bg-panel-2 aria-pressed:bg-selected">
+          <span className="block text-xs text-muted">{t(`traffic.${key}`)}</span>
+          <span className={`font-semibold tabular-nums ${tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : ''}`}>
+            {value == null ? '—' : formatUnit(value, units[key])}
+          </span>
+        </button>;
+      })}
+    </div>
+    <div key={metric} className="page-enter h-32"><Plot traffic={traffic} metric={metric} /></div>
+  </div>;
+}

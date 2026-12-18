@@ -193,7 +193,7 @@ export function computeCriticalPath<T extends TraceWaterfallSpan>(spans: T[]): S
 function durationLabelPosition(left: number, width: number): { className: string; style: { left?: string; right?: string; maxWidth?: string } } {
   if (width >= 26) {
     return {
-      className: 'font-semibold text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)] truncate px-1.5',
+      className: 'font-semibold text-fg rounded-sm bg-panel/95 truncate px-1.5',
       style: { left: `${left}%`, maxWidth: `${width}%` },
     };
   }

@@ -390,6 +390,9 @@ export interface TraceMetricNames {
   service_label: string;
   status_label: string;
   inbound_matcher: string;
+  error_matcher?: string;
+  span_duration?: string;
+  duration_unit?: "ms" | "s";
 }
 
 export interface TelemetryConfig {

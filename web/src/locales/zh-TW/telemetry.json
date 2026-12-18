@@ -1,4 +1,15 @@
 {
+  "traffic": {
+    "rps": "請求速率",
+    "errorRate": "錯誤率",
+    "p99": "P99 延遲",
+    "requests": "請求速率（次/秒）",
+    "failures": "失敗速率（次/秒）",
+    "empty": "暫無趨勢資料",
+    "failed": "查詢指標異常",
+    "loading": "正在載入趨勢",
+    "window": "最近 5 分鐘滑動視窗"
+  },
   "common": {
     "time": "時間",
     "ranges": {

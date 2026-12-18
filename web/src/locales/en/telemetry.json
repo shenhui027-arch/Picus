@@ -1,4 +1,15 @@
 {
+  "traffic": {
+    "rps": "Request rate",
+    "errorRate": "Error rate",
+    "p99": "P99 latency",
+    "requests": "Requests/s",
+    "failures": "Failures/s",
+    "empty": "No trend data",
+    "failed": "Metric query failed",
+    "loading": "Loading trend",
+    "window": "Rolling 5-minute window"
+  },
   "common": {
     "time": "Time",
     "ranges": {

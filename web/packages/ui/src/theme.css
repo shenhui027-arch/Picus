@@ -1,41 +1,9 @@
 /* Each scope defines its entire palette. A light subtree can sit inside a dark host. */
 :where(.picus-ui) {
   color-scheme: light;
-  --picus-bg: #f7f8fb;
-  --picus-panel: #ffffff;
-  --picus-panel-2: #f0f2f7;
-  --picus-line: #e0e3eb;
-  --picus-line-strong: #c2c7d4;
-  --picus-fg: #171922;
-  --picus-muted: #52586b;
-  --picus-dim: #606779;
-  --picus-brand: #7652f4;
-  --picus-accent: #6041d8;
-  --picus-on-accent: #ffffff;
-  --picus-accent-fg: #5a36c7;
-  --picus-accent-soft: #ede9ff;
-  --picus-accent-text: #4e2bad;
-  --picus-selected: #f2efff;
-  --picus-ok: #086948;
-  --picus-ok-soft: #e1f6ee;
-  --picus-ok-line: #9adbc4;
-  --picus-warn: #8a4c06;
-  --picus-warn-soft: #fff1d7;
-  --picus-bad: #c02b36;
-  --picus-bad-soft: #ffebed;
-  --picus-bad-line: #f4b9c0;
-  --picus-bad-text: #a02030;
-  --picus-info: #215bb9;
-  --picus-info-soft: #e7f0ff;
-  --picus-focus: var(--picus-accent-fg);
-  --picus-font: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --picus-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', monospace;
   --picus-radius: 8px;
   --picus-control-height: 36px;
   --picus-row-height: 48px;
-  --picus-fast: 130ms;
-  --picus-base: 200ms;
-  --picus-ease: cubic-bezier(.2, .8, .2, 1);
   background: var(--picus-bg);
   color: var(--picus-fg);
   font: 400 14px/1.55 var(--picus-font);
@@ -46,31 +14,6 @@
 
 :where(.picus-ui[data-picus-theme="dark"]) {
   color-scheme: dark;
-  --picus-bg: #0c0c10;
-  --picus-panel: #141419;
-  --picus-panel-2: #1e1e26;
-  --picus-line: #2a2a34;
-  --picus-line-strong: #41414e;
-  --picus-fg: #f1f1f6;
-  --picus-muted: #b7b7c5;
-  --picus-dim: #9696a7;
-  --picus-brand: #967bff;
-  --picus-accent: #6d4aff;
-  --picus-accent-fg: #b9a7ff;
-  --picus-accent-soft: #2c234e;
-  --picus-accent-text: #cebeff;
-  --picus-selected: #211c35;
-  --picus-ok: #63dcb0;
-  --picus-ok-soft: #102e26;
-  --picus-ok-line: #255844;
-  --picus-warn: #ffcb6b;
-  --picus-warn-soft: #352710;
-  --picus-bad: #ff8994;
-  --picus-bad-soft: #39191f;
-  --picus-bad-line: #713342;
-  --picus-bad-text: #ffa8ae;
-  --picus-info: #82b9ff;
-  --picus-info-soft: #182942;
 }
 
 :where(.picus-ui[data-picus-density="compact"]) {
