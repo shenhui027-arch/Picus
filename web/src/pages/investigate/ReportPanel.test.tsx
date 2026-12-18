@@ -77,6 +77,9 @@ it('shows the unverified candidate and missing evidence before allowing an opera
   expect(operator).not.toContain('type="submit"');
   expect(operator).not.toContain(i18n.t('investigate:panel.faultTimeline'));
   expect(operator).toContain('Errors by service');
+  expect(operator.indexOf('Three refused requests')).toBeLessThan(operator.indexOf('Errors by service'));
+  const row = operator.slice(operator.indexOf('id="evidence-row-0"'), operator.indexOf('Three refused requests'));
+  expect(row.slice(row.lastIndexOf('<button'))).toContain('aria-haspopup="dialog"');
   expect(operator).toContain(i18n.t('reports:blocks.missingData'));
   expect(renderReport('viewer', 'awaiting_review')).not.toContain(confirm);
   const confirmed = renderReport('operator', 'confirmed');

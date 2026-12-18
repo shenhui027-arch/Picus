@@ -36,7 +36,7 @@ it('limits live progress to the current run and prioritizes retry notices over a
     total: 1, has_more: false,
   });
   const live = render(client, {});
-  expect(live).toContain('aria-expanded="true"');
+  expect(live).toContain('aria-haspopup="dialog"');
   expect(live).toContain('still_running');
   expect(live).not.toContain('detail-only');
   const retry = render(client, { retry: { attempt: 1, max: 3, wait_ms: 3000 } });
@@ -46,7 +46,7 @@ it('limits live progress to the current run and prioritizes retry notices over a
   expect(render(client, { status: 'queued' })).toBe('');
   expect(render(client, { status: 'skipped' })).toBe('');
   const done = render(client, { status: 'failed' });
-  expect(done).toContain('aria-expanded="false"');
+  expect(done).toContain('aria-haspopup="dialog"');
   expect(done).toContain('demo-model');
   expect(done).not.toContain('still_running');
   expect(done).not.toContain('3.9k');

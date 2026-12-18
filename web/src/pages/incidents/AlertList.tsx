@@ -1,3 +1,4 @@
+import { Bell } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
 import { Panel, ScrollFade, StatusPill } from '../../ui';
@@ -11,7 +12,7 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
   const timezone = useTimezone();
   const unavailable = alerts.length === 0 && (incident.alert_count > 0 || incident.firing_count > 0);
   return (
-    <Panel title={<>{t('detail.alertList.title')} {!unavailable && <span className="incident-count">{alerts.length}</span>}</>}>
+    <Panel actions={<Bell size={15} aria-hidden className="text-muted" />} title={<>{t('detail.alertList.title')} {!unavailable && <span className="incident-count">{alerts.length}</span>}</>}>
       {alerts.length === 0 && (
         <p className="incident-empty">{t(unavailable ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
       )}
@@ -26,8 +27,8 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
             return (
               <li key={alert.fingerprint} className="flex flex-col gap-1.5">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 flex-1 font-semibold">{alert.name || t('detail.alertList.unnamed')}</span>
                   <StatusPill tone={alert.status === 'firing' ? 'bad' : 'ok'}>{t(`detail.alertList.status.${alert.status}`)}</StatusPill>
-                  <span className="min-w-0 flex-1 font-medium">{alert.name || t('detail.alertList.unnamed')}</span>
                 </div>
                 <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
                   <time dateTime={alert.starts_at}>{t('list.startedAt', { time: formatTime(alert.starts_at, timezone) })}</time>

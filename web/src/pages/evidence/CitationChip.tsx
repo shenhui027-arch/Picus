@@ -1,6 +1,6 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { Server } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
@@ -16,10 +16,10 @@ const CHIP_CLASS =
 /**
  * The one citation chip of the console (assistant answers and investigation reports use it).
  * Hover: a card with the tool, the main argument (query/command, one line), the time and the first
- * supporting line of the result. Click: opens EvidenceDrawer. Keyboard focusable; Enter opens.
+ * supporting line of the result. Click: opens the evidence record. Keyboard focusable; Enter opens.
  * resolve returns null when the citation points at nothing known; the chip then shows the code only.
  */
-export function CitationChip({ code, resolve }: { code: string; resolve: () => EvidenceItem | null }): ReactNode {
+export function CitationChip({ code, resolve, viewer: Viewer = EvidenceDrawer }: { code: string; resolve: () => EvidenceItem | null; viewer?: typeof EvidenceDrawer }): ReactNode {
   const { t } = useTranslation('evidence', { useSuspense: false });
   const toolDisplay = useToolDisplayName();
   const timezone = useTimezone();
@@ -53,6 +53,7 @@ export function CitationChip({ code, resolve }: { code: string; resolve: () => E
         <TooltipPrimitive.Trigger asChild>
           <button
             type="button"
+            aria-haspopup="dialog"
             onClick={openDrawer}
             aria-label={t('chip.inspectAria', { code })}
             className={CHIP_CLASS}
@@ -115,7 +116,7 @@ export function CitationChip({ code, resolve }: { code: string; resolve: () => E
         </TooltipPrimitive.Portal>
       </CitationPreview>
 
-      <EvidenceDrawer item={drawerItem} onClose={() => setDrawerItem(null)} />
+      <Viewer item={drawerItem} onClose={() => setDrawerItem(null)} />
     </>
   );
 }
@@ -139,24 +140,26 @@ function CitationPreview({ open, onOpenChange, children }: {
 
 /**
  * Renders up to `maxVisible` CitationChips inline and folds remaining citations into a `+N` popover.
- * Clicking any item inside the `+N` popover opens EvidenceDrawer outside the popover so closing the
- * popover never unmounts the drawer.
+ * Keep the viewer outside the popover so closing it never unmounts the record.
  */
 export function CitationChipGroup({
   refs,
   resolve,
   maxVisible = 2,
+  viewer: Viewer = EvidenceDrawer,
   as = 'span',
   className = '',
 }: {
   refs: string[];
   resolve: (code: string) => EvidenceItem | null;
   maxVisible?: number;
+  viewer?: typeof EvidenceDrawer;
   as?: 'span' | 'sup';
   className?: string;
 }): ReactNode {
   const { t } = useTranslation('evidence', { useSuspense: false });
   const toolDisplay = useToolDisplayName();
+  const more = useRef<HTMLButtonElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeItem, setActiveItem] = useState<EvidenceItem | null>(null);
 
@@ -170,11 +173,12 @@ export function CitationChipGroup({
   return (
     <Container className={className}>
       {visible.map(ref => (
-        <CitationChip key={ref} code={ref} resolve={() => resolve(ref)} />
+        <CitationChip key={ref} viewer={Viewer} code={ref} resolve={() => resolve(ref)} />
       ))}
       {extra.length > 0 && (
         <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
           <PopoverTrigger
+            ref={more}
             type="button"
             aria-label={t('chip.moreAria', { count: extra.length })}
             className="motion-fast mx-0.5 inline-flex h-[18px] cursor-pointer items-center rounded border border-line bg-panel px-1.5 align-baseline font-mono text-[10.5px] leading-none text-dim transition-colors hover:border-accent-fg/70 hover:text-fg"
@@ -206,6 +210,7 @@ export function CitationChipGroup({
                     <button
                       type="button"
                       onClick={() => {
+                        more.current?.focus({ preventScroll: true });
                         setPopoverOpen(false);
                         setActiveItem(item);
                       }}
@@ -229,7 +234,7 @@ export function CitationChipGroup({
           </PopoverContent>
         </Popover>
       )}
-      <EvidenceDrawer item={activeItem} onClose={() => setActiveItem(null)} />
+      <Viewer item={activeItem} onClose={() => setActiveItem(null)} />
     </Container>
   );
 }
