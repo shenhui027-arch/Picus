@@ -52,6 +52,7 @@ import {
   type PlacedChipRect,
 } from './archTheme';
 import { computeFitViewport } from './FlowView';
+import { HostLegend } from './HostLegend';
 import { estimateTextWidth, middleEllipsisToWidth, statusDotClass, statusDotShape, summarizeMapHealth } from './visual';
 
 const LINKED_ROWS: readonly ArchRow[] = ['users', 'access', 'app', 'middleware', 'data'];
@@ -430,6 +431,7 @@ export function ArchSvg({
                   onMouseLeave={onHover && !item.summary ? () => onHover(null) : undefined}
                   onClick={onSelect && !item.summary ? () => onSelect(item.key) : undefined}
                 >
+                  {arch.model.fullNames?.has(item.key) && <title>{arch.model.fullNames.get(item.key)}</title>}
                   <rect
                     x={item.x}
                     y={item.y}
@@ -636,6 +638,7 @@ export function ArchSvg({
                       : undefined
                   }
                 >
+                  {arch.model.fullNames?.has(chip.key) && <title>{arch.model.fullNames.get(chip.key)}</title>}
                   <rect
                     x={chip.x}
                     y={chip.y}
@@ -905,6 +908,7 @@ export function ArchSvg({
             }
             onClick={onSelect && !isOverflow ? () => onSelect(block.key) : undefined}
           >
+            {arch.model.fullNames?.has(block.key) && <title>{arch.model.fullNames.get(block.key)}</title>}
             {/* Multi-instance stacked borders (§4.3) */}
             {(block.instances ?? 1) >= 3 && (
               <rect
@@ -1383,11 +1387,11 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
     if (activeKey.startsWith('link:')) {
       const link = linkById.get(activeKey.slice('link:'.length));
       if (!link) return null;
-      const fromName = blockByKey.get(link.from)?.label || labels.usersLabel;
-      const toName = blockByKey.get(link.to)?.label || link.to;
+      const fromName = arch.model.fullNames?.get(link.from) || blockByKey.get(link.from)?.label || labels.usersLabel;
+      const toName = arch.model.fullNames?.get(link.to) || blockByKey.get(link.to)?.label || link.to;
       const viaLines = link.via.slice(0, 8).map(v => ({
-        from: compByKey.get(v.from)?.name ?? (v.from.startsWith('users:') ? labels.usersLabel : v.from),
-        to: compByKey.get(v.to)?.name ?? v.to,
+        from: arch.model.fullNames?.get(v.from) ?? compByKey.get(v.from)?.name ?? (v.from.startsWith('users:') ? labels.usersLabel : v.from),
+        to: arch.model.fullNames?.get(v.to) ?? compByKey.get(v.to)?.name ?? v.to,
       }));
       return { kind: 'link' as const, link, fromName, toName, viaLines };
     }
@@ -1407,7 +1411,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
       return { kind: 'system' as const, block: blk };
     }
     return null;
-  }, [activeKey, overflowByKey, linkById, blockByKey, compByKey, hostByKey, arch.model.links, labels.usersLabel]);
+  }, [activeKey, overflowByKey, linkById, blockByKey, compByKey, hostByKey, arch.model, labels.usersLabel]);
 
   const currentScopeLabel =
     selectedSystem === 'all'
@@ -1490,7 +1494,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                         onClick={() => handleSelectKey(comp.key)}
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
                       >
-                        <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-fg" title={comp.fullName}>{comp.name}</span>
                         <span className="shrink-0 text-[11px] text-dim">
                           {comp.reason
                             ? reasonText(comp.reason)
@@ -1623,7 +1627,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
               <div
                 id={tooltipInfo.kind === 'overflow' ? overflowTooltipId : undefined}
                 role="tooltip"
-                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float"
+                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
                 style={tooltipStyle}
               >
                 {tooltipInfo.kind === 'overflow' && overflowPreview ? (
@@ -1643,7 +1647,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                             className={`shrink-0 ${statusDotClass(member.status)}`}
                           />
                           <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">
-                            {member.label}
+                            {arch.model.fullNames?.get(member.key) ?? member.label}
                           </span>
                           <span className="sr-only">{t(`status.${member.status}`)}</span>
                         </li>
@@ -1692,8 +1696,8 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                 ) : tooltipInfo.kind === 'comp' ? (
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="font-mono text-xs font-semibold text-fg">{tooltipInfo.comp.name}</span>
-                      <span className="text-[11px] text-muted">{t(`status.${tooltipInfo.comp.status}`)}</span>
+                      <span className="min-w-0 font-mono text-xs font-semibold text-fg">{tooltipInfo.comp.fullName ?? tooltipInfo.comp.name}</span>
+                      <span className="shrink-0 text-[11px] text-muted">{t(`status.${tooltipInfo.comp.status}`)}</span>
                     </div>
                     {tooltipInfo.comp.reason && (
                       <p className="text-[11px] text-muted">
@@ -1728,7 +1732,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                   <span>{t('legend.title')}</span>
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" side="top" className="w-[256px] p-3">
+              <PopoverContent align="end" side="top" className="max-h-[var(--radix-popover-content-available-height)] w-[256px] overflow-y-auto p-3 text-xs">
                 <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
@@ -1755,7 +1759,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                   </li>
                 </ul>
                 <div className="my-2 h-px bg-line" />
-                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                   {([
                     ['access', 'access'],
                     ['app', 'app'],
@@ -1775,6 +1779,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                     </span>
                   ))}
                 </div>
+                <HostLegend hosts={map.hosts} />
               </PopoverContent>
             </Popover>
 
