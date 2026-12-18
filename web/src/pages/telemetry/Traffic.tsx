@@ -67,17 +67,26 @@ export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Me
   </svg>;
 }
 
-function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
+type Point = [number, number | null];
+type MetricPlotProps = {
+  name: string;
+  points: Point[];
+  formatValue: (v: number) => string;
+  tone?: 'accent' | 'warn' | 'danger';
+  failures?: Point[];
+};
+
+/** The request and resource panels use the same axes, units, tooltip and missing-value handling. */
+export function MetricPlot({ name, points, formatValue, tone = 'accent', failures }: MetricPlotProps) {
   const { t } = useTranslation('telemetry');
   const zone = useTimezone();
   const palette = usePaletteKey();
-  const { series, loading, failed, partial } = traffic;
-  const key = metric ?? 'rps';
   const option = useMemo(() => {
     const theme = readChartTheme();
-    const color = { rps: theme.accent, errorRate: theme.danger, p99: theme.warn }[key];
-    const label = (n: number) => metric ? formatUnit(n, units[key]) : formatNumber(n, { maximumFractionDigits: 2 });
-    const axis = { type: 'value', splitNumber: metric ? 2 : 4, min: 0,
+    const isolated = points.some(([, v], i) => v != null && points[i - 1]?.[1] == null && points[i + 1]?.[1] == null);
+    const color = theme[tone];
+    const label = (n: number) => !failures ? formatValue(n) : formatNumber(n, { maximumFractionDigits: 2 });
+    const axis = { type: 'value', splitNumber: !failures ? 2 : 4, min: 0,
       axisLabel: { color: theme.dim, fontSize: 11, formatter: label },
       splitLine: { lineStyle: { color: theme.line, type: 'dashed' } } };
     return {
@@ -85,25 +94,34 @@ function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
       grid: { top: 16, left: 12, right: 14, bottom: 12, containLabel: true },
       tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, backgroundColor: theme.panel2, borderColor: theme.lineStrong,
         textStyle: { color: theme.text, fontSize: 12 }, axisPointer: { label: { formatter: ({ value }: { value: string }) => formatTime(Number(value), zone) } } },
-      xAxis: { type: 'category', data: series[key].map(([at]) => String(at)), axisTick: { show: false },
+      xAxis: { type: 'category', data: points.map(([at]) => String(at)), axisTick: { show: false },
         axisLine: { lineStyle: { color: theme.lineStrong } },
-        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, interval: Math.max(0, Math.ceil(series[key].length / (metric ? 4 : 7)) - 1), formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
-      yAxis: metric ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
-      series: [{ type: 'line', name: t(`traffic.${key}`), data: series[key].map(([, v]) => v), showSymbol: false,
-        lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, units[key]) },
+        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, interval: Math.max(0, Math.ceil(points.length / (!failures ? 4 : 7)) - 1), formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
+      yAxis: !failures ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
+      series: [{ type: 'line', name: name, data: points.map(([, v]) => v), showSymbol: isolated, symbol: 'circle', symbolSize: 6,
+        lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatValue(v) },
         areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: theme.panel }] }, opacity: 0.18 } },
-      ...metric ? [] : [{ type: 'bar', name: t('traffic.failures'), yAxisIndex: 1, data: series.failures.map(([, v]) => v),
+      ...!failures ? [] : [{ type: 'bar', name: t('traffic.failures'), yAxisIndex: 1, data: failures.map(([, v]) => v),
         tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, 'rps') },
         barMaxWidth: 10, itemStyle: { color: theme.danger, borderRadius: [2, 2, 0, 0] } }]],
     };
-  }, [series, palette, t, zone, metric, key]);
+  }, [points, palette, t, zone, name, tone, failures, formatValue]);
+  return <EChart option={option} ariaLabel={name} className="h-full!" />;
+}
+
+function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
+  const { t } = useTranslation('telemetry');
+  const { series, loading, failed, partial } = traffic;
+  const key = metric ?? 'rps';
+  const formatValue = useMemo(() => (value: number) => formatUnit(value, units[key]), [key]);
   if (!series[key].some(([, v]) => v != null)) return (
     <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted">
       {t(loading ? 'traffic.loading' : failed || partial ? 'traffic.failed' : 'traffic.empty')}
       {!loading && (failed || partial) && <button type="button" className="text-accent-fg" onClick={traffic.retry}>{t('common.retry')}</button>}
     </div>
   );
-  return <EChart option={option} ariaLabel={t(`traffic.${key}`)} className="h-full!" />;
+  return <MetricPlot name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
+    tone={key === 'errorRate' ? 'danger' : key === 'p99' ? 'warn' : 'accent'} failures={metric ? undefined : series.failures} />;
 }
 
 export function TrafficChart({ traffic, title }: { traffic: Traffic; title: string }) {
@@ -121,6 +139,18 @@ export function TrafficChart({ traffic, title }: { traffic: Traffic; title: stri
 }
 
 type Tone = 'neutral' | 'warn' | 'bad';
+export function MetricButton({ label, value, active, onSelect, tone }: {
+  label: string; value: string; active: boolean; onSelect: () => void; tone?: Tone;
+}) {
+  return <button type="button" aria-pressed={active} onClick={onSelect}
+    className="motion-fast rounded-md px-2 py-1.5 text-left transition-colors hover:bg-panel-2 aria-pressed:bg-selected">
+    <span className="block text-xs text-muted">{label}</span>
+    <span className={`font-semibold tabular-nums ${tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : ''}`}>
+      {value}
+    </span>
+  </button>;
+}
+
 type Snapshot = Partial<Record<Metric, number | null>> & { errorTone?: Tone; p99Tone?: Tone };
 
 export function ServiceTraffic({ service, namespace, environment, metrics, seconds, interval, snapshot }: Scope & {
@@ -136,13 +166,8 @@ export function ServiceTraffic({ service, namespace, environment, metrics, secon
       {(['rps', 'errorRate', 'p99'] as const).map(key => {
         const tone = key === 'p99' ? snapshot?.p99Tone : key === 'errorRate' ? snapshot?.errorTone : undefined;
         const value = snapshot?.[key] ?? traffic[key];
-        return <button type="button" aria-pressed={key === metric} key={key} onClick={() => select(key)}
-          className="motion-fast rounded-md px-2 py-1.5 text-left transition-colors hover:bg-panel-2 aria-pressed:bg-selected">
-          <span className="block text-xs text-muted">{t(`traffic.${key}`)}</span>
-          <span className={`font-semibold tabular-nums ${tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : ''}`}>
-            {value == null ? '—' : formatUnit(value, units[key])}
-          </span>
-        </button>;
+        return <MetricButton key={key} active={metric === key} onSelect={() => select(key)} label={t(`traffic.${key}`)}
+          value={value == null ? '—' : formatUnit(value, units[key])} tone={tone} />;
       })}
     </div>
     <div key={metric} className="page-enter h-32"><Plot traffic={traffic} metric={metric} /></div>

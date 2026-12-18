@@ -31,9 +31,10 @@ type resourcePoint struct {
 }
 
 type nodeResources struct {
-	Total   int             `json:"total"`
-	Covered int             `json:"covered"`
-	Points  []resourcePoint `json:"points"`
+	IntervalMS int64           `json:"interval_ms,omitempty"`
+	Total      int             `json:"total"`
+	Covered    int             `json:"covered"`
+	Points     []resourcePoint `json:"points"`
 }
 
 type resourceHistory struct {
@@ -193,6 +194,7 @@ func (m *Module) resourceSeries(keys map[resourceKey]time.Time, now time.Time) n
 	}
 	var bins [resourceBuckets]bucket
 	interval := m.resourceInterval()
+	out.IntervalMS = interval.Milliseconds()
 	end := now.Truncate(interval)
 	cutoff := now.Add(-m.staleAfterFor(string(discover.SourceEdge)))
 	h := &m.resources
