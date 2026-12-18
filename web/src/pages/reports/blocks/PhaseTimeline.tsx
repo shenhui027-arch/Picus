@@ -27,12 +27,12 @@ const PHASE_BAR_COLOR: Record<PostmortemPhase, string> = {
 };
 
 const PHASE_STATIC_COLOR: Record<PostmortemPhase, string> = {
-  onset: '#B45309',
-  detect: '#C62828',
+  onset: REPORT_PALETTE.warn,
+  detect: REPORT_PALETTE.danger,
   diagnose: REPORT_PALETTE.accent,
-  mitigate: '#1D4ED8',
-  recover: '#0B7A53',
-  review: '#475569',
+  mitigate: REPORT_PALETTE.info,
+  recover: REPORT_PALETTE.ok,
+  review: REPORT_PALETTE.muted,
 };
 
 const PHASE_BADGE_TONE: Record<PostmortemPhase, Tone> = {

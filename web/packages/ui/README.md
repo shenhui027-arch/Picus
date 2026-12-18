@@ -78,7 +78,7 @@ export function Summary({ failures }: { failures: number | null }) {
 
 ## 统一换色
 
-控制台、独立组件包和示例站共用 [palette.css](src/palette.css)。浅色以冷白 `#EBECEE`、银灰 `#BCBBBF` 和钴蓝 `#2457D6` 为基准，深色采用炭黑、石墨灰和酸黄绿。调整对应主题的 `--picus-primary`，主按钮和鸟标会一起变化。表格选中底色使用 `--picus-silver`，交互控件的浅蓝底色从主色派生，红色保留给故障与危险操作。浅色的链接、焦点和图表线条由 `--picus-action-ink` 单独控制，让浅底上的小字保持可读。导航选中态由 `--picus-nav-active` 和 `--picus-nav-on-active` 控制。使用深底或浅底按钮时，请同时核对 `--picus-on-accent` 的文字对比度。可在独立项目中按作用域覆盖。
+控制台、独立组件包和示例站共用 [palette.css](src/palette.css)。浅色以冷白 `#EBECEE`、银灰 `#BCBBBF` 和钴蓝 `#2457D6` 为基准，深色采用炭黑 `#101112`、石墨灰 `#1B1D1F` 和酸黄绿 `#CEFA46`。调整对应主题的 `--picus-primary`，主按钮和鸟标会一起变化。表格选中底色使用 `--picus-silver`，交互控件的浅蓝底色从主色派生，红色保留给故障与危险操作。浅色的链接、焦点和图表线条由 `--picus-action-ink` 控制，默认跟随主色。需要提高文字对比度时，可单独覆盖这个变量。导航选中态由 `--picus-nav-active` 和 `--picus-nav-on-active` 控制。使用深底或浅底按钮时，请同时核对 `--picus-on-accent` 的文字对比度。可在独立项目中按作用域覆盖。
 
 ```tsx
 <PicusProvider theme="dark" style={{ '--picus-primary': '#cefa46', '--picus-on-accent': '#171d08' }}>
@@ -95,7 +95,14 @@ export function Summary({ failures }: { failures: number | null }) {
 | 图形填色与分类色 | `--picus-plot-ok/plot-warn/plot-bad`、`--picus-series-1` 至 `--picus-series-6` |
 | 过渡时长及曲线 | `--picus-fast/base/slow/ease` |
 
-表中斜线分隔的名称共用 `--picus-` 前缀。组件与业务页面只引用语义变量。控制台在 `src/styles.css` 注册 Tailwind 和画布别名。打印纸张、独立导出及用户选择的终端 ANSI 方案单独管理。
+表中斜线分隔的名称共用 `--picus-` 前缀。组件与业务页面只引用语义变量。控制台在 `src/styles.css` 注册 Tailwind 和画布别名。图表按所在容器的主题取色。构建时从同一份色板读取离线图表和独立拓扑图需要的实际色值。打印保留白色纸面，终端保留用户选择的 ANSI 方案。
+
+## 控制台布局和动效
+
+- 需要对照画布时用右侧详情卡。沿用拓扑的顺序，先显示对象与状态，再显示关键指标和趋势，最后是影响、来源与操作。查看、加载和编辑时预留相同宽度，内容区独立滚动，画布控件保持可见。
+- 查证据、看调查过程和确认结论时用居中弹卡。标题和关闭入口保持可见，长内容按阅读顺序共用一处纵向滚动。关闭后将焦点还给触发控件。
+- 进入与退出使用组件库的快、常规、慢三档时长。浮层淡入淡出，侧卡只做短距离位移。长列表分批出现时将额外等待控制在 80 毫秒以内。系统要求减少动效时取消位移和等待。
+- 复查浅深两套主题的正文、次要文字、焦点和选中态。分类图例与故障状态用色分开，并保留状态文字或图标。
 
 ## 维护和发布
 

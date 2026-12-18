@@ -26,7 +26,7 @@ import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';
 import { nowrapTableColumns, usePageLabels } from './labels';
-import { A4_LAYOUT } from './layoutTokens';
+import { A4_LAYOUT, REPORT_PALETTE } from './layoutTokens';
 import {
   prepareDocTimelineEvents,
   reportConfirmation,
@@ -83,15 +83,15 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${shortTitle}";
     font-family: var(--font-sans);
     font-size: ${A4_LAYOUT.runningPt}pt;
-    color: #64748B;
-    border-bottom: 0.5pt solid #E2E8F0;
+    color: ${REPORT_PALETTE.dim};
+    border-bottom: 0.5pt solid ${REPORT_PALETTE.line};
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
   }
   @top-center {
     content: "";
-    border-bottom: 0.5pt solid #E2E8F0;
+    border-bottom: 0.5pt solid ${REPORT_PALETTE.line};
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
@@ -100,8 +100,8 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${headerRight}";
     font-family: var(--font-sans);
     font-size: ${A4_LAYOUT.runningPt}pt;
-    color: #64748B;
-    border-bottom: 0.5pt solid #E2E8F0;
+    color: ${REPORT_PALETTE.dim};
+    border-bottom: 0.5pt solid ${REPORT_PALETTE.line};
     padding-bottom: 4pt;
     margin-bottom: 6pt;
     vertical-align: bottom;
@@ -110,8 +110,8 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${footerLeft}";
     font-family: var(--font-sans);
     font-size: ${A4_LAYOUT.runningPt}pt;
-    color: #64748B;
-    border-top: 0.5pt solid #E2E8F0;
+    color: ${REPORT_PALETTE.dim};
+    border-top: 0.5pt solid ${REPORT_PALETTE.line};
     padding-top: 4pt;
     vertical-align: top;
   }
@@ -119,8 +119,8 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: "${footerMid}";
     font-family: var(--font-sans);
     font-size: ${A4_LAYOUT.runningPt}pt;
-    color: #64748B;
-    border-top: 0.5pt solid #E2E8F0;
+    color: ${REPORT_PALETTE.dim};
+    border-top: 0.5pt solid ${REPORT_PALETTE.line};
     padding-top: 4pt;
     vertical-align: top;
   }
@@ -128,8 +128,8 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
     content: ${pageExpr};
     font-family: var(--font-sans);
     font-size: ${A4_LAYOUT.runningPt}pt;
-    color: #64748B;
-    border-top: 0.5pt solid #E2E8F0;
+    color: ${REPORT_PALETTE.dim};
+    border-top: 0.5pt solid ${REPORT_PALETTE.line};
     padding-top: 4pt;
     vertical-align: top;
   }

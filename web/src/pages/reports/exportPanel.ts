@@ -199,8 +199,8 @@ async function buildChartCardSvg(
 
   const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, meta.timezone);
   const footer = buildAttributionText(meta);
-  const fontSans = "'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-  const fontMono = "'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, monospace";
+  const fontSans = escapeXml(REPORT_PALETTE.fontSans);
+  const fontMono = escapeXml(REPORT_PALETTE.fontMono);
   const titleSize = 20;
   const titleWeight = 700;
   // 40 / 70 wide CJK glyphs at 20px / 12.5px still fit the chart width when canvas is unavailable.
@@ -223,10 +223,10 @@ async function buildChartCardSvg(
         const dash = vis.dash === 'dashed' ? 'stroke-dasharray="4 3"' : vis.dash === 'dotted' ? 'stroke-dasharray="2 2"' : '';
         return `
           <line x1="${padX}" y1="${y - 4}" x2="${padX + 16}" y2="${y - 4}" stroke="${escapeXml(vis.color)}" stroke-width="2.5" ${dash} />
-          <text x="${padX + 24}" y="${y}" fill="#334155" font-size="12" font-weight="500" font-family="${fontSans}">${escapeXml(nameText)}</text>
-          <text x="${W - padX - 220}" y="${y}" text-anchor="end" fill="#0f172a" font-size="12" font-weight="600" font-family="${fontSans}">${escapeXml(lastStr)}</text>
-          <text x="${W - padX - 110}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontSans}">${escapeXml(peakStr)}</text>
-          <text x="${W - padX}" y="${y}" text-anchor="end" fill="#475569" font-size="12" font-family="${fontSans}">${escapeXml(avgStr)}</text>
+          <text x="${padX + 24}" y="${y}" fill="${REPORT_PALETTE.text}" font-size="12" font-weight="500" font-family="${fontSans}">${escapeXml(nameText)}</text>
+          <text x="${W - padX - 220}" y="${y}" text-anchor="end" fill="${REPORT_PALETTE.text}" font-size="12" font-weight="600" font-family="${fontSans}">${escapeXml(lastStr)}</text>
+          <text x="${W - padX - 110}" y="${y}" text-anchor="end" fill="${REPORT_PALETTE.muted}" font-size="12" font-family="${fontSans}">${escapeXml(peakStr)}</text>
+          <text x="${W - padX}" y="${y}" text-anchor="end" fill="${REPORT_PALETTE.muted}" font-size="12" font-family="${fontSans}">${escapeXml(avgStr)}</text>
         `;
       }).join('')
     : '';
@@ -234,11 +234,11 @@ async function buildChartCardSvg(
   const legendBlock =
     isTimeSeries && rendered.visuals.length > 0
       ? `
-        <line x1="${padX}" y1="${legendTop - 2}" x2="${W - padX}" y2="${legendTop - 2}" stroke="#e8edf3" stroke-width="1" />
-        <text x="${padX}" y="${legendTop + 12}" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.series)}</text>
-        <text x="${W - padX - 220}" y="${legendTop + 12}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.last)}</text>
-        <text x="${W - padX - 110}" y="${legendTop + 12}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.peak)}</text>
-        <text x="${W - padX}" y="${legendTop + 12}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.avg)}</text>
+        <line x1="${padX}" y1="${legendTop - 2}" x2="${W - padX}" y2="${legendTop - 2}" stroke="${REPORT_PALETTE.line}" stroke-width="1" />
+        <text x="${padX}" y="${legendTop + 12}" fill="${REPORT_PALETTE.dim}" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.series)}</text>
+        <text x="${W - padX - 220}" y="${legendTop + 12}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.last)}</text>
+        <text x="${W - padX - 110}" y="${legendTop + 12}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.peak)}</text>
+        <text x="${W - padX}" y="${legendTop + 12}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="10.5" font-weight="600" font-family="${fontSans}">${escapeXml(legendLabels.avg)}</text>
         ${legendRows}
       `
       : '';
@@ -247,22 +247,22 @@ async function buildChartCardSvg(
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="#e8edf3" stroke-width="1" />`,
+    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
     `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="${REPORT_PALETTE.accent}" />`,
     `<text x="${padX}" y="30" fill="${REPORT_PALETTE.accent}" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
     tagText
-      ? `<text x="${padX + 52}" y="30" fill="#64748b" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
+      ? `<text x="${padX + 52}" y="30" fill="${REPORT_PALETTE.dim}" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
       : '',
-    `<text x="${padX}" y="54" fill="#0f172a" font-size="${titleSize}" font-weight="${titleWeight}" font-family="${fontSans}">${escapeXml(fittedTitle)}</text>`,
+    `<text x="${padX}" y="54" fill="${REPORT_PALETTE.text}" font-size="${titleSize}" font-weight="${titleWeight}" font-family="${fontSans}">${escapeXml(fittedTitle)}</text>`,
     fittedSubtitle
-      ? `<text x="${padX}" y="72" fill="#475569" font-size="${subtitleSize}" font-family="${fontSans}">${escapeXml(fittedSubtitle)}</text>`
+      ? `<text x="${padX}" y="72" fill="${REPORT_PALETTE.muted}" font-size="${subtitleSize}" font-family="${fontSans}">${escapeXml(fittedSubtitle)}</text>`
       : '',
-    `<line x1="${padX}" y1="${headerH + 4}" x2="${W - padX}" y2="${headerH + 4}" stroke="#e8edf3" stroke-width="1" />`,
+    `<line x1="${padX}" y1="${headerH + 4}" x2="${W - padX}" y2="${headerH + 4}" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
     `<svg x="${padX}" y="${chartTop}" width="${chartW}" height="${chartH}" viewBox="0 0 ${chartW} ${chartH}">${innerChartSvg}</svg>`,
     legendBlock,
-    `<line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="#e8edf3" stroke-width="1" />`,
-    `<text x="${padX}" y="${H - 14}" fill="#64748b" font-size="11" font-family="${fontSans}">${escapeXml(footer.left)}</text>`,
-    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="#64748b" font-size="11" font-family="${fontSans}">${escapeXml(footer.right)}</text>`,
+    `<line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
+    `<text x="${padX}" y="${H - 14}" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footer.left)}</text>`,
+    `<text x="${W - padX}" y="${H - 14}" text-anchor="end" fill="${REPORT_PALETTE.dim}" font-size="11" font-family="${fontSans}">${escapeXml(footer.right)}</text>`,
     `</svg>`,
   ].join('\n');
 
@@ -369,12 +369,12 @@ async function buildDomCardSvg(
   const card = document.createElement('div');
   card.className = 'report-static report-theme-light';
   card.style.cssText =
-    'width:960px;background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-top:4px solid var(--color-accent);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
+    'width:960px;background:#ffffff;color:var(--color-fg);border:1px solid var(--color-line);border-top:4px solid var(--color-accent);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
 
   const header = document.createElement('div');
-  header.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;';
+  header.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-bottom:12px;border-bottom:1px solid var(--color-line);';
   const metaLine = document.createElement('div');
-  metaLine.style.cssText = 'display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:11px;color:#64748b;';
+  metaLine.style.cssText = 'display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:11px;color:var(--color-dim);';
   const brandSpan = document.createElement('span');
   brandSpan.textContent = 'PICUS';
   brandSpan.style.cssText = 'font-weight:700;letter-spacing:0.8px;color:var(--color-accent);';
@@ -386,7 +386,7 @@ async function buildDomCardSvg(
   }
   const hTitle = document.createElement('div');
   hTitle.textContent = title;
-  hTitle.style.cssText = 'font-size:20px;font-weight:700;line-height:26px;color:#0f172a;';
+  hTitle.style.cssText = 'font-size:20px;font-weight:700;line-height:26px;color:var(--color-fg);';
   header.append(metaLine, hTitle);
 
   const bodyClone = panelEl.cloneNode(true) as HTMLElement;
@@ -404,7 +404,7 @@ async function buildDomCardSvg(
   const footerMeta = buildAttributionText(meta);
   const footer = document.createElement('div');
   footer.style.cssText =
-    'display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;border-top:1px solid #e2e8f0;font-family:var(--font-mono);font-size:11px;color:#64748b;';
+    'display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;border-top:1px solid var(--color-line);font-family:var(--font-mono);font-size:11px;color:var(--color-dim);';
   const fLeft = document.createElement('span');
   fLeft.textContent = footerMeta.left;
   const fRight = document.createElement('span');

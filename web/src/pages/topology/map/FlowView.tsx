@@ -1363,13 +1363,16 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     [projection.trayGroups],
   );
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
+  // Budget a label, per-hop metrics and separator per hop. Stack metrics under
+  // their destination before falling back to horizontal scrolling on long paths.
+  const stackPathMetrics = viewportSize.width < 170 + crumbs.length * 206;
   const fitPadding = useMemo(
     () => ({
       x: viewportSize.width < 640 ? 12 : 20,
-      top: hasPathBar ? 96 : 22,
+      top: hasPathBar ? (stackPathMetrics ? 114 : 96) : 22,
       bottom: totalOrphans > 0 && viewportSize.width < 640 ? 100 : 56,
     }),
-    [hasPathBar, totalOrphans, viewportSize.width],
+    [hasPathBar, stackPathMetrics, totalOrphans, viewportSize.width],
   );
 
   const fitScope = useMemo(() => `${selectedSystem}|${map.systems.map(s => s.id).sort(compare).join(',')}`, [selectedSystem, map.systems]);
@@ -2069,6 +2072,19 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return atFocus ?? crumbs.find(c => c.forks.length >= 2) ?? null;
   }, [crumbs, focusKey]);
 
+  // Keep the active hop in view when the inspector resizes the map. Scroll only
+  // the path strip, so selecting a node never shifts the canvas or the page.
+  const pathStrip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const strip = pathStrip.current;
+    const current = strip?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!strip || !current) return;
+    const left = current.offsetLeft;
+    const right = left + current.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+  }, [focusKey, viewportSize.width, crumbs.length, forkChoices]);
+
   const entryServiceName = activeEntry ? rawCompByKey.get(activeEntry)?.name : undefined;
 
   return (
@@ -2286,49 +2302,52 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                 stableStructure.tcpOnlyGraph ? 'top-12' : 'top-3'
               }`}
             >
-              <div className="flex items-center gap-2 overflow-x-auto">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-text">
                   {t('map.pathLabel')}
                 </span>
-                {hasPathEntry ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
-                    <UserBadge />
-                    {t('map.userNode')}
-                  </span>
-                ) : (
-                  <span className="shrink-0 text-[11px] text-muted">{t('map.entryPathMissing')}</span>
-                )}
-                {crumbs.map((crumb, idx) => {
-                  const comp = rawCompByKey.get(crumb.key);
-                  const isCur = crumb.key === focusKey;
-                  const hopMetric = crumb.rps !== undefined
-                    ? linkMetricsText({ rps: crumb.rps, p95_ms: crumb.p95Ms })
-                    : idx > 0
-                      ? t('map.hopConnected')
-                      : '';
-                  return (
-                    <div key={crumb.key} className="flex shrink-0 items-center gap-1.5">
-                      {(idx > 0 || hasPathEntry) && <span aria-hidden className="text-dim">›</span>}
-                      {hopMetric && (
-                        <span className="font-mono text-[11px] tabular-nums text-dim">{hopMetric}</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleSelectKey(crumb.key)}
-                        className={`motion-fast inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
-                          isCur
-                            ? 'border-accent bg-accent-soft text-accent-text'
-                            : 'border-line bg-panel-2/60 text-fg hover:border-line-strong'
-                        }`}
-                      >
-                        {(comp?.status === 'bad' || comp?.status === 'warn') && (
-                          <StatusDot tone={comp.status} size="xs" />
+                <div ref={pathStrip} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+                  {hasPathEntry ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
+                      <UserBadge />
+                      {t('map.userNode')}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-[11px] text-muted">{t('map.entryPathMissing')}</span>
+                  )}
+                  {crumbs.map((crumb, idx) => {
+                    const comp = rawCompByKey.get(crumb.key);
+                    const isCur = crumb.key === focusKey;
+                    const hopMetric = crumb.rps !== undefined
+                      ? linkMetricsText({ rps: crumb.rps, p95_ms: crumb.p95Ms })
+                      : idx > 0
+                        ? t('map.hopConnected')
+                        : '';
+                    return (
+                      <div key={crumb.key} className={stackPathMetrics && hopMetric ? 'grid shrink-0 grid-cols-[auto_auto] items-center justify-items-center gap-x-1.5' : 'flex shrink-0 items-center gap-1.5'}>
+                        {(idx > 0 || hasPathEntry) && <span aria-hidden className="row-span-2 text-dim">›</span>}
+                        {hopMetric && (
+                          <span className="col-start-2 row-start-2 font-mono text-[11px] tabular-nums text-dim">{hopMetric}</span>
                         )}
-                        <span>{comp?.name ?? crumb.key}</span>
-                      </button>
-                    </div>
-                  );
-                })}
+                        <button
+                          type="button"
+                          aria-current={isCur ? 'step' : undefined}
+                          onClick={() => handleSelectKey(crumb.key)}
+                          className={`motion-fast col-start-2 row-start-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
+                            isCur
+                              ? 'border-accent bg-accent-soft text-accent-text'
+                              : 'border-line bg-panel-2/60 text-fg hover:border-line-strong'
+                          }`}
+                        >
+                          {(comp?.status === 'bad' || comp?.status === 'warn') && (
+                            <StatusDot tone={comp.status} size="xs" />
+                          )}
+                          <span>{comp?.name ?? crumb.key}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
                 <IconButton
                   size="sm"
                   label={t('map.exitPathMode')}
@@ -2337,7 +2356,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                     setForkChoices(new Map());
                     setDismissedAutoIncident(true);
                   }}
-                  className="ml-auto"
+                  className="shrink-0"
                 >
                   <X size={14} aria-hidden />
                 </IconButton>

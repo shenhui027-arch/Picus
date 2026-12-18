@@ -1,82 +1,5 @@
 /* Standalone offline report & print stylesheet (§3.3 light tokens only; dark offline export removed). */
 
-.report-theme-light,
-html[data-theme='light'],
-:root {
-  --color-bg: #ffffff;
-  --color-sidebar: #f8fafc;
-  --color-panel: #ffffff;
-  --color-panel-2: #f8fafc;
-  --color-line: #e2e8f0;
-  --color-line-strong: #cbd5e1;
-  --color-fg: #1e293b;
-  --color-muted: #475569;
-  --color-dim: #64748b;
-  --color-accent-fg: var(--color-accent);
-  --color-accent-text: var(--color-accent);
-  --color-ok: #0b7a53;
-  --color-ok-soft: #e8f6ef;
-  --color-ok-line: #a7f3d0;
-  --color-warn: #b45309;
-  --color-warn-soft: #fef5e0;
-  --color-bad: #c62828;
-  --color-bad-soft: #fdecec;
-  --color-bad-line: #fecaca;
-  --color-bad-text: #991b1b;
-  --color-info: #1d4ed8;
-  --color-info-soft: #eaf1fe;
-  --color-selected: var(--color-accent-soft);
-  --color-code-bg: #f1f5f9;
-  --color-code-fg: #1e293b;
-  --color-mark: #fef08a;
-  --color-bar: #64748b;
-  --chart-cat-1: var(--color-series-1);
-  --chart-cat-2: var(--color-series-2);
-  --chart-cat-3: var(--color-series-3);
-  --chart-cat-4: var(--color-series-4);
-  --chart-cat-5: var(--color-series-5);
-  --chart-neutral: var(--color-series-6);
-  --chart-grid: var(--color-line);
-  --chart-seq-1: #ebecee;
-  --chart-seq-2: #c1d3fc;
-  --chart-seq-3: #799ff1;
-  --chart-seq-4: var(--color-accent);
-  --chart-seq-5: #102d7a;
-  --color-topo-frame: #f4f6fa;
-  --color-topo-frame-line: #d9e0ea;
-  --color-topo-card: #ffffff;
-  --color-topo-card-line: #b6c2d2;
-  --color-topo-sub: #5b6b82;
-  --color-topo-flow: #64748b;
-  --color-topo-edge: #64748b;
-  --color-topo-edge-weak: #8493a8;
-  --color-topo-edge-strong: #334155;
-  --color-topo-tier-access-fg: #0c7599;
-  --color-topo-tier-access-soft: #e7f1f5;
-  --color-topo-tier-access-wash: #f3f8fa;
-  --color-topo-tier-access-line: #86bacc;
-  --color-topo-tier-app-fg: #2460b7;
-  --color-topo-tier-app-soft: #e9eff8;
-  --color-topo-tier-app-wash: #f4f7fb;
-  --color-topo-tier-app-line: #92b0db;
-  --color-topo-tier-mw-fg: #854299;
-  --color-topo-tier-mw-soft: #f3ecf5;
-  --color-topo-tier-mw-wash: #f9f6fa;
-  --color-topo-tier-mw-line: #c2a1cc;
-  --color-topo-tier-data-fg: #a13170;
-  --color-topo-tier-data-soft: #f6eaf1;
-  --color-topo-tier-data-wash: #faf5f8;
-  --color-topo-tier-data-line: #d098b8;
-  --color-topo-tier-neutral-fg: #5a6475;
-  --color-topo-tier-neutral-soft: #eff0f1;
-  --color-topo-tier-neutral-wash: #f7f7f8;
-  --color-topo-tier-neutral-line: #adb2ba;
-  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
-  color: var(--color-fg);
-  background: var(--color-bg);
-}
-
 *,
 *::before,
 *::after {
@@ -87,7 +10,7 @@ html,
 body {
   height: auto;
   margin: 0;
-  background: #f8fafc;
+  background: var(--picus-bg);
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -109,16 +32,16 @@ body {
   margin: 24px auto;
   padding: 14mm 13.5mm;
   background: #ffffff;
-  color: #1e293b;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+  color: var(--color-fg);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--picus-shadow-float);
 }
 
 .report-export-page:has(.report-deck) {
   max-width: none;
   margin: 0;
   padding: 24px 0;
-  background: #f8fafc;
+  background: var(--picus-bg);
   border: 0;
   box-shadow: none;
 }

@@ -37,7 +37,7 @@ import { BOARD_CHART_HEIGHT, BOARD_SMALL_BODY, boardCellWidth, deckBodyHeight, p
 
 /**
  * The 16:9 deck (1280 × 720, based on report_core grid):
- * - Anchor slides (dark #1E293B, no running header/footer): cover, section, closing; agenda (light, hairline rows).
+ * - Anchor slides (dark ink, no running header/footer): cover, section, closing; agenda (light, hairline rows).
  * - Dense content slides: fixed shell (header y=64, title y=88..144, body y=176..640, footer y=664..720).
  * - Automatic layout adaptation:
  *   - figure: 2 narrow -> pair (576+576); <= 2 notes -> bottom-strip (1184×376 + 1184×72); >= 3 notes -> split (800+360); 0 notes -> full (1184×464).

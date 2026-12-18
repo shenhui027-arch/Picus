@@ -8,7 +8,7 @@
   --picus-silver: #bcbbbf;
   --picus-cobalt: #2457d6;
   --picus-primary: var(--picus-cobalt);
-  --picus-action-ink: #244aa8;
+  --picus-action-ink: var(--picus-primary);
   --picus-fast: 140ms;
   --picus-base: 210ms;
   --picus-slow: 290ms;
@@ -93,7 +93,7 @@
   --picus-topo-tier-access-wash: #f3f8fa;
   --picus-topo-tier-access-line: #86bacc;
   --picus-topo-tier-app-fg: var(--picus-action-ink);
-  --picus-topo-tier-app-soft: var(--picus-accent-soft);
+  --picus-topo-tier-app-soft: #e9eefb;
   --picus-topo-tier-app-wash: #f5f5f7;
   --picus-topo-tier-app-line: var(--picus-silver);
   --picus-topo-tier-mw-fg: #854299;

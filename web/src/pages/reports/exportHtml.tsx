@@ -4,12 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
-import { PRESENTATION_LIGHT_THEME } from '../../ui/chart/exportTheme';
+import paletteCss from '../../../packages/ui/src/palette.css?raw';
+import reportPaletteCss from './reportPalette.css?raw';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import { loadReportI18n } from './documentI18n';
 import exportStylesCss from './exportStyles.css?raw';
 import { formatReportLabelParams } from './labels';
-import { DECK_CHART_SIZES, REPORT_PALETTE, resolveA4ChartSize } from './layoutTokens';
+import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
 import printCss from './print.css?raw';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
 import { resolveExportTimezone } from './format';
@@ -124,9 +125,7 @@ export function buildOfflineHtml(
   stylesheetCss: string,
   _theme?: 'light' | 'dark',
 ): string {
-  const series = PRESENTATION_LIGHT_THEME.series.map((value, i) => `--color-series-${i + 1}:${value};`).join('');
-  const palette = `:root{--color-accent:${REPORT_PALETTE.accent};--color-accent-soft:${REPORT_PALETTE.accentSoft};${series}}`;
-  const css = `${stylesheetCss}\n${palette}\n${printCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
+  const css = `${stylesheetCss}\n${paletteCss}\n${reportPaletteCss}\n${printCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
   return [
     '<!doctype html>',
     `<html lang="${escapeHtml(language)}" data-theme="light">`,

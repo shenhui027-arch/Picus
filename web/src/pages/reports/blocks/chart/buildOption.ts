@@ -207,7 +207,7 @@ function resolveReportTheme(
   exportMode = false,
 ): ReportChartTheme {
   if (isReportChartTheme(theme)) return theme;
-  const isLight = theme.bg === '#ffffff' || theme.bg.toLowerCase() === '#fff';
+  const isLight = theme.scheme === 'light';
   const inferredMode: ChartMode = mode ?? (exportMode ? (isLight ? 'print-a4' : 'screen-dark') : (isLight ? 'screen-light' : 'screen-dark'));
   return reportChartTheme(inferredMode);
 }

@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
-import { chartPalettes } from './scripts/chartPalette';
+import { chartPalettes } from './scripts/chartPalette.ts';
 
 // In development the console runs on its own port and forwards API calls to the server.
 export default defineConfig({

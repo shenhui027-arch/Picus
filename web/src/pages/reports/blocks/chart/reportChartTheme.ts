@@ -49,10 +49,10 @@ export interface ReportChartTheme {
 
 // Browser charts resolve the scoped CSS tokens. SSR and standalone exports
 // use the same presentation palettes as the other chart renderers.
-function fallbackColors(theme: typeof PRESENTATION_LIGHT_THEME, sequential: string[]) {
+function fallbackColors(theme: typeof PRESENTATION_LIGHT_THEME) {
   return {
     categorical: theme.series.slice(0, 5),
-    sequential,
+    sequential: theme.sequential,
     ok: theme.ok,
     warn: theme.warn,
     bad: theme.danger,
@@ -67,8 +67,8 @@ function fallbackColors(theme: typeof PRESENTATION_LIGHT_THEME, sequential: stri
   };
 }
 
-const DARK_COLORS = fallbackColors(PRESENTATION_DARK_THEME, ['#162033', '#1e3a66', '#2d5ea8', '#6a9cf0', '#dce9ff']);
-const LIGHT_COLORS = fallbackColors(PRESENTATION_LIGHT_THEME, ['#ebecee', '#c1d3fc', '#799ff1', PRESENTATION_LIGHT_THEME.accent, '#102d7a']);
+const DARK_COLORS = fallbackColors(PRESENTATION_DARK_THEME);
+const LIGHT_COLORS = fallbackColors(PRESENTATION_LIGHT_THEME);
 
 function readToken(style: CSSStyleDeclaration | null, token: string, fallback: string): string {
   if (!style) return fallback;

@@ -247,13 +247,13 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
       >
         <defs>
           <marker id="deck-topo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.dim} />
           </marker>
           <marker id="deck-topo-arrow-bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#C62828" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.danger} />
           </marker>
           <marker id="deck-topo-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.warn} />
           </marker>
         </defs>
 
@@ -269,7 +269,7 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
           const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
           const isBad = edge.state === 'bad';
           const isWarn = edge.state === 'warn';
-          const stroke = isBad ? '#C62828' : isWarn ? '#B45309' : '#64748B';
+          const stroke = isBad ? REPORT_PALETTE.danger : isWarn ? REPORT_PALETTE.warn : REPORT_PALETTE.dim;
           const marker = isBad
             ? 'url(#deck-topo-arrow-bad)'
             : isWarn
@@ -293,9 +293,9 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
           const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
           const bad = node.status === 'bad' || node.status === 'down';
           const warn = node.status === 'warn' || node.status === 'degraded';
-          const fill = bad ? '#FDECEC' : warn ? '#FEF5E0' : '#FFFFFF';
-          const stroke = bad ? '#C62828' : node.highlight ? REPORT_PALETTE.accent : warn ? '#B45309' : '#CBD5E1';
-          const dotColor = bad ? '#C62828' : warn ? '#B45309' : '#0B7A53';
+          const fill = bad ? REPORT_PALETTE.badSoft : warn ? REPORT_PALETTE.warnSoft : '#FFFFFF';
+          const stroke = bad ? REPORT_PALETTE.danger : node.highlight ? REPORT_PALETTE.accent : warn ? REPORT_PALETTE.warn : REPORT_PALETTE.lineStrong;
+          const dotColor = bad ? REPORT_PALETTE.danger : warn ? REPORT_PALETTE.warn : REPORT_PALETTE.ok;
           const statusGlyph = bad ? '✕' : warn ? '▲' : '●';
           const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
           return (
@@ -323,7 +323,7 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
               <text
                 x={box.x + 34}
                 y={box.y + box.h / 2 + 5}
-                fill="#1E293B"
+                fill={REPORT_PALETTE.text}
                 fontSize="14"
                 fontWeight={isCenter || bad ? 600 : 500}
               >

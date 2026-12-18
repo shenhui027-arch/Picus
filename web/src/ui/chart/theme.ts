@@ -1,6 +1,7 @@
 import { getExportChartTheme, PRESENTATION_DARK_THEME } from './exportTheme';
 
 export interface ChartTheme {
+  scheme: 'light' | 'dark';
   bg: string;
   panel: string;
   panel2: string;
@@ -31,10 +32,12 @@ export function readChartTheme(element?: Element | null): ChartTheme {
   }
   const node = element ?? document.documentElement;
   const style = getComputedStyle(node);
-  const light = node.closest('.report-theme-light, [data-theme="light"], [data-picus-theme="light"]');
+  const scope = node.closest('.report-theme-light, [data-theme], [data-picus-theme]');
+  const light = scope?.matches('.report-theme-light, [data-picus-theme="light"], [data-theme="light"]');
   const base = getExportChartTheme(light ? 'light' : 'dark');
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
+    scheme: base.scheme,
     bg: token('--color-bg', base.bg),
     panel: token('--color-panel', base.panel),
     panel2: token('--color-panel-2', base.panel2),

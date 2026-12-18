@@ -1,3 +1,4 @@
+import { getExportChartTheme, PRESENTATION_LIGHT_THEME } from '../../../ui/chart/exportTheme';
 import { createContext } from 'react';
 import type { MapStatus } from './api';
 import type { ArchBandItem, ArchBlock, ArchChipItem, ArchModel, ArchRow } from './archModel';
@@ -22,10 +23,8 @@ export const ARCH_CHIP_GAP = 8;
 export const ARCH_BAND_ITEM_H = 26;
 export const ARCH_BAND_ITEM_GAP = 8;
 
-export const ARCH_FONT_SANS =
-  "'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-export const ARCH_FONT_MONO =
-  "'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, monospace";
+export const ARCH_FONT_SANS = PRESENTATION_LIGHT_THEME.fontSans;
+export const ARCH_FONT_MONO = PRESENTATION_LIGHT_THEME.fontMono;
 
 export function archRowTierTone(row: ArchRow): TierTone {
   if (row === 'access') return 'access';
@@ -135,77 +134,32 @@ const SCREEN_PALETTE: ArchThemePalette = {
   fontMono: 'var(--font-mono)',
 };
 
-const DARK_PALETTE: ArchThemePalette = {
-  bg: '#101112',
-  bandLine: '#333638',
-  card: '#1b1d1f',
-  cardLine: '#3a3d40',
-  cardHighlight: 'rgba(255,255,255,0.045)',
-  frame: '#151617',
-  frameLine: '#2c2e30',
-  chipBg: '#1b1d1f',
-  chipLine: '#3a3d40',
-  fg: '#f3f4f3',
-  muted: '#b5b9bd',
-  dim: '#999fa5',
-  sub: '#a7adb0',
-  edge: '#858c92',
-  edgeWeak: '#636a70',
-  edgeStrong: '#b5b9bd',
-  accent: '#cefa46',
-  ok: '#6dceaa',
-  warn: '#f7bc63',
-  warnSoft: '#352b1c',
-  bad: '#ff7e79',
-  badSoft: '#362323',
-  badText: '#ff9792',
-  pillBg: '#1b1d1f',
-  tiers: {
-    access: { fg: '#6dcfdf', soft: '#2c3c48', wash: '#10161a', line: '#3c6d77', border: '#293039' },
-    app: { fg: '#89bafa', soft: '#31394c', wash: '#12151c', line: '#4a6284', border: '#2b2e3b' },
-    mw: { fg: '#b1ce8e', soft: '#303a29', wash: '#151a13', line: '#637653', border: '#383f35' },
-    data: { fg: '#ec9ac4', soft: '#413443', wash: '#171319', line: '#7c526a', border: '#322c37' },
-    neutral: { fg: '#aeb8ca', soft: '#373844', wash: '#141519', line: '#5d626d', border: '#2e2e38' },
-  },
-  fontSans: ARCH_FONT_SANS,
-  fontMono: ARCH_FONT_MONO,
-};
+// Standalone SVGs have no stylesheet. Use the exact component palette as concrete values.
+function exportPalette(mode: 'light' | 'dark'): ArchThemePalette {
+  const theme = getExportChartTheme(mode);
+  const t = theme.topology;
+  function tier(tone: TierTone): ArchTierPalette {
+    const key = 'tier-' + tone + '-';
+    return {
+      fg: t[key + 'fg'], soft: t[key + 'soft'], wash: t[key + 'wash'],
+      line: t[key + 'line'], border: theme.line,
+    };
+  }
+  return {
+    bg: theme.bg, bandLine: theme.line, card: t.card, cardLine: t['card-line'],
+    cardHighlight: mode === 'dark' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.9)',
+    frame: t.frame, frameLine: t['frame-line'], chipBg: t.card, chipLine: t['card-line'],
+    fg: theme.text, muted: theme.muted, dim: theme.dim, sub: t.sub,
+    edge: t.edge, edgeWeak: t['edge-weak'], edgeStrong: t['edge-strong'],
+    accent: theme.accent, ok: theme.ok, warn: theme.warn, warnSoft: theme.warnSoft,
+    bad: theme.danger, badSoft: theme.badSoft, badText: theme.badText, pillBg: theme.panel,
+    tiers: { access: tier('access'), app: tier('app'), mw: tier('mw'), data: tier('data'), neutral: tier('neutral') },
+    fontSans: theme.fontSans, fontMono: theme.fontMono,
+  };
+}
 
-const LIGHT_PALETTE: ArchThemePalette = {
-  bg: '#ffffff',
-  bandLine: '#e2e8f0',
-  card: '#ffffff',
-  cardLine: '#b6c2d2',
-  cardHighlight: 'rgba(255,255,255,0.9)',
-  frame: '#f4f6fa',
-  frameLine: '#d9e0ea',
-  chipBg: '#ffffff',
-  chipLine: '#b6c2d2',
-  fg: '#0f172a',
-  muted: '#475569',
-  dim: '#64748b',
-  sub: '#5b6b82',
-  edge: '#64748b',
-  edgeWeak: '#8493a8',
-  edgeStrong: '#334155',
-  accent: '#486800',
-  ok: '#0b7a53',
-  warn: '#b45309',
-  warnSoft: '#fef5e0',
-  bad: '#c62828',
-  badSoft: '#fdecec',
-  badText: '#991b1b',
-  pillBg: '#ffffff',
-  tiers: {
-    access: { fg: '#0c7599', soft: '#e7f1f5', wash: '#f3f8fa', line: '#86bacc', border: '#cddbe6' },
-    app: { fg: '#2460b7', soft: '#e9eff8', wash: '#f4f7fb', line: '#92b0db', border: '#cfd9e8' },
-    mw: { fg: '#527132', soft: '#eff4e8', wash: '#f7f9f4', line: '#acc393', border: '#d8e0d1' },
-    data: { fg: '#a13170', soft: '#f6eaf1', wash: '#faf5f8', line: '#d098b8', border: '#d8d6e3' },
-    neutral: { fg: '#5a6475', soft: '#eff0f1', wash: '#f7f7f8', line: '#adb2ba', border: '#d3dae3' },
-  },
-  fontSans: ARCH_FONT_SANS,
-  fontMono: ARCH_FONT_MONO,
-};
+const LIGHT_PALETTE = exportPalette('light');
+const DARK_PALETTE = exportPalette('dark');
 
 export function archPalette(theme: 'screen' | 'light' | 'dark'): ArchThemePalette {
   if (theme === 'light') return LIGHT_PALETTE;

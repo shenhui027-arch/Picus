@@ -1,3 +1,4 @@
+import { REPORT_PALETTE } from './layoutTokens';
 import { describe, expect, it, vi } from 'vitest';
 import { buildReportDoc } from './reportDoc';
 import { buildReportDocx, readPngDimensions } from './reportWord';
@@ -251,7 +252,7 @@ describe('reportWord', () => {
 
     // Embedded PNG figure & table styling (header fill + right-aligned numbers)
     expect(documentXml).toContain('<w:drawing>');
-    expect(documentXml).toContain('F6F8FB');
+    expect(documentXml).toContain('w:fill="' + REPORT_PALETTE.panel2.slice(1).toUpperCase() + '"');
     expect(documentXml).toContain('w:val="right"');
     expect(entries.has('word/media/image1.png')).toBe(true);
 
@@ -390,8 +391,9 @@ describe('reportWord', () => {
     expect(xml).toContain('No recommendations provided');
     expect(xml).not.toContain('No action required');
     const peakRun = (value: string) => [...xml.matchAll(/<w:r>.*?<\/w:r>/g)].find(([run]) => run.includes('>' + value + '</w:t>'))?.[0];
-    expect(peakRun('7.8 s')).toContain('w:val="0F172A"');
-    expect(peakRun('9.2 s')).toContain('w:val="0F172A"');
+    const neutral = 'w:val="' + REPORT_PALETTE.text.slice(1).toUpperCase() + '"';
+    expect(peakRun('7.8 s')).toContain(neutral);
+    expect(peakRun('9.2 s')).toContain(neutral);
   });
 
   it('exports postmortem phase bar, key nodes, action item labels, disposal kinds, missing timing copy and draft footer on every Word page', async () => {
