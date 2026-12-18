@@ -470,7 +470,9 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
-  const previousPath = useRef(pathname);
+  // Skill URLs select a drawer over the same list. Keep the trigger in view on return.
+  const scrollPath = section === 'skills' ? '/skills' : pathname;
+  const previousPath = useRef(scrollPath);
   useEffect(() => {
     if (!site) return;
     const title = document.title;
@@ -482,11 +484,11 @@ export function AppShell({ user }: { user: User }) {
   const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
   useLayoutEffect(() => {
     // A fresh main already starts at the top. Only reset a reused scroller on navigation.
-    const changed = previousPath.current !== pathname;
-    previousPath.current = pathname;
+    const changed = previousPath.current !== scrollPath;
+    previousPath.current = scrollPath;
     if (reportDetail) window.scrollTo(0, 0);
     else if (changed && !returningToRow) content.current?.scrollTo(0, 0);
-  }, [pathname, reportDetail, returningToRow]);
+  }, [scrollPath, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
   if (reportDetail && new URLSearchParams(search).get('print') === '1') {
