@@ -99,18 +99,19 @@ const (
 )
 
 type MapLink struct {
-	From     string         `json:"from"`
-	To       string         `json:"to"`
-	Mode     string         `json:"mode"`
-	Evidence string         `json:"evidence"`
-	Protocol string         `json:"protocol"` // from the target family and port
-	Port     int            `json:"port,omitempty"`
-	RPS      *float64       `json:"rps,omitempty"`
-	ErrRate  *float64       `json:"err_rate,omitempty"`
-	P95Ms    *float64       `json:"p95_ms,omitempty"`
-	Status   string         `json:"status"`
-	EdgeIDs  []string       `json:"edge_ids"` // the /topology/graph edges it stands for
-	Detail   map[string]any `json:"detail,omitempty"`
+	From          string         `json:"from"`
+	To            string         `json:"to"`
+	Mode          string         `json:"mode"`
+	Evidence      string         `json:"evidence"`
+	Protocol      string         `json:"protocol"` // from the target family and port
+	Port          int            `json:"port,omitempty"`
+	RPS           *float64       `json:"rps,omitempty"`
+	ErrRate       *float64       `json:"err_rate,omitempty"`
+	P95Ms         *float64       `json:"p95_ms,omitempty"`
+	Status        string         `json:"status"`
+	EdgeIDs       []string       `json:"edge_ids"` // the /topology/graph edges it stands for
+	Detail        map[string]any `json:"detail,omitempty"`
+	NoRecentCalls bool           `json:"no_recent_calls,omitempty"`
 
 	messagingDestinations map[string]struct{} // names from current, directed messaging evidence
 }
@@ -858,6 +859,14 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 			link = &MapLink{From: from, To: to, Mode: MapModeSync, Status: statusUnknown}
 			links[pair] = link
 		}
+		// A silent trace-only endpoint is not proof of a failed call. Only soften a
+		// whole projected link if every underlying edge carries that same evidence.
+		link.NoRecentCalls = (len(link.EdgeIDs) == 0 || link.NoRecentCalls) &&
+			e.Relation == relationCalls && e.Stale && !e.Manual &&
+			e.presence.State == presenceDisconnected && e.presence.Reason == "endpoint_down" && e.presence.Basis == basisTraces &&
+			len(e.Sources) > 0 && !slices.ContainsFunc(e.Sources, func(s edgeSource) bool {
+			return s.Source != string(discover.SourceTraces) || !s.Stale
+		})
 		link.EdgeIDs = append(link.EdgeIDs, e.ID)
 		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
 			link.Status = statusBad
@@ -935,6 +944,9 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 	}
 	out := make([]MapLink, 0, len(links))
 	for pair, link := range links {
+		if link.NoRecentCalls {
+			link.Status = statusUnknown
+		}
 		if link.RPS != nil && *link.RPS > 0 {
 			ratio := failures[pair] / *link.RPS
 			link.ErrRate = &ratio

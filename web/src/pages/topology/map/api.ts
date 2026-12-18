@@ -46,6 +46,7 @@ export interface MapLink {
   rps?: number;
   err_rate?: number;
   p95_ms?: number;
+  no_recent_calls?: boolean;
   status: MapStatus;
   edge_ids: string[];
 }

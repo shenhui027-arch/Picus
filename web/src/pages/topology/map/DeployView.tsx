@@ -34,7 +34,6 @@ import {
   SelectValue,
   Switch,
   ToggleChips,
-  Tooltip,
 } from '../../../ui';
 import { useGraph } from '../api';
 import { reasonText } from '../format';
@@ -43,6 +42,7 @@ import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
 import { DeployHostCard } from './DeployHostCard';
 import { HostLegend } from './HostLegend';
+import { HealthFocus } from './HealthFocus';
 import {
   routeDeployUnitLinks,
   type DeployGapRoute,
@@ -655,29 +655,10 @@ export function DeployView({
 
         {/* Status summary pill */}
         {(summaryFocusCompKey || healthSummary.primaryHost) && summaryFocusName ? (
-          <Tooltip content={t('summaryBar.focusRoot')}>
-            <button
-              type="button"
-              onClick={() => {
-                if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
-                else if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
-              }}
-              className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                healthSummary.tone === 'bad'
-                  ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
-                  : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
-              }`}
-            >
-              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
-              <span>
-                {healthSummary.abnormalCompCount > 0
-                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
-                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
-              </span>
-              <span className="text-dim">·</span>
-              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
-            </button>
-          </Tooltip>
+          <HealthFocus summary={healthSummary} name={summaryFocusName} onClick={() => {
+            if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
+            else if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
+          }} />
         ) : (
           <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
             <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
