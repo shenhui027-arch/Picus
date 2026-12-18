@@ -232,7 +232,7 @@ function RunCanvas({ run, definition, notice, snapshotAt }: { run: Run; definiti
       </Canvas>
       <aside
         data-open={!!open} inert={!open}
-        className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
+        className="wf-panel"
         onKeyDown={event => { if (event.key === 'Escape') close(); }}
       >
         {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} snapshotAt={snapshotAt} onClose={close} />}
@@ -339,7 +339,7 @@ export function RunPage() {
               // A cancelled run's reason would only repeat its status.
               notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.
-                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] [overflow-wrap:anywhere] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
+                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] [overflow-wrap:anywhere] rounded-lg border px-3 py-1.5 text-[13px] shadow-float', tone)}>
                   {reason(r.reason_code, reasonParams)}
                 </p>
               ) : undefined}

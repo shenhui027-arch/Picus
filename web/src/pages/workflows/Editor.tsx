@@ -49,7 +49,7 @@ const nodeElement = (id: string) => document.querySelector<HTMLElement>(`.react-
 function Palette({ onAdd }: { onAdd: (type: StepType) => void }) {
   const { t } = useTranslation('workflows');
   return (
-    <aside aria-label={t('editor.palette')} className="flex w-[164px] shrink-0 max-md:hidden flex-col gap-0.5 overflow-y-auto border-r border-panel-2 bg-sidebar px-2.5 py-3">
+    <aside aria-label={t('editor.palette')} className="flex w-[164px] shrink-0 max-md:hidden flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-panel-2 bg-sidebar px-2.5 py-3">
       <h2 className="m-0 px-2 pb-1.5 text-xs font-semibold text-dim">{t('editor.palette')}</h2>
       {stepTypes.map(type => (
         <Tooltip key={type} content={t(`typeTip.${type}`)} side="right">
@@ -74,7 +74,7 @@ function AddStepMenu({ onAdd }: { onAdd: (type: StepType) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" className="absolute left-4 top-3 z-10 shadow-lg shadow-black/30 md:hidden"><Plus size={14} aria-hidden />{t('editor.addStep')}</Button>
+        <Button size="sm" className="absolute left-4 top-3 z-10 shadow-float md:hidden"><Plus size={14} aria-hidden />{t('editor.addStep')}</Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {stepTypes.map(type => (
@@ -102,7 +102,7 @@ function IssuesBar({ issues, onFocus }: { issues: Issue[]; onFocus: (issue: Issu
     onFocus(located[next]);
   };
   return (
-    <div data-open={issues.length > 0} inert={issues.length === 0} className="wf-rise absolute bottom-4 left-1/2 z-10 flex max-w-[min(560px,calc(100%-8rem))] items-center gap-2 rounded-lg border border-bad-line bg-panel px-3 py-1.5 text-[13px] shadow-xl shadow-black/40">
+    <div data-open={issues.length > 0} inert={issues.length === 0} className="wf-rise absolute bottom-4 left-1/2 z-10 flex max-w-[min(560px,calc(100%-8rem))] items-center gap-2 rounded-lg border border-bad-line bg-panel px-3 py-1.5 text-[13px] shadow-float">
       <AlertCircle size={15} aria-hidden className="shrink-0 text-bad" />
       <span className="min-w-0 truncate text-bad-text">{graph.length ? graph.map(text).join(' · ') : t('editor.issueCount', { count: kept.length })}</span>
       {located.length > 0 && (
@@ -602,7 +602,7 @@ function EditorBody({ query, workflowID, template }: { query: ReturnType<typeof 
                   // Escape closes the panel, unless a menu or list inside it is the one being closed.
                   if (event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) closePanel();
                 }}
-                className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
+                className="wf-panel"
               >
                 {shownNode && (
                   <RefsContext.Provider value={refGroups}>

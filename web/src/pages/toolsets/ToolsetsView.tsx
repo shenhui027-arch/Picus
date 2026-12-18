@@ -399,7 +399,7 @@ function ToolsetsResult({ result, text }: { result: ToolsetsTryResult; text: Ret
         <span className="text-[11.5px] text-dim">{t('try.matched')}</span>
         {result.matched.length === 0 && <span className="text-[13px] text-muted">{t('try.noMatch')}</span>}
         {result.matched.map((m, i) => (
-          <div key={m.id} className="ui-reveal flex flex-wrap items-center gap-1.5" style={{ animationDelay: `${i * 40}ms` }}>
+          <div key={m.id} className="ui-reveal flex flex-wrap items-center gap-1.5" style={{ animationDelay: `${Math.min(i * 40, 80)}ms` }}>
             <span className="text-[13px] font-medium">{ruleTitle(m.id)}</span>
             {m.because.map((b, j) => (
               <span key={j} className="rounded bg-panel-2 px-1.5 font-mono text-[11px] leading-5 text-muted">{t(`because.${b.kind}`, { value: b.value })}</span>

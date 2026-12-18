@@ -194,9 +194,20 @@
 
 /* ——— Side panel ——— */
 
-/* The panel on the right of the canvas slides in a little slower than it leaves. */
+/* The editor, run and version views share one inspector footprint. */
 .wf-panel {
-  transform: translateX(calc(100% + 16px));
+  position: absolute;
+  inset: 12px 12px 12px auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, 100% - 24px);
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-float);
+  transform: translateX(12px);
   opacity: 0;
   transition: transform var(--motion-base) ease-in, opacity var(--motion-fast) ease-in;
 }
@@ -219,6 +230,12 @@
   transform: translate(-50%, 0);
   opacity: 1;
   transition: transform var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-panel, .wf-rise { transition: none; }
+  .wf-run .wf-node[data-status='running']::before,
+  .picus-wf .react-flow__selection, .picus-wf .react-flow__edge { animation: none; }
 }
 
 @keyframes wf-node-in { from { opacity: 0; transform: scale(0.94); } }

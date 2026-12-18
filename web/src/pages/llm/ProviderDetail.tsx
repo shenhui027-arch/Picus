@@ -20,7 +20,7 @@ import { CapabilitySelect, ContextWindowButton, ModelSpecFields, specFrom, specV
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
   const saveProvider = useSaveProvider(provider);
   return (
-    <div className="ui-swap flex min-w-0 flex-col">
+    <div className="ui-swap flex min-h-0 min-w-0 flex-col @2xl:overflow-y-auto @2xl:overscroll-contain @2xl:[&>*]:shrink-0">
       <Header provider={provider} defaults={defaults} saveProvider={saveProvider} onDeleted={onDeleted} />
       <Connection provider={provider} saveProvider={saveProvider} />
       <Models provider={provider} defaults={defaults} />

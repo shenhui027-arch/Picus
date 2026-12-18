@@ -20,8 +20,8 @@ export function UnresolvedLinksDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent size="lg" align="top" title={t('links.unresolved')}>
-        <div className={`motion-base overflow-x-auto rounded-[10px] border border-line transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+      <DialogContent size="lg" title={t('links.unresolved')}>
+        <div className={`motion-base min-h-0 overflow-auto overscroll-contain rounded-[10px] border border-line transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
           {list.isError ? (
             <EmptyState tone="bad" title={list.error.message} action={<Button onClick={() => list.refetch()}>{t('retry')}</Button>} />
           ) : list.isPending ? (

@@ -218,7 +218,7 @@ export function DocsPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-4 md:min-h-0 md:flex-1 md:flex-row">
-          <section ref={listRef} aria-label={t('docs.results')} className={`min-w-0 rounded-[10px] md:min-h-0 md:flex-[1_1_420px] md:overflow-y-auto border border-line bg-panel ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
+          <section ref={listRef} aria-label={t('docs.results')} className={`min-w-0 rounded-[10px] md:min-h-0 md:flex-[1_1_420px] md:overflow-y-auto md:overscroll-contain border border-line bg-panel ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
             {items.map((hit, index) => (
               <ResultRow key={hit.document.id} hit={hit} selected={hit.document.id === selectedId} first={index === 0} to={`?${withParams(params, { doc: String(hit.document.id) })}`} />
             ))}
@@ -347,15 +347,15 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
     const fullText = hit && hit.document.id === data.id ? hitLink(hit) : documentLink(data.id);
     content = (
       <>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3.5">
           <h2 className="min-w-0 flex-[1_1_240px] text-base font-semibold leading-6 [overflow-wrap:anywhere]">{data.title}</h2>
           <Link to={fullText} state={{ knowledgeSearch: search }} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>
-          <p className="shrink-0 break-words px-5 pt-3 text-[13px] leading-5 text-muted">
-            {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="break-all font-mono text-xs text-dim">{data.path}</span>
-          </p>
-        <div ref={scroller} key={data.id} className="min-h-0 flex-1 overflow-y-auto px-5 pb-[18px] pt-3">
+        <p className="shrink-0 break-words border-b border-line px-4 pb-3 pt-1.5 text-xs leading-5 text-muted">
+          {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="break-all font-mono text-xs text-dim">{data.path}</span>
+        </p>
+        <div ref={scroller} key={data.id} className="ui-swap min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
           <DocumentBody doc={data} terms={terms} target={target} scroller={scroller} />
         </div>
       </>

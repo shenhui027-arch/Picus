@@ -1,7 +1,7 @@
 import { ShieldAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, Spinner, toast } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, toast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { RiskBadge, useActionName } from '../actions/parts';
 import { useDevices } from '../devices/api';
@@ -50,7 +50,7 @@ function DefinitionSummary({ definition, catalog, diff }: { definition: Definiti
         <span className="min-w-0 flex-1 truncate text-muted">{triggerSummary(definition.trigger)}</span>
         {diff?.trigger && <Badge tone="warn">{t('confirm.changed')}</Badge>}
       </p>
-      <ol className="m-0 flex max-h-[44vh] list-none flex-col gap-1 overflow-y-auto overscroll-contain p-0">
+      <ol className="m-0 flex list-none flex-col gap-1 p-0">
         {definition.steps.map(step => (
           <li key={step.id} className={cx('rounded-lg border px-3 py-2', diff?.added.has(step.id) || diff?.changed.has(step.id) ? 'border-line-strong bg-panel-2' : 'border-line')}>
             <div className="flex items-center gap-2.5">
@@ -104,7 +104,7 @@ export function EnableDialog({ workflowID, open, onClose }: { workflowID: number
   };
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
-      <DialogContent size="lg" align="top" title={data ? t('confirm.enableTitle', { name: data.name }) : t('loading')} description={t('confirm.enableText')}>
+      <DialogContent size="lg" title={data ? t('confirm.enableTitle', { name: data.name }) : t('loading')} description={t('confirm.enableText')}>
         {workflow.isPending && <div className="grid h-24 place-items-center"><Spinner size={16} /></div>}
         {(workflow.isError || workflow.isPaused) && data && <RefreshWarning query={workflow} />}
         {workflow.isError && !data && <p role="alert" className="m-0 text-[13px] text-bad">{workflow.error.message}</p>}
@@ -116,12 +116,12 @@ export function EnableDialog({ workflowID, open, onClose }: { workflowID: number
         ) : (
           <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{conflict ? t('confirm.conflict') : setEnabled.error.message}</p>
         ))}
-        <div className="mt-1 flex justify-end gap-2">
+        <DialogFooter>
           <Button onClick={close}>{t('cancel')}</Button>
           <Button variant="primary" disabled={!data?.definition || setEnabled.isPending || workflow.isFetching || workflow.isError || workflow.isPaused} onClick={enable}>
             {setEnabled.isPending && <Spinner />}{data ? t('confirm.enable', { version: data.version }) : t('confirm.enable', { version: '' })}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -145,13 +145,13 @@ export function SaveEnabledDialog({ open, before, after, nextVersion, catalog, p
   const diff = before ? diffDefinitions(before, after) : undefined;
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent size="lg" align="top" title={t('confirm.saveTitle', { version: nextVersion })} description={t('confirm.saveText')}>
+      <DialogContent size="lg" title={t('confirm.saveTitle', { version: nextVersion })} description={t('confirm.saveText')}>
         <DefinitionSummary definition={after} catalog={catalog} diff={diff} />
-        <div className="mt-1 flex flex-wrap justify-end gap-2">
+        <DialogFooter>
           <Button onClick={onClose}>{t('cancel')}</Button>
           <Button disabled={pending} onClick={() => onChoose(false)}>{t('confirm.saveDisable')}</Button>
           <Button variant="primary" disabled={pending} onClick={() => onChoose(true)}>{pending && <Spinner />}{t('confirm.saveKeep', { version: nextVersion })}</Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

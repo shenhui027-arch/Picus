@@ -115,7 +115,7 @@ function PresetBriefCard({
   );
 
   return (
-    <article className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-[border-color,box-shadow] motion-fast hover:border-line-strong hover:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.7)]">
+    <article className="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-[border-color,box-shadow] motion-fast hover:border-line-strong hover:shadow-float">
       {pageTpl ? (
         <CoverPreview
           snapshot={snapshot}
