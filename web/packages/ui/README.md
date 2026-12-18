@@ -78,7 +78,7 @@ export function Summary({ failures }: { failures: number | null }) {
 
 ## 统一换色
 
-控制台、独立组件包和示例站共用 [palette.css](src/palette.css)。浅色以暖白 `#FFF8F2`、近黑 `#190300` 和焦橙 `#FB5E0D` 为基准，深色采用炭黑、石墨灰和酸黄绿。调整对应主题的 `--picus-primary`，按钮、选中背景和鸟标会一起变化。浅色的链接、焦点和图表线条由 `--picus-action-ink` 单独控制，让浅底上的小字保持可读。导航选中态由 `--picus-nav-active` 和 `--picus-nav-on-active` 控制。使用深底或浅底按钮时，请同时核对 `--picus-on-accent` 的文字对比度。可在独立项目中按作用域覆盖。
+控制台、独立组件包和示例站共用 [palette.css](src/palette.css)。浅色以冷白 `#EBECEE`、银灰 `#BCBBBF` 和钴蓝 `#2457D6` 为基准，深色采用炭黑、石墨灰和酸黄绿。调整对应主题的 `--picus-primary`，主按钮和鸟标会一起变化。表格选中底色使用 `--picus-silver`，交互控件的浅蓝底色从主色派生，红色保留给故障与危险操作。浅色的链接、焦点和图表线条由 `--picus-action-ink` 单独控制，让浅底上的小字保持可读。导航选中态由 `--picus-nav-active` 和 `--picus-nav-on-active` 控制。使用深底或浅底按钮时，请同时核对 `--picus-on-accent` 的文字对比度。可在独立项目中按作用域覆盖。
 
 ```tsx
 <PicusProvider theme="dark" style={{ '--picus-primary': '#cefa46', '--picus-on-accent': '#171d08' }}>
