@@ -9,7 +9,7 @@ import { CodeView, parseLines } from './CodeView';
 import { actionLink, RowsSkeleton } from './common';
 import { SymbolsPane } from './SymbolsPane';
 
-const treeRow = 'motion-fast flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-2 text-[13px] text-fg no-underline transition-colors hover:bg-panel-2';
+const treeRow = 'motion-fast flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-2 text-[13px] no-underline transition-colors';
 
 /**
  * One folder of the tree, read when it is opened. Folders on the way to the open file start open.
@@ -38,10 +38,10 @@ function TreeDir({ repo, rev, dir, current, depth }: { repo: number; rev: string
             <Link
               to={codeLink(repo, rev, path)}
               aria-current={path === current ? 'page' : undefined}
-              className={`${treeRow} ${path === current ? 'bg-accent-soft text-accent-fg' : ''}`}
+              className={`${treeRow} ${path === current ? 'bg-selected font-semibold text-accent-text' : 'text-fg hover:bg-panel-2'}`}
               style={{ paddingLeft: 8 + depth * 14 + 18 }}
             >
-              <FileCode2 size={14} aria-hidden className="shrink-0 text-dim" />
+              <FileCode2 size={14} aria-hidden className={path === current ? 'shrink-0 text-accent-fg' : 'shrink-0 text-dim'} />
               <span className="truncate">{entry.name}</span>
             </Link>
           </li>
@@ -63,7 +63,7 @@ function TreeFolder({ repo, rev, path, name, current, depth }: { repo: number; r
   }
   return (
     <li>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`${treeRow} w-full text-left`} style={{ paddingLeft: 8 + depth * 14 }}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`${treeRow} w-full text-left text-fg hover:bg-panel-2`} style={{ paddingLeft: 8 + depth * 14 }}>
         <ChevronRight size={14} aria-hidden className={`motion-fast shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
         <Folder size={14} aria-hidden className="shrink-0 text-dim" />
         <span className="truncate">{name}</span>
@@ -138,7 +138,7 @@ export function CodePage() {
         actions={<Link to="/knowledge?tab=repos" className={actionLink}>{t('code.backToRepos')}</Link>}
       />
       <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:has-[>aside]:grid-cols-[220px_minmax(0,1fr)_260px] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px] lg:items-start">
-        <Panel className="max-h-[40vh] overflow-y-auto p-1.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
+        <Panel className="max-h-[40vh] overflow-y-auto overscroll-contain p-1.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
           <TreeDir repo={repo} rev={rev} dir="" current={path} depth={0} />
         </Panel>
         <Panel className="min-w-0 p-3">

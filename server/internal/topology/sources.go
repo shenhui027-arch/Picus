@@ -683,6 +683,7 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 				if err != nil {
 					return result, err
 				}
+				m.recordResources(d.ID, seen.Containers, time.Now().UTC())
 				link := discover.HostLinks{Host: host, Seen: seen, Conns: discover.ConnsOf(seen)}
 				linksMu.Lock()
 				links = append(links, link)

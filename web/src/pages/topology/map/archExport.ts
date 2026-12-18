@@ -43,6 +43,35 @@ function exportSourceLine(arch: ArchLayout, options: ArchExportOptions, orphanLa
   ].filter(Boolean).join(' · ');
 }
 
+/** Use the page's full host band, including hosts folded into an overflow chip. */
+function hostLegendRows(arch: ArchLayout, width: number): string[] {
+  const band = arch.model.bands.find(b => b.row === 'infra');
+  if (!band || !arch.model.hosts) return [];
+  const ids = new Set(band.items.flatMap(item => item.hostIds ?? []));
+  const hosts = arch.model.hosts.filter(h => h.code && ids.has(h.id)).sort((a, b) => (a.code ?? '').localeCompare(b.code ?? '', 'en', { numeric: true }));
+  const rows: string[] = [];
+  let row = '';
+  for (const host of hosts) {
+    const entry = `${host.code} → ${host.name}`;
+    const next = row ? `${row}   ·   ${entry}` : entry;
+    if (estimateTextWidth(next, 12) <= width) {
+      row = next;
+      continue;
+    }
+    if (row) rows.push(row);
+    row = '';
+    for (const ch of entry) {
+      if (estimateTextWidth(row + ch, 12) > width) {
+        rows.push(row);
+        row = '';
+      }
+      row += ch;
+    }
+  }
+  if (row) rows.push(row);
+  return rows;
+}
+
 function escapeXml(raw: string): string {
   return raw
     .replaceAll('&', '&amp;')
@@ -84,8 +113,9 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
   const diagramW = Math.max(arch.width, 1);
   const diagramH = Math.max(arch.height, 1);
   const headerH = 54;
-  const footerH = 62;
   const minW = Math.max(diagramW, 760);
+  const hostRows = hostLegendRows(arch, minW - 48);
+  const footerH = 62 + hostRows.length * 20;
   const minH = headerH + diagramH + footerH;
 
   let outerW = minW;
@@ -195,6 +225,9 @@ export function archToSvg(arch: ArchLayout, options: ArchExportOptions): string 
     `<g transform="translate(${offsetX},${offsetY})">${innerBody}</g>`,
     `<line x1="24" y1="${footerY}" x2="${outerW - 24}" y2="${footerY}" stroke="${pal.bandLine}" stroke-width="1"/>`,
     ...legendItems,
+    ...hostRows.map((row, i) =>
+      `<text x="24" y="${row2Y + 20 * (i + 1)}" dominant-baseline="central" font-size="11" fill="${pal.fg}">${escapeXml(row)}</text>`,
+    ),
     metaRight
       ? `<text x="${outerW - 24}" y="${row2Y}" text-anchor="end" dominant-baseline="central" font-size="11" fill="${pal.dim}">${escapeXml(metaRight)}</text>`
       : '',
@@ -504,17 +537,25 @@ export function buildDrawioDiagramXml(
   }
 
   const pageWidth = Math.max(850, arch.width);
+  const hostRows = hostLegendRows(arch, pageWidth - 48);
+  hostRows.forEach((row, i) => {
+    const style = `text;html=0;align=left;verticalAlign=middle;fontSize=11;fontColor=${pal.fg};`;
+    cells.push(
+      `<mxCell id="${nextId++}" value="${escapeXml(row)}" style="${style}" vertex="1" parent="1"><mxGeometry x="24" y="${arch.height + i * 20}" width="${pageWidth - 48}" height="20" as="geometry" /></mxCell>`,
+    );
+  });
+  const sourceY = arch.height + hostRows.length * 20;
   const sourceLine = exportSourceLine(arch, options, labels.orphanCount);
   if (sourceLine) {
     const style = `text;html=0;align=right;verticalAlign=middle;fontSize=11;fontColor=${pal.dim};`;
     cells.push(
-      `<mxCell id="${nextId++}" value="${escapeXml(sourceLine)}" style="${style}" vertex="1" parent="1"><mxGeometry x="24" y="${arch.height}" width="${pageWidth - 48}" height="24" as="geometry" /></mxCell>`,
+      `<mxCell id="${nextId++}" value="${escapeXml(sourceLine)}" style="${style}" vertex="1" parent="1"><mxGeometry x="24" y="${sourceY}" width="${pageWidth - 48}" height="24" as="geometry" /></mxCell>`,
     );
   }
   const pageName = diagramName?.trim() || options.title.trim() || 'Architecture';
   return [
     `<diagram id="${escapeXml(diagramId)}" name="${escapeXml(pageName)}">`,
-    `<mxGraphModel dx="1280" dy="800" grid="1" gridSize="8" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="${pageWidth}" pageHeight="${Math.max(640, arch.height + (sourceLine ? 24 : 0))}" math="0" shadow="0">`,
+    `<mxGraphModel dx="1280" dy="800" grid="1" gridSize="8" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="${pageWidth}" pageHeight="${Math.max(640, sourceY + (sourceLine ? 24 : 0))}" math="0" shadow="0">`,
     `<root>`,
     ...cells,
     `</root>`,

@@ -1,3 +1,4 @@
+import { REPORT_PALETTE } from './layoutTokens';
 import { formatPercent } from '../../lib/format';
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
@@ -95,18 +96,18 @@ const BODY_FONT = { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: '等线', cs: 
 const HEADING_FONT = { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: 'Microsoft YaHei', cs: 'Calibri' } as const;
 const MONO_FONT = { ascii: 'Consolas', hAnsi: 'Consolas', eastAsia: 'Microsoft YaHei', cs: 'Consolas' } as const;
 
-const INK_100 = '0F172A';
-const INK_70 = '475569';
-const INK_50 = '64748B';
-const LINE_STRONG = 'CBD5E1';
-const LINE_WEAK = 'E8EDF3';
-const SURFACE_SUB = 'F6F8FB';
-const BRAND = '4F46E5';
-const OK = '0B7A53';
-const WARN = 'B45309';
-const WARN_BG = 'FEF5E0';
-const BAD = 'C62828';
-const INFO = '1D4ED8';
+const INK_100 = REPORT_PALETTE.text.slice(1).toUpperCase();
+const INK_70 = REPORT_PALETTE.muted.slice(1).toUpperCase();
+const INK_50 = REPORT_PALETTE.dim.slice(1).toUpperCase();
+const LINE_STRONG = REPORT_PALETTE.lineStrong.slice(1).toUpperCase();
+const LINE_WEAK = REPORT_PALETTE.line.slice(1).toUpperCase();
+const SURFACE_SUB = REPORT_PALETTE.panel2.slice(1).toUpperCase();
+const BRAND = REPORT_PALETTE.accent.slice(1).toUpperCase();
+const OK = REPORT_PALETTE.ok.slice(1).toUpperCase();
+const WARN = REPORT_PALETTE.warn.slice(1).toUpperCase();
+const WARN_BG = REPORT_PALETTE.warnSoft.slice(1).toUpperCase();
+const BAD = REPORT_PALETTE.danger.slice(1).toUpperCase();
+const INFO = REPORT_PALETTE.info.slice(1).toUpperCase();
 
 const FIGURE_PRINT_WIDTH_MM = 160;
 const FIGURE_DISPLAY_WIDTH_PX = Math.round((FIGURE_PRINT_WIDTH_MM / 25.4) * 96);
@@ -1890,7 +1891,7 @@ function renderTopologyToSvg(
       const x2 = to.x;
       const y2 = to.y + to.h / 2;
       const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
-      const stroke = edge.state === 'bad' ? `#${BAD}` : edge.state === 'warn' ? `#${WARN}` : '#94A3B8';
+      const stroke = edge.state === 'bad' ? `#${BAD}` : edge.state === 'warn' ? `#${WARN}` : REPORT_PALETTE.lineStrong;
       return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${edge.state === 'bad' ? 2.2 : 1.5}" />`;
     })
     .join('');
@@ -1901,7 +1902,7 @@ function renderTopologyToSvg(
       const bad = node.status === 'bad' || node.status === 'down';
       const warn = node.status === 'warn' || node.status === 'degraded';
       const stroke = bad ? `#${BAD}` : node.highlight ? `#${BRAND}` : warn ? `#${WARN}` : `#${LINE_STRONG}`;
-      const fill = bad ? '#FDECEC' : '#FFFFFF';
+      const fill = bad ? REPORT_PALETTE.badSoft : '#FFFFFF';
       const dot = bad ? `#${BAD}` : warn ? `#${WARN}` : `#${OK}`;
       const maxChars = Math.max(8, Math.floor((box.w - 28) / 7));
       const label = node.name.length > maxChars ? `${node.name.slice(0, maxChars - 1)}…` : node.name;

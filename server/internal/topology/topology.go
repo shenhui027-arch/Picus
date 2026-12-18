@@ -98,6 +98,7 @@ type Module struct {
 	walkTimeout    time.Duration
 
 	edgeSlots sync.Map // device id -> chan struct{}
+	resources resourceHistory
 
 	assets assetsCache // the resource pages' reading of the graph
 	fusion fusionCache // the view fault groups read (fusion.go)
@@ -194,6 +195,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/topology/layouts/{scope}", "operator", m.putLayoutHandler)
 	r.Handle("DELETE /api/v1/topology/layouts/{scope}", "operator", m.deleteLayoutHandler)
 	r.HandleAPIRead("/api/v1/topology/nodes/{id}", auth.ScopeTopology, m.nodeHandler)
+	r.HandleAPIRead("/api/v1/topology/nodes/{id}/resources", auth.ScopeTopology, m.nodeResourcesHandler)
 	r.HandleAPIRead("/api/v1/topology/nodes/{id}/impact", auth.ScopeTopology, m.impactHandler)
 	r.Handle("POST /api/v1/topology/nodes", "operator", m.createNodeHandler)
 	r.Handle("DELETE /api/v1/topology/nodes/{id}", "operator", m.deleteNodeHandler)

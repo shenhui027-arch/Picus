@@ -64,7 +64,7 @@ function UsageRow({ label, percent }: { label: string; percent: number | null })
       ) : (
         <>
           <div className="h-1.5 min-w-0 overflow-hidden rounded-full bg-panel-2 @[540px]:col-span-full @[540px]:row-start-2" role="img" aria-label={t('detail.usageLabel', { label, percent: usage })}>
-            <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-accent'}`} style={{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }} />
+            <div className={`motion-slow h-full origin-left rounded-full transition-transform ${bad ? 'bg-bad' : warn ? 'bg-warn' : 'bg-ok'}`} style={{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }} />
           </div>
           <span className={`min-w-10 text-right font-semibold tabular-nums @[540px]:col-start-2 @[540px]:row-start-1 @[540px]:text-base ${bad ? 'text-bad-text' : warn ? 'text-warn' : ''}`}>{usage}</span>
         </>

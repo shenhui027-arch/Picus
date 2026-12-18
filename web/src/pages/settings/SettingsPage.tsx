@@ -54,7 +54,7 @@ export function SettingsPage() {
         <nav
           ref={nav}
           aria-label={t('categories')}
-          className="hidden w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line py-4 pl-[calc(var(--page-gutter)-10px)] pr-3 xl:flex"
+          className="hidden w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-line py-4 pl-[calc(var(--page-gutter)-10px)] pr-3 xl:flex"
         >
           {sections.map((section, index) => (
             <Fragment key={section.path}>
@@ -65,7 +65,7 @@ export function SettingsPage() {
                 to={`/settings/${section.path}`}
                 className={({ isActive }) => cx(
                   'motion-fast flex min-h-9 shrink-0 items-center rounded-lg px-2.5 py-1 text-sm transition-colors',
-                  isActive ? 'bg-selected font-semibold text-accent-text' : 'text-muted hover:bg-panel hover:text-fg',
+                  isActive ? 'bg-accent-soft font-semibold text-accent-text' : 'text-muted hover:bg-panel hover:text-fg',
                 )}
               >
                 {t(section.label)}
@@ -76,7 +76,7 @@ export function SettingsPage() {
         <section
           key={current.path}
           aria-label={t(current.label)}
-          className="settings-content min-w-0 flex-1 overflow-y-auto px-[var(--page-gutter)] py-[var(--page-inset)] [overflow-wrap:anywhere]"
+          className="settings-content ui-swap min-w-0 flex-1 overflow-y-auto overscroll-contain px-[var(--page-gutter)] py-[var(--page-inset)] [overflow-wrap:anywhere]"
         >
           <Suspense fallback={<Panel className="max-w-[1120px]"><SkeletonRows rows={4} label={tc('loading')} /></Panel>}>
             <Routes>

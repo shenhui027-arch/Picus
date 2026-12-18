@@ -1,229 +1,124 @@
 @import 'tailwindcss';
+@import './pages/reports/reportPalette.css';
+@import '../packages/ui/src/palette.css';
 @import '../packages/ui/src/controls.css' layer(components);
 @import '../packages/ui/src/data.css' layer(components);
 @import '../packages/ui/src/detail.css' layer(components);
 @source not '../packages/ui/demo';
 
-/* Console surfaces, ink and signals. The UI package consumes the same palette via the bridge below. */
+/* Register the component library's palette with Tailwind and the canvas renderers. */
 @theme static {
-  --color-bg: #0c0c0f;
-  --color-sidebar: #101013;
-  --color-panel: #141417;
-  --color-panel-2: #202024;
-  --color-field: #111114;
-  --color-float: #1c1c20;
-  --color-line: #2b2b30;
-  --color-line-strong: #414147;
-  --color-fg: #f0f0f3;
-  --color-muted: #b3b3bd;
-  --color-dim: #90909b;
-  --color-accent: #7050e8;
-  --color-accent-fg: #b4a1ff;
-  --color-accent-soft: #29223f;
-  --color-accent-text: #cbbdff;
-  --color-brand: #9679ff;
-  --color-ok: #61d8a1;
-  --color-ok-soft: #142d24;
-  --color-ok-line: #285440;
-  --color-warn: #f4c268;
-  --color-warn-soft: #322716;
-  --color-bad: #ff868a;
-  --color-bad-soft: #361c21;
-  --color-bad-line: #6b303b;
-  --color-bad-text: #ffacaf;
-  --color-crit: #cc3547;
-  --color-info: #88baff;
-  --color-info-soft: #192942;
-  --color-selected: #231f33;
-  --color-code-bg: #0a0a0d;
-  --color-code-fg: #dbdbe2;
-  --color-mark: #4c3b82;
-  --color-bubble: #24232d;
-  --color-on-accent: #ffffff;
-  --color-scrim: rgb(3 3 7 / 62%);
-  --shadow-float: 0 3px 8px rgb(0 0 0 / 18%), 0 14px 36px rgb(0 0 0 / 28%);
-  --shadow-modal: 0 12px 32px rgb(0 0 0 / 20%), 0 32px 88px rgb(0 0 0 / 36%);
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI Variable', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC Variable', 'Noto Sans SC', 'PingFang SC', 'PingFang TC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Microsoft JhengHei', sans-serif;
-  /* Motion curves; with the three durations below they are the only timings the console uses. */
-  --ease-smooth: cubic-bezier(.16, 1, .3, 1);
+  --color-bg: var(--picus-bg);
+  --color-plot-ok: var(--picus-plot-ok);
+  --color-plot-warn: var(--picus-plot-warn);
+  --color-plot-bad: var(--picus-plot-bad);
+  --color-sidebar: var(--picus-sidebar);
+  --color-panel: var(--picus-panel);
+  --color-panel-2: var(--picus-panel-2);
+  --color-field: var(--picus-field);
+  --color-float: var(--picus-float);
+  --color-line: var(--picus-line);
+  --color-line-strong: var(--picus-line-strong);
+  --color-fg: var(--picus-fg);
+  --color-muted: var(--picus-muted);
+  --color-dim: var(--picus-dim);
+  --color-accent: var(--picus-accent);
+  --color-accent-fg: var(--picus-accent-fg);
+  --color-accent-soft: var(--picus-accent-soft);
+  --color-accent-text: var(--picus-accent-text);
+  --color-brand: var(--picus-brand);
+  --color-ok: var(--picus-ok);
+  --color-ok-soft: var(--picus-ok-soft);
+  --color-ok-line: var(--picus-ok-line);
+  --color-warn: var(--picus-warn);
+  --color-warn-soft: var(--picus-warn-soft);
+  --color-bad: var(--picus-bad);
+  --color-bad-soft: var(--picus-bad-soft);
+  --color-bad-line: var(--picus-bad-line);
+  --color-bad-text: var(--picus-bad-text);
+  --color-crit: var(--picus-crit);
+  --color-info: var(--picus-info);
+  --color-info-soft: var(--picus-info-soft);
+  --color-selected: var(--picus-selected);
+  --color-code-bg: var(--picus-code-bg);
+  --color-code-fg: var(--picus-code-fg);
+  --color-mark: var(--picus-mark);
+  --color-bubble: var(--picus-bubble);
+  --color-on-accent: var(--picus-on-accent);
+  --color-scrim: var(--picus-scrim);
+  --shadow-float: var(--picus-shadow-float);
+  --shadow-modal: var(--picus-shadow-modal);
+  --font-sans: var(--picus-font);
+  --ease-smooth: var(--picus-ease);
+  --font-mono: var(--picus-mono);
+  --color-series-1: var(--picus-series-1);
+  --color-series-2: var(--picus-series-2);
+  --color-series-3: var(--picus-series-3);
+  --color-series-4: var(--picus-series-4);
+  --color-series-5: var(--picus-series-5);
+  --color-series-6: var(--picus-series-6);
+  --color-bar: var(--picus-bar);
+  --chart-cat-1: var(--picus-chart-cat-1);
+  --chart-cat-2: var(--picus-chart-cat-2);
+  --chart-cat-3: var(--picus-chart-cat-3);
+  --chart-cat-4: var(--picus-chart-cat-4);
+  --chart-cat-5: var(--picus-chart-cat-5);
+  --chart-neutral: var(--picus-chart-neutral);
+  --chart-grid: var(--picus-chart-grid);
+  --chart-seq-1: var(--picus-chart-seq-1);
+  --chart-seq-2: var(--picus-chart-seq-2);
+  --chart-seq-3: var(--picus-chart-seq-3);
+  --chart-seq-4: var(--picus-chart-seq-4);
+  --chart-seq-5: var(--picus-chart-seq-5);
+  --color-topo-card: var(--picus-topo-card);
+  --color-topo-card-line: var(--picus-topo-card-line);
+  --color-topo-frame: var(--picus-topo-frame);
+  --color-topo-frame-line: var(--picus-topo-frame-line);
+  --color-topo-sub: var(--picus-topo-sub);
+  --color-topo-box-line: var(--picus-topo-box-line);
+  --color-topo-box-hover: var(--picus-topo-box-hover);
+  --color-topo-band: var(--picus-topo-band);
+  --color-topo-flow: var(--picus-topo-flow);
+  --color-topo-edge: var(--picus-topo-edge);
+  --color-topo-edge-weak: var(--picus-topo-edge-weak);
+  --color-topo-edge-strong: var(--picus-topo-edge-strong);
+  --color-topo-deploy: var(--picus-topo-deploy);
+  --color-topo-link: var(--picus-topo-link);
+  --color-topo-tier-access-fg: var(--picus-topo-tier-access-fg);
+  --color-topo-tier-access-soft: var(--picus-topo-tier-access-soft);
+  --color-topo-tier-access-wash: var(--picus-topo-tier-access-wash);
+  --color-topo-tier-access-line: var(--picus-topo-tier-access-line);
+  --color-topo-tier-app-fg: var(--picus-topo-tier-app-fg);
+  --color-topo-tier-app-soft: var(--picus-topo-tier-app-soft);
+  --color-topo-tier-app-wash: var(--picus-topo-tier-app-wash);
+  --color-topo-tier-app-line: var(--picus-topo-tier-app-line);
+  --color-topo-tier-mw-fg: var(--picus-topo-tier-mw-fg);
+  --color-topo-tier-mw-soft: var(--picus-topo-tier-mw-soft);
+  --color-topo-tier-mw-wash: var(--picus-topo-tier-mw-wash);
+  --color-topo-tier-mw-line: var(--picus-topo-tier-mw-line);
+  --color-topo-tier-data-fg: var(--picus-topo-tier-data-fg);
+  --color-topo-tier-data-soft: var(--picus-topo-tier-data-soft);
+  --color-topo-tier-data-wash: var(--picus-topo-tier-data-wash);
+  --color-topo-tier-data-line: var(--picus-topo-tier-data-line);
+  --color-topo-tier-neutral-fg: var(--picus-topo-tier-neutral-fg);
+  --color-topo-tier-neutral-soft: var(--picus-topo-tier-neutral-soft);
+  --color-topo-tier-neutral-wash: var(--picus-topo-tier-neutral-wash);
+  --color-topo-tier-neutral-line: var(--picus-topo-tier-neutral-line);
+  --color-wf-trigger: var(--picus-wf-trigger);
+  --color-wf-query: var(--picus-wf-query);
+  --color-wf-condition: var(--picus-wf-condition);
+  --color-wf-ai: var(--picus-wf-ai);
+  --color-wf-page: var(--picus-wf-page);
+  --color-wf-notify: var(--picus-wf-notify);
+  --color-wf-propose: var(--picus-wf-propose);
+  --color-wf-wait: var(--picus-wf-wait);
+  --color-wf-edge: var(--picus-wf-edge);
+  --color-on-crit: var(--picus-on-crit);
   --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
-  /* From this width the assistant drawer docks as a column beside the page instead of floating over it. */
   --breakpoint-dock: 1600px;
-  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
 }
 
-/* Chart colors, read from canvas code (so emitted even when no class uses them): §3.3 non-semantic
-   categorical palette (cool/neutral) plus single-hue sequential ramp; red/green/amber stay semantic-only. */
-@theme static {
-  --color-series-1: #6ea8fe;
-  --color-series-2: #3cc5cf;
-  --color-series-3: #a994ff;
-  --color-series-4: #e77fc3;
-  --color-series-5: #9aa7c2;
-  --color-series-6: #6b7280;
-  --color-bar: #3f3f4d;
-  --chart-cat-1: #6ea8fe;
-  --chart-cat-2: #3cc5cf;
-  --chart-cat-3: #a994ff;
-  --chart-cat-4: #e77fc3;
-  --chart-cat-5: #9aa7c2;
-  --chart-neutral: #6b7280;
-  --chart-grid: #22222b;
-  --chart-seq-1: #162033;
-  --chart-seq-2: #1e3a66;
-  --chart-seq-3: #2d5ea8;
-  --chart-seq-4: #6a9cf0;
-  --chart-seq-5: #dce9ff;
-}
-
-/* Reports stay on paper even when embedded in a dark console. */
-.report-theme-light,
-html[data-theme='light'] {
-  color-scheme: light;
-  --color-bg: #ffffff;
-  --color-sidebar: #f2f3f6;
-  --color-panel: #ffffff;
-  --color-panel-2: #f1f2f5;
-  --color-field: #ffffff;
-  --color-float: #ffffff;
-  --color-line: #e3e4e9;
-  --color-line-strong: #c7c9d2;
-  --color-fg: #1c1d23;
-  --color-muted: #50535f;
-  --color-dim: #656874;
-  --color-brand: #7555de;
-  --color-accent: #6441d7;
-  --color-accent-fg: #603cc9;
-  --color-accent-soft: #f0ecff;
-  --color-accent-text: #5030b5;
-  --color-ok: #126b4a;
-  --color-ok-soft: #e6f5ee;
-  --color-ok-line: #addeca;
-  --color-warn: #965205;
-  --color-warn-soft: #fff3d9;
-  --color-bad: #bd2e44;
-  --color-bad-soft: #ffebee;
-  --color-bad-line: #f3c0c9;
-  --color-bad-text: #a12337;
-  --color-info: #2259ad;
-  --color-info-soft: #e7f0ff;
-  --color-selected: #f2efff;
-  --color-code-bg: #f4f5f7;
-  --color-code-fg: #262832;
-  --color-bubble: #ecebf5;
-  --color-mark: #ffed99;
-  --color-scrim: rgb(24 26 37 / 32%);
-  --shadow-float: 0 2px 5px rgb(21 25 43 / 5%), 0 12px 36px rgb(21 25 43 / 11%);
-  --shadow-modal: 0 10px 22px rgb(21 25 43 / 8%), 0 32px 88px rgb(21 25 43 / 16%);
-  --color-bar: #64748b;
-  --color-series-1: #2f6fde;
-  --color-series-2: #0e9aa7;
-  --color-series-3: #7a5af8;
-  --color-series-4: #c2409a;
-  --color-series-5: #5b6b8c;
-  --color-series-6: #9aa4b2;
-  --chart-cat-1: #2f6fde;
-  --chart-cat-2: #0e9aa7;
-  --chart-cat-3: #7a5af8;
-  --chart-cat-4: #c2409a;
-  --chart-cat-5: #5b6b8c;
-  --chart-neutral: #9aa4b2;
-  --chart-grid: #e8edf3;
-  --chart-seq-1: #eef4fe;
-  --chart-seq-2: #a9c6f8;
-  --chart-seq-3: #789ff0;
-  --chart-seq-4: #2a59c4;
-  --chart-seq-5: #173b8f;
-  --color-topo-frame: #f4f6fa;
-  --color-topo-frame-line: #d9e0ea;
-  --color-topo-card: #ffffff;
-  --color-topo-card-line: #b6c2d2;
-  --color-topo-sub: #5b6b82;
-  --color-topo-flow: #64748b;
-  --color-topo-edge: #64748b;
-  --color-topo-edge-weak: #8493a8;
-  --color-topo-edge-strong: #334155;
-  --color-topo-tier-access-fg: #0c7599;
-  --color-topo-tier-access-soft: #e7f1f5;
-  --color-topo-tier-access-wash: #f3f8fa;
-  --color-topo-tier-access-line: #86bacc;
-  --color-topo-tier-app-fg: #2460b7;
-  --color-topo-tier-app-soft: #e9eff8;
-  --color-topo-tier-app-wash: #f4f7fb;
-  --color-topo-tier-app-line: #92b0db;
-  --color-topo-tier-mw-fg: #854299;
-  --color-topo-tier-mw-soft: #f3ecf5;
-  --color-topo-tier-mw-wash: #f9f6fa;
-  --color-topo-tier-mw-line: #c2a1cc;
-  --color-topo-tier-data-fg: #a13170;
-  --color-topo-tier-data-soft: #f6eaf1;
-  --color-topo-tier-data-wash: #faf5f8;
-  --color-topo-tier-data-line: #d098b8;
-  --color-topo-tier-neutral-fg: #5a6475;
-  --color-topo-tier-neutral-soft: #eff0f1;
-  --color-topo-tier-neutral-wash: #f7f7f8;
-  --color-topo-tier-neutral-line: #adb2ba;
-  color: var(--color-fg);
-  background: var(--color-bg);
-}
-
-html[data-theme='light'] { --color-bg: #f8f9fb; }
-
-/* Topology tokens used by the canvas, overview, reports, and SVG export. */
-@theme static {
-  /* Canvas surfaces: card, frame, band, secondary text, and neutral borders. */
-  --color-topo-card: #20202b;
-  --color-topo-card-line: #3a3a49;
-  --color-topo-frame: #14141c;
-  --color-topo-frame-line: #2c2c38;
-  --color-topo-sub: #8f8f9d;
-  --color-topo-box-line: #545469;
-  --color-topo-box-hover: #6e6e86;
-  --color-topo-band: #15151c;
-  --color-topo-flow: #5d7898;
-  /* Neutral edges: three luminance tiers without opacity stacking, plus deployment/network links. */
-  --color-topo-edge: #7b869b;
-  --color-topo-edge-weak: #5c6577;
-  --color-topo-edge-strong: #a7b1c3;
-  --color-topo-deploy: #3d3d4c;
-  --color-topo-link: #6a6a7a;
-  /* Low-chroma cool tier identification tokens (badges <=24px, band wash/3px bar/12px label). */
-  --color-topo-tier-access-fg: #6dcfdf;
-  --color-topo-tier-access-soft: #2c3c48;
-  --color-topo-tier-access-wash: #10161a;
-  --color-topo-tier-access-line: #3c6d77;
-  --color-topo-tier-app-fg: #89bafa;
-  --color-topo-tier-app-soft: #31394c;
-  --color-topo-tier-app-wash: #12151c;
-  --color-topo-tier-app-line: #4a6284;
-  --color-topo-tier-mw-fg: #d4a7e2;
-  --color-topo-tier-mw-soft: #3d3648;
-  --color-topo-tier-mw-wash: #16141b;
-  --color-topo-tier-mw-line: #705979;
-  --color-topo-tier-data-fg: #ec9ac4;
-  --color-topo-tier-data-soft: #413443;
-  --color-topo-tier-data-wash: #171319;
-  --color-topo-tier-data-line: #7c526a;
-  --color-topo-tier-neutral-fg: #aeb8ca;
-  --color-topo-tier-neutral-soft: #373844;
-  --color-topo-tier-neutral-wash: #141519;
-  --color-topo-tier-neutral-line: #5d626d;
-}
-
-/* Workflow steps (web/src/pages/workflows): one color per node type, for the dot on a node card, the
-   step palette and the minimap; `edge` is an ordinary connection. Static because the canvas
-   stylesheet reads them too. */
-@theme static {
-  --color-wf-trigger: #4ade80;
-  --color-wf-query: #60a5fa;
-  --color-wf-condition: #fbbf24;
-  --color-wf-ai: #a78bfa;
-  --color-wf-page: #22d3ee;
-  --color-wf-notify: #2dd4bf;
-  --color-wf-propose: #f97316;
-  --color-wf-wait: #a1a1ae;
-  --color-wf-edge: #4b4b5a;
-}
+.report-theme-light, html[data-theme='light'] { color-scheme: light; }
 
 :root {
   color-scheme: dark;
@@ -234,9 +129,9 @@ html[data-theme='light'] { --color-bg: #f8f9fb; }
   --radius-panel: 12px;
   --control-height: 34px;
   --row-height: 44px;
-  --motion-fast: 125ms;
-  --motion-base: 190ms;
-  --motion-slow: 280ms;
+  --motion-fast: var(--picus-fast);
+  --motion-base: var(--picus-base);
+  --motion-slow: var(--picus-slow);
 }
 
 @media (min-width: 48rem) {
@@ -256,7 +151,7 @@ html[data-theme='light'] { --color-bg: #f8f9fb; }
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
-  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; transition-delay: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
 }
 
 /* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
@@ -269,8 +164,8 @@ html[data-theme='light'] { --color-bg: #f8f9fb; }
 @keyframes chart-ring-in { from { opacity: 0; transform: rotate(-90deg) scale(0.9); } to { opacity: 1; transform: none; } }
 @keyframes chart-bar-in { from { transform: scaleX(0); } to { transform: none; } }
 @media (prefers-reduced-motion: no-preference) {
-  .chart-ring-enter { animation: chart-ring-in 520ms var(--ease-smooth) both; }
-  .chart-bar-enter { transform-origin: left center; animation: chart-bar-in 520ms var(--ease-smooth) both; }
+  .chart-ring-enter { animation: chart-ring-in var(--motion-slow) var(--ease-smooth) both; }
+  .chart-bar-enter { transform-origin: left center; animation: chart-bar-in var(--motion-slow) var(--ease-smooth) both; }
 }
 
 html,
@@ -308,44 +203,11 @@ body {
   }
 }
 
-/* Keep portals and exported reports in the theme of their host. The console owns
-   its palette and density, so it only loads the component styles from the package. */
+/* The console uses compact controls; the public package also supports comfortable density. */
 :root, .report-theme-light {
-  --picus-bg: var(--color-bg);
-  --picus-panel: var(--color-panel);
-  --picus-panel-2: var(--color-panel-2);
-  --picus-line: var(--color-line);
-  --picus-line-strong: var(--color-line-strong);
-  --picus-fg: var(--color-fg);
-  --picus-muted: var(--color-muted);
-  --picus-dim: var(--color-dim);
-  --picus-brand: var(--color-brand);
-  --picus-accent: var(--color-accent);
-  --picus-on-accent: var(--color-on-accent);
-  --picus-accent-fg: var(--color-accent-fg);
-  --picus-accent-soft: var(--color-accent-soft);
-  --picus-accent-text: var(--color-accent-text);
-  --picus-selected: var(--color-selected);
-  --picus-ok: var(--color-ok);
-  --picus-ok-soft: var(--color-ok-soft);
-  --picus-ok-line: var(--color-ok-line);
-  --picus-bad: var(--color-bad);
-  --picus-bad-soft: var(--color-bad-soft);
-  --picus-bad-line: var(--color-bad-line);
-  --picus-bad-text: var(--color-bad-text);
-  --picus-warn: var(--color-warn);
-  --picus-warn-soft: var(--color-warn-soft);
-  --picus-info: var(--color-info);
-  --picus-info-soft: var(--color-info-soft);
-  --picus-font: var(--font-sans);
-  --picus-mono: var(--font-mono);
   --picus-radius: 7px;
   --picus-control-height: var(--control-height);
   --picus-row-height: var(--row-height);
-  --picus-fast: var(--motion-fast);
-  --picus-base: var(--motion-base);
-  --picus-ease: var(--ease-smooth);
-  --picus-focus: var(--color-accent-fg);
 }
 
 /* Shared defaults stay below utilities so callers can opt into a denser row or a different surface. */
@@ -607,10 +469,10 @@ body {
 @keyframes ui-pop-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
-@keyframes ui-drawer-in { from { transform: translateX(100%); } }
-@keyframes ui-drawer-out { to { transform: translateX(100%); } }
-@keyframes ui-drawer-left-in { from { transform: translateX(-100%); } }
-@keyframes ui-drawer-left-out { to { transform: translateX(-100%); } }
+@keyframes ui-drawer-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes ui-drawer-out { to { opacity: 0; transform: translateX(12px); } }
+@keyframes ui-drawer-left-in { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes ui-drawer-left-out { to { opacity: 0; transform: translateX(-12px); } }
 
 .ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
 .ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
@@ -621,6 +483,11 @@ body {
 .ui-pop[data-side='top'][data-state='delayed-open'],
 .ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
 .ui-pop[data-state='closed'] { animation: ui-pop-out var(--motion-fast) ease-in; }
+
+@keyframes dialog-arrive { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes dialog-depart { to { opacity: 0; transform: translateY(3px) scale(.99); } }
+.ui-dialog.ui-pop[data-state='open'] { animation: dialog-arrive var(--motion-base) var(--ease-smooth); }
+.ui-dialog.ui-pop[data-state='closed'] { animation: dialog-depart var(--motion-fast) ease-in; }
 
 /* The side drawer: slides in a little slower than it leaves. */
 .ui-drawer[data-state='open'] { animation: ui-drawer-in var(--motion-slow) var(--ease-smooth); }
@@ -637,6 +504,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .ui-overlay,
+  .ui-dialog.ui-pop,
   .ui-pop,
   .ui-drawer,
   .ui-toast { animation: none !important; transition: none !important; }
@@ -830,14 +698,14 @@ body {
    opens and closes: the width eases, the page gives way and takes the room back in step, and the
    panel, held to the column's right edge, rides out with it. The column is hidden after the
    dock-out animation (or a timer, for a page in the background, where animations do not run). */
-@keyframes dock-in { from { opacity: 0.5; transform: translateX(100%); } }
-@keyframes dock-out { to { opacity: 0.5; transform: translateX(100%); } }
-@keyframes dock-fade-in { from { opacity: 0.4; } }
-@keyframes dock-fade-out { to { opacity: 0.4; } }
+@keyframes dock-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes dock-out { to { opacity: 0; transform: translateX(12px); } }
+@keyframes dock-fade-in { from { opacity: 0; } }
+@keyframes dock-fade-out { to { opacity: 0; } }
 .assistant-dock[data-state='open'] { animation: dock-in var(--motion-slow) var(--ease-smooth) both; }
-.assistant-dock[data-state='closed'] { animation: dock-out var(--motion-slow) var(--ease-smooth) both; }
+.assistant-dock[data-state='closed'] { pointer-events: none; animation: dock-out var(--motion-base) ease-in both; }
 @media (width >= 1600px) {
-  .assistant-column { transition: width var(--motion-slow) var(--ease-smooth); }
+  .assistant-column { transition: width var(--motion-base) var(--ease-smooth); }
   @starting-style { .assistant-column { width: 0; } }
   .assistant-dock[data-state='open'] { animation-name: dock-fade-in; }
   .assistant-dock[data-state='closed'] { animation-name: dock-fade-out; }

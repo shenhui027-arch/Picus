@@ -48,6 +48,7 @@ type Host struct {
 
 	mu        sync.Mutex
 	container ContainerInfo
+	usage     containerSampler
 }
 
 type InitInfo struct {

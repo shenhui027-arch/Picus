@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
+import { RangePick } from '../../ui/chart/RangePick';
 import { formatDuration, formatTime } from './common';
 import type { TraceSummary } from './tracesApi';
 
@@ -116,7 +117,6 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
   const timeZone = useTimezone();
   const hostRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -139,40 +139,11 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
   const clock = (ms: number) => formatTime(ms, timeZone, seconds ? 'time' : 'minute');
   const { plot, strip } = layout;
   const tallest = Math.max(1, ...layout.bars.map(bar => bar.total));
-  const clampX = (x: number) => Math.min(plot.right, Math.max(plot.left, x));
-  const timeAt = (x: number) => layout.span[0] + ((x - plot.left) / Math.max(1, plot.right - plot.left)) * (layout.span[1] - layout.span[0]);
-  const localX = (clientX: number) => clientX - (hostRef.current?.getBoundingClientRect().left ?? 0);
 
   return (
-    <div ref={hostRef} className="relative w-full select-none" style={{ height }}>
+    <div ref={hostRef} className="relative w-full cursor-crosshair select-none" style={{ height }}>
       {width > 0 && (
         <svg width={width} height={height} role="img" aria-label={t('traces.overview.chart')} className="block">
-          {onBrush && (
-            <rect
-              x={plot.left}
-              y={plot.top}
-              width={plot.right - plot.left}
-              height={strip.top + strip.height - plot.top}
-              fill="transparent"
-              className="cursor-crosshair"
-              onPointerDown={event => {
-                event.currentTarget.setPointerCapture(event.pointerId);
-                const x = clampX(localX(event.clientX));
-                setDrag({ from: x, to: x });
-              }}
-              onPointerMove={event => {
-                if (drag) setDrag({ from: drag.from, to: clampX(localX(event.clientX)) });
-              }}
-              onPointerUp={() => {
-                if (drag && Math.abs(drag.to - drag.from) > 6) {
-                  const [a, b] = [drag.from, drag.to].sort((m, n) => m - n);
-                  onBrush(timeAt(a), timeAt(b));
-                }
-                setDrag(null);
-              }}
-              onPointerCancel={() => setDrag(null)}
-            />
-          )}
           {layout.bars.map((bar, index) =>
             bar.total === 0 ? null : (
               <g key={index} className="pointer-events-none">
@@ -196,16 +167,6 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
                 )}
               </g>
             ),
-          )}
-          {drag && Math.abs(drag.to - drag.from) > 1 && (
-            <rect
-              x={Math.min(drag.from, drag.to)}
-              y={plot.top}
-              width={Math.abs(drag.to - drag.from)}
-              height={strip.top + strip.height - plot.top}
-              className="pointer-events-none fill-accent-fg/15 stroke-accent-fg/60"
-              strokeWidth={1}
-            />
           )}
           {layout.yTicks.map(tick => (
             <g key={tick.ms} className="pointer-events-none">
@@ -245,10 +206,27 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
           })}
         </svg>
       )}
+      {width > 0 && traces.length > 0 && (
+        <RangePick source="trace-scatter" title={t('traces.overview.chart')} timeZone={timeZone}
+          start={layout.span[0]} end={layout.span[1]} zoom={onBrush}
+          style={{ left: plot.left, top: plot.top, width: plot.right - plot.left, height: strip.top + strip.height - plot.top }}
+          summarize={(from, to) => {
+            const samples = traces.filter(trace => trace.start >= from && trace.start <= to);
+            if (!samples.length) return '';
+            const slowest = samples.reduce((current, next) => next.duration_ms > current.duration_ms ? next : current);
+            return [
+              t('traces.overview.sampleOnly', { count: samples.length }),
+              t('traces.overview.failedInSample', { count: samples.filter(trace => trace.error_count > 0).length }),
+              `${t('traces.overview.slowestInSample')} ${formatDuration(slowest.duration_ms)}`,
+              slowest.root_service, slowest.root_name, slowest.trace_id,
+            ].filter(Boolean).join(' · ');
+          }}
+        />
+      )}
       {active && (
         <div
           role="presentation"
-          className="pointer-events-none absolute z-10 max-w-[280px] rounded-lg border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-lg shadow-black/30"
+          className="pointer-events-none absolute z-10 max-w-[280px] rounded-lg border border-line-strong bg-panel px-2.5 py-1.5 text-xs shadow-float"
           style={{
             top: Math.max(4, active.y - active.r - 62),
             ...(active.x > width / 2 ? { right: width - active.x + 10 } : { left: active.x + 10 }),

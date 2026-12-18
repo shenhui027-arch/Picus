@@ -16,7 +16,7 @@ export function ClusterDialog({ open, cluster, onClose }: { open: boolean; clust
   const count = useOpenCount(open);
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent title={cluster ? t('form.editTitle', { name: cluster.name }) : t('form.addTitle')} size="lg" align="top">
+      <DialogContent title={cluster ? t('form.editTitle', { name: cluster.name }) : t('form.addTitle')} size="lg">
         <ClusterForm key={count} cluster={cluster} onDone={onClose} />
       </DialogContent>
     </Dialog>

@@ -5,12 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
 import { ApiError } from '../../lib/api';
-import type { PageSubject } from '../../lib/assistantDock';
+import { assistantDock, type DockPrompt, type PageSubject, type TrendAttachment } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
-import { editSelections, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { editSelections, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
@@ -91,8 +91,17 @@ interface Pending {
 interface ComposerDraft {
   text: string;
   selections?: FollowupSelection[];
+  trends?: TrendAttachment[];
   overflow?: boolean;
   template?: PageTemplate | null;
+}
+
+function attachTrends(current: ComposerDraft, items: TrendAttachment[]): ComposerDraft {
+  const unique = new Map(current.trends?.map(item => [item.key, item]));
+  for (const item of items) unique.set(item.key, item);
+  const room = maxFollowups - (current.selections?.length ?? 0);
+  const trends = [...unique.values()].slice(0, room);
+  return { ...current, trends: trends.length ? trends : undefined, overflow: unique.size > room };
 }
 
 const retryable = new Set(['failed', 'stopped', 'limit']);
@@ -128,7 +137,7 @@ interface ChatProps {
   subject?: PageSubject | null;
   onDismissSubject?: () => void;
   /** Text to place in the input (never sent on its own); applied whenever `seq` changes. */
-  prompt?: { seq: number; text: string } | null;
+  prompt?: DockPrompt | null;
   /** Optional template key pre-selected from URL (?template=...). */
   initialTemplateKey?: string;
   onTemplateConsumed?: () => void;
@@ -173,12 +182,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
 
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
-  const { text: draft, selections, overflow, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
+  const { text: draft, selections, trends, overflow, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
       const next = new Map(previous);
       const value = change(previous.get(target) ?? { text: '' });
-      if (value.text || value.selections?.length || value.template) next.set(target, value);
+      if (value.text || value.selections?.length || value.trends?.length || value.template) next.set(target, value);
       else next.delete(target);
       return next;
     });
@@ -220,13 +229,13 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     if (!id || idRef.current !== id) return;
     updateDraft(current => {
       const next = editSelections(current.selections ?? [], source, replace);
-      if (!next) return { ...current, overflow: true };
+      if (!next || next.length + (current.trends?.length ?? 0) > maxFollowups) return { ...current, overflow: true };
       return { ...current, selections: next.length ? next : undefined, overflow: false };
     });
     setSendError(null);
   }, [id, updateDraft]);
   const clearSources = () => {
-    updateDraft(current => ({ ...current, selections: undefined, overflow: false }));
+    updateDraft(current => ({ ...current, selections: undefined, trends: undefined, overflow: false }));
     setSendError(null);
     inputRef.current?.focus({ preventScroll: true });
   };
@@ -313,13 +322,20 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   useEffect(() => {
     if (!prompt || prompt.seq === placedRef.current) return;
     placedRef.current = prompt.seq;
-    updateDraft(current => ({ ...current, text: prompt.text, selections: undefined, overflow: false }));
+    if ('trends' in prompt) {
+      const items = assistantDock.takeTrends(prompt, id);
+      if (!items) return;
+      updateDraft(current => attachTrends(current, items));
+    } else {
+      updateDraft(current => ({ ...current, text: prompt.text, selections: undefined, trends: undefined, overflow: false }));
+    }
+    setSendError(null);
     const element = inputRef.current;
     if (!element) return;
     element.focus({ preventScroll: true });
     // After the draft has rendered, put the caret at its end.
     requestAnimationFrame(() => element.setSelectionRange(element.value.length, element.value.length));
-  }, [prompt, inputRef]);
+  }, [prompt, inputRef, id, updateDraft]);
 
   const enabled = (models.data?.items ?? []).filter(model => model.enabled);
   const defaultId = models.data?.defaults.chat ?? null;
@@ -446,7 +462,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const activeTpl = manual ? selectedTemplate : null;
     const sources = manual ? selections : undefined;
     const refs = sources?.map(item => item.ref);
-    const outgoingText = text;
+    const attached = manual ? trends : undefined;
+    const outgoingText = attached ? [text, ...attached.map(item => [item.label, item.detail].filter(Boolean).join(' · '))].join('\n\n') : text;
+    if (attached && outgoingText && [...outgoingText].length > 8000) {
+      setSendError(t('errors.selection_too_large'));
+      return;
+    }
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -473,7 +494,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = manual && !refs && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = manual && !refs && !attached && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (refs) options.selections = refs;
     if (context) options.context = context;
     try {
@@ -485,8 +506,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           controller.abort();
           void discardConversation(convId).catch(() => undefined);
           if (text !== null && !uiAction) {
-            if (mine() && idRef.current === undefined) setDraft(current => (current === '' ? text : current));
-            else strandedRef.current = text;
+            if (mine() && idRef.current === undefined) {
+              updateDraft(current => attachTrends({ ...current, text: current.text || text }, attached ?? []));
+            } else strandedRef.current = text;
           }
           return;
         }
@@ -538,15 +560,16 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     } finally {
       // A refusal or a stream that ended before start never acknowledged this draft.
       if (manual && replyId === null && !controller.signal.aborted && mine()) {
-        updateDraft(current => ({
+        updateDraft(current => attachTrends({
           text: current.text && current.text !== draft ? [draft, current.text].join('\n') : draft,
           selections: current.selections ?? sources,
           template: current.template ?? activeTpl,
-        }), convId);
-      } else if (sources && replyId === null && idRef.current !== convId) {
+          trends: attached,
+        }, current.trends ?? []), convId);
+      } else if ((sources || attached) && replyId === null && idRef.current !== convId && id !== undefined) {
         // Navigation canceled the request. Never overwrite a newer draft or populate the new chat.
-        updateDraft(current => current.text || current.selections || current.template ? current
-          : { text: draft, selections: sources, template: activeTpl }, convId);
+        updateDraft(current => current.text || current.selections || current.trends || current.template ? current
+          : { text: draft, selections: sources, trends: attached, template: activeTpl }, convId);
       }
       if (convId !== undefined && replyId !== null) {
         // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
@@ -617,7 +640,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
   const unavailable = id !== undefined && messages.length === 0 && (notFound || detail.isError);
   const title = detail.data?.conversation.title || t('newConversation');
-  const canNew = id !== undefined || draft !== '';
+  const canNew = id !== undefined || draft !== '' || !!trends;
   const startNew = () => {
     setDrafts(previous => {
       const next = new Map(previous);
@@ -745,7 +768,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               tabIndex={follow.atBottom ? -1 : 0}
               aria-hidden={follow.atBottom}
               onClick={() => follow.toBottom()}
-              className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-panel text-muted shadow-lg shadow-code-bg/60 motion-base transition-[opacity,transform,color] hover:text-fg ${
+              className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-float text-muted shadow-float motion-base transition-[opacity,transform,color] hover:text-fg ${
                 follow.atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'opacity-100'
               }`}
             >
@@ -790,11 +813,20 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
               }}
               selections={selections}
+              trends={trends}
+              onRemoveTrend={key => {
+                updateDraft(current => {
+                  const remaining = current.trends?.filter(item => item.key !== key);
+                  return { ...current, trends: remaining?.length ? remaining : undefined, overflow: false };
+                });
+                setSendError(null);
+                inputRef.current?.focus({ preventScroll: true });
+              }}
               selectionOverflow={overflow}
               onRemoveSelection={ref => selectSource(null, ref)}
               onClearSelections={clearSources}
-              subject={selections ? null : subject}
-              lastSubject={selections ? null : lastSubject}
+              subject={selections || trends ? null : subject}
+              lastSubject={selections || trends ? null : lastSubject}
               onDismissSubject={onDismissSubject}
               templates={templateItems}
               template={selectedTemplate}
@@ -804,7 +836,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               onSend={() => void reply(draft.trim())}
               onOpenTools={() => showContext(true, true)}
               onStop={stop}
-              onSteer={busy && !selections && !(pending?.selections && !live) ? steer : undefined}
+              onSteer={busy && !selections && !trends && !(pending?.selections && !live) ? steer : undefined}
             />
             {centered && !missing && <Examples onPick={pick} />}
           </div>

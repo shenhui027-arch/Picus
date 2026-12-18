@@ -78,7 +78,7 @@ export function FindBar({ pane, focusKey, seed, ns = 'terminalWorkspace', classN
   return (
     <div
       role="search"
-      className={cx('ui-reveal absolute right-3 top-8 z-30 flex h-9 items-center gap-0.5 rounded-lg border border-line-strong bg-panel pl-2 pr-1 shadow-xl shadow-black/50', className)}
+      className={cx('ui-reveal absolute right-3 top-8 z-30 flex h-9 items-center gap-0.5 rounded-lg border border-line-strong bg-panel pl-2 pr-1 shadow-float', className)}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); onClose(); }
       }}

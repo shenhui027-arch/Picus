@@ -4,6 +4,8 @@ import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { formatDuration, formatTime, type TimeRange } from './common';
 import type { ApmHeatmapBucket } from './apmApi';
+import { usePaletteKey } from '../../ui/useColorMode';
+import { RangePick } from '../../ui/chart/RangePick';
 import { readChartTheme, type ChartTheme } from '../../ui/chart/theme';
 
 interface LatencyCell extends TimeRange {
@@ -55,9 +57,10 @@ export function latencyCellPaint(theme: Pick<ChartTheme, 'panel2' | 'accent'>, c
 
 /**
  * Duration-bucket × time-slot heatmap backed by Canvas. Clicking a cell triggers `onSelectCell`
- * (e.g. jump to Traces for that bucket), and dragging horizontally triggers `onZoom`.
+ * (e.g. jump to Traces for that bucket). A horizontal selection offers zoom separately.
  */
 export function LatencyHeatmap({
+  subject,
   buckets,
   window: sampleWindow,
   stepSec,
@@ -65,6 +68,7 @@ export function LatencyHeatmap({
   onZoom,
   onSelectCell,
 }: {
+  subject?: string;
   buckets: ApmHeatmapBucket[];
   window: [number, number];
   stepSec: number;
@@ -74,10 +78,10 @@ export function LatencyHeatmap({
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const palette = usePaletteKey();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<HoveredCell | null>(null);
-  const [drag, setDrag] = useState<{ startX: number; currentX: number } | null>(null);
 
   const grid = useMemo(() => buildLatencyGrid(buckets, sampleWindow, stepSec), [buckets, sampleWindow, stepSec]);
 
@@ -171,7 +175,7 @@ export function LatencyHeatmap({
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
+  }, [palette, grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
 
   const locateCell = (clientX: number, clientY: number): HoveredCell | null => {
     const wrap = wrapRef.current;
@@ -200,60 +204,32 @@ export function LatencyHeatmap({
     <div className="px-3 pb-3 pt-2">
       <div
         ref={wrapRef}
-        className={`relative select-none ${onZoom ? 'cursor-crosshair' : ''}`}
+        className="relative cursor-crosshair select-none"
         style={{ height }}
-        onMouseDown={e => {
-          if (!onZoom || e.button !== 0) return;
-          const rect = wrapRef.current?.getBoundingClientRect();
-          if (!rect) return;
-          setDrag({ startX: e.clientX - rect.left, currentX: e.clientX - rect.left });
-        }}
-        onMouseMove={e => {
-          const rect = wrapRef.current?.getBoundingClientRect();
-          if (drag && rect) {
-            setDrag({ startX: drag.startX, currentX: e.clientX - rect.left });
-          }
-          setHover(locateCell(e.clientX, e.clientY));
-        }}
-        onMouseUp={e => {
-          if (!drag) return;
-          const wrap = wrapRef.current;
-          if (!wrap) return;
-          const rect = wrap.getBoundingClientRect();
-          const x0 = Math.min(drag.startX, e.clientX - rect.left);
-          const x1 = Math.max(drag.startX, e.clientX - rect.left);
-          setDrag(null);
-          if (x1 - x0 >= 8 && onZoom) {
-            const start = grid.columns[columnAt(x0, wrap.clientWidth)].start;
-            const end = grid.columns[columnAt(x1, wrap.clientWidth)].end;
-            if (end > start) onZoom({ start, end });
-            return;
-          }
-          if (x1 - x0 < 5) selectCell(e.clientX, e.clientY);
-        }}
-        onClick={e => {
-          if (!onZoom && onSelectCell) selectCell(e.clientX, e.clientY);
-        }}
-        onMouseLeave={() => {
-          setHover(null);
-          setDrag(null);
-        }}
+        onMouseMove={e => setHover(locateCell(e.clientX, e.clientY))}
+        onClick={e => selectCell(e.clientX, e.clientY)}
+        onMouseLeave={() => setHover(null)}
       >
         <canvas ref={canvasRef} role="img" aria-label={t('apm.charts.heatmap')} className="chart-wipe block h-full w-full" />
-        {drag && Math.abs(drag.currentX - drag.startX) >= 6 && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute top-2 bottom-[26px] border border-accent-fg bg-accent/15"
-            style={{
-              left: Math.max(pad.left, Math.min(drag.startX, drag.currentX)),
-              width: Math.abs(drag.currentX - drag.startX),
-            }}
-          />
-        )}
-        {hover && !drag && (
+        <RangePick source={`latency:${subject ?? ''}`} title={[subject, t('apm.charts.heatmap')].filter(Boolean).join(' · ')}
+          style={pad} timeZone={timeZone} start={grid.columns[0].start * 1000} end={grid.columns.at(-1)!.end * 1000}
+          step={stepSec * 1000} zoom={onZoom && ((from, to) => onZoom({ start: from / 1000, end: to / 1000 }))}
+          summarize={(from, to) => {
+            const first = Math.round((from / 1000 - grid.columns[0].start) / stepSec);
+            const last = Math.round((to / 1000 - grid.columns[0].start) / stepSec);
+            return grid.rows.flatMap(row => {
+              const values = row.counts.slice(first, last).filter(v => v != null);
+              if (!values.length) return [];
+              const bucket = row.maxMs == null ? `>${formatDuration(row.minMs)}` : `${formatDuration(row.minMs)} – ${formatDuration(row.maxMs)}`;
+              const count = formatNumber(values.reduce((sum, value) => sum + value, 0), { maximumSignificantDigits: 4 });
+              return [`${bucket} · ${t('apm.heatmap.count')} ${count} (${values.length}/${last - first})`];
+            }).join('\n');
+          }}
+        />
+        {hover && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-20 w-48 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-1.5 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-48 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-1.5 text-[11px] shadow-float backdrop-blur-sm"
             style={{
               top: Math.max(4, Math.min(hover.py - 12, Math.max(8, height - 76))),
               ...(flipLeft ? { right: Math.max(8, wrapWidth - hover.px + 12) } : { left: Math.min(hover.px + 12, Math.max(8, wrapWidth - 200)) }),

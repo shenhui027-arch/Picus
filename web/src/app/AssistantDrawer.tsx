@@ -143,7 +143,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
         onAnimationEnd={event => {
           if (event.target === event.currentTarget && event.animationName.endsWith('-out')) setShown(false);
         }}
-        className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-2xl max-dock:shadow-black/60 dock:w-[440px]"
+        className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-modal dock:w-[440px]"
       >
         <ErrorBoundary variant="drawer" resetKey={pathname} onClose={close}>
           <Suspense

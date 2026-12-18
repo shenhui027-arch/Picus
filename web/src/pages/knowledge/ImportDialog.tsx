@@ -49,7 +49,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     // Closing is refused while the upload is running.
     <Dialog open onOpenChange={open => !open && !busy && onClose()}>
       <DialogContent size="lg" title={t('import.title')} onEscapeKeyDown={event => busy && event.preventDefault()} onInteractOutside={event => event.preventDefault()}>
-        <div className="flex min-h-0 flex-col gap-4">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain">
           {!result && (
             <>
               <div
@@ -67,7 +67,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               </div>
 
               {files.length > 0 && (
-                <ul aria-label={t('import.selectedFiles')} className="m-0 flex max-h-44 list-none flex-col overflow-y-auto rounded-lg border border-line p-0">
+                <ul aria-label={t('import.selectedFiles')} className="m-0 flex shrink-0 list-none flex-col rounded-lg border border-line p-0">
                   {files.map((file, index) => (
                     <li key={`${file.name}-${index}`} className="flex items-center gap-2 border-t border-panel-2 px-3 py-1.5 text-[13px] first:border-t-0">
                       <span className="min-w-0 flex-1 truncate">{file.webkitRelativePath || file.name}</span>
@@ -118,7 +118,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           {result && (
             <div className="ui-reveal flex flex-col gap-2" role="status">
               <p className="text-sm font-semibold">{t('import.summary', { imported: result.imported, failed: result.failed })}</p>
-              <ul className="m-0 flex max-h-72 list-none flex-col overflow-y-auto rounded-lg border border-line p-0">
+              <ul className="m-0 flex shrink-0 list-none flex-col rounded-lg border border-line p-0">
                 {result.items.map((item, index) => (
                   <li key={`${item.file}-${index}`} className="flex flex-col gap-0.5 border-t border-panel-2 px-3 py-2 text-[13px] leading-5 first:border-t-0">
                     {item.ok && item.document ? (

@@ -57,11 +57,11 @@
 .signin-secret button { position: absolute; right: 6px; top: 50%; translate: 0 -50%; }
 
 .signin-showcase {
-  --sc-deep: color-mix(in srgb, var(--color-fg) 40%, #261e44);
-  --sc-tint: #ac98ff;
-  --sc-warm: #ff8146;
-  --sc-sun: #ffc233;
-  --sc-paper: #f4f1ff;
+  --sc-deep: color-mix(in srgb, var(--color-fg) 40%, var(--picus-ink));
+  --sc-tint: var(--color-brand);
+  --sc-warm: var(--color-bad);
+  --sc-sun: var(--color-warn);
+  --sc-paper: var(--picus-paper);
   --sc-link: var(--color-line);
   --sc-estate: var(--color-line-strong);
   --sc-skeleton: var(--color-line);
@@ -91,7 +91,7 @@
 }
 .sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .sc-scene.sc-on, .sc-saying.sc-on { opacity: 1; }
-.sc-bird-head .sc-deep { fill: #261e44; }
+.sc-bird-head .sc-deep { fill: var(--picus-ink); }
 .sc-bird { position: absolute; top: 21%; right: calc(100% - 3px); width: 19%; overflow: visible; }
 .sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
 .sc-deep { fill: var(--sc-deep); }

@@ -644,8 +644,8 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
 
     // Status off omits warn/bad hex colors.
     const cleanSvg = archToSvg(arch, baseExportOptions({ showStatus: false }));
-    expect(cleanSvg).not.toContain('#c62828');
-    expect(cleanSvg).not.toContain('#b45309');
+    expect(cleanSvg).not.toContain(archPalette('light').bad);
+    expect(cleanSvg).not.toContain(archPalette('light').warn);
   });
 
   it('exports valid draw.io XML with native container hierarchy and endpoint-bound edges', () => {
@@ -715,8 +715,8 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
 
     // showStatus: false strips warn/bad colors.
     const cleanXml = archToDrawio(arch, baseExportOptions({ format: 'drawio', showStatus: false }));
-    expect(cleanXml).not.toContain('#c62828');
-    expect(cleanXml).not.toContain('#b45309');
+    expect(cleanXml).not.toContain(archPalette('light').bad);
+    expect(cleanXml).not.toContain(archPalette('light').warn);
   });
 
   it('exports light and dark SVG and draw.io with tier identification colors, status shapes, and zero external refs', () => {

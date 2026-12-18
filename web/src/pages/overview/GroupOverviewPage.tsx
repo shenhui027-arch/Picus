@@ -246,7 +246,7 @@ function ModuleCard({
   return (
     <OverviewCard
       to={to}
-      visual={segments ? <StackBar segments={segments} /> : live && item.key === 'skills' ? <SkillsEnabled /> : null}
+      visual={segments ? <StackBar subject={t(item.labelKey)} segments={segments} /> : live && item.key === 'skills' ? <SkillsEnabled /> : null}
       icon={item.icon}
       label={t(item.labelKey)}
       badge={badge}

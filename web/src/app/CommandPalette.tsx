@@ -277,7 +277,7 @@ export function CommandPalette({ user }: { user: User }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={next => (next ? commandPalette.open() : commandPalette.close())}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/45" />
+        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onOpenAutoFocus={event => {

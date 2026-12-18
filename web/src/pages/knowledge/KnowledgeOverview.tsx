@@ -103,7 +103,7 @@ export function KnowledgeOverview() {
               value={s ? formatNumber(docs) : '—'}
               unit={s ? t('overview.docUnit') : undefined}
               live={docs > 0}
-              visual={docs > 0 && <Donut segments={typeSegments} size={52} />}
+              visual={docs > 0 && <Donut subject={t('overview.composition')} segments={typeSegments} size={52} />}
               detail={
                 !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
               }
@@ -136,7 +136,7 @@ export function KnowledgeOverview() {
               value={repos.data ? repoItems.length : '—'}
               unit={repos.data ? t('overview.repoUnit') : undefined}
               live={repoItems.length > 0}
-              visual={repoItems.length > 0 && <Donut segments={repoSegments} size={52} />}
+              visual={repoItems.length > 0 && <Donut subject={t('tabs.repos')} segments={repoSegments} size={52} />}
               detail={repos.data && repoItems.length === 0 ? t('repos.empty') : repoItems.map(repo => repo.name).join(' · ')}
               footer={lastSynced ? <>{t('overview.lastSynced')} · <Ago at={lastSynced} timezone={timezone} /></> : null}
               action={t('common:overview.enter')}
@@ -170,7 +170,7 @@ export function KnowledgeOverview() {
                       <TypeBadge type={doc.type} />
                     </TagCell>
                     <span className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{doc.title}</span>
+                      <span className="min-w-0 flex-1 text-[13px] text-fg [overflow-wrap:anywhere] max-sm:line-clamp-3 sm:truncate">{doc.title}</span>
                       {needsReview(doc) && <StatusPill tone="warn">{t('list.stats.needsReview')}</StatusPill>}
                       <span className="hidden shrink-0 items-center gap-1 md:flex"><AttrTags doc={doc} /></span>
                     </span>
@@ -185,17 +185,17 @@ export function KnowledgeOverview() {
         <div className={`min-w-0 flex-col gap-4 ${docs > 0 || repoItems.length > 0 ? 'flex' : 'hidden'}`}>
           {docs > 0 && s && (
             <Panel title={t('overview.composition')}>
-              <div className="flex items-center gap-5 px-4 py-3">
-                <Donut segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
-                <ul className="-my-1 flex min-w-0 flex-1 flex-col">
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-4 p-3">
+                <Donut subject={t('overview.composition')} segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
+                <ul className="-my-1 flex min-w-0 flex-[1_1_180px] flex-col">
                   {docTypes.map(type => (
                     <li key={type}>
                       <Link
                         to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
-                        className="motion-fast -mx-2 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
+                        className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
                       >
                         <span className="size-2 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
-                        <span className="flex-1 truncate text-muted">{t(`type.${type}`)}</span>
+                        <span className="min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">{t(`type.${type}`)}</span>
                         <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
                         <span className="w-14 text-right text-xs tabular-nums text-dim">{formatPercent(s.by_type[type] / docs)}</span>
                       </Link>

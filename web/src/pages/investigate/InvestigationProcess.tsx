@@ -1,10 +1,11 @@
-import { ChevronDown, ChevronUp, LoaderCircle } from 'lucide-react';
-import { Suspense, useEffect, useId, useState } from 'react';
+import { ChevronRight, ChevronUp, LoaderCircle, Sparkles } from 'lucide-react';
+import { Suspense, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatPercent } from '../../lib/format';
 import { formatTokens } from '../../lib/tokens';
-import { BlockError, Expand, SkeletonRows } from '../../ui';
+import { BlockError, Button, Dialog, DialogContent, SkeletonRows } from '../../ui';
 import { failedStep } from '../assistant/activity';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { retryParams } from '../assistant/retry';
@@ -20,6 +21,7 @@ type Pages = ReturnType<typeof useStepPages>;
 
 interface ProcessProps {
   report: Report;
+  actionHost?: HTMLElement | null;
   onStepsChange?: (steps: Step[] | undefined) => void;
 }
 
@@ -39,7 +41,7 @@ function LiveProgress({ report, pages }: { report: Report; pages: Pages }) {
 
   return (
     <span role="status" className="process-live-status">
-      <LoaderCircle size={14} aria-hidden className="shrink-0 animate-spin" />
+      <LoaderCircle size={14} aria-hidden className="shrink-0 motion-safe:animate-spin" />
       <span className="min-w-0 flex-1 font-medium text-fg">
         {label}{!report.retry && running.length > 1 && ` (+${running.length - 1})`}
       </span>
@@ -53,14 +55,14 @@ function LiveProgress({ report, pages }: { report: Report; pages: Pages }) {
   );
 }
 
-function RunFacts({ report }: { report: Report }) {
+function RunFacts({ report, detailed }: { report: Report; detailed?: boolean }) {
   const { t } = useTranslation('investigate');
   const gaps = (report.gaps?.length ?? 0) + (report.system_gaps?.length ?? 0);
   const duration = report.duration_ms > 0 || (report.started_at && report.duration_ms === 0) ? formatSpan(report.duration_ms) : '—';
   return (
     <>
-      <span>{t('panel.statEvidence')} <b>{report.evidence?.length ?? 0}</b></span>
-      <span className={gaps > 0 ? 'text-warn' : undefined}>{t('panel.statGaps')} <b>{gaps}</b></span>
+      {detailed && <span>{t('panel.statEvidence')} <b>{report.evidence?.length ?? 0}</b></span>}
+      {detailed && <span className={gaps > 0 ? 'text-warn' : undefined}>{t('panel.statGaps')} <b>{gaps}</b></span>}
       <span>{t('panel.statCalls')} <b>{report.tool_calls ?? '—'}</b></span>
       <span>{t('panel.statDuration')} <b>{duration}</b></span>
       {report.model_name && <span className="process-model truncate" title={t('modelName', { name: report.model_name })}>{report.model_name}</span>}
@@ -113,7 +115,6 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
   const loading = <SkeletonRows rows={2} label={t('processLoading')} />;
   return (
     <div className="process-timeline">
-      {!live && <strong className="text-[13px] font-semibold">{t('panel.process')}</strong>}
       {pages.isPending && loading}
       {pages.error && (
         <BlockError message={t('processFailed', { message: pages.error.message })} retryLabel={t('retry')} onRetry={pages.retry} className="px-0 py-2" />
@@ -125,7 +126,7 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
           onClick={pages.loadEarlier}
           className="motion-fast inline-flex min-h-7 items-center gap-1.5 self-start rounded-md px-1.5 text-xs font-medium text-accent-fg transition-colors hover:bg-panel-2 disabled:opacity-60"
         >
-          {pages.loadingEarlier ? <LoaderCircle size={14} aria-hidden className="animate-spin" /> : <ChevronUp size={14} aria-hidden />}
+          {pages.loadingEarlier ? <LoaderCircle size={14} aria-hidden className="motion-safe:animate-spin" /> : <ChevronUp size={14} aria-hidden />}
           {t('processEarlier', { count: earlier })}
         </button>
       )}
@@ -146,42 +147,57 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
   );
 }
 
-function ProcessRun({ report, onStepsChange }: ProcessProps) {
+function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
   const { t } = useTranslation('investigate');
   const live = report.status === 'investigating';
   const purged = report.process_purged_at != null;
-  const [open, setOpen] = useState(live);
-  const cacheRate = !live && report.input_tokens && report.cache_read_tokens != null
-    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
-  const body = useId();
+  const [open, setOpen] = useState(false);
   const pages = useStepPages(report.id, report.run_id, (live || open) && !purged, live);
   const steps = purged ? undefined : pages.data?.steps;
   useEffect(() => { onStepsChange?.(steps); }, [onStepsChange, steps]);
   useEffect(() => () => onStepsChange?.(undefined), [onStepsChange]);
 
+  const timeline = purged
+    ? <p className="m-0 text-xs text-muted">{t('processPurged')}</p>
+    : <Timeline report={report} pages={pages} live={live} />;
+  if (live) return (
+    <section className="investigation-process" aria-label={t('panel.process')} data-retrying={!!report.retry}>
+      {!purged && <LiveProgress report={report} pages={pages} />}
+      {timeline}
+    </section>
+  );
+
+  const cacheRate = report.input_tokens && report.cache_read_tokens != null
+    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
   return (
-    <section className="investigation-process" data-live={live} data-retrying={live && !!report.retry}>
-      <button type="button" aria-expanded={open} aria-controls={body} aria-description={open ? undefined : cacheRate}
-        title={live ? undefined : [t('viewProcess'), cacheRate].filter(Boolean).join(' · ')} className="process-summary" onClick={() => setOpen(!open)}>
-        {live ? <LiveProgress report={report} pages={pages} /> : <RunFacts report={report} />}
+    <Dialog open={open} onOpenChange={setOpen}>
+      {actionHost && !purged && createPortal(
+        <Button size="sm" variant="primary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <Sparkles size={14} aria-hidden />{t('viewProcess')}
+        </Button>, actionHost,
+      )}
+      <button type="button" aria-haspopup="dialog" aria-description={cacheRate}
+        title={[t('viewProcess'), cacheRate].filter(Boolean).join(' · ')} className="process-summary"
+        onClick={() => setOpen(true)}>
+        {purged ? t('processPurged') : <RunFacts report={report} />}
         <span className="process-toggle">
-          {live ? t('panel.process') : t('panel.usageEvidence')}
-          <ChevronDown size={13} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-180' : ''}`} />
+          {purged ? t('panel.usageEvidence') : t('panel.process')}
+          <ChevronRight size={13} aria-hidden />
         </span>
       </button>
-      <Expand open={open} id={body}>
-        {!live && <Usage report={report} pages={pages} cacheRate={cacheRate} />}
-        {purged
-          ? <p className="m-0 px-3 pb-3 text-xs text-muted">{t('processPurged')}</p>
-          : <Timeline report={report} pages={pages} live={live} />}
-      </Expand>
-    </section>
+      <DialogContent size="xl" className="investigation-dialog investigation-process" title={t('panel.process')}>
+        <div className="investigation-dialog-body ui-scroll">
+          <div className="process-facts"><RunFacts detailed report={report} /></div>
+          <Usage report={report} pages={pages} cacheRate={cacheRate} />
+          {timeline}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-// Remount on the final read so a running placeholder cannot be mistaken for a completed step.
 export function InvestigationProcess(props: ProcessProps) {
   const { report } = props;
   if (report.status === 'skipped' || report.status === 'queued') return null;
-  return <ProcessRun key={`${report.id}:${report.run_id}:${report.status === 'investigating'}`} {...props} />;
+  return <ProcessRun key={`${report.id}:${report.run_id}`} {...props} />;
 }

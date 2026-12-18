@@ -1,29 +1,35 @@
+import { TrendScope } from '../telemetry/TrendScope';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { InstanceNames, relationDisplayName } from './map/instanceNames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { usePageSubject } from '../../lib/assistantDock';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, Layers, Network, Plus, ScanSearch, X } from 'lucide-react';
+import { askAssistant, usePageSubject } from '../../lib/assistantDock';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Box, Boxes, ChevronDown, Container, Cpu, Globe, Layers, Network, Plus, ScanSearch, Server, Sparkles, X } from 'lucide-react';
 import { useTimezone } from '../../lib/session';
-import { Ago, AskAssistant, Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, InfoTip, ScrollFade, Spinner, StatusDot, toast, Tooltip } from '../../ui';
-import { useTelemetryConfig } from '../telemetry/common';
+import { Ago, Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, InfoTip, ScrollFade, Spinner, StatusDot, toast, Tooltip } from '../../ui';
+import { ServiceTraffic } from '../telemetry/Traffic';
+import { useTelemetryConfig, useTimeRange } from '../telemetry/common';
 import { serviceContext } from '../telemetry/serviceContext';
 import { metricsHref, observationWindow, scopedLogsHref, serverCallsQuery, serviceCallsQuery, tracesHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type ImpactItem, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { catalogEntry, useCatalog } from './catalog';
-import { ComponentPack } from './ComponentPack';
+import { iconForKey } from './icons';
+import { motionMs } from './motion';
+import { ComponentPack, MetricChart } from './ComponentPack';
+import { ResourceTrends } from './ResourceTrends';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, listText, nodeDisplayName, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
-import { goneState, impactStatusClass, layerChip, layerOrder, statusLabelKey, statusTone } from './labels';
+import { goneState, impactStatusClass, layerOrder, statusLabelKey, statusTone } from './labels';
 import { AddRelationButton, DeleteManualRelation, ManualPin } from './ManualRelation';
 import { quietTraffic } from './marks';
-import { impactTree, instanceGroups, observationState, peerBranches, type PeerBranch } from './panelGroups';
+import { impactPreview, impactTree, instanceGroups, observationState, peerBranches, serviceIdentity, type PeerBranch } from './panelGroups';
 import { familyFromProcess, looksLikeMainClass, openComponents, openProfiles } from './rules/api';
 
-const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
+const section = 'flex flex-col gap-2 border-t border-line pt-4';
 const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
 
 /** Goes to a node elsewhere on the canvas: its view and layer opened, filters that hide it let go. */
@@ -43,41 +49,63 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
   const items = impact.data.items ?? [];
   const omitted = Object.values(impact.data.omitted ?? {}).reduce((sum, count) => sum + (count ?? 0), 0);
   const { groups, children } = impactTree(items);
+  const path = impactPreview(items);
   return (
     <>
-      <p className="text-[13px] text-muted">{impactSentence(impact.data)}</p>
-      {groups.length > 0 && (
-        <ul className="divide-y divide-line/60">
-          {groups.map(([key, group]) => {
-            const first = group[0];
-            const resources = children.get(first.node.id);
-            return (
-              <li key={key}>
-                {group.length > 1 ? (
-                  <Instances subtype={first.node.subtype!} count={group.length}>
-                    {group.map(item => <li key={item.node.id}><ImpactRow item={item} onSelect={onSelect} /></li>)}
-                  </Instances>
-                ) : (
-                  <>
-                    <ImpactRow item={first} onSelect={onSelect} />
-                    {resources && (
-                      <details className="topo-resources">
-                        <summary>
-                          {(['container', 'process'] as const).map(kind => {
-                            const count = resources.filter(item => item.node.kind === kind).length;
-                            return count > 0 && <span key={kind}>{t(`impactCount.${kind}`, { count })}</span>;
-                          })}
-                          <ChevronDown size={13} aria-hidden />
-                        </summary>
-                        <ul>{resources.map(item => <li key={item.node.id}><ImpactRow item={item} onSelect={onSelect} /></li>)}</ul>
-                      </details>
-                    )}
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      {path.length > 0 && (
+        <ol className="flex flex-wrap items-center gap-y-1.5 text-xs">
+          {path.map(({ id, name, node }, index) => (
+            <li key={id} className="flex min-w-0 max-w-full items-center">
+              {index > 0 && <ArrowRight size={13} className="mx-1 shrink-0 text-dim" aria-hidden />}
+              {node ? (
+                <button type="button" onClick={() => onSelect(id, { kind: node.kind })}
+                  title={name} className="motion-fast inline-flex min-w-0 max-w-36 items-center gap-1.5 rounded-md border border-line bg-sidebar px-2 py-1 font-medium transition-colors hover:border-accent-fg hover:text-accent-fg">
+                  <StatusDot tone={statusTone[node.status]} size="xs" />
+                  <span className="truncate">{name}</span>
+                  <span className="sr-only">{t(`impactStatus.${node.status}`)}</span>
+                </button>
+              ) : (
+                <span title={name} className={`max-w-36 truncate rounded-md px-2 py-1 font-medium ${index ? 'bg-sidebar text-muted' : 'bg-accent-soft text-accent-fg'}`}>{name}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {groups.length === 0 ? <p className="text-[13px] text-muted">{impactSentence(impact.data)}</p> : (
+        <details className="topo-instances">
+          <summary>{impactSentence(impact.data)}<ChevronDown size={13} className="ml-auto shrink-0" aria-hidden /></summary>
+          <ul className="divide-y divide-line/60">
+            {groups.map(([key, group]) => {
+              const first = group[0];
+              const resources = children.get(first.node.id);
+              return (
+                <li key={key}>
+                  {group.length > 1 ? (
+                    <Instances subtype={first.node.subtype!} count={group.length}>
+                      {group.map(item => <li key={item.node.id}><ImpactRow item={item} onSelect={onSelect} /></li>)}
+                    </Instances>
+                  ) : (
+                    <>
+                      <ImpactRow item={first} onSelect={onSelect} />
+                      {resources && (
+                        <details className="topo-resources">
+                          <summary>
+                            {(['container', 'process'] as const).map(kind => {
+                              const count = resources.filter(item => item.node.kind === kind).length;
+                              return count > 0 && <span key={kind}>{t(`impactCount.${kind}`, { count })}</span>;
+                            })}
+                            <ChevronDown size={13} aria-hidden />
+                          </summary>
+                          <ul>{resources.map(item => <li key={item.node.id}><ImpactRow item={item} onSelect={onSelect} /></li>)}</ul>
+                        </details>
+                      )}
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
       )}
       {omitted > 0 && <p className="text-xs text-dim">{t('panel.more', { count: omitted })}</p>}
     </>
@@ -87,15 +115,17 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
 function ImpactRow({ item, onSelect }: { item: ImpactItem; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   const { node } = item;
-  const previous = item.path_names.at(-2);
+  const names = useContext(InstanceNames);
+  const path = item.path_names.map((name, index) => names.get(item.path[index]) ?? name);
+  const previous = path.at(-2);
   const via = item.hops > 1 && previous ? t('panel.via', { name: previous })
     : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct');
   return (
-    <Tooltip content={item.path_names.join(' → ') || nodeDisplayName(node)}>
+    <Tooltip content={path.join(' → ') || nodeDisplayName(node)}>
       <button type="button" onClick={() => onSelect(node.id, { kind: node.kind })}
         className="block w-full rounded py-1.5 text-left text-xs leading-5 hover:bg-panel-2">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="font-medium [overflow-wrap:anywhere]">{nodeDisplayName(node)}</span>
+          <span className="font-medium [overflow-wrap:anywhere]">{names.get(node.id) ?? nodeDisplayName(node)}</span>
           <span className="shrink-0 text-dim">{t(`kind.${node.kind}`)}</span>
         </span>
         <span className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
@@ -180,10 +210,6 @@ function Relations({ detail, onSelect, canOperate }: { detail: NodeDetail; onSel
   const groups = instanceGroups(peerBranches(relations));
   return (
     <div className="topo-neighbors">
-      <div className="flex w-fit max-w-full items-center gap-2 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-xs font-semibold">
-        <Network size={14} className="shrink-0 text-accent-fg" aria-hidden />
-        <span className="font-medium [overflow-wrap:anywhere]">{nodeDisplayName(detail.node)}</span>
-      </div>
       <ul>
         {groups.map(([key, group]) => {
           const rows = group.map(branch => (
@@ -207,14 +233,15 @@ function PeerRow({ branch, detail, onSelect, canOperate }: { branch: PeerBranch;
   const [expanded, setExpanded] = useState(false);
   const { node: peer, edges } = branch;
   const name = nodeDisplayName(peer);
+  const label = useContext(InstanceNames).get(peer.id) ?? name;
   const Arrow = edges.some(edge => edge.direction !== edges[0].direction) ? ArrowLeftRight
     : edges[0].direction === 'in' ? ArrowLeft : ArrowRight;
   const labels = [...new Set(edges.map(edge => edge.relation))];
   return (
     <li className="topo-branch">
-      <Arrow size={17} aria-hidden className="absolute left-0 top-2 text-accent-fg" />
-      <button type="button" className="min-w-0 text-left text-xs font-medium leading-5 [overflow-wrap:anywhere] hover:text-accent-fg hover:underline"
-        title={name} onClick={() => onSelect(peer.id, { kind: peer.kind })}>{name}</button>
+      <Arrow size={15} aria-hidden className="absolute left-0 top-2.5 text-muted" />
+      <button type="button" className="motion-fast min-w-0 text-left text-[13px] font-medium leading-5 transition-colors [overflow-wrap:anywhere] hover:text-accent-fg hover:underline"
+        title={name} onClick={() => onSelect(peer.id, { kind: peer.kind })}>{label}</button>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
         className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 rounded py-1 text-[11px] text-muted hover:text-fg">
         <span className="sr-only left-0">{name} · {t('panel.relations')}</span>
@@ -235,10 +262,10 @@ function PeerRow({ branch, detail, onSelect, canOperate }: { branch: PeerBranch;
             </Tooltip>
           );
         })}
-        <ChevronDown size={13} aria-hidden className={expanded ? 'rotate-180' : ''} />
+        <ChevronDown size={13} aria-hidden className={`motion-fast transition-transform ${expanded ? 'rotate-180' : ''}`} />
       </button>
       {expanded && (
-        <div className="w-full">
+        <div className="topo-fade-in w-full">
           {edges.map(relation => {
             const { direction } = relation;
             const ports = [relation.from_port, relation.to_port].filter(Boolean).join(' → ');
@@ -247,7 +274,7 @@ function PeerRow({ branch, detail, onSelect, canOperate }: { branch: PeerBranch;
             const manualIds = relation.manual_ids ?? [];
             const [from, to] = direction === 'out' ? [nodeDisplayName(detail.node), name] : [name, nodeDisplayName(detail.node)];
             return (
-              <div key={`${direction}-${relation.relation}-${(relation.edge_ids ?? []).join(',')}-${ports}`} className="mb-1.5 rounded-md bg-panel px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
+              <div key={`${direction}-${relation.relation}-${(relation.edge_ids ?? []).join(',')}-${ports}`} className="mb-1.5 rounded-md bg-sidebar px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {direction === 'in' ? <ArrowLeft size={13} aria-hidden /> : <ArrowRight size={13} aria-hidden />}
                   {relationLabel(relation.relation, direction)}
@@ -427,19 +454,20 @@ function UnrecognizedListeners({ attrs, canOperate }: { attrs: Record<string, un
   );
 }
 
-/** A machine's CPU on the metrics page, the way its host panel draws it; '' when the metrics source cannot show this machine. */
-function useHostCpuQuery(deviceId: number | undefined): string {
+/** A machine's CPU on the metrics page, the way its host panel draws it; undefined when the metrics source cannot show this machine. */
+function useHostCpuQuery(deviceId: number | undefined) {
   const enabled = deviceId !== undefined;
   const coverage = useQuery({ ...coverageQuery, enabled });
   const target = coverage.data && deviceId !== undefined ? deviceSelector(coverage.data, deviceId, 'host') : undefined;
   const panels = useQuery({ ...panelsQuery('host', target && 'sel' in target ? target.schema : undefined), enabled });
   const cpu = panels.data?.items.find(panel => panel.id === 'cpu');
-  return cpu && target && 'sel' in target ? withSelector(cpu.query, target.sel) : '';
+  return cpu && target && 'sel' in target ? { ...cpu, query: withSelector(cpu.query, target.sel) } : undefined;
 }
 
 function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost, focusHops, onFocusHops }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null; focusHops?: number | null; onFocusHops?: (hops: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  const label = useContext(InstanceNames).get(node.id);
   useCatalog(); // the type chip reads as the catalog says once it has arrived
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
@@ -449,16 +477,24 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   const context = serviceContext(params).toString();
   const search = context ? `?${context}` : '';
   const { interval, seconds } = observationWindow(params);
+  const { range } = useTimeRange(seconds, interval && { start: interval.from, end: interval.to });
+  const identity = serviceIdentity(detail);
+  const Icon = node.kind === 'middleware' ? iconForKey(catalogEntry(node.subtype)?.family.icon)
+    : { host: Server, service: Box, application: Boxes, container: Container, process: Cpu, external: Globe,
+      cluster: Boxes, workload: Boxes, interface: Network, network_device: Network }[node.kind];
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
   const container = typeof node.attrs?.container_name === 'string' ? node.attrs.container_name : containerId.slice(0, 12);
   // The SNMP vendor profile that classified a device: what a catalog.d override would extend.
   const profile = typeof node.attrs?.snmp_profile === 'string' ? node.attrs.snmp_profile : '';
-  const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address].filter(Boolean).join(' · ');
+  const line = [subtitleOf(node), identity?.namespace, identity?.environment, node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', container ? t('panel.inContainer', { name: container }) : '', address].filter(Boolean).join(' · ');
   // The profile that classified a device opens in its editor, with this device's system group to try.
   const openProfile = () => openProfiles({ profile, probe: { sys_object_id: attr('sys_object_id'), sys_descr: attr('description') } });
   const summary = detail.summary ?? [];
+  const rps = summary.find(item => item.key === 'rps');
+  const errors = summary.find(item => item.key === 'error_rate');
+  const p99 = summary.find(item => item.key === 'latency_p99');
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
   const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;
   const attr = (key: string) => (typeof node.attrs?.[key] === 'string' ? (node.attrs[key] as string) : '');
@@ -468,33 +504,31 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
     : node.kind === 'workload' ? `/kube/${cluster}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
       : node.kind === 'cluster' ? `/kube/${cluster}/overview` : '';
   // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
-  const identity = { namespace: attr('namespace'), environment: attr('environment') };
-  const metrics = detail.links.service
-    ? (traceMetrics ? serviceCallsQuery(traceMetrics, detail.links.service, identity.namespace, identity.environment) : '')
+  const metrics = identity
+    ? (traceMetrics ? serviceCallsQuery(traceMetrics, identity.service, identity.namespace, identity.environment) : '')
     : detail.links.device_id !== undefined
-      ? hostCpu
+      ? hostCpu?.query
       : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
         ? (traceMetrics ? serverCallsQuery(traceMetrics, node.name) : '')
         : '';
   const middlewarePage = node.kind === 'middleware' ? `/devices/middleware/${node.id}` : '';
   return (
     <>
-      <div className="flex flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-1.5 text-xs leading-5">
-          <span className={`rounded px-1.5 font-semibold ${layerChip[node.layer]}`}>{typeName(node.kind, node.subtype)}</span>
-          {/* Health is of when it was last seen: shown only while it still is. */}
-          {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(statusLabelKey(node))}</Badge>}
-          {node.presence && node.presence.state !== 'online'
-            ? <Badge tone={node.presence.state === 'disconnected' ? 'warn' : 'neutral'}>{t(`presence.state.${node.presence.state}`)}</Badge>
-            : node.presence?.new ? <Badge tone="info">{t('presence.badge.new')}</Badge> : node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
-          {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
-          {node.manual && <Badge>{t('panel.manual')}</Badge>}
-        </span>
-        <div className="flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 break-all font-mono text-base font-semibold leading-6">{nodeDisplayName(node)}</h2>
-          <AskAssistant subject={subject} />
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center gap-2.5 pr-7">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-fg"><Icon size={19} aria-hidden /></span>
+          <h2 title={label && nodeDisplayName(node)} className="min-w-0 text-lg font-semibold leading-6 tracking-tight [overflow-wrap:anywhere]">{label ?? nodeDisplayName(node)}</h2>
+          <span className="flex shrink-0 flex-col items-start gap-1 text-xs leading-5">
+            {/* Health is of when it was last seen: shown only while it still is. */}
+            {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(statusLabelKey(node))}</Badge>}
+            {node.presence && node.presence.state !== 'online'
+              ? <Badge tone={node.presence.state === 'disconnected' ? 'warn' : 'neutral'}>{t(`presence.state.${node.presence.state}`)}</Badge>
+              : node.presence?.new ? <Badge tone="info">{t('presence.badge.new')}</Badge> : node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
+          </span>
         </div>
-        <p className="text-[13px] leading-5 text-muted">
+        <p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">
+          {node.discovered && <span className="mr-1 inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
+          {node.manual && <><Badge>{t('panel.manual')}</Badge> </>}
           {line}
           {profile && (
             <>
@@ -527,25 +561,43 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
       </div>
 
-      {summary.length > 0 && (
-        <dl className="grid auto-cols-fr grid-flow-col gap-2">
+      {identity ? (
+        <ServiceTraffic {...identity} metrics={traceMetrics} seconds={seconds} interval={interval}
+          snapshot={{ rps: rps?.value, errorRate: errors?.value, errorTone: errors?.tone,
+            p99: p99?.value == null ? p99?.value : p99.value * 1000, p99Tone: p99?.tone }} />
+      ) : summary.length > 0 && (
+        <dl className="grid auto-cols-fr grid-flow-col divide-x divide-line border-t border-line pt-4">
           {summary.slice(0, 3).map(item => {
-            const card = item.tone === 'bad' ? 'border-bad-line bg-bad-soft' : item.tone === 'warn' ? 'border-warn/40 bg-warn-soft' : 'border-line bg-panel';
-            const labelColor = item.tone === 'bad' ? 'text-bad-text' : item.tone === 'warn' ? 'text-warn' : 'text-muted';
+            const color = item.value === null ? 'text-dim' : item.tone === 'bad' ? 'text-bad-text' : item.tone === 'warn' ? 'text-warn' : 'text-fg';
             const value = item.key === 'ready' && item.value !== null && desired !== null ? `${summaryValue(item)}/${desired}` : summaryValue(item);
+            const percent = item.unit === 'percent' ? item.value
+              : item.key === 'ready' && desired && item.value !== null ? 100 * item.value / desired : null;
             return (
-              <div key={item.key} className={`min-w-0 rounded-lg border px-2.5 py-2 ${card}`}>
-                <dt className={`truncate text-[11px] leading-4 ${labelColor}`}>{codeText('summary', item.key)}</dt>
+              <div key={item.key} className="min-w-0 px-3 first:pl-0 last:pr-0">
+                <dt className="truncate text-xs leading-5 text-muted">{codeText('summary', item.key)}</dt>
                 <Tooltip content={item.value === null ? t('summary.missing') : value}>
-                  <dd className={`truncate text-sm font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`}>{value}</dd>
+                  <dd className={`truncate text-[17px] font-semibold leading-6 tabular-nums ${color}`}>{value}</dd>
                 </Tooltip>
+                {percent !== null && (
+                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-panel-2" aria-hidden>
+                    <div className={`motion-chart h-full rounded-full ${item.tone === 'warn' ? 'bg-warn' : item.tone === 'bad' ? 'bg-bad' : 'bg-accent-fg'}`}
+                      style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} />
+                  </div>
+                )}
               </div>
             );
           })}
         </dl>
       )}
+      {node.kind === 'host' && hostCpu && (
+        <div className={`${section} empty:hidden`}>
+          <MetricChart title={t('summary.cpu')} metric={hostCpu} query={hostCpu.query} range={range} />
+        </div>
+      )}
 
-      <CollectionEvidence detail={detail} />
+      {(node.kind === 'service' || node.kind === 'container' || node.kind === 'middleware') && (
+        <ResourceTrends key={node.id} nodeId={node.id} />
+      )}
       {node.kind === 'container' && node.attrs && (
         <div className={section}>
           <ContainerFacts attrs={node.attrs} />
@@ -553,7 +605,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       )}
 
       {node.kind === 'middleware' && node.attrs && <InstanceFacts attrs={node.attrs} subtype={node.subtype ?? ''} />}
-      {node.kind === 'middleware' && node.subtype && <ComponentPack subtype={node.subtype} labels={detail.links.metric_labels} ambiguous={detail.links.metric_labels_ambiguous} subject={subject} />}
+      {node.kind === 'middleware' && node.subtype && <ComponentPack range={range} subtype={node.subtype} labels={detail.links.metric_labels} ambiguous={detail.links.metric_labels_ambiguous} subject={subject} />}
 
       {node.kind === 'host' && node.attrs && <UnrecognizedListeners attrs={node.attrs} canOperate={canOperate} />}
 
@@ -570,16 +622,17 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         <Relations key={node.id} detail={detail} onSelect={onLocate} canOperate={canOperate} />
       </div>
 
-      <Timeline id={node.id} />
+      <CollectionEvidence detail={detail} />
+      <Timeline detail={detail} />
 
-      {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
+      {(detail.links.device_id !== undefined || node.kind === 'service' || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
           {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}${search}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
           {middlewarePage && <Link to={middlewarePage} className={buttonClass()}>{t('panel.middlewareDetail')}</Link>}
           {node.kind === 'service' && <Link to={`/services/${node.id}${search}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
-          {metrics && <Link to={metricsHref(metrics, seconds, detail.links.service ? { service: detail.links.service, ...identity, ...interval } : interval)} className={buttonClass()}>{t('panel.metrics')}</Link>}
-          {detail.links.service && <Link to={scopedLogsHref({ service: detail.links.service, ...identity, ...interval }, seconds)} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
-          {detail.links.service && <Link to={tracesHref(detail.links.service, seconds, { ...identity, ...interval, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
+          {metrics && <Link to={metricsHref(metrics, seconds, identity ? { ...identity, ...interval } : interval)} className={buttonClass()}>{t('panel.metrics')}</Link>}
+          {identity && <Link to={scopedLogsHref({ ...identity, ...interval }, seconds)} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
+          {identity && <Link to={tracesHref(identity.service, seconds, { namespace: identity.namespace, environment: identity.environment, ...interval, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={buttonClass()}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={nodeDisplayName(node)} onDeleted={() => onSelect(null)} />}
         </div>
@@ -591,6 +644,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
 /** The nodes picked with a Shift-drag box, grouped by layer; picking one opens its detail. */
 function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: (id: number) => void; onClear: () => void }) {
   const { t } = useTranslation('topology');
+  const names = useContext(InstanceNames);
   return (
     <>
       <div className="flex items-center gap-2">
@@ -606,7 +660,7 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
             <ul className="text-[13px] leading-5">
               {members.map(node => (
                 <li key={node.id} className="flex justify-between gap-2 py-1">
-                  <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{nodeDisplayName(node)}</button>
+                  <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{names.get(node.id) ?? nodeDisplayName(node)}</button>
                   {goneState(node.presence?.state)
                     ? <span className="shrink-0 text-xs text-dim">{t(`presence.state.${node.presence.state}`)}</span>
                     : <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(statusLabelKey(node))}</span>}
@@ -662,47 +716,43 @@ interface PanelProps {
 }
 
 /**
- * The detail panel: the selected node or a box selection. With neither it is out of the way; on a
- * wide screen it slides in over the canvas's right edge (the canvas keeps its width, so nothing
- * is laid out again), on a narrow one it sits below the canvas.
+ * Selected node or box selection. Share the canvas row on desktop, stack below it on narrow screens.
  */
 export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost = null, focusHops, onFocusHops }: PanelProps) {
-  const { t } = useTranslation('topology');
-  // While the panel slides out, it keeps showing what it showed.
-  const [leaving, setLeaving] = useState<{ id: number | null; box: TopoNode[] } | null>(null);
-  const last = useRef<{ id: number | null; box: TopoNode[] }>({ id: selectedId, box: boxSelected });
+  const { t } = useTranslation(['topology', 'ui']);
+  // Retain the last visible data through the fade, including the impact for that node.
   const open = selectedId !== null || boxSelected.length > 0;
+  const [last, setLast] = useState<{ id: number | null; box: TopoNode[]; impact: UseQueryResult<Impact> } | null>(null);
   useEffect(() => {
     if (open) {
-      last.current = { id: selectedId, box: boxSelected };
-      setLeaving(null);
+      setLast({ id: selectedId, box: boxSelected, impact });
       return;
     }
-    if (last.current.id === null && last.current.box.length === 0) return;
-    setLeaving(last.current);
-    last.current = { id: null, box: [] };
-    const timer = window.setTimeout(() => setLeaving(null), 260);
+    const timer = window.setTimeout(() => setLast(null), motionMs('base'));
     return () => window.clearTimeout(timer);
-  }, [open, selectedId, boxSelected]);
-  const shownId = open ? selectedId : (leaving?.id ?? null);
-  const shownBox = open ? boxSelected : (leaving?.box ?? []);
+  }, [open, selectedId, boxSelected, impact]);
+  const shownId = open ? selectedId : (last?.id ?? null);
+  const shownBox = open ? boxSelected : (last?.box ?? []);
   const detail = useNodeDetail(shownId);
   // The content fades in whenever the panel switches between a node and a box selection.
   const mode = shownId !== null ? `node-${shownId}-${detail.data ? 'ready' : 'waiting'}` : 'box';
+  const active = detail.data?.node;
+  const names = useContext(InstanceNames);
   const close = () => (selectedId !== null ? onSelect(null) : onClearBox());
   return (
     <aside
       aria-label={t('panel.label')}
       aria-hidden={!open}
-      className={`topo-panel w-full shrink-0 border-t border-panel-2 bg-sidebar lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:flex lg:w-[340px] lg:flex-col lg:overflow-hidden lg:border-l lg:border-t-0 ${open ? 'topo-panel-open' : 'max-lg:hidden'}`}
+      inert={!open}
+      className={`topo-panel topo-inspector ${open ? 'topo-panel-open' : ''}`}
     >
       {(shownId !== null || shownBox.length > 0) && (
-        <IconButton size="sm" label={t('panel.deselect')} onClick={close} className="absolute right-3 top-3 z-10">
+        <IconButton size="sm" label={t('panel.deselect')} onClick={close} className="absolute right-3 top-4 z-10 bg-panel">
           <X size={15} aria-hidden />
         </IconButton>
       )}
-      <ScrollFade surface="sidebar">
-        <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
+      <ScrollFade key={shownId ?? 'box'}>
+        <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-4 p-4">
           {shownId === null && shownBox.length > 0 && <Selection nodes={shownBox} onSelect={onSelect} onClear={onClearBox} />}
           {shownId !== null && detail.isPending && <EmptyState icon={<Spinner size={20} />} title={t('panel.loading')} />}
           {shownId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
@@ -716,9 +766,17 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
               {detail.error.message}
             </EmptyState>
           ))}
-          {shownId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} />}
+          {shownId !== null && detail.data && <TrendScope key={shownId} title={names.get(shownId) ?? detail.data.node.name} nodeId={shownId}><Detail detail={detail.data} impact={open ? impact : last?.impact ?? impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} /></TrendScope>}
         </div>
       </ScrollFade>
+      {active && (
+        <div className="topo-fade-in border-t border-line p-4">
+          <Button variant="primary" className="w-full" aria-label={t('ui:assistant.askAbout', { name: active.name })}
+            onClick={() => askAssistant({ subject: { kind: 'topology_node', id: String(active.id), name: active.name } })}>
+            <Sparkles size={15} aria-hidden />{t('ui:assistant.ask')}
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -744,12 +802,16 @@ const changeTone: Record<string, 'ok' | 'info' | 'neutral' | 'warn' | 'bad'> = {
 };
 
 /** The node's presence over time, and its relations': the latest few, newest first. */
-function Timeline({ id }: { id: number }) {
+function Timeline({ detail }: { detail: NodeDetail }) {
+  const { id } = detail.node;
+  const names = useContext(InstanceNames);
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const timeline = usePresenceTimeline(id);
   const changes = [...(timeline.data?.changes ?? [])].reverse().filter(change => !(change.from_state === '' && change.to_state === 'online'));
   if (changes.length === 0) return null;
+  const endpoints = new Map([[id, nodeDisplayName(detail.node)]]);
+  for (const { peer } of detail.relations ?? []) endpoints.set(peer.id, nodeDisplayName(peer));
   return (
     <div className={section}>
       <h3 className={heading}>{t('presence.timeline')}</h3>
@@ -758,7 +820,7 @@ function Timeline({ id }: { id: number }) {
           <li key={change.id} className="flex items-start gap-2">
             <StatusDot tone={changeTone[change.to_state] ?? 'neutral'} size="xs" className="mt-[7px]" />
             <span className="min-w-0 flex-1">
-              <span className="text-fg/90">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: change.name, state: t(`presence.change.${change.to_state}`) })}</span>
+              <span className="text-fg/90 [overflow-wrap:anywhere]">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: relationDisplayName(change, names, endpoints), state: t(`presence.change.${change.to_state}`) })}</span>
               {change.actor && <span className="text-dim"> · {change.actor}</span>}
             </span>
             <Ago at={change.at} timezone={timezone} className="shrink-0 tabular-nums text-dim" />

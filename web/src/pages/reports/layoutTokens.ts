@@ -1,3 +1,4 @@
+import { PRESENTATION_LIGHT_THEME } from '../../ui/chart/exportTheme';
 import type { ChartBlockData, ResolvedBlock } from './types';
 
 /**
@@ -22,28 +23,7 @@ export const REPORT_RADIUS = {
   lg: 12,
 } as const;
 
-export const REPORT_PALETTE = {
-  accent: '#4F46E5',
-  accentSoft: '#EEF2FF',
-  darkBg: '#1E293B',
-  darkFg: '#F8FAFC',
-  darkMuted: '#94A3B8',
-  darkDim: '#64748B',
-  darkLine: '#475569',
-  surface: '#F8FAFC',
-  surfaceWhite: '#FFFFFF',
-  tableHead: '#F1F5F9',
-  tableZebra: '#F8FAFC',
-  calloutBg: '#F4F6F8',
-  logBg: '#F1F5F9',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
-  ink: '#1E293B',
-  inkStrong: '#334155',
-  inkBody: '#475569',
-  inkMuted: '#64748B',
-  inkSubtle: '#94A3B8',
-} as const;
+export const REPORT_PALETTE = PRESENTATION_LIGHT_THEME;
 
 export const DECK_LAYOUT = {
   width: 1280,

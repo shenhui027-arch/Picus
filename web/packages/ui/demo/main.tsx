@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { Gallery } from './Gallery';
+import '../src/palette.css';
 import '../src/theme.css';
 import '../src/controls.css';
 import '../src/data.css';

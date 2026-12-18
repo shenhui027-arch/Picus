@@ -20,7 +20,7 @@ export function Monogram({ name, size = 'md', muted = false, round = false, clas
         muted && 'opacity-45',
         className,
       )}
-      style={{ color, background: `color-mix(in srgb, ${color} 16%, transparent)` }}
+      style={{ color: `color-mix(in srgb, ${color} 54%, var(--color-fg))`, background: `color-mix(in srgb, ${color} 16%, transparent)` }}
     >
       {letter}
     </span>

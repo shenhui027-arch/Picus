@@ -1,4 +1,10 @@
 {
+  "chart": {
+    "zoomIn": "縮放至選區",
+    "picked": "已選擇 {{count}} 項",
+    "undo": "撤銷上次選擇",
+    "clear": "清空選區"
+  },
   "pagination": {
     "label": "分頁",
     "range": "第 {{from, number}}–{{to, number}} 條，共 {{total, number}} 條",

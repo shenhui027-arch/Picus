@@ -76,14 +76,16 @@ export function EChart({
       const first = !instanceRef.current;
       instanceRef.current ??= init(hostRef.current, undefined, { renderer: 'svg' });
       const reduced = prefersReducedMotion();
+      const motion = getComputedStyle(hostRef.current);
+      const duration = (name: string) => parseFloat(motion.getPropertyValue(name)) || 0;
       instanceRef.current.setOption(
         {
-          animation: !reduced,
-          animationDuration: reduced || !first ? 0 : 640,
+          animationDuration: reduced || !first ? 0 : duration('--picus-slow'),
           animationEasing: 'cubicOut',
-          animationDurationUpdate: reduced ? 0 : 300,
+          animationDurationUpdate: reduced ? 0 : duration('--picus-base'),
           animationEasingUpdate: 'cubicOut',
           ...option,
+          animation: !reduced && option.animation !== false,
           ...(brushing && option.legend ? { legend: { ...option.legend, selected: scatterLegend.current } } : {}),
         },
         { notMerge: true },
@@ -264,13 +266,13 @@ export function EChart({
         </div>
       )}
       <div ref={hostRef} className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
-      {scatterSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+      {scatterSelection && <div data-export-hide="" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden" aria-hidden>
         <div ref={boxRef} hidden className="absolute border border-accent-fg bg-accent-fg/15" />
         <div ref={marksRef}>
           {scatterSelection.indices.map(row => <span key={row} className="absolute -top-2 -left-2 size-4 rounded-full border-2 border-accent-fg" />)}
         </div>
       </div>}
-      {timeSelection && <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+      {timeSelection && <div data-export-hide="" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden" aria-hidden>
         <div ref={bandRef} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />
         {timeSelection.ranges?.map(([a, b]) => <div key={a + '-' + b} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />)}
       </div>}

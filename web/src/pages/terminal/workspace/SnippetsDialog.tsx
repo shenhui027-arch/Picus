@@ -45,7 +45,6 @@ export function SnippetsDialog({ open, start, canFill, onFill, onOpenChange, onC
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         size="lg"
-        align="top"
         title={draft ? t(draft.id ? 'snippets.editTitle' : 'snippets.newTitle') : t('snippets.title')}
         description={t('snippets.note')}
         onCloseAutoFocus={event => { event.preventDefault(); onClosed(); }}

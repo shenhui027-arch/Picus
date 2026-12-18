@@ -66,8 +66,8 @@ function Thumbs({ current, pending, error, onSend }: Props) {
           aria-disabled={pending || undefined}
           onClick={() => { if (!pending) click(kind); }}
           className={cx(
-            'motion-fast grid size-6 shrink-0 place-items-center rounded-md transition-[background-color,color,transform] active:scale-90',
-            on ? (kind === 'useful' ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad-text') : 'text-dim hover:bg-panel-2 hover:text-fg',
+            'motion-fast grid size-7 shrink-0 pointer-coarse:size-9 place-items-center rounded-md transition-[background-color,color,scale] motion-safe:active:scale-95',
+            on ? (kind === 'useful' ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad-text') : 'text-muted hover:bg-panel-2 hover:text-fg',
           )}
         >
           <Icon size={13} aria-hidden fill={on ? 'currentColor' : 'none'} fillOpacity={0.2} />
@@ -77,7 +77,7 @@ function Thumbs({ current, pending, error, onSend }: Props) {
   };
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1">
       {thumb('useful')}
       {thumb('not_useful')}
       {rating === 'not_useful' && !open && (
@@ -87,7 +87,7 @@ function Thumbs({ current, pending, error, onSend }: Props) {
             aria-label={t('edit')}
             disabled={pending}
             onClick={edit}
-            className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-dim transition-[background-color,color] hover:bg-panel-2 hover:text-fg"
+            className="motion-fast grid size-7 shrink-0 pointer-coarse:size-9 place-items-center rounded-md text-muted transition-[background-color,color] hover:bg-panel-2 hover:text-fg"
           >
             <PenLine size={12} aria-hidden />
           </button>
@@ -95,7 +95,7 @@ function Thumbs({ current, pending, error, onSend }: Props) {
       )}
       {open && (
         <form
-          className="ui-reveal inline-flex items-center gap-1.5"
+          className="ui-reveal inline-flex min-w-0 max-w-full items-center gap-1.5"
           onSubmit={event => {
             event.preventDefault();
             submit(text);
@@ -109,7 +109,7 @@ function Thumbs({ current, pending, error, onSend }: Props) {
             aria-label={t('correction')}
             aria-invalid={length > MAX_CORRECTION || undefined}
             placeholder={t('correction')}
-            className="h-7 w-56 sm:w-72"
+            className="h-7 w-56 min-w-0 sm:w-72"
           />
           <Button type="submit" size="sm" variant="primary" className="h-7 px-2.5" disabled={pending || length > MAX_CORRECTION}>
             {t('send')}
@@ -117,9 +117,9 @@ function Thumbs({ current, pending, error, onSend }: Props) {
         </form>
       )}
       {open && length > MAX_CORRECTION && (
-        <span role="alert" className="ui-reveal text-xs text-bad">{t('errors.correction_too_long', { max: MAX_CORRECTION, size: length })}</span>
+        <span role="alert" className="ui-reveal text-xs text-bad-text">{t('errors.correction_too_long', { max: MAX_CORRECTION, size: length })}</span>
       )}
-      {error && <span role="alert" className="ui-reveal text-xs text-bad">{error}</span>}
+      {error && <span role="alert" className="ui-reveal text-xs text-bad-text">{error}</span>}
     </span>
   );
 }

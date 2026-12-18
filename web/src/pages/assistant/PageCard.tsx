@@ -85,7 +85,7 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
   ])];
 
   return (
-    <article className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel shadow-sm shadow-black/25 transition-colors hover:border-line-strong">
+    <article className="ui-reveal overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel motion-fast transition-colors hover:border-line-strong">
       <Link
         to={receipt.path}
         className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"

@@ -101,14 +101,14 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
           aria-hidden={!connecting}
           className={cx('motion-base pointer-events-none absolute inset-0 grid place-items-center transition-opacity', connecting ? 'opacity-100 delay-300' : 'opacity-0')}
         >
-          <span role={connecting ? 'status' : undefined} className="flex items-center gap-2.5 rounded-lg border border-line bg-panel/90 px-3 py-1.5 text-xs text-muted shadow-lg shadow-black/40">
+          <span role={connecting ? 'status' : undefined} className="flex items-center gap-2.5 rounded-lg border border-line bg-panel/90 px-3 py-1.5 text-xs text-muted shadow-float">
             <Spinner size={13} />{t('pane.opening')}<span aria-hidden className="text-line-strong">·</span><RecordingMark recorded={recorded} />
           </span>
         </div>
 
         {reconnecting && (
           <div className="pointer-events-none absolute inset-x-0 top-3 z-10 grid place-items-center">
-            <span role="status" className="ui-reveal flex items-center gap-2 rounded-lg border border-warn/50 bg-panel/95 px-3 py-1.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+            <span role="status" className="ui-reveal flex items-center gap-2 rounded-lg border border-warn/50 bg-panel/95 px-3 py-1.5 text-xs font-medium text-warn shadow-float">
               <Spinner size={13} />{t('pane.reconnecting')}
             </span>
           </div>
@@ -117,7 +117,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
         {state.phase === 'live' && (
           <div className={cx('pointer-events-none absolute top-2 z-10 flex flex-col items-end gap-1', maximized ? 'right-11' : 'right-3')}>
             {state.broadcast && (
-              <span role="status" className="ui-reveal flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+              <span role="status" className="ui-reveal flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-float">
                 <RadioTower size={12} aria-hidden />{t('broadcast.on')}
               </span>
             )}
@@ -130,14 +130,14 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
             type="button"
             onMouseDown={event => event.preventDefault()}
             onClick={() => pane.scrollToBottom()}
-            className="ui-reveal motion-fast absolute bottom-3 right-4 z-20 inline-flex h-7 items-center gap-1 rounded-full border border-line-strong bg-panel/90 px-2.5 text-xs font-medium text-fg shadow-lg shadow-black/50 backdrop-blur-sm transition-colors hover:bg-panel-2"
+            className="ui-reveal motion-fast absolute bottom-3 right-4 z-20 inline-flex h-7 items-center gap-1 rounded-full border border-line-strong bg-panel/90 px-2.5 text-xs font-medium text-fg shadow-float backdrop-blur-sm transition-colors hover:bg-panel-2"
           >
             <ArrowDown size={13} aria-hidden />{tTerm('scrollToBottom')}
           </button>
         )}
 
         {state.copied && (
-          <span role="status" className="ui-reveal pointer-events-none absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-ok-line bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok shadow-lg shadow-black/40">
+          <span role="status" className="ui-reveal pointer-events-none absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-ok-line bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok shadow-float">
             <Check size={12} aria-hidden />{tTerm('copied')}
           </span>
         )}
@@ -149,7 +149,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
               left: Math.min(Math.max(8, state.linkHover.x + 12), Math.max(8, window.innerWidth - 280)),
               top: state.linkHover.y > 48 ? state.linkHover.y - 38 : state.linkHover.y + 18,
             }}
-            className="ui-pop pointer-events-none fixed z-50 flex max-w-[264px] items-center gap-1.5 rounded-md border border-line-strong bg-panel-2 px-2 py-1 text-xs text-fg shadow-lg shadow-black/50"
+            className="ui-pop pointer-events-none fixed z-50 flex max-w-[264px] items-center gap-1.5 rounded-md border border-line-strong bg-panel-2 px-2 py-1 text-xs text-fg shadow-float"
           >
             <span className="shrink-0 font-medium text-accent-fg">{tTerm(isMac ? 'link.hintMac' : 'link.hint')}</span>
             <span className="min-w-0 truncate font-mono text-[11px] text-dim">{state.linkHover.uri}</span>
@@ -158,7 +158,7 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
 
         {ending && (
           <div className="absolute inset-0 grid place-items-center p-4">
-            <div role="status" className="page-enter flex max-w-[340px] flex-col gap-3 rounded-[10px] border border-line-strong bg-panel p-4 shadow-2xl shadow-black/60">
+            <div role="status" className="page-enter flex max-w-[340px] flex-col gap-3 rounded-[10px] border border-line-strong bg-panel p-4 shadow-modal">
               <div className="flex items-start gap-2.5">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel-2 text-muted"><Unplug size={16} aria-hidden /></span>
                 <div className="min-w-0">

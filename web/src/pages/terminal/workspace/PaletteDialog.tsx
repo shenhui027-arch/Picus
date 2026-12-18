@@ -74,7 +74,7 @@ export function PaletteDialog({ open, onOpenChange, items, onClosed }: {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/50" />
+        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onOpenAutoFocus={event => {
@@ -88,7 +88,7 @@ export function PaletteDialog({ open, onOpenChange, items, onClosed }: {
             if (run) run();
             else onClosed();
           }}
-          className="ui-pop fixed left-1/2 top-[12vh] z-50 flex w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/70 outline-none"
+          className="ui-pop fixed left-1/2 top-[12vh] z-50 flex w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal outline-none"
         >
           <DialogPrimitive.Title className="sr-only">{t('palette.title')}</DialogPrimitive.Title>
           <div className="motion-fast flex items-center gap-2.5 border-b border-panel-2 px-3.5 py-2.5 transition-colors focus-within:border-line-strong">
@@ -117,7 +117,7 @@ export function PaletteDialog({ open, onOpenChange, items, onClosed }: {
             />
           </div>
 
-          <div ref={listRef} id={listId} role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto px-2 py-1.5">
+          <div ref={listRef} id={listId} role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto overscroll-contain px-2 py-1.5">
             {shown.length === 0 && <div className="px-3 py-8 text-center text-sm text-dim">{t('palette.empty', { query: query.trim() })}</div>}
             {shown.map((item, index) => {
               const header = item.group !== lastGroup;
@@ -138,7 +138,7 @@ export function PaletteDialog({ open, onOpenChange, items, onClosed }: {
                     className={cx(
                       'flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px]',
                       item.blocked ? 'cursor-default text-dim' : 'cursor-pointer',
-                      !item.blocked && (isActive ? 'bg-bubble text-fg' : 'text-muted'),
+                      !item.blocked && (isActive ? 'bg-accent-soft text-accent-text' : 'text-muted'),
                     )}
                   >
                     {item.danger

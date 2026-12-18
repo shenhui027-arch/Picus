@@ -13,7 +13,7 @@ function VectorPlan({ vectors }: { vectors: KnowledgeImportPlan['vectors'] }) {
 }
 
 function Paths({ paths }: { paths: string[] }) {
-  return <ul className="mt-2 flex max-h-32 list-none flex-col gap-1 overflow-y-auto p-0 font-mono text-xs text-muted">{paths.map(path => <li key={path} className="break-all">{path}</li>)}</ul>;
+  return <ul className="mt-2 flex list-none flex-col gap-1 p-0 font-mono text-xs text-muted">{paths.map(path => <li key={path} className="break-all">{path}</li>)}</ul>;
 }
 
 /** An import job, polled while it runs; when it ends, everything it may have changed is fetched again. */
@@ -126,7 +126,7 @@ export function PackImportDialog({ onClose }: { onClose: (running?: number) => v
       <Dialog open onOpenChange={open => !open && close()}>
         {/* A stray click outside would cancel the checked pack and delete the upload. */}
         <DialogContent size="lg" title={t('pack.importTitle')} onInteractOutside={event => event.preventDefault()}>
-          <div className="flex flex-col gap-3 text-[13px] leading-5" aria-live="polite">
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain text-[13px] leading-5" aria-live="polite">
             {restoring && <Spinner />}
             {!job && !restoring && (
               <>
@@ -170,7 +170,7 @@ export function PackImportDialog({ onClose }: { onClose: (running?: number) => v
                   {job.result.failures?.length ? (
                     <details>
                       <summary className="cursor-pointer text-bad-text">{t('pack.failurePaths', { count: job.result.failed })}</summary>
-                      <ul className="mt-2 flex max-h-32 list-none flex-col gap-1 overflow-y-auto p-0 text-xs text-muted">
+                      <ul className="mt-2 flex list-none flex-col gap-1 p-0 text-xs text-muted">
                         {job.result.failures.map(failure => <li key={failure.path} className="break-all"><span className="font-mono">{failure.path}</span> · {failure.error}</li>)}
                       </ul>
                     </details>

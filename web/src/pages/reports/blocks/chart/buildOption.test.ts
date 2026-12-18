@@ -202,6 +202,15 @@ it('keeps interior nulls in the chart and draws separate segments in static expo
   expect(segments).toEqual([2, 2]);
 });
 
+it('uses the light sequential palette on a non-white light canvas', () => {
+  const chart = compileChartOption(
+    { kind: 'heatmap', palette: 'heat', points: [{ x: 1, y: 'api', value: 7 }] },
+    { ...readChartTheme(), scheme: 'light', bg: '#ebecee' },
+    { resolveSliceLabel: key => key ?? '' },
+  );
+  expect(chart?.option.visualMap).toMatchObject({ inRange: { color: reportChartTheme('screen-light').colors.sequential } });
+});
+
 it('provides reportChartTheme across all modes with >=11px screen fonts and non-semantic categorical colors', () => {
   const modes = ['screen-dark', 'screen-light', 'print-a4', 'slide-16x9'] as const;
   const forbiddenStatusColors = new Set(['#4ade80', '#0b7a53', '#fbbf24', '#b45309', '#f87171', '#c62828', '#dc2626', '#059669', '#d97706']);
@@ -211,11 +220,23 @@ it('provides reportChartTheme across all modes with >=11px screen fonts and non-
     expect(t.fontSize.label).toBeGreaterThanOrEqual(11);
     expect(t.fontSize.annotation).toBeGreaterThanOrEqual(11);
     expect(t.colors.categorical).toHaveLength(5);
+    for (const status of [t.colors.ok, t.colors.warn, t.colors.bad]) {
+      expect(t.colors.categorical).not.toContain(status);
+    }
     for (const c of t.colors.categorical) {
       expect(forbiddenStatusColors.has(c.toLowerCase())).toBe(false);
     }
   }
   expect(reportChartTheme('slide-16x9').fontSize.tick).toBeGreaterThanOrEqual(12);
+});
+
+it('keeps share labels legible when the screen palette uses bright fills', () => {
+  const theme = reportChartTheme('screen-dark');
+  const chart = compileChartOption({ kind: 'pie', slices: [{ value: 1 }, { value: 2 }] }, theme, { resolveSliceLabel: () => '' });
+  expect(chart?.option.series).toMatchObject([
+    { label: { show: true, color: theme.colors.background } },
+    { label: { show: true, color: theme.colors.background } },
+  ]);
 });
 
 it('unifies axis unit and decimal precision via pickScale and never mixes units on one axis', () => {

@@ -1,5 +1,5 @@
 /* Print & presentation-slide layout stylesheet (paired with layoutTokens.ts, ReportDocumentView.tsx, ReportDeckView.tsx).
-   All geometry, spacing ladder (8/12/16/20/24/32/48/64), radii (8/12) and neutral slate + Picus accent tokens live in one block below. */
+   All geometry, spacing ladder (8/12/16/20/24/32/48/64), radii (8/12) and paper neutrals + Picus accent tokens live in one block below. */
 
 .report-static button {
   cursor: default;
@@ -17,7 +17,7 @@ html.report-print-active body {
 
 .report-doc,
 .report-deck {
-  --color-dim: #64748b;
+  --color-dim: var(--picus-dim);
 
   /* Spacing ladder (only 8 / 12 / 16 / 20 / 24 / 32 / 48 / 64) */
   --rpt-s8: 8px;
@@ -33,32 +33,32 @@ html.report-print-active body {
   --rpt-radius-sm: 8px;
   --rpt-radius-lg: 12px;
 
-  /* Neutral slate + Picus accent + status colors */
-  --rpt-accent: #4F46E5;
-  --rpt-accent-soft: #EEF2FF;
-  --rpt-dark-bg: #1E293B;
-  --rpt-dark-fg: #F8FAFC;
-  --rpt-dark-muted: #94A3B8;
-  --rpt-dark-dim: #64748B;
-  --rpt-dark-line: #475569;
-  --rpt-surface: #F8FAFC;
+  /* Paper neutrals + Picus accent + status colors */
+  --rpt-accent: var(--color-accent);
+  --rpt-accent-soft: var(--color-accent-soft);
+  --rpt-dark-bg: var(--picus-fg);
+  --rpt-dark-fg: var(--picus-sidebar);
+  --rpt-dark-muted: var(--picus-line-strong);
+  --rpt-dark-dim: var(--picus-line-strong);
+  --rpt-dark-line: var(--picus-muted);
+  --rpt-surface: var(--picus-sidebar);
   --rpt-surface-white: #FFFFFF;
-  --rpt-table-head: #F1F5F9;
-  --rpt-table-zebra: #F8FAFC;
-  --rpt-callout-bg: #F4F6F8;
-  --rpt-log-bg: #F1F5F9;
-  --rpt-border: #E2E8F0;
-  --rpt-border-strong: #CBD5E1;
-  --rpt-ink: #1E293B;
-  --rpt-ink-strong: #334155;
-  --rpt-ink-body: #475569;
-  --rpt-ink-muted: #64748B;
-  --rpt-ink-subtle: #94A3B8;
-  --rpt-ok: #0B7A53;
-  --rpt-warn: #B45309;
-  --rpt-bad: #C62828;
-  --rpt-info: #1D4ED8;
-  --rpt-warn-soft: #FEF5E0;
+  --rpt-table-head: var(--picus-panel-2);
+  --rpt-table-zebra: var(--picus-sidebar);
+  --rpt-callout-bg: var(--picus-panel-2);
+  --rpt-log-bg: var(--picus-panel-2);
+  --rpt-border: var(--picus-line);
+  --rpt-border-strong: var(--picus-line-strong);
+  --rpt-ink: var(--picus-fg);
+  --rpt-ink-strong: var(--picus-fg);
+  --rpt-ink-body: var(--picus-muted);
+  --rpt-ink-muted: var(--picus-dim);
+  --rpt-ink-subtle: var(--picus-dim);
+  --rpt-ok: var(--picus-ok);
+  --rpt-warn: var(--picus-warn);
+  --rpt-bad: var(--picus-bad);
+  --rpt-info: var(--picus-info);
+  --rpt-warn-soft: var(--picus-warn-soft);
 
   /* 16:9 Deck geometry (1280x720, 12 cols / 24 gutter) */
   --rpt-deck-w: 1280px;
@@ -728,7 +728,7 @@ html.report-print-active body {
   color: var(--rpt-ink-body);
 }
 
-/* A4 Tables: horizontal rules only, #F1F5F9 header, subtle zebra, right-aligned tabular numbers */
+/* A4 Tables: horizontal rules only, var(--picus-panel-2) header, subtle zebra, right-aligned tabular numbers */
 .report-doc table {
   width: 100%;
   border-collapse: collapse;
@@ -1107,7 +1107,7 @@ html.report-print-active body {
   color: var(--rpt-ink-muted);
 }
 
-/* Shared Panel Chrome (#F8FAFC surface, 1px #E2E8F0 border, 8px radius) */
+/* Shared Panel Chrome (var(--picus-sidebar) surface, 1px var(--picus-line) border, 8px radius) */
 .report-deck-panel {
   background: var(--rpt-surface);
   border: 1px solid var(--rpt-border);
@@ -1118,7 +1118,7 @@ html.report-print-active body {
   box-sizing: border-box;
 }
 
-/* 01 Cover Slide (Anchor, Dark #1E293B, Left-aligned, No Header/Footer) */
+/* 01 Cover Slide (Anchor, Dark var(--picus-fg), Left-aligned, No Header/Footer) */
 .report-deck-slide-cover {
   padding-top: var(--rpt-s48);
   padding-bottom: var(--rpt-s48);
@@ -1229,7 +1229,7 @@ html.report-print-active body {
   overflow-wrap: anywhere;
 }
 
-/* 02 Section Divider Slide (Anchor, Dark #1E293B, Number + Full Rule + Title) */
+/* 02 Section Divider Slide (Anchor, Dark var(--picus-fg), Number + Full Rule + Title) */
 .report-deck-slide-section {
   justify-content: flex-start;
   padding-top: 200px;
@@ -1273,7 +1273,7 @@ html.report-print-active body {
   overflow: hidden;
 }
 
-/* 13 Closing Slide (Anchor, Dark #1E293B, Substantive Conclusion + Next Steps) */
+/* 13 Closing Slide (Anchor, Dark var(--picus-fg), Substantive Conclusion + Next Steps) */
 .report-deck-slide-closing {
   padding-top: 280px;
   padding-bottom: var(--rpt-s48);
@@ -2004,7 +2004,7 @@ html.report-print-active body {
   padding-right: 0 !important;
 }
 
-/* Deck Tables: horizontal rules only, #F1F5F9 header, 48-56px row height, 14-15px font, 20px side pad */
+/* Deck Tables: horizontal rules only, var(--picus-panel-2) header, 48-56px row height, 14-15px font, 20px side pad */
 .report-deck table {
   width: 100%;
   border-collapse: collapse;
@@ -2302,7 +2302,7 @@ html.report-print-active body {
   border-radius: 0 !important;
 }
 
-/* Log Excerpt Slide (<= 18 lines, #F1F5F9 mono 13px/20px); a short excerpt keeps a content-sized panel. */
+/* Log Excerpt Slide (<= 18 lines, var(--picus-panel-2) mono 13px/20px); a short excerpt keeps a content-sized panel. */
 .report-deck-log-panel {
   height: auto;
   max-height: 100%;
@@ -2786,7 +2786,7 @@ html.report-print-active body {
   }
 
   .report-print-sheet .report-chart-grid {
-    stroke: var(--chart-grid, #E2E8F0);
+    stroke: var(--chart-grid, var(--picus-line));
     stroke-width: 0.75px;
     stroke-dasharray: none;
     vector-effect: non-scaling-stroke;
@@ -2839,14 +2839,14 @@ html.report-print-active body {
 /* Pre-export layout check: briefly outlines the element a toolbar click jumped to (screen only). */
 @media screen {
   .report-layout-flag {
-    outline: 2px solid var(--rpt-warn, #b45309);
+    outline: 2px solid var(--rpt-warn, var(--picus-warn));
     outline-offset: 4px;
     animation: report-layout-flag 1.8s ease-out forwards;
   }
 }
 
 @keyframes report-layout-flag {
-  0%, 60% { outline-color: var(--rpt-warn, #b45309); }
+  0%, 60% { outline-color: var(--rpt-warn, var(--picus-warn)); }
   100% { outline-color: transparent; }
 }
 

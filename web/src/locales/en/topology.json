@@ -966,6 +966,8 @@
     "abnormalCapsule_other": "{{count}} issues",
     "abnormalLinkCapsule_one": "{{count}} link issue",
     "abnormalLinkCapsule_other": "{{count}} link issues",
+    "unobservedLinkCapsule_one": "No recent calls observed on {{count}} link",
+    "unobservedLinkCapsule_other": "No recent calls observed on {{count}} links",
     "summaryNoIssues": "No issues observed",
     "summaryPartialCoverage": "No issues in {{withHealth}}/{{total}} monitored",
     "summaryNoHealthData": "No issues observed (no health data)",

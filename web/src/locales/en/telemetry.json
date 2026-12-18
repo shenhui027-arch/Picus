@@ -1,4 +1,17 @@
 {
+  "traffic": {
+    "summary": "{{valid}} / {{count}} samples · Min {{low}} · Max {{high}} · Last {{last}}",
+    "limit": "Selection limit reached",
+    "rps": "Request rate",
+    "errorRate": "Error rate",
+    "p99": "P99 latency",
+    "requests": "Requests/s",
+    "failures": "Failures/s",
+    "empty": "No trend data",
+    "failed": "Metric query failed",
+    "loading": "Loading trend",
+    "window": "Rolling 5-minute window"
+  },
   "common": {
     "time": "Time",
     "ranges": {
@@ -60,6 +73,9 @@
     "run": "Run query"
   },
   "services": {
+    "directory": "All services",
+    "directoryHint": "Includes services identified in topology without trace data",
+    "directoryEmpty": "No matching services",
     "freeze": "Freeze data",
     "freezeHint": "Keep service status and trends consistent across pages for up to 5 minutes.",
     "freezing": "Freezing data…",

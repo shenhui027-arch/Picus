@@ -74,13 +74,13 @@ function idleLabel(asset: Asset, t: TFunction<'home'>): string {
 }
 
 /** Keep the legend and the bar in the same order, including idle assets without samples. */
-function HealthDistribution({ asset }: { asset: Asset }) {
+export function HealthDistribution({ asset }: { asset: Asset }) {
   const { t } = useTranslation('home');
   const { idle, trafficUnknown } = idleSplit(asset);
   const entries = [
-    [asset.ok, 'bg-ok', `${t('assets.healthyPrefix')} ${formatNumber(asset.ok)}`],
-    [asset.warn, 'bg-warn', t('assets.health.warn', { count: asset.warn })],
-    [asset.bad, 'bg-bad', t('assets.health.bad', { count: asset.bad })],
+    [asset.ok, 'bg-plot-ok', `${t('assets.healthyPrefix')} ${formatNumber(asset.ok)}`],
+    [asset.warn, 'bg-plot-warn', t('assets.health.warn', { count: asset.warn })],
+    [asset.bad, 'bg-plot-bad', t('assets.health.bad', { count: asset.bad })],
     [asset.unknown, 'bg-dim', t('assets.health.unknown', { count: asset.unknown })],
     [idle, 'bg-line-strong', t('assets.idleCount', { count: idle })],
     [trafficUnknown, 'bg-accent-fg/60', t('assets.trafficUnknownCount', { count: trafficUnknown })],

@@ -462,6 +462,50 @@ const ServiceRows = memo(function ServiceRows({ rows, nodesResolved, range, tren
   );
 });
 
+// Topology identities include services without trace samples. Keep them out of traffic totals.
+function ServiceDirectory({ initial }: { initial: string }) {
+  const { t } = useTranslation('telemetry');
+  const { pathname, search } = useLocation();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const nodes = useQuery({ ...serviceEntriesQuery([]), enabled: open });
+  const matched = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    return (nodes.data?.items ?? []).filter(item =>
+      [item.name, item.namespace, item.environment].some(value => value?.toLowerCase().includes(needle))
+    ).sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+  }, [filter, nodes.data]);
+  const size = 40;
+  const offset = Math.max(0, Math.min(page, Math.ceil(matched.length / size)) - 1) * size;
+  const context = serviceContext(new URLSearchParams(search));
+  return <>
+    <Button onClick={() => { setFilter(initial); setPage(1); setOpen(true); }}>{t('services.directory')}</Button>
+    <Drawer open={open} onClose={() => setOpen(false)} title={t('services.directory')}
+      meta={t('services.directoryHint')} width="w-[min(30rem,100vw)]"
+      footer={nodes.data && <Pagination page={page} onPage={setPage} total={matched.length} pageSize={size} />}>
+      <div className="sticky top-0 z-10 bg-panel p-4">
+        <SearchBox value={filter} onChange={value => { setFilter(value); setPage(1); }}
+          label={t('services.search.label')} placeholder={t('services.search.placeholder')} />
+      </div>
+      {nodes.isError && <StaleStrip message={t('common.assetLookupFailed')} onRetry={() => void nodes.refetch()} />}
+      {nodes.isPending && <div className="grid place-items-center p-6"><Spinner /></div>}
+      {nodes.data && !matched.length && <EmptyState title={t('services.directoryEmpty')} />}
+      {matched.slice(offset, offset + size).map(item => (
+        <Link key={item.id} to={{ pathname: '/services/' + item.id, search: context.toString() }}
+          state={{ from: pathname + search, rowId: item.id }}
+          className="motion-fast flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-[13px] transition-colors hover:bg-panel-2">
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="font-mono font-medium">{item.name}</span>
+            <span className="block text-xs text-muted">{[item.namespace, item.environment].filter(Boolean).join(' · ')}</span>
+          </span>
+          <span className="shrink-0 text-xs tabular-nums text-dim">#{item.id}</span>
+        </Link>
+      ))}
+    </Drawer>
+  </>;
+}
+
 function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const jump = useAssetJump();
   const telemetry = useTelemetryConfig().data;
@@ -616,6 +660,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           actions={
             <>
               <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+              <ServiceDirectory initial={search} />
               <ServiceDrawerButton range={shownRange} rows={rows} />
               {data?.requests_query && <GrafanaExploreLink config={config} source="prometheus" query={data.requests_query} range={shownRange} />}
               {snapshot || fixed ? (

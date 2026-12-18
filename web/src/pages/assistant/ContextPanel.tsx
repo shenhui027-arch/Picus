@@ -229,14 +229,29 @@ function ContextDetails({ usage, capacity, messages, hasMore, canCompact, compac
 export function ContextPanel({ open, overlay, onClose, ...props }: DetailsProps & { open: boolean; overlay: boolean; onClose: () => void }) {
   const { t } = useTranslation('assistant');
   const title = t('context.title');
+  const [mounted, setMounted] = useState(open && !overlay);
+  if (open && !overlay && !mounted) setMounted(true);
+  useEffect(() => {
+    if (open || !mounted) return;
+    // A hidden tab or a change to the drawer layout can skip transitionend.
+    const timer = window.setTimeout(() => setMounted(false), 400);
+    return () => window.clearTimeout(timer);
+  }, [open, mounted]);
   if (overlay) return (
     <Drawer open={open} title={title} width="w-[min(340px,100vw)]" onClose={onClose}>
       <ContextDetails {...props} />
     </Drawer>
   );
   return (
-    <aside aria-label={title} inert={!open} className={`motion-slow shrink-0 overflow-hidden bg-panel transition-[width] ${open ? 'w-[300px]' : 'w-0'}`}>
-      {open && (
+    <aside
+      aria-label={title}
+      inert={!open}
+      className={`motion-slow shrink-0 overflow-hidden bg-panel transition-[width,opacity] ${open ? 'w-[300px] opacity-100' : 'w-0 opacity-0'}`}
+      onTransitionEnd={event => {
+        if (!open && event.target === event.currentTarget) setMounted(false);
+      }}
+    >
+      {mounted && (
         <div className="flex h-full w-[300px] flex-col border-l border-line">
           <h2 className="m-0 flex h-14 shrink-0 items-center border-b border-line px-4 text-sm font-semibold">{title}</h2>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">

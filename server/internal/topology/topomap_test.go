@@ -346,6 +346,37 @@ func TestMapLinks(t *testing.T) {
 	}
 }
 
+func TestMapLinksTraceSilence(t *testing.T) {
+	components := map[string]*MapComponent{"nginx": {}, "ruoyi": {}}
+	keys := map[int64]string{1: "nginx", 2: "ruoyi"}
+	old := &gedge{ID: "e1", From: 1, To: 2, Relation: relationCalls, Stale: true,
+		Sources:  []edgeSource{{Source: "traces", Stale: true}},
+		presence: presenceView{State: presenceDisconnected, Reason: "endpoint_down", Basis: basisTraces}}
+	fault := *old
+	fault.ID, fault.presence.Basis = "e2", basisContainer
+	for _, tc := range []struct {
+		edges []*gedge
+		quiet bool
+	}{
+		{[]*gedge{old}, true},
+		{[]*gedge{&fault}, false},
+		{[]*gedge{old, &fault}, false},
+		{[]*gedge{&fault, old}, false},
+	} {
+		links := mapLinks(&graph{edges: tc.edges}, components, keys, nil)
+		want := statusBad
+		if tc.quiet {
+			want = statusUnknown
+		}
+		if len(links) != 1 || links[0].Status != want || links[0].NoRecentCalls != tc.quiet || len(links[0].EdgeIDs) != len(tc.edges) {
+			t.Fatalf("quiet=%t: %+v", tc.quiet, links)
+		}
+	}
+	if old.presence.State != presenceDisconnected {
+		t.Fatal("map projection must not change historical presence")
+	}
+}
+
 func TestMapSystems(t *testing.T) {
 	f := newFixture()
 	mapFixtureNode(f, 1, MapKindService, "frontend-proxy", "", 0)[discover.AttrEntry] = true
@@ -637,8 +668,73 @@ func TestMapSummaryAndOrder(t *testing.T) {
 		{Key: "service://traced", Reason: OrphanNoTraffic},
 	}
 	if !reflect.DeepEqual(view.Orphans, want) || view.Coverage != (MapCoverage{WithHealth: 1, Total: 4}) ||
-		!slices.Equal(view.Hosts, []MapHost{{2, "a-host"}, {1, "z-host"}}) {
+		!slices.Equal(view.Hosts, []MapHost{{2, "a-host", "u2"}, {1, "z-host", "u1"}}) {
 		t.Fatalf("unexpected summary: %+v", view)
+	}
+}
+
+func TestMapHostCodesAndShortNames(t *testing.T) {
+	f := newFixture()
+	f.node(21, "host", "east", 0)
+	f.snap.nodes[0].Key = discover.DeviceKey(1)
+	f.attr(21, discover.AttrDeviceID, float64(1))
+	f.node(22, "host", "west", 0)
+	f.attr(22, discover.AttrDeviceID, float64(2))
+	mapFixtureNode(f, 30, MapKindMiddleware, "cache", "redis", 21)
+	mapFixtureNode(f, 31, MapKindMiddleware, "watcher", "redis-sentinel", 22)
+	f.node(32, "process", "worker@east", 21)
+	f.node(33, MapKindService, "checkout", 21)
+	f.node(34, MapKindService, "orders", 21)
+	f.node(35, MapKindService, "orders", 22)
+	f.attr(34, discover.AttrNamespace, "a")
+	f.attr(35, discover.AttrNamespace, "b")
+	check := func(view MapView) {
+		t.Helper()
+		for key, want := range map[string]string{
+			"unit:30": "redis-01", "unit:31": "redis-sentinel-02", "process:32": "worker-01",
+			"service://checkout": "", "service:a//orders": "orders-01", "service:b//orders": "orders-02",
+		} {
+			if c := mapComponent(t, view, key); c.ShortName != want {
+				t.Errorf("%s short name = %q, want %q", key, c.ShortName, want)
+			}
+		}
+	}
+	check(buildMap(build(f.snap, staleAfter, true, false), nil))
+
+	f.snap.nodes[0].Name = "z-renamed"
+	f.node(1, "host", "first", 0)
+	f.attr(1, discover.AttrDeviceID, float64(1))
+	f.node(2, "host", "unmanaged", 0)
+	f.node(3, "host", "added", 0)
+	f.attr(3, discover.AttrDeviceID, float64(123))
+	slices.Reverse(f.snap.nodes)
+	g := build(f.snap, staleAfter, true, false)
+	view := buildMap(g, nil)
+	check(view)
+	codes := map[int64]string{}
+	for _, h := range view.Hosts {
+		codes[h.ID] = h.Code
+	}
+	if !reflect.DeepEqual(codes, map[int64]string{1: "01-n1", 2: "u2", 3: "123", 21: "01", 22: "02"}) {
+		t.Fatalf("codes after expansion: %v", codes)
+	}
+	filtered := buildMapWith(g, nil, manualSystemPrefix+"shop", []mapOverride{
+		{ID: 1, ComponentKey: "service:a//orders", Action: OverrideSetSystem, Value: "shop"},
+		{ID: 2, ComponentKey: "unit:30", Action: OverrideSetSystem, Value: "shop"},
+		{ID: 3, ComponentKey: "unit:30", Action: OverrideRename, Value: "primary cache"},
+	})
+	if c := mapComponent(t, filtered, "unit:30"); c.Name != "primary cache" || c.ShortName != "" {
+		t.Fatalf("manual label replaced: %+v", c)
+	}
+	if c := mapComponent(t, filtered, "service:a//orders"); c.ShortName != "orders-01" || c.Name != "orders" ||
+		len(filtered.Hosts) != 1 || filtered.Hosts[0].Code != "01" {
+		t.Fatalf("filter changed identity: %+v, %+v", c, filtered.Hosts)
+	}
+
+	mapFixtureNode(f, 36, MapKindMiddleware, "replica", "redis", 22)
+	mapFixtureEdge(f, 1, 36, 30, relationDependsOn, "metrics", map[string]any{"via": "replication"})
+	if cluster := mapComponent(t, buildMap(build(f.snap, staleAfter, true, false), nil), "unit:30"); len(cluster.HostIDs) != 2 || cluster.ShortName != "" {
+		t.Fatalf("cluster labelled as one host: %+v", cluster)
 	}
 }
 
@@ -674,6 +770,7 @@ func TestMapInstanceAliasesKeepDistinctContainers(t *testing.T) {
 	}
 	a, b := mapComponent(t, view, "unit:3"), mapComponent(t, view, "unit:6")
 	if a.Name != "PostgreSQL · node-a:5432 · postgres" || b.Name != "PostgreSQL · node-a:5432 · postgresql" ||
+		a.ShortName != "postgresql-u1:5432 · postgres" || b.ShortName != "postgresql-u1:5432 · postgresql" ||
 		a.Topology != "single" || a.Instances != 1 || b.Instances != 1 ||
 		!slices.Equal(a.NodeIDs, []int64{3, 4, 5}) || !slices.Equal(a.HostIDs, []int64{1}) {
 		t.Fatalf("instance identity or label: %+v, %+v", a, b)
@@ -702,6 +799,9 @@ func TestMapSingleInstanceNamesUsePortThenService(t *testing.T) {
 	a := mapFixtureNode(f, 9, MapKindMiddleware, "postgres", "postgresql", 1)
 	a[discover.AttrPort], a[discover.AttrContainerID], a[discover.AttrContainerName] = 5432, "second", "same-name"
 	view := buildMap(build(f.snap, staleAfter, true, false), nil)
+	if a, b := mapComponent(t, view, "unit:4"), mapComponent(t, view, "unit:5"); a.ShortName != "postgresql-u1:5433" || b.ShortName != "postgresql-u1:5434" {
+		t.Fatalf("same-host ports lost: %q, %q", a.ShortName, b.ShortName)
+	}
 	for key, want := range map[string]string{
 		"unit:3": "PostgreSQL · node-a:5432 · catalog-db",
 		"unit:9": "PostgreSQL · node-a:5432 · #9",

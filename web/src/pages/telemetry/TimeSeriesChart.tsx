@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { RangePick } from '../../ui/chart/RangePick';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { useTimezone } from '../../lib/session';
 import { Tooltip } from '../../ui';
 import { formatTime, formatUnit, type TimeRange } from './common';
+import { usePaletteKey } from '../../ui/useColorMode';
 import { readChartTheme, seriesColor } from '../../ui/chart/theme';
 
 export interface ChartSeries {
@@ -107,6 +110,7 @@ const maxTooltipItems = 8;
 /** `legend` false leaves out the series list (a single series its caption already names). */
 export function TimeSeriesChart({
   title,
+  subject,
   series,
   unit,
   y2Unit,
@@ -118,6 +122,7 @@ export function TimeSeriesChart({
   onZoom,
 }: {
   title: string;
+  subject?: string;
   series: ChartSeries[];
   unit: string;
   y2Unit?: string;
@@ -129,6 +134,7 @@ export function TimeSeriesChart({
   onZoom?: (next: TimeRange) => void;
 }) {
   const { t, i18n } = useTranslation('telemetry');
+  const palette = usePaletteKey();
   const timeZone = useTimezone();
   const host = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
@@ -145,11 +151,10 @@ export function TimeSeriesChart({
   const rangeRef = useRef(range);
   const dataRef = useRef(data);
   const seriesRef = useRef(series);
-  const onZoomRef = useRef(onZoom);
+  const [overlay, setOverlay] = useState<HTMLElement | null>(null);
   rangeRef.current = range;
   dataRef.current = data;
   seriesRef.current = series;
-  onZoomRef.current = onZoom;
   const uPlotRef = useRef<{ instance: uPlot; data: (number | null)[][]; start: number; end: number } | null>(null);
   const [resolvedColors, setResolvedColors] = useState<string[]>([]);
 
@@ -214,7 +219,7 @@ export function TimeSeriesChart({
       height,
       legend: { show: false },
       cursor: {
-        drag: { x: Boolean(onZoomRef.current), y: false, setScale: false },
+        drag: { x: false, y: false, setScale: false },
         points: { size: 6 },
         ...(syncKey ? { sync: { key: syncKey, setSeries: true } } : {}),
       },
@@ -252,25 +257,10 @@ export function TimeSeriesChart({
             });
           },
         ],
-        setSelect: [
-          u => {
-            const cb = onZoomRef.current;
-            if (!cb) return;
-            const { left, width } = u.select;
-            if (width < 6) return;
-            const x0 = u.posToVal(left, 'x');
-            const x1 = u.posToVal(left + width, 'x');
-            u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
-            if (Number.isFinite(x0) && Number.isFinite(x1)) {
-              const start = Math.floor(Math.min(x0, x1));
-              const end = Math.ceil(Math.max(x0, x1));
-              if (end > start) cb({ start, end });
-            }
-          },
-        ],
       },
     };
     const instance = new uPlot(options, dataRef.current as uPlot.AlignedData, element);
+    setOverlay(instance.over);
     uPlotRef.current = { instance, data: dataRef.current, start: rangeRef.current.start, end: rangeRef.current.end };
 
     const observer = new ResizeObserver(() => instance.setSize({ width: Math.max(element.clientWidth, 100), height }));
@@ -280,7 +270,7 @@ export function TimeSeriesChart({
       instance.destroy();
       uPlotRef.current = null;
     };
-  }, [seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2RangeBounds]);
+  }, [palette, seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2RangeBounds]);
 
   useEffect(() => {
     const current = uPlotRef.current;
@@ -298,7 +288,7 @@ export function TimeSeriesChart({
     for (let i = 0; i < series.length; i += 1) {
       current.instance.setSeries(i + 1, { show: !hiddenIndices.has(i) });
     }
-  }, [hiddenIndices, series.length]);
+  }, [palette, hiddenIndices, series.length]);
 
   const toggleSeries = (idx: number, e: MouseEvent) => {
     if (series.length <= 1) return;
@@ -352,13 +342,39 @@ export function TimeSeriesChart({
           ref={host}
           role="img"
           aria-label={t('metrics.chartLabel', { title, count: series.length })}
-          className={`chart-wipe w-full ${onZoom ? 'cursor-crosshair' : ''}`}
+          className="chart-wipe w-full cursor-crosshair"
           style={{ height }}
         />
+        {overlay && createPortal(
+          <RangePick source={`series:${subject ?? ''}:${title}`} title={[subject, title].filter(Boolean).join(' · ')} timeZone={timeZone} style={{ inset: 0 }}
+            start={range.start * 1000} end={range.end * 1000}
+            zoom={onZoom && ((from, to) => onZoom({ start: Math.floor(from / 1000), end: Math.ceil(to / 1000) }))}
+            summarize={(from, to) => {
+              const lines: string[] = [];
+              let omitted = 0;
+              for (const [i, item] of series.entries()) {
+                if (hiddenIndices.has(i)) continue;
+                if (lines.length === maxTooltipItems) {
+                  if (item.points.some(([ms, value]) => ms >= from && ms <= to && Number.isFinite(value))) omitted++;
+                  continue;
+                }
+                const points = item.points.filter(([ms]) => ms >= from && ms <= to);
+                const values = points.flatMap(([, v]) => v != null && Number.isFinite(v) ? [v] : []);
+                if (!values.length) continue;
+                const format = (v: number) => formatUnit(v, item.axis === 'y2' && y2Unit ? y2Unit : unit);
+                const last = points.at(-1)?.[1];
+                const stats = t('traffic.summary', { valid: values.length, count: points.length,
+                  low: format(Math.min(...values)), high: format(Math.max(...values)), last: last != null && Number.isFinite(last) ? format(last) : '—' });
+                lines.push(`${item.name} · ${stats}`);
+              }
+              if (omitted) lines.push(`+${omitted}`);
+              return lines.join('\n');
+            }}
+          />, overlay)}
         {hover !== null && hoverX != null && tooltipItems.length > 0 && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-20 w-56 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-56 rounded-lg border border-line-strong bg-panel/95 px-2.5 py-2 text-[11px] shadow-float backdrop-blur-sm"
             style={{
               top: Math.max(4, Math.min(hover.top - 12, Math.max(8, height - 110))),
               ...(flipLeft ? { right: Math.max(8, hostWidth - hover.left + 12) } : { left: Math.min(hover.left + 12, Math.max(8, hostWidth - 232)) }),

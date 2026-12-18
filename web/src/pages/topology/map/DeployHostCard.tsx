@@ -290,7 +290,7 @@ export function DeployHostCard({
                         : '';
 
                   return (
-                    <Tooltip key={`${chip.key}-${chip.member?.index ?? 0}`} content={chip.label}>
+                    <Tooltip key={`${chip.key}-${chip.member?.index ?? 0}`} content={chip.fullName}>
                       <button
                         type="button"
                         data-deploy-chip={chip.key}

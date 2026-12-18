@@ -1,3 +1,4 @@
+import { getExportChartTheme, PRESENTATION_LIGHT_THEME } from '../../../ui/chart/exportTheme';
 import { createContext } from 'react';
 import type { MapStatus } from './api';
 import type { ArchBandItem, ArchBlock, ArchChipItem, ArchModel, ArchRow } from './archModel';
@@ -22,10 +23,8 @@ export const ARCH_CHIP_GAP = 8;
 export const ARCH_BAND_ITEM_H = 26;
 export const ARCH_BAND_ITEM_GAP = 8;
 
-export const ARCH_FONT_SANS =
-  "'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-export const ARCH_FONT_MONO =
-  "'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, monospace";
+export const ARCH_FONT_SANS = PRESENTATION_LIGHT_THEME.fontSans;
+export const ARCH_FONT_MONO = PRESENTATION_LIGHT_THEME.fontMono;
 
 export function archRowTierTone(row: ArchRow): TierTone {
   if (row === 'access') return 'access';
@@ -74,7 +73,7 @@ const SCREEN_PALETTE: ArchThemePalette = {
   bandLine: 'var(--color-line)',
   card: 'var(--color-topo-card)',
   cardLine: 'var(--color-topo-card-line)',
-  cardHighlight: 'rgb(255 255 255 / 0.045)',
+  cardHighlight: 'color-mix(in srgb, var(--color-fg) 4.5%, transparent)',
   frame: 'var(--color-topo-frame)',
   frameLine: 'var(--color-topo-frame-line)',
   chipBg: 'var(--color-topo-card)',
@@ -135,77 +134,32 @@ const SCREEN_PALETTE: ArchThemePalette = {
   fontMono: 'var(--font-mono)',
 };
 
-const DARK_PALETTE: ArchThemePalette = {
-  bg: '#0b0b0f',
-  bandLine: '#26262f',
-  card: '#20202b',
-  cardLine: '#3a3a49',
-  cardHighlight: 'rgba(255,255,255,0.045)',
-  frame: '#14141c',
-  frameLine: '#2c2c38',
-  chipBg: '#20202b',
-  chipLine: '#3a3a49',
-  fg: '#ececf1',
-  muted: '#a1a1ae',
-  dim: '#7c7c8a',
-  sub: '#8f8f9d',
-  edge: '#7b869b',
-  edgeWeak: '#5c6577',
-  edgeStrong: '#a7b1c3',
-  accent: '#a78bfa',
-  ok: '#4ade80',
-  warn: '#fbbf24',
-  warnSoft: '#2a1f0a',
-  bad: '#f87171',
-  badSoft: '#2a1215',
-  badText: '#fca5a5',
-  pillBg: '#121218',
-  tiers: {
-    access: { fg: '#6dcfdf', soft: '#2c3c48', wash: '#10161a', line: '#3c6d77', border: '#293039' },
-    app: { fg: '#89bafa', soft: '#31394c', wash: '#12151c', line: '#4a6284', border: '#2b2e3b' },
-    mw: { fg: '#d4a7e2', soft: '#3d3648', wash: '#16141b', line: '#705979', border: '#302d39' },
-    data: { fg: '#ec9ac4', soft: '#413443', wash: '#171319', line: '#7c526a', border: '#322c37' },
-    neutral: { fg: '#aeb8ca', soft: '#373844', wash: '#141519', line: '#5d626d', border: '#2e2e38' },
-  },
-  fontSans: ARCH_FONT_SANS,
-  fontMono: ARCH_FONT_MONO,
-};
+// Standalone SVGs have no stylesheet. Use the exact component palette as concrete values.
+function exportPalette(mode: 'light' | 'dark'): ArchThemePalette {
+  const theme = getExportChartTheme(mode);
+  const t = theme.topology;
+  function tier(tone: TierTone): ArchTierPalette {
+    const key = 'tier-' + tone + '-';
+    return {
+      fg: t[key + 'fg'], soft: t[key + 'soft'], wash: t[key + 'wash'],
+      line: t[key + 'line'], border: theme.line,
+    };
+  }
+  return {
+    bg: theme.bg, bandLine: theme.line, card: t.card, cardLine: t['card-line'],
+    cardHighlight: mode === 'dark' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.9)',
+    frame: t.frame, frameLine: t['frame-line'], chipBg: t.card, chipLine: t['card-line'],
+    fg: theme.text, muted: theme.muted, dim: theme.dim, sub: t.sub,
+    edge: t.edge, edgeWeak: t['edge-weak'], edgeStrong: t['edge-strong'],
+    accent: theme.accent, ok: theme.ok, warn: theme.warn, warnSoft: theme.warnSoft,
+    bad: theme.danger, badSoft: theme.badSoft, badText: theme.badText, pillBg: theme.panel,
+    tiers: { access: tier('access'), app: tier('app'), mw: tier('mw'), data: tier('data'), neutral: tier('neutral') },
+    fontSans: theme.fontSans, fontMono: theme.fontMono,
+  };
+}
 
-const LIGHT_PALETTE: ArchThemePalette = {
-  bg: '#ffffff',
-  bandLine: '#e2e8f0',
-  card: '#ffffff',
-  cardLine: '#b6c2d2',
-  cardHighlight: 'rgba(255,255,255,0.9)',
-  frame: '#f4f6fa',
-  frameLine: '#d9e0ea',
-  chipBg: '#ffffff',
-  chipLine: '#b6c2d2',
-  fg: '#0f172a',
-  muted: '#475569',
-  dim: '#64748b',
-  sub: '#5b6b82',
-  edge: '#64748b',
-  edgeWeak: '#8493a8',
-  edgeStrong: '#334155',
-  accent: '#4f46e5',
-  ok: '#0b7a53',
-  warn: '#b45309',
-  warnSoft: '#fef5e0',
-  bad: '#c62828',
-  badSoft: '#fdecec',
-  badText: '#991b1b',
-  pillBg: '#ffffff',
-  tiers: {
-    access: { fg: '#0c7599', soft: '#e7f1f5', wash: '#f3f8fa', line: '#86bacc', border: '#cddbe6' },
-    app: { fg: '#2460b7', soft: '#e9eff8', wash: '#f4f7fb', line: '#92b0db', border: '#cfd9e8' },
-    mw: { fg: '#854299', soft: '#f3ecf5', wash: '#f9f6fa', line: '#c2a1cc', border: '#d6d7e6' },
-    data: { fg: '#a13170', soft: '#f6eaf1', wash: '#faf5f8', line: '#d098b8', border: '#d8d6e3' },
-    neutral: { fg: '#5a6475', soft: '#eff0f1', wash: '#f7f7f8', line: '#adb2ba', border: '#d3dae3' },
-  },
-  fontSans: ARCH_FONT_SANS,
-  fontMono: ARCH_FONT_MONO,
-};
+const LIGHT_PALETTE = exportPalette('light');
+const DARK_PALETTE = exportPalette('dark');
 
 export function archPalette(theme: 'screen' | 'light' | 'dark'): ArchThemePalette {
   if (theme === 'light') return LIGHT_PALETTE;

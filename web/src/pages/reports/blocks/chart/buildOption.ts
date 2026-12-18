@@ -207,7 +207,7 @@ function resolveReportTheme(
   exportMode = false,
 ): ReportChartTheme {
   if (isReportChartTheme(theme)) return theme;
-  const isLight = theme.bg === '#ffffff' || theme.bg.toLowerCase() === '#fff';
+  const isLight = theme.scheme === 'light';
   const inferredMode: ChartMode = mode ?? (exportMode ? (isLight ? 'print-a4' : 'screen-dark') : (isLight ? 'screen-light' : 'screen-dark'));
   return reportChartTheme(inferredMode);
 }
@@ -1077,7 +1077,9 @@ function buildLineOrAreaOption(
         }
       : undefined,
     option: {
-      animation: isStatic ? false : undefined,
+      // The animated clipping frame can interpolate a line's end label through a missing sample (NaN).
+      // Keep the panel fade, and paint labelled series at their final coordinates.
+      animation: isStatic || useEndLabel ? false : undefined,
       color: visuals.length > 0 ? visuals.map(v => v.color) : rt.colors.categorical,
       tooltip: isStatic
         ? { show: false }
@@ -1523,7 +1525,7 @@ function buildPieOption(
             label: {
               show: pct >= 14,
               position: 'inside' as const,
-              color: '#ffffff',
+              color: isStatic ? '#ffffff' : rt.colors.background,
               fontFamily: rt.fontFamily,
               fontSize: rt.fontSize.annotation,
               fontWeight: 600,

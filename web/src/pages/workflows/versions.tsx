@@ -29,7 +29,7 @@ export function VersionMenu({ workflowID, current, viewing, onView }: { workflow
       <PopoverContent className="w-64 p-1">
         {versions.isPending && <p className="m-0 flex items-center gap-2 px-2.5 py-2 text-[13px] text-muted"><Spinner />{t('loading')}</p>}
         {versions.isError && <p role="alert" className="m-0 px-2.5 py-2 text-[13px] text-bad">{versions.error.message}</p>}
-        <ul className="m-0 flex max-h-72 list-none flex-col overflow-y-auto p-0">
+        <ul className="m-0 flex max-h-72 list-none flex-col overflow-y-auto overscroll-contain p-0">
           {versions.data?.items.map(item => {
             const shown = (viewing ?? current) === item.version;
             return (
@@ -37,7 +37,7 @@ export function VersionMenu({ workflowID, current, viewing, onView }: { workflow
                 <button
                   type="button" aria-current={shown || undefined}
                   onClick={() => { setOpen(false); onView(item.version); }}
-                  className={`ui-item motion-fast flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors hover:bg-panel-2 ${shown ? 'bg-panel-2' : ''}`}
+                  className={`motion-fast flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors focus-visible:-outline-offset-2 ${shown ? 'bg-selected text-accent-text' : 'hover:bg-panel-2'}`}
                 >
                   <span className="w-8 shrink-0 font-semibold tabular-nums">v{item.version}</span>
                   <span className="min-w-0 flex-1 truncate text-muted">{item.created_by}</span>
@@ -79,7 +79,7 @@ export function VersionView({ version, definition, catalog, restorable, onRestor
   return (
     <ReactFlowProvider>
       <Canvas mode="view" nodes={nodes} edges={flowState.edges} catalog={catalog} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
-        <div className="ui-reveal absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-line-strong bg-panel py-1 pl-3 pr-1 text-[13px] shadow-xl shadow-black/40">
+        <div className="ui-reveal absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-line-strong bg-panel py-1 pl-3 pr-1 text-[13px] shadow-float">
           <Eye size={14} aria-hidden className="shrink-0 text-dim" />
           <span className="font-semibold tabular-nums">v{version.version}</span>
           <span className="text-muted">{version.created_by}</span>
@@ -91,7 +91,7 @@ export function VersionView({ version, definition, catalog, restorable, onRestor
       <aside
         data-open={!!open} inert={!open}
         onKeyDown={event => { if (event.key === 'Escape') close(); }}
-        className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
+        className="wf-panel"
       >
         {kept && (
           <RefsContext.Provider value={refs}>

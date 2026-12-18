@@ -1,5 +1,5 @@
 import { DetailHeader, Disclosure, Timeline, TimelineItem } from '../../../packages/ui/src/detail';
-import { Bell, BellOff, BookOpen, Bot, Check, ChevronLeft, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, UserRound } from 'lucide-react';
+import { Bell, BellOff, BookOpen, Box, Check, ChevronLeft, Clock3, Copy, FileSearch, GitMerge, History, MoreHorizontal, Network, Sparkles, UserRound } from 'lucide-react';
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
@@ -69,13 +69,13 @@ import './incidents.css';
 
 const IncidentHistory = lazyRetry(async () => ({ default: (await import('../postmortem/ReviewHistory')).IncidentHistory }));
 
-const kindIcon = { alert: Bell, human: UserRound, system: History, ai: Bot };
+const kindIcon = { alert: Bell, human: UserRound, system: History, ai: Sparkles };
 
 function Activity({ entries }: { entries: TimelineEntry[] }) {
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
   return (
-    <Panel title={<>{t('detail.timeline.title')} <span className="incident-count">{entries.length}</span></>}>
+    <Panel actions={<History size={15} aria-hidden className="text-muted" />} title={<>{t('detail.timeline.title')} <span className="incident-count">{entries.length}</span></>}>
       {entries.length === 0 ? <p className="incident-empty">{t('detail.timeline.empty')}</p> : (
         <ScrollFade className="incident-scroll">
           <Timeline className="incident-history">
@@ -86,7 +86,7 @@ function Activity({ entries }: { entries: TimelineEntry[] }) {
                 <TimelineItem
                   key={entry.id}
                   data-kind={entry.kind}
-                  icon={<Icon size={13} />}
+                  icon={<Icon size={15} />}
                   time={(
                     <Tooltip content={formatDateTime(entry.at, timezone)}>
                       <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
@@ -340,6 +340,9 @@ function HeaderActions({
         </WithReason>
       ))}
 
+      <Button size="sm" onClick={() => void navigate(incidentTopologyHref(incident.id, params))}>
+        <Network size={14} aria-hidden />{t('detail.topology')}
+      </Button>
       <div className="flex items-center empty:hidden" ref={onInvestigationSlot} />
       {subject && <AskAssistant variant="button" subject={subject} />}
 
@@ -383,10 +386,6 @@ function HeaderActions({
           <DropdownMenuItem disabled={silenceDisabled} onSelect={() => setSilenceOpen(true)}>
             <BellOff size={14} aria-hidden />
             <span>{tSilence('button.label')}</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void navigate(incidentTopologyHref(incident.id, params))}>
-            <Network size={14} aria-hidden />
-            <span>{t('detail.topology')}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -514,8 +513,14 @@ export function IncidentDetailPage() {
         header={tabs => (
           <DetailHeader
             className="incident-header"
-            back={<><BackLink />{tabs}</>}
+            back={<><BackLink /><span className="font-medium text-fg">#{incident.id}</span>{tabs}</>}
             title={incidentTitle(incident, t)}
+            status={(
+              <>
+                <SeverityBadge severity={incident.severity} />
+                <IncidentStatusPill status={incident.status} incident={incident} />
+              </>
+            )}
             actions={(
               <HeaderActions
                 key={incident.id}
@@ -528,19 +533,16 @@ export function IncidentDetailPage() {
             )}
             metadata={(
               <>
-                <SeverityBadge severity={incident.severity} />
-                <IncidentStatusPill status={incident.status} incident={incident} />
                 {stillFiring && (
                   <StatusPill tone="bad">{t('detail.stillFiring', { count: incident.firing_count })}</StatusPill>
                 )}
-                <span className="font-mono">#{incident.id}</span>
                 {incident.group_id > 0 && (!group || group.member_count <= 1) && <span>{t('group.title', { id: incident.group_id })}</span>}
                 {self && <FlappingBadge member={self} />}
                 {detail.data.alert_route && <RouteBadge route={detail.data.alert_route} />}
                 {incident.object ? (
-                  <span className="incident-object">{[incident.rule, incident.object].filter(Boolean).join(' · ')}</span>
+                  <span className="incident-object"><Box size={13} aria-hidden />{[incident.rule, incident.object].filter(Boolean).join(' · ')}</span>
                 ) : incident.group_key && <GroupKey value={incident.group_key} compact />}
-                {incident.service && incident.service !== incident.object && <span className="font-mono text-fg">{incident.service}</span>}
+                {incident.service && incident.service !== incident.object && <span className="incident-object"><Box size={13} aria-hidden />{incident.service}</span>}
                 <Tooltip content={`${formatDateTime(incident.started_at, timezone)} · ${t('detail.lastSeen')} ${formatAgo(incident.last_seen_at)}`}>
                   <span tabIndex={0} className="inline-flex flex-wrap items-center gap-x-1.5 rounded">
                     <Clock3 size={13} aria-hidden />

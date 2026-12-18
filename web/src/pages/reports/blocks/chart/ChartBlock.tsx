@@ -1,11 +1,13 @@
 import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useColorMode, usePaletteKey } from '../../../../ui/useColorMode';
 import { useTimezone } from '../../../../lib/session';
 import { dayKey, formatClock } from '../../../../lib/format';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart, type EChartProps } from '../../../../ui/chart/EChart';
+import { useChartPick } from '../../../../ui/chart/useChartPick';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
@@ -20,6 +22,7 @@ import {
   type ChartDegradedInfo,
 } from './buildOption';
 import { ChartDataTable } from './ChartDataTable';
+import { reportSelection, reportTitle } from './reportPick';
 import { reportChartTheme, type ChartMode } from './reportChartTheme';
 
 function FlatMiniSparkline({
@@ -79,6 +82,7 @@ export default function ChartBlock({
   data,
   blockKey,
   compact,
+  pickable = false,
   timeSelection,
   scatterSelection,
   onMark,
@@ -89,6 +93,7 @@ export default function ChartBlock({
   data: ChartBlockData;
   blockKey?: string;
   compact?: boolean;
+  pickable?: boolean;
   timeSelection?: EChartProps['timeSelection'];
   scatterSelection?: EChartProps['scatterSelection'];
   onMark?: (rows: number[], shift: boolean) => void;
@@ -98,10 +103,14 @@ export default function ChartBlock({
 }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, eventLinks, selectedEvent, reading } = usePageRenderContext();
+  const { timezone: pageTz, eventLinks, selectedEvent, reading, staticMode, exportMeta } = usePageRenderContext();
+  const instance = useId();
+  const pick = useChartPick('report:' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
   const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
   const timeline = linkedEvent ?? events[0]?.[0];
+  const colorMode = useColorMode();
+  const palette = usePaletteKey();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const multipleDays = events.length > 1 && events.some(([event]) => dayKey(event.at, timezone) !== dayKey(events[0][0].at, timezone));
@@ -143,10 +152,7 @@ export default function ChartBlock({
 
   const { compiled, lineVisuals, theme } = useMemo(() => {
     const doc = hostRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
-    const isLight = Boolean(
-      hostRef.current?.closest('.report-theme-light') ||
-        doc?.documentElement.getAttribute('data-theme') === 'light',
-    );
+    const isLight = hostRef.current?.closest('.report-theme-light') || colorMode === 'light';
     const mode: ChartMode = isLight ? 'screen-light' : 'screen-dark';
     const rt = reportChartTheme(mode, doc);
     const visuals = isTimeSeries ? resolveLineSeriesVisuals(data, rt, mode) : [];
@@ -163,7 +169,7 @@ export default function ChartBlock({
       selectedAt: linkedEvent?.at,
     });
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
+  }, [colorMode, palette, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
@@ -188,11 +194,28 @@ export default function ChartBlock({
 
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;
+  // The assistant owns its original selections and message references, including in read-only mode.
+  const selection = pickable && pick.enabled && !staticMode && !showTable && !timeSelection && !scatterSelection && !onMark
+    ? reportSelection(data, pick, {
+        title: () => reportTitle(hostRef.current, kindLabel, exportMeta?.object),
+        timezone, resolveSliceLabel, compiled, visuals: lineVisuals, hidden: hiddenSeries,
+      })
+    : undefined;
+  const summaryWindow = degraded?.window;
+  const Summary = selection?.timeSelection && summaryWindow ? 'button' : 'div';
+  const summaryProps = Summary === 'button' && summaryWindow ? {
+    type: 'button' as const,
+    onClick: (e: React.MouseEvent) => selection?.timeSelection?.onSelect(summaryWindow[0], summaryWindow[1], e.shiftKey),
+  } : undefined;
   const showInteractiveLegend =
     isTimeSeries && lineVisuals.length > 0 && !compiled.usesEndLabel && !degraded;
 
   return (
-    <div ref={hostRef} className="flex flex-col gap-2">
+    <div ref={hostRef} className="flex flex-col gap-2" onContextMenu={e => {
+      if (!selection || !e.altKey || e.defaultPrevented || !pick.items.length) return;
+      e.preventDefault();
+      pick.clear();
+    }}>
       {timeline && blockKey && (
         <div data-export-hide="" className="flex flex-wrap items-center gap-x-3 text-xs print:hidden">
           <button
@@ -239,7 +262,7 @@ export default function ChartBlock({
         </div>
       )}
       {showHighlightBar && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-dim">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
           <span className="min-w-0 truncate">{data.highlight?.text || ''}</span>
           {!hideToolbar && (
             <span className="inline-flex items-center gap-1 print:hidden" data-export-hide="">
@@ -250,7 +273,7 @@ export default function ChartBlock({
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={t('chart.openInGrafana')}
-                    className="motion-fast inline-flex size-6 items-center justify-center rounded-md text-dim transition-colors hover:bg-panel-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="motion-fast inline-flex size-6 items-center justify-center rounded-md text-dim transition-colors hover:bg-accent-soft hover:text-accent-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
                   >
                     <ExternalLink size={13} aria-hidden />
                   </a>
@@ -275,19 +298,19 @@ export default function ChartBlock({
           <span>{degraded.headline}</span>
         </div>
       ) : degraded?.shape === 'zero' ? (
-        <div className="flex min-h-[48px] items-center gap-2 text-[13px] tabular-nums text-muted">
+        <Summary {...summaryProps} className="flex min-h-[48px] items-center gap-2 text-left text-[13px] tabular-nums text-muted">
           <span
             aria-hidden
             className="size-2 shrink-0 rounded-full"
             style={{ backgroundColor: degraded.color ?? theme.colors.categorical[0] }}
           />
           <span>{degraded.headline}</span>
-        </div>
+        </Summary>
       ) : degraded?.shape === 'flat' ? (
-        <div className="flex min-h-[48px] flex-wrap items-center gap-3">
+        <Summary {...summaryProps} className="flex min-h-[48px] flex-wrap items-center gap-3 text-left">
           <span className="text-[13px] font-medium tabular-nums text-fg">{degraded.headline}</span>
           <FlatMiniSparkline degraded={degraded} fallbackColor={theme.colors.categorical[0]} />
-        </div>
+        </Summary>
       ) : (
         <>
           <EChart
@@ -297,6 +320,7 @@ export default function ChartBlock({
               const rows = compiled.sourceRows?.(series, index, type);
               if (rows?.length) onMark(rows, shift);
             })}
+            {...selection}
             option={compiled.option}
             height={compiled.height}
             ariaLabel={ariaLabel}
@@ -305,7 +329,7 @@ export default function ChartBlock({
             <p className="m-0 text-xs text-dim">{degraded.headline}</p>
           )}
           {showInteractiveLegend && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-panel-2/70 pt-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-1.5 text-xs">
               {lineVisuals.map(vis => {
                 const isHidden = hiddenSeries.has(vis.name);
                 const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
@@ -316,8 +340,8 @@ export default function ChartBlock({
                     aria-pressed={!isHidden}
                     onClick={() => toggleSeries(vis.name)}
                     className={cx(
-                      'motion-fast inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 text-left transition-opacity hover:bg-panel-2/50',
-                      isHidden && 'opacity-40',
+                      'motion-fast inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded px-1.5 text-left transition-colors hover:bg-panel-2 pointer-coarse:min-h-9',
+                      isHidden && 'text-dim',
                     )}
                   >
                     <span
@@ -328,16 +352,16 @@ export default function ChartBlock({
                         borderTop: vis.dash !== 'solid' ? `2px ${vis.dash} ${vis.color}` : undefined,
                       }}
                     />
-                    <span className={cx('truncate text-muted', isHidden && 'line-through')}>
+                    <span className={cx('truncate', isHidden ? 'line-through' : 'text-muted')}>
                       {vis.name}
                     </span>
                     {vis.lastValue !== null && (
-                      <span className="shrink-0 font-semibold tabular-nums text-fg">
+                      <span className={cx('shrink-0 font-semibold tabular-nums', !isHidden && 'text-fg')}>
                         {formatMetricValue(vis.lastValue, vis.unit)}
                       </span>
                     )}
                     {unitTag && vis.lastValue === null && (
-                      <span className="shrink-0 text-[11px] text-dim">{unitTag}</span>
+                      <span className="shrink-0 text-xs text-muted">{unitTag}</span>
                     )}
                   </button>
                 );

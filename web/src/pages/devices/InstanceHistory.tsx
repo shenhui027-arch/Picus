@@ -48,6 +48,8 @@ export function InstanceHistory({ selector, range }: { selector: ApmServiceSelec
   const { changes, first } = instanceChanges(data);
   const formatAt = (at: number) => formatTime(at, timezone, range.end - range.start >= 86400 ? 'date' : 'time');
   const common = {
+    subject: [selector.service, selector.namespace, selector.environment, selector.instance].filter(Boolean).join(' · '),
+    describeTime: (at: number) => new Date(at).toISOString(),
     range: [first, data.window[1]] as const, step: data.step * 1000, formatTime: formatAt,
     gapLabel: t('history.gap'), missing: t('history.noSamples'),
   };

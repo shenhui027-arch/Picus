@@ -20,6 +20,7 @@ export function CitedText({ text }: { text: string }) {
         key={index}
         type="button"
         className="rounded-sm font-mono text-[0.92em] font-medium text-accent-fg underline underline-offset-2"
+        aria-haspopup="dialog"
         aria-label={t('panel.locateEvidence', { ref })}
         onClick={() => onInspectRef(ref)}
       >{ref}</button>

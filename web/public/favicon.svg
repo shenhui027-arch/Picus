@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <!-- The Picus mark (see web/src/app/PicusMark.tsx) on a dark tile, so it reads on light and dark tab strips alike. -->
-  <rect width="32" height="32" rx="7" fill="#17142a"/>
+  <rect width="32" height="32" rx="7" fill="#151617"/>
   <g transform="translate(3.4 3.5) scale(0.78)">
-    <path fill="#ececf1" fill-rule="evenodd" d="M14 4.2a8 8 0 0 1 7.4 4.95L31 10.4l-9.1 3.2A8 8 0 0 1 12 19.95v5.25L6 29.6V12.2a8 8 0 0 1 8-8Zm1.6 4.8a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2Z"/>
-    <path fill="#8b6cff" d="M11.7 3.6 1 1.4l4.64 7.76A8.9 8.9 0 0 1 11.7 3.6Z"/>
+    <path fill="#f3f4f3" fill-rule="evenodd" d="M14 4.2a8 8 0 0 1 7.4 4.95L31 10.4l-9.1 3.2A8 8 0 0 1 12 19.95v5.25L6 29.6V12.2a8 8 0 0 1 8-8Zm1.6 4.8a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2Z"/>
+    <path fill="#cefa46" d="M11.7 3.6 1 1.4l4.64 7.76A8.9 8.9 0 0 1 11.7 3.6Z"/>
   </g>
 </svg>

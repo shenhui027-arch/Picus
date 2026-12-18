@@ -1,3 +1,4 @@
+import { TrendScope } from '../telemetry/TrendScope';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, Server, ShieldCheck, Waypoints } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -24,6 +25,7 @@ import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, observationWindow, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { serviceContext, serviceTopologyHref } from '../telemetry/serviceContext';
 import { reasonText } from '../topology/format';
+import { ResourceTrends } from '../topology/ResourceTrends';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
 import { AssetHeader, Crumbs, JumpLink, Missing, NodeStatus, ObservedTime, Rows, sourceText, TypeChip } from './blocks';
 import { nodeHref } from './HostWorkloads';
@@ -360,6 +362,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
+          <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
           <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
 
           <TopEndpointsPair

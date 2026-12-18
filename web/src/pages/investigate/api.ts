@@ -259,8 +259,7 @@ export function useStepPages(reportId: number, runId: number | null, enabled: bo
     queryFn: () => fetchStepPage(reportId, 0),
     enabled: enabled && runId !== null,
     refetchInterval: active && runId !== null ? 3000 : false,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[2] === reportId && previousQuery?.queryKey[3] === runId ? previousData : undefined,
+    // The final read must not inherit running placeholders from the live query.
     retry: false,
   });
   const older = useInfiniteQuery({

@@ -1,13 +1,13 @@
 /*
  * The workflow canvas. React Flow draws edges, handles, the minimap and the dot grid itself, outside
  * the reach of Tailwind classes; this file maps them onto the console's tokens and holds the card
- * states (selected, invalid, a run step's status). Only transform and opacity animate; timings are
- * the motion tokens, and "reduce motion" lands every transition at once (styles.css).
+ * states (selected, invalid, a run step's status). Uses the shared motion tokens
+ * and reduced-motion settings (styles.css).
  */
 
 .picus-wf .react-flow {
   --xy-background-color: transparent;
-  --xy-background-pattern-color: var(--color-panel-2);
+  --xy-background-pattern-color: color-mix(in srgb, var(--color-muted) 17%, transparent);
   --xy-minimap-background-color: var(--color-panel);
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
   --xy-minimap-mask-stroke-color: var(--color-line-strong);
@@ -63,12 +63,15 @@
 
 .wf-node {
   box-shadow: 0 1px 0 color-mix(in srgb, var(--color-fg) 4%, transparent) inset, 0 6px 18px -10px color-mix(in srgb, var(--color-code-bg) 90%, transparent);
-  transition: border-color var(--motion-base) var(--ease-smooth), transform var(--motion-fast) var(--ease-smooth);
+  transition:
+    background-color var(--motion-base) var(--ease-smooth),
+    border-color var(--motion-base) var(--ease-smooth),
+    transform var(--motion-fast) var(--ease-smooth);
 }
 @media (prefers-reduced-motion: no-preference) {
   .wf-node { animation: wf-node-in var(--motion-base) var(--ease-smooth) both; }
 }
-.picus-wf .react-flow__node:hover .wf-node:not([data-selected]) {
+.picus-wf .react-flow__node:hover .wf-node:not([data-selected], [data-invalid], [data-status]) {
   border-color: var(--color-dim);
 }
 .picus-wf .react-flow__node.dragging .wf-node {
@@ -79,18 +82,21 @@
 .wf-node::after {
   content: '';
   position: absolute;
-  inset: -4px;
-  border-radius: 13px;
-  box-shadow: 0 0 0 2px var(--color-accent-fg), 0 0 0 6px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  inset: -3px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--color-accent-fg), 0 0 0 4px color-mix(in srgb, var(--color-accent-fg) 12%, transparent);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-fast) var(--ease-smooth);
+}
+.wf-node[data-selected] {
+  background: color-mix(in srgb, var(--color-accent-fg) 8%, var(--color-panel));
 }
 .wf-node[data-selected]::after {
   opacity: 1;
 }
 .wf-node[data-invalid] {
-  border-color: var(--color-bad-line);
+  border-color: var(--color-bad);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -98,10 +104,9 @@
 }
 
 /* A run step's state shows on its border and its mark. */
-.wf-run .wf-node[data-status='pending'],
-.wf-run .wf-node[data-status='skipped'] {
-  opacity: 0.55;
-  transition: opacity var(--motion-slow) var(--ease-smooth), border-color var(--motion-base) var(--ease-smooth);
+.wf-run .wf-node:is([data-status='pending'], [data-status='skipped']):not([data-selected]) {
+  color: var(--color-muted);
+  background: var(--color-sidebar);
 }
 .wf-run .wf-node[data-status='skipped'] { border-style: dashed; }
 .wf-run .wf-node[data-status='succeeded'] { border-color: var(--color-ok-line); }
@@ -116,7 +121,7 @@
   position: absolute;
   inset: -1px;
   border-radius: 10px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 30%, transparent), 0 0 24px 2px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-fg) 18%, transparent);
   pointer-events: none;
   animation: wf-breathe calc(var(--motion-slow) * 5) ease-in-out infinite;
 }
@@ -165,7 +170,7 @@
 .picus-wf .wf-edge-path.wf-branch-false {
   stroke-dasharray: 5 4;
 }
-.picus-wf .react-flow__edge:hover .wf-edge-path {
+.picus-wf .react-flow__edge:not(.selected):hover .wf-edge-path:not(.wf-walked) {
   stroke: var(--color-dim);
 }
 .picus-wf .react-flow__edge.selected .wf-edge-path {
@@ -189,9 +194,20 @@
 
 /* ——— Side panel ——— */
 
-/* The panel on the right of the canvas slides in a little slower than it leaves. */
+/* The editor, run and version views share one inspector footprint. */
 .wf-panel {
-  transform: translateX(calc(100% + 16px));
+  position: absolute;
+  inset: 12px 12px 12px auto;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, 100% - 24px);
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-float);
+  transform: translateX(12px);
   opacity: 0;
   transition: transform var(--motion-base) ease-in, opacity var(--motion-fast) ease-in;
 }
@@ -214,6 +230,12 @@
   transform: translate(-50%, 0);
   opacity: 1;
   transition: transform var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-panel, .wf-rise { transition: none; }
+  .wf-run .wf-node[data-status='running']::before,
+  .picus-wf .react-flow__selection, .picus-wf .react-flow__edge { animation: none; }
 }
 
 @keyframes wf-node-in { from { opacity: 0; transform: scale(0.94); } }

@@ -2,6 +2,7 @@ package topology
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/netip"
@@ -66,6 +67,7 @@ const (
 type MapComponent struct {
 	Key       string   `json:"key"` // "service:<ns>/<env>/<name>" or "unit:<smallest instance id>"
 	Name      string   `json:"name"`
+	ShortName string   `json:"short_name,omitempty"`
 	Kind      string   `json:"kind"`
 	Family    string   `json:"family"`
 	Abbr      string   `json:"abbr"`
@@ -80,7 +82,9 @@ type MapComponent struct {
 	Status    string   `json:"status"` // ok | warn | bad | unknown
 	Reason    *reason  `json:"reason,omitempty"`
 	Overrides []string `json:"overrides,omitempty"` // manual override actions that changed it
-	orphan    string
+
+	orphan         string
+	instanceSuffix string
 }
 
 // Link modes and evidence, strongest evidence first.
@@ -95,18 +99,19 @@ const (
 )
 
 type MapLink struct {
-	From     string         `json:"from"`
-	To       string         `json:"to"`
-	Mode     string         `json:"mode"`
-	Evidence string         `json:"evidence"`
-	Protocol string         `json:"protocol"` // from the target family and port
-	Port     int            `json:"port,omitempty"`
-	RPS      *float64       `json:"rps,omitempty"`
-	ErrRate  *float64       `json:"err_rate,omitempty"`
-	P95Ms    *float64       `json:"p95_ms,omitempty"`
-	Status   string         `json:"status"`
-	EdgeIDs  []string       `json:"edge_ids"` // the /topology/graph edges it stands for
-	Detail   map[string]any `json:"detail,omitempty"`
+	From          string         `json:"from"`
+	To            string         `json:"to"`
+	Mode          string         `json:"mode"`
+	Evidence      string         `json:"evidence"`
+	Protocol      string         `json:"protocol"` // from the target family and port
+	Port          int            `json:"port,omitempty"`
+	RPS           *float64       `json:"rps,omitempty"`
+	ErrRate       *float64       `json:"err_rate,omitempty"`
+	P95Ms         *float64       `json:"p95_ms,omitempty"`
+	Status        string         `json:"status"`
+	EdgeIDs       []string       `json:"edge_ids"` // the /topology/graph edges it stands for
+	Detail        map[string]any `json:"detail,omitempty"`
+	NoRecentCalls bool           `json:"no_recent_calls,omitempty"`
 
 	messagingDestinations map[string]struct{} // names from current, directed messaging evidence
 }
@@ -133,6 +138,7 @@ type MapCoverage struct {
 type MapHost struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
+	Code string `json:"code"`
 }
 
 func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -207,6 +213,8 @@ func buildMapWith(g *graph, keep keepSet, app string, overrides []mapOverride) M
 	}
 	systems = manual.systems(components, links, systems)
 	manual.names(components)
+	codes := mapHostCodes(g)
+	mapShortNames(g, components, codes)
 	stale := manual.stale()
 	selected := func(key string) bool { return slices.Contains(components[key].SystemIDs, app) }
 	if app != "" {
@@ -226,10 +234,103 @@ func buildMapWith(g *graph, keep keepSet, app string, overrides []mapOverride) M
 	for _, key := range slices.Sorted(maps.Keys(components)) {
 		view.Components = append(view.Components, *components[key])
 	}
-	mapSummary(g, keep, app != "", &view)
+	mapSummary(g, keep, app != "", codes, &view)
 	view.Links = mapCandidateLinks(g, components, keys, links)
 	view.StaleOverrides = stale
 	return view
+}
+
+// Codes follow the device identity across host renames and changes in the visible graph.
+// If two rows claim one device, prefer its managed key, then the first in ID-sorted g.order.
+func mapHostCodes(g *graph) map[int64]string {
+	codes := map[int64]string{}
+	owners := map[int64]int64{}
+	for _, id := range g.order {
+		n := g.nodes[id]
+		if n.kind() != string(discover.KindHost) {
+			continue
+		}
+		device := attrInt(n.row.Attrs, discover.AttrDeviceID)
+		if device <= 0 {
+			codes[id] = "u" + strconv.FormatInt(id, 10)
+			continue
+		}
+		code := fmt.Sprintf("%02d", device)
+		prior := owners[device]
+		if prior == 0 {
+			owners[device], codes[id] = id, code
+			continue
+		}
+		duplicate := id
+		if key := discover.DeviceKey(device); n.row.Key == key && g.nodes[prior].row.Key != key {
+			owners[device], codes[id], duplicate = id, code, prior
+		}
+		codes[duplicate] = code + "-n" + strconv.FormatInt(duplicate, 10)
+	}
+	return codes
+}
+
+// Allocate display labels before the application filter. Names and keys stay intact for
+// overrides, drill-downs and lookups. A cluster has no single host to put on its label.
+func mapShortNames(g *graph, components map[string]*MapComponent, codes map[int64]string) {
+	names := map[string]int{}
+	for _, c := range components {
+		names[c.Name]++
+	}
+	groups := map[string][]*MapComponent{}
+	for _, c := range components {
+		if len(c.HostIDs) != 1 || slices.Contains(c.Overrides, OverrideRename) || slices.Contains(c.Overrides, OverrideMergeInto) {
+			continue
+		}
+		code := codes[c.HostIDs[0]]
+		n := g.nodes[c.NodeIDs[0]]
+		if code == "" || n == nil || n.row.Manual {
+			continue
+		}
+		var base string
+		switch c.Kind {
+		case MapKindMiddleware:
+			if c.Instances == 1 && c.Topology == "single" {
+				base = c.Family
+			}
+		case MapKindWorkload:
+			if n.kind() == string(discover.KindProcess) {
+				if name, _, ok := strings.Cut(c.Name, "@"); ok {
+					process, _ := n.row.Attrs[discover.AttrProcess].(string)
+					base = cmp.Or(process, strings.TrimSpace(name))
+				}
+			}
+		case MapKindService:
+			if names[c.Name] > 1 {
+				base = c.Name
+			}
+		}
+		if base != "" {
+			label := base + "-" + code
+			groups[label] = append(groups[label], c)
+		}
+	}
+	for _, label := range slices.Sorted(maps.Keys(groups)) {
+		group := groups[label]
+		slices.SortFunc(group, func(a, b *MapComponent) int { return cmp.Compare(a.NodeIDs[0], b.NodeIDs[0]) })
+		for _, c := range group {
+			short := label
+			if len(group) > 1 {
+				row := g.nodes[c.NodeIDs[0]].row
+				if port := instanceSocket(row.Attrs, row.Key).port; port > 0 {
+					short += ":" + strconv.Itoa(port)
+				}
+				if c.instanceSuffix != "" {
+					short += " · " + c.instanceSuffix
+				}
+			}
+			for names[short] > 0 {
+				short += " #" + strconv.FormatInt(c.NodeIDs[0], 10)
+			}
+			c.ShortName = short
+			names[short]++
+		}
+	}
 }
 
 func mapComponents(g *graph, keep keepSet) (map[string]*MapComponent, map[int64]string) {
@@ -461,6 +562,7 @@ func mapNameInstances(g *graph, group []*MapComponent, containers map[string]*gn
 		default:
 			suffix = "#" + strconv.FormatInt(group[i].NodeIDs[0], 10)
 		}
+		group[i].instanceSuffix = suffix
 		group[i].Name += " · " + suffix
 	}
 }
@@ -757,6 +859,14 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 			link = &MapLink{From: from, To: to, Mode: MapModeSync, Status: statusUnknown}
 			links[pair] = link
 		}
+		// A silent trace-only endpoint is not proof of a failed call. Only soften a
+		// whole projected link if every underlying edge carries that same evidence.
+		link.NoRecentCalls = (len(link.EdgeIDs) == 0 || link.NoRecentCalls) &&
+			e.Relation == relationCalls && e.Stale && !e.Manual &&
+			e.presence.State == presenceDisconnected && e.presence.Reason == "endpoint_down" && e.presence.Basis == basisTraces &&
+			len(e.Sources) > 0 && !slices.ContainsFunc(e.Sources, func(s edgeSource) bool {
+			return s.Source != string(discover.SourceTraces) || !s.Stale
+		})
 		link.EdgeIDs = append(link.EdgeIDs, e.ID)
 		if e.presence.State == presenceDisconnected || e.presence.State == presenceKnownOffline {
 			link.Status = statusBad
@@ -834,6 +944,9 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 	}
 	out := make([]MapLink, 0, len(links))
 	for pair, link := range links {
+		if link.NoRecentCalls {
+			link.Status = statusUnknown
+		}
 		if link.RPS != nil && *link.RPS > 0 {
 			ratio := failures[pair] / *link.RPS
 			link.ErrRate = &ratio
@@ -1183,7 +1296,7 @@ func mapDepth(components map[string]*MapComponent, links []MapLink, systems []Ma
 	}
 }
 
-func mapSummary(g *graph, keep keepSet, filtered bool, view *MapView) {
+func mapSummary(g *graph, keep keepSet, filtered bool, codes map[int64]string, view *MapView) {
 	view.Orphans, view.Hosts = []MapOrphan{}, []MapHost{}
 	view.Coverage.Total = len(view.Components)
 	linked, hosts := map[string]bool{}, keepSet{}
@@ -1224,7 +1337,7 @@ func mapSummary(g *graph, keep keepSet, filtered bool, view *MapView) {
 	}
 	for _, id := range g.order {
 		if n := g.nodes[id]; n.kind() == string(discover.KindHost) && (keep == nil || keep[id]) && (!filtered || hosts[id]) {
-			view.Hosts = append(view.Hosts, MapHost{ID: id, Name: n.row.Name})
+			view.Hosts = append(view.Hosts, MapHost{ID: id, Name: n.row.Name, Code: codes[id]})
 		}
 	}
 	slices.SortFunc(view.Hosts, func(a, b MapHost) int {

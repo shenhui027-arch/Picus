@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ImpactItem, NodeDetail, NodeKind } from './api';
-import { impactTree, instanceGroups, observationState, peerBranches } from './panelGroups';
+import { sampleGraph } from './testdata';
+import { impactPreview, impactTree, instanceGroups, observationState, peerBranches, serviceIdentity } from './panelGroups';
 
 it('keeps both directions and their individual evidence on one branch per peer', () => {
   const edge = (id: number, direction: 'in' | 'out', edgeId: number): NonNullable<NodeDetail['relations']>[number] => ({
@@ -32,4 +33,28 @@ it('keeps unknown instances separate and nests only resources with an explicit, 
   ]);
   expect(groups.map(([, rows]) => rows.map(row => row.node.id))).toEqual([[3], [4], [5], [6], [7]]);
   expect(children.get(6)?.map(row => row.node.id)).toEqual([2, 9]);
+});
+
+it('keeps a bounded impact path in server order without inventing a target for an omitted hop', () => {
+  const item: ImpactItem = {
+    node: { id: 7, name: 'api', kind: 'service', status: 'ok', stale: false },
+    hops: 2, via: 'calls', path: [1, 5, 7], path_names: ['store', 'api', 'api'], stale: false, redundant: false,
+  };
+  const preview = impactPreview([item, { ...item, node: { ...item.node, id: 8 }, hops: 1, path: [1, 8] }]);
+  expect(preview.map(part => part.id)).toEqual([1, 5, 7]);
+  expect(preview[1].node).toBeUndefined();
+  expect(preview[2].node).toEqual(item.node);
+});
+
+it('scopes service telemetry by the node identity, including empty labels', () => {
+  const node: NodeDetail['node'] = {
+    ...sampleGraph().nodes.find(n => n.kind === 'service')!, name: 'checkout',
+    attrs: { namespace: 'store', environment: 'prod' }, aliases: null, owner: null,
+  };
+  const links = { service: 'checkout' };
+  expect(serviceIdentity({ node, links })).toEqual({ service: 'checkout', namespace: 'store', environment: 'prod' });
+  expect(serviceIdentity({ node: { ...node, attrs: null }, links })).toEqual({ service: 'checkout', namespace: '', environment: '' });
+  expect(serviceIdentity({ node: { ...node, attrs: { namespace: 7 } }, links })).toBeUndefined();
+  expect(serviceIdentity({ node: { ...node, kind: 'middleware' }, links })).toBeUndefined();
+  expect(serviceIdentity({ node, links: { service: 'cart' } })).toBeUndefined();
 });

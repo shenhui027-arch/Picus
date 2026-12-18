@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { ChevronLeft, ChevronRight, CircleCheck, Ellipsis, ExternalLink, History, LoaderCircle, Network, SearchCheck, Terminal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Box, CircleCheck, Ellipsis, ExternalLink, History, LoaderCircle, Network, SearchCheck, Sparkles, Terminal } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -19,6 +19,7 @@ import {
   CopyButton,
   Dialog,
   DialogContent,
+  DialogTrigger,
   EmptyState,
   Expand,
   IconButton,
@@ -35,6 +36,7 @@ import {
   StatusDot,
   TagCell,
   Tooltip,
+  useKept,
   type Tone,
 } from '../../ui';
 import { buttonClass } from '../../ui/Button';
@@ -43,7 +45,7 @@ import { cx } from '../../ui/cx';
 import type { Step } from '../assistant/types';
 import { failureText } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
-import { EvidenceContent, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import { EvidenceContent, EvidenceTitle, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { EvidenceReader } from '../evidence/EvidenceReader';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { usePageBySource } from '../reports/api';
@@ -200,7 +202,7 @@ function StepDetail({ reportId, item }: { reportId: number; item: Evidence }) {
   );
   const { step, availability } = record.data;
   return (
-    <EvidenceContent compact item={evidenceRecord(item.ref, step, item, undefined, availability)}>
+    <EvidenceContent item={evidenceRecord(item.ref, step, item, undefined, availability)}>
       {availability !== 'summary' && <LogEvidence step={step} />}
       {availability !== 'summary' && <RcaEvidence step={step} />}
       {step.error && step.result && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
@@ -220,26 +222,24 @@ const evidenceTone: Record<EvidenceState, Tone> = {
 function EvidenceRows({
   report,
   entries,
-  open,
   highlightedRef,
-  onToggle,
 }: {
   report: Report;
   entries: { item: Evidence; index: number; state: EvidenceState }[];
-  open: Set<number>;
   highlightedRef: { ref: string } | null;
-  onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
   const readableTool = useToolDisplayName();
   const { t: tReports } = useTranslation('reports');
   const target = useRef<HTMLButtonElement>(null);
+  const [inspecting, setInspecting] = useState<number | null>(null);
   useEffect(() => {
     // A cited row can mount after its group or the snapshot has finished loading.
     const button = target.current;
     if (!button) return;
     const frame = requestAnimationFrame(() => {
       button.focus({ preventScroll: true });
+      setInspecting(Number(button.value));
       button.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
     });
     return () => cancelAnimationFrame(frame);
@@ -248,7 +248,6 @@ function EvidenceRows({
   return (
     <ol className="investigation-evidence">
       {entries.map(({ item, index, state }) => {
-        const expanded = open.has(index);
         const isHighlighted = item.ref === highlightedRef?.ref;
         const toolLabel = readableTool(item.tool);
 
@@ -261,30 +260,42 @@ function EvidenceRows({
             <div className="investigation-evidence-meta">
               {item.ref && <InvestigateCitationChip code={item.ref} citedText={item.finding} />}
             </div>
-            <button
-              type="button"
-              ref={isHighlighted ? target : undefined}
-              aria-expanded={expanded}
-              aria-controls={`evidence-detail-${index}`}
-              onClick={() => onToggle(index)}
-              className="investigation-evidence-toggle"
-            >
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] font-medium leading-[22px] text-muted">
-                <Tooltip content={tReports('evidence.state.' + state)}>
-                  <span className="inline-flex items-center gap-1 text-xs">
-                    <StatusDot tone={evidenceTone[state]} size="sm" />
-                    <span className={state === 'abnormal' ? 'text-bad-text' : 'sr-only'}>{tReports('evidence.state.' + state)}</span>
+            <Dialog open={inspecting === index} onOpenChange={open => setInspecting(open ? index : null)}>
+              <DialogTrigger asChild>
+                <button
+                  type="button"
+                  value={index}
+                  ref={isHighlighted ? target : undefined}
+                  className="investigation-evidence-toggle"
+                >
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] font-medium leading-[22px] text-muted">
+                    <Tooltip content={tReports('evidence.state.' + state)}>
+                      <span className="inline-flex items-center gap-1 text-xs">
+                        <StatusDot tone={evidenceTone[state]} size="sm" />
+                        <span className={state === 'abnormal' ? 'text-bad-text' : 'sr-only'}>{tReports('evidence.state.' + state)}</span>
+                      </span>
+                    </Tooltip>
+                    <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
+                      <span className={cx('min-w-0', toolLabel === item.tool && 'font-mono')}>{toolLabel}</span>
+                    </Tooltip>
                   </span>
-                </Tooltip>
-                <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
-                  <span className={cx('min-w-0', toolLabel === item.tool && 'font-mono')}>{toolLabel}</span>
-                </Tooltip>
-              </span>
-              <span className={cx('investigation-finding-text', !expanded && 'line-clamp-2 print:line-clamp-none')}>
-                {item.finding || tReports('evidence.noFinding')}
-              </span>
-              <ChevronRight size={15} aria-hidden className={cx('motion-base mt-1 shrink-0 text-muted transition-transform', expanded && 'rotate-90')} />
-            </button>
+                  <span className="investigation-finding-text line-clamp-2 print:line-clamp-none">
+                    {item.finding || tReports('evidence.noFinding')}
+                  </span>
+                  <ChevronRight size={15} aria-hidden className="shrink-0 text-dim" />
+                </button>
+              </DialogTrigger>
+              <DialogContent size="xl" className="investigation-dialog" title={<EvidenceTitle item={item} />}>
+                <div className="investigation-dialog-body ui-scroll">
+                  {item.step_id > 0 ? <StepDetail reportId={report.id} item={item} /> : (
+                    <>
+                      <p>{item.finding}</p>
+                      <p className="mt-2 text-[13px] text-warn">{tReports('blocks.summaryOnly')} · {t('stepMissing')}</p>
+                    </>
+                  )}
+                </div>
+              </DialogContent>
+            </Dialog>
             <div className="col-span-full flex flex-wrap gap-1.5 pt-1 empty:hidden [&>span]:ml-0">
               {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
               <Truncated report={report} field={`evidence[${index}].finding`} />
@@ -294,15 +305,6 @@ function EvidenceRows({
                 {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
-            <div className="col-span-full min-w-0">
-              <Expand id={`evidence-detail-${index}`} open={expanded}>
-                <div className="my-1 min-w-0 rounded-lg bg-bg px-2 py-2 @[540px]:px-3">
-                  {expanded && (item.step_id > 0
-                    ? <StepDetail reportId={report.id} item={item} />
-                    : <p className="m-0 text-[13px] text-warn">{tReports('blocks.summaryOnly')} · {t('stepMissing')}</p>)}
-                </div>
-              </Expand>
-            </div>
           </li>
         );
       })}
@@ -314,16 +316,12 @@ const EvidenceSection = memo(function EvidenceSection({
   report,
   items,
   stateMap,
-  open,
   highlightedRef,
-  onToggle,
 }: {
   report: Report;
   items: Evidence[];
   stateMap: Map<string, EvidenceState>;
-  open: Set<number>;
   highlightedRef: { ref: string } | null;
-  onToggle: (index: number) => void;
 }) {
   const { t } = useTranslation('investigate');
   const indexed = items.map((item, index) => ({
@@ -340,13 +338,7 @@ const EvidenceSection = memo(function EvidenceSection({
   return (
     <div className="flex flex-col gap-1">
       {primary.length > 0 && (
-        <EvidenceRows
-          report={report}
-          entries={primary}
-          open={open}
-          highlightedRef={highlightedRef}
-          onToggle={onToggle}
-        />
+        <EvidenceRows report={report} entries={primary} highlightedRef={highlightedRef} />
       )}
       {normal.length > 0 && (
         <BlockFold
@@ -355,13 +347,7 @@ const EvidenceSection = memo(function EvidenceSection({
           tone="ok"
           openRequest={targetState === 'normal' ? highlightedRef : null}
         >
-          <EvidenceRows
-            report={report}
-            entries={normal}
-            open={open}
-            highlightedRef={highlightedRef}
-            onToggle={onToggle}
-          />
+          <EvidenceRows report={report} entries={normal} highlightedRef={highlightedRef} />
         </BlockFold>
       )}
       {empty.length > 0 && (
@@ -370,13 +356,7 @@ const EvidenceSection = memo(function EvidenceSection({
           title={t('panel.emptyEvidence', { count: empty.length })}
           openRequest={targetState === 'empty' ? highlightedRef : null}
         >
-          <EvidenceRows
-            report={report}
-            entries={empty}
-            open={open}
-            highlightedRef={highlightedRef}
-            onToggle={onToggle}
-          />
+          <EvidenceRows report={report} entries={empty} highlightedRef={highlightedRef} />
         </BlockFold>
       )}
     </div>
@@ -664,7 +644,7 @@ function ConclusionBody({ text, preview, manual }: { text: string; preview?: str
 }
 
 function ReportView({
-  report, history, latestId, auto, incidentId, onPick, runAction, groupNote, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
+  report, history, latestId, auto, incidentId, onPick, runAction, actionHost, groupNote, joinedAfter = 0, recurredAfter = 0, notDelivered = 0,
 }: {
   report: Report;
   history: HistoryEntry[];
@@ -673,6 +653,7 @@ function ReportView({
   incidentId: string | number;
   onPick: (id: number | null) => void;
   runAction: ReactNode;
+  actionHost?: HTMLElement | null;
   groupNote?: ReactNode;
   joinedAfter?: number;
   recurredAfter?: number;
@@ -695,7 +676,6 @@ function ReportView({
   const [processSteps, setProcessSteps] = useState<Step[]>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [openGaps, setOpenGaps] = useState<boolean>();
-  const [openEvidence, setOpenEvidence] = useState<Set<number>>(() => new Set());
   const [highlightedRef, setHighlightedRef] = useState<{ ref: string } | null>(null);
 
   const evidence = useMemo(() => report.evidence ?? [], [report.evidence]);
@@ -705,7 +685,8 @@ function ReportView({
   const ranking = useMemo(() => candidates.data && !candidates.isError && report.run_id !== null
     ? parseStep<CandidatesData>(candidates.data) : null, [candidates.data, candidates.isError, report.run_id]);
   const unreview = useUnreview(report.id);
-  const [reviewing, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
+  const [openReview, setReviewing] = useState<'confirm' | 'reject' | 'manual' | null>(null);
+  const reviewing = useKept(openReview);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
   const record = useRecordRootCause(report.id);
@@ -714,7 +695,7 @@ function ReportView({
 
   const gaps = report.gaps ?? [];
   const gapCount = gaps.length + (report.system_gaps?.length ?? 0);
-  const gapsExpanded = openGaps ?? ((status === 'awaiting_review' || status === 'inconclusive') && gapCount <= 3);
+  const gapsExpanded = openGaps ?? (status === 'inconclusive' && gapCount <= 3);
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
   const complete = status === 'awaiting_review' || status === 'confirmed' || status === 'rejected';
@@ -793,13 +774,10 @@ function ReportView({
       investigation: true,
       timezone: pageQuery.detail?.snapshot.timezone,
       onInspectRef: (ref: string) => {
-        const idx = evidence.findIndex(item => item.ref === ref);
-        if (idx < 0) return;
-        setHighlightedRef({ ref });
-        setOpenEvidence(prev => new Set(prev).add(idx));
+        if (evidenceByRef.has(ref)) setHighlightedRef({ ref });
       },
     };
-  }, [evidence, evidenceStateMap, pageQuery.detail]);
+  }, [evidence, evidenceByRef, evidenceStateMap, pageQuery.detail]);
 
   const resolveEvidence = useCallback(
     (ref: string, citedText?: string): EvidenceItem | null => {
@@ -814,15 +792,6 @@ function ReportView({
     },
     [client, evidenceByRef, processSteps, report.id, report.process_purged_at],
   );
-
-  const toggleEvidenceRow = useCallback((index: number) => {
-    setHighlightedRef(null);
-    setOpenEvidence(current => {
-      const next = new Set(current);
-      if (!next.delete(index)) next.add(index);
-      return next;
-    });
-  }, []);
 
   const checksList = report.refutation_checks ?? [];
   const refutation = useMemo(() => extractInlineRefs(report.refutation ?? ''), [report.refutation]);
@@ -906,7 +875,7 @@ function ReportView({
         <section id="investigation" aria-label={title} className="investigation">
         <header className="investigation-header">
           <div className="investigation-title">
-            <PicusMark size={17} className="shrink-0 text-accent-fg" />
+            <Sparkles size={17} aria-hidden className="shrink-0 text-accent-fg" />
             <h2 className="text-sm font-semibold">{title}</h2>
             {status !== 'skipped' && <Badge tone={reportTone[status]}>{t(retrying ? 'status.retrying' : investigationLabel(status, report.reason_code))}</Badge>}
             {historical && <Badge tone="neutral">{t(latestId ? 'historyReadOnly' : 'panel.readOnly')}</Badge>}
@@ -916,6 +885,7 @@ function ReportView({
             {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           </div>
           <div className="investigation-tools">
+            {ran && <InvestigationProcess report={report} actionHost={actionHost} onStepsChange={setProcessSteps} />}
             {latestId && history.length > 1
               ? <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />
               : <span className="text-xs tabular-nums text-muted">#{report.id}</span>}
@@ -995,7 +965,7 @@ function ReportView({
               </p>
             </div>
           )}
-          {active && <InvestigationProcess report={report} onStepsChange={setProcessSteps} />}
+          {status === 'investigating' && <InvestigationProcess report={report} />}
           {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
           {ran && (
@@ -1004,7 +974,7 @@ function ReportView({
                   <div className="investigation-finding" data-state={status}>
                     <div className="investigation-badges">
                       <h3>
-                        <Badge tone={status === 'awaiting_review' ? 'info' : reportTone[status]}>
+                        <Badge tone={status === 'awaiting_review' ? 'accent' : reportTone[status]}>
                           {status === 'awaiting_review' ? t(hasRootCause ? 'panel.candidate' : 'panel.possibleNoFault') : hasRootCause
                             ? t(report.manual_root_cause ? 'review.manualRecorded' : status === 'rejected' ? 'rejectedRootCause' : 'rootCause')
                             : t(status === 'rejected' ? 'rejectedNoFault' : 'noFault')}
@@ -1013,7 +983,7 @@ function ReportView({
                       {report.object && (
                         <span className="investigation-object">
                           <span className="sr-only">{t('object')} </span>
-                          <code>{report.object}</code><Truncated report={report} field="object" />
+                          <Box size={13} aria-hidden /><code>{report.object}</code><Truncated report={report} field="object" />
                         </span>
                       )}
                       {hasRootCause && !report.manual_root_cause && <Agreement report={report} />}
@@ -1060,7 +1030,7 @@ function ReportView({
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
                 {groupNote}
                 {reportMeta}
-                {(showReview || hasTopology || report.object || rankedCandidates.length > 0 || refuted) && (
+                {(showReview || hasTopology || ((!hasFinding || !actionHost) && report.object) || rankedCandidates.length > 0 || refuted) && (
                   <div id={showReview ? 'inv-review' : undefined} tabIndex={showReview ? -1 : undefined} className="investigation-review">
                     {showReview && (canRecord ? (
                       <Button size="sm" aria-haspopup="dialog" onClick={() => { record.reset(); setReviewing('manual'); }}>
@@ -1088,7 +1058,7 @@ function ReportView({
                       <Button size="sm" className="investigation-topology" onClick={() => scrollToSection('inv-topology')}>
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Button>
-                    ) : report.object && (
+                    ) : !actionHost && report.object && (
                       <Link to={mapHref} className={cx(buttonClass({ size: 'sm' }), 'investigation-topology')}>
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Link>
@@ -1096,7 +1066,7 @@ function ReportView({
                   </div>
                 )}
                 {showReview && reviewing && (reviewing === 'manual' ? canRecord : needsReview) && (
-                  <Dialog open onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
+                  <Dialog open={openReview !== null} onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
                     <DialogContent
                       size="lg"
                       className="investigation-review-dialog"
@@ -1121,16 +1091,12 @@ function ReportView({
                   </Dialog>
                 )}
 
-                <InvestigationProcess report={report} onStepsChange={setProcessSteps} />
-                {impactKvData && <KvBlock data={impactKvData} />}
-
                 {gapCount > 0 && (
                   <div id="inv-gaps" tabIndex={-1} className="scroll-mt-4">
                     <GapsFold report={report} gaps={gaps} open={gapsExpanded} onOpenChange={setOpenGaps} />
                   </div>
                 )}
 
-                {charts[0] && <PageBlockCard key={charts[0].key} block={charts[0]} compact spanCols={null} />}
                 {evidence.length > 0 && (
                   <div id="inv-evidence" tabIndex={-1} className="investigation-section">
                     <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
@@ -1149,14 +1115,15 @@ function ReportView({
                         report={report}
                         items={evidence}
                         stateMap={evidenceStateMap}
-                        open={openEvidence}
                         highlightedRef={highlightedRef}
-                        onToggle={toggleEvidenceRow}
                       />
                     )}
                   </div>
                 )}
                 {evidence.length === 0 && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
+
+                {charts[0] && <PageBlockCard key={charts[0].key} block={charts[0]} compact spanCols={null} />}
+                {impactKvData && <KvBlock data={impactKvData} />}
 
                 {checksList.length > 0 ? (
                   <div id="inv-checks" tabIndex={-1} className="investigation-section">
@@ -1348,10 +1315,10 @@ export function ReportPanel({ incidentId, actionHost }: { incidentId: string | n
   // the incident toolbar only supplies the position, and cannot start a second run.
   const repeat = !!report && report.status !== 'skipped';
   const own = reportId === null && covered && showGroup;
-  const runAction = picked !== null ? null : isActive(report?.status) ? (
+  const runAction = picked !== null || report?.status === 'investigating' ? null : report?.status === 'queued' ? (
     <Button size="sm" onClick={() => document.getElementById('investigation')?.scrollIntoView({ block: 'start' })}>
       <LoaderCircle size={14} className="motion-safe:animate-spin" aria-hidden />
-      {t(report?.status === 'queued' ? 'status.queued' : 'status.investigating')}
+      {t('status.queued')}
     </Button>
   ) : canOperate ? (
     <RunButton incidentId={incidentId} repeat={repeat}
@@ -1412,7 +1379,8 @@ export function ReportPanel({ incidentId, actionHost }: { incidentId: string | n
     <ReportView
       key={`${report.id}:${report.run_id}`} report={report} history={entries} latestId={reports.data.report?.id} auto={auto} incidentId={incidentId}
       onPick={id => setViewId(covered && id === null && reports.data.report ? reports.data.report.id : id)}
-      runAction={action}
+      actionHost={actionHost}
+      runAction={report.status === 'skipped' || report.status === 'queued' ? action : runAction}
       groupNote={covered && covered.report_id !== report.id && (
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
           <span>{t(coverKey, { id: incidentId })}</span>

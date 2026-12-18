@@ -1,3 +1,6 @@
+.ui-dialog.investigation-dialog.investigation-compare { max-width: 1120px; }
+.investigation-compare .investigation-dialog-body { padding: 0; }
+
 .ui-dialog.investigation-review-dialog {
   max-width: 720px;
   max-height: min(78dvh, 680px);
@@ -64,8 +67,8 @@
 .investigation-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px;
+  gap: clamp(12px, 1.8vh, 18px);
+  padding: clamp(12px, 2vh, 18px) 18px;
 }
 .investigation-body > * { min-width: 0; max-width: 100%; }
 .investigation-heading {
@@ -76,11 +79,11 @@
   color: var(--color-fg);
 }
 .investigation-finding, .investigation-reason {
-  --finding-tone: var(--color-info);
+  --finding-tone: var(--color-accent-fg);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
+  padding: clamp(12px, 1.7vh, 16px) 17px;
   border: 1px solid color-mix(in oklab, var(--finding-tone) 34%, var(--color-line));
   border-radius: 8px;
   background: color-mix(in oklab, var(--finding-tone) 5%, var(--color-panel));
@@ -96,12 +99,23 @@
 .investigation-badges { gap: 6px 8px; font-size: 12px; line-height: 20px; }
 .investigation-object {
   min-width: 0;
-  padding-inline: 6px;
-  border-radius: 4px;
-  background: var(--color-panel-2);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-fg);
+}
+.investigation-object code { min-width: 0; }
+.investigation-object > svg { flex: none; color: var(--color-muted); }
+.investigation-finding .investigation-headline {
+  font-size: clamp(16px, 2.3cqi, 19px);
+  line-height: 1.42;
+}
+.investigation-finding button[aria-haspopup="dialog"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
+  border-color: color-mix(in oklab, var(--color-accent-fg) 30%, transparent);
 }
 .investigation-headline {
   margin: 0;
@@ -157,7 +171,7 @@
 .investigation-actions > li:first-child { padding-block-start: 3px; }
 .investigation-actions > li:last-child { padding-block-end: 0; }
 .investigation-gaps { color: var(--color-warn); border-color: var(--color-line); border-block-end: none; }
-.investigation-gaps .picus-disclosure-toggle { min-height: 40px; padding-inline: 0; font-size: 14px; }
+.investigation-gaps .picus-disclosure-toggle { min-height: 32px; padding: 4px 0; font-size: 13px; }
 .investigation-gaps .picus-disclosure-body:not([hidden]) { padding-block: 0; }
 .investigation-gaps .picus-disclosure-summary {
   color: var(--color-muted);
@@ -186,7 +200,7 @@
 .investigation-evidence {
   display: grid;
   grid-template-columns: fit-content(22%) fit-content(23%) minmax(0, 1fr) auto;
-  column-gap: 12px;
+  column-gap: 10px;
   font-size: 13px;
   line-height: 21px;
   margin: 0;
@@ -196,19 +210,21 @@
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  align-items: start;
+  align-items: center;
   min-width: 0;
-  padding-block: 8px;
+  padding: 5px 4px;
+  border-radius: 5px;
   scroll-margin-block: 20px;
   transition: background-color var(--motion-fast);
 }
 .investigation-evidence-row:is(:hover, :focus-within) { background-color: var(--color-panel-2); }
-.investigation-evidence-row + .investigation-evidence-row { border-top: 1px solid var(--color-line); }
 .investigation-evidence-meta { display: flex; }
 .investigation-evidence-meta button {
-  color: var(--color-accent-fg);
-  font-size: 12px;
-  min-height: 24px;
+  color: var(--color-muted);
+  font-size: 11px;
+  min-width: 32px;
+  min-height: 20px;
+  justify-content: center;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -219,9 +235,9 @@
   display: grid;
   grid-column: 2 / -1;
   grid-template-columns: subgrid;
-  align-items: start;
+  align-items: center;
   min-width: 0;
-  min-height: 24px;
+  min-height: 26px;
   border-radius: 4px;
   text-align: start;
 }
@@ -257,7 +273,7 @@
 }
 @container (max-width: 639px) {
   .investigation-evidence { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; }
-  .investigation-evidence-meta { grid-column: 1; grid-row: 1; z-index: 1; }
+  .investigation-evidence-meta { align-self: start; grid-column: 1; grid-row: 1; z-index: 1; }
   .investigation-evidence-toggle { grid-column: 1 / -1; grid-row: 1; row-gap: 5px; }
   .investigation-evidence-toggle > :first-child { grid-column: 2; }
   .investigation-finding-text { grid-column: 1 / -1; grid-row: 2; }

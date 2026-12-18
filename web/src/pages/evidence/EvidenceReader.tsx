@@ -87,8 +87,9 @@ export function EvidenceReader({ text, title, citedText, compact = false }: {
       return;
     }
     const bounds = node.getBoundingClientRect();
+    const scroll = box.closest('.investigation-dialog-body') ?? box;
     const rect = box.getBoundingClientRect();
-    box.scrollTop += bounds.top - rect.top - box.clientHeight / 2 + Math.min(bounds.height, 20) / 2;
+    scroll.scrollTop += bounds.top - scroll.getBoundingClientRect().top - scroll.clientHeight / 2 + Math.min(bounds.height, 20) / 2;
     box.scrollLeft += bounds.left - rect.left - box.clientWidth / 2;
   }, [current, query, target, manualPage, support, wrap]);
 
@@ -109,52 +110,54 @@ export function EvidenceReader({ text, title, citedText, compact = false }: {
 
   return (
     <section aria-label={title} className="min-w-0">
-      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-        <span className="font-medium text-fg">{title}</span>
-        {canSearch && <span className="tabular-nums">{t('lineCount', { count: lines.length })}</span>}
-        {supporting.length > 0 && (
-          <button type="button" title={t('jumpSupporting')}
-            onClick={() => { setManualPage(null); setSupport(n => ((n ?? -1) + 1) % supporting.length); }}
-            className="inline-flex min-h-7 items-center gap-1 rounded text-accent-fg hover:underline">
-            <TextSearch size={14} aria-hidden />
-            {t('supportingLines', { count: supporting.length })}
-          </button>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          <IconButton label={t('wrap')} aria-pressed={wrap} onClick={() => setWrap(value => !value)}
-            className="aria-pressed:bg-accent-soft aria-pressed:text-accent-text"><WrapText size={14} aria-hidden /></IconButton>
-          <CopyButton text={text} label={t('copyText', { title })} showText={false} />
-        </div>
-      </div>
-      {canSearch && (
-        <div className="mb-2 flex flex-wrap items-center gap-1">
-          <div className="relative min-w-0 flex-[1_1_130px]">
-            <Search size={14} aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim" />
-            <Input value={find} onChange={event => changeFind(event.target.value)} size="sm"
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  move(event.shiftKey ? -1 : 1);
-                }
-              }}
-              placeholder={t('findPlaceholder')} aria-label={t('findPlaceholder')} className="w-full !px-8" />
-            {find && <IconButton label={t('findClear')} onClick={() => changeFind('')}
-              className="absolute right-0.5 top-1/2 -translate-y-1/2"><X size={14} aria-hidden /></IconButton>}
-          </div>
-          {find && (
-            <div className="ml-auto flex shrink-0 items-center gap-0.5">
-              <span role="status" className="px-1 text-xs tabular-nums text-muted">
-                {query !== find ? '…' : total ? t('findCount', { current: current + 1, total }) : t('findNone')}
-              </span>
-              <IconButton label={t('findPrev')} disabled={!total || find !== query} onClick={() => move(-1)}><ChevronUp size={14} aria-hidden /></IconButton>
-              <IconButton label={t('findNext')} disabled={!total || find !== query} onClick={() => move(1)}><ChevronDown size={14} aria-hidden /></IconButton>
-            </div>
+      <div className="evidence-controls">
+        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span className="font-medium text-fg">{title}</span>
+          {canSearch && <span className="tabular-nums">{t('lineCount', { count: lines.length })}</span>}
+          {supporting.length > 0 && (
+            <button type="button" title={t('jumpSupporting')}
+              onClick={() => { setManualPage(null); setSupport(n => ((n ?? -1) + 1) % supporting.length); }}
+              className="inline-flex min-h-7 items-center gap-1 rounded text-accent-fg hover:underline">
+              <TextSearch size={14} aria-hidden />
+              {t('supportingLines', { count: supporting.length })}
+            </button>
           )}
+          <div className="ml-auto flex items-center gap-1">
+            <IconButton label={t('wrap')} aria-pressed={wrap} onClick={() => setWrap(value => !value)}
+              className="aria-pressed:bg-accent-soft aria-pressed:text-accent-text"><WrapText size={14} aria-hidden /></IconButton>
+            <CopyButton text={text} label={t('copyText', { title })} showText={false} />
+          </div>
         </div>
-      )}
+        {canSearch && (
+          <div className="mb-2 flex flex-wrap items-center gap-1">
+            <div className="relative min-w-0 flex-[1_1_130px]">
+              <Search size={14} aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-dim" />
+              <Input value={find} onChange={event => changeFind(event.target.value)} size="sm"
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    move(event.shiftKey ? -1 : 1);
+                  }
+                }}
+                placeholder={t('findPlaceholder')} aria-label={t('findPlaceholder')} className="w-full !px-8" />
+              {find && <IconButton label={t('findClear')} onClick={() => changeFind('')}
+                className="absolute right-0.5 top-1/2 -translate-y-1/2"><X size={14} aria-hidden /></IconButton>}
+            </div>
+            {find && (
+              <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                <span role="status" className="px-1 text-xs tabular-nums text-muted">
+                  {query !== find ? '…' : total ? t('findCount', { current: current + 1, total }) : t('findNone')}
+                </span>
+                <IconButton label={t('findPrev')} disabled={!total || find !== query} onClick={() => move(-1)}><ChevronUp size={14} aria-hidden /></IconButton>
+                <IconButton label={t('findNext')} disabled={!total || find !== query} onClick={() => move(1)}><ChevronDown size={14} aria-hidden /></IconButton>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       <div className="overflow-hidden rounded-lg border border-line">
         <div ref={viewer} role="region" tabIndex={0} aria-label={title}
-          className={cx('ui-scroll overflow-auto bg-code-bg py-1.5 font-mono text-xs leading-5 text-code-fg focus-visible:outline-offset-[-2px]',
+          className={cx('evidence-reader ui-scroll overflow-auto bg-code-bg py-1.5 font-mono text-xs leading-5 text-code-fg focus-visible:outline-offset-[-2px]',
             compact ? 'max-h-60' : 'max-h-[48dvh]')}>
           {lines.slice(first, first + PAGE_SIZE).map((line, offset) => {
             const index = first + offset;

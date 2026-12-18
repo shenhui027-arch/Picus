@@ -8,7 +8,7 @@ import { callsDuration, failedStep, groupTurns, stepFailureReason, type Turn } f
 import { Steps, stepDuration, type LoadStep } from '../assistant/StepRow';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
-import { EvidenceDrawer, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import { EvidenceDialog, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { extractPrimaryQuery, extractTargetObject } from '../evidence/sourceLink';
 import { evidenceRecord } from './reportEvidence';
 
@@ -25,7 +25,7 @@ function CallRow({ step, onInspect }: { step: Step; onInspect: (step: Step) => v
   return (
     <button type="button" className="process-call" disabled={running} onClick={() => onInspect(step)} aria-haspopup="dialog">
       <span role="img" aria-label={t(`steps.${step.status}`, { defaultValue: step.status })} className="mt-0.5 shrink-0">
-        <Icon size={14} aria-hidden className={running ? 'animate-spin text-accent-fg' : failed ? 'text-bad' : step.status === 'ok' ? 'text-ok' : 'text-muted'} />
+        <Icon size={14} aria-hidden className={running ? 'motion-safe:animate-spin text-accent-fg' : failed ? 'text-bad' : step.status === 'ok' ? 'text-ok' : 'text-muted'} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex items-baseline gap-2">
@@ -165,7 +165,7 @@ export function ProcessTurns({ steps, active, retrying, loadStep, loadThinking }
           </div>
         )}
       </div>
-      <EvidenceDrawer item={item} onClose={() => setItem(null)} />
+      <EvidenceDialog item={item} onClose={() => setItem(null)} />
     </>
   );
 }

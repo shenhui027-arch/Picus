@@ -18,6 +18,7 @@ import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, useSy
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
+import { ChartWorkspace } from '../ui/chart/ChartWorkspace';
 import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { useConversations } from '../pages/assistant/api';
@@ -432,7 +433,7 @@ function NarrowBar({ user }: { user: User }) {
         <AssistantEntry folded />
       </header>
       <Dialog.Portal>
-        <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/55" />
+        <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
           data-quiet-focus
@@ -447,7 +448,7 @@ function NarrowBar({ user }: { user: User }) {
           onClick={event => {
             if ((event.target as Element).closest('a, [data-assistant-trigger]')) setOpen(false);
           }}
-          className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] text-fg shadow-2xl shadow-black/60 outline-none workspace-nav"
+          className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] text-fg shadow-modal outline-none workspace-nav"
         >
           <Dialog.Title className="sr-only">{t('nav.label')}</Dialog.Title>
           <nav aria-label={t('nav.label')} className="flex min-h-0 flex-1 flex-col">
@@ -470,7 +471,9 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
-  const previousPath = useRef(pathname);
+  // Skill URLs select a drawer over the same list. Keep the trigger in view on return.
+  const scrollPath = section === 'skills' ? '/skills' : pathname;
+  const previousPath = useRef(scrollPath);
   useEffect(() => {
     if (!site) return;
     const title = document.title;
@@ -482,11 +485,11 @@ export function AppShell({ user }: { user: User }) {
   const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
   useLayoutEffect(() => {
     // A fresh main already starts at the top. Only reset a reused scroller on navigation.
-    const changed = previousPath.current !== pathname;
-    previousPath.current = pathname;
+    const changed = previousPath.current !== scrollPath;
+    previousPath.current = scrollPath;
     if (reportDetail) window.scrollTo(0, 0);
     else if (changed && !returningToRow) content.current?.scrollTo(0, 0);
-  }, [pathname, reportDetail, returningToRow]);
+  }, [scrollPath, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
   if (reportDetail && new URLSearchParams(search).get('print') === '1') {
@@ -521,7 +524,7 @@ export function AppShell({ user }: { user: User }) {
         <main ref={content} className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
           <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={pathname}>
-              <Outlet />
+              <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>
             </ErrorBoundary>
           </div>
         </main>

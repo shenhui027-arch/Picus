@@ -7,10 +7,13 @@ import { Badge, BlockError, Button, buttonClass, Drawer, useKept, StatusPill, Ta
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
+import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
+import { TrendScope } from '../telemetry/TrendScope';
+import { formatCpuCores, ResourceTrends } from '../topology/ResourceTrends';
 import { useHostContainers, type ContainerPort, type HostContainers } from './api';
 import { Missing, Rows } from './blocks';
 import { nodeHref } from './HostWorkloads';
-import { formatAt } from './format';
+import { formatAt, formatBytes } from './format';
 
 const stateTone: Record<string, Tone> = { running: 'ok', restarting: 'warn', dead: 'bad' };
 const knownStates = ['running', 'created', 'exited', 'paused', 'restarting', 'dead', 'unknown'];
@@ -114,15 +117,16 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         <tr>
           <Th>{t('containers.columns.name')}</Th>
           <Th align="center" className="whitespace-nowrap">{t(historical ? 'containers.columns.recordedState' : 'containers.columns.state')}</Th>
-          <Th className="hidden @[520px]:table-cell">{t('containers.columns.image')}</Th>
-          <Th className="hidden @[840px]:table-cell">{t('containers.columns.started')}</Th>
-          <Th className="hidden @[700px]:table-cell">{t('containers.columns.ports')}</Th>
+          <Th align="right" className="whitespace-nowrap">{t('columns.cpu')} · {t('columns.memory')}</Th>
+          <Th className="hidden @[620px]:table-cell">{t('containers.columns.image')}</Th>
+          <Th className="hidden @[1000px]:table-cell">{t('containers.columns.started')}</Th>
+          <Th className="hidden @[820px]:table-cell">{t('containers.columns.ports')}</Th>
         </tr>
       </THead>
       <TBody>
         {items.map((item, index) => (
           <Tr key={item.id} className={index >= previewRows ? 'ui-reveal' : undefined}>
-            <Td className="max-w-[45cqi] @[520px]:max-w-[180px]">
+            <Td className="max-w-[36cqi] @[520px]:max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Tooltip content={item.container_id}>
                   <button type="button" aria-haspopup="dialog" onClick={() => setSelected(item.id)}
@@ -144,7 +148,17 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
                 {stateLabel(item.state)}
               </StatusPill>
             </Td>
-            <Td className="hidden max-w-[200px] @[520px]:table-cell">
+            <Td align="right" className="text-xs tabular-nums">
+              {item.sample ? (
+                <Tooltip content={formatAt(item.sample.at, timezone)}>
+                  <span tabIndex={0} className="inline-flex flex-col items-end whitespace-nowrap rounded-sm outline-offset-2 @[480px]:flex-row @[480px]:gap-2">
+                    <span>{item.sample.cpu_cores === null ? '—' : t('resources.cores', { count: item.sample.cpu_cores, value: formatCpuCores(item.sample.cpu_cores) })}</span>
+                    <span className="@[480px]:min-w-16">{item.sample.memory_bytes === null ? '—' : formatBytes(item.sample.memory_bytes)}</span>
+                  </span>
+                </Tooltip>
+              ) : <span className="text-dim">—</span>}
+            </Td>
+            <Td className="hidden max-w-[200px] @[620px]:table-cell">
               {item.image ? (
                 <Tooltip content={item.image}>
                   <span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-muted outline-offset-2">{item.image}</span>
@@ -153,10 +167,10 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
                 <span className="block truncate font-mono text-xs text-muted">{t('containers.dash')}</span>
               )}
             </Td>
-            <Td className="hidden whitespace-nowrap text-xs text-muted @[840px]:table-cell">
+            <Td className="hidden whitespace-nowrap text-xs text-muted @[1000px]:table-cell">
               {item.started_at ? formatAt(item.started_at, timezone) : <span className="text-dim">{t('containers.dash')}</span>}
             </Td>
-            <Td className="hidden @[700px]:table-cell"><Ports ports={item.ports} /></Td>
+            <Td className="hidden @[820px]:table-cell"><Ports ports={item.ports} /></Td>
           </Tr>
         ))}
       </TBody>
@@ -171,6 +185,11 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       {detail && (
         <div className="space-y-4 p-4 sm:p-5">
           {historical && <p role="status" className="text-[13px] text-warn">{t('containers.historicalHint')}</p>}
+          <ChartWorkspace scope={'container:' + detail.id} onAsk={() => setSelected(null)}>
+            <TrendScope nodeId={detail.id} title={detail.name || detail.container_id}>
+              <ResourceTrends nodeId={detail.id} />
+            </TrendScope>
+          </ChartWorkspace>
           <DetailGrid missing={t('values.missing')} fields={[
             { label: t('containers.id'), value: <span className="font-mono text-xs">{detail.container_id}</span>, fullWidth: true },
             { label: t('containers.columns.image'), value: detail.image || null, fullWidth: true },

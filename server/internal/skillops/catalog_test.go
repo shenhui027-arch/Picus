@@ -42,6 +42,40 @@ func TestSQLServerAvailabilityGroupWithoutAlwaysOn(t *testing.T) {
 	}
 }
 
+func TestDockerContainersAll(t *testing.T) {
+	for _, op := range Ops("docker") {
+		if op.Name != "containers" {
+			continue
+		}
+		for _, tc := range []struct {
+			args map[string]any
+			want string
+		}{
+			{nil, "true"},
+			{map[string]any{"all": true}, "true"},
+			{map[string]any{"all": false}, "false"},
+			{map[string]any{"all": "true"}, "true"},
+			{map[string]any{"all": "false"}, "false"},
+		} {
+			values, err := skilltool.CheckArgs(op.Tool(), tc.args)
+			if err != nil {
+				t.Fatalf("args %v: %v", tc.args, err)
+			}
+			req, err := skilltool.RenderRequest(op.Component, op.Variants[0].Request, values)
+			if err != nil || req.HTTP == nil || req.HTTP.Query["all"] != tc.want || skilltool.CheckRequest(op.Component, req) != nil {
+				t.Fatalf("args %v: want all=%s, got %+v, err %v", tc.args, tc.want, req.HTTP, err)
+			}
+		}
+		for _, args := range []map[string]any{{"all": 1.0}, {"all": "yes"}, {"status": true}, {"health": false}} {
+			if _, err := skilltool.CheckArgs(op.Tool(), args); err == nil {
+				t.Errorf("accepted invalid args %v", args)
+			}
+		}
+		return
+	}
+	t.Fatal("missing docker.containers")
+}
+
 func TestBuiltinOperations(t *testing.T) {
 	built, err := loadBuiltin()
 	if err != nil {

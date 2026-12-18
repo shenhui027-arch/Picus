@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, Drawer, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
+import { Badge, BlockError, Dialog, DialogContent, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import { formatSpan } from '../investigate/format';
 import { formatDuration, useTelemetryConfig } from '../telemetry/common';
 import { EvidenceReader } from './EvidenceReader';
 import { extractPrimaryQuery, extractResultFacts, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader } from './sourceLink';
+import './evidenceDialog.css';
 
 export interface EvidenceItem {
   ref: string;
@@ -206,21 +207,28 @@ export function EvidenceContent({ item, compact, children }: { item: EvidenceIte
   return <EvidenceRecord item={resolved} compact={compact}>{children}</EvidenceRecord>;
 }
 
-export function EvidenceDrawer({ item, onClose }: { item: EvidenceItem | null; onClose: () => void }): ReactNode {
+export function EvidenceTitle({ item }: { item: Pick<EvidenceItem, 'tool' | 'ref'> }) {
   const toolDisplay = useToolDisplayName();
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {item.ref && <code className="rounded bg-accent-soft px-1.5 text-xs font-semibold text-accent-text">{item.ref}</code>}
+      <span className="min-w-0 [overflow-wrap:anywhere]">{toolDisplay(item.tool)}</span>
+    </span>
+  );
+}
+
+type ViewerProps = { item: EvidenceItem | null; onClose: () => void };
+
+export function EvidenceDialog({ item, onClose }: ViewerProps) {
   const shown = useKept(item);
   if (!shown) return null;
   return (
-    <Drawer open={item !== null} onClose={onClose} width="w-[min(760px,100vw)]"
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <code className="rounded bg-accent-soft px-1.5 text-xs font-semibold text-accent-text">{shown.ref}</code>
-          <span className="min-w-0 [overflow-wrap:anywhere]">{toolDisplay(shown.tool)}</span>
-        </span>
-      }>
-      <div className="p-4 sm:p-5">
-        <EvidenceContent key={`${shown.ref}:${shown.stepId ?? shown.at}`} item={shown} />
-      </div>
-    </Drawer>
+    <Dialog open={item !== null} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent size="xl" className="investigation-dialog" title={<EvidenceTitle item={shown} />}>
+        <div className="investigation-dialog-body ui-scroll">
+          <EvidenceContent key={`${shown.ref}:${shown.stepId ?? shown.at}`} item={shown} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

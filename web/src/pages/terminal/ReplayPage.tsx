@@ -507,7 +507,7 @@ function Player({
         </div>
         {isBroadcasting(broadcasts, timeline.virtualToReal(virtualTime)) && (
           <Tooltip content={t('broadcastHint')}>
-            <span role="status" tabIndex={0} className="ui-reveal absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-lg shadow-black/40">
+            <span role="status" tabIndex={0} className="ui-reveal absolute left-3 top-3 z-10 flex items-center gap-1 rounded-md border border-warn/50 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn shadow-float">
               <RadioTower size={12} aria-hidden />{t('broadcast')}
             </span>
           </Tooltip>

@@ -52,7 +52,7 @@ function ToolPicker({ value, typed, error, onTypedChange, onAddTyped, onChange }
         {extra.map(name => (
           <span key={name} className={chip(true)}>
             {name}
-            <IconButton tone="danger" label={t('removeTool', { name })} onClick={() => toggle(name)} className="-mr-0.5 !size-5 text-dim"><X size={13} aria-hidden /></IconButton>
+            <IconButton tone="danger" label={t('removeTool', { name })} onClick={() => toggle(name)} className="-mr-0.5"><X size={13} aria-hidden /></IconButton>
           </span>
         ))}
         <span className={`motion-fast inline-flex h-8 max-w-full items-center rounded-md border border-dashed pl-2 pr-1 transition-colors focus-within:border-accent-fg ${error ? 'border-bad' : 'border-line-strong'}`}>

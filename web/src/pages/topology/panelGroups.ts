@@ -50,3 +50,23 @@ export function impactTree(items: ImpactItem[]) {
   });
   return { groups: instanceGroups(roots), children };
 }
+
+// Show one complete route from the selected node to an affected service when possible.
+// Never join nodes by display name. The server can omit intermediate nodes at its result limit.
+export function impactPreview(items: ImpactItem[]) {
+  const byId = new Map(items.map(item => [item.node.id, item.node]));
+  const routes = items.filter(item => item.path.length >= 2 && item.path.length <= 4);
+  const route = routes.sort((a, b) =>
+    Number(b.node.kind === 'service') - Number(a.node.kind === 'service') || b.hops - a.hops,
+  )[0];
+  return route?.path.map((id, index) => ({ id, name: route.path_names[index], node: byId.get(id) })) ?? [];
+}
+
+// The graph and telemetry use the same service identity. An absent dimension means
+// the empty label. An invalid one must never broaden a query to another service.
+export function serviceIdentity({ node, links }: Pick<NodeDetail, 'node' | 'links'>) {
+  if (node.kind !== 'service' || !links.service || links.service !== node.name) return;
+  const { namespace = '', environment = '' } = node.attrs ?? {};
+  if (typeof namespace !== 'string' || typeof environment !== 'string') return;
+  return { service: links.service, namespace, environment };
+}

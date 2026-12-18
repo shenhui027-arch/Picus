@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
+import paletteCss from '../../../packages/ui/src/palette.css?raw';
+import reportPaletteCss from './reportPalette.css?raw';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import { loadReportI18n } from './documentI18n';
 import exportStylesCss from './exportStyles.css?raw';
@@ -123,7 +125,7 @@ export function buildOfflineHtml(
   stylesheetCss: string,
   _theme?: 'light' | 'dark',
 ): string {
-  const css = `${stylesheetCss}\n${printCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
+  const css = `${stylesheetCss}\n${paletteCss}\n${reportPaletteCss}\n${printCss}\n${exportStylesCss}`.replace(/<\/style/gi, '<\\/style');
   return [
     '<!doctype html>',
     `<html lang="${escapeHtml(language)}" data-theme="light">`,

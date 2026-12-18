@@ -1,3 +1,6 @@
+import { useId } from 'react';
+import { useChartMark } from '../../../../packages/ui/src/chartSelection.js';
+import { RangePick } from '../../../ui/chart/RangePick';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -197,7 +200,7 @@ function formatKpiScopeLine(
   return '';
 }
 
-function KpiSparkline({ points, color }: { points: [number, number | null][]; color: string }) {
+function KpiSparkline({ points, color, title, unit, zone }: { title?: string; unit?: string; zone?: string; points: [number, number | null][]; color: string }) {
   const valid = points.filter(
     (p): p is [number, number] => typeof p[0] === 'number' && typeof p[1] === 'number' && Number.isFinite(p[1]),
   );
@@ -220,9 +223,17 @@ function KpiSparkline({ points, color }: { points: [number, number | null][]; co
     })
     .join(' ');
   return (
+    <div className="relative">
     <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-full overflow-visible" aria-hidden="true" preserveAspectRatio="none">
       <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+    {title && maxT > minT && <RangePick source={'kpi:' + title} title={title} timeZone={zone} start={minT} end={maxT}
+      style={{ inset: 0 }} summarize={(from, to) => {
+        const selected = valid.filter(([at]) => at >= from && at <= to).map(([, value]) => value);
+        if (!selected.length) return '';
+        return `n=${selected.length} · min=${formatMetricValue(Math.min(...selected), unit)} · max=${formatMetricValue(Math.max(...selected), unit)}`;
+      }} />}
+    </div>
   );
 }
 
@@ -344,7 +355,7 @@ export function SeriesMetricCard({
       {hasFooter && (
         <div className="mt-auto pt-0.5">
           {sparklinePoints && sparklinePoints.length >= 2 ? (
-            <KpiSparkline points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
+            <KpiSparkline title={staticMode || compact ? undefined : title} unit={last?.unit} zone={effectiveTz} points={sparklinePoints} color={accentColor || 'var(--chart-cat-1)'} />
           ) : (
             <p className="m-0 truncate text-[12px] leading-4 text-dim tabular-nums lining-nums">{scopeLine}</p>
           )}
@@ -1026,6 +1037,9 @@ export function ActionListBlock({
 export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
   const { t } = useTranslation('reports');
   const score = typeof data.score === 'number' && !Number.isNaN(data.score) ? Math.max(0, Math.min(100, data.score)) : null;
+  const { staticMode } = usePageRenderContext();
+  const title = t('blocks.defaultTitle.scorecard');
+  const mark = useChartMark(staticMode ? undefined : title, useId());
   const dims = data.dimensions ?? [];
   const cov = data.coverage;
   const deductions = (data.deductions ?? []).filter(d => d.count > 0);
@@ -1055,7 +1069,8 @@ export function ScorecardBlock({ data }: { data: ScorecardBlockData }) {
   return (
     <div className="@container/scorecard flex flex-col gap-3 @[540px]/scorecard:flex-row @[540px]/scorecard:items-center">
       <div className="flex min-w-0 items-center gap-3.5 @[540px]/scorecard:shrink-0">
-        <div className="relative grid size-[88px] shrink-0 place-items-center">
+        <div {...(score === null ? {} : mark(title, Math.round(score) + ' / 100'))}
+          className="relative grid size-[88px] shrink-0 place-items-center rounded-full aria-pressed:ring-2 aria-pressed:ring-accent-fg [&[role=button]]:cursor-pointer">
           <svg viewBox="0 0 88 88" className="size-full -rotate-90" aria-hidden>
             <circle
               cx="44"

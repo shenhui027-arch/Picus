@@ -100,7 +100,7 @@ export function ComponentCard({
       {hubInCount > 0 && (
         <span
           title={t('map.hubFoldedTip', { count: hubInCount })}
-          className={`pointer-events-none absolute -left-1.5 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[11px] font-semibold tabular-nums shadow-sm ${hubBadgeCls}`}
+          className={`pointer-events-none absolute -left-1.5 top-1/2 z-10 inline-flex h-[18px] -translate-x-full -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 font-mono text-[11px] font-semibold tabular-nums shadow-(--picus-shadow-node) ${hubBadgeCls}`}
         >
           <span aria-hidden className="text-[8px]">◀</span>
           {hubInCount}
@@ -110,7 +110,7 @@ export function ComponentCard({
       <button
         type="button"
         onClick={onClick}
-        title={component.name}
+        title={component.fullName ?? component.name}
         aria-pressed={selected}
         className={`flow-card ${statusCls} ${focusCls}`}
       >

@@ -236,7 +236,7 @@ export function SymbolsPane({ at, symbol, onSymbol }: { at: CodeAt; symbol: stri
   const items = symbols.data?.symbols ?? [];
   if (symbol === null && symbols.isSuccess && items.length === 0) return null;
   return (
-    <aside className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-panel p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+    <aside className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-panel p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:overscroll-contain">
       {symbol !== null ? (
         <Lookup at={at} name={symbol} onBack={() => onSymbol(null)} />
       ) : symbols.isPending ? (

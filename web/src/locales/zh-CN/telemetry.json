@@ -1,4 +1,17 @@
 {
+  "traffic": {
+    "summary": "{{valid}} / {{count}} 个采样点 · 最低 {{low}} · 最高 {{high}} · 末值 {{last}}",
+    "limit": "已达选区上限",
+    "rps": "请求速率",
+    "errorRate": "错误率",
+    "p99": "P99 延迟",
+    "requests": "请求速率（次/秒）",
+    "failures": "失败速率（次/秒）",
+    "empty": "暂无趋势数据",
+    "failed": "查询指标异常",
+    "loading": "正在加载趋势",
+    "window": "最近 5 分钟滑动窗口"
+  },
   "common": {
     "time": "时间",
     "ranges": {
@@ -60,6 +73,9 @@
     "run": "查询"
   },
   "services": {
+    "directory": "全部服务",
+    "directoryHint": "包含拓扑已识别但没有调用链数据的服务",
+    "directoryEmpty": "没有匹配的服务",
     "freeze": "固定数据",
     "freezeHint": "固定当前时段的服务状态和趋势，便于跨页核对。最多保留 5 分钟。",
     "freezing": "正在固定数据…",

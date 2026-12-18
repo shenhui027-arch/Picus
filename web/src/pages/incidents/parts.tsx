@@ -44,7 +44,7 @@ export function IncidentSuppressionPill({ incident }: { incident: Incident }) {
 /** P1 is a solid block so it stands out in a list; the other levels are tinted labels. */
 export function SeverityBadge({ severity }: { severity: Severity }) {
   if (severity !== 'P1') return <StatusPill tone={severityTone[severity]}>{severity}</StatusPill>;
-  return <span className="inline-block shrink-0 rounded bg-crit px-1.5 text-xs font-semibold leading-5 text-on-accent">P1</span>;
+  return <span className="inline-block shrink-0 rounded bg-crit px-1.5 text-xs font-semibold leading-5 text-on-crit">P1</span>;
 }
 
 /** Renders system titles in the current language, with the recorded title as a fallback. */

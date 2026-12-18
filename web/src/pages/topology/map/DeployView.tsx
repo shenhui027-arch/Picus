@@ -34,7 +34,6 @@ import {
   SelectValue,
   Switch,
   ToggleChips,
-  Tooltip,
 } from '../../../ui';
 import { useGraph } from '../api';
 import { reasonText } from '../format';
@@ -42,6 +41,8 @@ import { goneState } from '../labels';
 import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
 import { DeployHostCard } from './DeployHostCard';
+import { HostLegend } from './HostLegend';
+import { HealthFocus } from './HealthFocus';
 import {
   routeDeployUnitLinks,
   type DeployGapRoute,
@@ -106,6 +107,7 @@ export function DeployView({
     host: DeployHostInfo;
     x: number;
     y: number;
+    above: boolean;
   } | null>(null);
   const [hoverOverlay, setHoverOverlay] = useState<{
     width: number;
@@ -300,7 +302,6 @@ export function DeployView({
     () => new Map(map.components.map(c => [c.key, c])),
     [map.components],
   );
-  const hostById = useMemo(() => new Map(hosts.map(h => [h.id, h])), [hosts]);
 
   // Auto-expand any folded section that contains the active selectedKey so cross-view selection stays visible.
   useEffect(() => {
@@ -327,6 +328,23 @@ export function DeployView({
       });
     }
   }, [selectedKey, activeModel.cards, fullCardByHostId]);
+
+  // Opening the inspector can move a card to another column. Keep the actual
+  // host instance in view without scrolling the page or a neighbouring panel.
+  const pickedHost = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || !selectedKey) return;
+    const selected = scroller.querySelectorAll<HTMLElement>('button[aria-pressed="true"]');
+    const target = [...selected].find(el => el.dataset.deployHost === String(pickedHost.current)) ?? selected[0];
+    if (!target) return;
+    const bounds = scroller.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    const visibleHeight = bounds.height - parseFloat(getComputedStyle(scroller).paddingBottom);
+    if (rect.top < bounds.top || rect.bottom > bounds.top + visibleHeight) {
+      scroller.scrollTop += rect.top - bounds.top - (visibleHeight - rect.height) / 2;
+    }
+  }, [selectedKey, containerWidth, expandedSections]);
 
   const hoveredKey = hovered?.chip.key ?? null;
   const hoveredMembers = useMemo(() => {
@@ -445,7 +463,9 @@ export function DeployView({
   }, []);
 
   const handleSelectCompKey = useCallback(
-    (key: string) => {
+    (key: string, hostId?: number) => {
+      pickedHost.current = hostId ?? null;
+      setHovered(null);
       const comp = compByKey.get(key);
       onSelect(key, comp?.node_ids[0]);
     },
@@ -471,6 +491,7 @@ export function DeployView({
         host: info.host,
         x: info.event.clientX - (rect?.left ?? 0),
         y: info.event.clientY - (rect?.top ?? 0),
+        above: !!rect && info.event.clientY > rect.top + rect.height / 2,
       });
     },
     [],
@@ -501,6 +522,7 @@ export function DeployView({
       .filter(
         c =>
           c.name.toLowerCase().includes(trimmedSearch) ||
+          c.fullName?.toLowerCase().includes(trimmedSearch) ||
           c.family.toLowerCase().includes(trimmedSearch) ||
           c.abbr.toLowerCase().includes(trimmedSearch),
       )
@@ -567,7 +589,7 @@ export function DeployView({
   return (
     <div className="picus-deploy flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
       {/* Unified Toolbar (§5.1) */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
         <Select value={selectedSystem} onValueChange={setSelectedSystem}>
           <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -600,7 +622,7 @@ export function DeployView({
             />
           </label>
           {searchFocused && trimmedSearch !== '' && (
-            <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[270px] overflow-hidden rounded-lg border border-line-strong bg-panel shadow-xl">
+            <div className="absolute left-0 top-9 z-40 max-sm:left-auto max-sm:right-0 max-sm:max-w-[calc(100vw-3rem)] w-[270px] max-h-[min(404px,48dvh)] overflow-y-auto overscroll-contain rounded-lg border border-line-strong bg-panel shadow-float">
               {searchMatches.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-muted">
                   {t('canvas.searchNone', { query: searchQuery.trim() })}
@@ -614,12 +636,12 @@ export function DeployView({
                         onMouseEnter={() => setSearchActiveIdx(idx)}
                         onMouseDown={e => { e.preventDefault(); pickSearchItem(item); }}
                         className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                          idx === searchActiveIdx ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
+                          idx === searchActiveIdx ? 'bg-accent-soft text-accent-text' : 'text-muted hover:text-fg'
                         }`}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
                           {item.kind === 'host' && <Server size={12} aria-hidden className="shrink-0 text-dim" />}
-                          <span className="min-w-0 flex-1 truncate font-mono">{item.label}</span>
+                          <span className="min-w-0 flex-1 truncate font-mono" title={item.kind === 'comp' ? item.comp.fullName : undefined}>{item.label}</span>
                         </span>
                         <span className="shrink-0 text-[11px] text-dim">{item.sub}</span>
                       </button>
@@ -633,29 +655,10 @@ export function DeployView({
 
         {/* Status summary pill */}
         {(summaryFocusCompKey || healthSummary.primaryHost) && summaryFocusName ? (
-          <Tooltip content={t('summaryBar.focusRoot')}>
-            <button
-              type="button"
-              onClick={() => {
-                if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
-                else if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
-              }}
-              className={`motion-fast inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                healthSummary.tone === 'bad'
-                  ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
-                  : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
-              }`}
-            >
-              <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
-              <span>
-                {healthSummary.abnormalCompCount > 0
-                  ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
-                  : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
-              </span>
-              <span className="text-dim">·</span>
-              <span className="max-w-[160px] truncate font-mono">{summaryFocusName}</span>
-            </button>
-          </Tooltip>
+          <HealthFocus summary={healthSummary} name={summaryFocusName} onClick={() => {
+            if (healthSummary.primaryHost) handleSelectHost(healthSummary.primaryHost);
+            else if (summaryFocusCompKey) handleSelectCompKey(summaryFocusCompKey);
+          }} />
         ) : (
           <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
             <span aria-hidden className={healthSummary.tone === 'ok' ? 'flow-dot-ok' : 'flow-dot-unknown'} />
@@ -694,7 +697,7 @@ export function DeployView({
                       onClick={() => handleSelectCompKey(comp.key)}
                       className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-fg" title={comp.fullName}>{comp.name}</span>
                       <span className="shrink-0 text-[11px] text-dim">
                         {comp.reason
                           ? reasonText(comp.reason)
@@ -846,7 +849,7 @@ export function DeployView({
                         hoveredMembers={hoveredMembers}
                         onToggleSection={handleToggleSection}
                         onSelectHost={handleSelectHost}
-                        onSelectChip={chip => handleSelectCompKey(chip.key)}
+                        onSelectChip={chip => handleSelectCompKey(chip.key, card.host.id)}
                         onHoverChip={handleHoverChip}
                       />
                     ))}
@@ -861,18 +864,18 @@ export function DeployView({
         {hovered && (
           <div
             role="tooltip"
-            className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-xl"
+            className="pointer-events-none absolute z-40 w-max max-w-[min(320px,calc(100%-1rem))] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
             style={{
               left: Math.min(hovered.x + 14, Math.max(8, containerWidth - 336)),
-              top: hovered.y + 14,
+              ...(hovered.above ? { bottom: `calc(100% - ${hovered.y - 14}px)` } : { top: hovered.y + 14 }),
             }}
           >
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-[13px] font-semibold text-fg">
-                  {hoverComp?.name ?? hovered.chip.label}
+                  {hovered.chip.fullName}
                 </span>
-                <span className="text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
+                <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
               </div>
               {hovered.chip.member && (
                 <p className="text-xs text-muted">
@@ -892,20 +895,15 @@ export function DeployView({
                   {reasonText(hoverComp.reason)}
                 </p>
               )}
-              {hoverComp && hoverComp.host_ids.length > 0 && (
-                <p className="font-mono text-[11px] text-dim">
-                  {hoverComp.host_ids.map(hid => hostById.get(hid)?.name ?? `#${hid}`).join(', ')}
-                </p>
-              )}
             </div>
           </div>
         )}
 
         {/* Tray for offline hosts, empty hosts, and unassigned components */}
         {trayTotal > 0 && (
-          <div className={`absolute bottom-4 left-4 max-sm:bottom-14 max-w-[calc(100%-10rem)] max-sm:max-w-[calc(100%-2rem)] ${trayOpen ? 'z-30' : 'z-20'}`}>
+          <div className={`absolute bottom-4 left-4 flex max-h-[calc(100%-2rem)] flex-col ${trayOpen ? 'z-30 max-w-[calc(100%-2rem)]' : 'z-20 max-w-[calc(100%-7rem)]'}`}>
             {!trayOpen ? (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                 <button
                   type="button"
                   aria-expanded={false}
@@ -918,8 +916,8 @@ export function DeployView({
                     {trayTotal}
                   </span>
                 </button>
-                <span aria-hidden className="h-3.5 w-px bg-line max-sm:hidden" />
-                <div className="flex flex-wrap items-center gap-1 max-sm:hidden">
+                <span aria-hidden className={containerWidth < 660 ? 'hidden' : 'h-3.5 w-px bg-line'} />
+                <div className={containerWidth < 660 ? 'hidden' : 'flex flex-wrap items-center gap-1'}>
                   {trayOffline.length > 0 && (
                     <button
                       type="button"
@@ -960,7 +958,7 @@ export function DeployView({
                 </IconButton>
               </div>
             ) : (
-              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl">
+              <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[390px] max-w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                   <div className="flex items-center gap-2">
                     <EyeOff size={14} aria-hidden className="text-muted" />
@@ -1055,7 +1053,7 @@ export function DeployView({
                                 onClick={() => handleSelectCompKey(key)}
                                 className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                               >
-                                <span className="min-w-0 flex-1 truncate font-mono">{comp?.name ?? key}</span>
+                                <span className="min-w-0 flex-1 truncate font-mono" title={comp?.fullName}>{comp?.name ?? key}</span>
                                 <span className="shrink-0 text-[11px] text-dim">
                                   {comp ? (comp.family || t(`kind.${comp.kind}`)) : ''}
                                 </span>
@@ -1084,7 +1082,7 @@ export function DeployView({
                 <span>{t('legend.title')}</span>
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="w-[256px] p-3">
+            <PopoverContent align="end" side="top" className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[256px] overflow-y-auto overscroll-contain p-3">
               <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
@@ -1097,7 +1095,7 @@ export function DeployView({
                 <span>{t('deploy.legendHostHealth')}</span>
               </div>
               <div className="mb-2 h-px bg-line" />
-              <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+              <div className="grid grid-cols-2 gap-1.5 text-xs text-muted not-last:mb-2">
                 {([
                   ['access', 'access'],
                   ['app', 'app'],
@@ -1117,6 +1115,7 @@ export function DeployView({
                   </span>
                 ))}
               </div>
+              <HostLegend hosts={map.hosts} />
             </PopoverContent>
           </Popover>
         </div>

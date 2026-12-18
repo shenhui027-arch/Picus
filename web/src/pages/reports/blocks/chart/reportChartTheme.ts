@@ -1,3 +1,5 @@
+import { PRESENTATION_DARK_THEME, PRESENTATION_LIGHT_THEME } from '../../../../ui/chart/exportTheme';
+
 /**
  * The report chart theme (docs/设计/报告体系重设计.md §3.3 palette, §3.6 ECharts parameters,
  * §3.7 number formats). One source for the console, the A4 document, the 16:9 deck and
@@ -45,40 +47,28 @@ export interface ReportChartTheme {
   axis: { showSplitLines: 'y' | 'none'; tickCount: number };
 }
 
-const DEFAULT_FONT_SANS =
-  "'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
+// Browser charts resolve the scoped CSS tokens. SSR and standalone exports
+// use the same presentation palettes as the other chart renderers.
+function fallbackColors(theme: typeof PRESENTATION_LIGHT_THEME) {
+  return {
+    categorical: theme.series.slice(0, 5),
+    sequential: theme.sequential,
+    ok: theme.ok,
+    warn: theme.warn,
+    bad: theme.danger,
+    neutral: theme.series[5],
+    text: theme.text,
+    muted: theme.muted,
+    axis: theme.lineStrong,
+    grid: theme.gridLine ?? theme.line,
+    background: theme.panel,
+    tooltipBg: theme.panel2,
+    tooltipText: theme.text,
+  };
+}
 
-const DARK_COLORS = {
-  categorical: ['#6ea8fe', '#3cc5cf', '#a994ff', '#e77fc3', '#9aa7c2'],
-  sequential: ['#162033', '#1e3a66', '#2d5ea8', '#6a9cf0', '#dce9ff'],
-  ok: '#4ade80',
-  warn: '#fbbf24',
-  bad: '#f87171',
-  neutral: '#6b7280',
-  text: '#ececf1',
-  muted: '#7c7c8a',
-  axis: '#34343f',
-  grid: '#22222b',
-  background: '#121218',
-  tooltipBg: '#1c1c24',
-  tooltipText: '#ececf1',
-};
-
-const LIGHT_COLORS = {
-  categorical: ['#2f6fde', '#0e9aa7', '#7a5af8', '#c2409a', '#5b6b8c'],
-  sequential: ['#eef4fe', '#a9c6f8', '#789ff0', '#2a59c4', '#173b8f'],
-  ok: '#0b7a53',
-  warn: '#b45309',
-  bad: '#c62828',
-  neutral: '#9aa4b2',
-  text: '#0f172a',
-  muted: '#64748b',
-  axis: '#cbd5e1',
-  grid: '#e8edf3',
-  background: '#ffffff',
-  tooltipBg: '#ffffff',
-  tooltipText: '#0f172a',
-};
+const DARK_COLORS = fallbackColors(PRESENTATION_DARK_THEME);
+const LIGHT_COLORS = fallbackColors(PRESENTATION_LIGHT_THEME);
 
 function readToken(style: CSSStyleDeclaration | null, token: string, fallback: string): string {
   if (!style) return fallback;
@@ -105,9 +95,7 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
   const style = resolveColorStyle(mode, doc);
   const rootStyle = doc && typeof getComputedStyle === 'function' ? getComputedStyle(doc.documentElement) : null;
 
-  const fontFamily = readToken(rootStyle ?? style, '--font-sans', DEFAULT_FONT_SANS);
-  const mutedFallback = mode === 'print-a4' || mode === 'slide-16x9' ? '#475569' : base.muted;
-  const mutedToken = mode === 'print-a4' || mode === 'slide-16x9' ? '--color-muted' : '--color-dim';
+  const fontFamily = readToken(rootStyle ?? style, '--font-sans', PRESENTATION_LIGHT_THEME.fontSans);
 
   const colors: ReportChartTheme['colors'] = {
     categorical: CATEGORICAL_TOKENS.map((tok, i) => readToken(style, tok, base.categorical[i])),
@@ -117,7 +105,7 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
     bad: readToken(style, STATUS_TOKENS.bad, base.bad),
     neutral: readToken(style, STATUS_TOKENS.neutral, base.neutral),
     text: readToken(style, '--color-fg', base.text),
-    muted: readToken(style, mutedToken, mutedFallback),
+    muted: readToken(style, '--color-muted', base.muted),
     axis: readToken(style, '--color-line-strong', base.axis),
     grid: readToken(style, '--chart-grid', base.grid),
     background: readToken(style, '--color-panel', base.background),
@@ -157,6 +145,28 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
     line: { width: 2, areaOpacity: 0.12, endLabel: true },
     grid: { top: 12, right: 16, bottom: 28, left: 8 },
     axis: { showSplitLines: 'y', tickCount: 4 },
+  };
+}
+
+/** Inline SVG inherits the palette of its container, including the separate paper theme. */
+export function reportSvgTheme(mode: 'screen-dark' | 'print-a4' = 'screen-dark'): ReportChartTheme {
+  return {
+    ...reportChartTheme(mode),
+    colors: {
+      categorical: CATEGORICAL_TOKENS.map(token => 'var(' + token + ')'),
+      sequential: SEQUENTIAL_TOKENS.map(token => 'var(' + token + ')'),
+      ok: 'var(--color-ok)',
+      warn: 'var(--color-warn)',
+      bad: 'var(--color-bad)',
+      neutral: 'var(--chart-neutral)',
+      text: 'var(--color-fg)',
+      muted: 'var(--color-muted)',
+      axis: 'var(--color-line-strong)',
+      grid: 'var(--chart-grid)',
+      background: 'var(--color-panel)',
+      tooltipBg: 'var(--color-panel-2)',
+      tooltipText: 'var(--color-fg)',
+    },
   };
 }
 

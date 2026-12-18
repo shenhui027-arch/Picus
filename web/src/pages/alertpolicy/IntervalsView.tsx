@@ -93,7 +93,7 @@ export function IntervalsView() {
           if (!v) return null;
           const s = state.get(e.key);
           return (
-            <li key={e.key} className="ui-reveal motion-base group flex flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5 transition-colors hover:border-line-strong" style={{ animationDelay: `${i * 30}ms` }}>
+            <li key={e.key} className="ui-reveal motion-base group flex flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5 transition-colors hover:border-line-strong" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
               <div className="flex items-start gap-2">
                 <button type="button" onClick={() => setEditing(e.key)} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
                   <span className="flex flex-wrap items-center gap-2">
@@ -378,7 +378,7 @@ function IntervalTry({ candidate, enabled }: { candidate: IntervalEntry; enabled
           </span>
           {result.upcoming.length === 0 && <span className="text-xs text-dim">{t('interval.noneSoon')}</span>}
           <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-xs text-muted">
-            {result.upcoming.slice(0, 8).map((r, i) => <li key={i} className="ui-reveal" style={{ animationDelay: `${i * 25}ms` }}><NextWindow range={r} zone={candidate.location ?? 'UTC'} /></li>)}
+            {result.upcoming.slice(0, 8).map((r, i) => <li key={i} className="ui-reveal" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}><NextWindow range={r} zone={candidate.location ?? 'UTC'} /></li>)}
           </ul>
         </div>
       )} />

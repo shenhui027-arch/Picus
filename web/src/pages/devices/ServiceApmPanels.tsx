@@ -104,7 +104,7 @@ export function HeroSummaryStrip({
   const baselineByMetric = new Map(summary?.baseline?.map(item => [item.metric, item]));
   const series = summary?.series;
   const requests = latestPoint(series?.requests);
-  const rps = summary && requests !== null ? requests / summary.step : null;
+  const rps = summary && requests !== null && summary.step > 0 ? requests / summary.step : null;
   const errorRate = latestPoint(series?.error_rate);
   const p50 = latestPoint(series?.p50_ms);
   const p95 = latestPoint(series?.p95_ms);
@@ -167,7 +167,7 @@ export function HeroSummaryStrip({
       muted: currentInstances === null,
       tone: 'text-fg',
       delta: undefined,
-      sub: t('service.apm.currentStatus'),
+      sub: currentInstances === null ? t('telemetry:services.instancesHint') : t('service.apm.currentStatus'),
     },
   ];
 
@@ -185,10 +185,11 @@ export function HeroSummaryStrip({
             <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
               {card.value}
             </dd>
-            {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums">{card.sub}</p>}
+            {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
           </div>
         ))}
       </dl>
+      {latencyQuery.isError && <BlockError message={summary ? t('stale') : errorMessage(latencyQuery.error)} onRetry={() => void latencyQuery.refetch()} />}
       {summary?.warnings.includes('baseline_unavailable') && (
         <p role="status" className="text-xs text-warn">{t('telemetry:apm.warnings.baseline_unavailable')}</p>
       )}
@@ -197,11 +198,11 @@ export function HeroSummaryStrip({
 }
 
 export function requestRateSeries(data: ApmLatencyResult | undefined, names: { total: string; ok: string; error: string }): ChartSeries[] {
-  if (!data?.series.requests.length) return [];
+  if (!data || !(data.step > 0) || latestPoint(data.series.requests) === null) return [];
   const { series, step } = data;
   const requests: ChartSeries['points'] = series.requests.map(([ts, count]) => [ts, count === null ? null : count / step]);
   const rates = new Map(series.error_rate);
-  if (!requests.some(([ts, rps]) => rps !== null && rates.get(ts) != null)) {
+  if (!requests.some(([ts, rps]) => rps !== null && Number.isFinite(rates.get(ts)))) {
     return [{ name: names.total, points: requests, colorVar: '--color-muted', showPoints: true }];
   }
   const okPts: ChartSeries['points'] = [];
@@ -209,7 +210,7 @@ export function requestRateSeries(data: ApmLatencyResult | undefined, names: { t
   const unknownPts: ChartSeries['points'] = [];
   for (const [ts, rps] of requests) {
     const observed = rates.get(ts);
-    const rate = observed == null ? null : Math.max(0, Math.min(1, observed));
+    const rate = observed == null || !Number.isFinite(observed) ? null : Math.max(0, Math.min(1, observed));
     okPts.push([ts, rps === null || rate === null ? null : rps * (1 - rate)]);
     errPts.push([ts, rps === null || rate === null ? null : rps * rate]);
     unknownPts.push([ts, rate === null ? rps : null]);
@@ -222,6 +223,15 @@ export function requestRateSeries(data: ApmLatencyResult | undefined, names: { t
     result.push({ name: names.total, points: unknownPts, colorVar: '--color-muted', showPoints: true });
   }
   return result;
+}
+
+// uPlot cannot draw a segment for a sample surrounded by gaps. Preserve those observations as dots.
+function visibleSeries(series: ChartSeries[]): ChartSeries[] {
+  return series.filter(s => latestPoint(s.points) !== null).map(s => {
+    const isolated = s.points.some(([, value], i, points) => Number.isFinite(value) &&
+      !Number.isFinite(points[i - 1]?.[1]) && !Number.isFinite(points[i + 1]?.[1]));
+    return isolated ? { ...s, showPoints: true } : s;
+  });
 }
 
 /** 2×2 synchronized APM chart grid (Requests, Latency Percentiles, Heatmap, Error Rate + Apdex). */
@@ -259,33 +269,42 @@ export function ServiceLatencyGrid({
     retry: false,
   });
 
+  const subject = [selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ');
   const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
 
-  const throughputSeries = useMemo(() => requestRateSeries(query.data, {
+  const throughputSeries = useMemo(() => visibleSeries(requestRateSeries(query.data, {
     total: t('service.figures.rps'),
     ok: t('service.apm.series.okRps'),
     error: t('service.apm.series.errorRps'),
-  }), [query.data, t]);
+  })), [query.data, t]);
 
   const percentileSeries = useMemo<ChartSeries[]>(() => {
     const s = query.data?.series;
     if (!s) return [];
-    const out: ChartSeries[] = [];
-    if (s.p50_ms.length > 0) out.push({ name: 'P50', points: s.p50_ms, colorVar: '--color-series-1' });
-    if (s.p95_ms.length > 0) out.push({ name: 'P95', points: s.p95_ms, colorVar: '--color-warn', fill: true });
-    if (s.p99_ms.length > 0) out.push({ name: 'P99', points: s.p99_ms, colorVar: '--color-bad', dash: [4, 3] });
-    return out;
+    return visibleSeries([
+      { name: 'P50', points: s.p50_ms, colorVar: '--color-series-1' },
+      { name: 'P95', points: s.p95_ms, colorVar: '--color-warn', fill: true },
+      { name: 'P99', points: s.p99_ms, colorVar: '--color-bad', dash: [4, 3] },
+    ]);
   }, [query.data]);
 
   const qualitySeries = useMemo<ChartSeries[]>(() => {
     const s = query.data?.series;
     if (!s) return [];
-    const out: ChartSeries[] = [];
-    if (s.error_rate?.length) out.push({ name: t('service.figures.errorRate'), points: s.error_rate, colorVar: '--color-bad', fill: true, axis: 'y' });
-    if (s.apdex.length > 0) out.push({ name: 'Apdex', points: s.apdex, colorVar: '--color-ok', dash: [4, 3], axis: 'y2' });
-    return out;
+    return visibleSeries([
+      { name: t('service.figures.errorRate'), points: s.error_rate ?? [], colorVar: '--color-bad', fill: true },
+      { name: 'Apdex', points: s.apdex, colorVar: '--color-ok', dash: [4, 3], axis: latestPoint(s.error_rate) === null ? 'y' : 'y2' },
+    ]);
   }, [query.data, t]);
 
+  const hasHeatmap = query.data && query.data.step > 0 && query.data.heatmap?.some(bucket =>
+    bucket.points?.some(([, v]) => v !== null && Number.isFinite(v) && v >= 0));
+  const missingSeries = (series: ChartSeries[], expected: string[]) => {
+    const missing = expected.filter(name => !series.some(s => s.name === name));
+    return series.length && missing.length
+      ? <span className="text-xs text-muted">{missing.join(' / ')} · {t('service.missing')}</span>
+      : null;
+  };
 
   if (query.isPending && !query.data) {
     const titles = [
@@ -313,7 +332,7 @@ export function ServiceLatencyGrid({
     );
   }
 
-  if (!throughputSeries.length && !percentileSeries.length && !qualitySeries.length && !query.data?.heatmap.length) {
+  if (!throughputSeries.length && !percentileSeries.length && !qualitySeries.length && !hasHeatmap) {
     return (
       <Missing className="flex-wrap items-center border-y border-line">
         <strong className="mr-3 font-medium text-fg">{t('service.apm.latencyGrid')}</strong>
@@ -330,27 +349,28 @@ export function ServiceLatencyGrid({
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
-          <TimeSeriesChart title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
       </Panel>
 
-      <Panel title={t('service.apm.charts.percentiles')}>
+      <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
         {percentileSeries.length === 0 ? (
           <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
-          <TimeSeriesChart title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          <TimeSeriesChart subject={subject} title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
         )}
       </Panel>
 
       <Panel title={t('telemetry:apm.charts.heatmap')}>
-        {!query.data?.heatmap.length ? (
+        {!hasHeatmap || !query.data ? (
           <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
           <LatencyHeatmap
+            subject={subject}
             buckets={query.data.heatmap}
             window={query.data.window}
             stepSec={query.data.step}
@@ -377,18 +397,18 @@ export function ServiceLatencyGrid({
         )}
       </Panel>
 
-      <Panel title={t('service.apm.charts.errorAndApdex')}>
+      <Panel title={t('service.apm.charts.errorAndApdex')} actions={missingSeries(qualitySeries, [t('service.figures.errorRate'), 'Apdex'])}>
         {qualitySeries.length === 0 ? (
           <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
           <TimeSeriesChart
+            subject={subject}
             title={t('service.apm.charts.errorAndApdex')}
             series={qualitySeries}
-            unit="ratio"
+            unit={latestPoint(query.data?.series.error_rate) === null ? 'apdex' : 'ratio'}
             y2Unit="apdex"
-            y2RangeBounds={[0, 1]}
             range={range}
             height={chartHeight}
             syncKey={syncKey}
