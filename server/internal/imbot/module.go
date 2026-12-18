@@ -135,7 +135,7 @@ func New(pool *pgxpool.Pool, box *secrets.Box, deps Deps, log *slog.Logger) *Mod
 		box:       box,
 		deps:      deps,
 		log:       log,
-		client:    &http.Client{Timeout: callTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client:    httpapi.NewSafeClient(callTimeout),
 		ctx:       ctx,
 		cancel:    cancel,
 		running:   map[string]*running{},

@@ -311,20 +311,22 @@ func (s *Service) completeOperation(ctx context.Context, id int64, note, residua
 	if err != nil {
 		return err
 	}
-	s.publishMu.Lock()
-	defer s.publishMu.Unlock()
+	if err := func() error {
+		s.publishMu.Lock()
+		defer s.publishMu.Unlock()
+		s.paused--
+		defer func() { s.paused++ }()
+		return s.publish(ctx, &residual)
+	}(); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if finish != nil {
 			if err := finish(tx); err != nil {
 				return err
 			}
 		}
-		if err := s.store.setImportStatus(ctx, tx, id, "applied", entries); err != nil {
-			return err
-		}
-		s.paused--
-		defer func() { s.paused++ }()
-		return s.publish(ctx, &residual)
+		return s.store.setImportStatus(ctx, tx, id, "applied", entries)
 	})
 }
 

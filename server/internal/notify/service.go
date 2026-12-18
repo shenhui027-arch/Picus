@@ -24,6 +24,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/config"
+	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/secrets"
@@ -120,8 +121,42 @@ type Service struct {
 	pageReader func(context.Context, pgx.Tx, int64, int, int64) (title, path string, err error)
 	pageAcks   sync.Map // confirmed sends awaiting a committed delivery outcome
 
+	emailMu    sync.Mutex
+	emailLocks map[string]*emailLock
+
 	// retryAt overrides the queue's default backoff; tests use it to avoid waiting.
 	retryAt func(attempt int) time.Time
+}
+
+type emailLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (s *Service) lockEmailRecipient(recipient string) func() {
+	key := strings.ToLower(recipient)
+	s.emailMu.Lock()
+	if s.emailLocks == nil {
+		s.emailLocks = map[string]*emailLock{}
+	}
+	lock := s.emailLocks[key]
+	if lock == nil {
+		lock = &emailLock{}
+		s.emailLocks[key] = lock
+	}
+	lock.refs++
+	s.emailMu.Unlock()
+
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		s.emailMu.Lock()
+		lock.refs--
+		if lock.refs == 0 && s.emailLocks[key] == lock {
+			delete(s.emailLocks, key)
+		}
+		s.emailMu.Unlock()
+	}
 }
 
 // New registers the send job, so it must run before the queue starts.
@@ -130,7 +165,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue 
 	if err != nil {
 		loc = time.UTC
 	}
-	s := &Service{pool: pool, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: &http.Client{CheckRedirect: noRedirect}}
+	s := &Service{pool: pool, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: httpapi.NewSafeClient(0)}
 	jobs.AddWorker[sendArgs](queue, &sendWorker{service: s})
 	jobs.AddWorker[reconcileArgs](queue, &reconcileWorker{service: s})
 	queue.AddPeriodic(reconcileInterval, reconcileArgs{})
@@ -386,13 +421,16 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		}
 	}
 
-	var tx pgx.Tx
 	var mailHeaders mailMessage
 	var msg Message
 	var sendErr error
 	var skipUpdate bool
 	last := job.Attempt >= job.MaxAttempts
-	if kind == kindEmail && event != "test" && recipient != "" {
+	isTrackedEmail := kind == kindEmail && event != "test" && recipient != ""
+	if isTrackedEmail {
+		unlockRecipient := s.lockEmailRecipient(recipient)
+		defer unlockRecipient()
+
 		if threadKey != "" {
 			c, credentialsErr := s.openCredentials(sealed)
 			var from *mail.Address
@@ -428,7 +466,123 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			}
 		}
 
-		tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		// Short prepare transaction: lock/validate delivery, build message snapshot, enforce cap, then release DB before SMTP.
+		done, err := func() (bool, error) {
+			tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+			if err != nil {
+				return false, err
+			}
+			defer func() {
+				rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+				defer cancel()
+				_ = tx.Rollback(rollbackCtx)
+			}()
+			// One lock per mailbox across all channels, including the digest scheduler. The next
+			// statement sees the sent outcome of any worker that held the lock before us.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
+				return false, fmt.Errorf("lock email recipient: %w", err)
+			}
+			err = tx.QueryRow(ctx, `SELECT status FROM notify_deliveries WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return true, nil
+			}
+			if err != nil {
+				return false, fmt.Errorf("lock email delivery: %w", err)
+			}
+			if !waitingForSend(status) {
+				return true, nil
+			}
+
+			if sendErr == nil && threadKey != "" {
+				var sent int
+				var superseded bool
+				err := tx.QueryRow(ctx, `SELECT message_id, subject, sent, COALESCE(last_sent_at >= $4, false)
+					FROM notify_email_threads WHERE channel_id = $1 AND recipient = $2 AND thread_key = $3 FOR UPDATE`,
+					channelID, recipient, threadKey, createdAt).Scan(&mailHeaders.MessageID, &mailHeaders.Subject, &sent, &superseded)
+				if errors.Is(err, pgx.ErrNoRows) {
+					sendErr = &DeliveryFailure{Code: "notify.delivery_message_invalid"}
+				} else if err != nil {
+					return false, fmt.Errorf("lock email thread: %w", err)
+				} else {
+					inc, err := incidents.CardIncident(ctx, tx, msg.Incident.ID, msg.Incident.Activity.ID)
+					if err != nil {
+						return false, fmt.Errorf("refresh email alert cycle: %w", err)
+					}
+					if event == "updated" && (superseded || inc.Activity.Status == "resolved") {
+						sendErr = &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "email_update_superseded"}}
+						skipUpdate, last = true, true
+					} else {
+						msg.Incident.Activity, msg.Incident.RunbookURL = inc.Activity, redactText(incidents.SafeLink(inc.RunbookURL))
+						msg.Incident.RelatedFault, msg.GroupID = inc.RelatedFault, inc.GroupID
+						if msg.Incident.RelatedFault != nil {
+							faultCopy := *msg.Incident.RelatedFault
+							faultCopy.Title = redactText(faultCopy.Title)
+							msg.Incident.RelatedFault = &faultCopy
+						}
+						message, err = json.Marshal(msg)
+						if err != nil {
+							return false, err
+						}
+						if sent > 0 {
+							mailHeaders.InReplyTo = mailHeaders.MessageID
+							mailHeaders.References = []string{mailHeaders.MessageID}
+							at := strings.LastIndexByte(mailHeaders.MessageID, '@')
+							mailHeaders.MessageID = fmt.Sprintf("%s.%d%s", mailHeaders.MessageID[:at], sent, mailHeaders.MessageID[at:])
+						}
+					}
+				}
+			}
+			// A digest is the way out of the cap; a workflow message is something a person asked for, and its
+			// step waits for it to be sent or fail.
+			if sendErr == nil && event != "digest" && event != "workflow" {
+				var used int
+				if err := tx.QueryRow(ctx, emailRecipientUsage, recipient).Scan(&used); err != nil {
+					return false, fmt.Errorf("count emails to recipient: %w", err)
+				}
+				if used >= s.cfg.Notifications.Email.PerRecipientHourly {
+					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL WHERE id = $1`, id); err != nil {
+						return false, fmt.Errorf("hold email delivery: %w", err)
+					}
+					return true, tx.Commit(ctx)
+				}
+			}
+			if sendErr != nil {
+				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+				defer cancel()
+				if err := s.record(recordCtx, tx, id, sendErr, last); err != nil {
+					return false, err
+				}
+				if err := tx.Commit(recordCtx); err != nil {
+					return false, fmt.Errorf("commit email delivery failure: %w", err)
+				}
+				if skipUpdate {
+					return true, nil
+				}
+				return true, sendErr
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return false, fmt.Errorf("commit email delivery prepare: %w", err)
+			}
+			return false, nil
+		}()
+		if done || err != nil {
+			return err
+		}
+	}
+
+	sendErr = s.dispatch(ctx, id, kind, sealed, message, recipient, mailHeaders)
+
+	// Record the outcome even if the queue is stopping, to avoid resending an accepted message.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if !isTrackedEmail {
+		if err := s.record(recordCtx, nil, id, sendErr, last); err != nil {
+			return err
+		}
+		return sendErr
+	}
+	if err := func() error {
+		tx, err := s.pool.BeginTx(recordCtx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 		if err != nil {
 			return err
 		}
@@ -437,81 +591,12 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			defer cancel()
 			_ = tx.Rollback(rollbackCtx)
 		}()
-		// One lock per mailbox across all channels, including the digest scheduler. The next
-		// statement sees the sent outcome of any worker that held the lock before us.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
-			return fmt.Errorf("lock email recipient: %w", err)
+		if _, err := tx.Exec(recordCtx, `SELECT pg_advisory_xact_lock(`+emailRecipientLockKey+`)`, recipient); err != nil {
+			return fmt.Errorf("lock email recipient outcome: %w", err)
 		}
-		err := tx.QueryRow(ctx, `SELECT status FROM notify_deliveries WHERE id = $1 FOR UPDATE`, id).Scan(&status)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+		if err := s.record(recordCtx, tx, id, sendErr, last); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("lock email delivery: %w", err)
-		}
-		if !waitingForSend(status) {
-			return nil
-		}
-
-		if sendErr == nil && threadKey != "" {
-			var sent int
-			var superseded bool
-			err := tx.QueryRow(ctx, `SELECT message_id, subject, sent, COALESCE(last_sent_at >= $4, false)
-				FROM notify_email_threads WHERE channel_id = $1 AND recipient = $2 AND thread_key = $3 FOR UPDATE`,
-				channelID, recipient, threadKey, createdAt).Scan(&mailHeaders.MessageID, &mailHeaders.Subject, &sent, &superseded)
-			if errors.Is(err, pgx.ErrNoRows) {
-				sendErr = &DeliveryFailure{Code: "notify.delivery_message_invalid"}
-			} else if err != nil {
-				return fmt.Errorf("lock email thread: %w", err)
-			} else {
-				inc, err := incidents.CardIncident(ctx, tx, msg.Incident.ID, msg.Incident.Activity.ID)
-				if err != nil {
-					return fmt.Errorf("refresh email alert cycle: %w", err)
-				}
-				if event == "updated" && (superseded || inc.Activity.Status == "resolved") {
-					sendErr = &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": "email_update_superseded"}}
-					skipUpdate, last = true, true
-				} else {
-					msg.Incident.Activity, msg.Incident.RunbookURL = inc.Activity, inc.RunbookURL
-					msg.Incident.RelatedFault, msg.GroupID = inc.RelatedFault, inc.GroupID
-					message, err = json.Marshal(msg)
-					if err != nil {
-						return err
-					}
-					if sent > 0 {
-						mailHeaders.InReplyTo = mailHeaders.MessageID
-						mailHeaders.References = []string{mailHeaders.MessageID}
-						at := strings.LastIndexByte(mailHeaders.MessageID, '@')
-						mailHeaders.MessageID = fmt.Sprintf("%s.%d%s", mailHeaders.MessageID[:at], sent, mailHeaders.MessageID[at:])
-					}
-				}
-			}
-		}
-		// A digest is the way out of the cap; a workflow message is something a person asked for, and its
-		// step waits for it to be sent or fail.
-		if sendErr == nil && event != "digest" && event != "workflow" {
-			var used int
-			if err := tx.QueryRow(ctx, emailRecipientUsage, recipient).Scan(&used); err != nil {
-				return fmt.Errorf("count emails to recipient: %w", err)
-			}
-			if used >= s.cfg.Notifications.Email.PerRecipientHourly {
-				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL WHERE id = $1`, id); err != nil {
-					return fmt.Errorf("hold email delivery: %w", err)
-				}
-				return tx.Commit(ctx)
-			}
-		}
-	}
-	if sendErr == nil {
-		sendErr = s.dispatch(ctx, id, kind, sealed, message, recipient, mailHeaders)
-	}
-	// Record the outcome even if the queue is stopping, to avoid resending an accepted message.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	if err := s.record(recordCtx, tx, id, sendErr, last); err != nil {
-		return err
-	}
-	if tx != nil {
 		if sendErr == nil && threadKey != "" {
 			if _, err := tx.Exec(recordCtx, `UPDATE notify_email_threads
 				SET sent = sent + 1, last_sent_at = clock_timestamp(), pending_since = NULL
@@ -522,9 +607,9 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		if err := tx.Commit(recordCtx); err != nil {
 			return fmt.Errorf("commit email delivery outcome: %w", err)
 		}
-	}
-	if skipUpdate {
 		return nil
+	}(); err != nil {
+		return err
 	}
 	return sendErr
 }

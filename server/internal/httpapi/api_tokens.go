@@ -40,7 +40,7 @@ func (s *Server) apiTokenAccess(router *Router) http.Handler {
 			case err != nil:
 				s.fail(w, r, err)
 			default:
-				ctx := context.WithValue(withSource(r), apiTokenUserKey{}, user)
+				ctx := context.WithValue(s.withSource(r), apiTokenUserKey{}, user)
 				router.mux.ServeHTTP(w, r.WithContext(ctx))
 			}
 			return

@@ -34,7 +34,8 @@ const (
 	retryBase          = 15 * time.Second // delay before the second attempt; doubles with every attempt after
 	retryMax           = 15 * time.Minute
 	recordTimeout      = 5 * time.Second // for writing an attempt's outcome, also while stopping
-	cancelGrace        = 5 * time.Second // Stop: how long cancelled attempts get to return
+	// CancelGrace is how long cancelled attempts get to write back their outcome after ctx ends.
+	CancelGrace = 5 * time.Second
 )
 
 // Args is a job's payload. Kind names the job type and selects its worker; it must work on the
@@ -179,7 +180,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		q.cancelJobs()
 	}
-	timer := time.NewTimer(cancelGrace)
+	timer := time.NewTimer(CancelGrace)
 	defer timer.Stop()
 	select {
 	case <-done:
@@ -231,7 +232,7 @@ func insert(ctx context.Context, db execer, args Args, opts *InsertOpts) error {
 // UnfinishedArgs returns, through tx, the JSON args of every job of the given kind that has not
 // ended: waiting, running or waiting for a retry.
 func (q *Queue) UnfinishedArgs(ctx context.Context, tx pgx.Tx, kind string) ([]json.RawMessage, error) {
-	rows, err := tx.Query(ctx, `SELECT args FROM jobs WHERE kind = $1`, kind)
+	rows, err := tx.Query(ctx, `SELECT args FROM jobs WHERE kind = $1 AND attempt <= max_attempts`, kind)
 	if err != nil {
 		return nil, fmt.Errorf("list unfinished %s jobs: %w", kind, err)
 	}
@@ -382,12 +383,25 @@ func (q *Queue) tick(ctx context.Context, p periodicJob) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, err := q.pool.Exec(ctx,
-				`INSERT INTO jobs (kind, args, max_attempts) SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = $1)`,
-				kind, payload, defaultMaxAttempts)
-			if err != nil {
+			if err := q.enqueuePeriodic(ctx, kind, payload); err != nil {
 				q.log.Error("queue periodic job", "kind", kind, "error", err)
 			}
 		}
 	}
+}
+
+func (q *Queue) enqueuePeriodic(ctx context.Context, kind string, payload []byte) error {
+	// Drop any dead crashed last-attempt periodic row before inserting so it cannot block future runs.
+	if _, err := q.pool.Exec(ctx,
+		`DELETE FROM jobs WHERE kind = $1 AND periodic AND (attempt > max_attempts OR (attempt >= max_attempts AND run_at <= now()))`,
+		kind); err != nil {
+		return err
+	}
+	_, err := q.pool.Exec(ctx,
+		`INSERT INTO jobs (kind, args, max_attempts, periodic)
+		 SELECT $1, $2, $3, true
+		 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND attempt <= max_attempts)
+		 ON CONFLICT (kind) WHERE periodic AND attempt <= max_attempts DO NOTHING`,
+		kind, payload, defaultMaxAttempts)
+	return err
 }

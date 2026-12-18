@@ -264,7 +264,7 @@ func (m *Module) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) listChats(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	rows, err := m.pool.Query(r.Context(), `SELECT platform, chat_id, name, seen_at FROM imbot_chats ORDER BY platform, name, chat_id`)
+	rows, err := m.pool.Query(r.Context(), `SELECT platform, chat_id, name, seen_at FROM imbot_chats ORDER BY platform, name, chat_id LIMIT 1000`)
 	if err != nil {
 		m.failHTTP(w, r, err)
 		return

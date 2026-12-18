@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+)
+
+const (
+	// minPoolMaxConns exceeds jobs.maxWorkers (10) so background workers cannot starve HTTP requests.
+	minPoolMaxConns        int32 = 16
+	defaultMaxConnLifetime       = 30 * time.Minute
+	defaultMaxConnIdleTime       = 5 * time.Minute
+	defaultHealthCheck           = time.Minute
 )
 
 //go:embed migrations/*.sql
@@ -27,7 +37,7 @@ var ErrForeignLineage = errors.New("foreign database lineage")
 
 // Open waits for the database, applies pending migrations and returns the pool.
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+	cfg, err := parsePoolConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
 	}
@@ -39,6 +49,38 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("open database pool: %w", err)
 	}
 	return pool, nil
+}
+
+func parsePoolConfig(databaseURL string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPoolParam(databaseURL, "pool_max_conns") && cfg.MaxConns < minPoolMaxConns {
+		cfg.MaxConns = minPoolMaxConns
+	}
+	if !hasPoolParam(databaseURL, "pool_max_conn_lifetime") {
+		cfg.MaxConnLifetime = defaultMaxConnLifetime
+	}
+	if !hasPoolParam(databaseURL, "pool_max_conn_idle_time") {
+		cfg.MaxConnIdleTime = defaultMaxConnIdleTime
+	}
+	if !hasPoolParam(databaseURL, "pool_health_check_period") {
+		cfg.HealthCheckPeriod = defaultHealthCheck
+	}
+	return cfg, nil
+}
+
+func hasPoolParam(databaseURL, key string) bool {
+	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		return u.Query().Has(key)
+	}
+	for field := range strings.FieldsSeq(databaseURL) {
+		if k, _, ok := strings.Cut(field, "="); ok && k == key {
+			return true
+		}
+	}
+	return false
 }
 
 func migrate(ctx context.Context, cfg *pgx.ConnConfig) error {

@@ -297,3 +297,73 @@ func TestLoginRejectsOversizedUsernamesBeforeTheyReachTheAuditLog(t *testing.T) 
 		}
 	}
 }
+
+func TestSecurityHeadersIncludeCSPAndPermissionsPolicy(t *testing.T) {
+	handler := newTestServer(fstest.MapFS{
+		"index.html": {Data: []byte("<html>console</html>")},
+	})
+	h := get(t, handler, "/").Header()
+	if pp := h.Get("Permissions-Policy"); !strings.Contains(pp, "camera=()") || !strings.Contains(pp, "microphone=()") {
+		t.Fatalf("unexpected Permissions-Policy: %q", pp)
+	}
+	csp := h.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self' ws: wss:", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("CSP %q missing %q", csp, want)
+		}
+	}
+}
+
+func TestSameOriginFetchMiddleware(t *testing.T) {
+	handler := newTestServer(fstest.MapFS{})
+	for _, tc := range []struct {
+		name      string
+		method    string
+		site      string
+		wantError int
+	}{
+		{"cross-site empty POST", http.MethodPost, "cross-site", http.StatusForbidden},
+		{"same-site empty DELETE", http.MethodDelete, "same-site", http.StatusForbidden},
+		{"same-origin empty POST passes to auth", http.MethodPost, "same-origin", http.StatusUnauthorized},
+		{"absent header passes to auth", http.MethodPost, "", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/api/v1/auth/password", nil)
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantError {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.wantError, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestClientIPWithTrustedProxies(t *testing.T) {
+	untrusted := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req.RemoteAddr = "203.0.113.9:4321"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	req.Header.Set("X-Real-IP", "5.6.7.8")
+	if got := untrusted.clientIP(req); got != "203.0.113.9" {
+		t.Fatalf("untrusted proxy clientIP = %q, want 203.0.113.9", got)
+	}
+
+	trusted := &Server{trustedProxies: parseTrustedProxies([]string{"10.0.0.0/8", "172.16.0.1"})}
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req2.RemoteAddr = "172.16.0.1:443"
+	req2.Header.Set("X-Forwarded-For", "198.51.100.42, 10.1.2.3")
+	if got := trusted.clientIP(req2); got != "198.51.100.42" {
+		t.Fatalf("trusted proxy clientIP = %q, want 198.51.100.42", got)
+	}
+
+	// Untrusted peer sending X-Forwarded-For even when trustedProxies is configured stays ignored.
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req3.RemoteAddr = "203.0.113.77:5555"
+	req3.Header.Set("X-Forwarded-For", "198.51.100.42")
+	if got := trusted.clientIP(req3); got != "203.0.113.77" {
+		t.Fatalf("spoofed clientIP = %q, want 203.0.113.77", got)
+	}
+}

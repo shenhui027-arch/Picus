@@ -19,7 +19,7 @@ func ReadOnly(modules ...Module) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			WriteError(w, http.StatusMethodNotAllowed, "内部只读接口只接受 GET")
+			WriteErrorCode(w, http.StatusMethodNotAllowed, "request.method_not_allowed", "内部只读接口只接受 GET")
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -42,7 +42,7 @@ func userFromContext(next func(http.ResponseWriter, *http.Request, auth.User)) h
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := r.Context().Value(userKey{}).(auth.User)
 		if !ok {
-			WriteError(w, http.StatusUnauthorized, "内部调用没有指明用户")
+			WriteErrorCode(w, http.StatusUnauthorized, "auth.required", "内部调用没有指明用户")
 			return
 		}
 		// The same refusal requireUser makes, in case a caller names such an account.

@@ -3,6 +3,8 @@ package imbot
 import (
 	"strings"
 	"unicode"
+
+	"picus/internal/redact"
 )
 
 func cardValue(lang, prefix, value string) string {
@@ -14,6 +16,7 @@ func cardValue(lang, prefix, value string) string {
 }
 
 func plain(s string) string {
+	s, _ = redact.String(s)
 	var out strings.Builder
 	runes := []rune(s)
 	for i, r := range runes {

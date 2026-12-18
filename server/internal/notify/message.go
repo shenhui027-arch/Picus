@@ -6,7 +6,13 @@ import (
 	"time"
 
 	"picus/internal/incidents"
+	"picus/internal/redact"
 )
+
+func redactText(s string) string {
+	out, _ := redact.String(s)
+	return out
+}
 
 // Message is the content stored with a delivery. Threaded email refreshes the cycle at send time.
 type Message struct {
@@ -56,18 +62,28 @@ var severityColors = map[string]string{"P1": "red", "P2": "orange", "P3": "yello
 // buildMessage turns the start or end of an alert cycle into a notification.
 func buildMessage(change incidents.Change, loc *time.Location, publicURL string) Message {
 	inc, cycle := change.Incident, change.Cycle
-	msg := Message{Event: "created", Object: inc.Object, Rule: inc.Rule, GroupID: inc.GroupID, Incident: &incidentPayload{
-		ID: inc.ID, Title: inc.Title, Severity: inc.Severity, Status: inc.Status, Service: inc.Service,
-		Description: inc.Description, GroupKey: inc.GroupKey, AlertCount: inc.AlertCount,
-		StartedAt: inc.StartedAt, ResolvedAt: inc.ResolvedAt, Activity: cycle, RelatedFault: inc.RelatedFault, RunbookURL: incidents.SafeLink(inc.RunbookURL),
+	title := redactText(inc.Title)
+	severity := redactText(inc.Severity)
+	service := redactText(inc.Service)
+	description := redactText(inc.Description)
+	runbookURL := redactText(incidents.SafeLink(inc.RunbookURL))
+	msg := Message{Event: "created", Object: redactText(inc.Object), Rule: redactText(inc.Rule), GroupID: inc.GroupID, Incident: &incidentPayload{
+		ID: inc.ID, Title: title, Severity: severity, Status: inc.Status, Service: service,
+		Description: description, GroupKey: inc.GroupKey, AlertCount: inc.AlertCount,
+		StartedAt: inc.StartedAt, ResolvedAt: inc.ResolvedAt, Activity: cycle, RelatedFault: inc.RelatedFault, RunbookURL: runbookURL,
 	}}
+	if msg.Incident.RelatedFault != nil {
+		faultCopy := *msg.Incident.RelatedFault
+		faultCopy.Title = redactText(faultCopy.Title)
+		msg.Incident.RelatedFault = &faultCopy
+	}
 	publicURL = strings.TrimRight(publicURL, "/")
 	if publicURL != "" {
 		msg.Link = fmt.Sprintf("%s/incidents/%d", publicURL, inc.ID)
 	}
 	openedAt := cycle.OpenedAt.In(loc).Format(timeLayout)
 	if change.Kind == incidents.ChangeCycleSettled {
-		msg.Event, msg.Title, msg.Color = "resolved", "已修复："+inc.Title, "green"
+		msg.Event, msg.Title, msg.Color = "resolved", "已修复："+title, "green"
 		lines := []string{"首次触发时间：" + openedAt, fmt.Sprintf("共触发 %d 次", cycle.TriggerCount)}
 		if cycle.ManualResolveWhileFiring {
 			lines = append(lines, manualResolveWarning("zh-CN"))
@@ -79,23 +95,23 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 		return msg
 	}
 
-	msg.Title, msg.Color = fmt.Sprintf("【%s 告警】%s", inc.Severity, inc.Title), severityColors[inc.Severity]
+	msg.Title, msg.Color = fmt.Sprintf("【%s 告警】%s", severity, title), severityColors[inc.Severity]
 	if msg.Color == "" {
 		msg.Color = "red"
 	}
-	lines := []string{"**级别**：" + inc.Severity, "**状态**：告警中"}
-	if inc.Service != "" {
-		lines = append(lines, "**服务**："+inc.Service)
+	lines := []string{"**级别**：" + severity, "**状态**：告警中"}
+	if service != "" {
+		lines = append(lines, "**服务**："+service)
 	}
 	lines = append(lines, "**开始时间**："+openedAt, fmt.Sprintf("已触发 %d 次", cycle.TriggerCount))
-	if inc.Description != "" {
-		lines = append(lines, "**描述**："+inc.Description)
+	if description != "" {
+		lines = append(lines, "**描述**："+description)
 	}
 	if link := msg.Incident.RunbookURL; link != "" {
 		address := strings.NewReplacer("(", "%28", ")", "%29", "\\", "%5C", "\n", "%0A", "\r", "%0D", " ", "%20").Replace(link)
 		lines = append(lines, "[Runbook]("+address+")")
 	}
-	if fault := inc.RelatedFault; fault != nil {
+	if fault := msg.Incident.RelatedFault; fault != nil {
 		line := "所属故障：" + fault.Title
 		if publicURL != "" {
 			line += fmt.Sprintf("，[查看分析](%s/incidents/%d?report=%d#investigation)", publicURL, fault.ReportIncidentID, fault.ReportID)

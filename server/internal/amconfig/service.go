@@ -96,7 +96,7 @@ type publishResult struct {
 func NewService(pool *pgxpool.Pool, box *secrets.Box, am *alertmanager.Client, channels Channels, catalog *catalogedit.Service, cfg config.Config, log *slog.Logger) *Service {
 	return &Service{
 		pool: pool, store: &Store{Pool: pool, Box: box}, am: am, channels: channels, catalog: catalog, cfg: cfg, log: log,
-		client: &http.Client{CheckRedirect: httpapi.NoRedirect}, reconcileEvery: 5 * time.Second, reconcileFor: 3 * time.Minute,
+		client: httpapi.NewSafeClient(0), reconcileEvery: 5 * time.Second, reconcileFor: 3 * time.Minute,
 	}
 }
 

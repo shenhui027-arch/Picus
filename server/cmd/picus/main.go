@@ -168,6 +168,10 @@ func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 func startAlertSettlement(ctx context.Context, log *slog.Logger, settle func(context.Context) error) {
+	startAlertSettlementWithWait(ctx, log, settle, nil)
+}
+
+func startAlertSettlementWithWait(ctx context.Context, log *slog.Logger, settle func(context.Context) error, wg *sync.WaitGroup) {
 	runSettlement := func(settleCtx context.Context) {
 		if err := settle(settleCtx); err != nil && ctx.Err() == nil {
 			log.Warn("settle alert cycles", "error", err)
@@ -179,7 +183,13 @@ func startAlertSettlement(ctx context.Context, log *slog.Logger, settle func(con
 	runSettlement(startupCtx)
 	cancel()
 
+	if wg != nil {
+		wg.Add(1)
+	}
 	go func() {
+		if wg != nil {
+			defer wg.Done()
+		}
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -638,21 +648,31 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	devicesModule.Listening()
-	go telemetryModule.StartCapabilityProbe(ctx)
-	go skillsModule.Watch(ctx, cfg.Skills.RescanInterval)
-	go alertRulesModule.WatchShadowIsolation(ctx, time.Minute, func() {
-		queueManagedChange(managed.KindPrometheusRules, "system")
+	var bg sync.WaitGroup
+	bgGo := func(fn func()) {
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			fn()
+		}()
+	}
+	bgGo(func() { telemetryModule.StartCapabilityProbe(ctx) })
+	bgGo(func() { skillsModule.Watch(ctx, cfg.Skills.RescanInterval) })
+	bgGo(func() {
+		alertRulesModule.WatchShadowIsolation(ctx, time.Minute, func() {
+			queueManagedChange(managed.KindPrometheusRules, "system")
+		})
 	})
-	go func() {
+	bgGo(func() {
 		if err := incidentService.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("refresh legacy fault group primary reasons", "error", err)
 		}
-	}()
-	startAlertSettlement(ctx, log, incidentService.SettleCycles)
-	go alertPusher.Run(ctx)
+	})
+	startAlertSettlementWithWait(ctx, log, incidentService.SettleCycles, &bg)
+	bgGo(func() { alertPusher.Run(ctx) })
 	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
-	go sourcewatch.New(pool, sources, incidentService, log).Run(ctx)
-	go incidentService.Reconcile(ctx, amClient.ActiveFingerprints)
+	bgGo(func() { sourcewatch.New(pool, sources, incidentService, log).Run(ctx) })
+	bgGo(func() { incidentService.Reconcile(ctx, amClient.ActiveFingerprints) })
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)
@@ -665,14 +685,20 @@ func run(log *slog.Logger, path string) error {
 		}
 	case <-ctx.Done():
 	}
+	stop()
 	serving = true
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	return errors.Join(serveErr, shutdownServer(shutdownCtx, httpDrainTimeout, server, cancelServe, queue.Stop, modules, pool.Close))
+	return errors.Join(serveErr, shutdownServerWithWait(shutdownCtx, httpDrainTimeout, server, cancelServe, queue.Stop, modules, pool.Close, bg.Wait))
 }
 
 func shutdownServer(ctx context.Context, drainTimeout time.Duration, server *http.Server, cancelServe context.CancelFunc,
 	stopQueue func(context.Context) error, modules []httpapi.Module, closePool func()) error {
+	return shutdownServerWithWait(ctx, drainTimeout, server, cancelServe, stopQueue, modules, closePool, nil)
+}
+
+func shutdownServerWithWait(ctx context.Context, drainTimeout time.Duration, server *http.Server, cancelServe context.CancelFunc,
+	stopQueue func(context.Context) error, modules []httpapi.Module, closePool func(), waitBg func()) error {
 	queueDone := make(chan struct{})
 	var queueErr error
 	go func() {
@@ -700,17 +726,32 @@ func shutdownServer(ctx context.Context, drainTimeout time.Duration, server *htt
 			}()
 		}
 	}
+	var closeOnce sync.Once
+	closeDB := func() { closeOnce.Do(closePool) }
+	defer closeDB()
+
 	done := make(chan struct{})
 	go func() {
 		stoppers.Wait()
 		<-queueDone
-		closePool()
+		if waitBg != nil {
+			waitBg()
+		}
+		closeDB()
 		close(done)
 	}()
 	select {
 	case <-done:
 		return errors.Join(err, queueErr)
 	case <-ctx.Done():
+	}
+	// Let stopQueue finish its CancelGrace outcome writeback and close the pool before returning.
+	grace := time.NewTimer(jobs.CancelGrace + 2*time.Second)
+	defer grace.Stop()
+	select {
+	case <-done:
+		return errors.Join(err, queueErr)
+	case <-grace.C:
 		return errors.Join(err, ctx.Err())
 	}
 }

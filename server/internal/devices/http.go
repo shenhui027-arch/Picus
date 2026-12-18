@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -32,14 +33,90 @@ const TokenTTL = time.Hour
 
 // Module serves /api/v1/devices.
 type Module struct {
-	store     *store
-	hub       *hub
-	auth      *auth.Service
-	log       *slog.Logger
-	edgeDir   string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
-	publicURL string
-	edgeImage string
-	sums      *checksums
+	store         *store
+	hub           *hub
+	auth          *auth.Service
+	log           *slog.Logger
+	edgeDir       string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
+	publicURL     string
+	edgeImage     string
+	sums          *checksums
+	enrollLimiter enrollRateLimiter
+}
+
+const (
+	enrollRateWindow   = 5 * time.Minute
+	enrollMaxFailures  = 10
+	enrollMaxLimitKeys = 10000
+)
+
+type enrollRateLimiter struct {
+	mu      sync.Mutex
+	entries map[string]enrollAttemptWindow
+}
+
+type enrollAttemptWindow struct {
+	failures int
+	since    time.Time
+}
+
+func (l *enrollRateLimiter) allow(host string) bool {
+	if host == "" {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.entries == nil {
+		return true
+	}
+	for k, e := range l.entries {
+		if now.Sub(e.since) >= enrollRateWindow {
+			delete(l.entries, k)
+		}
+	}
+	return l.entries[host].failures < enrollMaxFailures
+}
+
+func (l *enrollRateLimiter) fail(host string) {
+	if host == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.entries == nil {
+		l.entries = make(map[string]enrollAttemptWindow)
+	}
+	var oldestKey string
+	var oldestTime time.Time
+	for k, e := range l.entries {
+		if now.Sub(e.since) >= enrollRateWindow {
+			delete(l.entries, k)
+			continue
+		}
+		if oldestKey == "" || e.since.Before(oldestTime) {
+			oldestKey, oldestTime = k, e.since
+		}
+	}
+	if _, exists := l.entries[host]; !exists && len(l.entries) >= enrollMaxLimitKeys && oldestKey != "" {
+		delete(l.entries, oldestKey)
+	}
+	e := l.entries[host]
+	if e.failures == 0 {
+		e.since = now
+	}
+	e.failures++
+	l.entries[host] = e
+}
+
+func (l *enrollRateLimiter) reset(host string) {
+	if host == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.entries, host)
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger, serverVersion string) *Module {
@@ -356,6 +433,11 @@ func (m *Module) revokeToken(w http.ResponseWriter, r *http.Request, user auth.U
 }
 
 func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
+	host := remoteHost(r)
+	if !m.enrollLimiter.allow(host) {
+		httpapi.WriteErrorCode(w, http.StatusTooManyRequests, "devices.too_many_attempts", "尝试次数过多，请稍后重试")
+		return
+	}
 	var body edgeproto.EnrollRequest
 	if !readEnrollRequest(w, r, &body) {
 		return
@@ -366,10 +448,11 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.enrollment_incomplete", "缺少接入令牌或主机名")
 		return
 	}
-	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts, remoteHost(r))
+	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts, host)
 	if errors.Is(err, ErrTokenInvalid) {
+		m.enrollLimiter.fail(host)
 		// Nobody has proved anything yet, so nothing the client sent goes into the audit log.
-		m.audit(r, "edge", "device.enroll.failed", remoteHost(r))
+		m.audit(r, "edge", "device.enroll.failed", host)
 		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.token_invalid", "接入令牌无效、已使用或已过期，请在控制台重新生成")
 		return
 	}
@@ -377,6 +460,7 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.enrollLimiter.reset(host)
 	httpapi.WriteJSON(w, http.StatusCreated, edgeproto.EnrollResponse{DeviceID: deviceID, Credential: credential})
 }
 

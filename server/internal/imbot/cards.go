@@ -14,6 +14,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/notify"
+	"picus/internal/redact"
 )
 
 const reservationLease = time.Minute
@@ -57,6 +58,7 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 	}
 	c.Text = cut(plain(inc.Description), 300)
 	if link := incidents.SafeLink(inc.RunbookURL); link != "" {
+		link, _ = redact.String(link)
 		c.RunbookLink, c.RunbookLabel = link, text(lang, "card.incident.runbook")
 	}
 	if m.deps.PublicURL != "" {
