@@ -1,29 +1,136 @@
-# Test fixtures and the fake IM server need text that looks like credentials; none is a real secret.
+# Narrow rule-level allowlists for test fixtures, the fake IM server, and rule-summary field keys.
 [extend]
 useDefault = true
 
-[allowlist]
-paths = [
-  '''server/internal/redact/redact_test\.go''',
-  '''server/internal/imbot/callback_test\.go''',
-  '''tools/fakeim/main\.go''',
-  '''server/internal/edge/security_test\.go''',
-  '''server/internal/edge/security_security_test\.go''',
-  '''server/internal/edge/security_malware_test\.go''',
-]
-# A summary fact keyed "incidents_avg7" (Key: "...") matches generic-api-key; it is a field name.
-commits = [
-  '''1ed6e85fba03f3d0e63cd73b2e33b258b17f3922''',
-]
-# The redaction page's sample text carries a made-up JWT ("admin" / "signature_xyz") to show masking.
-regexes = [
-  '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg''',
-]
-
-# Both fixture hosts use this same synthetic container ID to test host isolation.
 [[rules]]
 id = "generic-api-key"
+
 [[rules.allowlists]]
+description = "Synthetic container ID shared by topology fixture hosts"
 condition = "AND"
 paths = ['''^server/internal/topology/resources_test\.go$''']
 regexes = ['''^0123456789abcdef$''']
+
+[[rules.allowlists]]
+description = "Synthetic WeCom AES test key in imbot callback tests"
+condition = "AND"
+paths = ['''^server/internal/imbot/callback_test\.go$''']
+regexes = ['''^abcdefghijklmnopqrstuvwxyz0123456789ABCDEFA$''']
+
+[[rules.allowlists]]
+description = "Default dummy credentials and env var names for local fake IM server"
+condition = "AND"
+paths = ['''^tools/fakeim/main\.go$''']
+regexes = ['''^(?:FAKEIM_(?:FEISHU_VERIFY_TOKEN|FEISHU_ENCRYPT_KEY|DINGTALK_APP_SECRET|WECOM_AES_KEY)|feishu-verify-token|feishu-encrypt-key|fake-feishu-encrypt-key|dingtalk-app-key|dingtalk-app-secret|fake-dingtalk-secret|abcdefghijklmnopqrstuvwxyz0123456789ABCDEFA)$''']
+
+[[rules.allowlists]]
+description = "Synthetic credential fixtures in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexes = ['''^(?:k-1234567890|abcdefgh12345678|db-credentials|0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b|EAA-example-123456789|sk-0123456789abcdef0123456789abcdef|sk-proj-abc-def_ghi-jkl-mnop-qrstu|sk-prod-mysql-master-01|sk-order-service-5f6d7c8b9-abcde|sk-ant-api03-abcdefghijklmnopqrstuv|xoxb-1234567890-abcdefghij|LTAI5tAbCdEfGhIjKlMn)$''']
+
+[[rules.allowlists]]
+description = "Synthetic SSH key fixture in edge security tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_test\.go$''']
+regexes = ['''^(?:AAAAC3NzaC1lZDI1NTE5AAAAIHBpY3VzLWVkZ2UtdGVzdC1rZXktMDEyMzQ1Njc4OWFi|AuthorizedKeysCommand)$''']
+
+[[rules.allowlists]]
+description = "Synthetic credential fixtures in edge host security tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_security_test\.go$''']
+regexes = ['''^(?:s3cretPass|tok3nValue|tok3nFlag|0123456789abcdef0123456789abcdefXYZ)$''']
+
+[[rules.allowlists]]
+description = "Summary fact and template key names in rule summary engine"
+condition = "AND"
+paths = ['''^server/internal/pages/rule_summary\.go$''']
+regexes = ['''^(?:incidents_avg7|monthly-ops-review|scheduled-inspection|daily-health-brief)$''']
+
+[[rules.allowlists]]
+description = "Template key comparison in workflows pages"
+condition = "AND"
+paths = ['''^server/internal/workflows/pages\.go$''']
+regexes = ['''^monthly-ops-review$''']
+
+[[rules]]
+id = "jwt"
+
+[[rules.allowlists]]
+description = "Synthetic JWT fixture in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''']
+
+[[rules.allowlists]]
+description = "Example JWT shown on the console redaction page"
+condition = "AND"
+paths = ['''^web/src/pages/redaction/RedactionSection\.tsx$''']
+regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg$''']
+
+[[rules]]
+id = "aws-access-token"
+
+[[rules.allowlists]]
+description = "Documentation example AWS access key ID in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexes = ['''^AKIAIOSFODNN7EXAMPLE$''']
+
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "Synthetic truncated PEM blocks in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexTarget = "match"
+regexes = ['''^-----BEGIN (?:RSA |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\n|\r?\n)(?:MIIE|abc|lQOYBF)''']
+
+[[rules]]
+id = "curl-auth-user"
+
+[[rules.allowlists]]
+description = "Synthetic curl -u fixtures in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*admin:(?:hunter2|hun\\"ter2)''']
+
+[[rules.allowlists]]
+description = "Synthetic curl -u fixtures in edge host security tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_security_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*(?:ops:'?s3cretPass|admin:s3cretPass)''']
+
+[[rules.allowlists]]
+description = "Synthetic curl -u fixture in edge malware tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_malware_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*admin:hunter2''']
+
+[[rules]]
+id = "curl-auth-header"
+
+[[rules.allowlists]]
+description = "Synthetic curl -H fixtures in redaction tests"
+condition = "AND"
+paths = ['''^server/internal/redact/redact_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*(?:-H\s+"x"\s+bearer\s+AbCdEf123456789|-H\s+'Cookie: a=b; sid=c')''']
+
+[[rules.allowlists]]
+description = "Synthetic curl -H fixtures in edge host security tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_security_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*Authorization: Bearer tok3nValue''']
+
+[[rules.allowlists]]
+description = "Synthetic curl -H fixture in edge malware tests"
+condition = "AND"
+paths = ['''^server/internal/edge/security_malware_test\.go$''']
+regexTarget = "match"
+regexes = ['''\bcurl\b.*Authorization: Bearer tok-9f8e7d''']

@@ -839,8 +839,10 @@ restore_db() {
 INSERT INTO public.jobs (kind, args, max_attempts, run_at)
 VALUES ('database_restore_pending', '{}', 1, 'infinity');
 SQL
+  restore_prefix_hint=${2-${FAIL_HINT:-}}
   write_restore_progress switching
-  FAIL_HINT="数据库切换尚未确认提交。重跑 restore 会检查进度并在未提交时继续。确认正式库仍是原库后，也可用 sh $(shell_quote "$DIR/install.sh") start 恢复平台运行。"
+  FAIL_HINT="${restore_prefix_hint:+$restore_prefix_hint
+}数据库切换尚未确认提交。重跑 ${CMD:-restore} 会检查进度并在未提交时继续。确认正式库仍是原库后，也可用 sh $(shell_quote "$DIR/install.sh") start 恢复平台运行。"
   say "用恢复好的数据库替换当前数据库……"
   dc stop picus
   pg 'psql -U "$POSTGRES_USER" -d postgres -X -q -v ON_ERROR_STOP=1 -1 -f - -v live="$POSTGRES_DB" -v previous="$1" -v scratch="$2"' \
@@ -849,7 +851,8 @@ ALTER DATABASE :"live" RENAME TO :"previous";
 ALTER DATABASE :"scratch" RENAME TO :"live";
 SQL
   write_restore_progress switched
-  FAIL_HINT="数据库已切换，进度见 $RESTORE_PROGRESS。重跑 restore 或 rollback 可查看复原命令。确认平台和当前库正常后，可执行以下命令收尾：
+  FAIL_HINT="${restore_prefix_hint:+$restore_prefix_hint
+}数据库已切换，进度见 $RESTORE_PROGRESS。重跑 restore 或 rollback 可查看复原命令。确认平台和当前库正常后，可执行以下命令收尾：
   $(restore_cleanup_command "$RESTORE_PREV")"
 }
 
@@ -1733,7 +1736,7 @@ cmd_restore() {
   fi
   if [ -z "$FULL" ]; then
     FAIL_HINT="恢复没有完成，当前数据库没有被改动。"
-    restore_db "$src"
+    restore_db "$src" "恢复没有完成。"
     FAIL_HINT="$FAIL_HINT
 $undo"
     up
@@ -1745,7 +1748,7 @@ $undo"
   fi
 
   FAIL_HINT="恢复没有完成，当前数据库、平台数据卷和 catalog.d 都没有被改动。"
-  restore_db "$src"
+  restore_db "$src" "恢复没有完成。"
   FAIL_HINT="$FAIL_HINT
 $undo"
   say "用备份里的平台数据卷替换当前的……"
@@ -1962,8 +1965,16 @@ while [ $# -gt 0 ]; do
 done
 
 check_bind() { [ -z "$2" ] || valid_bind "$2" || bad_usage "$1 应为端口号或 IP:端口（不支持 IPv6 地址）：$2"; }
-# Written into application.yaml between double quotes.
-check_text() { case $2 in *\"* | *\\*) bad_usage "$1 不能含双引号或反斜杠：$2" ;; esac; }
+# Written into application.yaml between double quotes and .compose.env between single quotes.
+_picus_cr=$(printf '\r')
+_picus_nl='
+'
+check_text() {
+  case $2 in
+    *\"* | *\\* | *\'*) bad_usage "$1 不能含单引号、双引号或反斜杠：$2" ;;
+    *"$_picus_cr"* | *"$_picus_nl"*) bad_usage "$1 不能含换行符：$2" ;;
+  esac
+}
 
 case $CMD in restore | logs) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
 [ -z "$CONFIRM_PURGE" ] || [ -n "$PURGE" ] || bad_usage "--confirm-purge 要和 --purge 一起用"

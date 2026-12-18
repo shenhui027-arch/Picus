@@ -12,4 +12,5 @@ FROM alpine:3.21
 RUN adduser -D -u 10001 demo
 COPY --from=build /out/picus-demo /usr/local/bin/picus-demo
 USER demo
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD pidof picus-demo >/dev/null || exit 1
 ENTRYPOINT ["picus-demo"]

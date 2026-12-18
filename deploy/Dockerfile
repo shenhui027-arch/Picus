@@ -70,7 +70,7 @@ RUN --mount=type=cache,id=picus-gomod,target=/go/pkg/mod --mount=type=cache,id=p
 
 FROM alpine:3.21
 # /rules holds the custom alert rules; a new named volume mounted there takes this owner.
-RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus /data /rules
+RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus:picus /data /rules
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
 # The server hands these out as the install package for managed machines.
@@ -80,4 +80,5 @@ COPY --from=server /src/server/skills/ /usr/local/share/picus/skills/
 USER picus
 VOLUME /data
 EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["picus"]

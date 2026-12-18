@@ -41,7 +41,7 @@ go_in_docker() {
   shift
   # The whole repository is mounted: the config tests read the shipped application.yaml files under deploy/.
   MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" "$@" golang:1.27-alpine sh -c "$script"
+    -w /repo/server -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(tr -d '\r\n' < "$ROOT/server/build.tags")" "$@" golang:1.27-alpine sh -o pipefail -c "$script"
 }
 
 test_server() {
@@ -67,8 +67,8 @@ check_migration_versions() {
   local upstream dup
   upstream=$(git ls-tree --name-only origin/master server/internal/store/migrations/) ||
     { echo "could not read migrations on origin/master"; return 1; }
-  dup=$({ ls server/internal/store/migrations; printf '%s\n' "$upstream" | sed 's#.*/##'; } |
-    sort -u | cut -d_ -f1 | sort | uniq -d)
+  dup=$(set -o pipefail; { ls server/internal/store/migrations; printf '%s\n' "$upstream" | sed 's#.*/##'; } |
+    sort -u | cut -d_ -f1 | sort | uniq -d) || return 1
   [ -z "$dup" ] || { echo "migration versions used by more than one file (here or on origin/master): $dup"; return 1; }
 }
 step server/migrations check_migration_versions
@@ -107,12 +107,12 @@ check_licenses() {
     bad=0
     while read -r dir files; do
       for f in $files; do
-        if head -20 "$dir/$f" | grep -qE "SPDX-License-Identifier:.*(GPL|MPL|EPL|SSPL|BUSL)"; then echo "$dir/$f: copyleft file compiled in"; bad=1; fi
+        if head -20 "$dir/$f" | grep -E "SPDX-License-Identifier:.*(GPL|MPL|EPL|SSPL|BUSL)" >/dev/null; then echo "$dir/$f: copyleft file compiled in"; bad=1; fi
       done
     done
     exit $bad
   }' || return 1
-  (cd web && pnpm licenses list --prod --json | node -e '
+  (set -o pipefail; cd web && pnpm licenses list --prod --json | node -e '
     const allowed = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD"]);
     function selected(expression) {
       const alternatives = /^\(([A-Za-z0-9.-]+(?: OR [A-Za-z0-9.-]+)+)\)$/.exec(expression);
