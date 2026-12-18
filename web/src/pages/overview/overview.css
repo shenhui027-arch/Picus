@@ -8,8 +8,9 @@
 }
 
 .overview-page {
-  --overview-pad: var(--panel-gutter, 18px);
-  --overview-gap: var(--page-gap, 20px);
+  --overview-pad: var(--panel-gutter);
+  --overview-gap: var(--panel-gutter);
+  --overview-separator: color-mix(in srgb, var(--color-line) 72%, var(--color-panel));
   container: overview / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -37,9 +38,9 @@
   align-content: space-between;
   flex: 1 1 175px;
   min-width: 0;
-  min-height: 120px;
-  gap: 9px;
-  padding: 15px var(--overview-pad);
+  min-height: clamp(104px, 12vh, 128px);
+  gap: 6px;
+  padding: 12px var(--overview-pad);
   font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -60,8 +61,9 @@
 }
 
 .overview-module-name {
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 13px;
+  color: var(--color-muted);
+  font-weight: 500;
   line-height: 20px;
   overflow-wrap: anywhere;
 }
@@ -85,9 +87,9 @@
 }
 
 .overview-module-value > :first-child {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 30px;
+  font-size: clamp(26px, 1.95vw, 36px);
+  font-weight: 620;
+  line-height: 1.2;
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
@@ -134,9 +136,9 @@
 }
 
 .overview-grid > section > div:first-child {
-  min-height: 54px;
-  border-color: var(--color-line);
-  padding: 11px var(--overview-pad);
+  min-height: clamp(45px, 5.9vh, 57px);
+  border-color: var(--overview-separator);
+  padding: 7px var(--overview-pad);
 }
 
 .overview-grid h2 {
@@ -148,11 +150,20 @@
   min-height: 28px;
 }
 
+.overview-grid > section > div:first-child a:not(.text-bad) {
+  color: var(--color-muted);
+}
+
+.overview-grid > section > div:first-child a:not(.text-bad):is(:hover, :focus-visible) {
+  color: var(--color-accent-fg);
+}
+
 .overview-table-head {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--color-panel-2);
+  background: var(--color-panel);
+  border-bottom: 1px solid var(--overview-separator);
   padding-inline: var(--overview-pad);
 }
 
@@ -184,7 +195,7 @@
 .overview-module,
 .overview-row,
 .overview-module-name svg {
-  transition: background-color var(--motion-fast, 140ms) ease, color var(--motion-fast, 140ms) ease;
+  transition: background-color var(--motion-fast) var(--ease-smooth), color var(--motion-fast) var(--ease-smooth);
 }
 
 .overview-page a:is(.overview-module, .overview-row):is(:hover, :focus-visible) {

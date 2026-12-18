@@ -64,22 +64,22 @@ function ManagedBody({ kind, overview: o, loading, error }: { kind: ManagedKind;
       )}
 
       <section className="flex flex-col gap-2" aria-label={t('targets')}>
-        <h3 className="m-0 text-xs font-medium uppercase tracking-wide text-dim">{t('targets')}</h3>
+        <h3 className="m-0 text-xs font-medium text-muted">{t('targets')}</h3>
         {targets.length === 0 && !admin && <p className="m-0 text-[13px] text-muted">{t('noTargets')}</p>}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {targets.map((target, i) => <TargetRow key={target.id} kind={kind} target={target} admin={admin} selfApproval={o.self_approval} index={i} />)}
+          {targets.map(target => <TargetRow key={target.id} kind={kind} target={target} admin={admin} selfApproval={o.self_approval} />)}
         </ul>
         {admin && !o.ready && <AddTarget kind={kind} candidates={o.candidates ?? []} selfApproval={o.self_approval} first={targets.length === 0} />}
       </section>
 
       <section className="flex flex-col gap-2" aria-label={t('deliveries')}>
-        <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium uppercase tracking-wide text-dim">
+        <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
           {t('deliveries')}
           {o.pending > 0 && <Badge tone="warn">{t('pendingCount', { count: o.pending })}</Badge>}
         </h3>
         {deliveries.length === 0
           ? <p className="m-0 text-[13px] text-muted">{t('noDeliveries')}</p>
-          : <ol className="m-0 flex list-none flex-col p-0">{deliveries.map((d, i) => <DeliveryRow key={d.id} kind={kind} delivery={d} me={me.data?.username} index={i} last={i === deliveries.length - 1} />)}</ol>}
+          : <ol className="m-0 flex list-none flex-col p-0">{deliveries.map((d, i) => <DeliveryRow key={d.id} kind={kind} delivery={d} me={me.data?.username} last={i === deliveries.length - 1} />)}</ol>}
       </section>
     </div>
   );
@@ -87,7 +87,7 @@ function ManagedBody({ kind, overview: o, loading, error }: { kind: ManagedKind;
 
 const capTone: Record<ManagedTarget['capability']['state'], Tone> = { ok: 'ok', degraded: 'warn', unavailable: 'bad', missing: 'neutral' };
 
-function TargetRow({ kind, target, admin, selfApproval, index }: { kind: ManagedKind; target: ManagedTarget; admin: boolean; selfApproval: boolean; index: number }) {
+function TargetRow({ kind, target, admin, selfApproval }: { kind: ManagedKind; target: ManagedTarget; admin: boolean; selfApproval: boolean }) {
   const { t } = useTranslation('managed');
   const update = useUpdateTarget(kind);
   const remove = useRemoveTarget(kind);
@@ -104,8 +104,7 @@ function TargetRow({ kind, target, admin, selfApproval, index }: { kind: Managed
     onError: fail,
   });
   return (
-    <li className={cx('ui-reveal flex flex-col gap-2 rounded-lg border border-line bg-panel/40 px-3 py-2.5 transition-opacity motion-base', !target.enabled && 'opacity-60')}
-      style={{ animationDelay: `${index * 30}ms` }}>
+    <li className={cx('flex flex-col gap-2 rounded-lg border border-line bg-panel/40 [overflow-wrap:anywhere] px-3 py-2.5 transition-opacity motion-base', !target.enabled && 'opacity-60')}>
       <div className="flex items-center gap-3">
         <span className="relative grid size-8 shrink-0 place-items-center rounded-lg bg-panel-2 text-muted">
           <Server size={15} aria-hidden />
@@ -254,7 +253,7 @@ function StatusIcon({ status }: { status: DeliveryStatus }) {
   );
 }
 
-function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind; delivery: Delivery; me?: string; index: number; last: boolean }) {
+function DeliveryRow({ kind, delivery: d, me, last }: { kind: ManagedKind; delivery: Delivery; me?: string; last: boolean }) {
   const { t } = useTranslation(['managed', 'actions']);
   const timezone = useTimezone();
   const decide = useDecide(kind);
@@ -263,7 +262,7 @@ function DeliveryRow({ kind, delivery: d, me, index, last }: { kind: ManagedKind
   const own = d.status === 'pending' && !d.may_decide && d.requested_by === me;
   const who = d.auto_approved ? t('autoApproved') : d.decided_by;
   return (
-    <li className={cx('ui-reveal relative flex gap-3 pb-3', (d.status === 'superseded' || d.status === 'cancelled') && 'opacity-60')} style={{ animationDelay: `${index * 25}ms` }}>
+    <li className={cx('relative flex gap-3 pb-3 [overflow-wrap:anywhere]', (d.status === 'superseded' || d.status === 'cancelled') && 'opacity-60')}>
       {!last && <span aria-hidden className="absolute bottom-0 left-3 top-6 w-px bg-line" />}
       <StatusIcon status={d.status} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">

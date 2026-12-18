@@ -52,7 +52,7 @@ function CheckBox({
       onKeyDown={stop}
       className={cx(
         'motion-fast grid size-4 shrink-0 place-items-center rounded-[4px] border transition-[background-color,border-color,transform] active:scale-95 disabled:cursor-not-allowed disabled:opacity-45',
-        active ? 'border-accent-fg bg-accent-fg text-bg' : 'border-line-strong bg-bg hover:border-dim',
+        active ? 'border-accent bg-accent text-on-accent' : 'border-line-strong bg-bg hover:border-dim',
       )}
     >
       {indeterminate ? (

@@ -745,7 +745,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               tabIndex={follow.atBottom ? -1 : 0}
               aria-hidden={follow.atBottom}
               onClick={() => follow.toBottom()}
-              className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-panel text-muted shadow-lg shadow-code-bg/60 motion-base transition-[opacity,transform,color] hover:text-fg ${
+              className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-float text-muted shadow-float motion-base transition-[opacity,transform,color] hover:text-fg ${
                 follow.atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'opacity-100'
               }`}
             >
