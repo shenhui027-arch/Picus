@@ -2,6 +2,7 @@ import { Sparkles, X } from 'lucide-react';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { askAboutTrends, type TrendAttachment } from '../../lib/assistantDock';
+import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Button, IconButton, Tooltip } from '../../ui';
 import type { EChartProps } from '../../ui/chart/EChart';
@@ -54,11 +55,11 @@ export function useTrendBrush(metric: string, name: string, points: Point[], for
           low: formatter(Math.min(...values)), high: formatter(Math.max(...values)),
           last: last == null ? '—' : formatter(last) });
       }
-      const caption = from === to ? formatTime(from, zone) : `${formatTime(from, zone)} – ${formatTime(to, zone)}`;
+      const caption = from === to ? formatTime(from, zone) : `${formatTime(from, zone, 'minute')} – ${formatTime(to, zone, 'minute')}`;
       const label = `${title} · ${name} · ${caption}`;
       const detail = [
-        nodeId != null ? `${t('assistant:subject.kinds.topology_node')} #${nodeId}` : title,
-        new Date(from).toISOString() + ' – ' + new Date(to).toISOString(),
+        nodeId != null ? `#${nodeId}` : undefined,
+        formatDateTime(from, zone) + (to === from ? '' : ' – ' + formatDateTime(to, zone)) + ' ' + (zone || Intl.DateTimeFormat().resolvedOptions().timeZone),
         summarize(points, format),
         failures && `${t('traffic.failures')} · ${summarize(failures, v => formatUnit(v, 'rps'))}`,
       ].filter(Boolean).join('\n');
