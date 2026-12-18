@@ -114,7 +114,7 @@ export function TBody({ className, ...props }: TBodyProps) {
 // A control in the row owns its click, including clicks on its icon, label or portalled menu.
 const rowBoundary = [
   'tr', 'a[href]', 'button', 'input', 'select', 'textarea', 'label', 'summary', 'audio[controls]', 'video[controls]',
-  '[contenteditable]:not([contenteditable="false"])', '[tabindex]', '[role="button"]', '[role="link"]',
+  '[contenteditable]:not([contenteditable="false"])', '[tabindex]:not([data-row-tooltip])', '[role="button"]', '[role="link"]',
   '[role="checkbox"]', '[role="switch"]', '[role="menuitem"]', '[role="radio"]',
 ].join(',');
 

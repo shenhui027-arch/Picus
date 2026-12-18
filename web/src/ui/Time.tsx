@@ -21,7 +21,7 @@ export function Ago({ at, timezone, className = 'whitespace-nowrap tabular-nums 
   useSyncExternalStore(subscribeTick, () => tick);
   return (
     <Tooltip content={formatDateTime(at, timezone)}>
-      <time dateTime={at} tabIndex={0} className={`${className} rounded-sm outline-offset-2`}>{formatAgo(at)}</time>
+      <time dateTime={at} tabIndex={0} data-row-tooltip="" className={`${className} rounded-sm outline-offset-2`}>{formatAgo(at)}</time>
     </Tooltip>
   );
 }

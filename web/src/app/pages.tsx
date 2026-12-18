@@ -8,21 +8,108 @@ import { preloadServicePage, ServiceRangeEnd } from '../pages/telemetry/services
 import { topologyMapQuery } from '../pages/topology/map/api';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
-async function loadTopology() {
-  void i18n.loadNamespaces(['topology', 'topoRules']);
-  return { default: (await import('../pages/topology/TopologyPage')).TopologyPage };
+const loadHome = () => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }));
+const loadObserveOverview = () => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="observe" /> }));
+const loadTopology = () => import('../pages/topology/TopologyPage').then(module => ({ default: module.TopologyPage }));
+const loadServices = () => import('../pages/telemetry/ServicesPage').then(module => ({ default: module.ServicesRoutes }));
+const loadExplore = () => import('../pages/telemetry/ExplorePage').then(module => ({ default: module.ExplorePage }));
+const loadAssetsOverview = () => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="assets" /> }));
+const loadDevices = () => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }));
+const loadKube = () => import('../pages/kube/KubePage').then(module => ({ default: module.KubePage }));
+const loadSecurity = () => import('../pages/security/SecurityPage').then(module => ({ default: module.SecurityPage }));
+const loadTerminalSessions = () => import('../pages/terminal/SessionsPage').then(module => ({ default: module.SessionsPage }));
+const loadTerminalReplay = () => import('../pages/terminal/ReplayPage').then(module => ({ default: module.ReplayPage }));
+const loadTerminalWorkspace = () => import('../pages/terminal/workspace/WorkspacePage').then(module => ({ default: module.WorkspacePage }));
+const loadAutomationOverview = () => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="automation" /> }));
+const loadWorkflows = () => import('../pages/workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage }));
+const loadInspections = () => import('../pages/inspections/InspectionsPage').then(module => ({ default: module.InspectionsPage }));
+const loadApprovals = () => import('../pages/actions/ApprovalsPage').then(module => ({ default: module.ApprovalsPage }));
+const loadSkills = () => import('../pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage }));
+const loadChangeSkills = () => import('../pages/changeSkills/ChangeSkillsPage').then(module => ({ default: module.ChangeSkillsPage }));
+const loadChanges = () => import('../pages/changeSkills/ChangesRoutes').then(module => ({ default: module.ChangesRoutes }));
+const loadMcp = () => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }));
+const loadKnowledge = () => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }));
+const loadReports = () => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }));
+const loadAssistant = () => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }));
+const loadSettings = () => import('../pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage }));
+
+interface RoutePreloadEntry {
+  pattern: string;
+  namespaces: string[];
+  loadChunk?: () => Promise<unknown>;
 }
 
-async function loadServices() {
-  void i18n.loadNamespaces('telemetry');
-  return { default: (await import('../pages/telemetry/ServicesPage')).ServicesRoutes };
+const routePreloads: RoutePreloadEntry[] = [
+  { pattern: '/incidents/:id', namespaces: ['incidents', 'investigate', 'postmortem', 'silences', 'reports', 'assistant', 'toolsets', 'evidence'] },
+  { pattern: '/incidents/*', namespaces: ['incidents', 'investigate'] },
+  { pattern: '/alert-rules', namespaces: ['incidents', 'investigate'] },
+  { pattern: '/devices/hosts/:id', namespaces: ['devices', 'silences', 'terminal', 'topology', 'restarts'], loadChunk: loadDevices },
+  { pattern: '/devices/*', namespaces: ['devices'], loadChunk: loadDevices },
+  { pattern: '/reports/:id/v/:version', namespaces: ['reports', 'investigate', 'toolsets', 'incidents'], loadChunk: loadReports },
+  { pattern: '/reports/:id', namespaces: ['reports', 'investigate', 'toolsets', 'incidents'], loadChunk: loadReports },
+  { pattern: '/reports/*', namespaces: ['reports'], loadChunk: loadReports },
+  { pattern: '/terminal/sessions/:id', namespaces: ['terminal'], loadChunk: loadTerminalReplay },
+  { pattern: '/terminal/w/:id', namespaces: ['terminal'], loadChunk: loadTerminalWorkspace },
+  { pattern: '/terminal', namespaces: ['terminal'], loadChunk: loadTerminalSessions },
+  { pattern: '/', namespaces: ['home'], loadChunk: loadHome },
+  { pattern: '/assistant/*', namespaces: ['assistant'], loadChunk: loadAssistant },
+  { pattern: '/observe', namespaces: ['home'], loadChunk: loadObserveOverview },
+  { pattern: '/topology', namespaces: ['topology', 'topoRules'], loadChunk: loadTopology },
+  { pattern: '/services/*', namespaces: ['telemetry'], loadChunk: loadServices },
+  { pattern: '/explore', namespaces: ['telemetry'], loadChunk: loadExplore },
+  { pattern: '/metrics', namespaces: ['telemetry'], loadChunk: loadExplore },
+  { pattern: '/logs', namespaces: ['telemetry'], loadChunk: loadExplore },
+  { pattern: '/traces', namespaces: ['telemetry'], loadChunk: loadExplore },
+  { pattern: '/assets', namespaces: ['home'], loadChunk: loadAssetsOverview },
+  { pattern: '/kube/*', namespaces: ['kube'], loadChunk: loadKube },
+  { pattern: '/security', namespaces: ['security', 'hostRulesSecurity', 'hostRulesFault', 'hostRulesAnomaly', 'hostRulesMalware', 'incidents', 'devices', 'ui'], loadChunk: loadSecurity },
+  { pattern: '/automation', namespaces: ['home'], loadChunk: loadAutomationOverview },
+  { pattern: '/workflows/*', namespaces: ['workflows'], loadChunk: loadWorkflows },
+  { pattern: '/inspections', namespaces: ['inspections'], loadChunk: loadInspections },
+  { pattern: '/approvals', namespaces: ['actions'], loadChunk: loadApprovals },
+  { pattern: '/skills/*', namespaces: ['skills'], loadChunk: loadSkills },
+  { pattern: '/change-skills/*', namespaces: ['changeSkills', 'changeRuns'], loadChunk: loadChangeSkills },
+  { pattern: '/changes/*', namespaces: ['changeSkills', 'changeRuns'], loadChunk: loadChanges },
+  { pattern: '/mcp', namespaces: ['mcp'], loadChunk: loadMcp },
+  { pattern: '/knowledge/*', namespaces: ['knowledge'], loadChunk: loadKnowledge },
+  { pattern: '/docs', namespaces: ['knowledge'], loadChunk: loadKnowledge },
+  { pattern: '/settings/*', namespaces: ['settings'], loadChunk: loadSettings },
+];
+
+const preloadedRoutes = new Set<string>();
+
+/** Warm up the JS chunk and base i18n namespaces for a target path on hover/focus. */
+export function preloadRoute(path: string) {
+  const cleanPath = path.split(/[?#]/)[0] || '/';
+  const entry = routePreloads.find(candidate => Boolean(matchPath(candidate.pattern, cleanPath)));
+  if (!entry || preloadedRoutes.has(entry.pattern)) return;
+  preloadedRoutes.add(entry.pattern);
+  void i18n.loadNamespaces?.(entry.namespaces)?.catch(() => {});
+  void entry.loadChunk?.().catch(() => {
+    preloadedRoutes.delete(entry.pattern);
+  });
+}
+
+async function loadTopologyWithNamespaces() {
+  void i18n.loadNamespaces?.(['topology', 'topoRules']);
+  return loadTopology();
+}
+
+async function loadServicesWithNamespaces() {
+  void i18n.loadNamespaces?.('telemetry');
+  return loadServices();
 }
 
 /** Overlap static assets with the session check. A failed import still goes through lazyRetry on navigation. */
 export function warmInitialPage() {
   const { pathname } = window.location;
-  const load = matchPath('/topology', pathname) ? loadTopology : matchPath('/services', pathname) ? loadServices : undefined;
-  void load?.().catch(() => {});
+  const load = matchPath('/topology', pathname)
+    ? loadTopologyWithNamespaces
+    : matchPath('/services/*', pathname)
+      ? loadServicesWithNamespaces
+      : undefined;
+  if (load) void load().catch(() => {});
+  else preloadRoute(pathname);
 }
 
 /** Load first-render data and translations alongside the matched page chunk, after the access check. */

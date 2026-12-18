@@ -27,8 +27,9 @@ function mode() {
 
 function palette() {
   const root = document.documentElement;
+  const classes = [...root.classList].filter(name => name !== 'theme-switching').sort().join(' ');
   const overrides = root.style.cssText.split(';').filter(rule => rule.trimStart().startsWith('--picus-'));
-  return [mode(), root.className, ...overrides].join(';');
+  return [mode(), classes, ...overrides].join(';');
 }
 
 export function useColorMode() {

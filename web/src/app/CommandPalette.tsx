@@ -16,7 +16,7 @@ import { incidentTitle } from '../pages/incidents/parts';
 import { useNavigate } from 'react-router';
 import type { User } from '../lib/session';
 import { Button, Spinner, Tooltip, WarningBanner } from '../ui';
-import { allNavItems, canAccessItem, canVisitPath, navItemByKey } from './nav';
+import { allNavItems, canAccessItem, canVisitPath, navItemByKey, type NavItem } from './nav';
 import { useNavSearch, type NavSearchItem, type NavSearchKind } from './navApi';
 import { isMac, searchShortcut } from './sidebarFold';
 
@@ -68,6 +68,13 @@ function kindIcon(kind: NavSearchKind, key?: string) {
     default:
       return Compass;
   }
+}
+
+function routeCategoryLabel(item: Pick<NavItem, 'key' | 'group'>, t: (key: string) => string) {
+  if (item.group && item.group !== item.key) return t(`nav.${item.group}`);
+  if (item.key === 'settings') return t('nav.settings');
+  if (item.group === item.key || item.key === 'knowledge') return t('nav.tools');
+  return t('nav.workspace');
 }
 
 interface PaletteEntry {
@@ -177,8 +184,8 @@ export function CommandPalette({ user }: { user: User }) {
           kind: 'route' as const,
           key: item.key,
           title: t(item.labelKey),
-          subtitle: item.group && item.group !== item.key ? t(`nav.${item.group}`) : item.path,
-          subtitleMono: !(item.group && item.group !== item.key),
+          subtitle: routeCategoryLabel(item, t),
+          subtitleMono: false,
           path: item.path,
         })),
     [user.role, t],
@@ -197,8 +204,7 @@ export function CommandPalette({ user }: { user: User }) {
       if (!canVisitPath(item.path, user.role)) return;
       const nav = item.kind === 'route' && item.key ? navItemByKey(item.key) : undefined;
       const localizedTitle = nav ? t(nav.labelKey, { defaultValue: item.title }) : titlesReady ? incidentTitle(item, t) : item.title;
-      const hasGroupSubtitle = Boolean(nav?.group && nav.group !== nav.key);
-      const subtitle = hasGroupSubtitle ? t(`nav.${nav!.group}`) : item.path;
+      const subtitle = nav ? routeCategoryLabel(nav, t) : item.path;
       const bucket = byKind.get(item.kind);
       if (bucket) {
         bucket.push({
@@ -207,7 +213,7 @@ export function CommandPalette({ user }: { user: User }) {
           key: item.key,
           title: localizedTitle,
           subtitle,
-          subtitleMono: !hasGroupSubtitle,
+          subtitleMono: !nav,
           path: item.path,
         });
       }
@@ -222,6 +228,11 @@ export function CommandPalette({ user }: { user: User }) {
   }, [isQueryActive, isCurrentQuery, quickEntries, search.data?.items, user.role, t, titlesReady]);
 
   const flatEntries = useMemo(() => groupedResults.flatMap(g => g.items), [groupedResults]);
+  const entryIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    flatEntries.forEach((entry, index) => map.set(entry.id, index));
+    return map;
+  }, [flatEntries]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -379,7 +390,7 @@ export function CommandPalette({ user }: { user: User }) {
                     <span>{group.items.length}</span>
                   </div>
                   {group.items.map(entry => {
-                    const index = flatEntries.indexOf(entry);
+                    const index = entryIndexMap.get(entry.id) ?? -1;
                     const isActive = index === activeIndex;
                     const Icon = kindIcon(entry.kind, entry.key);
                     return (
@@ -398,7 +409,7 @@ export function CommandPalette({ user }: { user: User }) {
                         <Icon size={16} strokeWidth={1.8} aria-hidden />
                         <span className="min-w-0 flex-1 truncate">{entry.title}</span>
                         {entry.subtitle && (
-                          <span className={entry.subtitleMono ? 'command-path font-mono' : 'command-path'}>{entry.subtitle}</span>
+                          <span title={entry.path} className={entry.subtitleMono ? 'command-path font-mono' : 'command-path'}>{entry.subtitle}</span>
                         )}
                         <CornerDownLeft size={14} aria-hidden />
                       </button>

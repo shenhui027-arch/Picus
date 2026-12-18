@@ -52,6 +52,7 @@ import {
   type NavItem,
 } from './nav';
 import { countTotalOf, useNavCounts, type NavCountEntry } from './navApi';
+import { preloadRoute } from './pages';
 import { PicusMark } from './PicusMark';
 import {
   foldShortcut,
@@ -133,6 +134,14 @@ function resolveGroupAttention(
   return null;
 }
 
+function canAnimateRouteChange(targetPath: string, currentPathname: string): boolean {
+  if (targetPath === currentPathname) return false;
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof document.startViewTransition !== 'function') {
+    return false;
+  }
+  return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
 function BadgeView({ badge, folded = false }: { badge: ResolvedBadge | null; folded?: boolean }) {
   if (!badge || (folded && badge.tone === 'muted')) return null;
   return (
@@ -157,8 +166,14 @@ function NavEntry({ item, folded, entry, compact = false }: {
 
   return (
     <Tooltip side="right" sideOffset={14} disabled={!folded} content={label}>
-      <Link to={item.path} aria-current={matchesNavPath(item, pathname) ? 'page' : undefined}
-        className={absent ? 'nav-link text-dim' : 'nav-link'}>
+      <Link
+        to={item.path}
+        viewTransition={canAnimateRouteChange(item.path, pathname)}
+        onMouseEnter={() => preloadRoute(item.path)}
+        onFocus={() => preloadRoute(item.path)}
+        aria-current={matchesNavPath(item, pathname) ? 'page' : undefined}
+        className={absent ? 'nav-link text-dim' : 'nav-link'}
+      >
         <item.icon size={compact ? 15 : 17} strokeWidth={1.8} aria-hidden />
         <span className="nav-copy truncate">{label}</span>
         <BadgeView key={item.key === 'devices' ? badge?.count : undefined} badge={badge} folded={folded} />
@@ -185,6 +200,7 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const isAssistant = item.group === 'assistant';
   const visibleChildren = (item.children ?? []).filter(child => canAccessItem(child, user.role));
+  const sidebarChildren = visibleChildren.filter(child => !child.sidebarHidden);
   const conversations = useConversations(5, isAssistant);
   const label = t(item.labelKey);
   const inGroup = matchesNavPath(item, pathname) || visibleChildren.some(child => matchesNavPath(child, pathname));
@@ -197,20 +213,37 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   const children = (
     <div className="nav-children">
       {isAssistant ? <>
-        {(conversations.data?.items ?? []).map(conv => (
-          <NavLink key={conv.id} to={`/assistant/${conv.id}`} className="nav-link">
-            <MessageSquare size={14} strokeWidth={1.8} aria-hidden />
-            <span className="truncate">{conv.title || <Suspense fallback={label}><UntitledConversation /></Suspense>}</span>
-          </NavLink>
-        ))}
-        <Link to="/assistant" onClick={() => paneFold.open()} className="nav-link">
+        {(conversations.data?.items ?? []).map(conv => {
+          const convPath = `/assistant/${conv.id}`;
+          return (
+            <NavLink
+              key={conv.id}
+              to={convPath}
+              viewTransition={canAnimateRouteChange(convPath, pathname)}
+              onMouseEnter={() => preloadRoute('/assistant')}
+              onFocus={() => preloadRoute('/assistant')}
+              className="nav-link"
+            >
+              <MessageSquare size={14} strokeWidth={1.8} aria-hidden />
+              <span className="truncate">{conv.title || <Suspense fallback={label}><UntitledConversation /></Suspense>}</span>
+            </NavLink>
+          );
+        })}
+        <Link
+          to="/assistant"
+          viewTransition={canAnimateRouteChange('/assistant', pathname)}
+          onMouseEnter={() => preloadRoute('/assistant')}
+          onFocus={() => preloadRoute('/assistant')}
+          onClick={() => paneFold.open()}
+          className="nav-link"
+        >
           <List size={15} aria-hidden />
           <span className="truncate">{t('navGroup.allConversations')}</span>
           {(conversations.data?.total ?? 0) > 0 && (
             <span className="nav-count">{conversations.data?.total}</span>
           )}
         </Link>
-      </> : visibleChildren.map(child => (
+      </> : sidebarChildren.map(child => (
         <NavEntry key={child.key} item={child} folded={false} entry={countsMap[child.key]} compact />
       ))}
     </div>
@@ -235,7 +268,14 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
           }}>
           <div className="nav-popover-title">
             <strong>{label}</strong>
-            <Link to={item.path}>{isAssistant ? t('navGroup.openAssistant') : t('navGroup.overview')}</Link>
+            <Link
+              to={item.path}
+              viewTransition={canAnimateRouteChange(item.path, pathname)}
+              onMouseEnter={() => preloadRoute(item.path)}
+              onFocus={() => preloadRoute(item.path)}
+            >
+              {isAssistant ? t('navGroup.openAssistant') : t('navGroup.overview')}
+            </Link>
           </div>
           {children}
         </PopoverContent>
@@ -246,7 +286,14 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   return (
     <div>
       <div className="nav-group" data-active={current || (inGroup && !expanded) || undefined} data-ancestor={inGroup || undefined}>
-        <NavLink to={item.path} end className="nav-link">
+        <NavLink
+          to={item.path}
+          end
+          viewTransition={canAnimateRouteChange(item.path, pathname)}
+          onMouseEnter={() => preloadRoute(item.path)}
+          onFocus={() => preloadRoute(item.path)}
+          className="nav-link"
+        >
           <item.icon size={17} strokeWidth={1.8} aria-hidden />
           <span className="truncate">{label}</span>
           <BadgeView badge={attention} />
@@ -471,9 +518,11 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
-  // Skill URLs select a drawer over the same list. Keep the trigger in view on return.
-  const scrollPath = section === 'skills' ? '/skills' : pathname;
-  const previousPath = useRef(scrollPath);
+  // Skill URLs select a drawer over the same list. Keep the trigger in view on return,
+  // and avoid restarting the page transition when only the skill drawer state changes.
+  const routeKey = section === 'skills' ? '/skills' : pathname;
+  const resetKey = `${pathname}${search}`;
+  const previousPath = useRef(routeKey);
   useEffect(() => {
     if (!site) return;
     const title = document.title;
@@ -485,15 +534,15 @@ export function AppShell({ user }: { user: User }) {
   const returningToRow = pathname === '/' && new URLSearchParams(search).has('incident');
   useLayoutEffect(() => {
     // A fresh main already starts at the top. Only reset a reused scroller on navigation.
-    const changed = previousPath.current !== scrollPath;
-    previousPath.current = scrollPath;
+    const changed = previousPath.current !== routeKey;
+    previousPath.current = routeKey;
     if (reportDetail) window.scrollTo(0, 0);
     else if (changed && !returningToRow) content.current?.scrollTo(0, 0);
-  }, [scrollPath, reportDetail, returningToRow]);
+  }, [routeKey, reportDetail, returningToRow]);
 
   // The print view owns the viewport. The page animation would otherwise contain its fixed overlay.
   if (reportDetail && new URLSearchParams(search).get('print') === '1') {
-    return <ErrorBoundary resetKey={pathname}><Outlet /></ErrorBoundary>;
+    return <ErrorBoundary resetKey={resetKey}><Outlet /></ErrorBoundary>;
   }
 
   return (
@@ -521,9 +570,9 @@ export function AppShell({ user }: { user: User }) {
           </div>
         )}
         {/* The gutter is kept, so a page that scrolls and one that does not are laid out to the same width. */}
-        <main ref={content} className={reportDetail ? 'min-w-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
-          <div key={section} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
-            <ErrorBoundary resetKey={pathname}>
+        <main ref={content} className={reportDetail ? 'app-page-stage min-w-0 flex-1' : 'app-page-stage min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
+          <div key={routeKey} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
+            <ErrorBoundary resetKey={resetKey}>
               <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>
             </ErrorBoundary>
           </div>

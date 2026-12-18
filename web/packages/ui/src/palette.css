@@ -19,6 +19,7 @@
   --picus-plot-ok: #3c957c;
   --picus-plot-warn: #d29546;
   --picus-plot-bad: #bc334c;
+  --picus-traffic-unknown: #686a72;
   --picus-terminal-bg: #101112;
   --picus-terminal-fg: #f3f4f3;
   --picus-terminal-cursor: #cefa46;
@@ -123,7 +124,7 @@
   --picus-wf-wait: #606662;
   --picus-crit: #bf3043;
   --picus-font: 'Segoe UI Variable Text', 'Segoe UI Variable', Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC Variable', 'Noto Sans SC', 'PingFang SC', 'PingFang TC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Microsoft JhengHei', sans-serif;
-  --picus-ease: cubic-bezier(.16, 1, .3, 1);
+  --picus-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --picus-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
   --picus-wf-ai: var(--picus-accent-fg);
   --picus-wf-edge: var(--picus-line-strong);
@@ -140,6 +141,7 @@
   --picus-plot-ok: var(--picus-ok);
   --picus-plot-warn: var(--picus-warn);
   --picus-plot-bad: var(--picus-bad);
+  --picus-traffic-unknown: #8b949e;
   --picus-terminal-cursor: var(--picus-primary);
   --picus-terminal-bg: var(--picus-bg);
   --picus-terminal-fg: var(--picus-fg);

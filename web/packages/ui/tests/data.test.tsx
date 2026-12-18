@@ -99,6 +99,32 @@ it('ignores nested controls, portals and cancelled clicks while preserving ordin
   expect(onClick).toHaveBeenCalledTimes(2);
 });
 
+it('lets clicks on passive [tabindex="0"][data-row-tooltip] triggers bubble to Tr while still blocking plain [tabindex]', () => {
+  const onClick = vi.fn();
+  const props: ComponentProps<'tr'> = Tr({ onClick }).props;
+  const row = {};
+  const matchesTabBoundary = (selector: string, hasTooltipAttr: boolean) =>
+    selector.split(',').some(part => {
+      const s = part.trim();
+      if (s === '[tabindex]') return true;
+      if (s === '[tabindex]:not([data-row-tooltip])') return !hasTooltipAttr;
+      return false;
+    });
+
+  const tooltipTrigger = {
+    closest: (selector: string) => (matchesTabBoundary(selector, true) ? tooltipTrigger : row),
+  };
+  const interactiveTabWidget = {
+    closest: (selector: string) => (matchesTabBoundary(selector, false) ? interactiveTabWidget : row),
+  };
+
+  props.onClick?.({ currentTarget: row, target: interactiveTabWidget, defaultPrevented: false } as unknown as MouseEvent<HTMLTableRowElement>);
+  expect(onClick).not.toHaveBeenCalled();
+
+  props.onClick?.({ currentTarget: row, target: tooltipTrigger, defaultPrevented: false } as unknown as MouseEvent<HTMLTableRowElement>);
+  expect(onClick).toHaveBeenCalledTimes(1);
+});
+
 it('distinguishes stale, missing and empty data from a successful reading and exposes recovery', () => {
   for (const state of ['loading', 'empty', 'missing', 'stale', 'error'] as const) {
     const html = renderToStaticMarkup(<DataState state={state} title={state} description="Metrics" action={<button>Retry</button>} />);

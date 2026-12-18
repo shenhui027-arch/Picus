@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Badge, type Tone } from './Badge';
+import { Badge, type BadgeProps } from './Badge';
 import { cx } from './cx';
 import { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak } from './ScrollFade';
 
@@ -10,8 +10,53 @@ import { panelHeightClass, ScrollFade, type PanelHeight, type PanelHeightBreak }
  */
 
 export { AskAssistant } from './AskAssistant';
-export { Badge, type Tone } from './Badge';
+export { Badge, type BadgeProps, type Tone } from './Badge';
 export { BlockError, StaleStrip } from './BlockError';
+export {
+  ChartSelectionProvider,
+  useChartMark,
+  useChartPick,
+  type ChartControls,
+  type ChartItem,
+} from '../../packages/ui/src/chartSelection.js';
+export {
+  DataState,
+  FilterBar,
+  MissingValue,
+  Notice,
+  StatusLabel,
+  TimeLabel,
+  type DataStateProps,
+  type FilterBarProps,
+  type MissingValueProps,
+  type NoticeProps,
+  type StatusLabelProps,
+  type TimeLabelProps,
+} from '../../packages/ui/src/data.js';
+export {
+  DetailGrid,
+  DetailHeader,
+  Disclosure,
+  FactList,
+  type DetailField,
+  type DetailGridProps,
+  type DetailHeaderProps,
+  type DisclosureProps,
+  type EvidenceFact,
+  type FactListProps,
+} from '../../packages/ui/src/detail.js';
+export {
+  CountFilter,
+  DetailTable,
+  StateTimeline,
+  TrendLine,
+  type CountFilterProps,
+  type DetailColumn,
+  type DetailTableProps,
+  type StateChange,
+  type TrendLineProps,
+  type TrendPoint,
+} from '../../packages/ui/src/history.js';
 export { Donut, Gauge, LegendItem, Meter, StackBar, toneInk, type ChartSegment } from './MiniCharts';
 export { gridRow, TagCell } from './ListGrid';
 export { Button, buttonClass } from './Button';
@@ -156,8 +201,8 @@ export function Panel({
 }
 
 /** A status label: a Badge under the name the pages already use. */
-export function StatusPill({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <Badge tone={tone}>{children}</Badge>;
+export function StatusPill({ tone, className, ...props }: BadgeProps) {
+  return <Badge tone={tone} className={className} {...props} />;
 }
 
 /** Shown in place of content that is empty, loading or failed: say why, and what to do next. */

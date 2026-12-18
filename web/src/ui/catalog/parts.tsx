@@ -32,7 +32,7 @@ export function SourceBadge({ source }: { source: Layer }) {
   const { t } = useTranslation('catalog');
   return (
     <Tooltip content={t(`source.${source}Hint`)}>
-      <span tabIndex={0} className="inline-flex rounded outline-offset-2"><Badge tone={sourceTone[source]}>{t(`source.${source}`)}</Badge></span>
+      <span tabIndex={0} data-row-tooltip="" className="inline-flex rounded outline-offset-2"><Badge tone={sourceTone[source]}>{t(`source.${source}`)}</Badge></span>
     </Tooltip>
   );
 }

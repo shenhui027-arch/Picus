@@ -96,7 +96,7 @@
   max-inline-size: 100%;
   overflow-wrap: anywhere;
 }
-.picus-filter-bar > .picus-input { flex: 1 1 14em; }
+.picus-filter-bar > :is(.picus-input, .ui-search) { flex: 1 1 14em; }
 .picus-filter-actions {
   margin-inline-start: auto;
   justify-content: flex-end;
@@ -138,11 +138,11 @@
 }
 .picus-table[data-picus-density="compact"] {
   --picus-control-height: 32px;
-  --picus-row-height: 40px;
+  --picus-row-height: 36px;
 }
 .picus-table[data-picus-density="comfortable"] {
-  --picus-control-height: 36px;
-  --picus-row-height: 48px;
+  --picus-control-height: 34px;
+  --picus-row-height: 40px;
 }
 .picus-thead {
   color: var(--picus-muted);
@@ -174,7 +174,7 @@
 .picus-th {
   height: calc(var(--picus-control-height) + 2px);
   padding-block: 2px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
 }
 .picus-th:where(:not([align])) { text-align: start; }

@@ -1,7 +1,7 @@
 import { useId, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './cx.js';
 
-export type ControlSize = 'sm' | 'md' | 'lg';
+export type ControlSize = 'xs' | 'sm' | 'md' | 'lg';
 export type ButtonLook = {
   variant?: 'primary' | 'secondary' | 'ghost' | 'success' | 'danger';
   size?: ControlSize;

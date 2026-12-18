@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DropdownMenuItem, Tooltip } from '../ui';
 
+let themeSwitchTimer: number | undefined;
+
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation('common');
   const [light, setLight] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light');
@@ -10,7 +12,17 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const action = t(light ? 'userMenu.toDark' : 'userMenu.toLight');
   const toggle = () => {
     const theme = light ? 'dark' : 'light';
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion) {
+      root.classList.add('theme-switching');
+      if (themeSwitchTimer !== undefined) window.clearTimeout(themeSwitchTimer);
+      themeSwitchTimer = window.setTimeout(() => {
+        root.classList.remove('theme-switching');
+        themeSwitchTimer = undefined;
+      }, 220);
+    }
+    root.dataset.theme = theme;
     setLight(!light);
     try {
       localStorage.setItem('picus.theme', theme);

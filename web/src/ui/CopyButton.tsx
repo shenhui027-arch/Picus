@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../lib/clipboard';
 import { Button } from './Button';
-import { cx } from './cx';
 import { IconButton } from './IconButton';
 
 /** Copies text and shows transient feedback. */
@@ -61,10 +60,10 @@ export function CopyButton({
     return (
       <IconButton
         label={state === 'done' ? t('done') : state === 'failed' ? t('failed') : label}
-        size={size === 'md' ? 'md' : 'sm'}
+        size={size}
         disabled={disabled}
         onClick={handleClick}
-        className={cx(size === 'xs' && '!size-6', className)}
+        className={className}
       >
         {icon}
       </IconButton>

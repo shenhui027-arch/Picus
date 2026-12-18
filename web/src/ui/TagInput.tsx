@@ -67,7 +67,7 @@ export function TagInput({ value, onChange, accept, max, placeholder, id, invali
         'motion-fast flex min-h-[var(--control-height)] w-full flex-wrap items-center gap-1 rounded-[var(--picus-radius)] border bg-field px-1 py-[3px] transition-colors focus-within:border-accent-fg has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent-fg',
         isInvalid || refused ? 'border-bad' : 'border-line-strong hover:border-dim',
         shaking && 'ui-shake',
-        disabled && 'pointer-events-none opacity-60',
+        disabled && 'pointer-events-none opacity-50',
       )}
     >
       {value.map(word => (

@@ -1,7 +1,8 @@
 /* Local sizing keeps text fields, actions and icon-only actions aligned in either density. */
+.picus-control--xs { --picus-size: calc(var(--picus-control-height) - 8px); }
 .picus-control--sm { --picus-size: calc(var(--picus-control-height) - 4px); }
 .picus-control--md { --picus-size: var(--picus-control-height); }
-.picus-control--lg { --picus-size: calc(var(--picus-control-height) + 6px); }
+.picus-control--lg { --picus-size: calc(var(--picus-control-height) + 4px); }
 
 .picus-button,
 .picus-input,
@@ -27,8 +28,11 @@
 
 :is(.picus-button, .picus-input, .picus-textarea, .picus-segmented__option, .picus-switch):disabled {
   cursor: not-allowed;
-  opacity: .56;
+  opacity: .5;
 }
+
+.picus-button.picus-control--xs,
+.picus-input.picus-control--xs { font-size: 12px; }
 
 .picus-button,
 .picus-input {
@@ -54,6 +58,7 @@
   user-select: none;
 }
 
+.picus-button.picus-control--xs { padding-inline: 8px; }
 .picus-button.picus-control--sm { padding-inline: 10px; }
 .picus-button.picus-control--lg { padding-inline: 16px; }
 

@@ -44,7 +44,7 @@
 }
 
 .picus-evidence-meta, .picus-group-end { margin-inline-start: auto; }
-.picus-evidence-subject { font-weight: 550; }
+.picus-evidence-subject { font-weight: 500; }
 .picus-evidence-facts {
   display: grid;
   min-inline-size: 0;
@@ -107,7 +107,7 @@
     clip-path: inset(50%);
     overflow: hidden;
   }
-  .picus-comparison tbody th { grid-column: 1 / -1; padding-block-end: 0; font-weight: 550; }
+  .picus-comparison tbody th { grid-column: 1 / -1; padding-block-end: 0; font-weight: 500; }
   .picus-comparison tr > :nth-child(2) { text-align: start; }
 }
 
@@ -197,7 +197,7 @@
 .picus-detail-heading { flex: 1 1 340px; min-width: 0; }
 .picus-detail-title > :is(h1, h2, h3) {
   color: var(--picus-fg);
-  font: 650 clamp(20px, 2vw, 25px)/1.36 var(--picus-font);
+  font: 600 clamp(20px, 2vw, 25px)/1.36 var(--picus-font);
   margin: 0;
   letter-spacing: -.025em;
   text-wrap: balance;
@@ -264,7 +264,7 @@
 .picus-check-list > li { padding-block: calc(var(--picus-row-height) / 4); }
 .picus-check-list > li + li { border-block-start: 1px solid var(--picus-line); }
 .picus-check-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.picus-check-heading > span:first-child { flex: 1 1 auto; min-inline-size: 0; font-weight: 550; }
+.picus-check-heading > span:first-child { flex: 1 1 auto; min-inline-size: 0; font-weight: 500; }
 .picus-check-heading > span:last-child { max-inline-size: 100%; }
 .picus-check-detail { margin-block-start: 6px; color: var(--picus-muted); font-size: 12px; }
 

@@ -39,3 +39,42 @@ it('leaves modified arrow keys to the browser', () => {
   }
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it('supports Home/End navigation and skips disabled options', () => {
+  const options = [
+    { value: 'a', label: 'A', disabled: true },
+    { value: 'b', label: 'B' },
+    { value: 'c', label: 'C', disabled: true },
+    { value: 'd', label: 'D' },
+  ];
+  const onChange = vi.fn();
+  const radios = segmentedRadios({ value: 'b', options, onChange, thumbShown: false, size: 'sm' }) as ReactElement<ComponentProps<'button'>>[];
+  const buttons = radios.map(radio => ({ focus: vi.fn(), click: () => radio.props.onClick?.({} as never) }));
+  const trigger = (index: number, key: string) => {
+    const preventDefault = vi.fn();
+    radios[index].props.onKeyDown?.({
+      key,
+      preventDefault,
+      currentTarget: { parentElement: { querySelectorAll: () => buttons } },
+    } as unknown as Parameters<NonNullable<ComponentProps<'button'>['onKeyDown']>>[0]);
+    return preventDefault;
+  };
+
+  expect(trigger(1, 'ArrowRight')).toHaveBeenCalledOnce();
+  expect(buttons[3].focus).toHaveBeenCalled();
+  expect(onChange).toHaveBeenLastCalledWith('d');
+
+  expect(trigger(3, 'Home')).toHaveBeenCalledOnce();
+  expect(buttons[1].focus).toHaveBeenCalled();
+  expect(onChange).toHaveBeenLastCalledWith('b');
+
+  expect(trigger(1, 'End')).toHaveBeenCalledOnce();
+  expect(buttons[3].focus).toHaveBeenCalledTimes(2);
+  expect(onChange).toHaveBeenLastCalledWith('d');
+
+  const disabledGroup = renderToStaticMarkup(
+    <Segmented value="b" options={options} onChange={onChange} label="Disabled view" disabled size="xs" />,
+  );
+  expect(disabledGroup).toContain('aria-disabled="true"');
+  expect(disabledGroup).toContain('h-[calc(var(--control-height)-8px)]');
+});
