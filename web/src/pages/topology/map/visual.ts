@@ -1,4 +1,3 @@
-export { useColorMode } from '../../../ui/useColorMode';
 import type { MapComponent, MapLink, MapStatus } from './api';
 
 export const CARD_HEIGHT = 44;

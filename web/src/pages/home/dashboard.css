@@ -24,7 +24,7 @@
   .home-switch b { color: var(--color-accent-fg); }
   .home-more { min-height: 32px; border-radius: 5px; }
   .home-switch:hover, .home-more:hover { color: var(--color-accent-fg); }
-  .dashboard-period .ui-segment-thumb { background: var(--color-accent-soft); box-shadow: none; }
+
   .dashboard-period [aria-checked="true"] { font-weight: 600; }
   .dashboard-metrics, .dashboard-chart {
     overflow: hidden;
@@ -44,6 +44,14 @@
   }
   .dashboard-stat + .dashboard-stat { border-inline-start: 1px solid var(--color-line); }
   .dashboard-label { grid-column: 1 / -1; gap: 7px; color: var(--color-muted); font-size: 13px; }
+  .dashboard-label > svg {
+    color: var(--picus-nav-on-active);
+    background: var(--picus-nav-active);
+    border-radius: 50%;
+    width: 21px;
+    height: 21px;
+    padding: 4px;
+  }
   .dashboard-value { font-size: clamp(26px, 1.95vw, 36px); line-height: 1.2; letter-spacing: -.025em; font-weight: 620; }
   .dashboard-value small { margin-inline-start: 4px; color: var(--color-muted); font-size: 15px; letter-spacing: normal; font-weight: 450; }
   .dashboard-counts { gap: 4px; align-self: end; justify-content: end; flex-wrap: wrap; }
@@ -101,6 +109,17 @@
   :is(.dashboard-incident, .dashboard-foot, .dashboard-group, a.dashboard-stat) { outline-offset: -2px; }
   :is(.dashboard-incident, .dashboard-table tbody tr, .dashboard-foot, .dashboard-group, a.dashboard-stat, .home-switch):hover { background: var(--color-panel-2); }
 
+  /* A site notice and a password banner both reduce the available height. */
+  @media (max-height: 810px) {
+    .dashboard-board {
+      grid-template-rows: minmax(36px, auto) 88px minmax(200px, 1fr) minmax(220px, 1.08fr);
+      padding-block: 14px;
+      gap: 12px;
+    }
+    .dashboard-incident, .dashboard-group { padding-block: 8px; gap: 5px; }
+    .dashboard-table td { height: 35px; }
+  }
+
   @container dashboard (width < 980px) {
     .dashboard-board { height: auto; grid-template-rows: auto auto auto auto; padding: var(--panel-gutter); }
     .dashboard-pair { grid-template-columns: minmax(0, 1fr); }
@@ -153,6 +172,7 @@
   border-color: var(--dash-sep);
   flex-shrink: 0;
 }
+.dashboard-tools .dashboard-period .ui-segment-thumb { background: var(--color-accent-soft); box-shadow: none; }
 .dashboard-tools .dashboard-period { background: var(--color-sidebar); border: 1px solid var(--color-line); height: 35px; }
 .dashboard-group > span[aria-hidden] { height: 7px; gap: 2px; }
 .dashboard-group span[aria-hidden].size-2 { width: 7px; height: 7px; border-radius: 50%; }

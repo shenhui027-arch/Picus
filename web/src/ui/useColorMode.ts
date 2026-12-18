@@ -1,19 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
-/** Observes `<html data-theme>` for canvas libraries that need `'light' | 'dark'`. */
-export function useColorMode(): 'dark' | 'light' {
-  const read = (): 'dark' | 'light' =>
-    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light'
-      ? 'light'
-      : 'dark';
-  const [mode, setMode] = useState<'dark' | 'light'>(read);
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => setMode(read()));
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-    setMode(read());
-    return () => observer.disconnect();
-  }, []);
-  return mode;
+// A single subscription for canvas charts and diagram renderers. DOM controls
+// already inherit the palette through CSS. Ignore unrelated page style changes.
+const listeners = new Set<() => void>();
+let observer: MutationObserver | undefined;
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  if (!observer) {
+    observer = new MutationObserver(() => { for (const listener of listeners) listener(); });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style', 'class'] });
+  }
+  return () => {
+    listeners.delete(notify);
+    if (!listeners.size) {
+      observer?.disconnect();
+      observer = undefined;
+    }
+  };
+}
+
+const dark = () => 'dark' as const;
+function mode() {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+
+function palette() {
+  const root = document.documentElement;
+  const overrides = root.style.cssText.split(';').filter(rule => rule.trimStart().startsWith('--picus-'));
+  return [mode(), root.className, ...overrides].join(';');
+}
+
+export function useColorMode() {
+  return useSyncExternalStore(subscribe, mode, dark);
+}
+
+/** Recompute JS colors on both theme changes and runtime token overrides. */
+export function usePaletteKey() {
+  return useSyncExternalStore(subscribe, palette, dark);
 }

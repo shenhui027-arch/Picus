@@ -74,7 +74,7 @@ const SCREEN_PALETTE: ArchThemePalette = {
   bandLine: 'var(--color-line)',
   card: 'var(--color-topo-card)',
   cardLine: 'var(--color-topo-card-line)',
-  cardHighlight: 'rgb(255 255 255 / 0.045)',
+  cardHighlight: 'color-mix(in srgb, var(--color-fg) 4.5%, transparent)',
   frame: 'var(--color-topo-frame)',
   frameLine: 'var(--color-topo-frame-line)',
   chipBg: 'var(--color-topo-card)',

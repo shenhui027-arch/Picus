@@ -392,7 +392,7 @@ export interface TraceMetricNames {
   inbound_matcher: string;
   error_matcher?: string;
   span_duration?: string;
-  duration_unit?: "ms" | "s";
+  duration_unit?: 'ms' | 's';
 }
 
 export interface TelemetryConfig {

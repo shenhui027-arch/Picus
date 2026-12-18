@@ -76,6 +76,27 @@ export function Summary({ failures }: { failures: number | null }) {
 
 同列短状态可在表格容器上设置 `--picus-badge-min-width: 4.5em`，并将表头和单元格的 `align` 同设为 `center`。徽标会居中显示两到三个汉字，更长的译文会自然撑开。变量只作用于当前容器，普通行内标签仍按内容定宽。
 
+## 统一换色
+
+控制台、独立组件包和示例站共用 [palette.css](src/palette.css)。浅色以暖白 `#FFF8F2`、近黑 `#190300` 和焦橙 `#FB5E0D` 为基准，深色采用炭黑、石墨灰和酸黄绿。调整对应主题的 `--picus-primary`，按钮、选中背景和鸟标会一起变化。浅色的链接、焦点和图表线条由 `--picus-action-ink` 单独控制，让浅底上的小字保持可读。导航选中态由 `--picus-nav-active` 和 `--picus-nav-on-active` 控制。使用深底或浅底按钮时，请同时核对 `--picus-on-accent` 的文字对比度。可在独立项目中按作用域覆盖。
+
+```tsx
+<PicusProvider theme="dark" style={{ '--picus-primary': '#cefa46', '--picus-on-accent': '#171d08' }}>
+  <Button>查看调查</Button>
+</PicusProvider>
+```
+
+| 用途 | 组件库变量 |
+| --- | --- |
+| 页面、侧栏、卡片、浮层 | `--picus-bg/sidebar/panel/float` |
+| 标题与正文、辅助信息、次要信息 | `--picus-fg/muted/dim` |
+| 界面字体与等宽字体 | `--picus-font/mono` |
+| 健康、警告、故障、信息 | `--picus-ok/warn/bad/info` |
+| 图形填色与分类色 | `--picus-plot-ok/plot-warn/plot-bad`、`--picus-series-1` 至 `--picus-series-6` |
+| 过渡时长及曲线 | `--picus-fast/base/slow/ease` |
+
+表中斜线分隔的名称共用 `--picus-` 前缀。组件与业务页面只引用语义变量。控制台在 `src/styles.css` 注册 Tailwind 和画布别名。打印纸张、独立导出及用户选择的终端 ANSI 方案单独管理。
+
 ## 维护和发布
 
 在 Picus 仓库的 `web/` 目录使用锁定的工具链。组件代码位于 `packages/ui/src`。控制台直接引用同一份源码，主题与报表导出由 `src/styles.css` 映射，控制台专属组件仍在 `src/ui`。示例使用本地数据，不请求平台接口。

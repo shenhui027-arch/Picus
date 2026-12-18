@@ -74,7 +74,7 @@ export function PaletteDialog({ open, onOpenChange, items, onClosed }: {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/50" />
+        <DialogPrimitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onOpenAutoFocus={event => {

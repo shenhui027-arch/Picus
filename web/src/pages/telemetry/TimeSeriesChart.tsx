@@ -5,6 +5,7 @@ import 'uplot/dist/uPlot.min.css';
 import { useTimezone } from '../../lib/session';
 import { Tooltip } from '../../ui';
 import { formatTime, formatUnit, type TimeRange } from './common';
+import { usePaletteKey } from '../../ui/useColorMode';
 import { readChartTheme, seriesColor } from '../../ui/chart/theme';
 
 export interface ChartSeries {
@@ -129,6 +130,7 @@ export function TimeSeriesChart({
   onZoom?: (next: TimeRange) => void;
 }) {
   const { t, i18n } = useTranslation('telemetry');
+  const palette = usePaletteKey();
   const timeZone = useTimezone();
   const host = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
@@ -280,7 +282,7 @@ export function TimeSeriesChart({
       instance.destroy();
       uPlotRef.current = null;
     };
-  }, [seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2RangeBounds]);
+  }, [palette, seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2RangeBounds]);
 
   useEffect(() => {
     const current = uPlotRef.current;
@@ -298,7 +300,7 @@ export function TimeSeriesChart({
     for (let i = 0; i < series.length; i += 1) {
       current.instance.setSeries(i + 1, { show: !hiddenIndices.has(i) });
     }
-  }, [hiddenIndices, series.length]);
+  }, [palette, hiddenIndices, series.length]);
 
   const toggleSeries = (idx: number, e: MouseEvent) => {
     if (series.length <= 1) return;

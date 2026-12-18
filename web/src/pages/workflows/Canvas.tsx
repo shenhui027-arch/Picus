@@ -7,7 +7,7 @@ import { Maximize, Minus, Plus, X } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, Tooltip } from '../../ui';
-import { useColorMode } from '../topology/map/visual';
+import { useColorMode } from '../../ui/useColorMode';
 import { motionMs, viewMotion } from '../topology/motion';
 import type { Catalog, RunStep, StepStatus } from './api';
 import { NODE_W, type StepNode, type TriggerNode, type WfEdge, type WfNode } from './model';

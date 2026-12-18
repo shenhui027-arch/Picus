@@ -8,6 +8,9 @@
 /* Register the component library's palette with Tailwind and the canvas renderers. */
 @theme static {
   --color-bg: var(--picus-bg);
+  --color-plot-ok: var(--picus-plot-ok);
+  --color-plot-warn: var(--picus-plot-warn);
+  --color-plot-bad: var(--picus-plot-bad);
   --color-sidebar: var(--picus-sidebar);
   --color-panel: var(--picus-panel);
   --color-panel-2: var(--picus-panel-2);
@@ -177,6 +180,9 @@
   --chart-seq-5: var(--picus-chart-seq-5);
   --color-on-crit: var(--picus-on-crit);
   --color-bg: var(--picus-panel);
+  --color-plot-ok: var(--picus-plot-ok);
+  --color-plot-warn: var(--picus-plot-warn);
+  --color-plot-bad: var(--picus-plot-bad);
   color: var(--color-fg);
   background: var(--color-bg);
 }
@@ -531,8 +537,8 @@ body {
 @keyframes ui-pop-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
-@keyframes ui-drawer-in { from { transform: translateX(100%); } }
-@keyframes ui-drawer-out { to { transform: translateX(100%); } }
+@keyframes ui-drawer-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes ui-drawer-out { to { opacity: 0; transform: translateX(12px); } }
 @keyframes ui-drawer-left-in { from { transform: translateX(-100%); } }
 @keyframes ui-drawer-left-out { to { transform: translateX(-100%); } }
 
@@ -545,6 +551,11 @@ body {
 .ui-pop[data-side='top'][data-state='delayed-open'],
 .ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
 .ui-pop[data-state='closed'] { animation: ui-pop-out var(--motion-fast) ease-in; }
+
+@keyframes dialog-arrive { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes dialog-depart { to { opacity: 0; transform: translateY(3px) scale(.99); } }
+.ui-dialog.ui-pop[data-state='open'] { animation: dialog-arrive var(--motion-base) var(--ease-smooth); }
+.ui-dialog.ui-pop[data-state='closed'] { animation: dialog-depart var(--motion-fast) ease-in; }
 
 /* The side drawer: slides in a little slower than it leaves. */
 .ui-drawer[data-state='open'] { animation: ui-drawer-in var(--motion-slow) var(--ease-smooth); }
@@ -561,6 +572,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .ui-overlay,
+  .ui-dialog.ui-pop,
   .ui-pop,
   .ui-drawer,
   .ui-toast { animation: none !important; transition: none !important; }

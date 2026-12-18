@@ -4,6 +4,7 @@ import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { formatDuration, formatTime, type TimeRange } from './common';
 import type { ApmHeatmapBucket } from './apmApi';
+import { usePaletteKey } from '../../ui/useColorMode';
 import { readChartTheme, type ChartTheme } from '../../ui/chart/theme';
 
 interface LatencyCell extends TimeRange {
@@ -74,6 +75,7 @@ export function LatencyHeatmap({
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const palette = usePaletteKey();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<HoveredCell | null>(null);
@@ -171,7 +173,7 @@ export function LatencyHeatmap({
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
+  }, [palette, grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
 
   const locateCell = (clientX: number, clientY: number): HoveredCell | null => {
     const wrap = wrapRef.current;

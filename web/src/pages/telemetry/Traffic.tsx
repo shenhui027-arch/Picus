@@ -5,7 +5,7 @@ import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { EChart } from '../../ui/chart/EChart';
 import { readChartTheme } from '../../ui/chart/theme';
-import { useColorMode } from '../../ui/useColorMode';
+import { usePaletteKey } from '../../ui/useColorMode';
 import { formatTime, formatUnit, useAutoRefresh, useTimeRange, type TimeRange, type TraceMetricNames } from './common';
 import { rangeQuery } from './metricsApi';
 import { failureRates, samples, trafficQueries, type Metric, type Scope } from './trafficSeries';
@@ -70,7 +70,7 @@ export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Me
 function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
   const { t } = useTranslation('telemetry');
   const zone = useTimezone();
-  const mode = useColorMode();
+  const palette = usePaletteKey();
   const { series, loading, failed, partial } = traffic;
   const key = metric ?? 'rps';
   const option = useMemo(() => {
@@ -87,16 +87,16 @@ function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
         textStyle: { color: theme.text, fontSize: 12 }, axisPointer: { label: { formatter: ({ value }: { value: string }) => formatTime(Number(value), zone) } } },
       xAxis: { type: 'category', data: series[key].map(([at]) => String(at)), axisTick: { show: false },
         axisLine: { lineStyle: { color: theme.lineStrong } },
-        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
+        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, interval: Math.max(0, Math.ceil(series[key].length / (metric ? 4 : 7)) - 1), formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
       yAxis: metric ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
       series: [{ type: 'line', name: t(`traffic.${key}`), data: series[key].map(([, v]) => v), showSymbol: false,
         lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, units[key]) },
-        areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: 'transparent' }] }, opacity: 0.22 } },
+        areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: theme.panel }] }, opacity: 0.18 } },
       ...metric ? [] : [{ type: 'bar', name: t('traffic.failures'), yAxisIndex: 1, data: series.failures.map(([, v]) => v),
         tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatUnit(v, 'rps') },
         barMaxWidth: 10, itemStyle: { color: theme.danger, borderRadius: [2, 2, 0, 0] } }]],
     };
-  }, [series, mode, t, zone, metric, key]);
+  }, [series, palette, t, zone, metric, key]);
   if (!series[key].some(([, v]) => v != null)) return (
     <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted">
       {t(loading ? 'traffic.loading' : failed || partial ? 'traffic.failed' : 'traffic.empty')}
@@ -109,7 +109,7 @@ function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
 export function TrafficChart({ traffic, title }: { traffic: Traffic; title: string }) {
   const { t } = useTranslation('telemetry');
   return <div className="flex h-full min-h-0 flex-1 flex-col">
-    <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-3">
+    <header className="flex min-h-[clamp(45px,5.9vh,57px)] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-2">
       <h2 className="text-sm font-semibold">{title}</h2>
       <div className="flex items-center gap-4 text-xs text-muted" title={t('traffic.window')}>
         <span className="flex items-center gap-2"><i className="h-0.5 w-4 bg-accent-fg" />{t('traffic.requests')}</span>

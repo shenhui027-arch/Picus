@@ -1,7 +1,7 @@
 import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useColorMode } from '../../../../ui/useColorMode';
+import { useColorMode, usePaletteKey } from '../../../../ui/useColorMode';
 import { useTimezone } from '../../../../lib/session';
 import { dayKey, formatClock } from '../../../../lib/format';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '../../../../ui';
@@ -104,6 +104,7 @@ export default function ChartBlock({
   const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
   const timeline = linkedEvent ?? events[0]?.[0];
   const colorMode = useColorMode();
+  const palette = usePaletteKey();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
   const multipleDays = events.length > 1 && events.some(([event]) => dayKey(event.at, timezone) !== dayKey(events[0][0].at, timezone));
@@ -162,7 +163,7 @@ export default function ChartBlock({
       selectedAt: linkedEvent?.at,
     });
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [colorMode, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
+  }, [colorMode, palette, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
 
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;

@@ -432,7 +432,7 @@ function NarrowBar({ user }: { user: User }) {
         <AssistantEntry folded />
       </header>
       <Dialog.Portal>
-        <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/55" />
+        <Dialog.Overlay className="ui-overlay fixed inset-0 z-50 bg-scrim" />
         <Dialog.Content
           aria-describedby={undefined}
           data-quiet-focus

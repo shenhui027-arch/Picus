@@ -30,6 +30,7 @@ import {
   type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
+import { useColorMode } from '../../../ui/useColorMode';
 import {
   Activity,
   Undo2,
@@ -91,7 +92,6 @@ import {
   summarizeMapHealth,
   tierTokens,
   tierTone,
-  useColorMode,
   USER_H,
   USER_W,
 } from './visual';

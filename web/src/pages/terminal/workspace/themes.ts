@@ -3,8 +3,7 @@ import type { ITheme } from '@xterm/xterm';
 /*
  * Colour schemes of the terminal surface.
  *
- * This module is the one place in the console where colour literals are written outside styles.css,
- * on purpose: xterm.js takes its palette as values (it paints on a canvas), not as CSS, so a scheme is
+ * The terminal needs resolved hex values for xterm. Its independent ANSI schemes are
  * plain data. Every scheme here is our own; none is taken from another project's scheme files.
  * The surrounding chrome (bars, panels) still uses the console's tokens.
  */
@@ -41,9 +40,12 @@ function scheme(id: string, light: boolean, ui: { background: string; foreground
   };
 }
 
+const tokens = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+const terminal = (name: string, fallback: string) => tokens?.getPropertyValue(`--picus-terminal-${name}`).trim() || fallback;
+
 export const schemes: Scheme[] = [
-  // Matches the console: near-black with a violet cursor.
-  scheme('picus', false, { background: '#0a0a0e', foreground: '#d6d6de', cursor: '#a78bfa', selection: '#3b2f73', match: '#4a3d12', activeMatch: '#8a6a10' }, [
+  // The default terminal keeps its dark canvas even inside a light workspace.
+  scheme('picus', false, { background: terminal('bg', '#101112'), foreground: terminal('fg', '#f3f4f3'), cursor: terminal('cursor', '#cefa46'), selection: terminal('selection', '#3e4a28'), match: '#4a3d12', activeMatch: '#8a6a10' }, [
     '#30303b', '#f07178', '#7fd88f', '#e8c46a', '#6aa8f0', '#b392f0', '#5ccfc0', '#c8c8d2',
     '#5a5a68', '#ff8f96', '#9cebab', '#f5d78a', '#8cc0ff', '#c9aefc', '#7fe3d6', '#f2f2f7',
   ]),
