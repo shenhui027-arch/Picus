@@ -19,3 +19,11 @@ commits = [
 regexes = [
   '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg''',
 ]
+
+# Both fixture hosts use this same synthetic container ID to test host isolation.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^server/internal/topology/resources_test\.go$''']
+regexes = ['''^0123456789abcdef$''']
