@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, LineChart, Search } from 'lucide-react';
-import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
@@ -7,6 +7,8 @@ import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Badge, CopyButton, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
+import { useChartPick } from '../../../ui/chart/useChartPick';
+import { bindRangeGesture } from '../../../ui/rangeGesture';
 import { hasMixedEvidence } from '../../investigate/RcaEvidence';
 import { formatSpan } from '../../investigate/format';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
@@ -15,6 +17,7 @@ import { cleanSeriesLabel, extractInlineRefs, formatAbsDateTime, formatMetricVal
 import { usePageLabels } from '../labels';
 import { layerTierTone, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
+import { reportSelection, reportTitle } from './chart/reportPick';
 import type { LineSeriesVisual } from './chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
@@ -376,6 +379,7 @@ function rankingBarClass(item: ValueRankingItemExt, isWaterline: boolean): strin
 
 /** RCA 5-dimension ranking or generic metric/log ranking with horizontal bars. */
 export function RankingBlock({ data }: { data: RankingBlockData }) {
+  const pick = useChartPick('report:rank:' + useId());
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca' });
   const { staticMode } = usePageRenderContext();
@@ -472,8 +476,22 @@ export function RankingBlock({ data }: { data: RankingBlockData }) {
                 {formatMetricValue(item.value, item.unit)}
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-panel-2">
+            <div className={cx('h-1.5 rounded-full bg-panel-2', !staticMode && pick.enabled ? 'relative' : 'overflow-hidden')}>
               {pct > 0 && <div className={cx('h-full rounded-full', barColor)} style={{ width: `${pct}%` }} />}
+              {!staticMode && pick.enabled && Number.isFinite(item.value) && (
+                <button type="button" data-export-hide="" aria-label={item.label}
+                  aria-pressed={pick.items.some(p => p.key === String(idx))}
+                  className="absolute inset-x-0 -inset-y-1.5 cursor-pointer rounded-sm hover:bg-accent-fg/10 aria-pressed:ring-1 aria-pressed:ring-accent-fg print:hidden"
+                  onClick={e => pick.select({
+                    key: String(idx), label: reportTitle(e.currentTarget, item.label),
+                    detail: item.label + ' · ' + formatMetricValue(item.value, item.unit),
+                  }, e.shiftKey)}
+                  onContextMenu={e => {
+                    if (!e.altKey || !pick.items.length) return;
+                    e.preventDefault();
+                    pick.clear();
+                  }} />
+              )}
             </div>
           </li>
         );
@@ -1113,10 +1131,14 @@ function LineOrAreaChart({
   compact?: boolean;
 }) {
   const { t } = useTranslation('reports');
-  const { timezone: pageTz } = usePageRenderContext();
+  const { timezone: pageTz, staticMode, exportMeta } = usePageRenderContext();
+  const { resolveSliceLabel } = usePageLabels();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const gradId = useId();
+  const pick = useChartPick('report:spark:' + gradId);
+  const plot = useRef<HTMLDivElement>(null);
+  const band = useRef<HTMLDivElement>(null);
   const series = data.series ?? [];
   const allPoints = series.flatMap(s => s.points);
   const validVals = allPoints.map(([, v]) => v).filter((v): v is number => v !== null && !Number.isNaN(v));
@@ -1149,6 +1171,50 @@ function LineOrAreaChart({
   const hlEnd = data.highlight?.end;
   const spanT = Math.max(1, maxT - minT);
   const xOf = (ts: number) => padX + ((ts - minT) / spanT) * (w - padX * 2);
+  const wrapPlot = (svg: ReactElement) => {
+    if (staticMode || !pick.enabled) return svg;
+    const selection = reportSelection(data, pick, {
+      title: () => reportTitle(plot.current, t('chart.kinds.line'), exportMeta?.object), timezone, resolveSliceLabel,
+    }).timeSelection;
+    if (!selection) return svg;
+    return (
+      <div ref={plot} className="relative">
+        {svg}
+        <div data-export-hide="" aria-hidden className="absolute inset-0 cursor-crosshair touch-pan-y select-none print:hidden"
+          onContextMenu={e => {
+            if (!e.altKey || !pick.items.length) return;
+            e.preventDefault();
+            pick.clear();
+          }}
+          ref={host => host && bindRangeGesture(host, down => {
+            const rect = host.getBoundingClientRect();
+            const x = (e: PointerEvent) => Math.max(padX, Math.min(w - padX, (e.clientX - rect.left) / rect.width * w));
+            const time = (pos: number) => minT + (pos - padX) / (w - 2 * padX) * spanT;
+            const start = x(down);
+            return {
+              move(event) {
+                if (band.current) {
+                  band.current.hidden = false;
+                  band.current.style.left = Math.min(start, x(event)) / w * 100 + '%';
+                  band.current.style.width = Math.abs(start - x(event)) / w * 100 + '%';
+                }
+                return true;
+              },
+              finish(event) {
+                if (band.current) band.current.hidden = true;
+                if (event) selection.onSelect(time(start), time(Math.abs(event.clientX - down.clientX) < 3 ? start : x(event)), down.shiftKey);
+              },
+            };
+          }) || undefined}>
+          <div hidden ref={band} className="absolute inset-y-0 border-x border-accent-fg bg-accent-fg/15" />
+          {selection.ranges?.map(([a, b]) => (
+            <div key={a + '-' + b} className="absolute inset-y-0 min-w-0.5 border-x border-accent-fg/70 bg-accent-fg/15"
+              style={{ left: xOf(a) / w * 100 + '%', width: (xOf(b) - xOf(a)) / w * 100 + '%' }} />
+          ))}
+        </div>
+      </div>
+    );
+  };
   const yOf = (val: number) => padY + (1 - (val - minV) / Math.max(1e-9, maxV - minV)) * (h - padY * 2);
   const sameDay = dayKey(minT, timezone) === dayKey(maxT, timezone);
   const timeFmt: Intl.DateTimeFormatOptions = sameDay
@@ -1184,7 +1250,7 @@ function LineOrAreaChart({
         )}
       </div>
 
-      <svg
+      {wrapPlot(<svg
         viewBox={`0 0 ${w} ${h}`}
         preserveAspectRatio="none"
         style={{ height: h }}
@@ -1263,7 +1329,7 @@ function LineOrAreaChart({
             vectorEffect="non-scaling-stroke"
           />
         ))}
-      </svg>
+      </svg>)}
 
       <div className="flex items-center justify-between text-[11px] tabular-nums lining-nums text-dim">
         <span>{formatDateTime(minT, timezone, timeFmt)}</span>
@@ -1442,6 +1508,7 @@ export function ChartBlock({
       }
     >
       <LazyChartBlock
+        pickable
         data={data}
         blockKey={blockKey}
         compact={compact}
