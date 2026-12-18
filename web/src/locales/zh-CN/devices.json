@@ -57,6 +57,16 @@
     "mergeDescription": "确认 {{name}} 与本设备是同一台机器后再合并。合并会把它的 Edge 与历史并入本设备，之后可以再拆分。",
     "merged": "已合并"
   },
+  "resources": {
+    "title": "资源用量",
+    "cpu": "CPU（核）",
+    "cores_other": "{{value}} 核",
+    "memory": "内存（含缓存）",
+    "latest": "最近采样 {{time}}",
+    "unbound": "未关联可计量的运行实例",
+    "incomplete": "采样不完整，无法汇总",
+    "partial": "仅覆盖 {{covered}} / {{total}} 个实例"
+  },
   "containers": {
     "title": "容器",
     "loading": "正在读取容器",

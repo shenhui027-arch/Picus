@@ -57,6 +57,17 @@
     "mergeDescription": "Merge only after confirming {{name}} is the same machine as this device. Its Edge and history move here; you can split it again later.",
     "merged": "Merged"
   },
+  "resources": {
+    "title": "Resource usage",
+    "cpu": "CPU (cores)",
+    "cores_one": "{{value}} core",
+    "cores_other": "{{value}} cores",
+    "memory": "Memory (incl. cache)",
+    "latest": "Last sample {{time}}",
+    "unbound": "No measurable runtime instance linked",
+    "incomplete": "Not enough samples to calculate totals",
+    "partial": "Coverage limited to {{covered}} of {{total}} instances"
+  },
   "containers": {
     "title": "Containers",
     "loading": "Loading containers",

@@ -4,6 +4,7 @@ import { api, ApiError } from '../../lib/api';
 import type { HomeChanges } from '../home/api';
 import type { Incident } from '../incidents/api';
 import type { Coded, NodeKind, NodeStatus } from '../topology/api';
+import type { ResourceSample } from '../topology/ResourceTrends';
 
 interface DeviceDisk {
   mountpoint: string;
@@ -256,6 +257,7 @@ export interface ContainerPort {
 export interface HostContainer {
   /** The topology node id. */
   id: number;
+  sample?: ResourceSample;
   container_id: string;
   name: string;
   image: string;
