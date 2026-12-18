@@ -122,12 +122,7 @@ export function ProcessTurns({ steps, active, retrying, loadStep, loadThinking }
   const list = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => {
-    const body = list.current?.closest('.investigation-dialog-body');
-    if (!body || !active) return;
-    if (follow.current) body.scrollTop = body.scrollHeight;
-    const onScroll = () => { follow.current = body.scrollHeight - body.scrollTop - body.clientHeight < 40; };
-    body.addEventListener('scroll', onScroll);
-    return () => body.removeEventListener('scroll', onScroll);
+    if (active && follow.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [active, steps]);
 
   function inspect(step: Step) {
@@ -143,7 +138,10 @@ export function ProcessTurns({ steps, active, retrying, loadStep, loadThinking }
     && !steps.some(step => step.kind !== 'model' && step.status === 'running');
   return (
     <>
-      <div ref={list} className="process-turns">
+      <div ref={list} className="process-turns ui-scroll" onScroll={event => {
+        const el = event.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      }}>
         {turns.map(turn => {
           const model = turn.model;
           const output = model && (model.text.trim() !== '' || model.status === 'error' || !!model.retries);

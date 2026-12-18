@@ -33,10 +33,11 @@ it('limits live progress to the current run and prioritizes retry notices over a
   const client = new QueryClient();
   client.setQueryData(['investigate', 'steps', 23, 41, 'latest', true], {
     items: [{ id: 1, seq: 1, kind: 'tool', name: 'still_running', status: 'running', result: 'detail-only' }],
-    total: 1, has_more: false,
+    total: 3, has_more: true,
   });
   const live = render(client, {});
-  expect(live).toContain('aria-haspopup="dialog"');
+  expect(live).not.toContain(i18n.t('investigate:viewProcess'));
+  expect(live).toContain(i18n.t('investigate:processEarlier', { count: 2 }));
   expect(live).toContain('still_running');
   expect(live).not.toContain('detail-only');
   const retry = render(client, { retry: { attempt: 1, max: 3, wait_ms: 3000 } });
