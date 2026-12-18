@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { maxFollowups } from '../pages/assistant/a2ui/followup';
 
 /**
  * The assistant drawer's state, shared between the shell (which draws the drawer) and the pages
@@ -22,12 +23,20 @@ export interface PageSubject {
   tooLong?: boolean;
 }
 
+export interface TrendAttachment {
+  key: string;
+  label: string;
+  detail: string;
+}
+
+export type DockPrompt = { seq: number; text: string } | { seq: number; trends: TrendAttachment[] };
+
 interface DockState {
   open: boolean;
   /** The object a message would carry: the one a quick question named, else the page's; null once removed. */
   subject: PageSubject | null;
   /** A question to put in the input (never sent on its own); `seq` changes with every request. */
-  prompt: { seq: number; text: string } | null;
+  prompt: DockPrompt | null;
   /** The conversation open in the drawer; undefined is a blank new one. */
   conversation: string | undefined;
 }
@@ -91,6 +100,7 @@ function publish() {
 }
 
 function setConversation(id: string | undefined) {
+  if (prompt && 'trends' in prompt) prompt = null;
   conversation = id;
   try {
     if (id === undefined) sessionStorage.removeItem(dockStorageKey);
@@ -117,10 +127,12 @@ export const assistantDock = {
     publish();
   },
   close() {
+    if (prompt && 'trends' in prompt) prompt = null;
     open = false;
     publish();
   },
   toggle() {
+    if (open && prompt && 'trends' in prompt) prompt = null;
     open = !open;
     publish();
   },
@@ -138,6 +150,13 @@ export const assistantDock = {
   },
   /** Opens a conversation in the drawer (undefined: a blank new one); kept for the tab. */
   setConversation,
+  /** Discard the one-shot handoff once its conversation has taken it, including on remount. */
+  takeTrends(request: DockPrompt, id: string | undefined) {
+    if (prompt !== request || id !== conversation || !('trends' in request)) return;
+    prompt = null;
+    publish();
+    return request.trends;
+  },
   /** A conversation was deleted: the drawer lets go of it if it holds it. */
   forgetConversation(id: string) {
     if (conversation === id) setConversation(undefined);
@@ -162,6 +181,20 @@ export function askAssistant(options: { subject?: PageSubject; question?: string
     dismissed = '';
   }
   if (options.question) prompt = { seq: ++seq, text: options.question };
+  open = true;
+  publish();
+}
+
+/** Queue only explicit chart selections, including clicks made while the drawer chunk is loading. */
+export function askAboutTrends(items: TrendAttachment[]) {
+  if (!items.length) return;
+  const pending = new Map(prompt && 'trends' in prompt ? prompt.trends.map(item => [item.key, item]) : []);
+  for (const item of items) {
+    pending.set(item.key, { ...item });
+    if (pending.size > maxFollowups) break; // Keep one extra so the composer can signal overflow.
+  }
+  asked = null;
+  prompt = { seq: ++seq, trends: [...pending.values()] };
   open = true;
   publish();
 }

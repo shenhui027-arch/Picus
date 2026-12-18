@@ -3,7 +3,7 @@ import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Databa
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
+import type { PageSubject, SubjectKind, TrendAttachment } from '../../lib/assistantDock';
 import { formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Popover, Tooltip, useKept } from '../../ui';
@@ -167,19 +167,19 @@ function SubjectChip({ subject, previous, onDismiss, trailing }: { subject: Page
   );
 }
 
-function SelectionChip({ selection, clear }: { selection: FollowupSelection; clear: () => void }) {
+function SelectionChip({ selection, clear }: { selection: FollowupSelection | TrendAttachment; clear: () => void }) {
   const { t } = useTranslation('assistant');
-  const { ref } = selection;
-  const Icon = { table: Table2, chart: ChartLine, component: Boxes, message: Quote }[ref.kind];
+  const ref = 'ref' in selection ? selection.ref : undefined;
+  const Icon = { table: Table2, chart: ChartLine, component: Boxes, message: Quote }[ref?.kind ?? 'chart'];
   const summary = [selection.label, selection.detail].filter(Boolean).join(' · ');
-  const source = [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
+  const source = !ref ? summary : [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
     ref.step_id && t('followup.step', { id: ref.step_id }), summary,
     ref.field && t(`followup.fields.${ref.field}`),
     ref.rows && t('followup.rows', { rows: ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
   return (
     <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
       <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
-      <span className="shrink-0 tabular-nums text-muted">#{ref.message_id}</span>
+      {ref && <span className="shrink-0 tabular-nums text-muted">#{ref.message_id}</span>}
       <Tooltip content={<span className="block max-h-[40dvh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{source}</span>}>
         <span tabIndex={0} className="min-w-0 truncate font-medium">{summary}</span>
       </Tooltip>
@@ -221,6 +221,8 @@ export function Composer({
   lastSubject = null,
   onDismissSubject,
   selections,
+  trends,
+  onRemoveTrend,
   selectionOverflow,
   onRemoveSelection,
   onClearSelections,
@@ -258,6 +260,8 @@ export function Composer({
   lastSubject?: PageSubject | null;
   onDismissSubject?: () => void;
   selections?: FollowupSelection[];
+  trends?: TrendAttachment[];
+  onRemoveTrend?: (key: string) => void;
   selectionOverflow?: boolean;
   onRemoveSelection?: (ref: FollowupRef) => void;
   onClearSelections?: () => void;
@@ -279,9 +283,10 @@ export function Composer({
   const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
   const slashMenuId = useId();
   const sources = useRef<HTMLDivElement>(null);
+  const count = (selections?.length ?? 0) + (trends?.length ?? 0);
   useLayoutEffect(() => {
     if (sources.current) sources.current.scrollTop = sources.current.scrollHeight;
-  }, [selections?.length]);
+  }, [count]);
 
   const model = models.find(item => item.id === settings.modelId);
   const capacity = model ? model.context_window : (usage?.context_window ?? 0);
@@ -354,18 +359,21 @@ export function Composer({
             })} />
           )}
         />
-        {!!selections?.length && (
+        {count > 0 && (
           <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
-            <div ref={sources} aria-label={t('followup.count', { count: selections.length })} role="group"
+            <div ref={sources} aria-label={t('followup.count', { count })} role="group"
               className="flex max-h-[min(84px,16dvh)] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto overscroll-contain p-0.5 [scrollbar-width:thin]">
-              {selections.map(item => (
+              {selections?.map(item => (
                 <SelectionChip key={followupKey(item.ref)} selection={item} clear={() => onRemoveSelection?.(item.ref)} />
               ))}
+              {trends?.map(item => (
+                <SelectionChip key={`trend:${item.key}`} selection={item} clear={() => onRemoveTrend?.(item.key)} />
+              ))}
             </div>
-            {selections.length > 1 && (
+            {count > 1 && (
               <button type="button" onClick={onClearSelections}
                 className="motion-fast min-h-7 shrink-0 rounded px-1 text-xs tabular-nums text-muted transition-colors hover:bg-panel-2 hover:text-fg">
-                {t('followup.clear', { count: selections.length })}
+                {t('followup.clear', { count })}
               </button>
             )}
           </div>
@@ -405,7 +413,7 @@ export function Composer({
             rows={1}
             value={draft}
             disabled={missing}
-            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t(selections?.length ? 'followup.placeholder' : 'composer.placeholder')}
+            placeholder={missing ? t('composer.placeholderOff') : busy && onSteer ? t('composer.placeholderSteer') : t(count ? 'followup.placeholder' : 'composer.placeholder')}
             style={{ outline: 'none' }}
             onChange={event => {
               setDismissedDraft(null);
