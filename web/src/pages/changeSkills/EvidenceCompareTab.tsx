@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { Badge, Button, toast, Tooltip } from '../../ui';
+import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
 import { clockText } from '../terminal/clock';
 import {
@@ -260,19 +261,20 @@ export function EvidenceCompareTab({
 
   useEffect(() => {
     if (!selection) return;
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
     if (selection.kind === 'step') {
       const firstId = [...highlight.eventIds][0];
       if (firstId && leftRef.current) {
         leftRef.current
           .querySelector<HTMLElement>(`[data-event-id="${firstId}"]`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          ?.scrollIntoView({ behavior, block: 'nearest' });
       }
     } else if (selection.kind === 'event') {
       const firstStep = [...highlight.stepIds][0];
       if (firstStep && rightRef.current) {
         rightRef.current
           .querySelector<HTMLElement>(`[data-step-id="${CSS.escape(firstStep)}"]`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          ?.scrollIntoView({ behavior, block: 'nearest' });
       }
     }
   }, [selection, highlight.eventIds, highlight.stepIds]);

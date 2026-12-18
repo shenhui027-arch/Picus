@@ -7,6 +7,7 @@ import { Maximize, Minus, Plus, X } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, Tooltip } from '../../ui';
+import { useColorMode } from '../topology/map/visual';
 import { motionMs, viewMotion } from '../topology/motion';
 import type { Catalog, RunStep, StepStatus } from './api';
 import { NODE_W, type StepNode, type TriggerNode, type WfEdge, type WfNode } from './model';
@@ -106,14 +107,14 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
   return (
     <Card selected={selected} invalid={count > 0} status={status}>
       <Handle type="target" id="in" position={Position.Left} isConnectable={edit} className="wf-handle" />
-      <div className="flex items-center gap-2.5">
+      <div className={`flex items-center gap-2.5 ${step.type === 'condition' ? 'pr-6' : ''}`}>
         <TypeMark type={step.type} />
-        <div className={`min-w-0 flex-1 ${step.type === 'condition' ? 'pr-6' : ''}`}>
+        <div className="min-w-0 flex-1">
           <p className="m-0 truncate text-[13px] font-semibold leading-5">{step.name || t(`type.${step.type}`)}</p>
           <p className="m-0 truncate text-[11px] leading-4 text-muted">{summary}</p>
         </div>
         {pageVersion !== null && (
-          <span className="shrink-0 rounded bg-accent-soft px-1.5 py-px font-mono text-[10px] font-semibold text-accent-text">
+          <span className="shrink-0 rounded bg-accent-soft px-1.5 py-px font-mono text-[11px] font-semibold text-accent-text">
             v{pageVersion}
           </span>
         )}
@@ -124,8 +125,8 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
         <>
           <Handle type="source" id="true" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-true" style={{ top: '30%' }} />
           <Handle type="source" id="false" position={Position.Right} isConnectable={edit} className="wf-handle" style={{ top: '70%' }} />
-          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[30%] -translate-y-1/2 text-[10px] font-semibold leading-none text-ok">{t('branch.true')}</span>
-          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[70%] -translate-y-1/2 text-[10px] font-semibold leading-none text-dim">{t('branch.false')}</span>
+          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[30%] -translate-y-1/2 text-[11px] font-semibold leading-none text-ok">{t('branch.true')}</span>
+          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[70%] -translate-y-1/2 text-[11px] font-semibold leading-none text-muted">{t('branch.false')}</span>
         </>
       ) : (
         <Handle type="source" id="out" position={Position.Right} isConnectable={edit} className="wf-handle" />
@@ -231,6 +232,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, runSkipp
   const edit = mode === 'edit';
   // One value for as long as its parts hold still, so dragging a card re-renders that card and not every other one.
   const state = useMemo<CanvasState>(() => ({ mode, catalog, issues: issues ?? noIssues, runSteps, runSkipped, walked, onDeleteEdge }), [mode, catalog, issues, runSteps, runSkipped, walked, onDeleteEdge]);
+  const colorMode = useColorMode();
   const fit = (duration: number) => fitGraph(flow, box.current, panelOpen ? PANEL_COVER : 0, duration);
 
   // The first fit waits until every card has been measured and the canvas has its size.
@@ -266,7 +268,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, runSkipp
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          colorMode="dark"
+          colorMode={colorMode}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
@@ -288,7 +290,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, runSkipp
           proOptions={{ hideAttribution: true }}
           aria-label={t('canvas.label')}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1} />
           <MiniMap
             pannable zoomable ariaLabel={t('canvas.minimap')} position="bottom-left"
             nodeClassName={node => (node.type === 'trigger' ? 'wf-mm-trigger' : `wf-mm-${(node as StepNode).data.step.type}`)}

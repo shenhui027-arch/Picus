@@ -9,7 +9,7 @@ import { CodeView, parseLines } from './CodeView';
 import { actionLink, RowsSkeleton } from './common';
 import { SymbolsPane } from './SymbolsPane';
 
-const treeRow = 'motion-fast flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-2 text-[13px] text-fg no-underline transition-colors hover:bg-panel-2';
+const treeRow = 'motion-fast flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-2 text-[13px] no-underline transition-colors';
 
 /**
  * One folder of the tree, read when it is opened. Folders on the way to the open file start open.
@@ -38,10 +38,10 @@ function TreeDir({ repo, rev, dir, current, depth }: { repo: number; rev: string
             <Link
               to={codeLink(repo, rev, path)}
               aria-current={path === current ? 'page' : undefined}
-              className={`${treeRow} ${path === current ? 'bg-accent-soft text-accent-fg' : ''}`}
+              className={`${treeRow} ${path === current ? 'bg-selected font-semibold text-accent-text' : 'text-fg hover:bg-panel-2'}`}
               style={{ paddingLeft: 8 + depth * 14 + 18 }}
             >
-              <FileCode2 size={14} aria-hidden className="shrink-0 text-dim" />
+              <FileCode2 size={14} aria-hidden className={path === current ? 'shrink-0 text-accent-fg' : 'shrink-0 text-dim'} />
               <span className="truncate">{entry.name}</span>
             </Link>
           </li>
@@ -63,7 +63,7 @@ function TreeFolder({ repo, rev, path, name, current, depth }: { repo: number; r
   }
   return (
     <li>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`${treeRow} w-full text-left`} style={{ paddingLeft: 8 + depth * 14 }}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`${treeRow} w-full text-left text-fg hover:bg-panel-2`} style={{ paddingLeft: 8 + depth * 14 }}>
         <ChevronRight size={14} aria-hidden className={`motion-fast shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
         <Folder size={14} aria-hidden className="shrink-0 text-dim" />
         <span className="truncate">{name}</span>

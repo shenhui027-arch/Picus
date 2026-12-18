@@ -37,7 +37,7 @@ export function VersionMenu({ workflowID, current, viewing, onView }: { workflow
                 <button
                   type="button" aria-current={shown || undefined}
                   onClick={() => { setOpen(false); onView(item.version); }}
-                  className={`ui-item motion-fast flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors hover:bg-panel-2 ${shown ? 'bg-panel-2' : ''}`}
+                  className={`motion-fast flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors focus-visible:-outline-offset-2 ${shown ? 'bg-selected text-accent-text' : 'hover:bg-panel-2'}`}
                 >
                   <span className="w-8 shrink-0 font-semibold tabular-nums">v{item.version}</span>
                   <span className="min-w-0 flex-1 truncate text-muted">{item.created_by}</span>

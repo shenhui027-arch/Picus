@@ -19,9 +19,8 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
   const revisionId = skill.change_revision ?? 0;
   return (
     <article
-      className={`motion-fast relative flex min-w-0 flex-col gap-2.5 rounded-[10px] border bg-panel px-4 py-3.5 transition-[border-color,background-color,translate]
-        motion-safe:hover:-translate-y-px hover:bg-panel-2/40
-        ${selected ? 'border-accent/70 bg-selected' : 'border-line hover:border-line-strong'}`}
+      className={`motion-fast relative flex min-w-0 flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-[border-color,background-color,translate]
+        ${selected ? 'border-accent-fg bg-selected' : 'border-line bg-panel hover:border-line-strong hover:bg-panel-2/40 motion-safe:hover:-translate-y-px'}`}
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
@@ -29,7 +28,7 @@ function SkillCard({ skill, selected, canViewRevision, onOpen }: { skill: Skill;
             <h2 className="min-w-0 truncate text-[15px] font-semibold leading-[22px]">
               {/* The whole card is the click target; the button is what keyboard and screen readers reach. */}
               <button
-                type="button" onClick={onOpen} aria-label={t('view', { name: title })}
+                type="button" onClick={onOpen} aria-current={selected || undefined} aria-label={t('view', { name: title })}
                 className="text-left after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-fg"
               >
                 {title}

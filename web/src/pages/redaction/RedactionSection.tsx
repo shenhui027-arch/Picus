@@ -230,7 +230,7 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
               <span className="truncate text-[13px] font-medium">{entry ? entry.key : t('custom.new')}</span>
               {entry && changed && <StatusDot tone="accent" size="xs" />}
             </span>
-            {entry && <code className="truncate font-mono text-[11.5px] text-dim">{read.regex}</code>}
+            {entry && <code className="truncate font-mono text-xs text-muted">{read.regex}</code>}
           </span>
         </button>
         {entry && <span className="hidden shrink-0 rounded bg-panel-2 px-1.5 text-[11px] leading-5 text-muted sm:inline">{t(`scope.${read.scope}`)}</span>}
@@ -335,12 +335,12 @@ function PatternForm({ entry, name, onName, nameError, regex, onRegex, scope, on
         <FormRow label={t('fields.samples')} hint={t('samplesHint')} error={samplesError}>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {samples.map((s, i) => (
-              <li key={i} className="flex items-center gap-2 rounded-md bg-panel-2/50 px-2 py-1 font-mono text-[11.5px]">
+              <li key={i} className="flex items-center gap-2 rounded-md bg-panel-2/50 px-2 py-1 font-mono text-xs">
                 <span className="min-w-0 flex-1 truncate text-muted">{s.input}</span>
                 <span className="text-dim">→</span>
                 <span className="min-w-0 flex-1 truncate text-fg">{s.expect}</span>
                 {canEdit && (
-                  <IconButton tone="danger" label={t('removeSample')} onClick={() => onSamples(samples.filter((_, n) => n !== i))} className="!size-5 text-dim">
+                  <IconButton tone="danger" label={t('removeSample')} onClick={() => onSamples(samples.filter((_, n) => n !== i))} size="sm">
                     <X size={11} aria-hidden />
                   </IconButton>
                 )}
