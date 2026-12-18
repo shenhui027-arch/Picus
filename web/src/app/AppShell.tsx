@@ -447,7 +447,7 @@ function NarrowBar({ user }: { user: User }) {
           onClick={event => {
             if ((event.target as Element).closest('a, [data-assistant-trigger]')) setOpen(false);
           }}
-          className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] text-fg shadow-2xl shadow-black/60 outline-none workspace-nav"
+          className="ui-drawer ui-drawer-left fixed inset-y-0 left-0 z-50 h-dvh max-w-[85vw] text-fg shadow-modal outline-none workspace-nav"
         >
           <Dialog.Title className="sr-only">{t('nav.label')}</Dialog.Title>
           <nav aria-label={t('nav.label')} className="flex min-h-0 flex-1 flex-col">

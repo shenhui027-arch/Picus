@@ -1,3 +1,5 @@
+import { getExportChartTheme, PRESENTATION_DARK_THEME } from './exportTheme';
+
 export interface ChartTheme {
   bg: string;
   panel: string;
@@ -20,68 +22,35 @@ export interface ChartTheme {
 
 export const SERIES_VAR_COUNT = 6;
 
-const FALLBACK_SERIES = [
-  '#60a5fa',
-  '#4ade80',
-  '#fbbf24',
-  '#a78bfa',
-  '#f87171',
-  '#2dd4bf',
-];
+const FALLBACK_SERIES = PRESENTATION_DARK_THEME.series;
 
-function cssVar(style: CSSStyleDeclaration, name: string, fallback: string): string {
-  const val = style.getPropertyValue(name).trim();
-  return val || fallback;
-}
-
-/** Reads chart design tokens from computed CSS variables so SVG, uPlot, and ECharts share one palette. */
+/** Resolve colors at the chart, including a light report nested in a dark console. */
 export function readChartTheme(element?: Element | null): ChartTheme {
   if (typeof window === 'undefined' || typeof getComputedStyle !== 'function') {
-    return {
-      bg: '#101112',
-      panel: '#1b1d1f',
-      panel2: '#27292b',
-      line: '#333638',
-      lineStrong: '#505457',
-      text: '#f3f4f3',
-      muted: '#b5b9bd',
-      dim: '#999fa5',
-      accent: '#cefa46',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#f87171',
-      bar: '#3f3f4d',
-      series: [...FALLBACK_SERIES],
-      fontSans: 'Inter, system-ui, sans-serif',
-      fontMono: 'ui-monospace, monospace',
-    };
+    return { ...PRESENTATION_DARK_THEME, series: [...FALLBACK_SERIES] };
   }
-
-  const rootStyle = getComputedStyle(document.documentElement);
-  const elStyle = element ? getComputedStyle(element) : rootStyle;
-
-  const series: string[] = [];
-  for (let i = 0; i < SERIES_VAR_COUNT; i += 1) {
-    series.push(cssVar(rootStyle, `--color-series-${i + 1}`, FALLBACK_SERIES[i]));
-  }
-
+  const node = element ?? document.documentElement;
+  const style = getComputedStyle(node);
+  const light = node.closest('.report-theme-light, [data-theme="light"], [data-picus-theme="light"]');
+  const base = getExportChartTheme(light ? 'light' : 'dark');
+  const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    bg: cssVar(rootStyle, '--color-bg', '#101112'),
-    panel: cssVar(rootStyle, '--color-panel', '#1b1d1f'),
-    panel2: cssVar(rootStyle, '--color-panel-2', '#27292b'),
-    line: cssVar(rootStyle, '--color-line', '#333638'),
-    lineStrong: cssVar(rootStyle, '--color-line-strong', '#505457'),
-    text: cssVar(rootStyle, '--color-fg', '#f3f4f3'),
-    muted: cssVar(rootStyle, '--color-muted', '#b5b9bd'),
-    dim: cssVar(rootStyle, '--color-dim', '#999fa5'),
-    accent: cssVar(rootStyle, '--color-accent-fg', '#cefa46'),
-    ok: cssVar(rootStyle, '--color-ok', '#4ade80'),
-    warn: cssVar(rootStyle, '--color-warn', '#fbbf24'),
-    danger: cssVar(rootStyle, '--color-bad', '#f87171'),
-    bar: cssVar(rootStyle, '--color-bar', '#3f3f4d'),
-    series,
-    fontSans: elStyle.fontFamily || cssVar(rootStyle, '--font-sans', 'Inter, system-ui, sans-serif'),
-    fontMono: cssVar(rootStyle, '--font-mono', 'ui-monospace, monospace'),
+    bg: token('--color-bg', base.bg),
+    panel: token('--color-panel', base.panel),
+    panel2: token('--color-panel-2', base.panel2),
+    line: token('--color-line', base.line),
+    lineStrong: token('--color-line-strong', base.lineStrong),
+    text: token('--color-fg', base.text),
+    muted: token('--color-muted', base.muted),
+    dim: token('--color-dim', base.dim),
+    accent: token('--color-accent-fg', base.accent),
+    ok: token('--color-ok', base.ok),
+    warn: token('--color-warn', base.warn),
+    danger: token('--color-bad', base.danger),
+    bar: token('--color-bar', base.bar),
+    series: base.series.map((color, i) => token(`--color-series-${i + 1}`, color)),
+    fontSans: style.fontFamily || token('--font-sans', base.fontSans),
+    fontMono: token('--font-mono', base.fontMono),
   };
 }
 

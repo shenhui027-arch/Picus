@@ -76,14 +76,16 @@ export function EChart({
       const first = !instanceRef.current;
       instanceRef.current ??= init(hostRef.current, undefined, { renderer: 'svg' });
       const reduced = prefersReducedMotion();
+      const motion = getComputedStyle(hostRef.current);
+      const duration = (name: string) => parseFloat(motion.getPropertyValue(name)) || 0;
       instanceRef.current.setOption(
         {
-          animation: !reduced,
-          animationDuration: reduced || !first ? 0 : 640,
+          animationDuration: reduced || !first ? 0 : duration('--picus-slow'),
           animationEasing: 'cubicOut',
-          animationDurationUpdate: reduced ? 0 : 300,
+          animationDurationUpdate: reduced ? 0 : duration('--picus-base'),
           animationEasingUpdate: 'cubicOut',
           ...option,
+          animation: !reduced && option.animation !== false,
           ...(brushing && option.legend ? { legend: { ...option.legend, selected: scatterLegend.current } } : {}),
         },
         { notMerge: true },

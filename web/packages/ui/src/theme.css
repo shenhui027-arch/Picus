@@ -30,5 +30,6 @@
   :where(.picus-ui) {
     --picus-fast: 0ms;
     --picus-base: 0ms;
+    --picus-slow: 0ms;
   }
 }

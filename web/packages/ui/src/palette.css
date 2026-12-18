@@ -57,6 +57,7 @@
   --picus-bubble: #e5e6eb;
   --picus-mark: color-mix(in srgb, var(--picus-primary) 13%, white);
   --picus-scrim: rgb(16 17 23 / 32%);
+  --picus-shadow-node: inset 0 1px 0 rgb(255 255 255 / 90%), 0 1px 3px rgb(16 17 23 / 8%);
   --picus-shadow-float: 0 2px 5px rgb(24 24 32 / 5%), 0 12px 36px rgb(24 24 32 / 11%);
   --picus-shadow-modal: 0 10px 22px rgb(24 24 32 / 8%), 0 32px 88px rgb(24 24 32 / 16%);
   --picus-bar: #686a72;
@@ -172,8 +173,9 @@
   --picus-code-bg: #0c0d0d;
   --picus-code-fg: #e1e5e0;
   --picus-bubble: #292c2c;
-  --picus-on-accent: #171d08;
+  --picus-on-accent: var(--picus-ink);
   --picus-scrim: rgb(4 6 5 / 62%);
+  --picus-shadow-node: inset 0 1px 0 rgb(255 255 255 / 4.5%), 0 1px 3px rgb(0 0 0 / 42%);
   --picus-shadow-float: 0 3px 8px rgb(0 0 0 / 18%), 0 14px 36px rgb(0 0 0 / 28%);
   --picus-shadow-modal: 0 12px 32px rgb(0 0 0 / 20%), 0 32px 88px rgb(0 0 0 / 36%);
   --picus-series-1: #85baff;

@@ -219,7 +219,7 @@
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
-  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; transition-delay: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
 }
 
 /* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
@@ -232,8 +232,8 @@
 @keyframes chart-ring-in { from { opacity: 0; transform: rotate(-90deg) scale(0.9); } to { opacity: 1; transform: none; } }
 @keyframes chart-bar-in { from { transform: scaleX(0); } to { transform: none; } }
 @media (prefers-reduced-motion: no-preference) {
-  .chart-ring-enter { animation: chart-ring-in 520ms var(--ease-smooth) both; }
-  .chart-bar-enter { transform-origin: left center; animation: chart-bar-in 520ms var(--ease-smooth) both; }
+  .chart-ring-enter { animation: chart-ring-in var(--motion-slow) var(--ease-smooth) both; }
+  .chart-bar-enter { transform-origin: left center; animation: chart-bar-in var(--motion-slow) var(--ease-smooth) both; }
 }
 
 html,
@@ -539,8 +539,8 @@ body {
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
 @keyframes ui-drawer-in { from { opacity: 0; transform: translateX(16px); } }
 @keyframes ui-drawer-out { to { opacity: 0; transform: translateX(12px); } }
-@keyframes ui-drawer-left-in { from { transform: translateX(-100%); } }
-@keyframes ui-drawer-left-out { to { transform: translateX(-100%); } }
+@keyframes ui-drawer-left-in { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes ui-drawer-left-out { to { opacity: 0; transform: translateX(-12px); } }
 
 .ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
 .ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
@@ -766,14 +766,14 @@ body {
    opens and closes: the width eases, the page gives way and takes the room back in step, and the
    panel, held to the column's right edge, rides out with it. The column is hidden after the
    dock-out animation (or a timer, for a page in the background, where animations do not run). */
-@keyframes dock-in { from { opacity: 0.5; transform: translateX(100%); } }
-@keyframes dock-out { to { opacity: 0.5; transform: translateX(100%); } }
-@keyframes dock-fade-in { from { opacity: 0.4; } }
-@keyframes dock-fade-out { to { opacity: 0.4; } }
+@keyframes dock-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes dock-out { to { opacity: 0; transform: translateX(12px); } }
+@keyframes dock-fade-in { from { opacity: 0; } }
+@keyframes dock-fade-out { to { opacity: 0; } }
 .assistant-dock[data-state='open'] { animation: dock-in var(--motion-slow) var(--ease-smooth) both; }
-.assistant-dock[data-state='closed'] { animation: dock-out var(--motion-slow) var(--ease-smooth) both; }
+.assistant-dock[data-state='closed'] { pointer-events: none; animation: dock-out var(--motion-base) ease-in both; }
 @media (width >= 1600px) {
-  .assistant-column { transition: width var(--motion-slow) var(--ease-smooth); }
+  .assistant-column { transition: width var(--motion-base) var(--ease-smooth); }
   @starting-style { .assistant-column { width: 0; } }
   .assistant-dock[data-state='open'] { animation-name: dock-fade-in; }
   .assistant-dock[data-state='closed'] { animation-name: dock-fade-out; }
