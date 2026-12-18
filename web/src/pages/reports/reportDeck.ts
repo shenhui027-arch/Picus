@@ -386,7 +386,7 @@ function deriveFigureNotes(
           if (notes.length >= 3) break;
           const label = (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '';
           const val = pair.field
-            ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn)
+            ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn, '—', t.isTraditional)
             : formatPercentLiteral(pair.text || '—');
           if (label) {
             pushNote(notes, t.isEn ? `${label}: ${val}` : `${label}：${val}`, pageTitle);
@@ -426,7 +426,7 @@ function deriveFigureNotes(
       pushNote(
         notes,
         t.tr('deck.noteThreshold', {
-          value: formatDocMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t.isEn),
+          value: formatDocMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t.isEn, '—', t.isTraditional),
         }),
         pageTitle,
       );
@@ -446,8 +446,8 @@ function deriveFigureNotes(
           notes,
           t.tr('deck.notePeakLatest', {
             name,
-            peak: formatDocMetric(peak, unit, t.isEn),
-            latest: formatDocMetric(latest, unit, t.isEn),
+            peak: formatDocMetric(peak, unit, t.isEn, '—', t.isTraditional),
+            latest: formatDocMetric(latest, unit, t.isEn, '—', t.isTraditional),
           }),
           pageTitle,
         );
@@ -461,7 +461,7 @@ function deriveFigureNotes(
         notes,
         t.tr('deck.noteTopCategory', {
           name: best.label,
-          value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn),
+          value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
           count: chart.categories.length,
         }),
         pageTitle,
@@ -530,7 +530,7 @@ function deriveTableSummaryNotes(
           notes,
           t.tr('deck.tableTopItem', {
             name: top.label,
-            value: formatDocMetric(top.value, top.unit, t.isEn),
+            value: formatDocMetric(top.value, top.unit, t.isEn, '—', t.isTraditional),
           }),
           pageTitle,
           3,
@@ -547,7 +547,7 @@ function deriveTableSummaryNotes(
         notes,
         t.tr('deck.tableTopItem', {
           name,
-          value: formatDocMetric(slow.duration_ms, 'ms', t.isEn),
+          value: formatDocMetric(slow.duration_ms, 'ms', t.isEn, '—', t.isTraditional),
         }),
         pageTitle,
         3,
@@ -609,11 +609,11 @@ function heroKpisFor(block: ResolvedBlock, t: ReturnType<typeof createReportTran
     const items = ((block.data ?? {}) as ComparisonBlockData).items ?? [];
     if (items.length === 0 || items.length > HERO_MAX_ITEMS) return undefined;
     return items.map(item => {
-      const before = formatDocMetric(item.before?.value, item.before?.unit, t.isEn);
+      const before = formatDocMetric(item.before?.value, item.before?.unit, t.isEn, '—', t.isTraditional);
       const tone = item.tone === 'ok' || item.tone === 'bad' ? item.tone : 'neutral';
       return {
         label: (item.label_key ? t.tr(item.label_key, undefined, item.label) : item.label) || '—',
-        value: formatDocMetric(item.after?.value, item.after?.unit, t.isEn),
+        value: formatDocMetric(item.after?.value, item.after?.unit, t.isEn, '—', t.isTraditional),
         compare: [`${t.tr('doc.table.before')} ${before}`, item.change !== undefined ? formatRelativePercent(item.change) : '']
           .filter(Boolean)
           .join(' · '),
@@ -626,7 +626,7 @@ function heroKpisFor(block: ResolvedBlock, t: ReturnType<typeof createReportTran
     if (pairs.length === 0 || pairs.length > HERO_MAX_ITEMS) return undefined;
     const kpis = pairs.map(pair => ({
       label: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
-      value: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : formatPercentLiteral(pair.text || '—'),
+      value: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn, '—', t.isTraditional) : formatPercentLiteral(pair.text || '—'),
       compare: '',
       tone: 'neutral' as const,
     }));
@@ -651,9 +651,9 @@ function formatCellSummary(
     return formatAbsDateTime(val, tz) || '—';
   }
   if (typeof val === 'number') {
-    if (colKey === 'error_rate') return formatDocMetric(val, val > 1 ? '%' : 'ratio', t.isEn);
-    if (colKey === 'p99_seconds') return formatDocMetric(val, 's', t.isEn);
-    return formatDocMetric(val, undefined, t.isEn);
+    if (colKey === 'error_rate') return formatDocMetric(val, val > 1 ? '%' : 'ratio', t.isEn, '—', t.isTraditional);
+    if (colKey === 'p99_seconds') return formatDocMetric(val, 's', t.isEn, '—', t.isTraditional);
+    return formatDocMetric(val, undefined, t.isEn, '—', t.isTraditional);
   }
   if (typeof val === 'boolean') return t.tr(val ? 'table.yes' : 'table.no');
   const raw = formatPercentLiteral(String(val));
@@ -769,7 +769,7 @@ function sliceRowsForDeck(
       const valItem = item as ValueRankingItem;
       return {
         title: valItem.label,
-        body: formatDocMetric(valItem.value, valItem.unit, t.isEn),
+        body: formatDocMetric(valItem.value, valItem.unit, t.isEn, '—', t.isTraditional),
       };
     });
     return {
@@ -792,7 +792,7 @@ function sliceRowsForDeck(
     const totalRows = items.length;
     const allRowSummaries = items.map(item => ({
       title: (item.label_key ? t.tr(item.label_key, undefined, item.label) : item.label) || '—',
-      body: `${formatDocMetric(item.before?.value, item.before?.unit, t.isEn)} → ${formatDocMetric(item.after?.value, item.after?.unit, t.isEn)}`,
+      body: `${formatDocMetric(item.before?.value, item.before?.unit, t.isEn, '—', t.isTraditional)} → ${formatDocMetric(item.after?.value, item.after?.unit, t.isEn, '—', t.isTraditional)}`,
     }));
     return {
       block: { ...block, truncated: false, data: { ...cmp, items: items.slice(0, shownRows) } },
@@ -893,14 +893,14 @@ function sliceRowsForDeck(
     const kv = data as KvBlockData;
     const pairs = kv.pairs ?? [];
     const rowHeights = pairs.slice(0, maxRows).map(pair => {
-      const valText = pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : pair.text || '';
+      const valText = pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn, '—', t.isTraditional) : pair.text || '';
       return Math.max(DECK_ROW_MIN_PX, 24 + wrappedLines(valText, 880) * 24);
     });
     const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
     const totalRows = pairs.length;
     const allRowSummaries = pairs.map(pair => ({
       title: (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '—',
-      body: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn) : formatPercentLiteral(pair.text || '—'),
+      body: pair.field ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn, '—', t.isTraditional) : formatPercentLiteral(pair.text || '—'),
     }));
     return {
       block: { ...block, truncated: false, data: { ...kv, pairs: pairs.slice(0, shownRows) } },
@@ -921,7 +921,7 @@ function sliceRowsForDeck(
     const totalRows = Math.max(rows.length, typeof wf.total === 'number' ? wf.total : 0);
     const allRowSummaries = rows.map(row => ({
       title: [row.service, row.operation || row.label].filter(Boolean).join(' · ') || String(row.id ?? 'span'),
-      body: formatDocMetric(row.duration_ms, 'ms', t.isEn),
+      body: formatDocMetric(row.duration_ms, 'ms', t.isEn, '—', t.isTraditional),
     }));
     return {
       block: {
@@ -959,7 +959,7 @@ function sliceRowsForDeck(
     const totalRows = items.length;
     const allRowSummaries = items.map(item => ({
       title: (item.label_key ? t.tr(item.label_key, item.label_params, item.label) : item.label) || item.pick,
-      body: formatDocMetric(item.value, item.unit, t.isEn),
+      body: formatDocMetric(item.value, item.unit, t.isEn, '—', t.isTraditional),
     }));
     return {
       block: { ...block, truncated: false, data: { ...st, items: items.slice(0, shownRows) } },

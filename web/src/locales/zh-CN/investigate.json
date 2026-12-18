@@ -206,7 +206,7 @@
     "rejectSubmit": "确认驳回",
     "cancel": "取消",
     "note": "备注（可选）",
-    "someone": "有人",
+    "someone": "操作人员",
     "noteSuffix": "：{{note}}",
     "confirmedBy": "<name>{{name}}</name> 于 {{when}} 确认",
     "rejectedBy": "<name>{{name}}</name> 于 {{when}} 否定了该根因",

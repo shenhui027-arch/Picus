@@ -112,6 +112,7 @@
     "noMatch": "没有符合条件的服务",
     "clearFilters": "清除筛选",
     "noTraced": "只发现了组件，未观测到服务调用链指标",
+    "filterButton": "筛选",
     "namespaceFilter": "命名空间筛选",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 个实例",

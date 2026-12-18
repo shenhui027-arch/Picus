@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { escapeXml } from '../../../lib/format';
 import type { MapStatus } from './api';
 import { layoutArch, type ArchBlock, type ArchLayout, type ArchModel, type ArchRow } from './archModel';
 import {
@@ -70,15 +71,6 @@ function hostLegendRows(arch: ArchLayout, width: number): string[] {
   }
   if (row) rows.push(row);
   return rows;
-}
-
-function escapeXml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function stripOuterSvg(markup: string): string {

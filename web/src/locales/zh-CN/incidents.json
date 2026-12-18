@@ -185,6 +185,7 @@
     "alerts_other": "{{count}} 条告警",
     "startedAt": "{{time}} 开始",
     "calm": "没有处理中的事件",
+    "calmHint": "当前筛选仍为处理中，以下暂列最近记录",
     "recent": "最近的事件",
     "unknownInvestigation": "调查状态读取失败",
     "reset": "重置筛选",

@@ -934,6 +934,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             const hasLeadChart = Boolean(page.leadFigure);
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="summary"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1032,6 +1033,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             const rowsPerCol = isTwoCol ? Math.ceil(page.items.length / 2) : page.items.length;
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="agenda"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1061,6 +1063,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             const single = page.figures[0];
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="figure"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1165,6 +1168,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="table"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1263,6 +1267,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
             const rows = Math.max(...page.cells.map(cell => cell.row + cell.rowSpan - 1));
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="board"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1318,6 +1323,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               : page.section;
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="log"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1344,6 +1350,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
           if (page.kind === 'actions') {
             return (
               <DeckContentShell
+                key={`slide-${pageNumber}`}
                 kind="actions"
                 rhythm={page.rhythm}
                 pageNumber={pageNumber}
@@ -1397,6 +1404,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
 
           return (
             <DeckContentShell
+              key={`slide-${pageNumber}`}
               kind="appendix"
               rhythm={page.rhythm}
               pageNumber={pageNumber}

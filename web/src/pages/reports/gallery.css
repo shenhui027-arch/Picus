@@ -6,7 +6,7 @@
   color: var(--color-dim);
   font-size: 12px;
   line-height: 18px;
-  font-weight: 450;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .gallery-navigation [data-state="active"] .gallery-count { color: var(--color-accent-fg); }

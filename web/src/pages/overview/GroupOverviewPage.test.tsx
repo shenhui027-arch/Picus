@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { navCountsKey, type NavCountEntry } from '../../app/navApi';
 import common from '../../locales/en/common.json';
+import devices from '../../locales/en/devices.json';
 import home from '../../locales/en/home.json';
 import { TooltipProvider } from '../../ui';
 import { serviceEntriesQuery } from '../devices/api';
@@ -18,7 +19,7 @@ import { GroupOverviewPage } from './GroupOverviewPage';
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 
 const i18n = createInstance();
-await i18n.init({ lng: 'en', defaultNS: 'common', resources: { en: { common, home } } });
+await i18n.init({ lng: 'en', defaultNS: 'common', resources: { en: { common, devices, home } } });
 
 function render(
   group: 'observe' | 'assets' | 'automation',
@@ -77,10 +78,13 @@ it('uses server severity counts while limiting the incident preview to four dril
 });
 
 it('retains asset navigation when a previously counted host is absent from the inventory', () => {
-  const devices = { state: 'ok', counts: { hosts: 1, total: 1 } } as const;
-  const html = render('assets', { devices }, 'viewer', client => client.setQueryData(['devices'], { items: [], total: 0 }));
+  const devicesEntry = { state: 'ok', counts: { hosts: 1, total: 1 } } as const;
+  const html = render('assets', { devices: devicesEntry }, 'viewer', client => client.setQueryData(['devices'], { items: [], total: 0 }));
   expect(html).toContain('role="status"');
-  expect(html.match(/href="\/devices"/g)).toHaveLength(2);
+  expect(html).toContain('href="/assets"');
+  expect(html).toContain('href="/devices/middleware"');
+  expect(html).toContain('href="/kube"');
+  expect(html.match(/href="\/devices"/g)).toHaveLength(3);
 });
 
 it('does not report an inspection without samples as healthy', () => {

@@ -109,12 +109,12 @@ function Row({ window, open, showActions, onToggle, onEnd }: { window: TerminalW
       </Td>
       <Td className="max-w-0">
         <span className="block truncate font-mono text-xs font-medium text-fg">{window.device_name}</span>
-        <Tooltip content={window.reason}><span tabIndex={0} className="block truncate text-xs text-dim">{window.reason}</span></Tooltip>
+        <Tooltip content={window.reason}><span tabIndex={0} data-row-tooltip="" className="block truncate text-xs text-dim">{window.reason}</span></Tooltip>
       </Td>
       <Td className="whitespace-nowrap text-fg">{window.user_display_name || window.username}</Td>
-      <Td className="whitespace-nowrap text-muted">{window.approved_by || '—'}</Td>
-      <Td className="whitespace-nowrap">{window.login_user || window.root ? <Identity root={window.root} user={window.login_user} size="sm" /> : <span className="text-dim">—</span>}</Td>
-      <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} />{!window.upload && !window.download && <span className="text-dim">—</span>}</Td>
+      <Td className="whitespace-nowrap text-muted">{window.approved_by || null}</Td>
+      <Td className="whitespace-nowrap">{window.login_user || window.root ? <Identity root={window.root} user={window.login_user} size="sm" /> : null}</Td>
+      <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} /></Td>
       <Td className="whitespace-nowrap text-muted">
         <span className="block tabular-nums">{formatWindowRange(window.starts_at, windowEnd(window), timezone)}</span>
         {active && <Remaining window={window} />}

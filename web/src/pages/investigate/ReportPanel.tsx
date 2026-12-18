@@ -93,7 +93,7 @@ import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence, parseStep } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
 import { PastCases } from './PastCases';
-import { CandidateLink, RcaCandidates, RcaEvidence, type CandidatesData } from './RcaEvidence';
+import { CandidateLink, RcaCandidates, RcaEvidence, useSiteTimes, type CandidatesData } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
 import { evidenceQuery, evidenceRecord, reportCitation } from './reportEvidence';
 import { reportAddress } from './reportAddress';
@@ -231,6 +231,7 @@ function EvidenceRows({
   const { t } = useTranslation('investigate');
   const readableTool = useToolDisplayName();
   const { t: tReports } = useTranslation('reports');
+  const siteTimes = useSiteTimes();
   const target = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<number | null>(null);
   useEffect(() => {
@@ -250,6 +251,7 @@ function EvidenceRows({
       {entries.map(({ item, index, state }) => {
         const isHighlighted = item.ref === highlightedRef?.ref;
         const toolLabel = readableTool(item.tool);
+        const findingText = siteTimes(item.finding);
 
         return (
           <li
@@ -258,7 +260,7 @@ function EvidenceRows({
             className={cx('investigation-evidence-row', isHighlighted && 'bg-selected')}
           >
             <div className="investigation-evidence-meta">
-              {item.ref && <InvestigateCitationChip code={item.ref} citedText={item.finding} />}
+              {item.ref && <InvestigateCitationChip code={item.ref} citedText={findingText} />}
             </div>
             <Dialog open={inspecting === index} onOpenChange={open => setInspecting(open ? index : null)}>
               <DialogTrigger asChild>
@@ -280,7 +282,7 @@ function EvidenceRows({
                     </Tooltip>
                   </span>
                   <span className="investigation-finding-text line-clamp-2 print:line-clamp-none">
-                    {item.finding || tReports('evidence.noFinding')}
+                    {findingText || tReports('evidence.noFinding')}
                   </span>
                   <ChevronRight size={15} aria-hidden className="shrink-0 text-dim" />
                 </button>
@@ -289,7 +291,7 @@ function EvidenceRows({
                 <div className="investigation-dialog-body ui-scroll">
                   {item.step_id > 0 ? <StepDetail reportId={report.id} item={item} /> : (
                     <>
-                      <p>{item.finding}</p>
+                      <p>{findingText}</p>
                       <p className="mt-2 text-[13px] text-warn">{tReports('blocks.summaryOnly')} · {t('stepMissing')}</p>
                     </>
                   )}
@@ -365,9 +367,10 @@ const EvidenceSection = memo(function EvidenceSection({
 
 function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: string[]; open: boolean; onOpenChange: (value: boolean) => void }) {
   const { t } = useTranslation('investigate');
+  const siteTimes = useSiteTimes();
   const system = report.system_gaps ?? [];
   const total = gaps.length + system.length;
-  const preview = gaps[0] ?? (system[0] ? systemGapText(system[0], t) : '');
+  const preview = siteTimes(gaps[0]) ?? (system[0] ? systemGapText(system[0], t) : '');
   return (
     <Disclosure
       className="investigation-gaps"
@@ -379,7 +382,7 @@ function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: 
       <div className="text-[13px] leading-5 text-fg">
         <Truncated report={report} field="gaps" />
         <ul className="m-0 flex list-disc flex-col gap-1.5 pl-5 marker:text-warn">
-          {gaps.map((gap, index) => <li key={index} className="whitespace-pre-wrap"><CitedText text={gap} /><Truncated report={report} field={`gaps[${index}]`} /></li>)}
+          {gaps.map((gap, index) => <li key={index} className="whitespace-pre-wrap"><CitedText text={siteTimes(gap) ?? ''} /><Truncated report={report} field={`gaps[${index}]`} /></li>)}
           {system.map((gap, index) => <li key={`system-${index}`}>{systemGapText(gap, t)}</li>)}
         </ul>
       </div>
@@ -663,6 +666,7 @@ function ReportView({
   const { t: tReports } = useTranslation('reports');
   const reasonOf = useReason();
   const timezone = useTimezone();
+  const siteTimes = useSiteTimes();
   const historical = latestId !== report.id;
   const { state, search } = useLocation();
   const mapHref = incidentTopologyHref(incidentId, new URLSearchParams(search));
@@ -813,13 +817,13 @@ function ReportView({
   // A query window is not evidence of when the fault started.
   const timeline = snapshotTimelineBlock?.data as TimelineBlockData | undefined;
 
-  const conclusionFullText = hasRootCause ? report.root_cause : noFault;
+  const conclusionFullText = siteTimes(hasRootCause ? report.root_cause : noFault) ?? '';
   const cited = useMemo(
     () => extractInlineRefs([report.headline, conclusionFullText].filter(Boolean).join(' ')).refs,
     [report.headline, conclusionFullText],
   );
   const conclusionBody = report.manual_root_cause ? conclusionFullText : extractInlineRefs(conclusionFullText ?? '').clean;
-  const headline = extractInlineRefs(report.headline ?? '').clean;
+  const headline = extractInlineRefs(siteTimes(report.headline) ?? '').clean;
   const first = [...conclusionBody.split(/(?<=。)|\n/)[0].trim()];
   const conclusionHeadline = headline || (first.length > 100 ? first.slice(0, 99).join('') + '…' : first.join(''));
   const showBody = Boolean(conclusionBody && conclusionBody !== conclusionHeadline);
@@ -885,7 +889,7 @@ function ReportView({
             {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           </div>
           <div className="investigation-tools">
-            {ran && <InvestigationProcess report={report} actionHost={actionHost} onStepsChange={setProcessSteps} />}
+            {ran && <InvestigationProcess report={report} onStepsChange={setProcessSteps} />}
             {latestId && history.length > 1
               ? <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />
               : <span className="text-xs tabular-nums text-muted">#{report.id}</span>}
@@ -1030,7 +1034,7 @@ function ReportView({
                 {complete && !hasFinding && <p className="text-muted">{t('panel.missingConclusion')}</p>}
                 {groupNote}
                 {reportMeta}
-                {(showReview || hasTopology || ((!hasFinding || !actionHost) && report.object) || rankedCandidates.length > 0 || refuted) && (
+                {(showReview || (!actionHost && (hasTopology || report.object)) || (!hasFinding && report.object) || rankedCandidates.length > 0 || refuted) && (
                   <div id={showReview ? 'inv-review' : undefined} tabIndex={showReview ? -1 : undefined} className="investigation-review">
                     {showReview && (canRecord ? (
                       <Button size="sm" aria-haspopup="dialog" onClick={() => { record.reset(); setReviewing('manual'); }}>
@@ -1054,15 +1058,15 @@ function ReportView({
                         {t('rca.refuted')}
                       </button>
                     )}
-                    {hasTopology ? (
+                    {!actionHost && (hasTopology ? (
                       <Button size="sm" className="investigation-topology" onClick={() => scrollToSection('inv-topology')}>
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Button>
-                    ) : !actionHost && report.object && (
+                    ) : report.object && (
                       <Link to={mapHref} className={cx(buttonClass({ size: 'sm' }), 'investigation-topology')}>
                         <Network size={14} aria-hidden />{t('panel.viewTopology')}
                       </Link>
-                    )}
+                    ))}
                   </div>
                 )}
                 {showReview && reviewing && (reviewing === 'manual' ? canRecord : needsReview) && (

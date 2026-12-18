@@ -39,7 +39,7 @@ export function SettingsPage() {
             {sections.map((section, index) => (
               <Fragment key={section.path}>
                 {section.group !== sections[index - 1]?.group && <DropdownMenuLabel className="py-1">{t(`groups.${section.group}`)}</DropdownMenuLabel>}
-                <DropdownMenuItem asChild className="min-h-10 aria-[current=page]:font-semibold aria-[current=page]:text-accent-fg">
+                <DropdownMenuItem asChild className="min-h-10 aria-[current=page]:font-semibold aria-[current=page]:text-fg">
                   <NavLink to={`/settings/${section.path}`}>
                     {t(section.label)}
                     {section === current && <Check size={15} aria-hidden className="ml-auto" />}
@@ -64,8 +64,8 @@ export function SettingsPage() {
               <NavLink
                 to={`/settings/${section.path}`}
                 className={({ isActive }) => cx(
-                  'motion-fast flex min-h-9 shrink-0 items-center rounded-lg px-2.5 py-1 text-sm transition-colors',
-                  isActive ? 'bg-accent-soft font-semibold text-accent-text' : 'text-muted hover:bg-panel hover:text-fg',
+                  'motion-fast flex min-h-9 shrink-0 items-center rounded-lg border px-2.5 py-1 text-sm transition-colors',
+                  isActive ? 'border-line bg-panel font-semibold text-fg shadow-xs' : 'border-transparent text-muted hover:bg-panel hover:text-fg',
                 )}
               >
                 {t(section.label)}

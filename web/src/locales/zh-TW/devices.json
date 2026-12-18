@@ -1,5 +1,6 @@
 {
   "title": "裝置與中介軟體",
+  "hubTitle": "資產中心",
   "snapshot": "快照時間",
   "enroll": "接入新機器",
   "edgeRuntime": {
@@ -124,9 +125,18 @@
     "historicalHint": "僅顯示上次記錄，無法確認容器當前狀態。"
   },
   "tabs": {
-    "label": "裝置類型",
+    "label": "資產檢視",
+    "overview": "總覽",
     "hosts": "主機",
-    "middleware": "資料庫與中介軟體"
+    "middleware": "中介軟體",
+    "clusters": "叢集"
+  },
+  "summary": {
+    "cores_one": "{{count}} 核",
+    "cores_other": "{{count}} 核",
+    "memory": "{{size}} 記憶體",
+    "disks_one": "{{count}} 塊磁碟",
+    "disks_other": "{{count}} 塊磁碟"
   },
   "filters": {
     "searchLabel": "搜尋主機",
@@ -186,13 +196,6 @@
     "close": "關閉詳情",
     "offline": "Edge 離線，當前用量不可用",
     "noMetrics": "暫無資源指標"
-  },
-  "summary": {
-    "cores_one": "{{count}} 核",
-    "cores_other": "{{count}} 核",
-    "memory": "{{size}} 記憶體",
-    "disks_one": "{{count}} 塊磁碟",
-    "disks_other": "{{count}} 塊磁碟"
   },
   "info": {
     "os": "作業系統",

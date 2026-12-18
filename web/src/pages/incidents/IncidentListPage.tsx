@@ -401,7 +401,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </Tooltip>
         </Td>
         <Td className={wide}>
-          {analysis ?? <span className="text-dim">—</span>}
+          {analysis ?? null}
         </Td>
       </Tr>
     );
@@ -511,13 +511,16 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             )}
             {calm && (
               <>
-                <p className="m-0 flex items-center gap-2 border-b border-panel-2 px-4 py-3 text-[13px] text-muted">
-                  <History size={15} aria-hidden />
-                  {t('list.calm')}
+                <div className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-panel-2/40 px-4 py-2.5 text-[13px] text-muted">
+                  <History size={15} aria-hidden className="shrink-0" />
+                  <span className="font-medium text-fg">{t('list.calm')}</span>
                   {(recent.data?.total ?? 0) > 0 && (
-                    <Button size="sm" variant="ghost" className="ml-auto" onClick={() => update({ status: 'all', page: '' })}>{t('list.showAll')}</Button>
+                    <>
+                      <span className="text-xs text-dim">· {t('list.calmHint')}</span>
+                      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => update({ status: 'all', page: '' })}>{t('list.showAll')}</Button>
+                    </>
                   )}
-                </p>
+                </div>
                 {recent.data?.total === 0 && <EmptyState icon={<History size={20} />} title={t('list.empty')} />}
                 {recent.isPending && <SkeletonRows rows={3} label={t('list.loading')} />}
                 {recent.isError && !recent.data && (

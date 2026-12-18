@@ -182,14 +182,28 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
             const id = point.trace.trace_id;
             const failed = point.trace.error_count > 0;
             const lit = id === activeId;
+            const entry = point.trace.root_service || point.trace.root_name
+              ? `${point.trace.root_service} · ${point.trace.root_name}`
+              : t('traces.list.rootPending');
             return (
               <g
                 key={id}
-                className="scatter-in cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-label={`${entry} · ${formatDuration(point.trace.duration_ms)}`}
+                className="scatter-in cursor-pointer outline-none focus-visible:outline-none"
                 style={{ '--d': `${Math.round(((point.x - layout.plot.left) / Math.max(1, layout.plot.right - layout.plot.left)) * 360)}ms` } as CSSProperties}
                 onMouseEnter={() => onActive?.(id)}
                 onMouseLeave={() => onActive?.(null)}
+                onFocus={() => onActive?.(id)}
+                onBlur={() => onActive?.(null)}
                 onClick={() => onSelect(id)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onSelect(id);
+                  }
+                }}
               >
                 {/* A wider invisible target: the smallest dots are hard to hit. */}
                 <circle cx={point.x} cy={point.y} r={Math.max(point.r + 3, 9)} fill="transparent" />

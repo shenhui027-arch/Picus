@@ -15,7 +15,7 @@
     flex-wrap: wrap;
     gap: 8px 16px;
   }
-  .watch-heading h1 { font-size: 24px; line-height: 32px; font-weight: 650; letter-spacing: -.02em; }
+  .watch-heading h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; }
   .watch-refresh, .watch-refresh > span, .watch-condition, .watch-actions, .watch-metric-name {
     display: flex;
     align-items: center;
@@ -115,7 +115,7 @@
   .watch-preview:is([aria-pressed="true"], :hover, :focus-visible) { color: var(--color-accent-fg); }
   .watch-row:has(.watch-preview:focus-visible) { outline: 2px solid var(--color-accent-fg); outline-offset: -2px; }
   .watch-subject { position: relative; z-index: 1; display: grid; min-width: 0; overflow-wrap: anywhere; border-radius: 4px; }
-  .watch-subject > :first-child { font-size: 13px; line-height: 20px; font-weight: 550; }
+  .watch-subject > :first-child { font-size: 13px; line-height: 20px; font-weight: 600; }
   .watch-subject:is(:hover, :focus-visible) > :first-child { color: var(--color-accent-fg); text-decoration: underline; text-underline-offset: 3px; }
   .watch-subject > :last-child, .watch-duration { color: var(--color-muted); }
   .watch-duration { overflow-wrap: anywhere; }

@@ -113,24 +113,21 @@ function WorkflowCard({
   return (
     <article
       {...rowProps}
-      onClick={onOpen}
-      onKeyDown={event => {
-        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
-      tabIndex={0}
-      data-quiet-focus
-      className={`group motion-fast flex min-h-[188px] min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-visible:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${rowProps.className ?? ''}`}
+      className={`group relative motion-fast flex min-h-[188px] min-w-0 flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2/40 focus-within:bg-panel-2 ${rowProps.className ?? ''}`}
     >
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <Tooltip content={workflow.name}>
-              <h2 className="min-w-0 line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg">
-                {workflow.name}
-              </h2>
+              <button
+                type="button"
+                onClick={onOpen}
+                className="min-w-0 cursor-pointer text-left focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent"
+              >
+                <h2 className="min-w-0 line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-5 text-fg">
+                  {workflow.name}
+                </h2>
+              </button>
             </Tooltip>
             <span className="mt-0.5 shrink-0"><Badge>v{workflow.version}</Badge></span>
           </div>
@@ -139,7 +136,7 @@ function WorkflowCard({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2" onClick={stop} onKeyDown={stop}>
+        <div className="relative z-10 flex shrink-0 items-center gap-2" onClick={stop} onKeyDown={stop}>
           {!manual &&
             (isAdmin ? (
               enableSwitch

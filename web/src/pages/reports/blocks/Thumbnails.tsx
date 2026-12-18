@@ -1419,42 +1419,57 @@ function CoverSpark({ data }: { data: ChartBlockDataExt }) {
     return { line: lines.join(' '), area: areas.join(' '), color, isContext, singles, visual };
   });
 
+  const clipId = `${gradientId}-clip`;
+  const legendNames = paths.slice(0, 2).map(p => p.visual?.name ?? '');
+  const compactSeriesName = (raw: string) => {
+    if (legendNames.length > 1 && raw.length > 14) {
+      return `${raw.slice(0, 6)}…${raw.slice(-6)}`;
+    }
+    return raw;
+  };
+
   return (
     <div className="flex flex-col gap-1.5">
       <svg
         viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
         preserveAspectRatio="none"
-        className="block h-[44px] w-full overflow-visible"
+        className="block h-[44px] w-full overflow-hidden"
         aria-hidden="true"
       >
         <defs>
+          <clipPath id={clipId}>
+            <rect x="0" y="0" width={SPARK_W} height={SPARK_H} />
+          </clipPath>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={paths[0]?.color} stopOpacity="0.22" />
             <stop offset="100%" stopColor={paths[0]?.color} stopOpacity="0" />
           </linearGradient>
         </defs>
-        {paths[0]?.area && <path d={paths[0].area} fill={`url(#${gradientId})`} />}
-        {paths.map((p, idx) => (
-          <g key={idx}>
-            {p.line && (
-              <path
-                d={p.line}
-                fill="none"
-                stroke={p.color}
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                strokeDasharray={p.isContext ? '4 3' : undefined}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {p.singles.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.5" fill={p.color} />)}
-          </g>
-        ))}
+        <g clipPath={`url(#${clipId})`}>
+          {paths[0]?.area && <path d={paths[0].area} fill={`url(#${gradientId})`} />}
+          {paths.map((p, idx) => (
+            <g key={idx}>
+              {p.line && (
+                <path
+                  d={p.line}
+                  fill="none"
+                  stroke={p.color}
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  strokeDasharray={p.isContext ? '4 3' : undefined}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {p.singles.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.5" fill={p.color} />)}
+            </g>
+          ))}
+        </g>
       </svg>
       <div className="flex min-w-0 items-center gap-3 text-[11px] leading-[16px]">
         {paths.slice(0, 2).map((p, idx) => {
           const seriesName = p.visual?.name ?? '';
+          const shownName = compactSeriesName(seriesName);
           const valText =
             p.visual?.lastValue !== null && p.visual?.lastValue !== undefined
               ? formatMetricValue(p.visual.lastValue, p.visual.unit)
@@ -1463,7 +1478,7 @@ function CoverSpark({ data }: { data: ChartBlockDataExt }) {
           return (
             <span key={idx} className="flex min-w-0 items-center gap-1.5" title={fullTitle || undefined}>
               <span aria-hidden className="h-[2px] w-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
-              <span className="min-w-0 truncate text-dim" title={seriesName || undefined}>{seriesName}</span>
+              <span className="min-w-0 truncate text-dim" title={seriesName || undefined}>{shownName}</span>
               {valText && (
                 <span className="shrink-0 font-medium tabular-nums lining-nums text-fg">
                   {valText}
@@ -1514,8 +1529,8 @@ function CoverSegments({ parts }: { parts: { label: string; value: number; color
           <span key={idx} className="h-full" style={{ width: `${(part.value / total) * 100}%`, background: colorOf(idx) }} />
         ))}
       </div>
-      <div className="flex min-w-0 items-center gap-3 overflow-hidden text-[11px] leading-[16px]">
-        {shown.slice(0, 3).map((part, idx) => (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-[16px]">
+        {shown.map((part, idx) => (
           <span key={idx} className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: colorOf(idx) }} />
             <span className="truncate text-dim">{part.label}</span>

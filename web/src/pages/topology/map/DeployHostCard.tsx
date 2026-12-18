@@ -4,7 +4,7 @@ import { formatPercent } from '../../../lib/format';
 import { Tooltip } from '../../../ui';
 import type { MapTier } from './api';
 import { dualEdgeRuntimes, type DeployCard, type DeployChip, type DeployHostInfo } from './deployModel';
-import { statusDotClass, statusDotShape, tierTokens, tierTone } from './visual';
+import { middleEllipsisToWidth, statusDotClass, statusDotShape, tierTokens, tierTone } from './visual';
 
 /** Compact 16px tier badge inside a 24px deployment chip (audit §3.6: tier colors <= 24px). */
 function ChipTierBadge({ tier, abbr }: { tier: MapTier; abbr: string }) {
@@ -303,8 +303,8 @@ export function DeployHostCard({
                         className={`deploy-chip ${chipStateCls} ${chipFocusCls} ${chipDimCls}`}
                       >
                         <ChipTierBadge tier={chip.tier} abbr={chip.abbr} />
-                        <span className="max-w-[148px] truncate text-[11.5px] font-medium text-fg">
-                          {chip.label}
+                        <span className="max-w-[180px] truncate text-[11.5px] font-medium text-fg">
+                          {middleEllipsisToWidth(chip.label, 170, 11.5, 500)}
                         </span>
                         {roleText && (
                           <span className="shrink-0 text-[11px] text-muted">{roleText}</span>

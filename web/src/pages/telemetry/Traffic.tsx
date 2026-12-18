@@ -99,9 +99,16 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
     const theme = readChartTheme();
     const isolated = points.some(([, v], i) => v != null && points[i - 1]?.[1] == null && points[i + 1]?.[1] == null);
     const color = theme[tone];
-    const label = (n: number) => !failures ? formatValue(n) : formatNumber(n, { maximumFractionDigits: 2 });
+    const formatY2 = (n: number) => {
+      if (n === 0) return '0';
+      const abs = Math.abs(n);
+      if (abs < 0.001) return formatNumber(n, { maximumFractionDigits: 5 });
+      if (abs < 0.01) return formatNumber(n, { maximumFractionDigits: 4 });
+      if (abs < 0.1) return formatNumber(n, { maximumFractionDigits: 3 });
+      return formatNumber(n, { maximumFractionDigits: 2 });
+    };
     const axis = { type: 'value', splitNumber: !failures ? 2 : 4, min: 0,
-      axisLabel: { color: theme.dim, fontSize: 11, formatter: label },
+      axisLabel: { color: theme.dim, fontSize: 11, formatter: formatValue },
       splitLine: { lineStyle: { color: theme.line, type: 'dashed' } } };
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
@@ -111,7 +118,7 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
       xAxis: { type: 'category', data: points.map(([at]) => String(at)), axisTick: { show: false },
         axisLine: { lineStyle: { color: theme.lineStrong } },
         axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, interval: Math.max(0, Math.ceil(points.length / (!failures ? 4 : 7)) - 1), formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
-      yAxis: !failures ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
+      yAxis: !failures ? [axis] : [axis, { ...axis, splitLine: { show: false }, axisLabel: { color: theme.dim, fontSize: 11, formatter: formatY2 } }],
       series: [{ type: 'line', name, data: points.map(([, v]) => v), showSymbol: isolated, symbol: 'circle', symbolSize: 6,
         lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatValue(v) },
         areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: theme.panel }] }, opacity: 0.18 } },

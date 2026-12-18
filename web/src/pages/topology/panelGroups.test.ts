@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import type { ImpactItem, NodeDetail, NodeKind } from './api';
-import { sampleGraph } from './testdata';
 import { impactPreview, impactTree, instanceGroups, observationState, peerBranches, serviceIdentity } from './panelGroups';
 
 it('keeps both directions and their individual evidence on one branch per peer', () => {
@@ -47,10 +46,10 @@ it('keeps a bounded impact path in server order without inventing a target for a
 });
 
 it('scopes service telemetry by the node identity, including empty labels', () => {
-  const node: NodeDetail['node'] = {
-    ...sampleGraph().nodes.find(n => n.kind === 'service')!, name: 'checkout',
+  const node = {
+    id: 1, kind: 'service', name: 'checkout', status: 'ok', stale: false,
     attrs: { namespace: 'store', environment: 'prod' }, aliases: null, owner: null,
-  };
+  } as unknown as NodeDetail['node'];
   const links = { service: 'checkout' };
   expect(serviceIdentity({ node, links })).toEqual({ service: 'checkout', namespace: 'store', environment: 'prod' });
   expect(serviceIdentity({ node: { ...node, attrs: null }, links })).toEqual({ service: 'checkout', namespace: '', environment: '' });

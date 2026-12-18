@@ -187,6 +187,7 @@
     "alerts_other": "{{count}} alerts",
     "startedAt": "Started {{time}}",
     "calm": "Nothing in progress",
+    "calmHint": "Filter remains set to in-progress; showing recent records below",
     "recent": "Recent incidents",
     "unknownInvestigation": "Could not load investigation status",
     "reset": "Reset filters",

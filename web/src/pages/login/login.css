@@ -25,7 +25,7 @@
 .signin-brand {
   gap: 10px;
   font-size: 22px;
-  font-weight: 670;
+  font-weight: 700;
   letter-spacing: -.025em;
 }
 .signin-column main {
@@ -35,7 +35,7 @@
 }
 .signin-column h1 {
   font-size: 26px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -.02em;
   line-height: 32px;
   text-wrap: balance;
@@ -62,7 +62,7 @@
   --sc-warm: var(--color-bad);
   --sc-sun: var(--color-warn);
   --sc-paper: var(--picus-paper);
-  --sc-link: var(--color-line);
+  --sc-link: color-mix(in srgb, var(--color-fg) 22%, var(--color-line-strong));
   --sc-estate: var(--color-line-strong);
   --sc-skeleton: var(--color-line);
   --sc-rule: var(--color-line);

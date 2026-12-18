@@ -13,7 +13,7 @@
   align-items: center;
   padding: 7px 12px;
   color: var(--color-warn);
-  font-weight: 550;
+  font-weight: 600;
   list-style: none;
   cursor: pointer;
   border-radius: inherit;
@@ -108,7 +108,7 @@
 @media (pointer: coarse) { .incident-toggle { min-height: 36px; } }
 .incident-title {
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 600;
   line-height: 21px;
   color: var(--color-fg);
   transition: color var(--motion-fast) var(--ease-smooth);
@@ -255,7 +255,7 @@
 .incident-history .picus-timeline-symbol { background: transparent; }
 .incident-history .picus-timeline-item:not(:last-child)::before { inset-block: 24px 2px; border-color: var(--color-line); }
 .incident-history .picus-timeline-content { min-width: 0; }
-.incident-history .picus-timeline-item:first-child .picus-timeline-content { font-weight: 550; }
+.incident-history .picus-timeline-item:first-child .picus-timeline-content { font-weight: 600; }
 .incident-context .ui-panel-heading { min-height: 48px; }
 .incident-context .ui-panel-heading > h2 { font-size: 14px; }
 .incident-history .picus-timeline-time {

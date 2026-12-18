@@ -46,7 +46,9 @@ export function APITokensSection() {
           {tokens.error.message}
         </EmptyState>
       )}
-      {tokens.data?.items.length === 0 && <EmptyState compact title={t('empty')} />}
+      {tokens.data?.items.length === 0 && (
+        <EmptyState compact title={t('empty')} action={<CreateTokenDialog onCreated={refresh} />} />
+      )}
       {!!tokens.data?.items.length && (
         <TableScroll aria-label={t('title')}>
           <Table aria-label={t('title')} className="min-w-[760px]">

@@ -7,7 +7,7 @@ import { figureTarget, useFigureRows } from './figureTarget';
 import { useFigureSelection } from './useFigureSelection';
 import { sampleRange, sampleTimes } from './chartRange';
 import { lastValue } from './ChartView';
-import { formatClock, formatPercent } from '../../../lib/format';
+import { formatClock, formatNumber, formatPercent } from '../../../lib/format';
 import { useA2uiReply } from './context';
 import { exactReading, reportUnit, statReading } from './format';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
@@ -33,9 +33,9 @@ export const figureInk: Record<FigureTone, string> = {
 /** A number as an operations figure reads: a few significant digits, thousands grouped. */
 export function figure(value: number): string {
   const abs = Math.abs(value);
-  if (abs > 0 && abs < 0.01) return value.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  if (abs > 0 && abs < 0.01) return formatNumber(value, { maximumSignificantDigits: 3 });
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  return value.toLocaleString(undefined, { maximumFractionDigits: digits });
+  return formatNumber(value, { maximumFractionDigits: digits });
 }
 
 type Range = keyof typeof chartRanges;
@@ -324,7 +324,7 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
                     {percent ? statReading(String(row.value), unit).reading
                       : row.value !== 0 && Math.abs(row.value) < 0.01
                       ? figure(row.value)
-                      : row.value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
+                      : formatNumber(row.value, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
                     {unit && <span className="ml-0.5 text-xs font-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
                   </span>
                 </li>

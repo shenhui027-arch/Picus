@@ -265,7 +265,10 @@
     "change_run_group_ended": "技能執行整組審批結束",
     "change_run_eligibility": "更新整組審批資格",
     "change_run_status": "技能執行狀態變化",
-    "change_run_step": "技能執行步驟變化"
+    "change_run_step": "技能執行步驟變化",
+    "investigation_steer": "向調查傳送線索",
+    "assistant_steer": "向對話傳送補充",
+    "telemetry_capabilities_refresh": "重新整理可觀測能力"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"

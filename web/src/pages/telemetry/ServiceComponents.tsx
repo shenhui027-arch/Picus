@@ -362,7 +362,7 @@ export const ServiceComponents = memo(function ServiceComponents({ items, counts
   ];
 
   return (
-    <section aria-label={t('services.components.label')} className={`grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] divide-x divide-line overflow-hidden rounded-[10px] border bg-panel ${abnormalTotal > 0 ? 'border-bad-line' : 'border-line'}`}>
+    <section aria-label={t('services.components.label')} className={`grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] divide-x divide-line overflow-hidden rounded-[10px] border bg-panel ${abnormalTotal > 0 ? 'border-bad-line' : 'border-line'}`}>
       {shownCategories.map(category => (
         <CategoryCell
           key={category}

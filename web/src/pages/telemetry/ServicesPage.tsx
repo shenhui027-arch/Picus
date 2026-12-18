@@ -1,6 +1,6 @@
 import { createContext, memo, startTransition, Suspense, useContext, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
@@ -8,7 +8,7 @@ import { ApiError, errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterBox, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterSelect, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
@@ -388,7 +388,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
       <Metric value={service.rps}>{rps}</Metric>
       <Metric value={service.error_rate} highlight={service.reason_code === 'error_rate' ? service.status : undefined}>{errors}</Metric>
       <Metric value={service.p99_seconds} highlight={service.reason_code === 'slow_p99' ? service.status : undefined}>{p99}</Metric>
-      <Td className="hidden @[1000px]:table-cell"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></Td>
+      <Td className="hidden pl-4 @[1000px]:table-cell"><div className="flex justify-center"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></div></Td>
       <Td className="hidden text-right @[800px]:table-cell">
         {service.instances === null ? <Tooltip content={labels.instancesHint}><span className="text-dim" aria-label={labels.instancesHint}>—</span></Tooltip> : instances}
       </Td>
@@ -612,16 +612,16 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const shownSeconds = shownEnd - shownStart;
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
-  const [showNamespaces, setShowNamespaces] = useState(false);
   const namespaces = data?.namespaces;
-  const options = useMemo(() => {
+  const namespaceOptions = useMemo(() => {
     if (!namespaces) return null;
     const names = namespace && !namespaces.includes(namespace) ? [namespace, ...namespaces] : namespaces;
     if (!names.length) return null;
-    // Keep the closed control light even when every service has its own namespace.
-    if (!showNamespaces) return <option value={namespace}>{namespace || t('common.all')}</option>;
-    return <><option value="">{t('common.all')}</option>{names.map(name => <option key={name} value={name}>{name}</option>)}</>;
-  }, [namespace, namespaces, showNamespaces, t]);
+    return [
+      { value: '', label: t('common.all') },
+      ...names.map(name => ({ value: name, label: name })),
+    ];
+  }, [namespace, namespaces, t]);
 
   const sortHeader = (key: ServiceSortKey, label: string, className = '') => {
     const active = sortKey === key;
@@ -640,10 +640,33 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const showComponents = !!data?.components.length && !namespace;
   const counts = data?.component_counts;
   const groups = counts ? Object.values(counts.roles).filter(Boolean).length + Number(counts.down + counts.partial > 0) : 0;
-  const summaryColumns = !showComponents ? '' : groups === 1 ? 'xl:grid-cols-[minmax(0,4fr)_minmax(0,1fr)]'
+  const summaryColumns = !showComponents ? '' : groups === 1 ? 'xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]'
     : groups === 2 ? 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]';
 
   const ready = !!data && (data.service_count > 0 || data.components.length > 0);
+  const statusChips = data ? (
+    <ToggleChips
+      aria-label={t('services.statusFilter')}
+      value={statuses.length === 0 ? ['all'] : statuses}
+      onChange={next => setStatuses(next.includes('all') && statuses.length > 0 ? [] : next.filter((value): value is ServiceStatusKey => value !== 'all'))}
+      options={[
+        { value: 'all' as const, label: <ChipCount label={t('common.all')} count={data.stats.count} /> },
+        ...serviceStatusKeys
+          .filter(status => count(status) > 0 || statuses.includes(status))
+          .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
+      ]}
+    />
+  ) : null;
+  const namespaceFilter = namespaceOptions ? (
+    <FilterSelect
+      label={t('services.namespaceFilter')}
+      value={namespace}
+      onChange={value => update({ namespace: value })}
+      options={namespaceOptions}
+      className="min-w-0 sm:max-w-64"
+    />
+  ) : null;
+  const activeFilterCount = (statuses.length > 0 ? 1 : 0) + (namespace ? 1 : 0);
 
   return (
     <PinnedPage
@@ -694,37 +717,35 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                     onChange={q => update({ q })}
                     className="min-w-0 flex-[1_1_186px] max-w-80"
                   />
-                  <ToggleChips
-                    aria-label={t('services.statusFilter')}
-                    value={statuses.length === 0 ? ['all'] : statuses}
-                    onChange={next => setStatuses(next.includes('all') && statuses.length > 0 ? [] : next.filter((value): value is ServiceStatusKey => value !== 'all'))}
-                    options={[
-                      { value: 'all' as const, label: <ChipCount label={t('common.all')} count={data.stats.count} /> },
-                      ...serviceStatusKeys
-                        .filter(status => count(status) > 0 || statuses.includes(status))
-                        .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
-                    ]}
-                  />
-                  {options && (
-                    <FilterBox label={t('services.namespaceFilter')} className="relative min-w-0 sm:max-w-64 has-focus-visible:outline-2 has-focus-visible:outline-accent-fg">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-                        <span aria-hidden className="truncate">{namespace || t('common.all')}</span>
-                        <ChevronDown size={14} aria-hidden className="shrink-0 text-muted" />
-                        <select onPointerDown={() => setShowNamespaces(true)} onFocus={() => setShowNamespaces(true)} onBlur={() => setShowNamespaces(false)}
-                          value={namespace} aria-label={t('services.namespaceFilter')} onChange={e => update({ namespace: e.target.value })}
-                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
-                          {options}
-                        </select>
-                      </span>
-                    </FilterBox>
-                  )}
+                  <div className="sm:hidden">
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button variant="secondary" size="sm" className="gap-1.5">
+                          <SlidersHorizontal size={13} aria-hidden />
+                          <span>{t('services.filterButton')}</span>
+                          {activeFilterCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-accent-fg" />}
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3">
+                        {statusChips}
+                        {namespaceFilter}
+                        <div className="border-t border-line pt-2">
+                          <ServiceDrawerButton instrumentation />
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                  <div className="hidden sm:contents">
+                    {statusChips}
+                    {namespaceFilter}
+                  </div>
                   {snapshot && !services.isError && (
                     <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
                       <Pause size={12} aria-hidden />
                       {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
                     </span>
                   )}
-                  <span className="ml-auto"><ServiceDrawerButton instrumentation /></span>
+                  <span className="ml-auto hidden sm:inline-flex"><ServiceDrawerButton instrumentation /></span>
                 </div>
             </>
           )}
@@ -786,7 +807,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                   {sortHeader('rps', t('services.table.requests'), 'hidden w-28 text-right @[640px]:table-cell')}
                   {sortHeader('error_rate', t('services.table.errorRate'), 'hidden w-24 text-right @[640px]:table-cell')}
                   {sortHeader('p99_seconds', t('services.table.p99'), 'hidden w-28 text-right @[640px]:table-cell')}
-                  <Th className="hidden w-36 text-left @[1000px]:table-cell">{t('services.table.trend')}</Th>
+                  <Th className="hidden w-40 pl-4 text-center @[1000px]:table-cell">{t('services.table.trend')}</Th>
                   {sortHeader('instances', t('services.table.instances'), 'hidden w-24 text-right @[800px]:table-cell')}
                   <Th className="hidden w-[15%] text-left @[1000px]:table-cell">{t('services.table.dependencies')}</Th>
                 </Tr>

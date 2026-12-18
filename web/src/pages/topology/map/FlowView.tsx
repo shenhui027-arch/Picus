@@ -1210,16 +1210,21 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
   // Track newly arrived component keys across structural updates.
   const prevKeysRef = useRef<Set<string> | null>(null);
+  const currentKeys = useMemo(
+    () => new Set(stableStructure.connectedComps.map(c => c.key)),
+    [stableStructure],
+  );
   const newKeys = useMemo(() => {
-    const cur = new Set(stableStructure.connectedComps.map(c => c.key));
     const prev = prevKeysRef.current;
     const added = new Set<string>();
     if (prev) {
-      for (const k of cur) if (!prev.has(k)) added.add(k);
+      for (const k of currentKeys) if (!prev.has(k)) added.add(k);
     }
-    prevKeysRef.current = cur;
     return added;
-  }, [stableStructure]);
+  }, [currentKeys]);
+  useEffect(() => {
+    prevKeysRef.current = currentKeys;
+  }, [currentKeys]);
 
   // Persistent order memory per scope (system filter + collapsed set).
   const scopeKey = `${selectedSystem}|${[...collapsedSystems].sort(compare).join(',')}`;
@@ -1369,16 +1374,32 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   );
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
   const compactTray = viewportSize.width < 1024;
+  const pathBarRef = useRef<HTMLDivElement>(null);
+  const [pathBarHeight, setPathBarHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = pathBarRef.current;
+    if (!hasPathBar || !el) {
+      setPathBarHeight(0);
+      return;
+    }
+    const measure = () => setPathBarHeight(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasPathBar, viewportSize.width, crumbs.length]);
   // Budget a label, per-hop metrics and separator per hop. Stack metrics under
   // their destination before falling back to horizontal scrolling on long paths.
-  const stackPathMetrics = viewportSize.width < 170 + crumbs.length * 206;
+  const stackPathMetrics = viewportSize.width >= 640 && viewportSize.width < 170 + crumbs.length * 206;
   const fitPadding = useMemo(
     () => ({
       x: viewportSize.width < 640 ? 12 : 20,
-      top: hasPathBar ? (stackPathMetrics ? 114 : 96) : 22,
-      bottom: totalOrphans > 0 && viewportSize.width < 640 ? 100 : 56,
+      top: hasPathBar
+        ? Math.max(pathBarHeight > 0 ? pathBarHeight + (stableStructure.tcpOnlyGraph ? 56 : 20) : 0, viewportSize.width < 640 ? 74 : stackPathMetrics ? 114 : 96)
+        : 22,
+      bottom: totalOrphans > 0 ? (viewportSize.width < 640 ? 96 : 74) : 64,
     }),
-    [hasPathBar, stackPathMetrics, totalOrphans, viewportSize.width],
+    [hasPathBar, pathBarHeight, stableStructure.tcpOnlyGraph, stackPathMetrics, totalOrphans, viewportSize.width],
   );
 
   const fitScope = useMemo(() => `${selectedSystem}|${map.systems.map(s => s.id).sort(compare).join(',')}`, [selectedSystem, map.systems]);
@@ -2111,9 +2132,9 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
   return (
     <FlowActionsContext.Provider value={actions}>
-      <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
+      <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col">
         {/* Unified Flow Toolbar (§5.1) */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
+        <div className="relative z-30 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
           <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
 
           {/* Component search combobox */}
@@ -2301,7 +2322,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           {/* Path Mode Breadcrumb Bar (§5.4) */}
           {focusKey && crumbs.length > 0 && (
             <div
-              className={`topo-fade-in absolute left-4 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-3.5 py-2 shadow-float backdrop-blur-sm ${
+              ref={pathBarRef}
+              className={`topo-fade-in absolute left-4 right-4 z-30 flex flex-col gap-1 rounded-xl border border-line-strong bg-panel/95 px-3 py-1.5 sm:px-3.5 sm:py-2 shadow-float backdrop-blur-sm ${
                 stableStructure.tcpOnlyGraph ? 'top-12' : 'top-3'
               }`}
             >
@@ -2551,24 +2573,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                       {totalOrphans}
                     </span>
                   </button>
-                  <span aria-hidden className={compactTray ? 'hidden' : 'h-3.5 w-px bg-line'} />
-                  <div className={compactTray ? 'hidden' : 'flex flex-wrap items-center gap-1'}>
-                    {ORPHAN_REASONS.map(reason => {
-                      const items = projection.trayGroups.get(reason) ?? [];
-                      if (items.length === 0) return null;
-                      return (
-                        <button
-                          key={reason}
-                          type="button"
-                          onClick={() => setTrayOpen(true)}
-                          className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-bg/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-line-strong hover:text-fg"
-                        >
-                          <span>{t(`map.orphanReason.${reason}`)}</span>
-                          <span className="font-mono tabular-nums text-dim">{items.length}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
                   <IconButton
                     size="sm"
                     label={t('flow.unobservedExpand')}

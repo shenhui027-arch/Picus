@@ -1,4 +1,5 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
 import { RangePick } from '../../ui/chart/RangePick';
@@ -142,8 +143,42 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   );
   if (compact) return <span className="relative inline-flex cursor-crosshair select-none">{plot}{selection}</span>;
 
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
+  useLayoutEffect(() => {
+    if (cursor === null) {
+      setAnchor(null);
+      return;
+    }
+    const update = () => {
+      const rect = hostRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom });
+    };
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [cursor]);
+
+  const tipNode = cursor !== null && anchor && typeof document !== 'undefined' ? createPortal(
+    <div
+      role="tooltip"
+      className="pointer-events-none fixed z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-float tabular-nums"
+      style={anchor.top < 56 ? { left: anchor.left, top: anchor.bottom + 6 } : { left: anchor.left, top: anchor.top - 6, transform: 'translate(-50%, -100%)' }}
+    >
+      {sample ? describe(sample) : t('services.sparkline.missing')}
+      <span className="ml-1.5 text-muted">({peakLabel})</span>
+      {!step && <div className="text-muted">{coverage}</div>}
+    </div>,
+    document.body,
+  ) : null;
+
   return (
-    <div className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
+    <div ref={hostRef} className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
       onPointerMove={e => setHover(trendIndex(chart, e.nativeEvent.offsetX))}
       onPointerLeave={() => setHover(null)}
       onPointerCancel={() => setHover(null)}
@@ -157,13 +192,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
         onBlur={() => setFocus(null)}
         onKeyDown={e => { if (e.key === 'Escape') { setHover(null); setFocus(null); } }}
       />
-      {cursor !== null && (
-        <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-float tabular-nums">
-          {sample ? describe(sample) : t('services.sparkline.missing')}
-          <span className="ml-1.5 text-muted">({peakLabel})</span>
-          {!step && <div className="text-muted">{coverage}</div>}
-        </div>
-      )}
+      {tipNode}
     </div>
   );
 });

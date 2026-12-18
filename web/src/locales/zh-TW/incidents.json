@@ -185,6 +185,7 @@
     "alerts_other": "{{count}} 條告警",
     "startedAt": "{{time}} 開始",
     "calm": "沒有處理中的事件",
+    "calmHint": "當前篩選仍為處理中，以下暫列最近記錄",
     "recent": "最近的事件",
     "unknownInvestigation": "調查狀態讀取失敗",
     "reset": "重置篩選",

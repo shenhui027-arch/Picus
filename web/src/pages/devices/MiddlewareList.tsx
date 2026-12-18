@@ -84,7 +84,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
       <Td className={sourceColumn}>
         {sources ? (
           <Tooltip content={sources}>
-            <span tabIndex={0} className="block truncate rounded-sm text-xs text-muted outline-offset-2">{sources}</span>
+            <span tabIndex={0} data-row-tooltip="" className="block truncate rounded-sm text-xs text-muted outline-offset-2">{sources}</span>
           </Tooltip>
         ) : <MissingValue label={t('values.noData')} />}
       </Td>
@@ -92,7 +92,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
         <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
           {item.last_seen_at ? (
             <Tooltip content={siteTime(item.last_seen_at, timezone)}>
-              <time dateTime={item.last_seen_at} tabIndex={0} className="whitespace-nowrap rounded-sm outline-offset-2">{seen}</time>
+              <time dateTime={item.last_seen_at} tabIndex={0} data-row-tooltip="" className="whitespace-nowrap rounded-sm outline-offset-2">{seen}</time>
             </Tooltip>
           ) : seen}
           {item.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
@@ -122,7 +122,7 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
       fill={hasPager}
       scrollKey={`${page}:${query}`}
       header={<>
-        <ResourcesHeader hideEnroll now={data?.now} middleware={data?.middleware_total ?? (!query ? data?.total : undefined)} />
+        <ResourcesHeader hideEnroll now={data?.now} middleware={data?.middleware_total ?? (!query ? data?.total : undefined)} onRefresh={() => void list.refetch()} refreshing={list.isFetching} />
         {showSearch && (
           <AssetFilters
             label={t('middleware.searchLabel')}

@@ -83,7 +83,7 @@ export function HealthDistribution({ asset }: { asset: Asset }) {
     [asset.bad, 'bg-plot-bad', t('assets.health.bad', { count: asset.bad })],
     [asset.unknown, 'bg-dim', t('assets.health.unknown', { count: asset.unknown })],
     [idle, 'bg-line-strong', t('assets.idleCount', { count: idle })],
-    [trafficUnknown, 'bg-accent-fg/60', t('assets.trafficUnknownCount', { count: trafficUnknown })],
+    [trafficUnknown, 'bg-[var(--color-traffic-unknown,var(--color-dim))]/60', t('assets.trafficUnknownCount', { count: trafficUnknown })],
   ] as const;
   const visible = entries.filter(([count]) => count > 0);
   return (

@@ -347,7 +347,13 @@ export function ChannelsSection() {
           <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('channels.failed')} action={<Button size="sm" onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState>
         )}
         {channels.isError && !forbidden && channels.data && <StaleStrip onRetry={() => void channels.refetch()} className="rounded-none border-x-0 border-t-0" />}
-        {channels.data?.total === 0 && <EmptyState icon={<Bell size={20} />} title={t('channels.empty')} />}
+        {channels.data?.total === 0 && (
+          <EmptyState
+            icon={<Bell size={20} />}
+            title={t('channels.empty')}
+            action={!form ? <Button variant="primary" size="sm" onClick={() => setEditing('new')}><Plus size={14} aria-hidden />{t('channels.add')}</Button> : undefined}
+          />
+        )}
         {channels.data && channels.data.total > 0 && (
           <div className="overflow-x-auto">
             <Table className="min-w-[820px]">

@@ -219,7 +219,11 @@ export class TerminalPane {
     this.host.addEventListener('contextmenu', onContextMenu);
     // Back on the network: no reason to sit out the rest of a wait.
     const onOnline = () => {
-      if (this.state.phase !== 'reconnecting' || this.socket) return;
+      if (this.disposed || this.state.phase !== 'reconnecting' || this.socket) return;
+      if (Date.now() >= this.resumeUntil) {
+        this.finish('connection_lost', '');
+        return;
+      }
       window.clearTimeout(this.timers.resume);
       this.open(true);
     };

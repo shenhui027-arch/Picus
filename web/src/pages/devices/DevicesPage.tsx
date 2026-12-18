@@ -1,11 +1,11 @@
 import { useAssetFocus, useAssetOrigin, type AssetOrigin } from './assetOrigin';
 import { TriangleAlert } from 'lucide-react';
-import { Suspense, useCallback, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { lazyRetry } from '../../app/ErrorBoundary';
-import { formatAgo, formatPercent } from '../../lib/format';
+import { formatAgo, formatNumber, formatPercent } from '../../lib/format';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, EmptyState, Pagination, PinnedPage, Panel, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
@@ -65,6 +65,27 @@ export function DevicesPage() {
   );
 }
 
+const desktopMedia = '(min-width: 768px)';
+function subscribeDesktop(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mql = window.matchMedia(desktopMedia);
+  mql.addEventListener('change', onChange);
+  return () => mql.removeEventListener('change', onChange);
+}
+function useIsDesktop(): boolean {
+  return useSyncExternalStore(
+    subscribeDesktop,
+    () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(desktopMedia).matches : false),
+    () => false,
+  );
+}
+
+function meanMetric(values: (number | null | undefined)[]): number | null {
+  const valid = values.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+  if (valid.length === 0) return null;
+  return valid.reduce((sum, v) => sum + v, 0) / valid.length;
+}
+
 /** The host list with its detail panel; the selected device lives in the URL as ?id=. */
 function HostList({ origin }: { origin: AssetOrigin }) {
   const { t } = useTranslation('devices');
@@ -75,20 +96,49 @@ function HostList({ origin }: { origin: AssetOrigin }) {
   const timezone = useTimezone();
   const devices = useDevices();
   useAssetFocus(origin, !!devices.data);
+  const isDesktop = useIsDesktop();
   const onlyAbnormal = params.get('health') === 'abnormal';
   const selectedId = Number(params.get('id'));
+  const [dismissed, setDismissed] = useState(false);
   const listRef = useRef<HTMLElement>(null);
   const requestedScrollRef = useRef(false);
 
   const items = devices.data?.items;
-  const { nameCounts, hasConflict } = useMemo(() => {
+  const { nameCounts, hasConflict, clusterSummary } = useMemo(() => {
     const nameCounts = new Map<string, number>();
     let hasConflict = false;
+    let onlineCount = 0;
+    let abnormalCount = 0;
+    let edgeOnline = 0;
+    const cpus: (number | null)[] = [];
+    const mems: (number | null)[] = [];
+    const disks: (number | null)[] = [];
     for (const item of items ?? []) {
       nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
       hasConflict ||= item.machine_conflict;
+      if (item.status === 'online') onlineCount += 1;
+      if (item.health !== 'ok') abnormalCount += 1;
+      if (item.agents?.some(a => a.status === 'online') || item.status === 'online') edgeOnline += 1;
+      const m = currentMetrics(item);
+      if (m) {
+        cpus.push(m.cpu_percent);
+        mems.push(m.memory_percent);
+        disks.push(m.disk_percent);
+      }
     }
-    return { nameCounts, hasConflict };
+    return {
+      nameCounts,
+      hasConflict,
+      clusterSummary: {
+        total: items?.length ?? 0,
+        online: onlineCount,
+        abnormal: abnormalCount,
+        edgeOnline,
+        avgCpu: meanMetric(cpus),
+        avgMem: meanMetric(mems),
+        avgDisk: meanMetric(disks),
+      },
+    };
   }, [items]);
   const { filtered, abnormal } = useMemo(() => {
     const text = query.toLowerCase();
@@ -102,7 +152,11 @@ function HostList({ origin }: { origin: AssetOrigin }) {
     () => filtered.slice((currentPage - 1) * hostPageSize, currentPage * hostPageSize),
     [filtered, currentPage],
   );
-  const selected = selectedId ? filtered.find(device => device.id === selectedId) : undefined;
+  const autoSelected = isDesktop && !selectedId && !dismissed && filtered.length > 0
+    ? (filtered.find(device => device.health !== 'ok') ?? filtered[0])
+    : undefined;
+  const selected = selectedId ? filtered.find(device => device.id === selectedId) : autoSelected;
+  const stackedDetail = filtered.length <= 6;
 
   // The panel may finish loading after the selection changes. Focus it only for a deliberate row activation.
   const showDetail = useCallback((detail: HTMLElement | null) => {
@@ -126,9 +180,11 @@ function HostList({ origin }: { origin: AssetOrigin }) {
   };
   const pick = (id: number) => {
     if (id === selected?.id) {
+      setDismissed(true);
       select(null);
       return;
     }
+    setDismissed(false);
     requestedScrollRef.current = true;
     select(id);
   };
@@ -143,8 +199,10 @@ function HostList({ origin }: { origin: AssetOrigin }) {
     }, { replace: true });
   };
   const closeDetail = () => {
+    const targetId = selected?.id ?? selectedId;
+    setDismissed(true);
     select(null);
-    listRef.current?.querySelector<HTMLElement>(`[data-asset-row="${selectedId}"] button`)?.focus();
+    listRef.current?.querySelector<HTMLElement>(`[data-asset-row="${targetId}"] button`)?.focus();
   };
   const enroll = () => navigate('/settings/edge');
   const isEmpty = Boolean(devices.data && !items?.length);
@@ -152,7 +210,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
 
   return (
     <PinnedPage scroll="page" scrollKey={`${currentPage}:${query}:${onlyAbnormal}`} header={<>
-      <ResourcesHeader hideEnroll={isEmpty} hosts={devices.data?.total} now={devices.data?.now} />
+      <ResourcesHeader hideEnroll={isEmpty} hosts={devices.data?.total} now={devices.data?.now} onRefresh={() => void devices.refetch()} refreshing={devices.isFetching} />
 
       {showFilters && (
         <AssetFilters
@@ -186,14 +244,35 @@ function HostList({ origin }: { origin: AssetOrigin }) {
           <EmptyState
             title={isAdmin ? t('list.empty') : t('list.emptyViewer')}
             action={isAdmin ? <Button variant="primary" onClick={enroll}>{t('enroll')}</Button> : undefined}
-          />
+          >
+            {!isAdmin ? t('edge.adminOnly') : undefined}
+          </EmptyState>
         </Panel>
       )}
       {devices.data && !isEmpty && hasConflict && <MachineConflictBanner />}
       {devices.data && !isEmpty && (
-        <div className="md:min-h-0 md:flex-1 md:[container-type:size]">
-          <div className="flex flex-wrap items-start gap-4">
-            <section ref={listRef} aria-label={t('list.regionLabel')} className="ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]">
+        <div className="flex flex-col gap-3 md:min-h-0 md:flex-1 md:[container-type:size]">
+          <section aria-label={t('summary.label')} className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-[10px] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5 font-medium text-fg tabular-nums">
+              <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.abnormal > 0 ? 'bg-warn' : 'bg-ok'}`} />
+              {t('summary.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
+            </span>
+            {clusterSummary.abnormal > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyAbnormal(!onlyAbnormal)}
+                className="inline-flex items-center gap-1 font-medium text-warn hover:underline tabular-nums"
+              >
+                {t('summary.abnormal', { count: clusterSummary.abnormal })}
+              </button>
+            )}
+            <span className="tabular-nums">{t('summary.avgCpu')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgCpu, 'percent')}</b></span>
+            <span className="tabular-nums">{t('summary.avgMemory')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgMem, 'percent')}</b></span>
+            <span className="tabular-nums">{t('summary.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
+            <span className="ml-auto tabular-nums">{t('summary.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
+          </section>
+          <div className={stackedDetail ? 'flex flex-col gap-4' : 'flex flex-wrap items-start gap-4'}>
+            <section ref={listRef} aria-label={t('list.regionLabel')} className={stackedDetail ? 'ui-list ui-list-scroll @container min-w-0 w-full' : 'ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]'}>
               {filtered.length === 0 ? (
                 <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
               ) : (
@@ -239,7 +318,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                                 </span>
                                 {device.machine_conflict && (
                                   <Tooltip content={`${t('edgeAgents.machineConflict')} ${t('edgeAgents.machineConflictHint')}`}>
-                                    <span tabIndex={0} aria-label={t('edgeAgents.machineConflict')} className="inline-flex shrink-0 rounded-sm text-warn outline-offset-2">
+                                    <span tabIndex={0} data-row-tooltip="" aria-label={t('edgeAgents.machineConflict')} className="inline-flex shrink-0 rounded-sm text-warn outline-offset-2">
                                       <TriangleAlert size={13} aria-hidden />
                                     </span>
                                   </Tooltip>
@@ -282,8 +361,8 @@ function HostList({ origin }: { origin: AssetOrigin }) {
               )}
             </section>
             {selected && (
-              <Suspense fallback={<div className="flex-1 basis-[340px]"><SkeletonRows rows={4} /></div>}>
-                <DeviceDetail key={selected.id} ref={showDetail} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} onClose={closeDetail} onRemoved={() => select(null)} />
+              <Suspense fallback={<div className={stackedDetail ? 'w-full' : 'flex-1 basis-[420px] xl:basis-[480px]'}><SkeletonRows rows={4} /></div>}>
+                <DeviceDetail key={selected.id} ref={showDetail} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} layout={stackedDetail ? 'wide' : 'side'} onClose={closeDetail} onRemoved={() => { setDismissed(false); select(null); }} />
               </Suspense>
             )}
           </div>

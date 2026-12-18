@@ -1,5 +1,6 @@
 {
   "title": "Devices & middleware",
+  "hubTitle": "Asset center",
   "snapshot": "Snapshot at",
   "enroll": "Add a machine",
   "edgeRuntime": {
@@ -125,9 +126,20 @@
     "historicalHint": "Last recorded values only. The current container state is unconfirmed."
   },
   "tabs": {
-    "label": "Device types",
+    "label": "Asset views",
+    "overview": "Overview",
     "hosts": "Hosts",
-    "middleware": "Databases & middleware"
+    "middleware": "Middleware",
+    "clusters": "Clusters"
+  },
+  "summary": {
+    "label": "Host summary",
+    "hostsOnline": "{{online}} / {{total}} online",
+    "abnormal": "{{count}} abnormal",
+    "avgCpu": "Avg CPU",
+    "avgMemory": "Avg memory",
+    "avgDisk": "Avg disk",
+    "edgeOnline": "Edges {{online}} / {{total}} online"
   },
   "filters": {
     "searchLabel": "Search hosts",

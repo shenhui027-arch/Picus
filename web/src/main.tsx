@@ -6,11 +6,10 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
 import { AppShell } from './app/AppShell';
 import { ErrorBoundary, lazyRetry } from './app/ErrorBoundary';
-import { allNavItems, canVisitPath } from './app/nav';
+import { canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
-import { isBuilt, pages, PagePreload, warmInitialPage } from './app/pages';
-import { ComingPage } from './pages/ComingPage';
+import { pages, PagePreload, warmInitialPage } from './app/pages';
 import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 import './styles.css';
 
@@ -83,9 +82,6 @@ function App() {
           .map(([path, Page]) => (
             <Route key={path} path={path} element={<RoutePage page={Page} />} />
           ))}
-        {allNavItems.filter(item => !isBuilt(item.path) && canVisit(item.path, user.role)).map(item => (
-          <Route key={item.path} path={item.path} element={<ComingPage item={item} />} />
-        ))}
         {Gallery && <Route path="__ui" element={<Suspense fallback={null}><Gallery /></Suspense>} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

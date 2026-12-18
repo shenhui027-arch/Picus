@@ -86,6 +86,7 @@
     "rule": "Rule",
     "allRules": "All rules",
     "search": "Search summary, key or host",
+    "moreFilters": "Filters",
     "clear": "Reset filters"
   },
   "columns": {

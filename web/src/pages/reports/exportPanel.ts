@@ -1,20 +1,11 @@
 import { copyToClipboard } from '../../lib/clipboard';
-import { formatClock, formatDateTime } from '../../lib/format';
+import { escapeXml, formatClock, formatDateTime } from '../../lib/format';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { renderSingleChartSvg } from './blocks/chart/ssrChart';
 import { REPORT_PALETTE } from './layoutTokens';
 import type { ChartBlockData, PanelExportMeta, ResolvedBlock } from './types';
 
 export type PanelExportFormat = 'clipboard-png2x' | 'png-2x' | 'png-3x' | 'svg';
-
-function escapeXml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 function safeFileBase(title: string): string {
   return (

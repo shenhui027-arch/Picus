@@ -97,3 +97,39 @@ export function formatClock(value: string | number | Date, timeZone: string | un
   const clock: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
   return formatDateTime(value, timeZone, withDate ? { ...clock, year: 'numeric', month: 'short', day: 'numeric' } : clock);
 }
+
+const iecByteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
+const jedecByteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const;
+
+/** Escapes special XML characters in attribute and text nodes. */
+export function escapeXml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/** 1024-based byte formatter (`KiB`/`MiB` by default, or `KB`/`GB` when `unitStyle: 'jedec'`). */
+export function formatBytes(bytes: number, options?: { unitStyle?: 'iec' | 'jedec'; signed?: boolean }): string {
+  const units = options?.unitStyle === 'jedec' ? jedecByteUnits : iecByteUnits;
+  if (!Number.isFinite(bytes)) return '0 B';
+  if (!options?.signed && bytes <= 0) return '0 B';
+  if (options?.signed && bytes === 0) return '0 B';
+  const abs = Math.abs(bytes);
+  let index = abs < 1 ? 0 : Math.min(Math.floor(Math.log(abs) / Math.log(1024)), units.length - 1);
+  let value = abs / 1024 ** index;
+  const checkDigits = index === 0 ? 0 : value < 10 ? 1 : 0;
+  if (Number(value.toFixed(checkDigits)) >= 1024 && index < units.length - 1) {
+    index += 1;
+    value = abs / 1024 ** index;
+  }
+  const maxDigits = index === 0 ? 0 : options?.signed ? 1 : value < 10 ? 1 : 0;
+  const signed = bytes < 0 ? -value : value;
+  const formatted = formatNumber(signed, {
+    maximumFractionDigits: maxDigits,
+    useGrouping: Math.abs(signed) >= 10_000,
+  });
+  return `${formatted.startsWith('-') ? `\u2212${formatted.slice(1)}` : formatted} ${units[index]}`;
+}

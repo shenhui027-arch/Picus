@@ -1,5 +1,6 @@
 {
   "title": "设备与中间件",
+  "hubTitle": "资产中心",
   "snapshot": "快照时间",
   "enroll": "接入新机器",
   "edgeRuntime": {
@@ -124,9 +125,20 @@
     "historicalHint": "仅显示上次记录，无法确认容器当前状态。"
   },
   "tabs": {
-    "label": "设备类型",
+    "label": "资产视图",
+    "overview": "总览",
     "hosts": "主机",
-    "middleware": "数据库与中间件"
+    "middleware": "中间件",
+    "clusters": "集群"
+  },
+  "summary": {
+    "label": "主机概览",
+    "hostsOnline": "在线 {{online}} / {{total}}",
+    "abnormal": "异常 {{count}}",
+    "avgCpu": "平均 CPU",
+    "avgMemory": "平均内存",
+    "avgDisk": "平均磁盘",
+    "edgeOnline": "Edge 在线 {{online}} / {{total}}"
   },
   "filters": {
     "searchLabel": "搜索主机",

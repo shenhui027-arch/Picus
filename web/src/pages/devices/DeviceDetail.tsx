@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
 import { useCanOperate } from '../../lib/session';
-import { AskAssistant, IconButton } from '../../ui';
+import { AskAssistant, buttonClass, IconButton } from '../../ui';
+import { cx } from '../../ui/cx';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
 import { ContainersPanel } from './ContainersPanel';
@@ -19,6 +20,7 @@ export function DeviceDetail({
   now,
   timezone,
   isAdmin,
+  layout = 'side',
   onClose,
   onRemoved,
 }: {
@@ -27,6 +29,7 @@ export function DeviceDetail({
   now: string;
   timezone: string | undefined;
   isAdmin: boolean;
+  layout?: 'side' | 'wide';
   onClose: () => void;
   onRemoved: () => void;
 }) {
@@ -35,28 +38,39 @@ export function DeviceDetail({
   const canOperate = useCanOperate();
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name };
   usePageSubject(subject);
+  const sideMode = layout === 'side';
   return (
-    // Only pin the preview when the list (520px), gap (16px) and card (340px) fit side by side.
     <aside
       ref={ref}
       id="host-preview"
       tabIndex={-1}
       aria-label={t('detail.label', { name: device.name })}
-      className="ui-swap flex min-w-0 flex-1 basis-[340px] scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4
-        @[876px]:sticky @[876px]:top-0 @[876px]:max-h-[100cqh] @[876px]:overflow-y-auto @[876px]:overscroll-y-contain @[876px]:scroll-pt-36"
+      className={cx(
+        'ui-swap @container flex min-w-0 scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4',
+        sideMode
+          ? 'flex-1 basis-[420px] xl:basis-[480px] @[960px]:sticky @[960px]:top-0 @[960px]:max-h-[100cqh] @[960px]:overflow-y-auto @[960px]:overscroll-y-contain @[960px]:scroll-pt-36'
+          : 'w-full',
+      )}
     >
-      <div className="flex flex-col gap-2 @[876px]:sticky @[876px]:-top-4 @[876px]:z-10 @[876px]:-my-4 @[876px]:bg-panel @[876px]:py-4">
-        <div className="flex items-start gap-1.5">
+      <div className={cx('flex flex-col gap-2', sideMode && '@[960px]:sticky @[960px]:-top-4 @[960px]:z-10 @[960px]:-my-4 @[960px]:bg-panel @[960px]:py-4')}>
+        <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>
           </div>
-          <AskAssistant subject={subject} />
-          <Link to={`/devices/hosts/${device.id}`} state={{ from: pathname + search, rowId: device.id }} className="motion-fast inline-flex min-h-7 shrink-0 items-center rounded-md px-1.5 text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">
-            {t('detail.open')}
-          </Link>
-          <IconButton label={t('detail.close')} onClick={onClose}>
-            <X size={15} aria-hidden />
-          </IconButton>
+          <div className="flex shrink-0 items-center gap-2">
+            <AskAssistant variant="button" subject={subject} />
+            <span aria-hidden className="h-4 w-px bg-line" />
+            <Link
+              to={`/devices/hosts/${device.id}`}
+              state={{ from: pathname + search, rowId: device.id }}
+              className={cx(buttonClass({ size: 'sm' }), 'text-accent-fg')}
+            >
+              {t('detail.open')}
+            </Link>
+            <IconButton label={t('detail.close')} onClick={onClose}>
+              <X size={15} aria-hidden />
+            </IconButton>
+          </div>
         </div>
         <p className="text-[13px] leading-5 text-muted">{hostSummary(device, t)}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -65,13 +79,19 @@ export function DeviceDetail({
         </div>
       </div>
 
-      {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
-      <UsageSection device={device} timezone={timezone} />
-      <HostFactsSection device={device} timezone={timezone} />
-      <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
-      <InterfacesSection device={device} />
-      <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
-      <DisksSection device={device} />
+      <div className="grid grid-cols-1 items-start gap-3.5 @[640px]:grid-cols-2">
+        {device.machine_conflict && (
+          <div className="@[640px]:col-span-full">
+            <MachineConflictReview device={device} isAdmin={isAdmin} />
+          </div>
+        )}
+        <UsageSection device={device} timezone={timezone} />
+        <HostFactsSection device={device} timezone={timezone} />
+        <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
+        <InterfacesSection device={device} />
+        <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
+        <DisksSection device={device} />
+      </div>
       {isAdmin && <RemoveDevice device={device} onRemoved={onRemoved} />}
     </aside>
   );

@@ -112,6 +112,7 @@
     "noMatch": "No matching services",
     "clearFilters": "Clear filters",
     "noTraced": "Components found, but no service trace metrics were observed.",
+    "filterButton": "Filters",
     "namespaceFilter": "Namespace filter",
     "rate": "{{value}} req/s",
     "cardInstances_one": "{{count}} instance",

@@ -1,11 +1,10 @@
-import { ChevronRight, ChevronUp, LoaderCircle, Sparkles } from 'lucide-react';
+import { ChevronRight, ChevronUp, LoaderCircle } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatPercent } from '../../lib/format';
 import { formatTokens } from '../../lib/tokens';
-import { BlockError, Button, Dialog, DialogContent, SkeletonRows } from '../../ui';
+import { BlockError, Dialog, DialogContent, SkeletonRows } from '../../ui';
 import { failedStep } from '../assistant/activity';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { retryParams } from '../assistant/retry';
@@ -21,7 +20,6 @@ type Pages = ReturnType<typeof useStepPages>;
 
 interface ProcessProps {
   report: Report;
-  actionHost?: HTMLElement | null;
   onStepsChange?: (steps: Step[] | undefined) => void;
 }
 
@@ -147,7 +145,7 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
   );
 }
 
-function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
+function ProcessRun({ report, onStepsChange }: ProcessProps) {
   const { t } = useTranslation('investigate');
   const live = report.status === 'investigating';
   const purged = report.process_purged_at != null;
@@ -171,11 +169,6 @@ function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
     ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      {actionHost && !purged && createPortal(
-        <Button size="sm" variant="primary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <Sparkles size={14} aria-hidden />{t('viewProcess')}
-        </Button>, actionHost,
-      )}
       <button type="button" aria-haspopup="dialog" aria-description={cacheRate}
         title={[t('viewProcess'), cacheRate].filter(Boolean).join(' · ')} className="process-summary"
         onClick={() => setOpen(true)}>

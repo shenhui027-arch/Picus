@@ -85,7 +85,7 @@ export function KnowledgeOverview() {
           onChange={event => setQuery(event.target.value)}
           placeholder={t('overview.searchPlaceholder')}
           aria-label={t('tabs.search')}
-          className="motion-fast h-12 w-full rounded-xl border border-line bg-panel pl-11 pr-4 text-[15px] text-fg shadow-sm transition-[border-color,box-shadow] placeholder:text-dim focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+          className="motion-fast h-12 w-full rounded-xl border border-line bg-panel pl-11 pr-4 text-[15px] text-fg shadow-sm transition-[border-color,box-shadow] placeholder:text-dim focus:outline-none focus-visible:border-accent focus-visible:ring-4 focus-visible:ring-accent/15"
         />
       </form>
 
@@ -103,7 +103,7 @@ export function KnowledgeOverview() {
               value={s ? formatNumber(docs) : '—'}
               unit={s ? t('overview.docUnit') : undefined}
               live={docs > 0}
-              visual={docs > 0 && <Donut subject={t('overview.composition')} segments={typeSegments} size={52} />}
+              visual={docs > 0 && <span className="ml-auto shrink-0 pl-2"><Donut subject={t('overview.composition')} segments={typeSegments} size={52} /></span>}
               detail={
                 !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
               }
@@ -187,21 +187,38 @@ export function KnowledgeOverview() {
             <Panel title={t('overview.composition')}>
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-4 p-3">
                 <Donut subject={t('overview.composition')} segments={typeSegments} size={104} thickness={12} center={<span className="flex flex-col items-center leading-tight"><span className="text-base">{formatNumber(docs)}</span><span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span></span>} />
-                <ul className="-my-1 flex min-w-0 flex-[1_1_180px] flex-col">
-                  {docTypes.map(type => (
-                    <li key={type}>
-                      <Link
-                        to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
-                        className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
-                      >
-                        <span className="size-2 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
-                        <span className="min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">{t(`type.${type}`)}</span>
-                        <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
-                        <span className="w-14 text-right text-xs tabular-nums text-dim">{formatPercent(s.by_type[type] / docs)}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-1.5">
+                  <ul className="-my-1 flex flex-col">
+                    {docTypes.filter(type => s.by_type[type] > 0 || docs === 0).map(type => (
+                      <li key={type}>
+                        <Link
+                          to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
+                          className="motion-fast flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-panel-2/60"
+                        >
+                          <span className="size-2 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
+                          <span className="min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">{t(`type.${type}`)}</span>
+                          <span className="tabular-nums text-fg">{formatNumber(s.by_type[type])}</span>
+                          <span className="w-14 text-right text-xs tabular-nums text-dim">{formatPercent(s.by_type[type] / docs)}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {docTypes.some(type => s.by_type[type] === 0) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/60 px-2 pt-1.5 text-xs text-dim">
+                      {docTypes.filter(type => s.by_type[type] === 0).map(type => (
+                        <Link
+                          key={type}
+                          to={`/knowledge?${new URLSearchParams({ tab: 'documents', type })}`}
+                          className="motion-fast inline-flex items-center gap-1.5 transition-colors hover:text-muted"
+                        >
+                          <span className="size-1.5 shrink-0 rounded-full" style={{ background: typeShade[type] }} aria-hidden />
+                          <span>{t(`type.${type}`)}</span>
+                          <span className="tabular-nums">0</span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </Panel>
           )}

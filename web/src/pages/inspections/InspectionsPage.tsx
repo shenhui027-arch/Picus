@@ -59,7 +59,7 @@ function Row({ task, selected, canOperate, running, onOpen, onRun, onEdit }: {
       <Td className="inspection-next">
         <span className="inspection-mobile-label">{t('list.nextRun')} </span>
         {task.enabled && task.next_run_at ? (
-          <Tooltip content={formatDateTime(task.next_run_at, timezone)}><span tabIndex={0} className="rounded-sm tabular-nums text-muted">{formatRecent(task.next_run_at, timezone)}</span></Tooltip>
+          <Tooltip content={formatDateTime(task.next_run_at, timezone)}><span tabIndex={0} data-row-tooltip="" className="rounded-sm tabular-nums text-muted">{formatRecent(task.next_run_at, timezone)}</span></Tooltip>
         ) : <span className="text-dim">—</span>}
       </Td>
       <Td className="inspection-toggle w-[1%]">{canOperate ? enable : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-full">{enable}</span></Tooltip>}</Td>

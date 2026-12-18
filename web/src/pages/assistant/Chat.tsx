@@ -20,7 +20,7 @@ import { conversationKey, conversationsKey, createConversation, discardConversat
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
-import { answerQuestion, conversationSubject, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
+import { answerQuestion, conversationSubject, replyCodes, retryReply, sendMessage, settleReply, shouldRestoreAbortedDraft, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 import './assistant.css';
 
@@ -416,20 +416,14 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   /**
    * Waits until the server has stored how reply `messageId` ended, and puts its copy in the cache for the
    * streamed one to give way to: right after a stream ends (stopped, cut off) the server may still be
-   * closing the reply, or be out of reach. Ends early when the view moves on or the conversation is gone.
+   * closing the reply, or be out of reach. Ends early when the view moves on, the conversation is gone,
+   * an unrecoverable server/network failure occurs, or the bounded poll window elapses.
    */
   async function settle(convId: string, messageId: number, mine: () => boolean) {
-    while (mine()) {
-      try {
-        const page = await fetchConversation(convId);
-        if (!mine()) return;
-        client.setQueryData(conversationKey(convId), page);
-        if (!page.messages.some(message => message.id === messageId && message.status === 'streaming')) return;
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    await settleReply(convId, messageId, mine, {
+      fetchPage: fetchConversation,
+      onPage: page => client.setQueryData(conversationKey(convId), page),
+    });
   }
 
   // Always the latest `reply`, behind a function that never changes: the list's rows are memoized.
@@ -566,7 +560,14 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           template: current.template ?? activeTpl,
           trends: attached,
         }, current.trends ?? []), convId);
-      } else if ((sources || attached) && replyId === null && idRef.current !== convId && id !== undefined) {
+      } else if (shouldRestoreAbortedDraft({
+        manual,
+        hasSelections: Boolean(sources),
+        hasTrends: Boolean(attached),
+        replyStarted: replyId !== null,
+        movedAway: idRef.current !== convId,
+        inExistingChat: id !== undefined,
+      })) {
         // Navigation canceled the request. Never overwrite a newer draft or populate the new chat.
         updateDraft(current => current.text || current.selections || current.trends || current.template ? current
           : { text: draft, selections: sources, trends: attached, template: activeTpl }, convId);
@@ -574,8 +575,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       if (convId !== undefined && replyId !== null) {
         // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
         // running) until the server has stored how it ended.
-        await settle(convId, replyId, mine);
-        void client.invalidateQueries({ queryKey: conversationsKey });
+        try {
+          await settle(convId, replyId, mine);
+        } finally {
+          void client.invalidateQueries({ queryKey: conversationsKey });
+        }
       }
       // A send that lost the view leaves the state of whatever runs there now alone.
       if (mine()) {
@@ -690,7 +694,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     if (previous && previous.centered !== centered && previous.top !== top && !reducedMotion()) {
       element.animate([{ transform: `translateY(${previous.top - top}px)` }, { transform: 'none' }], { duration: 320, easing: easeSmooth });
     }
-  });
+  }, [centered]);
 
   let body;
   if (id !== undefined && messages.length === 0) {

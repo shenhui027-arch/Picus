@@ -88,16 +88,17 @@
 
 .overview-module-value > :first-child {
   font-size: clamp(26px, 1.95vw, 36px);
-  font-weight: 620;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .overview-enabled {
   margin-left: auto;
   text-align: end;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .overview-module-value > [role="img"] {
@@ -108,7 +109,9 @@
 
 .overview-module-state {
   min-height: 20px;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
 }
 
 .overview-page:has(.overview-assets) {
@@ -219,7 +222,8 @@
     grid-auto-rows: minmax(158px, 1fr);
   }
 
-  .overview-assets > section {
+  .overview-assets > section,
+  .overview-observe > section {
     min-height: 0;
     max-height: none;
   }

@@ -587,9 +587,9 @@ export function DeployView({
   const hoverStatus = hovered?.chip.status ?? 'unknown';
 
   return (
-    <div className="picus-deploy flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
+    <div className="picus-deploy flex h-full min-h-[420px] w-full min-w-0 flex-col">
       {/* Unified Toolbar (§5.1) */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
+      <div className="relative z-30 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
         <Select value={selectedSystem} onValueChange={setSelectedSystem}>
           <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
             <span className="flex min-w-0 items-center gap-1.5">

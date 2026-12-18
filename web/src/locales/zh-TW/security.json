@@ -85,6 +85,7 @@
     "rule": "規則",
     "allRules": "全部規則",
     "search": "搜尋摘要、標識或主機",
+    "moreFilters": "篩選",
     "clear": "重置篩選"
   },
   "columns": {

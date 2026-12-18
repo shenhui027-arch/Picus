@@ -104,7 +104,7 @@ export function SecurityPage() {
         actions={overview.data?.enabled === false ? <Badge tone="neutral">{t('disabled')}</Badge> : undefined}
       />
 
-      <section className="rounded-[10px] border border-line bg-panel px-3.5 py-2">
+      <section className="rounded-[10px] border border-line bg-panel px-3 py-1.5">
         {overview.isPending ? (
           <div role="status" aria-label={t('common:loading')} className="flex flex-wrap items-center justify-between gap-3">
             <span aria-hidden className="ui-skeleton h-7 w-64 rounded-md" />

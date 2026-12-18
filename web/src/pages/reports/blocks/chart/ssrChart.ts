@@ -1,3 +1,4 @@
+import { escapeXml } from '../../../../lib/format';
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
 import { formatUnitLabel } from '../../format';
 import { createReportTranslator } from '../../reportDoc';
@@ -18,15 +19,6 @@ export interface PrerenderedChart {
   height: number;
   visuals: LineSeriesVisual[];
   kind: string;
-}
-
-function escapeXml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function dedupeVisualUnitLabels(

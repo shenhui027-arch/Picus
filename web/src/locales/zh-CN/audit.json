@@ -265,7 +265,10 @@
     "change_run_group_ended": "技能运行整组审批结束",
     "change_run_eligibility": "更新整组审批资格",
     "change_run_status": "技能运行状态变化",
-    "change_run_step": "技能运行步骤变化"
+    "change_run_step": "技能运行步骤变化",
+    "investigation_steer": "向调查发送线索",
+    "assistant_steer": "向对话发送补充",
+    "telemetry_capabilities_refresh": "刷新可观测能力"
   },
   "errors": {
     "invalid_time": "时间范围不合法"

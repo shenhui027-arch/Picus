@@ -265,7 +265,10 @@
     "change_run_group_ended": "Group approval ended for a skill run",
     "change_run_eligibility": "Update group-approval eligibility",
     "change_run_status": "Skill run status changed",
-    "change_run_step": "Skill-run step changed"
+    "change_run_step": "Skill-run step changed",
+    "investigation_steer": "Sent clue to investigation",
+    "assistant_steer": "Sent steering note",
+    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities"
   },
   "errors": {
     "invalid_time": "Invalid time range"

@@ -1,11 +1,11 @@
-import { Siren } from 'lucide-react';
+import { Siren, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatNumber } from '../../lib/format';
+import { formatClock, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Ago, Button, EmptyState, Pagination, PinnedPage, SearchBox, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  Ago, Button, EmptyState, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
   SelectTrigger, SelectValue, SkeletonRows, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
 } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -19,12 +19,23 @@ const pageSize = 50;
 const searchDebounceMs = 300;
 export const validStatuses: (FindingStatus | 'all')[] = ['open', 'accepted', 'ignored', 'fixed', 'all'];
 
-function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected: boolean; onOpen: () => void }) {
+function FindingRow({
+  finding,
+  selected,
+  showIncidentColumn,
+  onOpen,
+}: {
+  finding: Finding;
+  selected: boolean;
+  showIncidentColumn: boolean;
+  onOpen: () => void;
+}) {
   const { t } = useTranslation('security');
   const ruleText = useRuleText();
   const timezone = useTimezone();
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const { title } = ruleText(finding.rule_id, finding.category);
+  const firstDiffers = finding.first_seen_at !== finding.last_seen_at;
 
   return (
     <Tr
@@ -53,27 +64,32 @@ function FindingRow({ finding, selected, onOpen }: { finding: Finding; selected:
         </Link>
       </Td>
       <Td className="w-[1%] whitespace-nowrap text-right tabular-nums">
-        <Ago at={finding.first_seen_at} timezone={timezone} />
-      </Td>
-      <Td className="w-[1%] whitespace-nowrap text-right tabular-nums">
-        <Ago at={finding.last_seen_at} timezone={timezone} />
-      </Td>
-      <Td className="w-[1%] whitespace-nowrap text-right">
-        {finding.incident_id !== null ? (
-          <Tooltip content={t('columns.incidentLink', { id: finding.incident_id })}>
-            <Link
-              to={`/incidents/${finding.incident_id}`}
-              aria-label={t('columns.incidentLink', { id: finding.incident_id })}
-              onClick={stop}
-              className="motion-fast inline-grid size-7 place-items-center rounded-md text-accent-fg transition-[background-color,color,transform] hover:bg-panel-2 hover:text-accent-text active:scale-95"
-            >
-              <Siren size={15} aria-hidden />
-            </Link>
+        {firstDiffers ? (
+          <Tooltip content={`${t('columns.firstSeen')}: ${formatClock(finding.first_seen_at, timezone, true)}`}>
+            <span tabIndex={0} data-row-tooltip="" className="inline-flex cursor-help rounded-sm underline decoration-line-strong decoration-dotted underline-offset-2">
+              <Ago at={finding.last_seen_at} timezone={timezone} />
+            </span>
           </Tooltip>
         ) : (
-          <span className="text-dim">—</span>
+          <Ago at={finding.last_seen_at} timezone={timezone} />
         )}
       </Td>
+      {showIncidentColumn && (
+        <Td className="w-[1%] whitespace-nowrap text-right">
+          {finding.incident_id !== null ? (
+            <Tooltip content={t('columns.incidentLink', { id: finding.incident_id })}>
+              <Link
+                to={`/incidents/${finding.incident_id}`}
+                aria-label={t('columns.incidentLink', { id: finding.incident_id })}
+                onClick={stop}
+                className="motion-fast inline-grid size-7 place-items-center rounded-md text-accent-fg transition-[background-color,color,transform] hover:bg-panel-2 hover:text-accent-text active:scale-95"
+              >
+                <Siren size={15} aria-hidden />
+              </Link>
+            </Tooltip>
+          ) : null}
+        </Td>
+      )}
     </Tr>
   );
 }
@@ -165,121 +181,147 @@ export function FindingsTab({
   };
 
   const items = findings.data?.items ?? [];
+  const hasIncidentLinks = items.some(item => item.incident_id !== null);
+  const secondaryFilterCount = Number(Boolean(category)) + Number(Boolean(level)) + Number(deviceId !== null) + Number(Boolean(rule));
   const isCleanOpen = status === 'open' && deviceId === null && !category && !level && !rule && !q;
   const hasAnyFilter = !isCleanOpen;
 
-  const filters = (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ToggleChips
-          single
-          aria-label={t('filters.status')}
-          value={[status]}
-          options={validStatuses.map(value => {
-            const count = counts
-              ? value === 'all'
-                ? counts.open + counts.accepted + counts.ignored + counts.fixed
-                : counts[value]
-              : undefined;
-            return {
-              value,
-              label: (
-                <span className="inline-flex items-center gap-1.5">
-                  <span>{t(`status.${value}`)}</span>
-                  {count !== undefined && (
-                    <span className="text-xs tabular-nums opacity-75">{formatNumber(count)}</span>
-                  )}
-                </span>
-              ),
-            };
-          })}
-          onChange={([next]) => onUpdateParams({ status: next, page: null })}
-        />
+  const selectControls = (compact: boolean) => (
+    <>
+      <Select
+        value={category ?? 'all'}
+        onValueChange={value => onUpdateParams({ category: value === 'all' ? null : value, page: null })}
+      >
+        <SelectTrigger aria-label={t('filters.category')} className={compact ? '!h-8 w-auto min-w-[104px] max-w-[150px] bg-panel text-[13px]' : 'w-full bg-panel'}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('filters.allCategories')}</SelectItem>
+          {categories.map(cat => (
+            <SelectItem key={cat} value={cat}>{t(`category.${cat}`)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
 
-        <SearchBox
-          value={draft}
-          onChange={setDraft}
-          label={t('filters.search')}
-          placeholder={t('filters.search')}
-          className="min-w-[200px] flex-1 sm:max-w-[280px] [&_input]:bg-panel"
-        />
+      <Select
+        value={level ?? 'all'}
+        onValueChange={value => onUpdateParams({ level: value === 'all' ? null : value, page: null })}
+      >
+        <SelectTrigger aria-label={t('filters.level')} className={compact ? '!h-8 w-auto min-w-[104px] max-w-[160px] bg-panel text-[13px]' : 'w-full bg-panel'}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('filters.allLevels')}</SelectItem>
+          {validLevels.map(lvl => (
+            <SelectItem key={lvl} value={lvl}>{t(`level.${lvl}`)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={deviceId !== null ? String(deviceId) : 'all'}
+        onValueChange={value => onUpdateParams({ device: value === 'all' ? null : value, page: null })}
+      >
+        <SelectTrigger aria-label={t('filters.device')} className={compact ? '!h-8 w-auto min-w-[116px] max-w-[200px] bg-panel text-[13px]' : 'w-full bg-panel'}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('filters.allDevices')}</SelectItem>
+          {devices.map(device => (
+            <SelectItem key={device.device_id} value={String(device.device_id)}>{device.device_name}</SelectItem>
+          ))}
+          {deviceId !== null && !devices.some(device => device.device_id === deviceId) && (
+            <SelectItem value={String(deviceId)}>#{deviceId}</SelectItem>
+          )}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={rule ?? 'all'}
+        onValueChange={value => onUpdateParams({ rule: value === 'all' ? null : value, page: null })}
+      >
+        <SelectTrigger aria-label={t('filters.rule')} className={compact ? '!h-8 w-auto min-w-[128px] max-w-[230px] bg-panel text-[13px]' : 'w-full bg-panel'}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('filters.allRules')}</SelectItem>
+          {groupedRules.map(group => (
+            <SelectGroup key={group.category}>
+              <SelectLabel>{t(`category.${group.category}`)}</SelectLabel>
+              {group.items.map(item => (
+                <SelectItem key={item.id} value={item.id}>
+                  {ruleText(item.id, item.category).title}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
+          {rule && !ruleKnown && (
+            <SelectItem value={rule}>{ruleText(rule).title}</SelectItem>
+          )}
+        </SelectContent>
+      </Select>
+    </>
+  );
+
+  const filters = (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <ToggleChips
+        single
+        aria-label={t('filters.status')}
+        value={[status]}
+        options={validStatuses.map(value => {
+          const count = counts
+            ? value === 'all'
+              ? counts.open + counts.accepted + counts.ignored + counts.fixed
+              : counts[value]
+            : undefined;
+          return {
+            value,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <span>{t(`status.${value}`)}</span>
+                {count !== undefined && (
+                  <span className="text-xs tabular-nums opacity-75">{formatNumber(count)}</span>
+                )}
+              </span>
+            ),
+          };
+        })}
+        onChange={([next]) => onUpdateParams({ status: next, page: null })}
+      />
+
+      <SearchBox
+        value={draft}
+        onChange={setDraft}
+        label={t('filters.search')}
+        placeholder={t('filters.search')}
+        className="min-w-[170px] flex-1 sm:max-w-[240px] [&_input]:bg-panel"
+      />
+
+      <div className="sm:hidden">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant={secondaryFilterCount > 0 ? 'primary' : 'secondary'}>
+              <SlidersHorizontal size={13} aria-hidden />
+              <span>{t('filters.moreFilters')}</span>
+              {secondaryFilterCount > 0 && <span className="tabular-nums">{secondaryFilterCount}</span>}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="flex w-72 flex-col gap-2 p-3">
+            {selectControls(false)}
+            {hasAnyFilter && (
+              <Button size="sm" variant="ghost" onClick={clearFilters}>
+                {t('filters.clear')}
+              </Button>
+            )}
+          </PopoverContent>
+        </Popover>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          value={category ?? 'all'}
-          onValueChange={value => onUpdateParams({ category: value === 'all' ? null : value, page: null })}
-        >
-          <SelectTrigger aria-label={t('filters.category')} className="w-auto min-w-[116px] max-w-[160px] bg-panel">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('filters.allCategories')}</SelectItem>
-            {categories.map(cat => (
-              <SelectItem key={cat} value={cat}>{t(`category.${cat}`)}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={level ?? 'all'}
-          onValueChange={value => onUpdateParams({ level: value === 'all' ? null : value, page: null })}
-        >
-          <SelectTrigger aria-label={t('filters.level')} className="w-auto min-w-[120px] max-w-[180px] bg-panel">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('filters.allLevels')}</SelectItem>
-            {validLevels.map(lvl => (
-              <SelectItem key={lvl} value={lvl}>{t(`level.${lvl}`)}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={deviceId !== null ? String(deviceId) : 'all'}
-          onValueChange={value => onUpdateParams({ device: value === 'all' ? null : value, page: null })}
-        >
-          <SelectTrigger aria-label={t('filters.device')} className="w-auto min-w-[136px] max-w-[220px] bg-panel">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('filters.allDevices')}</SelectItem>
-            {devices.map(device => (
-              <SelectItem key={device.device_id} value={String(device.device_id)}>{device.device_name}</SelectItem>
-            ))}
-            {deviceId !== null && !devices.some(device => device.device_id === deviceId) && (
-              <SelectItem value={String(deviceId)}>#{deviceId}</SelectItem>
-            )}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={rule ?? 'all'}
-          onValueChange={value => onUpdateParams({ rule: value === 'all' ? null : value, page: null })}
-        >
-          <SelectTrigger aria-label={t('filters.rule')} className="w-auto min-w-[152px] max-w-[260px] bg-panel">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('filters.allRules')}</SelectItem>
-            {groupedRules.map(group => (
-              <SelectGroup key={group.category}>
-                <SelectLabel>{t(`category.${group.category}`)}</SelectLabel>
-                {group.items.map(item => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {ruleText(item.id, item.category).title}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
-            {rule && !ruleKnown && (
-              <SelectItem value={rule}>{ruleText(rule).title}</SelectItem>
-            )}
-          </SelectContent>
-        </Select>
+      <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
+        {selectControls(true)}
         {hasAnyFilter && (
-          <Button variant="ghost" onClick={clearFilters}>
+          <Button size="sm" variant="ghost" onClick={clearFilters}>
             {t('filters.clear')}
           </Button>
         )}
@@ -325,16 +367,15 @@ export function FindingsTab({
         )}
         {items.length > 0 && (
           <div className={cx('motion-fast transition-opacity', findings.isPlaceholderData && 'opacity-60')}>
-            <Table className="min-w-[780px]">
+            <Table className="min-w-[680px]">
               <THead>
                 <Tr className="whitespace-nowrap">
                   <Th>{t('columns.level')}</Th>
                   <Th>{t('columns.finding')}</Th>
                   <Th>{t('columns.category')}</Th>
                   <Th>{t('columns.device')}</Th>
-                  <Th className="text-right">{t('columns.firstSeen')}</Th>
                   <Th className="text-right">{t('columns.lastSeen')}</Th>
-                  <Th className="text-right">{t('columns.incident')}</Th>
+                  {hasIncidentLinks && <Th className="text-right">{t('columns.incident')}</Th>}
                 </Tr>
               </THead>
               <TBody>
@@ -343,6 +384,7 @@ export function FindingsTab({
                     key={item.id}
                     finding={item}
                     selected={item.id === findingId}
+                    showIncidentColumn={hasIncidentLinks}
                     onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
                   />
                 ))}

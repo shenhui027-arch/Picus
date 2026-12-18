@@ -1408,16 +1408,18 @@ function buildBarOption(
               return header ? `${header}\n${lines.join('\n')}` : lines.join('\n');
             },
           },
-      legend: showLegend
+      ...(showLegend
         ? {
-            bottom: 0,
-            left: 0,
-            type: 'scroll',
-            itemWidth: 12,
-            itemHeight: 8,
-            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+            legend: {
+              bottom: 0,
+              left: 0,
+              type: 'scroll',
+              itemWidth: 12,
+              itemHeight: 8,
+              textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+            },
           }
-        : undefined,
+        : {}),
       grid: {
         // Threshold labels sit above vertical threshold lines, so horizontal bars keep room for them.
         top: horizontal && thresholdLines.length > 0 ? 24 : !directLabeledSingle && scale.unit ? 26 : directLabeledSingle && !horizontal ? 24 : 12,
@@ -1945,16 +1947,18 @@ function buildScatterOption(
               return `${head}${safeRichText(xText)}, ${safeRichText(yText)}`;
             },
           },
-      legend: showLegend
+      ...(showLegend
         ? {
-            bottom: 0,
-            left: 0,
-            type: 'scroll',
-            itemWidth: 10,
-            itemHeight: 10,
-            textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+            legend: {
+              bottom: 0,
+              left: 0,
+              type: 'scroll',
+              itemWidth: 10,
+              itemHeight: 10,
+              textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.label },
+            },
           }
-        : undefined,
+        : {}),
       grid: {
         top: yScale?.unit ? 26 : 14,
         right: rt.grid.right,

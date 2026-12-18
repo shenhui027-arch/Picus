@@ -500,7 +500,7 @@ function useDashMetrics(
   // Before paint, after every commit: the first layout a reader sees is already the measured one.
   useLayoutEffect(() => {
     if (enabled) measure();
-  });
+  }, [enabled, measure, blocks]);
 
   const observe = useCallback(() => {
     const root = rootRef.current;

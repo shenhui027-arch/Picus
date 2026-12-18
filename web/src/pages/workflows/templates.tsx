@@ -196,7 +196,7 @@ export function PresetBriefCards({ existingWorkflows = [], onEnableExisting }: {
   const briefs = (templates.data?.items ?? []).filter(item => item.can_enable);
   if (templates.isPending) {
     return (
-      <div aria-hidden className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+      <div aria-hidden className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {Array.from({ length: 3 }).map((_, idx) => (
           <div key={idx} className="overflow-hidden rounded-xl border border-line bg-panel">
             <div className="ui-skeleton aspect-[16/9]" />
@@ -241,7 +241,7 @@ export function PresetBriefCards({ existingWorkflows = [], onEnableExisting }: {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
       {briefs.map(tpl => (
         <PresetBriefCard
           key={tpl.key}
@@ -263,7 +263,7 @@ export function TemplateCards() {
   const templates = useLocalTemplates();
   const start = useStart();
   const examples = (templates.data?.items ?? []).filter(item => !item.can_enable);
-  const card = 'motion-fast flex min-h-[132px] min-w-0 flex-col gap-2 rounded-xl border border-line bg-panel p-4 text-left transition-[border-color,background-color,transform] hover:border-line-strong hover:bg-panel-2/40 active:scale-[0.99]';
+  const card = 'motion-fast flex min-h-[132px] min-w-0 flex-col gap-2 rounded-xl border border-line bg-panel p-4 text-left transition-[border-color,background-color,transform] hover:border-line-strong hover:bg-panel-2/40 motion-safe:active:scale-[0.99]';
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3.5">
       {examples.map(template => (

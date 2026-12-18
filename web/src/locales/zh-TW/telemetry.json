@@ -112,6 +112,7 @@
     "noMatch": "沒有符合條件的服務",
     "clearFilters": "清除篩選",
     "noTraced": "只發現了元件，未觀測到服務呼叫鏈指標",
+    "filterButton": "篩選",
     "namespaceFilter": "名稱空間篩選",
     "rate": "{{value}} 次/秒",
     "cardInstances_one": "{{count}} 個實例",

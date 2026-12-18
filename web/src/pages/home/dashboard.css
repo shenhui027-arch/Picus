@@ -52,8 +52,8 @@
     height: 21px;
     padding: 4px;
   }
-  .dashboard-value { font-size: clamp(26px, 1.95vw, 36px); line-height: 1.2; letter-spacing: -.025em; font-weight: 620; }
-  .dashboard-value small { margin-inline-start: 4px; color: var(--color-muted); font-size: 15px; letter-spacing: normal; font-weight: 450; }
+  .dashboard-value { font-size: clamp(26px, 1.95vw, 36px); line-height: 1.2; letter-spacing: -.025em; font-weight: 600; }
+  .dashboard-value small { margin-inline-start: 4px; color: var(--color-muted); font-size: 15px; letter-spacing: normal; font-weight: 400; }
   .dashboard-counts { gap: 4px; align-self: end; justify-content: end; flex-wrap: wrap; }
   .dashboard-severity {
     display: inline-flex;

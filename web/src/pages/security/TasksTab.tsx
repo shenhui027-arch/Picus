@@ -23,7 +23,7 @@ const stop = (event: { stopPropagation: () => void }) => event.stopPropagation()
 function LastRunCell({ run }: { run: Run | null }) {
   const { t } = useTranslation('security');
   const timezone = useTimezone();
-  if (!run) return <span className="text-dim">—</span>;
+  if (!run) return null;
   const active = isRunActive(run);
   const token = active ? `active:${run.device_done}` : run.status;
 
@@ -120,9 +120,7 @@ function TaskRow({
               {formatRecent(task.next_run_at, timezone)}
             </span>
           </Tooltip>
-        ) : (
-          <span className="text-dim">—</span>
-        )}
+        ) : null}
       </Td>
       <Td className="w-[1%]">
         {canOperate ? (

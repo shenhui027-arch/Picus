@@ -73,10 +73,10 @@ export function AuditSection() {
                       data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
                       <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
-                      <Td className="max-w-0 truncate">{row.actor || <span className="text-dim">—</span>}</Td>
+                      <Td className="max-w-0 truncate">{row.actor || null}</Td>
                       <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
                       <Td className="max-w-0 truncate"><AuditTarget target={row.target} /></Td>
-                      <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || <span className="font-sans text-dim">—</span>}</Td>
+                      <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || null}</Td>
                     </Tr>
                   ))}
                 </TBody>
@@ -103,7 +103,7 @@ function ActionName({ action }: { action: string }) {
   if (!name) {
     return (
       <Tooltip content={action}>
-        <span tabIndex={0} className="rounded-sm font-mono text-xs">{action}</span>
+        <span tabIndex={0} data-row-tooltip="" className="rounded-sm font-mono text-xs">{action}</span>
       </Tooltip>
     );
   }
@@ -120,7 +120,7 @@ const targetRoutes: Record<string, (id: string) => string> = {
   incident: id => `/incidents/${encodeURIComponent(id)}`,
   topology_node: id => `/topology?node=${encodeURIComponent(id)}`,
   workflow: id => `/workflows/${encodeURIComponent(id)}`,
-  device: id => `/devices/${encodeURIComponent(id)}`,
+  device: id => `/devices/hosts/${encodeURIComponent(id)}`,
   inspection_task: id => `/inspections?task=${encodeURIComponent(id)}`,
   kube_cluster: id => `/kube/${encodeURIComponent(id)}/overview`,
   action: id => `/approvals?id=${encodeURIComponent(id)}`,
@@ -153,7 +153,7 @@ function AuditTarget({ target, showRaw = false }: { target: string; showRaw?: bo
   if (!formatted) {
     return (
       <Tooltip content={target}>
-        <span tabIndex={0} className="rounded-sm font-mono text-xs">{target}</span>
+        <span tabIndex={0} data-row-tooltip="" className="rounded-sm font-mono text-xs">{target}</span>
       </Tooltip>
     );
   }
