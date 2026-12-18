@@ -23,8 +23,10 @@ function createSelection(limit: number) {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     snapshot: () => all,
     items: (source: string) => groups.get(source) ?? empty,
-    clear(source?: string) {
-      if (all.length) publish(source === undefined ? [] : all.filter(e => e.source !== source), source);
+    // A button passes its click event as the first argument. Never overload clear-all with a source.
+    clear() { if (all.length) publish([]); },
+    clearSource(source: string) {
+      if (groups.has(source)) publish(all.filter(e => e.source !== source), source);
     },
     select(source: string, item: ChartItem, append = false, action?: Action) {
       const keep = all.filter(e => e.source !== source || (append && e.item.key !== item.key));
@@ -44,7 +46,7 @@ export function useChartPick(source: string) {
   const items = useSyncExternalStore(store?.subscribe ?? noop, read, noItems);
   const select = useCallback((item: ChartItem, append?: boolean, action?: Action) =>
     store?.select(source, item, append, action), [store, source]);
-  const clear = useCallback(() => store?.clear(source), [store, source]);
+  const clear = useCallback(() => store?.clearSource(source), [store, source]);
   return useMemo(() => ({ select, clear, items, enabled: !!store }), [select, clear, items, store]);
 }
 

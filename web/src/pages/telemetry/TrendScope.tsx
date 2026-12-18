@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChartPick } from '../../ui/chart/useChartPick';
@@ -37,24 +38,25 @@ export function useTrendBrush(metric: string, name: string, points: Point[], for
       const range: [number, number] = [from, to];
       const key = JSON.stringify([nodeId ?? 'overview', metric, from, to]);
       // Capture the displayed measurements now. Polling must not change an existing attachment.
-      function summarize(series: Point[], formatter: (v: number) => string) {
-        const window = series.filter(([time]) => time >= from && time <= to);
-        const values = window.flatMap(([, v]) => v == null ? [] : [v]);
-        if (!values.length) return t('traffic.empty');
-        const last = window.at(-1)?.[1];
-        return t('traffic.summary', { valid: values.length, count: window.length,
-          low: formatter(Math.min(...values)), high: formatter(Math.max(...values)),
-          last: last == null ? '—' : formatter(last) });
-      }
       const caption = from === to ? formatTime(from, zone) : `${formatTime(from, zone, 'minute')} – ${formatTime(to, zone, 'minute')}`;
       const label = `${title} · ${name} · ${caption}`;
       const detail = [
         nodeId != null ? `#${nodeId}` : undefined,
         formatDateTime(from, zone) + (to === from ? '' : ' – ' + formatDateTime(to, zone)) + ' ' + (zone || Intl.DateTimeFormat().resolvedOptions().timeZone),
-        summarize(points, format),
-        failures && `${t('traffic.failures')} · ${summarize(failures, v => formatUnit(v, 'rps'))}`,
+        summarizeTrend(points, from, to, format, t),
+        failures && `${t('traffic.failures')} · ${summarizeTrend(failures, from, to, v => formatUnit(v, 'rps'), t)}`,
       ].filter(Boolean).join('\n');
       pick.select({ key, range, label, detail }, append);
     },
   };
+}
+
+export function summarizeTrend(series: Point[], from: number, to: number, formatter: (v: number) => string, t: TFunction<'telemetry'>) {
+  const window = series.filter(([time]) => time >= from && time <= to);
+  const values = window.flatMap(([, v]) => v == null ? [] : [v]);
+  if (!values.length) return t('traffic.empty');
+  const last = window.at(-1)?.[1];
+  return t('traffic.summary', { valid: values.length, count: window.length,
+    low: formatter(Math.min(...values)), high: formatter(Math.max(...values)),
+    last: last == null ? '—' : formatter(last) });
 }

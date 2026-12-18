@@ -1077,7 +1077,9 @@ function buildLineOrAreaOption(
         }
       : undefined,
     option: {
-      animation: isStatic ? false : undefined,
+      // The animated clipping frame can interpolate a line's end label through a missing sample (NaN).
+      // Keep the panel fade, and paint labelled series at their final coordinates.
+      animation: isStatic || useEndLabel ? false : undefined,
       color: visuals.length > 0 ? visuals.map(v => v.color) : rt.colors.categorical,
       tooltip: isStatic
         ? { show: false }

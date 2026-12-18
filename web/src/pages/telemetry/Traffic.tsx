@@ -3,11 +3,12 @@ import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
+import { RangePick } from '../../ui/chart/RangePick';
 import { EChart } from '../../ui/chart/EChart';
 import { readChartTheme } from '../../ui/chart/theme';
 import { usePaletteKey } from '../../ui/useColorMode';
 import { formatTime, formatUnit, useAutoRefresh, useTimeRange, type TimeRange, type TraceMetricNames } from './common';
-import { TrendScope, useTrendBrush } from './TrendScope';
+import { summarizeTrend, TrendScope, useTrendBrush } from './TrendScope';
 import { rangeQuery } from './metricsApi';
 import { failureRates, samples, trafficQueries, type Metric, type Scope } from './trafficSeries';
 
@@ -47,6 +48,8 @@ const units = { rps: 'rps', errorRate: 'ratio', p99: 'ms' };
 
 export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Metric }) {
   const id = useId();
+  const { t } = useTranslation('telemetry');
+  const timeZone = useTimezone();
   const data = traffic.series[metric];
   const values = data.flatMap(([, v]) => v == null ? [] : [v]);
   if (values.length < 2) return null;
@@ -58,14 +61,22 @@ export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Me
     if (data[i - 1]?.[1] == null) lines.push([]);
     lines.at(-1)!.push(`${100 * i / (data.length - 1)},${span ? 32 - (v - min) * 29 / span : 24}`);
   });
-  return <svg className={`size-full ${{ rps: 'text-accent-fg', errorRate: 'text-bad', p99: 'text-warn' }[metric]}`}
+  return <div className="relative size-full cursor-crosshair">
+    <svg className={`size-full ${{ rps: 'text-accent-fg', errorRate: 'text-bad', p99: 'text-warn' }[metric]}`}
     viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden>
     <defs><linearGradient id={id} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".24" /><stop offset="1" stopColor="currentColor" stopOpacity="0" /></linearGradient></defs>
     {lines.map((line, i) => <g key={i}>
       <polygon fill={`url(#${id})`} points={`${line[0].split(',')[0]},36 ${line.join(' ')} ${line.at(-1)!.split(',')[0]},36`} />
       <polyline points={line.join(' ')} stroke="currentColor" fill="none" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
     </g>)}
-  </svg>;
+    </svg>
+    <RangePick source={'overview:' + metric} title={t(`traffic.${metric}`)} timeZone={timeZone}
+      start={data[0][0]} end={data[data.length - 1][0]} style={{ inset: 0 }}
+      summarize={(from, to) => {
+        if (!data.some(([time, value]) => time >= from && time <= to && value != null)) return '';
+        return summarizeTrend(data, from, to, v => formatUnit(v, units[metric]), t);
+      }} />
+  </div>;
 }
 
 type Point = [number, number | null];
