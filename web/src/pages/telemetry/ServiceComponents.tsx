@@ -1,12 +1,14 @@
 import { createContext, memo, useContext, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { useAssetJump } from '../devices/AssetReturn';
+import { serviceEntriesQuery } from '../devices/api';
 import { serviceContext } from './serviceContext';
 import { defaultRangeSeconds } from './query';
 import { Count, Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, StackBar, StatusPill, Tooltip, type Tone } from '../../ui';
-import { compareInstanceIdentity, componentAbnormal, componentRoleOrder, groupComponents, instancesByName, type NamedInstances } from './components';
+import { compareInstanceIdentity, componentAbnormal, componentRoleOrder, componentServiceId, groupComponents, instancesByName, type NamedInstances } from './components';
 import { metricsHref, observationWindow, quoted, scopedLogsHref } from './links';
 import { useComponentInstanceDetails, type ComponentCounts, type ComponentRole, type LivenessCheck, type ServiceComponent } from './servicesApi';
 
@@ -143,14 +145,16 @@ function InstanceChip({ group: { name, instances }, monitor = false }: { group: 
   );
 }
 
-function Row({ component, time, jump }: { component: ServiceComponent; time: ReturnType<typeof observationWindow>; jump: ReturnType<typeof useAssetJump> }) {
+function Row({ component, time, jump, serviceId }: { component: ServiceComponent; time: ReturnType<typeof observationWindow>; jump: ReturnType<typeof useAssetJump>; serviceId?: number }) {
   const { seconds = defaultRangeSeconds, interval } = time;
   const { t } = useTranslation('telemetry');
+  const search = useContext(ComponentSearch);
   const abnormal = componentAbnormal(component);
+  const name = <span className={`truncate font-mono text-[13px] ${abnormal ? 'font-semibold text-fg' : 'text-fg/90'}`}>{component.name}</span>;
   return (
     <div role="row" className={`grid min-h-10 items-center border-t border-panel-2 py-1 pl-4 pr-2 ${columns} ${abnormal ? 'bg-bad-soft/40 shadow-[inset_2px_0_0_var(--color-bad)]' : ''}`}>
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className={`truncate font-mono text-[13px] ${abnormal ? 'font-semibold text-fg' : 'text-fg/90'}`}>{component.name}</span>
+        {serviceId ? <Link to={`/services/${serviceId}${search}`} className="inline-flex min-w-0 hover:underline">{name}</Link> : name}
         {component.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
         {instancesByName(component.middleware).map(group => <InstanceChip key={`middleware:${group.name}`} group={group} />)}
         {component.monitors?.length
@@ -211,6 +215,8 @@ const pageSize = 25;
 
 function ComponentTable({ items }: { items: ServiceComponent[] }) {
   const [params] = useSearchParams();
+  // Only the open dialog needs the identity index. An exact namespace query would miss scoped matches.
+  const nodes = useQuery({ ...serviceEntriesQuery([]), enabled: true });
   const search = serviceContext(params).toString();
   const time = observationWindow(params);
   const jump = useAssetJump();
@@ -227,7 +233,8 @@ function ComponentTable({ items }: { items: ServiceComponent[] }) {
         </div>
         <div role="rowgroup">
           <ComponentSearch.Provider value={search ? `?${search}` : ''}>
-            {items.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} time={time} jump={jump} />)}
+            {items.map(item => <Row key={JSON.stringify([item.environment, item.name])} component={item} time={time} jump={jump}
+              serviceId={componentServiceId(item, nodes.data?.items ?? [])} />)}
           </ComponentSearch.Provider>
         </div>
       </div>
