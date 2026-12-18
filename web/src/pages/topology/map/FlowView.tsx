@@ -1442,7 +1442,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       const frame = lanesOnly ? computeTargetBounds(result.groups.keys(), result.groups) ?? bounds : bounds;
       if (!fitFlowViewport(
         flow, viewportSize, frame, fitPadding,
-        alreadyFittedScope && last?.hasPathBar !== hasPathBar ? motionMs('base') : 0, initialFocusBounds,
+        alreadyFittedScope ? motionMs('base') : 0, initialFocusBounds,
       )) return;
     }
     autoFittedScopeRef.current = fitScope;
@@ -1940,6 +1940,22 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const [locatedKey, setLocatedKey] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
+  // Following a relation changes the selected ID outside the canvas. Clear the old
+  // path even when the new node has no visible component in the current filters.
+  const previousId = useRef(selectedId);
+  useLayoutEffect(() => {
+    if (previousId.current === selectedId) return;
+    previousId.current = selectedId;
+    if (selectedId === null || editing) return;
+    const key = map.components.find(c => c.node_ids.includes(selectedId))?.key;
+    const visible = key && layoutPlan.result.nodes.has(key) ? key : null;
+    if (visible === focusKey) return;
+    setDismissedAutoIncident(true);
+    setFocusKey(visible);
+    setForkChoices(new Map());
+    setLocatedKey(visible);
+  }, [selectedId, editing, focusKey, map.components, layoutPlan.result.nodes]);
+
   useEffect(() => {
     setOrigin(null);
     setLocatedKey(null);
@@ -2059,7 +2075,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     <FlowActionsContext.Provider value={actions}>
       <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Unified Flow Toolbar (§5.1) */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
           <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
 
           {/* Component search combobox */}

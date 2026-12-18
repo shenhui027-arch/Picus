@@ -988,7 +988,7 @@ export function ArchSvg({
  * The architecture view (?view=arch): toolbar (system filter, status toggle, export button), the
  * ArchSvg canvas with pan and zoom, hover lists, double-click to expand a system, and the export panel.
  */
-export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (nodeId: number) => void }) {
+export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; selectedId?: number | null; onSelectNode: (nodeId: number) => void }) {
   const { t } = useTranslation('topology');
   const stageRef = useRef<HTMLDivElement>(null);
   const statusSwitchId = useId();
@@ -1160,9 +1160,15 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     return entryMap;
   }, [arch, labels]);
 
-  const activeKey = hoveredKey ?? focusedKey;
-
+  const selectedKey = useMemo(() => {
+    if (selectedId == null) return;
+    const component = map.components.find(item => item.node_ids.includes(selectedId));
+    if (component && (arch.layout.nodes.has(component.key) || arch.model.blocks.some(block =>
+      block.chips?.some(chip => chip.key === component.key)))) return component.key;
+    return [...hostByKey].find(([, host]) => host.hostIds?.includes(selectedId))?.[0];
+  }, [selectedId, map.components, arch, hostByKey]);
   const highlight = useMemo<Set<string> | undefined>(() => {
+    const activeKey = hoveredKey ?? focusedKey ?? selectedKey;
     if (!activeKey) return undefined;
     const set = new Set<string>();
 
@@ -1240,7 +1246,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
       }
     }
     return set;
-  }, [activeKey, arch.model, compByKey, hostByKey, linkById, overflowByKey]);
+  }, [hoveredKey, focusedKey, selectedKey, arch.model, compByKey, hostByKey, linkById, overflowByKey]);
 
   const handleSelectKey = useCallback(
     (key: string) => {
@@ -1362,6 +1368,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
       : null);
 
   // Hover / keyboard-focus tooltip summary.
+  const activeKey = hoveredKey ?? focusedKey;
   const tooltipInfo = useMemo(() => {
     if (!activeKey) return null;
     const overflowEntry = overflowByKey.get(activeKey);
@@ -1411,7 +1418,7 @@ export function ArchView({ map, onSelectNode }: { map: MapView; onSelectNode: (n
     <ArchLabelsContext.Provider value={labels}>
       <div className="picus-arch flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-panel-2 bg-bg px-(--page-gutter) py-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
           <Select value={selectedSystem} onValueChange={setSelectedSystem}>
             <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
               <span className="flex min-w-0 items-center gap-1.5">
