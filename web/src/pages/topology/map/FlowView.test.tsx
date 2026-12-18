@@ -8,7 +8,7 @@ import type { MapComponent, MapLink, MapOrphan, MapView } from './api';
 import { buildArchModel, layoutArch } from './archModel';
 import { ArchSvg } from './ArchView';
 import { ComponentCard } from './ComponentCard';
-import { instanceNames } from './instanceNames';
+import { instanceNames, relationDisplayName } from './instanceNames';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import {
   buildFlowLayout,
@@ -67,6 +67,16 @@ it('uses server instance labels without changing search, edit or trace identitie
   expect(map.components[0].fullName).toBe('Redis · renamed-host:6379');
   expect(components[0].name).toBe('Redis · renamed-host:6379');
   expect(map.components[0].key).toBe('r');
+});
+
+it('distinguishes identical historical endpoints by node ID and preserves unknown history', () => {
+  const names = new Map([[33, 'redis-02'], [64, 'redis-03']]);
+  const record = { from_id: 33, to_id: 64, name: 'redis@redis:6379 → redis@redis:6379' };
+  expect(relationDisplayName(record, names)).toBe('redis-02 → redis-03');
+  expect(relationDisplayName({ ...record, from_id: 64, to_id: 33 }, names)).toBe('redis-03 → redis-02');
+  expect(relationDisplayName({ ...record, from_id: 42 }, names, new Map([[42, 'checkout']]))).toBe('checkout → redis-03');
+  expect(relationDisplayName({ ...record, to_id: null }, names)).toBe(record.name);
+  expect(relationDisplayName({ ...record, from_id: 42 }, names)).toBe(record.name);
 });
 
 it('finds exact and visible matches before truncating the list and identifies the matching host', () => {

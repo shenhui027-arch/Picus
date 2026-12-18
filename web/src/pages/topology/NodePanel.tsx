@@ -1,7 +1,7 @@
 import { TrendScope } from '../telemetry/TrendScope';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type ReactNode } from 'react';
-import { InstanceNames } from './map/instanceNames';
+import { InstanceNames, relationDisplayName } from './map/instanceNames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Link, useSearchParams } from 'react-router';
@@ -116,11 +116,12 @@ function ImpactRow({ item, onSelect }: { item: ImpactItem; onSelect: Locate }) {
   const { t } = useTranslation('topology');
   const { node } = item;
   const names = useContext(InstanceNames);
-  const previous = names.get(item.path[item.path.length - 2]) ?? item.path_names.at(-2);
+  const path = item.path_names.map((name, index) => names.get(item.path[index]) ?? name);
+  const previous = path.at(-2);
   const via = item.hops > 1 && previous ? t('panel.via', { name: previous })
     : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct');
   return (
-    <Tooltip content={item.path_names.join(' → ') || nodeDisplayName(node)}>
+    <Tooltip content={path.join(' → ') || nodeDisplayName(node)}>
       <button type="button" onClick={() => onSelect(node.id, { kind: node.kind })}
         className="block w-full rounded py-1.5 text-left text-xs leading-5 hover:bg-panel-2">
         <span className="flex items-baseline justify-between gap-2">
@@ -622,7 +623,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       </div>
 
       <CollectionEvidence detail={detail} />
-      <Timeline id={node.id} />
+      <Timeline detail={detail} />
 
       {(detail.links.device_id !== undefined || node.kind === 'service' || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
@@ -643,6 +644,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
 /** The nodes picked with a Shift-drag box, grouped by layer; picking one opens its detail. */
 function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: (id: number) => void; onClear: () => void }) {
   const { t } = useTranslation('topology');
+  const names = useContext(InstanceNames);
   return (
     <>
       <div className="flex items-center gap-2">
@@ -658,7 +660,7 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
             <ul className="text-[13px] leading-5">
               {members.map(node => (
                 <li key={node.id} className="flex justify-between gap-2 py-1">
-                  <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{nodeDisplayName(node)}</button>
+                  <button type="button" onClick={() => onSelect(node.id)} className="min-w-0 truncate text-left font-mono text-xs text-fg hover:underline">{names.get(node.id) ?? nodeDisplayName(node)}</button>
                   {goneState(node.presence?.state)
                     ? <span className="shrink-0 text-xs text-dim">{t(`presence.state.${node.presence.state}`)}</span>
                     : <span className={`shrink-0 text-xs ${impactStatusClass[node.status]}`}>{t(statusLabelKey(node))}</span>}
@@ -735,6 +737,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
   // The content fades in whenever the panel switches between a node and a box selection.
   const mode = shownId !== null ? `node-${shownId}-${detail.data ? 'ready' : 'waiting'}` : 'box';
   const active = detail.data?.node;
+  const names = useContext(InstanceNames);
   const close = () => (selectedId !== null ? onSelect(null) : onClearBox());
   return (
     <aside
@@ -763,7 +766,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
               {detail.error.message}
             </EmptyState>
           ))}
-          {shownId !== null && detail.data && <TrendScope key={shownId} title={detail.data.node.name} nodeId={shownId}><Detail detail={detail.data} impact={open ? impact : last?.impact ?? impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} /></TrendScope>}
+          {shownId !== null && detail.data && <TrendScope key={shownId} title={names.get(shownId) ?? detail.data.node.name} nodeId={shownId}><Detail detail={detail.data} impact={open ? impact : last?.impact ?? impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} /></TrendScope>}
         </div>
       </ScrollFade>
       {active && (
@@ -799,12 +802,16 @@ const changeTone: Record<string, 'ok' | 'info' | 'neutral' | 'warn' | 'bad'> = {
 };
 
 /** The node's presence over time, and its relations': the latest few, newest first. */
-function Timeline({ id }: { id: number }) {
+function Timeline({ detail }: { detail: NodeDetail }) {
+  const { id } = detail.node;
+  const names = useContext(InstanceNames);
   const { t } = useTranslation('topology');
   const timezone = useTimezone();
   const timeline = usePresenceTimeline(id);
   const changes = [...(timeline.data?.changes ?? [])].reverse().filter(change => !(change.from_state === '' && change.to_state === 'online'));
   if (changes.length === 0) return null;
+  const endpoints = new Map([[id, nodeDisplayName(detail.node)]]);
+  for (const { peer } of detail.relations ?? []) endpoints.set(peer.id, nodeDisplayName(peer));
   return (
     <div className={section}>
       <h3 className={heading}>{t('presence.timeline')}</h3>
@@ -813,7 +820,7 @@ function Timeline({ id }: { id: number }) {
           <li key={change.id} className="flex items-start gap-2">
             <StatusDot tone={changeTone[change.to_state] ?? 'neutral'} size="xs" className="mt-[7px]" />
             <span className="min-w-0 flex-1">
-              <span className="text-fg/90">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: change.name, state: t(`presence.change.${change.to_state}`) })}</span>
+              <span className="text-fg/90 [overflow-wrap:anywhere]">{change.node_id === id ? t(`presence.change.${change.to_state}`) : t('presence.relationChange', { name: relationDisplayName(change, names, endpoints), state: t(`presence.change.${change.to_state}`) })}</span>
               {change.actor && <span className="text-dim"> · {change.actor}</span>}
             </span>
             <Ago at={change.at} timezone={timezone} className="shrink-0 tabular-nums text-dim" />
