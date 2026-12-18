@@ -42,6 +42,7 @@ import { goneState } from '../labels';
 import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
 import { DeployHostCard } from './DeployHostCard';
+import { HostLegend } from './HostLegend';
 import {
   routeDeployUnitLinks,
   type DeployGapRoute,
@@ -301,7 +302,6 @@ export function DeployView({
     () => new Map(map.components.map(c => [c.key, c])),
     [map.components],
   );
-  const hostById = useMemo(() => new Map(hosts.map(h => [h.id, h])), [hosts]);
 
   // Auto-expand any folded section that contains the active selectedKey so cross-view selection stays visible.
   useEffect(() => {
@@ -522,6 +522,7 @@ export function DeployView({
       .filter(
         c =>
           c.name.toLowerCase().includes(trimmedSearch) ||
+          c.fullName?.toLowerCase().includes(trimmedSearch) ||
           c.family.toLowerCase().includes(trimmedSearch) ||
           c.abbr.toLowerCase().includes(trimmedSearch),
       )
@@ -640,7 +641,7 @@ export function DeployView({
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
                           {item.kind === 'host' && <Server size={12} aria-hidden className="shrink-0 text-dim" />}
-                          <span className="min-w-0 flex-1 truncate font-mono">{item.label}</span>
+                          <span className="min-w-0 flex-1 truncate font-mono" title={item.kind === 'comp' ? item.comp.fullName : undefined}>{item.label}</span>
                         </span>
                         <span className="shrink-0 text-[11px] text-dim">{item.sub}</span>
                       </button>
@@ -715,7 +716,7 @@ export function DeployView({
                       onClick={() => handleSelectCompKey(comp.key)}
                       className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-fg">{comp.name}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-fg" title={comp.fullName}>{comp.name}</span>
                       <span className="shrink-0 text-[11px] text-dim">
                         {comp.reason
                           ? reasonText(comp.reason)
@@ -891,7 +892,7 @@ export function DeployView({
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-mono text-[13px] font-semibold text-fg">
-                  {hoverComp?.name ?? hovered.chip.label}
+                  {hovered.chip.fullName}
                 </span>
                 <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
               </div>
@@ -911,11 +912,6 @@ export function DeployView({
               {hoverComp?.reason && (
                 <p className="text-xs text-muted">
                   {reasonText(hoverComp.reason)}
-                </p>
-              )}
-              {hoverComp && hoverComp.host_ids.length > 0 && (
-                <p className="font-mono text-[11px] text-dim">
-                  {hoverComp.host_ids.map(hid => hostById.get(hid)?.name ?? `#${hid}`).join(', ')}
                 </p>
               )}
             </div>
@@ -1076,7 +1072,7 @@ export function DeployView({
                                 onClick={() => handleSelectCompKey(key)}
                                 className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                               >
-                                <span className="min-w-0 flex-1 truncate font-mono">{comp?.name ?? key}</span>
+                                <span className="min-w-0 flex-1 truncate font-mono" title={comp?.fullName}>{comp?.name ?? key}</span>
                                 <span className="shrink-0 text-[11px] text-dim">
                                   {comp ? (comp.family || t(`kind.${comp.kind}`)) : ''}
                                 </span>
@@ -1105,7 +1101,7 @@ export function DeployView({
                 <span>{t('legend.title')}</span>
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="w-[256px] p-3">
+            <PopoverContent align="end" side="top" className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[256px] overflow-y-auto overscroll-contain p-3">
               <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
@@ -1118,7 +1114,7 @@ export function DeployView({
                 <span>{t('deploy.legendHostHealth')}</span>
               </div>
               <div className="mb-2 h-px bg-line" />
-              <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+              <div className="grid grid-cols-2 gap-1.5 text-xs text-muted not-last:mb-2">
                 {([
                   ['access', 'access'],
                   ['app', 'app'],
@@ -1138,6 +1134,7 @@ export function DeployView({
                   </span>
                 ))}
               </div>
+              <HostLegend hosts={map.hosts} />
             </PopoverContent>
           </Popover>
         </div>

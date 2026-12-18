@@ -110,7 +110,7 @@ export function ComponentCard({
       <button
         type="button"
         onClick={onClick}
-        title={component.name}
+        title={component.fullName ?? component.name}
         aria-pressed={selected}
         className={`flow-card ${statusCls} ${focusCls}`}
       >
