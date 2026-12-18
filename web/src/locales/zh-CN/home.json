@@ -1,4 +1,31 @@
 {
+  "dashboard": {
+    "title": "总览",
+    "watch": "值班",
+    "demo": "含演示数据",
+    "updated": "更新于 {{time}}",
+    "period": "趋势时间范围",
+    "periods": {
+      "900": "15 分钟",
+      "3600": "1 小时",
+      "21600": "6 小时",
+      "86400": "24 小时"
+    },
+    "rps": "请求速率",
+    "errorRate": "错误率",
+    "p99": "P99 延迟",
+    "traffic": "请求与失败",
+    "started": "{{time}} 开始",
+    "elapsed": "持续 {{time}}",
+    "focus": "需要关注的服务",
+    "allServices": "全部服务",
+    "serviceName": "服务名称",
+    "trend": "错误趋势",
+    "rate": "请求 / 秒",
+    "assets": "查看资产",
+    "online": "在线",
+    "good": "{{ok}} / {{total}} 正常"
+  },
   "title": "值班概览",
   "situation": {
     "critical_one": "{{count}} 个 P1 故障组",

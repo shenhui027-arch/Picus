@@ -13,6 +13,11 @@ import { HomePage } from './HomePage';
 import { situation } from './situation';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+vi.mock('../telemetry/Traffic', () => ({
+  useTraffic: () => ({ rps: null, errorRate: null, p99: null }),
+  TrafficChart: () => null,
+  TrafficSpark: () => null,
+}));
 
 const i18n = createInstance();
 await i18n.init({ lng: 'en', resources: { en: { home } } });
@@ -22,7 +27,7 @@ const empty: HomeIncidents = {
 };
 const sources = ['Alertmanager', 'Loki', 'Tempo', 'Prometheus'].map(name => ({ name, status: 'ok' as const, role: name, detail: '' }));
 
-function render({ admin = false, configured = true, missing = '', data = empty, path = '/' } = {}) {
+function render({ admin = false, configured = true, missing = '', data = empty, path = '/?view=watch' } = {}) {
   const client = new QueryClient();
   client.setQueryData(['me'], { role: admin ? 'admin' : 'viewer' });
   client.setQueryData(['system-info'], { site: { timezone: 'UTC' } });
@@ -37,6 +42,16 @@ function render({ admin = false, configured = true, missing = '', data = empty, 
     </I18nextProvider>,
   );
 }
+
+it('opens the overview at the root and keeps shift anchors and missing coverage distinct', () => {
+  const dashboard = render({ path: '/' });
+  expect(dashboard).toContain('href="/?view=watch"');
+  expect(dashboard).toContain('href="/services?range=3600"');
+  expect(dashboard).toContain('href="/assets"');
+  expect(dashboard).toContain(home.coverage.empty);
+  expect(render({ path: '/', configured: false })).toContain(home.coverage.disconnected);
+  for (const path of ['/#home-components', '/#home-todo']) expect(render({ path })).toContain('class="watch-metrics"');
+});
 
 it('separates webhook intake, server probes and read-only access from a verified empty snapshot', () => {
   const viewer = render({ configured: false });
@@ -79,6 +94,11 @@ it('keeps known faults and follows the selected incident when logs are missing',
   expect(html).toContain('payments-2');
   expect(html).not.toContain('payments-1');
   expect(html).toContain('href="/incidents/2"');
+  const overview = render({ path: '/', data: { ...data, items: [
+    { ...items[0], finding: { status: 'awaiting_review', root_cause: 'network' } }, items[1],
+  ] } });
+  expect(overview).toContain('href="/incidents/1#investigation"');
+  expect(overview).toContain('href="/incidents/2"');
 });
 
 it('keeps the original time on a stale response and suppresses cached counts after access is revoked', () => {
