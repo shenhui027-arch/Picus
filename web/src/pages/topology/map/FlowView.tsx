@@ -75,6 +75,7 @@ import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import { HostLegend } from './HostLegend';
+import { HealthFocus } from './HealthFocus';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
 import { Pagination } from '../../../../packages/ui/src/data.js';
 import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
@@ -2174,26 +2175,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
           {/* Status summary pill */}
           {summaryFocusKey && summaryFocusName ? (
-            <Tooltip content={t('summaryBar.focusRoot')}>
-              <button
-                type="button"
-                onClick={() => handleSelectKey(summaryFocusKey)}
-                className={`motion-fast inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors max-sm:order-1 max-sm:flex-[1_1_120px] max-sm:whitespace-nowrap ${
-                  healthSummary.tone === 'bad'
-                    ? 'border-bad-line bg-bad-soft/75 text-bad-text hover:bg-bad-soft'
-                    : 'border-warn/40 bg-warn-soft/60 text-warn hover:bg-warn-soft'
-                }`}
-              >
-                <span aria-hidden className={healthSummary.tone === 'bad' ? 'flow-dot-bad' : 'flow-dot-warn'} />
-                <span>
-                  {healthSummary.abnormalCompCount > 0
-                    ? t('map.abnormalCapsule', { count: healthSummary.abnormalCompCount })
-                    : t('map.abnormalLinkCapsule', { count: healthSummary.abnormalLinkCount })}
-                </span>
-                <span className="text-dim">·</span>
-                <span className="max-w-[160px] truncate">{summaryFocusName}</span>
-              </button>
-            </Tooltip>
+            <HealthFocus summary={healthSummary} name={summaryFocusName} onClick={() => handleSelectKey(summaryFocusKey)} />
           ) : (
             <span className="inline-flex h-8 items-center gap-1.5 px-1.5 text-xs text-muted">
               <span

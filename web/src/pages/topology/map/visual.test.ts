@@ -108,6 +108,18 @@ describe('summarizeMapHealth', () => {
     expect(summaryWarn.abnormalLinkCount).toBe(1);
   });
 
+  it('keeps quiet trace links inspectable without counting them as faults or masking real issues', () => {
+    const quiet = { ...mkLink('nginx', 'ruoyi', 'unknown'), no_recent_calls: true };
+    const coverage = { with_health: 2, total: 2 };
+    expect(summarizeMapHealth([], [quiet], coverage)).toMatchObject({
+      tone: 'unknown', primaryLink: quiet, abnormalLinkCount: 0, unobservedLinkCount: 1,
+    });
+    const fault = mkLink('a', 'b', 'bad');
+    expect(summarizeMapHealth([], [quiet, fault], coverage)).toMatchObject({
+      tone: 'bad', primaryLink: fault, abnormalLinkCount: 1, unobservedLinkCount: 1,
+    });
+  });
+
   it('distinguishes partial coverage from zero coverage when no issues are observed', () => {
     expect(
       summarizeMapHealth([mkComp('a', 'unknown')], [], { with_health: 0, total: 1 }).tone,

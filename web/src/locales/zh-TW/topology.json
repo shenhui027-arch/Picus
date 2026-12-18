@@ -944,6 +944,7 @@
     "laneAbnormal_other": "{{count}} 異常",
     "abnormalCapsule_other": "{{count}} 異常",
     "abnormalLinkCapsule_other": "{{count}} 條連線異常",
+    "unobservedLinkCapsule_other": "{{count}} 條連線近期未觀測到呼叫",
     "summaryNoIssues": "未見異常",
     "summaryPartialCoverage": "已監測 {{withHealth}}/{{total}} 未見異常",
     "summaryNoHealthData": "未見異常（暫無健康資料）",

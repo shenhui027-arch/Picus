@@ -346,6 +346,37 @@ func TestMapLinks(t *testing.T) {
 	}
 }
 
+func TestMapLinksTraceSilence(t *testing.T) {
+	components := map[string]*MapComponent{"nginx": {}, "ruoyi": {}}
+	keys := map[int64]string{1: "nginx", 2: "ruoyi"}
+	old := &gedge{ID: "e1", From: 1, To: 2, Relation: relationCalls, Stale: true,
+		Sources:  []edgeSource{{Source: "traces", Stale: true}},
+		presence: presenceView{State: presenceDisconnected, Reason: "endpoint_down", Basis: basisTraces}}
+	fault := *old
+	fault.ID, fault.presence.Basis = "e2", basisContainer
+	for _, tc := range []struct {
+		edges []*gedge
+		quiet bool
+	}{
+		{[]*gedge{old}, true},
+		{[]*gedge{&fault}, false},
+		{[]*gedge{old, &fault}, false},
+		{[]*gedge{&fault, old}, false},
+	} {
+		links := mapLinks(&graph{edges: tc.edges}, components, keys, nil)
+		want := statusBad
+		if tc.quiet {
+			want = statusUnknown
+		}
+		if len(links) != 1 || links[0].Status != want || links[0].NoRecentCalls != tc.quiet || len(links[0].EdgeIDs) != len(tc.edges) {
+			t.Fatalf("quiet=%t: %+v", tc.quiet, links)
+		}
+	}
+	if old.presence.State != presenceDisconnected {
+		t.Fatal("map projection must not change historical presence")
+	}
+}
+
 func TestMapSystems(t *testing.T) {
 	f := newFixture()
 	mapFixtureNode(f, 1, MapKindService, "frontend-proxy", "", 0)[discover.AttrEntry] = true

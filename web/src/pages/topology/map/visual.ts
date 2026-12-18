@@ -225,6 +225,7 @@ export interface MapHealthSummary {
   tone: MapStatus;
   abnormalCompCount: number;
   abnormalLinkCount: number;
+  unobservedLinkCount: number;
   primaryCompKey: string | null;
   primaryCompName: string | null;
   primaryLink: MapLink | null;
@@ -243,6 +244,7 @@ export function summarizeMapHealth(
   const abnormalLinks = links
     .filter(l => l.status === 'bad' || l.status === 'warn')
     .sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || cmp(a.from, b.from) || cmp(a.to, b.to));
+  const unobserved = links.filter(l => l.status === 'unknown' && l.no_recent_calls);
 
   if (abnormalComps.length > 0 || abnormalLinks.length > 0) {
     const hasBad =
@@ -252,6 +254,7 @@ export function summarizeMapHealth(
       tone: hasBad ? 'bad' : 'warn',
       abnormalCompCount: abnormalComps.length,
       abnormalLinkCount: abnormalLinks.length,
+      unobservedLinkCount: unobserved.length,
       primaryCompKey: abnormalComps[0]?.key ?? null,
       primaryCompName: abnormalComps[0]?.name ?? null,
       primaryLink: abnormalLinks[0] ?? null,
@@ -259,12 +262,13 @@ export function summarizeMapHealth(
   }
 
   return {
-    tone: coverage.with_health > 0 ? 'ok' : 'unknown',
+    tone: coverage.with_health > 0 && !unobserved.length ? 'ok' : 'unknown',
     abnormalCompCount: 0,
     abnormalLinkCount: 0,
+    unobservedLinkCount: unobserved.length,
     primaryCompKey: null,
     primaryCompName: null,
-    primaryLink: null,
+    primaryLink: unobserved[0] ?? null,
   };
 }
 
