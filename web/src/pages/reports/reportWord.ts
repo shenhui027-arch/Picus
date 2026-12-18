@@ -1,3 +1,4 @@
+import { REPORT_PALETTE } from './layoutTokens';
 import { formatPercent } from '../../lib/format';
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
@@ -101,7 +102,7 @@ const INK_50 = '64748B';
 const LINE_STRONG = 'CBD5E1';
 const LINE_WEAK = 'E8EDF3';
 const SURFACE_SUB = 'F6F8FB';
-const BRAND = '4F46E5';
+const BRAND = REPORT_PALETTE.accent.slice(1).toUpperCase();
 const OK = '0B7A53';
 const WARN = 'B45309';
 const WARN_BG = 'FEF5E0';

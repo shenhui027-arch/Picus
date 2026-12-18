@@ -208,7 +208,7 @@ function PreviewBody({ preview }: { preview: ImportPreview }) {
       ))}
       <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-2">
         {tiles.map((tile, i) => (
-          <div key={tile.label} className="ui-reveal flex flex-col gap-0.5 rounded-lg border border-line bg-panel/50 px-3 py-2" style={{ animationDelay: `${i * 30}ms` }}>
+          <div key={tile.label} className="ui-reveal flex flex-col gap-0.5 rounded-lg border border-line bg-panel/50 px-3 py-2" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
             <span className={cx('text-lg font-semibold tabular-nums', tile.tone)}>{tile.value}</span>
             <span className="text-xs text-dim">{tile.label}</span>
           </div>
@@ -342,7 +342,7 @@ function ImportHistory({ open, onClose, admin }: { open: boolean; onClose: () =>
           const bad = r.status === 'failed' || stuck;
           const retrying = resolve.isPending && resolve.variables?.id === r.id && !resolve.variables.accept;
           return (
-            <li key={r.id} className="ui-reveal flex items-start gap-3 rounded-lg border border-line bg-panel/40 px-3 py-2.5" style={{ animationDelay: `${i * 30}ms` }}>
+            <li key={r.id} className="ui-reveal flex items-start gap-3 rounded-lg border border-line bg-panel/40 px-3 py-2.5" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
               <span className={cx('mt-0.5 grid size-6 shrink-0 place-items-center rounded-md',
                 stuck ? 'bg-warn-soft text-warn' : bad ? 'bg-bad-soft text-bad-text' : r.kind === 'rollback' ? 'bg-panel-2 text-muted' : 'bg-accent-soft text-accent-fg')}>
                 {bad ? <AlertTriangle size={13} aria-hidden /> : r.kind === 'rollback' ? <History size={13} aria-hidden /> : <CheckCircle2 size={13} aria-hidden />}

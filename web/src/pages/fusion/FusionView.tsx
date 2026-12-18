@@ -384,7 +384,7 @@ function TryResult({ result }: { result: FusionTryResult }) {
         {main.length === 0 && <span className="text-[13px] text-muted">{t('try.noReason')}</span>}
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {main.map((r, i) => (
-            <li key={i} className={cx('ui-reveal flex items-start gap-2 text-[13px] leading-5', (r.code === 'topology_unknown' || r.params?.weak) ? 'text-muted' : 'text-fg')} style={{ animationDelay: `${i * 40}ms` }}>
+            <li key={i} className={cx('ui-reveal flex items-start gap-2 text-[13px] leading-5', (r.code === 'topology_unknown' || r.params?.weak) ? 'text-muted' : 'text-fg')} style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
               <span className="mt-2 size-1 shrink-0 rounded-full bg-dim" aria-hidden />{reasonText(r, ti)}
             </li>
           ))}

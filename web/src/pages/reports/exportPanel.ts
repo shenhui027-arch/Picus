@@ -2,7 +2,7 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { formatClock, formatDateTime } from '../../lib/format';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { renderSingleChartSvg } from './blocks/chart/ssrChart';
-import exportStylesCss from './exportStyles.css?raw';
+import { REPORT_PALETTE } from './layoutTokens';
 import type { ChartBlockData, PanelExportMeta, ResolvedBlock } from './types';
 
 export type PanelExportFormat = 'clipboard-png2x' | 'png-2x' | 'png-3x' | 'svg';
@@ -248,8 +248,8 @@ async function buildChartCardSvg(
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="#e8edf3" stroke-width="1" />`,
-    `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="#4f46e5" />`,
-    `<text x="${padX}" y="30" fill="#4f46e5" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
+    `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="${REPORT_PALETTE.accent}" />`,
+    `<text x="${padX}" y="30" fill="${REPORT_PALETTE.accent}" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
     tagText
       ? `<text x="${padX + 52}" y="30" fill="#64748b" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
       : '',
@@ -364,14 +364,12 @@ async function buildDomCardSvg(
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-10000px;top:0;width:960px;z-index:-1;pointer-events:none;';
 
-  const styleTag = document.createElement('style');
-  styleTag.textContent = exportStylesCss;
-  host.appendChild(styleTag);
-
+  // Use the existing scoped light theme. Injecting the offline document's
+  // :root and body rules here would restyle the live console during capture.
   const card = document.createElement('div');
   card.className = 'report-static report-theme-light';
   card.style.cssText =
-    'width:960px;background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-top:4px solid #4f46e5;border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
+    'width:960px;background:#ffffff;color:#0f172a;border:1px solid #e2e8f0;border-top:4px solid var(--color-accent);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;';
@@ -379,7 +377,7 @@ async function buildDomCardSvg(
   metaLine.style.cssText = 'display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:11px;color:#64748b;';
   const brandSpan = document.createElement('span');
   brandSpan.textContent = 'PICUS';
-  brandSpan.style.cssText = 'font-weight:700;letter-spacing:0.8px;color:#4f46e5;';
+  brandSpan.style.cssText = 'font-weight:700;letter-spacing:0.8px;color:var(--color-accent);';
   metaLine.appendChild(brandSpan);
   if (meta.object) {
     const objSpan = document.createElement('span');

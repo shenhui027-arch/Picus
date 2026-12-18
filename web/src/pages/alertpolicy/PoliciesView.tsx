@@ -557,7 +557,7 @@ function PolicyTry({ candidate, channels, pending, onResult }: {
             const names = expand(h.channels);
             const silenced = h.muted || result.inhibited_by.length > 0;
             return (
-              <div key={h.name + i} className="ui-reveal flex flex-col gap-2" style={{ animationDelay: `${i * 50}ms` }}>
+              <div key={h.name + i} className="ui-reveal flex flex-col gap-2" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
                 <div className="flex flex-wrap items-center gap-1 text-[11.5px] text-dim">
                   {h.path.map((p, n) => <span key={n} className="flex items-center gap-1">{n > 0 && <span aria-hidden>›</span>}<span className={n === h.path.length - 1 ? 'font-medium text-fg' : undefined}>{p === rootPolicy ? t('policy.root') : p}</span></span>)}
                 </div>

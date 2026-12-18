@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, Dialog, DialogContent, Drawer, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
+import { Badge, BlockError, Dialog, DialogContent, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import { formatSpan } from '../investigate/format';
 import { formatDuration, useTelemetryConfig } from '../telemetry/common';
 import { EvidenceReader } from './EvidenceReader';
 import { extractPrimaryQuery, extractResultFacts, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader } from './sourceLink';
+import './evidenceDialog.css';
 
 export interface EvidenceItem {
   ref: string;
@@ -229,17 +230,5 @@ export function EvidenceDialog({ item, onClose }: ViewerProps) {
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-export function EvidenceDrawer({ item, onClose }: ViewerProps): ReactNode {
-  const shown = useKept(item);
-  if (!shown) return null;
-  return (
-    <Drawer open={item !== null} onClose={onClose} width="w-[min(760px,100vw)]" title={<EvidenceTitle item={shown} />}>
-      <div className="p-4 sm:p-5">
-        <EvidenceContent key={`${shown.ref}:${shown.stepId ?? shown.at}`} item={shown} />
-      </div>
-    </Drawer>
   );
 }

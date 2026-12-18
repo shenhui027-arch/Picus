@@ -338,7 +338,7 @@ export function ReportPrintView({
               ? 'max-w-[560px]'
               : layout === 'slides'
                 ? 'max-w-[1280px]'
-                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-[13.5mm] py-[14mm] shadow-2xl shadow-black/25',
+                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-[13.5mm] py-[14mm] shadow-modal',
           )}
         >
           {exportQuery.isPending ? (

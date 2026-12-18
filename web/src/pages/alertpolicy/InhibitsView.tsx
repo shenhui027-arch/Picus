@@ -72,7 +72,7 @@ export function InhibitsView() {
             const r = verdict.get(e.key);
             return (
               <li key={e.key} className={cx('ui-reveal motion-base group flex items-start gap-3 rounded-xl border bg-bg/50 px-3.5 py-3 transition-[border-color,opacity]',
-                r?.inhibited ? 'border-accent shadow-[0_0_0_3px_var(--color-accent-soft)]' : 'border-line hover:border-line-strong', !v.enabled && 'opacity-70')} style={{ animationDelay: `${i * 30}ms` }}>
+                r?.inhibited ? 'border-accent shadow-[0_0_0_3px_var(--color-accent-soft)]' : 'border-line hover:border-line-strong', !v.enabled && 'opacity-70')} style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
                 <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg', v.enabled ? 'bg-warn-soft text-warn' : 'bg-panel-2 text-dim')}><ShieldOff size={14} aria-hidden /></span>
                 <button type="button" onClick={() => setEditing(e.key)} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
                   <span className="flex items-center gap-2"><span className="text-sm font-semibold">{e.key}</span><SourceBadge source={e.source} />
