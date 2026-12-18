@@ -38,7 +38,7 @@ import type {
 } from '../types';
 import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from './chart/buildOption';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
-import { reportChartTheme } from './chart/reportChartTheme';
+import { reportSvgTheme } from './chart/reportChartTheme';
 import { topologyShape } from './dashLayout';
 import { buildPhaseTimeline, hasPhaseTimeline, type PostmortemPhase } from './phaseModel';
 
@@ -52,13 +52,8 @@ export function cleanCoverSummary(raw: string): string {
     .trim();
 }
 
-const CAT_COLORS = [
-  'var(--chart-cat-1)',
-  'var(--chart-cat-2)',
-  'var(--chart-cat-3)',
-  'var(--chart-cat-4)',
-  'var(--chart-cat-5)',
-] as const;
+const svgTheme = reportSvgTheme();
+const { categorical: CAT_COLORS, sequential: SEQ_COLORS } = svgTheme.colors;
 
 /** Slices that are states (inspection/remediation results) keep their state colour; the rest take chart colours. */
 const SLICE_STATE_COLOR: Record<string, string | undefined> = {
@@ -76,14 +71,6 @@ const SLICE_STATE_COLOR: Record<string, string | undefined> = {
   medium: 'var(--color-warn)',
   low: 'var(--color-info)',
 };
-
-const SEQ_COLORS = [
-  'var(--chart-seq-1)',
-  'var(--chart-seq-2)',
-  'var(--chart-seq-3)',
-  'var(--chart-seq-4)',
-  'var(--chart-seq-5)',
-] as const;
 
 const MOSAIC_PHASE_BG: Record<PostmortemPhase, string> = {
   onset: 'bg-warn',
@@ -560,7 +547,7 @@ function MosaicLine({
   showLegend?: boolean;
 }) {
   const gradId = useId();
-  const visuals = useMemo(() => resolveLineSeriesVisuals(data, reportChartTheme('screen-dark')), [data]);
+  const visuals = useMemo(() => resolveLineSeriesVisuals(data, svgTheme), [data]);
   const series = (data.series ?? []).slice(0, 3);
   const stamps = series.flatMap(s => s.points.map(([ts]) => ts)).filter(Number.isFinite);
   if (series.length === 0 || stamps.length === 0) return null;
@@ -591,7 +578,6 @@ function MosaicLine({
 
   const w = 180;
   const h = showLegend ? 72 : 52;
-  let colorCursor = 0;
   const paths = series.map((s, idx) => {
     const visual = visuals[idx];
     const [lo, hi] = rangeByUnit.get(visual?.unit ?? '') ?? [0, 1];
@@ -599,7 +585,7 @@ function MosaicLine({
     const span = hi - floor || 1;
     const isContext = visual?.role === 'previous' || visual?.role === 'baseline';
     // Same colour order as the full chart, so the cover and the report agree.
-    const color = isContext ? 'var(--color-dim)' : CAT_COLORS[colorCursor++ % CAT_COLORS.length];
+    const color = visual.color;
     const lines: string[] = [];
     const areas: string[] = [];
     let segment: [number, number][] = [];
@@ -1380,7 +1366,7 @@ const SPARK_H = 44;
 /** Line / area series as a bare sparkline with the latest value of each series underneath. */
 function CoverSpark({ data }: { data: ChartBlockDataExt }) {
   const gradientId = useId();
-  const visuals = useMemo(() => resolveLineSeriesVisuals(data, reportChartTheme('screen-dark')), [data]);
+  const visuals = useMemo(() => resolveLineSeriesVisuals(data, svgTheme), [data]);
   const series = (data.series ?? []).slice(0, 3);
 
   const stamps = series.flatMap(s => s.points.map(([ts]) => ts)).filter(Number.isFinite);
@@ -1398,14 +1384,13 @@ function CoverSpark({ data }: { data: ChartBlockDataExt }) {
     }
   });
 
-  let colorCursor = 0;
   const paths = series.map((s, idx) => {
     const visual = visuals[idx];
     const [lo, hi] = rangeByUnit.get(visual?.unit ?? '') ?? [0, 1];
     const floor = lo >= 0 && lo < hi * 0.6 ? 0 : lo;
     const span = hi - floor || 1;
     const isContext = visual?.role === 'previous' || visual?.role === 'baseline';
-    const color = isContext ? 'var(--color-dim)' : CAT_COLORS[colorCursor++ % CAT_COLORS.length];
+    const color = visual.color;
     const lines: string[] = [];
     const areas: string[] = [];
     const singles: [number, number][] = [];
@@ -1949,7 +1934,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
 export const reportCardClass = cx(
   'group relative flex flex-col overflow-hidden rounded-[12px] border border-line bg-panel',
   'transition-[border-color,box-shadow,transform] motion-base motion-reduce:transition-none',
-  'hover:-translate-y-px hover:border-line-strong hover:shadow-[0_12px_32px_-16px_rgba(0,0,0,0.55)]',
+  'motion-safe:hover:-translate-y-px hover:border-line-strong hover:shadow-[var(--shadow-float)]',
   'has-[h3_a:focus-visible]:border-accent-fg has-[button.report-card-hit:focus-visible]:border-accent-fg',
 );
 

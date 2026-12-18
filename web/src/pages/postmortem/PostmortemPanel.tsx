@@ -211,7 +211,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {!confirmed && (
               <WithReason reason={draftReason}>
-                <Button disabled={busy || conflict || !!draftReason} onClick={() => (hasText ? ask({ action: 'draft', view }) : startDraft())}>
+                <Button size="sm" disabled={busy || conflict || !!draftReason} onClick={() => (hasText ? ask({ action: 'draft', view }) : startDraft())}>
                   {draft.isPending ? <Spinner /> : <Sparkles size={14} aria-hidden />}
                   {draft.isPending ? t('draft.running') : t('draft.button')}
                 </Button>
@@ -219,7 +219,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             )}
             {confirmed && (!view.case || view.case.stale) && (
               <WithReason reason={casePending}>
-                <Button disabled={busy || conflict || !!casePending} onClick={() => void runStep(saveCase)}>
+                <Button size="sm" disabled={busy || conflict || !!casePending} onClick={() => void runStep(saveCase)}>
                   {saveCase.isPending ? <Spinner /> : <BookOpen size={14} aria-hidden />}
                   {view.case ? t('case.update') : t('case.save')}
                 </Button>
@@ -227,7 +227,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             )}
             {!confirmed && (
               <WithReason reason={confirmReason}>
-                <Button variant={primary === 'confirm' ? 'primary' : 'secondary'} disabled={busy || conflict || !!confirmReason} onClick={() => (form.ai_fields.length > 0 ? ask({ action: 'confirm', view }) : void runStep(confirm))}>
+                <Button size="sm" variant={primary === 'confirm' ? 'primary' : 'secondary'} disabled={busy || conflict || !!confirmReason} onClick={() => (form.ai_fields.length > 0 ? ask({ action: 'confirm', view }) : void runStep(confirm))}>
                   {confirm.isPending && <Spinner />}{confirmLabel}
                 </Button>
               </WithReason>
@@ -235,7 +235,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
             {dirty && (
               <WithReason reason={saveReason}>
                 <Button
-                  variant="primary" className="ui-reveal" disabled={busy || conflict || !!saveReason}
+                  size="sm" variant="primary" className="ui-reveal" disabled={busy || conflict || !!saveReason}
                   onClick={() => { reset(); void flush(); }}
                 >
                   {save.isPending && <Spinner />}{t('save')}
@@ -254,7 +254,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         {failed && !conflict && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
       </div>
 
-      <div inert={busy || !!reloading} className="flex flex-wrap items-start gap-4">
+      <div inert={busy || !!reloading} className="flex flex-wrap items-start gap-3.5">
         <div className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
           <Panel>
             {textField('summary', t('fields.summary'), 2000)}
@@ -292,9 +292,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           </Panel>
         </div>
 
-        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
+        <div className="flex min-w-0 flex-[1_1_clamp(300px,28.75%,400px)] flex-col gap-3.5">
           <Panel title={t('fields.impact')}>
-            <div className="flex flex-col gap-3 px-4 py-3">
+            <div className="flex flex-col gap-3 px-[var(--panel-gutter)] py-3">
               {editable ? (
                 <TagInput
                   aria-label={t('impact.services')} placeholder={t('impact.addService')} value={form.services} max={30} mono
@@ -310,7 +310,7 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           </Panel>
           <ReviewHistory incidentId={incidentId} view={view} />
           {!unknownEpisode && <Panel title={t('fields.disposal')}>
-            <div className="px-4 py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
+            <div className="px-[var(--panel-gutter)] py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
           </Panel>}
         </div>
       </div>

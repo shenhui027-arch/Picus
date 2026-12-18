@@ -107,7 +107,6 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
 
   const fontFamily = readToken(rootStyle ?? style, '--font-sans', DEFAULT_FONT_SANS);
   const mutedFallback = mode === 'print-a4' || mode === 'slide-16x9' ? '#475569' : base.muted;
-  const mutedToken = mode === 'print-a4' || mode === 'slide-16x9' ? '--color-muted' : '--color-dim';
 
   const colors: ReportChartTheme['colors'] = {
     categorical: CATEGORICAL_TOKENS.map((tok, i) => readToken(style, tok, base.categorical[i])),
@@ -117,7 +116,7 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
     bad: readToken(style, STATUS_TOKENS.bad, base.bad),
     neutral: readToken(style, STATUS_TOKENS.neutral, base.neutral),
     text: readToken(style, '--color-fg', base.text),
-    muted: readToken(style, mutedToken, mutedFallback),
+    muted: readToken(style, '--color-muted', mutedFallback),
     axis: readToken(style, '--color-line-strong', base.axis),
     grid: readToken(style, '--chart-grid', base.grid),
     background: readToken(style, '--color-panel', base.background),
@@ -157,6 +156,28 @@ export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTh
     line: { width: 2, areaOpacity: 0.12, endLabel: true },
     grid: { top: 12, right: 16, bottom: 28, left: 8 },
     axis: { showSplitLines: 'y', tickCount: 4 },
+  };
+}
+
+/** Inline SVG inherits the palette of its container, including the separate paper theme. */
+export function reportSvgTheme(mode: 'screen-dark' | 'print-a4' = 'screen-dark'): ReportChartTheme {
+  return {
+    ...reportChartTheme(mode),
+    colors: {
+      categorical: CATEGORICAL_TOKENS.map(token => 'var(' + token + ')'),
+      sequential: SEQUENTIAL_TOKENS.map(token => 'var(' + token + ')'),
+      ok: 'var(--color-ok)',
+      warn: 'var(--color-warn)',
+      bad: 'var(--color-bad)',
+      neutral: 'var(--chart-neutral)',
+      text: 'var(--color-fg)',
+      muted: 'var(--color-muted)',
+      axis: 'var(--color-line-strong)',
+      grid: 'var(--chart-grid)',
+      background: 'var(--color-panel)',
+      tooltipBg: 'var(--color-panel-2)',
+      tooltipText: 'var(--color-fg)',
+    },
   };
 }
 
