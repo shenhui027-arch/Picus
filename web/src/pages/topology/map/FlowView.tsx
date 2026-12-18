@@ -74,6 +74,7 @@ import type { MapComponent, MapLink, MapOrphan, MapStatus, MapSystem, MapView } 
 import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
+import { HostLegend } from './HostLegend';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
 import { Pagination } from '../../../../packages/ui/src/data.js';
 import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
@@ -995,6 +996,7 @@ function ComponentList({ items, label, detail, onSelect, scroll }: {
             <button
               ref={i === 0 ? first : undefined}
               type="button"
+              title={comp.fullName ?? comp.name}
               onClick={() => onSelect(comp)}
               className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
             >
@@ -1047,6 +1049,7 @@ export function matchFlowComponents(
   const hits: { component: MapComponent; rank: number; host: string | undefined; onMap: boolean }[] = [];
   for (const component of components) {
     const name = component.name.toLowerCase();
+    const fullName = component.fullName?.toLowerCase();
     let host: string | undefined;
     for (const id of component.host_ids) {
       const name = hosts.get(id)?.name;
@@ -1055,7 +1058,8 @@ export function matchFlowComponents(
         break;
       }
     }
-    const rank = name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2
+    const rank = name === term || fullName === term ? 0 : name.startsWith(term) || fullName?.startsWith(term) ? 1
+      : name.includes(term) || fullName?.includes(term) ? 2
       : component.family.toLowerCase().includes(term) || component.abbr.toLowerCase().includes(term) ? 3 : host ? 4 : -1;
     if (rank < 0) continue;
     const onMap = visible.has(component.key);
@@ -2069,6 +2073,10 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
   const tooltipRef = useRef<HTMLDivElement>(null);
   const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
   const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
+  const endpointName = (key: string) => {
+    const comp = rawCompByKey.get(key);
+    return comp?.fullName ?? comp?.name ?? key;
+  };
   const where = (e: { clientX: number; clientY: number }) => {
     const rect = containerRef.current?.getBoundingClientRect();
     return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
@@ -2097,7 +2105,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
   }, [focusKey, viewportSize.width, crumbs.length, forkChoices]);
 
-  const entryServiceName = activeEntry ? rawCompByKey.get(activeEntry)?.name : undefined;
+  const entry = activeEntry ? rawCompByKey.get(activeEntry) : undefined;
+  const entryServiceName = entry?.fullName ?? entry?.name;
 
   return (
     <FlowActionsContext.Provider value={actions}>
@@ -2148,7 +2157,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                         }`}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-medium" title={comp.name}>{comp.name}</span>
+                          <span className="block truncate text-[13px] font-medium" title={comp.fullName ?? comp.name}>{comp.name}</span>
                           <span className="block truncate text-xs text-muted">
                             {[host && !comp.name.includes(host) ? host : null, comp.family && comp.family.toLowerCase() !== comp.name.toLowerCase() ? comp.family : t(`kind.${comp.kind}`),
                               comp.node_ids.length ? `#${comp.node_ids[0]}` : null].filter(Boolean).join(' · ')}
@@ -2344,6 +2353,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                         <button
                           type="button"
                           aria-current={isCur ? 'step' : undefined}
+                          title={comp?.fullName}
                           onClick={() => handleSelectKey(crumb.key)}
                           className={`motion-fast col-start-2 row-start-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
                             isCur
@@ -2388,6 +2398,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                           <button
                             key={targetKey}
                             type="button"
+                            title={targetComp?.fullName}
                             onClick={() => {
                               setForkChoices(prev => {
                                 const next = new Map(prev);
@@ -2498,7 +2509,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               {hoverNodeComp ? (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-semibold text-fg">{hoverNodeComp.name}</span>
+                    <span className="text-[13px] font-semibold text-fg">{hoverNodeComp.fullName ?? hoverNodeComp.name}</span>
                     <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
                   </div>
                   <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
@@ -2507,7 +2518,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                       {reasonText(hoverNodeComp.reason)}
                     </p>
                   )}
-                  {hoverNodeComp.host_ids.length > 0 && (
+                  {!hoverNodeComp.fullName && hoverNodeComp.host_ids.length > 0 && (
                     <p className="font-mono text-[11px] text-dim">
                       {hoverNodeComp.host_ids.map(hid => hostById.get(hid)?.name ?? `#${hid}`).join(', ')}
                     </p>
@@ -2516,9 +2527,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               ) : hoverEdgeLink ? (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs font-medium text-fg">
-                    {(rawCompByKey.get(hoverEdgeLink.from)?.name ?? hoverEdgeLink.from)}
-                    {' → '}
-                    {(rawCompByKey.get(hoverEdgeLink.to)?.name ?? hoverEdgeLink.to)}
+                    {endpointName(hoverEdgeLink.from)} → {endpointName(hoverEdgeLink.to)}
                   </p>
                   <p className="text-[11px] text-muted">
                     {t(`map.edgeEvidence.${hoverEdgeLink.evidence}`)}
@@ -2655,7 +2664,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   <span>{t('legend.title')}</span>
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" side="top" className="w-[264px] p-3">
+              <PopoverContent align="end" side="top" className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[264px] overflow-y-auto overscroll-contain p-3">
                 <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
                   <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
@@ -2682,7 +2691,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                   </li>
                 </ul>
                 <div className="my-2 h-px bg-line" />
-                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted">
+                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted not-last:mb-2">
                   {([
                     ['access', 'access'],
                     ['app', 'app'],
@@ -2702,6 +2711,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                     </span>
                   ))}
                 </div>
+                <HostLegend hosts={map.hosts} />
               </PopoverContent>
             </Popover>
 

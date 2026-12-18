@@ -36,6 +36,7 @@ export function dualEdgeRuntimes(runtimes: readonly string[] | undefined): ('hos
 export interface DeployChip {
   key: string; // MapComponent.key
   label: string; // display name; same-name instances on one host are merged with a count
+  fullName: string;
   abbr: string;
   tier: MapTier;
   status: MapStatus;
@@ -136,6 +137,7 @@ function mergeSameNameChips(drafts: DeployChip[]): DeployChip[] {
     const incomingRank = STATUS_RANK[chip.status];
     if (incomingRank > existingRank || (incomingRank === existingRank && compare(chip.key, existing.key) < 0)) {
       existing.key = chip.key;
+      existing.fullName = chip.fullName;
       existing.abbr = chip.abbr;
       existing.tier = chip.tier;
       existing.status = chip.status;
@@ -217,7 +219,8 @@ export function buildDeployModel(map: MapView, hosts: DeployHostInfo[], options:
 
       const chip: DeployChip = {
         key: comp.key,
-        label: cleanHostLabel(comp.name, host.name),
+        label: comp.fullName ? comp.name : cleanHostLabel(comp.name, host.name),
+        fullName: comp.fullName ?? comp.name,
         abbr: componentAbbr(comp),
         tier: comp.tier,
         status: comp.status,
