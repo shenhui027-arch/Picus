@@ -19,40 +19,7 @@ import {
   sortHeatmapBuckets,
   type ChartBlockDataExt,
 } from './buildOption';
-import { classifySeries, reportChartTheme, type ReportChartTheme } from './reportChartTheme';
-
-function makeStaticCssTheme(base: ReportChartTheme): ReportChartTheme {
-  return {
-    ...base,
-    colors: {
-      categorical: [
-        'var(--chart-cat-1)',
-        'var(--chart-cat-2)',
-        'var(--chart-cat-3)',
-        'var(--chart-cat-4)',
-        'var(--chart-cat-5)',
-      ],
-      sequential: [
-        'var(--chart-seq-1)',
-        'var(--chart-seq-2)',
-        'var(--chart-seq-3)',
-        'var(--chart-seq-4)',
-        'var(--chart-seq-5)',
-      ],
-      ok: 'var(--color-ok)',
-      warn: 'var(--color-warn)',
-      bad: 'var(--color-bad)',
-      neutral: 'var(--chart-neutral)',
-      text: 'var(--color-fg)',
-      muted: 'var(--color-muted)',
-      axis: 'var(--color-line-strong)',
-      grid: 'var(--chart-grid)',
-      background: 'var(--color-panel)',
-      tooltipBg: 'var(--color-panel-2)',
-      tooltipText: 'var(--color-fg)',
-    },
-  };
-}
+import { classifySeries, reportSvgTheme } from './reportChartTheme';
 
 function formatAxisTime(tsMs: number, timezone: string | undefined, spanMs: number): string {
   const iso = new Date(tsMs).toISOString();
@@ -87,11 +54,7 @@ export function PreviewChartSvg({
   const { timezone: pageTz } = usePageRenderContext();
   const siteTz = useTimezone();
   const timezone = pageTz || siteTz;
-  const rt = useMemo(() => {
-    const mode = staticMode ? 'print-a4' : 'screen-dark';
-    const base = reportChartTheme(mode);
-    return staticMode ? makeStaticCssTheme(base) : base;
-  }, [staticMode]);
+  const rt = useMemo(() => reportSvgTheme(staticMode ? 'print-a4' : 'screen-dark'), [staticMode]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [measuredW, setMeasuredW] = useState(0);

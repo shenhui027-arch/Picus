@@ -42,6 +42,7 @@ import {
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
+import { reportSvgTheme } from './chart/reportChartTheme';
 import { resolveLineSeriesVisuals, resolveQueryWindow, safeExploreUrl } from './chart/buildOption';
 import { ReportOutline } from './ReportOutline';
 import { hasPhaseTimeline } from './phaseModel';
@@ -1606,11 +1607,10 @@ export function PageView({
 
     const colorMap = new Map<string, string>();
     const pointsMap = new Map<string, [number, number | null][]>();
-    const theme = readChartTheme(null);
     const firstChart = remainder.find(b => b.type === 'chart' || b.type === 'sparkline');
     if (firstChart?.data) {
       const chartData = firstChart.data as ChartBlockData;
-      const visuals = resolveLineSeriesVisuals(chartData, theme);
+      const visuals = resolveLineSeriesVisuals(chartData, staticMode ? readChartTheme(null) : reportSvgTheme());
       visuals.forEach((v, idx) => {
         colorMap.set(v.name, v.color);
         colorMap.set(`#${idx}`, v.color);
@@ -1623,7 +1623,7 @@ export function PageView({
     }
 
     return { prefaceBlocks: preface, topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
-  }, [bodyBlocks]);
+  }, [bodyBlocks, staticMode]);
 
   const emptyBlockKeys = useMemo(() => {
     const keys = new Set<string>();

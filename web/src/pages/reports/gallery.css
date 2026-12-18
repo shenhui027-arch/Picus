@@ -36,8 +36,10 @@
 .gallery-reports {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto max-content max-content max-content;
-  column-gap: clamp(16px, 2.5cqi, 40px);
-  border-top: 1px solid var(--color-line);
+  column-gap: clamp(14px, 2cqi, 32px);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
 }
 .gallery-columns, .gallery-reports > ul, .gallery-report {
   display: grid;
@@ -47,7 +49,8 @@
 .gallery-columns {
   padding: 8px var(--panel-gutter);
   border-bottom: 1px solid var(--color-line);
-  background: var(--color-panel);
+  background: var(--color-panel-2);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   color: var(--color-muted);
   font-size: 12px;
   font-weight: 500;
@@ -65,9 +68,10 @@
   border-bottom: 1px solid var(--color-line);
   transition: background-color var(--motion-fast) var(--ease-smooth);
 }
-.gallery-report:focus-within { background-color: var(--color-panel); }
+.gallery-report:last-child { border-bottom: none; border-radius: 0 0 var(--radius-panel) var(--radius-panel); }
+.gallery-report:focus-within { background-color: var(--color-selected); }
 @media (hover: hover) {
-  .gallery-report:hover { background-color: var(--color-panel); }
+  .gallery-report:hover { background-color: var(--color-panel-2); }
   .gallery-report:hover h2 a { color: var(--color-accent-fg); }
 }
 .gallery-copy {
@@ -78,9 +82,9 @@
   gap: 3px;
 }
 .gallery-copy h2 {
-  font-size: 15px;
-  font-weight: 610;
-  line-height: 22px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 21px;
   letter-spacing: -.012em;
 }
 .gallery-copy h2 a {
@@ -179,6 +183,7 @@
   .gallery-reports { grid-template-columns: minmax(0, 1fr) auto; }
   .gallery-columns { display: none; }
   .gallery-report { row-gap: 8px; padding-block: 12px; }
+  .gallery-report:first-child { border-start-start-radius: var(--radius-panel); border-start-end-radius: var(--radius-panel); }
   .gallery-report:not(:has(.gallery-preview)) .gallery-copy { grid-column: 1 / -1; }
   .gallery-meta, .gallery-state {
     display: flex;
@@ -194,8 +199,7 @@
   .gallery-search { flex: 1 0 100%; min-width: 0; }
   .gallery-filters .gallery-window { flex: 1 1 110px; }
   .gallery-filters { gap: 8px; }
-  .gallery-report { padding: 14px 0 10px; row-gap: 10px; }
-  .gallery-copy h2 { font-size: 16px; }
+  .gallery-report { padding: 12px; row-gap: 10px; }
   .gallery-copy p { line-height: 19px; }
   .gallery-meta { min-width: 0; }
   .gallery-state { --picus-badge-min-width: auto; }

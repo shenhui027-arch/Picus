@@ -218,6 +218,15 @@ it('provides reportChartTheme across all modes with >=11px screen fonts and non-
   expect(reportChartTheme('slide-16x9').fontSize.tick).toBeGreaterThanOrEqual(12);
 });
 
+it('keeps share labels legible when the screen palette uses bright fills', () => {
+  const theme = reportChartTheme('screen-dark');
+  const chart = compileChartOption({ kind: 'pie', slices: [{ value: 1 }, { value: 2 }] }, theme, { resolveSliceLabel: () => '' });
+  expect(chart?.option.series).toMatchObject([
+    { label: { show: true, color: theme.colors.background } },
+    { label: { show: true, color: theme.colors.background } },
+  ]);
+});
+
 it('unifies axis unit and decimal precision via pickScale and never mixes units on one axis', () => {
   const percentScale = pickScale([0, 0.25], 'ratio');
   expect(formatScaledValue(0, percentScale, false)).toBe('0.00');

@@ -1523,7 +1523,7 @@ function buildPieOption(
             label: {
               show: pct >= 14,
               position: 'inside' as const,
-              color: '#ffffff',
+              color: isStatic ? '#ffffff' : rt.colors.background,
               fontFamily: rt.fontFamily,
               fontSize: rt.fontSize.annotation,
               fontWeight: 600,

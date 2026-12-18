@@ -52,9 +52,9 @@ export function AiMark() {
 /** One part of the document: a heading with its marks and actions, then the content. */
 export function Section({ title, extra, children, className }: { title: string; extra?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cx('flex flex-col gap-2 border-t border-panel-2 px-5 py-4 first:border-t-0', className)}>
+    <section className={cx('flex flex-col gap-2 border-t border-line px-[var(--panel-gutter)] py-3 first:border-t-0', className)}>
       <div className="flex min-h-6 flex-wrap items-center gap-2">
-        <h3 className="text-[13px] font-semibold text-muted">{title}</h3>
+        <h3 className="text-sm font-semibold text-fg">{title}</h3>
         {extra}
       </div>
       {children}
@@ -65,7 +65,7 @@ export function Section({ title, extra, children, className }: { title: string; 
 /** A paragraph as written, or the dash every page uses for a value that is not there. */
 export function ReadText({ text }: { text: string }) {
   if (!text.trim()) return <p className="m-0 text-[13px] text-dim">—</p>;
-  return <p className="m-0 whitespace-pre-wrap break-words text-sm leading-6">{text}</p>;
+  return <p className="m-0 whitespace-pre-wrap break-words text-[13px] leading-[21px]">{text}</p>;
 }
 
 /** A long-text field that grows with its content. */
@@ -74,7 +74,7 @@ export function LongText({ value, onChange, label, maxLength, disabled }: { valu
     <Textarea
       aria-label={label} value={value} maxLength={maxLength} disabled={disabled} rows={3}
       onChange={event => onChange(event.target.value)}
-      className="min-h-[76px] resize-y text-sm leading-6 [field-sizing:content]"
+      className="min-h-[72px] resize-y text-[13px] leading-[21px] [field-sizing:content]"
     />
   );
 }

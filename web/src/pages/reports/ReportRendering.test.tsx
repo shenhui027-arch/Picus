@@ -15,6 +15,7 @@ import { ReportsPage } from './ReportsPage';
 import { ReportExportDocument } from './ReportExportDocument';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
+import { PreviewChartSvg } from './blocks/chart/PreviewChartSvg';
 import { CoverPreview } from './blocks/Thumbnails';
 import type { ChartBlockDataExt } from './blocks/chart/buildOption';
 import { RankingBlock } from './blocks/VisualBlocks';
@@ -69,6 +70,15 @@ async function renderRoute(client: QueryClient, path: string) {
 }
 
 const timestamp = '2026-11-24T00:00:00Z';
+
+it('keeps preview and snapshot SVG colours bound to their own container theme', () => {
+  const data: ChartBlockData = { kind: 'donut', slices: [{ value: 2, label: 'api' }, { value: 1, key: 'fail' }] };
+  for (const staticMode of [false, true]) {
+    const svg = render(<PreviewChartSvg data={data} staticMode={staticMode} />);
+    expect(svg).toContain('stroke="var(--chart-cat-1)"');
+    expect(svg).toContain('stroke="var(--color-bad)"');
+  }
+});
 
 it('breaks the cover stroke and area at explicit nulls and missing intervals, and draws isolated samples as dots', () => {
   const start = Date.parse(timestamp);
