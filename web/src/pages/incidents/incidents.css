@@ -151,6 +151,8 @@
 .incident-member-basis { overflow-wrap: anywhere; }
 
 .incident-detail {
+  /* Keep absolute accessibility labels inside the page scrollport. */
+  position: relative;
   padding: var(--panel-gutter) var(--page-gutter) 32px;
   overflow-wrap: anywhere;
 }

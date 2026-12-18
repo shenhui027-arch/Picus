@@ -41,7 +41,7 @@ export function HomePanel({ title, hint, count, warning, action, footer, scrollH
       className={cx(
         '@container flex min-w-0 scroll-mt-4 flex-col rounded-[var(--radius-panel)] border border-line bg-panel',
         scrollHeight && 'overflow-hidden',
-        scrollHeight && panelHeightClass(scrollHeight, scrollAt),
+        scrollHeight === 'fill' ? 'min-h-0' : scrollHeight && panelHeightClass(scrollHeight, scrollAt),
         className,
       )}
     >

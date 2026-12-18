@@ -130,10 +130,10 @@ export function HomePage() {
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const items = status.active?.items ?? [];
   const showTodo = !viewer && !todoEmpty;
-  const wideCurrent = !showTodo || items.length !== 1 || !!status.active?.unmerged_alerts?.length;
+  const compact = !showTodo && !items.length && !status.active?.unmerged_alerts?.length && !status.alerts;
 
   return (
-    <div className="@container">
+    <div className="watch-viewport h-full">
       <div className="watch-board">
         <header className="watch-heading">
           <h1>{t('title')}</h1>
@@ -154,15 +154,19 @@ export function HomePage() {
         </header>
 
         <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
-        <div className="watch-streams">
+        <div className={cx('watch-streams', compact && 'watch-quiet')}>
           <section aria-label={t('current.title')}
-            className={cx('watch-current @container', wideCurrent && 'watch-wide')}>
+            className={cx('watch-current @container', !showTodo && 'watch-wide')}>
             <Summary status={status} admin={admin} retry={refresh} />
-            {status.known && <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>}
+            {status.known && (
+              <div className="watch-current-body ui-scroll">
+                <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>
+              </div>
+            )}
           </section>
           {showTodo && (
             <Suspense fallback={<SkeletonRows rows={2} lead />}>
-              <TodoPanel id="home-todo" query={todo} activeFollowup={{
+              <TodoPanel id="home-todo" scrollHeight="fill" query={todo} activeFollowup={{
                 awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
                 unassigned: items.filter(item => !item.assignee).length,
               }} />
@@ -170,11 +174,11 @@ export function HomePage() {
           )}
           <AssetsPanel query={assets} admin={admin} />
           <Suspense fallback={<SkeletonRows rows={2} />}>
-            <ChangesPanel query={changes} limit={6} />
-            {status.active && items.length + (status.active.unmerged_alerts?.length ?? 0) <= 3 && <RecentResolved />}
+            <ChangesPanel query={changes} scrollHeight="fill" />
+            {status.active && <RecentResolved />}
           </Suspense>
+          <ComponentsStrip id="home-components" query={components} admin={admin} />
         </div>
-        <ComponentsStrip id="home-components" query={components} admin={admin} />
       </div>
     </div>
   );

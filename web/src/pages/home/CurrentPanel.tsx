@@ -288,10 +288,10 @@ export function RecentResolved() {
   const resolved = useIncidentGroups({ status: 'resolved,closed', severity: '', page: 1 });
   const recent = (resolved.data?.items ?? [])
     .map(group => group.members.find(member => member.id === group.primary_id) ?? group.members[0])
-    .filter(Boolean).slice(0, 4);
+    .filter(Boolean);
   if (!recent.length) return null;
   return (
-    <HomePanel title={t('current.recentResolved')} warning={resolved.isError ? t('stale') : undefined}
+    <HomePanel className="watch-recent" scrollHeight="fill" title={t('current.recentResolved')} warning={resolved.isError ? t('stale') : undefined}
       action={<Link to="/incidents?status=resolved" className={panelLink}>{t('current.viewResolved')}</Link>}>
       <ul>{recent.map(item => <ResolvedIncidentRow key={item.id} incident={item} timezone={timezone} />)}</ul>
     </HomePanel>

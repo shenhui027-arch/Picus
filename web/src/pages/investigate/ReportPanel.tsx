@@ -1099,6 +1099,7 @@ function ReportView({
                   <Dialog open onOpenChange={open => { if (!open && !decisionPending) setReviewing(null); }}>
                     <DialogContent
                       size="lg"
+                      className="investigation-review-dialog"
                       title={reviewing === 'manual' ? t('review.manualButton') : reviewing === 'confirm' ? confirmLabel : rejectLabel}
                       description={reviewing === 'manual' ? undefined : reviewing === 'confirm' ? t('review.confirmPrompt') : t(noFault ? 'review.rejectNoFaultPrompt' : 'review.rejectPrompt')}
                     >

@@ -17,7 +17,7 @@ import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { type Finding, type Level } from '../security/api';
 import { allRuleNamespaces, LevelBadge, useRuleText } from '../security/parts';
-import { typeName } from '../topology/format';
+import { nodeDisplayName, typeName } from '../topology/format';
 
 const hostHealthRank: Record<Device['health'], number> = {
   offline: 0,
@@ -333,11 +333,11 @@ function MiddlewareOverviewPanel({
               <Link to={`/devices/middleware/${item.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
                 <StatusDot tone={livenessDotTone[item.liveness]} size="xs" />
                 <span className="min-w-0">
-                  <span className="block truncate font-mono font-medium text-fg">{item.name}</span>
-                  <span className="block truncate text-xs text-muted">
+                  <span title={nodeDisplayName(item)} className="block truncate font-mono font-medium text-fg">{nodeDisplayName(item)}</span>
+                  {!item.display_name && <span className="block truncate text-xs text-muted">
                     {typeName(item.kind, item.subtype)}
                     {(item.host?.name || endpoint) && <span className="ml-2 font-mono text-dim">{item.host?.name || endpoint}</span>}
-                  </span>
+                  </span>}
                 </span>
                 <span className="hidden whitespace-nowrap text-xs text-dim @[560px]:block">
                   {dependents > 0 ? t('common:overview.dashboard.dependents', { count: dependents }) : ''}
