@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
+import { RangePick } from '../../ui/chart/RangePick';
 import { formatTime, type TimeRange } from './common';
 import type { ServiceStatus, ServiceSummary, ServiceTrendWindow } from './servicesApi';
 
@@ -45,7 +46,7 @@ export function projectTrend(trend: ServiceSummary['trend'], range: TimeRange, w
     if (before || after) path += `${before ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
     else isolated.push(point);
   }
-  return { ...axes, width, samples, isolated, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
+  return { ...axes, end, width, samples, isolated, path, peak, gaps, step, radius: step ? pixelsPerMs * step / 2 : 2 };
 }
 
 export function trendPoint({ start, pixelsPerMs, scale, height }: { start: number; pixelsPerMs: number; scale: number; height: number }, [ms, value]: [number, number]) {
@@ -126,7 +127,20 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
       )}
     </svg>
   );
-  if (compact) return plot;
+  const identity = [service.name, service.namespace, service.environment].filter(Boolean).join(' · ');
+  const selection = (
+    <RangePick source={`service-errors:${identity}`} title={`${identity} · ${t('traffic.errorRate')}`} timeZone={timeZone}
+      start={chart.start} end={chart.end} style={{ inset: '0 2px' }}
+      summarize={(from, to) => {
+        const values = samples.filter(([ms]) => ms >= from && ms <= to).map(([, v]) => v);
+        if (!values.length) return '';
+        const slots = step ? Math.floor((to - chart.start) / step) - Math.ceil((from - chart.start) / step) + 1 : values.length;
+        return t('traffic.summary', { valid: values.length, count: Math.max(slots, values.length), low: formatPercent(Math.min(...values)),
+          high: formatPercent(Math.max(...values)), last: formatPercent(values.at(-1)) });
+      }}
+    />
+  );
+  if (compact) return <span className="relative inline-flex cursor-crosshair select-none">{plot}{selection}</span>;
 
   return (
     <div className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
@@ -135,6 +149,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
       onPointerCancel={() => setHover(null)}
     >
       {plot}
+      {selection}
       <input type="range" className="pointer-events-none sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
         aria-label={label} aria-valuetext={focus === null ? undefined : describe(samples[Math.min(focus, last)])}
         onFocus={() => setFocus(last)}
