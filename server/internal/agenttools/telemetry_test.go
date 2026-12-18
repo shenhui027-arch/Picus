@@ -139,6 +139,22 @@ func TestPromQLRangeRecordsSpanFromExplicitEnd(t *testing.T) {
 	}
 }
 
+func TestPromQLExplicitRangeWinsOverRoundedLookback(t *testing.T) {
+	end := testNow.Add(-time.Hour)
+	start := end.Add(-1441 * time.Minute)
+	f := newFake(map[string]reply{promRange: ok(`{"items":[],"step":60}`)})
+	res, err := runWith(t, f, DefaultVerdicts(), "query_promql",
+		fmt.Sprintf(`{"query":"up","start":%q,"end":%q,"lookback_minutes":1440}`, start.Format(time.RFC3339), end.Format(time.RFC3339)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := f.only(t).query
+	if q.Get("start") != strconv.FormatInt(start.Unix(), 10) || q.Get("end") != strconv.FormatInt(end.Unix(), 10) ||
+		res.Span == nil || !res.Span.Start.Equal(start) || !res.Span.End.Equal(end) {
+		t.Fatalf("unexpected interval %v / %+v", q, res.Span)
+	}
+}
+
 func TestPromQLInstantRecordsEvaluationTime(t *testing.T) {
 	at := testNow.Add(-45 * time.Minute)
 	f := newFake(map[string]reply{promInstant: ok(`{"items":[{"value":1}]}`)})

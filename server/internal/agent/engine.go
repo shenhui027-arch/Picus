@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -1308,6 +1309,13 @@ func (r *run) storableArgs(raw json.RawMessage, n *int) json.RawMessage {
 // then the run ends as StopFinalRejected, that call recorded as sent back like the others.
 // Submissions are not counted as tool calls.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
+	// Some models repeat the final closing brace. Accept only a complete object
+	// followed by exactly one extra brace. Schema and evidence checks still run.
+	if raw := bytes.TrimSpace(call.Arguments); len(raw) > 2 && raw[0] == '{' && raw[len(raw)-1] == '}' && !json.Valid(raw) {
+		if obj := bytes.TrimSpace(raw[:len(raw)-1]); json.Valid(obj) {
+			call.Arguments = obj
+		}
+	}
 	if r.draft != nil {
 		call.Arguments = mergeDraft(r.draft, call.Arguments)
 	}

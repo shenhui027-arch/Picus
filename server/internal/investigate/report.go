@@ -289,7 +289,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 正文（headline、root_cause、no_fault、refutation_checks 的 check、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律按首条消息指定的回答语言写，简洁直接，只写关键信息。
 - conclusion：root_cause（证据足以支持一个根因）、no_fault（本次工具结果正面表明这次告警不对应真实故障）或 inconclusive（证据不足，没能确定）；依据不足时如实提交已有依据和缺口。
 - no_fault：conclusion 为 no_fault 时必填，一句话写明为什么不是故障、属于哪种情况。这时 candidate 留空串、不写 root_cause；依据至少一条来自指标、日志、调用链等工具；有排第一的候选时要在 ruled_out 里排除它并带引用号。没查到问题、工具失败或数据缺失都不是 no_fault，提交 inconclusive。
-- root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
+- root_cause：选择根因时，先写 {"conclusion":"root_cause","root_cause":"故障对象、失败机制及影响"}，用本次证据支持的具体内容替换示例，再补其他字段。headline、object 和 candidate 均不能代替 root_cause。无法写明根因时选 inconclusive。
 - candidate：选中的候选编号，只写编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。给了 candidate 时，报告的对象由平台按该候选填写。
 - headline：页首结论，最多 40 字，超出会被截短。数字可用 {{E5:series.max}} 或 {{E5:value}} 引用已在 evidence 或 refutation_checks 声明的单序列、单值结果，由平台回填。
 - refutation_checks：为推翻排第一的候选查了什么、结果如何。最多 5 条，每条 check 最多 40 字；result 写 held（仍成立）、refuted（已推翻）或 inconclusive（未能判断）；refs 写本次成功调用的引用号，前两种须有支持判定的依据。最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 且 conclusion 为 root_cause 时，至少写一条。基线不足的线索查不清时填 inconclusive，根因须引用独立观测。
@@ -308,11 +308,11 @@ var submitSchema = json.RawMessage(`{
   "additionalProperties": false,
   "required": ["conclusion"],
   "properties": {
-    "conclusion": {"type": "string", "enum": ["root_cause", "no_fault", "inconclusive"], "description": "root_cause、no_fault 或 inconclusive；依据不足就用 inconclusive 如实提交已有依据和缺口"},
+    "conclusion": {"type": "string", "enum": ["root_cause", "no_fault", "inconclusive"], "description": "选择 root_cause 时必须同时填写非空 root_cause 正文，选择 no_fault 时必须填写非空 no_fault 正文。依据不足选 inconclusive。"},
     "root_cause": {"type": "string", "description": "按指定的回答语言写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
     "no_fault": {"type": "string", "description": "按指定的回答语言写，一句话说明为什么这次告警不是故障；conclusion 为 no_fault 时必填"},
     "candidate": {"type": "string", "description": "只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1；不在候选里时留空串。给了它，对象由平台按候选填写"},
-    "headline": {"type": "string", "maxLength": 40, "description": "按指定的回答语言写页首结论，可用 {{E5:value}} 引用有依据的数字"},
+    "headline": {"type": "string", "maxLength": 40, "description": "填写对应的结论正文后再写页首短标题，可用 {{E5:value}} 引用有依据的数字"},
     "refutation_checks": {"type": "array", "maxItems": 5, "items": {
       "type": "object", "additionalProperties": false, "required": ["check", "result", "refs"],
       "properties": {
@@ -667,7 +667,7 @@ func (p draftProblem) text() string {
 	case "args_not_object":
 		return "参数不是合法的 JSON 对象"
 	case "root_cause_empty":
-		return "conclusion 为 root_cause 时 root_cause 不能为空"
+		return "conclusion 为 root_cause 时 root_cause 不能为空。请仅补交 root_cause 字段，用证据说明故障机制和影响，不能只写标题或候选编号。证据不足时改为 inconclusive 并说明缺口"
 	case "root_cause_no_evidence":
 		return "conclusion 为 root_cause 时至少要有一条依据"
 	case "object_unseen":

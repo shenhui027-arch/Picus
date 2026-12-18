@@ -33,7 +33,7 @@ const promqlSchema = `{
     "query": {"type": "string", "description": "PromQL，如 sum by (service) (rate(http_requests_total[5m]))。"},
     "instant": {"type": "boolean", "description": "true 查单一时刻，默认查范围。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "范围回看分钟数，默认 60。与 start 二选一。"},
-    "start": {"type": "string", "description": "范围开始时间，RFC3339。"},
+    "start": {"type": "string", "description": "范围开始时间，RFC3339。已给 start 和 end 时以明确的起止时间为准，省略 lookback_minutes。"},
     "end": {"type": "string", "description": "范围结束或瞬时取值时间，RFC3339，默认现在。"}
   },
   "required": ["query"]
@@ -197,6 +197,10 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	query := strings.TrimSpace(a.Query)
 	if a.Instant {
 		return t.promInstant(ctx, user, query, a)
+	}
+	// A complete interval is authoritative even when the model echoes a rounded lookback.
+	if a.Start != "" && a.End != "" {
+		a.LookbackMinutes = nil
 	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
