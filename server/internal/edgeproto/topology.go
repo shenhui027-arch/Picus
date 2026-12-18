@@ -302,8 +302,8 @@ type Connection struct {
 	Service *ServiceIdentity `json:"service,omitempty"`
 }
 
-// Container is one container as its runtime lists it. Nothing here is derived: a field the
-// runtime does not tell is left empty or nil, never guessed.
+// Container is one runtime inventory entry with optional local cgroup readings.
+// Unavailable fields are left empty or nil, never guessed.
 type Container struct {
 	ID      string `json:"id"`      // the runtime's full container id
 	Name    string `json:"name"`    // without Docker's leading slash
@@ -311,6 +311,12 @@ type Container struct {
 	Runtime string `json:"runtime"` // "docker", "podman", "containerd", "cri-o", or what the runtime calls itself
 	// State is one of "running", "created", "exited", "paused", "restarting", "dead", "unknown".
 	State string `json:"state"`
+	// Local cgroup readings. CPUCores is the mean number of cores used between
+	// observations; MemoryBytes is current charged memory, including cache.
+	// The first CPU sample establishes a baseline and is not a zero reading.
+	CPUCores    *float64   `json:"cpu_cores,omitempty"`
+	MemoryBytes *uint64    `json:"memory_bytes,omitempty"`
+	SampledAt   *time.Time `json:"sampled_at,omitempty"`
 	// StartedAt is when the container last started; nil when it never did or the runtime did not say.
 	StartedAt *time.Time `json:"started_at"`
 	// Ports are the published ports. nil when the runtime does not expose them (CRI); empty when

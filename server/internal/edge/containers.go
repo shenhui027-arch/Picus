@@ -72,7 +72,8 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		return
 	}
 	// Loading the list negotiates the API itself, under the collection deadline.
-	socket := theHost().ContainerSocket(cfg)
+	host := theHost()
+	socket := host.ContainerSocket(cfg)
 	if socket == "" {
 		c.missing("containers", edgeproto.MissingRuntimeNotFound)
 		c.outcomes.fail(edgeproto.CapContainers, edgeproto.StateUnavailable, edgeproto.ReasonMissingDependency, "找不到容器运行时 socket")
@@ -104,6 +105,15 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 	kept, dropped := capContainers(list, budget)
 	c.obs.Containers = kept
 	c.truncated("containers", dropped)
+	// A sample must never displace inventory: a changing counter must not change
+	// which containers appear in the snapshot.
+	if len(kept) > 0 && listCtx.Err() == nil {
+		encoded, _ := json.Marshal(c.obs)
+		// The original encoding contained "containers":null. Charge any new
+		// truncation metadata to this section as well.
+		spare := budget - (len(encoded) - used + len("null"))
+		host.usage.sample(listCtx, c, osProc{root: host.env.root + "/sys/fs/cgroup"}, spare, time.Now())
+	}
 }
 
 // listContainers reads every container (stopped ones too) from the runtime behind socket. The
