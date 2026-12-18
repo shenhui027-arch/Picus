@@ -1,3 +1,4 @@
+import { TrendActions } from '../telemetry/TrendScope';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
@@ -103,13 +104,14 @@ function ResourcePlot({ data }: { data: Resources }) {
       </div>
       <div key={metric} className="page-enter relative h-32">
         {current ? <>
-          <MetricPlot name={labels[metric]} points={points} formatValue={formats[metric]} />
+          <MetricPlot metric={metric} name={labels[metric]} points={points} formatValue={formats[metric]} />
           <input type="range" className="peer sr-only" min={0} max={observed.length - 1}
             aria-label={labels[metric]} aria-valuetext={readout} value={cursor ?? observed.length - 1}
             onChange={e => setCursor(e.currentTarget.valueAsNumber)} onBlur={() => setCursor(null)} />
           <span className="absolute inset-x-2 top-0 hidden rounded-md border border-line bg-panel px-2 py-1 text-xs peer-focus-visible:block">{readout}</span>
         </> : <div role="status" className="grid h-full place-items-center text-xs text-muted">{t('history.noSamples')}</div>}
       </div>
+      <TrendActions group="resources" />
     </div>
   );
 }

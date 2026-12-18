@@ -1,3 +1,4 @@
+import { TrendScope } from '../telemetry/TrendScope';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { BellPlus, ChartLine, ChevronRight, Cpu, GitBranch, RotateCcw, ScrollText, Server, ShieldCheck, Waypoints } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -361,7 +362,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
-          <Panel className="p-4"><ResourceTrends nodeId={service.id} /></Panel>
+          <Panel className="p-4"><TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope></Panel>
           <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
 
           <TopEndpointsPair

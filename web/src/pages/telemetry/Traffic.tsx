@@ -7,6 +7,7 @@ import { EChart } from '../../ui/chart/EChart';
 import { readChartTheme } from '../../ui/chart/theme';
 import { usePaletteKey } from '../../ui/useColorMode';
 import { formatTime, formatUnit, useAutoRefresh, useTimeRange, type TimeRange, type TraceMetricNames } from './common';
+import { TrendActions, TrendScope, useTrendBrush } from './TrendScope';
 import { rangeQuery } from './metricsApi';
 import { failureRates, samples, trafficQueries, type Metric, type Scope } from './trafficSeries';
 
@@ -69,6 +70,7 @@ export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Me
 
 type Point = [number, number | null];
 type MetricPlotProps = {
+  metric: string;
   name: string;
   points: Point[];
   formatValue: (v: number) => string;
@@ -77,10 +79,11 @@ type MetricPlotProps = {
 };
 
 /** The request and resource panels use the same axes, units, tooltip and missing-value handling. */
-export function MetricPlot({ name, points, formatValue, tone = 'accent', failures }: MetricPlotProps) {
+export function MetricPlot({ metric, name, points, formatValue, tone = 'accent', failures }: MetricPlotProps) {
   const { t } = useTranslation('telemetry');
   const zone = useTimezone();
   const palette = usePaletteKey();
+  const brush = useTrendBrush(metric, name, points, formatValue, failures);
   const option = useMemo(() => {
     const theme = readChartTheme();
     const isolated = points.some(([, v], i) => v != null && points[i - 1]?.[1] == null && points[i + 1]?.[1] == null);
@@ -98,7 +101,7 @@ export function MetricPlot({ name, points, formatValue, tone = 'accent', failure
         axisLine: { lineStyle: { color: theme.lineStrong } },
         axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true, interval: Math.max(0, Math.ceil(points.length / (!failures ? 4 : 7)) - 1), formatter: (stamp: string) => formatTime(Number(stamp), zone, 'minute') } },
       yAxis: !failures ? [axis] : [axis, { ...axis, splitLine: { show: false } }],
-      series: [{ type: 'line', name: name, data: points.map(([, v]) => v), showSymbol: isolated, symbol: 'circle', symbolSize: 6,
+      series: [{ type: 'line', name, data: points.map(([, v]) => v), showSymbol: isolated, symbol: 'circle', symbolSize: 6,
         lineStyle: { width: 1.8 }, itemStyle: { color }, tooltip: { valueFormatter: (v: number | null) => v == null ? '—' : formatValue(v) },
         areaStyle: { color: { type: 'linear', x: 0, x2: 0, y: 0, y2: 1, colorStops: [{ offset: 0, color }, { offset: 1, color: theme.panel }] }, opacity: 0.18 } },
       ...!failures ? [] : [{ type: 'bar', name: t('traffic.failures'), yAxisIndex: 1, data: failures.map(([, v]) => v),
@@ -106,7 +109,7 @@ export function MetricPlot({ name, points, formatValue, tone = 'accent', failure
         barMaxWidth: 10, itemStyle: { color: theme.danger, borderRadius: [2, 2, 0, 0] } }]],
     };
   }, [points, palette, t, zone, name, tone, failures, formatValue]);
-  return <EChart option={option} ariaLabel={name} className="h-full!" />;
+  return <EChart timeSelection={brush} option={option} ariaLabel={name} className="h-full!" />;
 }
 
 function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
@@ -120,13 +123,13 @@ function Plot({ traffic, metric }: { traffic: Traffic; metric?: Metric }) {
       {!loading && (failed || partial) && <button type="button" className="text-accent-fg" onClick={traffic.retry}>{t('common.retry')}</button>}
     </div>
   );
-  return <MetricPlot name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
+  return <MetricPlot metric={metric ?? 'traffic'} name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
     tone={key === 'errorRate' ? 'danger' : key === 'p99' ? 'warn' : 'accent'} failures={metric ? undefined : series.failures} />;
 }
 
 export function TrafficChart({ traffic, title }: { traffic: Traffic; title: string }) {
   const { t } = useTranslation('telemetry');
-  return <div className="flex h-full min-h-0 flex-1 flex-col">
+  return <TrendScope title={title}><div className="flex h-full min-h-0 flex-1 flex-col">
     <header className="flex min-h-[clamp(45px,5.9vh,57px)] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-2">
       <h2 className="text-sm font-semibold">{title}</h2>
       <div className="flex items-center gap-4 text-xs text-muted" title={t('traffic.window')}>
@@ -135,7 +138,8 @@ export function TrafficChart({ traffic, title }: { traffic: Traffic; title: stri
       </div>
     </header>
     <div className="min-h-0 flex-1 pt-1"><Plot traffic={traffic} /></div>
-  </div>;
+    <TrendActions group="traffic" />
+  </div></TrendScope>;
 }
 
 type Tone = 'neutral' | 'warn' | 'bad';
@@ -171,5 +175,6 @@ export function ServiceTraffic({ service, namespace, environment, metrics, secon
       })}
     </div>
     <div key={metric} className="page-enter h-32"><Plot traffic={traffic} metric={metric} /></div>
+    <TrendActions group="traffic" />
   </div>;
 }

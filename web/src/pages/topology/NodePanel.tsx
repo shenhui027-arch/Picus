@@ -1,3 +1,4 @@
+import { TrendScope } from '../telemetry/TrendScope';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { InstanceNames } from './map/instanceNames';
@@ -762,7 +763,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
               {detail.error.message}
             </EmptyState>
           ))}
-          {shownId !== null && detail.data && <Detail detail={detail.data} impact={open ? impact : last?.impact ?? impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} />}
+          {shownId !== null && detail.data && <TrendScope key={shownId} title={detail.data.node.name} nodeId={shownId}><Detail detail={detail.data} impact={open ? impact : last?.impact ?? impact} canOperate={canOperate} candidates={candidates} onSelect={onSelect} onLocate={onLocate} onScopeHost={onScopeHost} scopedHost={scopedHost} focusHops={focusHops} onFocusHops={onFocusHops} /></TrendScope>}
         </div>
       </ScrollFade>
       {active && (
