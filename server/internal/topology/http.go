@@ -848,16 +848,17 @@ func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 }
 
 type containerView struct {
-	ID          int64   `json:"id"`
-	ContainerID string  `json:"container_id"`
-	Name        string  `json:"name"`
-	Image       string  `json:"image"`
-	State       string  `json:"state"`
-	Runtime     string  `json:"runtime"`
-	StartedAt   *string `json:"started_at"`
-	Ports       any     `json:"ports"` // null when the runtime does not expose them
-	Pod         string  `json:"pod"`
-	Namespace   string  `json:"namespace"`
+	ID          int64          `json:"id"`
+	ContainerID string         `json:"container_id"`
+	Name        string         `json:"name"`
+	Image       string         `json:"image"`
+	State       string         `json:"state"`
+	Runtime     string         `json:"runtime"`
+	StartedAt   *string        `json:"started_at"`
+	Ports       any            `json:"ports"` // null when the runtime does not expose them
+	Pod         string         `json:"pod"`
+	Namespace   string         `json:"namespace"`
+	Sample      *resourcePoint `json:"sample,omitempty"`
 }
 
 // hostContainersHandler lists the containers the Edge of one device last reported, with how
@@ -889,6 +890,9 @@ func (m *Module) hostContainersHandler(w http.ResponseWriter, r *http.Request, _
 			Ports: n.Attrs[discover.AttrPorts], Pod: text(n.Attrs, discover.AttrPod), Namespace: text(n.Attrs, discover.AttrNamespace)}
 		if s := text(n.Attrs, discover.AttrStartedAt); s != "" {
 			v.StartedAt = &s
+		}
+		if !stale && state == discover.ContainersCollected && v.State == "running" {
+			v.Sample = m.latestResource(resourceKey{deviceID, v.Runtime, v.ContainerID}, resourceStart(n.Attrs), host.now)
 		}
 		items = append(items, v)
 	}
