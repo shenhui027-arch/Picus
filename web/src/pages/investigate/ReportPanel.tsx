@@ -885,7 +885,7 @@ function ReportView({
             {active && <span className="text-xs text-muted">{t(status === 'queued' ? 'waited' : 'investigated', { span: formatSpan(now - new Date(status === 'queued' ? report.created_at : startedAt).getTime()) })}</span>}
           </div>
           <div className="investigation-tools">
-            <InvestigationProcess report={report} actionHost={actionHost} onStepsChange={setProcessSteps} />
+            {ran && <InvestigationProcess report={report} actionHost={actionHost} onStepsChange={setProcessSteps} />}
             {latestId && history.length > 1
               ? <HistorySelect history={history} latestId={latestId} value={report.id} onChange={onPick} />
               : <span className="text-xs tabular-nums text-muted">#{report.id}</span>}
@@ -965,6 +965,7 @@ function ReportView({
               </p>
             </div>
           )}
+          {status === 'investigating' && <InvestigationProcess report={report} />}
           {(status === 'investigating' || retrying) && canOperate && <SteerBox reportId={report.id} />}
 
           {ran && (

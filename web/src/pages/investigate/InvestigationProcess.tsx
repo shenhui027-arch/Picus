@@ -152,13 +152,23 @@ function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
   const live = report.status === 'investigating';
   const purged = report.process_purged_at != null;
   const [open, setOpen] = useState(false);
-  const cacheRate = !live && report.input_tokens && report.cache_read_tokens != null
-    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
   const pages = useStepPages(report.id, report.run_id, (live || open) && !purged, live);
   const steps = purged ? undefined : pages.data?.steps;
   useEffect(() => { onStepsChange?.(steps); }, [onStepsChange, steps]);
   useEffect(() => () => onStepsChange?.(undefined), [onStepsChange]);
 
+  const timeline = purged
+    ? <p className="m-0 text-xs text-muted">{t('processPurged')}</p>
+    : <Timeline report={report} pages={pages} live={live} />;
+  if (live) return (
+    <section className="investigation-process" aria-label={t('panel.process')} data-retrying={!!report.retry}>
+      {!purged && <LiveProgress report={report} pages={pages} />}
+      {timeline}
+    </section>
+  );
+
+  const cacheRate = report.input_tokens && report.cache_read_tokens != null
+    ? t('runCacheHitRate', { rate: formatPercent(report.cache_read_tokens / report.input_tokens) }) : undefined;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {actionHost && !purged && createPortal(
@@ -168,8 +178,8 @@ function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
       )}
       <button type="button" aria-haspopup="dialog" aria-description={cacheRate}
         title={[t('viewProcess'), cacheRate].filter(Boolean).join(' · ')} className="process-summary"
-        data-live={live} data-retrying={live && !!report.retry} onClick={() => setOpen(true)}>
-        {purged ? t('processPurged') : live ? <LiveProgress report={report} pages={pages} /> : <RunFacts report={report} />}
+        onClick={() => setOpen(true)}>
+        {purged ? t('processPurged') : <RunFacts report={report} />}
         <span className="process-toggle">
           {purged ? t('panel.usageEvidence') : t('panel.process')}
           <ChevronRight size={13} aria-hidden />
@@ -177,15 +187,9 @@ function ProcessRun({ report, actionHost, onStepsChange }: ProcessProps) {
       </button>
       <DialogContent size="xl" className="investigation-dialog investigation-process" title={t('panel.process')}>
         <div className="investigation-dialog-body ui-scroll">
-          {live && !purged ? <LiveProgress report={report} pages={pages} /> : (
-            <>
-              <div className="process-facts"><RunFacts detailed report={report} /></div>
-              <Usage report={report} pages={pages} cacheRate={cacheRate} />
-            </>
-          )}
-          {purged
-            ? <p className="m-0 text-xs text-muted">{t('processPurged')}</p>
-            : <Timeline report={report} pages={pages} live={live} />}
+          <div className="process-facts"><RunFacts detailed report={report} /></div>
+          <Usage report={report} pages={pages} cacheRate={cacheRate} />
+          {timeline}
         </div>
       </DialogContent>
     </Dialog>

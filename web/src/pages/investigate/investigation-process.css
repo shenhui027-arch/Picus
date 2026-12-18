@@ -32,15 +32,12 @@
 .process-summary .process-model { order: -1; max-width: min(100%, 12em); }
 .process-toggle { gap: 3px; font-weight: 500; }
 .process-live-status {
-  flex: 1 1 230px;
   gap: 4px 8px;
   color: var(--color-accent-fg);
   font-size: 13px;
   line-height: 20px;
 }
-.process-summary[data-live="true"] { background-color: var(--color-accent-soft); }
-.process-summary[data-retrying="true"] { background-color: var(--color-warn-soft); }
-.process-summary[data-retrying="true"] .process-live-status { color: var(--color-warn); }
+.investigation-process[data-retrying="true"] .process-live-status { color: var(--color-warn); }
 .process-usage, .process-timeline {
   display: flex;
   flex-direction: column;
@@ -55,6 +52,12 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+.process-live-status + .process-timeline .process-turns {
+  max-height: min(420px, 55dvh);
+  overflow-y: auto;
+  margin-inline: -6px;
+  padding-inline: 6px;
 }
 .process-turns > div { flex-shrink: 0; }
 .process-calls { margin-inline: -5px; }
@@ -82,5 +85,4 @@
   .process-summary { gap: 4px 8px; }
   .process-call { gap: 6px; }
   .process-call-time { flex-direction: column; align-items: flex-end; gap: 0; }
-  .process-summary .process-live-status { flex-basis: 100%; }
 }

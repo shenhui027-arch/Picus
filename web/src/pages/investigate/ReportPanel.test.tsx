@@ -58,6 +58,20 @@ function renderPanel(client: QueryClient, incidentId: number, reportId?: number)
   );
 }
 
+it('shows live progress once above the operator clue input and keeps finished processes on demand', () => {
+  const live = renderReport('operator', 'investigating');
+  const progress = i18n.t('investigate:investigatingNote');
+  const clue = i18n.t('investigate:steer.label');
+  expect(live.split(progress)).toHaveLength(2);
+  expect(live.indexOf(clue)).toBeGreaterThan(live.indexOf(progress));
+  expect(live).not.toContain(i18n.t('investigate:viewProcess'));
+  expect(renderReport('viewer', 'investigating')).not.toContain(clue);
+  const done = renderReport('operator', 'awaiting_review');
+  expect(done).toContain(i18n.t('investigate:viewProcess'));
+  expect(done).not.toContain(progress);
+  expect(done).not.toContain(clue);
+});
+
 it('shows the unverified candidate and missing evidence before allowing an operator to review it', () => {
   const operator = renderReport('operator', 'awaiting_review');
   const confirm = i18n.t('investigate:review.confirmButton');
