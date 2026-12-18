@@ -45,6 +45,16 @@ func (s *Steering) Add(note string) bool { return s.add(note, false) }
 // when the run has ended.
 func (s *Steering) AddSystem(note string) bool { return s.add(note, true) }
 
+// Open reports whether the queue can still accept a note.
+func (s *Steering) Open() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed
+}
+
 func (s *Steering) add(note string, system bool) bool {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > MaxSteerRunes {
@@ -253,7 +263,7 @@ func (r *run) steer(l *loop) *outcome {
 		}
 	}
 	if len(people) > 0 {
-		text := strings.Join(people, "\n\n")
+		text := r.e.redact(strings.Join(people, "\n\n"), new(int))
 		message := fmt.Sprintf(msgSteer, text)
 		if len(system) == 0 {
 			message += "\n\n" + now

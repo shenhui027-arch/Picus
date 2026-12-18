@@ -614,7 +614,9 @@ type docHit struct {
 }
 
 // rankedPage preserves SQL order and counts matches in the search scope.
-// A nil ranking limit returns all candidates for fusion.
+// A nil ranking limit is capped at maxRankLimit to avoid unbounded full-table sorts.
+const maxRankLimit = 500
+
 type rankedPage struct {
 	hits     []docHit // this page, in order
 	total    int      // documents passing the type filter
@@ -632,6 +634,10 @@ type rankedPage struct {
 // comes first: an error message found whole in one function beats a file whose short chunks each
 // hold a few of its words and score higher on their own. The score shown is unchanged.
 func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, scope sourceScope, limit *int, offset int) (rankedPage, error) {
+	effectiveLimit := maxRankLimit
+	if limit != nil {
+		effectiveLimit = max(*limit, 0)
+	}
 	mask := `1`
 	if len(km.phrases) > 1 || km.fuzzy {
 		mask = `coalesce(bit_or((SELECT sum(1 << (h.k - 1))::int
@@ -675,7 +681,7 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
 		  FROM page`, append(append([]any{km.atoms, km.atomKeyword, km.need, km.any}, scope.args()...),
-		len(km.phrases), docType, limit, offset, km.all)...,
+		len(km.phrases), docType, effectiveLimit, offset, km.all)...,
 	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)

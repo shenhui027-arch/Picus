@@ -56,6 +56,20 @@ type Call struct {
 	RedisDB    int               // redis-cli -n
 	RedisNoRaw bool              // redis-cli --no-raw
 	RedisTLS   bool              // redis-cli --tls requires TLS
+	operation  bool              // set only by RunOperation after CheckOperationRequest
+}
+
+func checkCall(component string, call Call) error {
+	var v *skilltool.Violation
+	if call.operation {
+		v = skilltool.CheckOperationRequest(component, call.Request)
+	} else {
+		v = skilltool.CheckRequest(component, call.Request)
+	}
+	if v != nil {
+		return v
+	}
+	return nil
 }
 
 func (c Call) rowLimit() int {

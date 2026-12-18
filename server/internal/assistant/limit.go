@@ -109,6 +109,18 @@ func (r *replies) openSteering(a *activeReply) *agent.Steering {
 	return a.steering
 }
 
+// canSteer reports whether a reply in conversation is currently accepting steers.
+func (r *replies) canSteer(conversationID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID && a.steering != nil && a.steering.Open() {
+			return true
+		}
+	}
+	return false
+}
+
 // steer passes note to the reply being written in a conversation; false when none is, or it has
 // already asked the model for the last time.
 func (r *replies) steer(conversationID int64, note string) bool {

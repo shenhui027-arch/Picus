@@ -1304,7 +1304,7 @@ func mapSummary(g *graph, keep keepSet, filtered bool, codes map[int64]string, v
 		linked[link.From], linked[link.To] = true, true
 	}
 	for _, c := range view.Components {
-		if c.Status != statusUnknown {
+		if c.Status != statusUnknown && (c.Reason == nil || c.Reason.Code != reasonTrafficUnknown) {
 			view.Coverage.WithHealth++
 		}
 		for _, id := range c.HostIDs {

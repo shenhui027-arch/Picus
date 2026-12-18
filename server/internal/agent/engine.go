@@ -425,6 +425,12 @@ func (r *run) loop(l *loop) outcome {
 			specs = nil
 		}
 		parts := r.fit(l, l.system, specs)
+		if out, stopped := r.fixedPrefixGuard(l, &parts); stopped {
+			if out.text == "" {
+				out.text = lastText
+			}
+			return out
+		}
 		resp, out, ok := r.modelTurn(l, specs, parts)
 		if l.textOnly {
 			if !ok {
@@ -716,6 +722,13 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			step.Error = msgDurationHit
 			r.notice(l, StopMaxDuration)
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
+		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.parent != nil:
+			step.Error = r.e.redact(err.Error(), &step.Redacted)
+			out = outcome{status: StatusCompleted, closed: true, text: step.Text}
+		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.final != nil && r.turns > 1:
+			step.Error = r.e.redact(err.Error(), &step.Redacted)
+			r.notice(l, StopBudget)
+			out = outcome{status: StatusLimit, stop: StopBudget, text: step.Text}
 		default:
 			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", r.e.redact(err.Error(), new(int)))
 			var reason llm.Reason

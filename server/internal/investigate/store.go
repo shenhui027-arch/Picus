@@ -22,12 +22,13 @@ var (
 
 // Settings say which new incidents are investigated automatically and how many at once.
 type Settings struct {
-	Enabled       bool     `json:"enabled"`
-	Severities    []string `json:"severities"`
-	MaxConcurrent int      `json:"max_concurrent"`
-	UseMCP        bool     `json:"use_mcp"`      // whether investigations get the external MCP tools
-	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
-	AllowPropose  bool     `json:"allow_propose"`
+	Enabled        bool     `json:"enabled"`
+	Severities     []string `json:"severities"`
+	MaxConcurrent  int      `json:"max_concurrent"`
+	UseMCP         bool     `json:"use_mcp"`      // whether investigations get the external MCP tools
+	MaxPerHour     int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
+	AllowPropose   bool     `json:"allow_propose"`
+	ReportLanguage string   `json:"report_language,omitempty"`
 	// UsedThisHour is read-only: automatic investigations of the last hour that count against
 	// MaxPerHour, each once however often it was queued again. Skips and early failures are
 	// exempt before a retry, as are algorithm-only reports due to a missing model.

@@ -139,3 +139,113 @@ func TestInvestigationPrefetchKeepsTheResidentSet(t *testing.T) {
 		t.Fatalf("load_tools did not expose tool_b: %v", toolNames(second.Tools))
 	}
 }
+
+func TestFixedPrefixFinalClosesNearWindowAndAvoidsRewrite(t *testing.T) {
+	e := NewMemory(nil)
+	bigResult := strings.Repeat("日志正文", 800) // ~9600 bytes (~3200 estimated tokens)
+	model := checking{script(
+		use("", call("query_logs", `{}`)),
+		use("", call("query_logs", `{}`)),
+		use("", call("submit_report", `{}`)),
+	)}
+	var events []Event
+	res := mustRun(t, e, context.Background(), Request{
+		Kind:          KindInvestigation,
+		Model:         model,
+		ContextWindow: 4000,
+		Tools:         []Tool{tool("query_logs", "viewer", nil, bigResult)},
+		Final:         &FinalTool{Name: "submit_report", Schema: json.RawMessage(`{"type":"object"}`)},
+		OnEvent:       func(ev Event) { events = append(events, ev) },
+	})
+	if res.Status != StatusCompleted || len(res.Final) == 0 {
+		t.Fatalf("expected closing turn to submit final cleanly, got %+v", res)
+	}
+	if !slices.ContainsFunc(events, func(ev Event) bool { return ev.Type == EventNotice && strings.Contains(ev.Message, "结案轮") }) {
+		t.Fatalf("expected closing notice, got %+v", events)
+	}
+	lastReq := model.request(t, model.calls()-1)
+	var sawRefused, sawCompressed bool
+	for _, m := range lastReq.Messages {
+		if strings.Contains(m.Text, "结案轮里不再执行新的查询") {
+			sawRefused = true
+		}
+		if strings.Contains(m.Text, "已省略") {
+			sawCompressed = true
+		}
+	}
+	if !sawRefused || sawCompressed {
+		t.Fatalf("closing refusal=%v compressed=%v", sawRefused, sawCompressed)
+	}
+
+	// If FixedPrefix still hits window exhaustion before submitting, it settles as StopBudget instead of StatusFailed.
+	overResult := strings.Repeat("日志正文", 1100) // ~13200 bytes (~4400 estimated tokens)
+	overModel := checking{script(
+		use("", call("query_logs", `{}`)),
+		say("unused"),
+	)}
+	overRes := mustRun(t, e, context.Background(), Request{
+		Kind:          KindInvestigation,
+		Model:         overModel,
+		ContextWindow: 4000,
+		Tools:         []Tool{tool("query_logs", "viewer", nil, overResult)},
+		Final:         &FinalTool{Name: "submit_report", Schema: json.RawMessage(`{"type":"object"}`)},
+	})
+	if overRes.Status != StatusLimit || overRes.StopReason != StopBudget {
+		t.Fatalf("expected StopBudget fallback on FixedPrefix overflow, got %+v", overRes)
+	}
+
+	// Even if provider returns 400 context_length_exceeded first on a FixedPrefix Final run, settle cleanly as StopBudget.
+	errModel := checking{script(
+		use("", call("query_logs", `{}`)),
+		fail(&llm.Error{Status: 400, Code: "context_length_exceeded"}),
+	)}
+	errRes := mustRun(t, e, context.Background(), Request{
+		Kind:          KindInvestigation,
+		Model:         errModel,
+		ContextWindow: 100000,
+		Tools:         []Tool{tool("query_logs", "viewer", nil, "short")},
+		Final:         &FinalTool{Name: "submit_report", Schema: json.RawMessage(`{"type":"object"}`)},
+	})
+	if errRes.Status != StatusLimit || errRes.StopReason != StopBudget {
+		t.Fatalf("expected StopBudget fallback on FixedPrefix 400 overflow, got %+v", errRes)
+	}
+}
+
+func TestSteerRedactsSecretsBeforeModel(t *testing.T) {
+	e := NewMemory(nil)
+	steering := &Steering{}
+	model := script(
+		use("", call("query_logs", `{}`)),
+		say("收到"),
+	)
+	var sentToModel string
+	res := mustRun(t, e, context.Background(), Request{
+		Kind:     KindChat,
+		Model:    model,
+		Tools:    []Tool{tool("query_logs", "viewer", nil, "ok")},
+		Steering: steering,
+		OnEvent: func(ev Event) {
+			if ev.Type == EventStepEnd && ev.Step != nil && ev.Step.Name == "query_logs" {
+				steering.Add("检查 postgres://app:secret123@db/prod")
+			}
+		},
+	})
+	if res.Status != StatusCompleted {
+		t.Fatalf("unexpected res %+v", res)
+	}
+	for _, m := range model.request(t, 1).Messages {
+		sentToModel += m.Text
+	}
+	if strings.Contains(sentToModel, "secret123") || !strings.Contains(sentToModel, "[REDACTED]") {
+		t.Fatalf("steer secret leaked to model: %q", sentToModel)
+	}
+	steps, err := e.Steps(t.Context(), res.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if s.Kind == StepSteer && (strings.Contains(s.Text, "secret123") || !strings.Contains(s.Text, "[REDACTED]")) {
+			t.Fatalf("steer step kept unredacted secret: %+v", s)
+		}
+	}
+}

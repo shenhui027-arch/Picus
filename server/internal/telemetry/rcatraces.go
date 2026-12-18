@@ -155,7 +155,7 @@ func (b *rcaTempoBudget) getJSON(ctx context.Context, m *Module, base config.Com
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	client := m.httpClient(base, rcaTempoTransport{http.DefaultTransport, b})
+	client := m.httpClient(base, rcaTempoTransport{defaultTransport, b})
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

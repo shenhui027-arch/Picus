@@ -123,6 +123,7 @@ func (trafficAssets) Services(context.Context) ([]telemetry.ServiceState, error)
 	return []telemetry.ServiceState{
 		{Name: "zero", Status: "idle", ReasonCode: "no_requests"},
 		{Name: "missing", Status: "idle", ReasonCode: "no_recent_samples"},
+		{Name: "outbound-only", Status: "idle", ReasonCode: "no_inbound_requests"},
 	}, nil
 }
 
@@ -140,7 +141,7 @@ func TestHomeAssetsCountsTrafficUnknownWithinIdle(t *testing.T) {
 		if item.Kind != AssetServices {
 			continue
 		}
-		if w.Code != http.StatusOK || item.Total != 2 || item.Idle != 2 || item.TrafficUnknown != 1 ||
+		if w.Code != http.StatusOK || item.Total != 3 || item.Idle != 3 || item.TrafficUnknown != 2 ||
 			item.Unknown != 0 || item.Health != "idle" {
 			t.Fatalf("service asset = %+v, HTTP %d", item, w.Code)
 		}

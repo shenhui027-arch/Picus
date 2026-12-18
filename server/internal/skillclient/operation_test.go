@@ -1,7 +1,9 @@
 package skillclient
 
 import (
+	"context"
 	"errors"
+	"io"
 	"slices"
 	"testing"
 
@@ -154,5 +156,31 @@ func TestRunOperationStopsOnRefusal(t *testing.T) {
 		if !errors.As(err, &refusal) || refusal.Rule != tc.rule {
 			t.Fatalf("want %s, got %v", tc.rule, err)
 		}
+	}
+}
+
+func TestDriverRunRejectsUnapprovedRequests(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		driver    Driver
+		component string
+		call      Call
+	}{
+		{"mysql", mysqlDriver{}, "mysql", Call{Request: skilltool.Request{SQL: &skilltool.SQLRequest{Statement: "SELECT * FROM mysql.user"}}}},
+		{"postgres", postgresDriver{}, "postgres", Call{Request: skilltool.Request{SQL: &skilltool.SQLRequest{Statement: "SELECT * FROM pg_shadow"}}}},
+		{"kafka", kafkaDriver{}, "kafka", Call{Request: skilltool.Request{Kafka: &skilltool.KafkaRequest{Type: "delete_topic"}}}},
+		{"zookeeper", zooKeeperDriver{}, "zookeeper", Call{Request: skilltool.Request{FourLetter: "kill"}}},
+		{"redis", redisDriver{}, "redis", Call{Request: skilltool.Request{Redis: []string{"FLUSHALL"}}}},
+		{"http", httpDriver{}, "prometheus", Call{Request: skilltool.Request{HTTP: &skilltool.HTTPRequest{Path: "/admin/shutdown"}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.driver.Run(ctx, &Target{Component: tc.component}, tc.call, io.Discard)
+			var refusal *skilltool.Violation
+			if !errors.As(err, &refusal) {
+				t.Fatalf("%s Run allowed or returned non-Violation err = %v", tc.name, err)
+			}
+		})
 	}
 }

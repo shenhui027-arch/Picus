@@ -3,9 +3,12 @@ package llm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,19 +31,40 @@ const (
 // errTooLarge means the answer exceeded the text, per-call argument, total byte or tool-call count limit.
 var errTooLarge = errors.New("model response too large")
 
+var metadataAddrs = map[netip.Addr]bool{
+	netip.MustParseAddr("100.100.100.200"): true,
+	netip.MustParseAddr("fd00:ec2::254"):   true,
+}
+
+func checkDialAddr(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
+		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
+	}
+	return nil
+}
+
+// sharedTransport pools connections across model calls, embeds, reranks and discovery while
+// disabling environment proxies and blocking link-local / metadata addresses.
+var sharedTransport = &http.Transport{
+	Proxy:                 nil,
+	DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
+	TLSHandshakeTimeout:   15 * time.Second,
+	ResponseHeaderTimeout: headerTimeout,
+	MaxIdleConns:          32,
+	IdleConnTimeout:       90 * time.Second,
+}
+
 // newHTTPClient never follows redirects: a redirect would carry the API key to another host, so a
 // moved endpoint is reported instead of followed.
 func newHTTPClient() *http.Client {
 	return &http.Client{
+		Timeout:       callTimeout,
 		CheckRedirect: refuseRedirect,
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: headerTimeout,
-			MaxIdleConns:          10,
-			IdleConnTimeout:       90 * time.Second,
-		},
+		Transport:     sharedTransport,
 	}
 }
 

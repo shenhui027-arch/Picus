@@ -4,6 +4,8 @@ description: "OpenTelemetry Collector 管道出现 receiver_refused、exporter �
 compatibility: "otel-collector >=0.96 <1"
 metadata:
   category: "可观测性"
+  description.en: "When OpenTelemetry Collector drops telemetry via receiver_refused, exporter send failures, queue backlogs, or unready extensions, check accepted/refused counts, queue capacity, and retries across metrics, logs, and traces, plus health_check, pipelinez, and extensionz. Check Loki or Tempo if backends already received data."
+  description.zh-TW: "OpenTelemetry Collector 管道出現 receiver_refused、exporter 發送失敗、發送佇列積壓或擴充未就緒時，按 metrics、logs、traces 各訊號核對接收、拒收、佇列容量和重試，再用 health_check、zPages 的 pipelinez 和 extensionz 檢查接線和擴充。後端已經收到資料但查詢異常時，按元件查 Loki 或 Tempo。"
   title: "OpenTelemetry Collector 故障排查"
   title.zh-TW: "OpenTelemetry Collector 故障排查"
   title.en: "OpenTelemetry Collector troubleshooting"

@@ -32,7 +32,7 @@ MongoDB 连接数接近上限、操作延迟升高、副本集成员落后或存
 
 ### 启动与权限
 
-用 `mongodb.startup_options` 查监听、缓存和副本集配置摘要，用 `mongodb.parameters` 核对 FCV 等参数。用 `mongodb.connection_status` 确认诊断账号实际权限。用 `mongodb.get_log` 按级别、组件和事件编号定位启动警告或近期事件。固定操作失败时用 `mongodb_command` 改选白名单命令、章节或参数名。oplog 窗口和分片配置需要另取证据。
+用 `mongodb.startup_options` 查监听、缓存和副本集配置摘要，用 `mongodb.parameters` 核对 FCV 等参数。用 `mongodb.connection_status` 确认诊断账号实际权限。用 `mongodb.get_log` 按级别、组件和事件编号定位启动警告或近期事件。用 `run_skill_tool` 按 `load_skill` 返回的目录操作名调用，多连接时指定 `connection`；固定操作失败时用 `mongodb_command` 改选白名单命令、章节或参数名。oplog 窗口和分片配置需要另取证据。
 
 ## 判断依据
 

@@ -23,6 +23,13 @@ func init() { Register(mysqlDriver{}) }
 func (mysqlDriver) Protocol() string { return skilltool.ProtocolMySQL }
 
 func (mysqlDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	component := t.Component
+	if component == "" {
+		component = skilltool.ProtocolMySQL
+	}
+	if err := checkCall(component, call); err != nil {
+		return err
+	}
 	request := call.Request.SQL
 	conn, err := connectMySQL(ctx, t)
 	if err != nil {

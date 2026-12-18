@@ -194,7 +194,7 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				service.Issues = append(service.Issues, Issue{s.Name, "warn"})
 			case "idle":
 				service.Idle++
-				if s.ReasonCode == "no_recent_samples" {
+				if telemetry.IsTrafficUnknown(s.ReasonCode) {
 					service.TrafficUnknown++
 				}
 			default:

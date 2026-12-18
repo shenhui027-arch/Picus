@@ -785,7 +785,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			dep.Namespace, dep.Environment = server.namespace, server.environment
 			v := own[server]
 			dep.Status = v.status
-			if trafficUnknown(v.reason.Code) {
+			if IsTrafficUnknown(v.reason.Code) {
 				dep.Status = statusUnknown
 			}
 		}

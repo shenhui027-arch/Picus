@@ -24,6 +24,9 @@ func init() { Register(httpDriver{}) }
 func (httpDriver) Protocol() string { return skilltool.ProtocolHTTP }
 
 func (httpDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	if err := checkCall(t.Component, call); err != nil {
+		return err
+	}
 	limit := skilltool.DefaultOutputKB << 10
 	if bounded, ok := out.(interface{ Remaining() int }); ok {
 		limit = bounded.Remaining()

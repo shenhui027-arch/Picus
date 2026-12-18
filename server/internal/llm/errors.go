@@ -152,7 +152,11 @@ var (
 	overflowWords = []string{"context_length_exceeded", "maximum context length", "context window", "prompt is too long",
 		"input is too long", "too many tokens", "上下文长度", "上下文窗口"}
 	// quotaWords mark a 429 that is exhausted credit rather than throttling: waiting does not help.
-	quotaWords = []string{"insufficient_quota", "billing_error", "余额", "balance", "quota", "credit"}
+	quotaWords = []string{
+		"insufficient_quota", "exceeded your current quota", "billing_error",
+		"insufficient_credit", "insufficient credit", "out of credit", "credit balance",
+		"余额", "balance",
+	}
 	// failureRules classify a refusal; the first that matches decides, and none means fatal.
 	failureRules = []failureRule{
 		{statuses: []int{http.StatusUnauthorized, http.StatusForbidden}, kind: FailureFatal},

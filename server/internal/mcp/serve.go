@@ -121,6 +121,11 @@ func (m *Module) mcpServer(user auth.User) *sdk.Server {
 			if len(args) == 0 {
 				args = json.RawMessage(`{}`)
 			}
+			checked, problems := agent.CheckArguments(schema, args)
+			if len(problems) > 0 {
+				return textResult("参数不符合要求："+strings.Join(problems, "；"), true), nil
+			}
+			args = checked
 			ctx, cancel := context.WithTimeout(ctx, serveCallLimit)
 			defer cancel()
 			switch t.Name {

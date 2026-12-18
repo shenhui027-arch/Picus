@@ -272,6 +272,7 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64,
 			if q := answers[msg.ID]; q != nil {
 				e.Text = q.framedAnswer()
 			}
+			e.Text = redactString(e.Text)
 			t.pagePrefix = msg.contextPrefix(nil)
 		}
 		if msg.Role == "assistant" {
@@ -899,8 +900,12 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	}
 	collected, instructions, _ := m.toolbox.Collect(ctx)
 	useKnowledge := body.UseKnowledge == nil || *body.UseKnowledge
+	tools := m.replyTools(ctx, collected, asker, id, last, useKnowledge, &asking{fixed: m.cursorQuestions})
+	if m.pages != nil {
+		tools = append(tools, m.pageTool(turn{}, tools, body.Language, ""))
+	}
 	in := runInput{client: client, model: model, language: body.Language,
-		tools:        m.replyTools(ctx, collected, asker, id, last, useKnowledge, &asking{fixed: m.cursorQuestions}),
+		tools:        tools,
 		instructions: m.instructionsFor(ctx, instructions, body.Language)}
 	in.history, _ = fit(previous, turns, "", "", -1)
 	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(prior)); err != nil {

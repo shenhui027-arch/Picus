@@ -42,11 +42,12 @@ func (s *dsmlText) write(delta string, emit func(string)) {
 }
 
 func (s *dsmlText) finish(emit func(string)) string {
-	if s.pending != "" && !strings.ContainsAny(s.pending, "|｜") {
+	if s.pending != "" {
 		s.visible.WriteString(s.pending)
 		if emit != nil {
 			emit(s.pending)
 		}
+		s.pending = ""
 	}
 	return s.visible.String()
 }

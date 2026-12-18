@@ -460,6 +460,8 @@ func fusedCounts(hits, facetHits []fusedHit) (int, map[string]int) {
 	return len(hits), facets
 }
 
+const hybridCandidateLimit = 200
+
 func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, docType string, scope sourceScope, semantic bool, waitMS, limit, offset int) (SearchResult, semanticInfo, error) {
 	status, err := m.cachedStatus(ctx)
 	if err != nil {
@@ -485,7 +487,8 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	if err != nil {
 		return SearchResult{}, info, err
 	}
-	page, err := m.store.rankDocuments(ctx, km, docType, scope, nil, 0)
+	candLimit := max(offset+limit, hybridCandidateLimit)
+	page, err := m.store.rankDocuments(ctx, km, docType, scope, &candLimit, 0)
 	if err != nil {
 		return SearchResult{}, info, err
 	}
@@ -496,7 +499,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		if err != nil {
 			return SearchResult{}, info, err
 		}
-		allTypes, err := m.store.rankDocuments(ctx, allMatch, "", scope, nil, 0)
+		allTypes, err := m.store.rankDocuments(ctx, allMatch, "", scope, &candLimit, 0)
 		if err != nil {
 			return SearchResult{}, info, err
 		}

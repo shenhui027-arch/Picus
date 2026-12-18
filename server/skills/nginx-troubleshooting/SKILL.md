@@ -4,6 +4,8 @@ description: "nginx 出现连接拒绝、连接数异常、502／503／504 或�
 compatibility: "nginx >=1.20 <2"
 metadata:
   category: "网络"
+  description.en: "When nginx refuses connections, reports abnormal connection counts, returns 502/503/504, or hits upstream timeouts, inspect stub_status Active, Reading, Writing, Waiting, accepts, and handled deltas alongside worker_connections, error logs, and upstream latency. Use haproxy-troubleshooting for HAProxy."
+  description.zh-TW: "nginx 出現連線拒絕、連線數異常、502／503／504 或上游逾時時，用 stub_status 的 Active、Reading、Writing、Waiting 及 accepts、handled 的增量差核對連線資源與 worker_connections。用錯誤日誌和上游耗時區分連線失敗、限流排隊或回應逾時。HAProxy 的後端探活與佇列用 haproxy-troubleshooting。"
   title: "nginx 故障排查"
   title.zh-TW: "nginx 故障排查"
   title.en: "nginx troubleshooting"

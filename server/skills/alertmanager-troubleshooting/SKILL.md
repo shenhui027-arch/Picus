@@ -4,6 +4,8 @@ description: "Alertmanager 已收到告警但通知未送达、接收器不符�
 compatibility: "alertmanager >=0.25 <1"
 metadata:
   category: "可观测性"
+  description.en: "When Alertmanager receives alerts without delivering notifications, routes to the wrong receiver, or silences or inhibits alerts, inspect alert groups, receivers, silence matchers, alertmanager_notifications_failed_total, and cluster peers. Use prometheus-troubleshooting if rules do not fire."
+  description.zh-TW: "Alertmanager 已收到告警但通知未送達、接收器不符，或告警被靜默、抑制時，查 alert groups、receiver、silence matcher 和通知失敗計數 alertmanager_notifications_failed_total，核對路由與叢集成員設定。規則未觸發或 Prometheus 未發現接收端時，選 prometheus-troubleshooting。"
   title: "Alertmanager 故障排查"
   title.zh-TW: "Alertmanager 故障排查"
   title.en: "Alertmanager troubleshooting"

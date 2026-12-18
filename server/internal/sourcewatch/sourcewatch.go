@@ -17,10 +17,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,10 +81,36 @@ type Module struct {
 	states map[string]*state
 }
 
+var metadataAddrs = map[netip.Addr]bool{
+	netip.MustParseAddr("100.100.100.200"): true,
+	netip.MustParseAddr("fd00:ec2::254"):   true,
+}
+
+func checkDialAddr(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
+		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
+	}
+	return nil
+}
+
+func newSafeTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:               nil,
+		DialContext:         (&net.Dialer{Timeout: probeTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
+		TLSHandshakeTimeout: probeTimeout,
+		MaxIdleConns:        16,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
 // New returns the module; Run starts it.
 func New(pool *pgxpool.Pool, sources httpapi.ComponentSource, incs Incidents, log *slog.Logger) *Module {
 	m := &Module{pool: pool, sources: sources, incidents: incs, log: log, now: time.Now,
-		client: &http.Client{CheckRedirect: httpapi.NoRedirect}, states: map[string]*state{}}
+		client: &http.Client{Timeout: probeTimeout, Transport: newSafeTransport(), CheckRedirect: httpapi.NoRedirect}, states: map[string]*state{}}
 	m.probe = func(ctx context.Context, component config.Component) httpapi.ComponentStatus {
 		return httpapi.Probe(ctx, m.client, component)
 	}

@@ -99,7 +99,7 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 		who = user.Username
 	}
 	note := SteerNote{At: time.Now(), Who: who, Text: content}
-	kept, full, err := m.keepSteer(r.Context(), id, note)
+	kept, full, err := m.keepSteer(r.Context(), id, user, note)
 	switch {
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
@@ -447,6 +447,7 @@ func (m *Module) getSettings(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	settings.ReportLanguage = m.language
 	httpapi.WriteJSON(w, http.StatusOK, settings)
 }
 
@@ -520,6 +521,7 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	settings.ReportLanguage = m.language
 	httpapi.WriteJSON(w, http.StatusOK, settings)
 }
 

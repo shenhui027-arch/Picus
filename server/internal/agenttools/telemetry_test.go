@@ -448,6 +448,52 @@ func TestServiceOverviewKeepsUnknownTrafficAndSameNameScrapeFailure(t *testing.T
 	}
 }
 
+func TestServiceOverviewFiveStatesConsistency(t *testing.T) {
+	const body = `{
+ "items":[
+  {"name":"api","status":"ok","rps":12.5,"error_rate":0,"p99_seconds":0.02,"instances":2},
+  {"name":"batch","status":"idle","reason_code":"no_requests","reason_params":{"minutes":5},"rps":0},
+  {"name":"worker-a","status":"idle","reason_code":"no_recent_samples","reason_params":{"minutes":10},"rps":null},
+  {"name":"worker-b","status":"idle","reason_code":"no_inbound_requests","reason_params":{"minutes":5},"rps":0},
+  {"name":"legacy","status":"unknown","reason_code":"no_metrics","rps":null},
+  {"name":"checkout","status":"down","reason_code":"high_error_rate","rps":5,"error_rate":0.8}
+ ],
+ "components":[],
+ "window_seconds":300
+}`
+	res, out := mustRun(t, newFake(map[string]reply{servicesAPI: ok(body)}), "get_service_overview", `{}`)
+	counts := asMap(t, out["status_counts"])
+	if len(counts) != 5 ||
+		counts["ok"] != float64(1) ||
+		counts["idle"] != float64(1) ||
+		counts["traffic_unknown"] != float64(2) ||
+		counts["unknown"] != float64(1) ||
+		counts["down"] != float64(1) {
+		t.Fatalf("status_counts = %v, want ok=1, idle=1, traffic_unknown=2, unknown=1, down=1", counts)
+	}
+	wantSummary := "6 个服务：down 1、unknown 1、ok 1、确认零请求 1、流量未知 2"
+	if res.Summary != wantSummary {
+		t.Fatalf("summary = %q, want %q", res.Summary, wantSummary)
+	}
+}
+
+func TestTelemetryToolsRejectWhitespaceArgs(t *testing.T) {
+	fake := newFake(nil)
+	for _, tc := range []struct {
+		tool, args, want string
+	}{
+		{"get_trace", `{"trace_id":"   "}`, "trace_id 不能为空"},
+		{"query_logql", `{"query":" \n "}`, "query 不能为空"},
+		{"query_apm", `{"view":"trace-logs","trace_id":"  "}`, "view=trace-logs 时必须填写 trace_id"},
+	} {
+		_, err := run(t, fake, nil, tc.tool, tc.args)
+		wantUserError(t, err, tc.want)
+		if len(fake.calls) != 0 {
+			t.Fatalf("%s hit backend despite empty trimmed arg: %+v", tc.tool, fake.calls)
+		}
+	}
+}
+
 func TestServiceOverviewSingleServiceAndMiss(t *testing.T) {
 	f := newFake(map[string]reply{servicesAPI: ok(servicesBody)})
 	res, out := mustRun(t, f, "get_service_overview", `{"service":"PAYMENTS"}`)

@@ -24,7 +24,7 @@ import (
 //	POST /api/v1/changes/{id}/skill-drafts   ExtractRequest  -> Draft (201)          operator
 //	GET  /api/v1/change-skills?status=&change_id=  -        -> {"items": []Summary} operator
 //	GET  /api/v1/change-skills/{id}          -               -> Draft                operator
-//	PUT  /api/v1/change-skills/{id}          UpdateRequest   -> Draft                operator (author)
+//	PUT  /api/v1/change-skills/{id}          {plan}          -> Draft                operator (author)
 //	POST /api/v1/change-skills/{id}/publish  PublishRequest  -> Draft                admin (not author)
 //	POST /api/v1/change-skills/{id}/archive  ArchiveRequest  -> Draft                operator (admin, or author of a draft)
 //

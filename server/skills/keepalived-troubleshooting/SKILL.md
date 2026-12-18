@@ -4,6 +4,8 @@ description: "Keepalived 的 VIP 丢失、双端同时持有或反复漂移时�
 compatibility: "keepalived >=1.3 <3"
 metadata:
   category: "网络"
+  description.en: "When Keepalived loses a VIP, split-brains across peers, or flaps repeatedly, inspect interface addresses, VRRP priority, processes, and state logs on both nodes around MASTER/BACKUP transitions and health check failures. Use haproxy-troubleshooting or nginx-troubleshooting for upstream proxies."
+  description.zh-TW: "Keepalived 的 VIP 遺失、雙端同時持有或反覆漂移時，從兩端核對介面實際位址、VRRP 優先權、處理程序與狀態日誌，對齊 MASTER、BACKUP、健康檢查失敗和重啟時間，確認 VIP 歸屬。HAProxy 後端 DOWN 或排隊選 haproxy-troubleshooting，nginx 上游 5xx 選 nginx-troubleshooting。"
   title: "Keepalived 故障排查"
   title.zh-TW: "Keepalived 故障排查"
   title.en: "Keepalived troubleshooting"

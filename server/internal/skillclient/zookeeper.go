@@ -17,6 +17,13 @@ func init() { Register(zooKeeperDriver{}) }
 func (zooKeeperDriver) Protocol() string { return skilltool.ProtocolZooKeeper }
 
 func (zooKeeperDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	component := t.Component
+	if component == "" {
+		component = skilltool.ProtocolZooKeeper
+	}
+	if err := checkCall(component, call); err != nil {
+		return err
+	}
 	return zooKeeperWord(ctx, t, call.Request.FourLetter, out)
 }
 

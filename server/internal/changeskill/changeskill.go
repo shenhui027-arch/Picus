@@ -234,11 +234,6 @@ type ExtractRequest struct {
 	Kind string `json:"kind"`
 }
 
-// UpdateRequest is what PUT /api/v1/change-skills/{id} takes: the whole edited plan.
-type UpdateRequest struct {
-	Plan Plan `json:"plan"`
-}
-
 // PublishRequest is what POST /api/v1/change-skills/{id}/publish takes. Digest is the digest the
 // reviewer saw; a draft edited since is refused.
 type PublishRequest struct {

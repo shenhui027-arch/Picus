@@ -4,6 +4,8 @@ description: "Docker Engine socket 不可用、容器 restarting 或 unhealthy�
 compatibility: "docker >=20.10"
 metadata:
   category: "容器"
+  description.en: "When Docker Engine socket fails, containers keep restarting or turn unhealthy, or image/volume usage alerts fire, check healthcheck, inspect, events, exit logs, and disk usage by oom, die, and restart timeline. Use k8s-pod-restarts for Kubernetes pods or container-resources for throttling."
+  description.zh-TW: "Docker Engine socket 不可用、容器 restarting 或 unhealthy、映像或磁碟區占用告警時，用本機 Engine 查詢核對 healthcheck、inspect、events、退出日誌及映像、磁碟區、可寫層占用，按 oom、die、restart 事件還原先後。Kubernetes Pod 重啟選 k8s-pod-restarts，持續限流或工作集貼近限額選 container-resources。"
   title: "Docker Engine 故障排查"
   title.zh-TW: "Docker Engine 故障排查"
   title.en: "Docker Engine troubleshooting"

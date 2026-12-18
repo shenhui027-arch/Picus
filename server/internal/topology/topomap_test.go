@@ -84,10 +84,16 @@ func TestCandidateBackendIsVisibleWithoutTrafficOrImpact(t *testing.T) {
 }
 
 func TestMapComponentTrafficUnknownReason(t *testing.T) {
-	for _, tt := range []struct{ first, second, want string }{
-		{"ok", "no_recent_samples", "traffic_unknown"},
-		{"no_recent_samples", "no_recent_samples", "traffic_unknown"},
-		{"no_recent_samples", "no_requests", "no_traffic"},
+	for _, tt := range []struct {
+		first, second, want string
+		wantHealth          int
+	}{
+		{"ok", "no_recent_samples", "traffic_unknown", 0},
+		{"no_recent_samples", "no_recent_samples", "traffic_unknown", 0},
+		{"no_recent_samples", "no_requests", "no_traffic", 1},
+		{"ok", "no_inbound_requests", "traffic_unknown", 0},
+		{"no_inbound_requests", "no_inbound_requests", "traffic_unknown", 0},
+		{"no_inbound_requests", "no_requests", "no_traffic", 1},
 	} {
 		t.Run(tt.first+"/"+tt.second, func(t *testing.T) {
 			f := newFixture()
@@ -101,15 +107,19 @@ func TestMapComponentTrafficUnknownReason(t *testing.T) {
 					state.Status = "ok"
 				}
 				n.status, n.reason = serviceStatus(state)
-				if code == "no_recent_samples" {
+				if telemetry.IsTrafficUnknown(code) {
 					if out := agentNodeOf(n, false); out["status"] != "traffic_unknown" || out["reason_code"] != "traffic_unknown" {
 						t.Fatalf("model node = %+v", out)
 					}
 				}
 			}
-			c := mapComponent(t, buildMap(g, nil), "service://web")
+			view := buildMap(g, nil)
+			c := mapComponent(t, view, "service://web")
 			if c.Status != statusOK || c.Reason == nil || c.Reason.Code != tt.want {
 				t.Fatalf("component = %+v, want ok with %s", c, tt.want)
+			}
+			if view.Coverage.WithHealth != tt.wantHealth {
+				t.Fatalf("coverage = %+v, want WithHealth=%d", view.Coverage, tt.wantHealth)
 			}
 		})
 	}

@@ -19,7 +19,7 @@ import (
 )
 
 func TestTLSConfig(t *testing.T) {
-	ca, cert := testCertificate(t)
+	ca, cert := testCertificate(t, []net.IP{net.ParseIP("127.0.0.1")}, nil)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	}))
@@ -29,17 +29,18 @@ func TestTLSConfig(t *testing.T) {
 	address := server.Listener.Addr().String()
 	host, _, _ := net.SplitHostPort(address)
 	for _, tc := range []struct {
-		name, mode string
-		ca         []byte
-		want       Kind
+		name, mode, serverName string
+		ca                     []byte
+		want                   Kind
 	}{
-		{"chain only", "verify", ca, ""},
-		{"system CAs", "verify", nil, KindTLS},
-		{"skip verification", "skip-verify", nil, ""},
-		{"bad PEM", "verify", []byte("invalid"), KindConfig},
+		{"matching SAN", "verify", host, ca, ""},
+		{"mismatched SAN", "verify", "wrong.example.com", ca, KindTLS},
+		{"system CAs", "verify", host, nil, KindTLS},
+		{"skip verification", "skip-verify", "wrong.example.com", nil, ""},
+		{"bad PEM", "verify", host, []byte("invalid"), KindConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, enabled, err := TLSConfig(&Target{TLS: tc.mode, CA: tc.ca}, host, "disable")
+			cfg, enabled, err := TLSConfig(&Target{TLS: tc.mode, CA: tc.ca}, tc.serverName, "disable")
 			if tc.want == KindConfig {
 				requireKind(t, err, tc.want)
 				return
@@ -76,7 +77,7 @@ func TestTLSConfig(t *testing.T) {
 	conn.Close()
 }
 
-func testCertificate(t *testing.T) ([]byte, tls.Certificate) {
+func testCertificate(t *testing.T, ips []net.IP, dnsNames []string) ([]byte, tls.Certificate) {
 	t.Helper()
 	key := func() *ecdsa.PrivateKey {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -96,6 +97,8 @@ func testCertificate(t *testing.T) ([]byte, tls.Certificate) {
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "unnamed test server"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses: ips,
+		DNSNames:    dnsNames,
 	}
 	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
 	if err != nil {

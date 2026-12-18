@@ -209,7 +209,7 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		(c.profile.Provider == "deepseek" || strings.Contains(strings.ToLower(c.model), "deepseek")) {
 		resp.ToolCalls = recoverDSML(text.protocol.String(), req.Tools)
 		if len(resp.ToolCalls) == 0 {
-			return Response{}, errors.New("model returned malformed tool calls in text")
+			return Response{}, &stopError{reason: "model returned malformed tool calls in text", retryable: true}
 		}
 		if resp.Reasoning == nil && c.profile.Replay == catalog.ReplayWithTools {
 			// DeepSeek expects the field when replaying a tool turn in thinking mode.

@@ -20,6 +20,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/llm"
 	"picus/internal/pages"
+	"picus/internal/redact"
 	"picus/internal/textutil"
 )
 
@@ -186,7 +187,15 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if _, err := conversation(r.Context(), m.pool, user.ID, id); m.failed(w, r, err) {
 		return
 	}
-	if !m.replies.steer(id, content) {
+	if !m.replies.canSteer(id) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.not_running", "这个对话现在没有正在生成的回复，请直接发送新消息")
+		return
+	}
+	if err := auth.AuditIn(r.Context(), m.pool, user.Username, "assistant.steer", target(id)); err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if !m.replies.steer(id, redactString(content)) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.not_running", "这个对话现在没有正在生成的回复，请直接发送新消息")
 		return
 	}
@@ -403,13 +412,19 @@ type runInput struct {
 
 // agentRequest is the run that answers in, as user.
 func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
+	history := slices.Clone(in.history)
+	for i := range history {
+		if history[i].Role == llm.RoleUser {
+			history[i].Text = redactString(history[i].Text)
+		}
+	}
 	return agent.Request{
 		Kind:          agent.KindChat,
 		User:          user,
 		Model:         in.client,
 		ModelName:     in.model.Name,
 		Instructions:  in.instructions,
-		History:       in.history,
+		History:       history,
 		Tools:         in.tools,
 		Role:          agent.RoleAssistant,
 		Loaded:        in.loaded,
@@ -418,6 +433,11 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 		OnEvent:       in.onEvent,
 		Steering:      in.steering,
 	}
+}
+
+func redactString(s string) string {
+	out, _ := redact.String(s)
+	return out
 }
 
 // run answers a started turn and retries once with less history after a first-turn overflow.

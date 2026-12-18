@@ -4,7 +4,10 @@ description: "Orchestrator 报 DeadMaster 或 UnreachableMaster、MySQL 切主�
 compatibility: "orchestrator >=3.1 <4"
 metadata:
   category: "数据库"
+  description.en: "When Orchestrator raises DeadMaster or UnreachableMaster, MySQL failover stalls, recovery stops, or Raft loses quorum, inspect discovered topology, analysis, failure detection, recovery audit, recovery switches, filters, maintenance, and successors. Use mysql-replication for single channel faults or mysqlrouter-troubleshooting for stale routing."
+  description.zh-TW: "Orchestrator 報 DeadMaster 或 UnreachableMaster、MySQL 切主失敗、自動復原停滯或 Raft 失去多數派時，查探測拓撲、analysis、故障偵測與 recovery audit，核對復原開關、過濾、維護和後繼執行個體。單個 IO／SQL 複寫通道異常選 mysql-replication，切換後 Router 仍指向舊主選 mysqlrouter-troubleshooting。"
   title: "Orchestrator 排查"
+  title.zh-TW: "Orchestrator 排查"
   title.en: "Orchestrator troubleshooting"
   picus-tools: "get_topology query_promql"
 ---

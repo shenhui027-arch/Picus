@@ -4,6 +4,8 @@ description: "Grafana 面板空白、数据源报错、组织内看不到面板�
 compatibility: "grafana >=9.5 <13"
 metadata:
   category: "可观测性"
+  description.en: "When Grafana panels fail, data sources error, org dashboards are missing, or unified alert rules fail to evaluate, inspect org/data source UID visibility, Grafana DB, plugin health, and rule groups. Use prometheus-troubleshooting for scrape failures or alertmanager-troubleshooting for alert delivery."
+  description.zh-TW: "Grafana 面板空白、資料來源報錯、組織內看不到面板或統一告警評估失敗時，按組織和資料來源 UID 核對可見性、Grafana 自身資料庫、外掛健康與規則組狀態。Prometheus 確有抓取失敗選 prometheus-troubleshooting，外部 Alertmanager 已收告警但漏發選 alertmanager-troubleshooting。"
   title: "Grafana 故障排查"
   title.zh-TW: "Grafana 故障排查"
   title.en: "Grafana troubleshooting"

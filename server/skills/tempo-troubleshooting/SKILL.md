@@ -4,6 +4,8 @@ description: "Tempo 2.x 查不到 trace、搜索端点不可用、租户写入�
 compatibility: "tempo >=2.3 <3"
 metadata:
   category: "可观测性"
+  description.en: "When Tempo 2.x cannot find traces, search endpoints fail, tenant writes are throttled, or the ingester ring degrades, inspect read/write components, echo, search_tags, tenant overrides, and object storage logs to distinguish query window, sampling drops, ingestion limits, and storage reads. Use otel-collector-troubleshooting for Collector queues."
+  description.zh-TW: "Tempo 2.x 查不到 trace、搜尋端點不可用、租戶寫入被限或 ingester ring 異常時，核對讀寫模組、echo、search_tags、租戶 overrides 和物件儲存日誌，區分查詢範圍、取樣丟棄、寫入限額與儲存讀取。Collector 的接收或發送佇列告警選 otel-collector-troubleshooting。"
   title: "Tempo 故障排查"
   title.zh-TW: "Tempo 故障排查"
   title.en: "Tempo troubleshooting"

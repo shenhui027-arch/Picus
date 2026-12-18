@@ -32,7 +32,6 @@ func TLSConfig(t *Target, serverName string, defaultMode string) (cfg *tls.Confi
 			if !cfg.RootCAs.AppendCertsFromPEM(t.CA) {
 				return nil, false, Errorf(KindConfig, "CA file contains no PEM certificate")
 			}
-			verifyChainOnly(cfg)
 		}
 	default:
 		return nil, false, Errorf(KindConfig, "TLS mode is not supported")

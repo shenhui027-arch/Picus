@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -301,19 +302,21 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// maxResponseBytes caps the body of one HTTP response from an external server.
-const maxResponseBytes = 8 << 20
+// maxResponseBytes caps the body of one HTTP response or one stdio JSON-RPC message from an external server.
+const (
+	maxResponseBytes = 8 << 20
+	httpCallTimeout  = 2 * time.Minute
+)
 
 // checkDialAddr is the Control of the dialer of external servers: it sees the IP actually dialed
-// (after resolution) and refuses link-local addresses (169.254.0.0/16, fe80::/10, which hold the
-// cloud metadata services) and the other common metadata addresses (100.100.100.200, fd00:ec2::254).
+// (after resolution) and refuses link-local/multicast/unspecified addresses and cloud metadata addresses.
 func checkDialAddr(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return err
 	}
-	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || metadataAddrs[ip] {
-		return fmt.Errorf("地址 %s 是链路本地或云元数据地址，平台不连接", ip)
+	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
+		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
 	}
 	return nil
 }
@@ -337,13 +340,14 @@ func redactURLs(text string) string {
 // newHTTPClient never follows redirects: one would carry the headers (the credentials) to another host.
 func newHTTPClient(headers map[string]string) (*http.Client, *headerTransport) {
 	ht := &headerTransport{headers: headers, base: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy:               nil,
 		DialContext:         (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
 		TLSHandshakeTimeout: connectTimeout,
 		MaxIdleConns:        4,
 		IdleConnTimeout:     90 * time.Second,
 	}}
 	return &http.Client{
+		Timeout:       httpCallTimeout,
 		Transport:     ht,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, ht
@@ -391,7 +395,7 @@ func (m *Module) dial(ctx context.Context, cfg serverConfig, secrets []string, f
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 		cmd.Stderr = stderr
-		transport = &sdk.CommandTransport{Command: cmd, TerminateDuration: 3 * time.Second}
+		transport = &cappedCommandTransport{cmd: cmd, terminateDuration: 3 * time.Second, maxLineBytes: maxResponseBytes}
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: m.opts.Version}, &sdk.ClientOptions{
 		ToolListChangedHandler: func(_ context.Context, req *sdk.ToolListChangedRequest) {
@@ -440,6 +444,106 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+var errStdioResponseTooLarge = fmt.Errorf("MCP 进程单条响应超过 %d 字节", maxResponseBytes)
+
+// lineLimitReader caps each newline-delimited JSON-RPC frame from a child process so an
+// unbounded line cannot exhaust memory before decoding completes.
+type lineLimitReader struct {
+	r         io.Reader
+	max       int64
+	lineBytes int64
+}
+
+func (r *lineLimitReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	b := p[:n]
+	for len(b) > 0 {
+		if nl := bytes.IndexByte(b, '\n'); nl >= 0 {
+			if r.lineBytes+int64(nl+1) > r.max {
+				return 0, errStdioResponseTooLarge
+			}
+			r.lineBytes = 0
+			b = b[nl+1:]
+			continue
+		}
+		r.lineBytes += int64(len(b))
+		if r.lineBytes > r.max {
+			return 0, errStdioResponseTooLarge
+		}
+		break
+	}
+	return n, err
+}
+
+type cappedCommandTransport struct {
+	cmd               *exec.Cmd
+	terminateDuration time.Duration
+	maxLineBytes      int64
+}
+
+func (t *cappedCommandTransport) Connect(ctx context.Context) (sdk.Connection, error) {
+	stdout, err := t.cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := t.cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := t.cmd.Start(); err != nil {
+		return nil, err
+	}
+	td := t.terminateDuration
+	if td <= 0 {
+		td = 5 * time.Second
+	}
+	return (&sdk.IOTransport{
+		Reader: io.NopCloser(&lineLimitReader{r: stdout, max: t.maxLineBytes}),
+		Writer: &cmdPipeCloser{cmd: t.cmd, stdin: stdin, terminateDuration: td},
+	}).Connect(ctx)
+}
+
+type cmdPipeCloser struct {
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	terminateDuration time.Duration
+}
+
+func (c *cmdPipeCloser) Write(p []byte) (int, error) { return c.stdin.Write(p) }
+
+func (c *cmdPipeCloser) Close() error {
+	if err := c.stdin.Close(); err != nil {
+		return fmt.Errorf("closing stdin: %w", err)
+	}
+	resChan := make(chan error, 1)
+	go func() {
+		resChan <- c.cmd.Wait()
+	}()
+	wait := func() (error, bool) {
+		select {
+		case err := <-resChan:
+			return err, true
+		case <-time.After(c.terminateDuration):
+			return nil, false
+		}
+	}
+	if err, ok := wait(); ok {
+		return err
+	}
+	if err := c.cmd.Process.Signal(syscall.SIGTERM); err == nil {
+		if err, ok := wait(); ok {
+			return err
+		}
+	}
+	if err := c.cmd.Process.Kill(); err != nil {
+		return err
+	}
+	if err, ok := wait(); ok {
+		return err
+	}
+	return errors.New("unresponsive subprocess")
 }
 
 // describe gives the reason in plain words followed by the shortened raw text, with secrets removed.

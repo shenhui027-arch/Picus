@@ -49,13 +49,23 @@ const concurrentBudget = 12000
 // concurrentRun keeps the window views shown in one investigation and how often the related
 // judgments were sent back.
 type concurrentRun struct {
-	mu       sync.Mutex
-	calls    int             // concurrent_alerts calls begun; the first is the prefetch
-	views    []digestedView  // the successful window views
-	prefetch *digestedView   // the prefetch's, when it succeeded
-	rejected int             // submissions sent back for their related judgments
-	injected []int64         // incidents passed to the run by system notes
-	fallback json.RawMessage // the latest submission, if it passed the base check and only omitted related judgments
+	mu          sync.Mutex
+	calls       int             // concurrent_alerts calls begun; the first is the prefetch
+	views       []digestedView  // the successful window views
+	prefetch    *digestedView   // the prefetch's, when it succeeded
+	rejected    int             // submissions sent back for their related judgments
+	suggestOnly bool            // set when related problems were waived after repeated rejections
+	injected    []int64         // incidents passed to the run by system notes
+	fallback    json.RawMessage // the latest submission, if it passed the base check and only omitted related judgments
+}
+
+func (r *concurrentRun) isSuggestOnly() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.suggestOnly
 }
 
 func (r *concurrentRun) fallbackSubmission() json.RawMessage {
@@ -271,11 +281,13 @@ func withRelated(final *agent.FinalTool, run *concurrentRun) *agent.FinalTool {
 			run.mu.Lock()
 			defer run.mu.Unlock()
 			run.fallback = nil
+			run.suggestOnly = false
 			if len(problems) == 0 && len(related) > 0 {
 				if omissionsOnly {
 					run.fallback = slices.Clone(args)
 				}
 				if run.rejected >= 3 {
+					run.suggestOnly = true
 					return nil
 				}
 				run.rejected++

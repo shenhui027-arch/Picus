@@ -175,7 +175,7 @@ func (m *Module) promClient() (api.Client, config.Component, error) {
 	if err != nil {
 		return nil, base, err
 	}
-	client, err := api.NewClient(api.Config{Address: base.URL, Client: m.httpClient(base, &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody})})
+	client, err := api.NewClient(api.Config{Address: base.URL, Client: m.httpClient(base, &limitTransport{base: defaultTransport, max: m.maxBody})})
 	if err != nil {
 		return nil, base, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}

@@ -21,34 +21,10 @@ const (
 	styleAlignedTuples
 )
 
-func WriteTable(out io.Writer, cols []string, rows [][]string) error {
-	return writeRows(out, cols, rows, StyleTable)
-}
-
-func WriteVertical(out io.Writer, cols []string, rows [][]string) error {
-	return writeRows(out, cols, rows, StyleVertical)
-}
-
 func WriteBatch(out io.Writer, cols []string, rows [][]string, header bool) error {
 	style := StyleBatchNoHeader
 	if header {
 		style = StyleBatch
-	}
-	return writeRows(out, cols, rows, style)
-}
-
-func WriteExpanded(out io.Writer, cols []string, rows [][]string) error {
-	return writeRows(out, cols, rows, StyleExpanded)
-}
-
-func WriteAligned(out io.Writer, cols []string, rows [][]string) error {
-	return writeRows(out, cols, rows, StyleAligned)
-}
-
-func WriteUnaligned(out io.Writer, cols []string, rows [][]string, header bool) error {
-	style := StyleUnalignedTuples
-	if header {
-		style = StyleUnaligned
 	}
 	return writeRows(out, cols, rows, style)
 }

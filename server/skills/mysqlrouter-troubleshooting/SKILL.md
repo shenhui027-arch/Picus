@@ -4,7 +4,10 @@ description: "MySQL Router 某监听端口间歇拒绝、路由没有可用后�
 compatibility: "mysqlrouter >=8.0 <10"
 metadata:
   category: "数据库"
+  description.en: "When a MySQL Router listener port intermittently refuses connections, routes lack healthy backends, or traffic hits an old primary after failover, query route health, destinations, and metadata cache via REST for isAlive, refreshFailed, connection limits, and blockedHosts. Use orchestrator-troubleshooting for failover logs."
+  description.zh-TW: "MySQL Router 某監聽連接埠間歇拒絕、路由沒有可用後端或切主後仍連舊主時，透過 REST 按連接埠和協定查 route health、destinations 與 metadata cache，核對 isAlive、refreshFailed、連線上限和 blockedHosts。MySQL 自動切換的偵測與復原記錄選 orchestrator-troubleshooting。"
   title: "MySQL Router 排查"
+  title.zh-TW: "MySQL Router 排查"
   title.en: "MySQL Router troubleshooting"
   picus-tools: "get_topology query_promql"
 ---

@@ -987,6 +987,10 @@ func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.Us
 	m.mu.Unlock()
 	if err := m.auth.Audit(r.Context(), user.Username, "topology.discovery.run", "topology"); err != nil {
 		m.log.Error("write audit log", "action", "topology.discovery.run", "error", err)
+		m.end()
+		m.wg.Done()
+		httpapi.Fail(m.log, w, r, err)
+		return
 	}
 	go func() {
 		defer m.wg.Done()
