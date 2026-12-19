@@ -196,3 +196,55 @@
 - **多语言与构建**：`147` 个语言文件（`zh-CN` / `en` / `zh-TW` 各 49 个）**`0` 重复键、`0` 缺失或类型不一致**；`pnpm build`（含 `i18n-zh-tw.mjs --check && tsc --noEmit && vite build`）**通过**（`1.54s`）。
 - **单测**：全量 `pnpm test` 在 `insideEndBottom` 调整前通过 **`162/162` 个文件 / `910/910` 个用例**（含新增 `buildOption` 标注防重叠回归与 `usage` 404 降级测试）；调整为 `insideEndBottom` 后定向复跑 `buildOption.test.ts` **`21/21` 通过**。
 - **实机双主题只读复核**（`http://127.0.0.1:5290/`）：全部路由 `0` JS 控制台错误、`0` `ResizeObserver loop` 警告、`0` 横向溢出、`0` 预期外非 `404` 请求错误；已截图肉眼核验 `/reports/25` 深/浅色（「故障时窗」与「2 个事件」上下清晰分离、无重叠无裁切）、`/security` 浅色（`100%` 居中留白充足）、`/?view=watch` 浅色、`/incidents?view=channels` 深色、`/usage` 与 `/usage?tab=ai` 深/浅色、`/incidents/23` 深色、`/assistant/4` 真实会话消息与 `/services` 无障碍属性（`[aria-label*="services:status"]` 计数为 `0`）。
+
+---
+
+## 9. 第四轮：全站丝滑加载性能优化、后端压缩缓存与深度安全可靠性加固
+
+针对「每个页面加载速度要丝滑、开更多蜂群全面审查」要求，先派出 **6 路只读深度审计蜂群**（包体积、Query 缓存、渲染动效、后端 API/SQL、并发安全与权限、UX/CLS/死代码）并完成实机基准采集，随后通过 **4 个零重叠共享工作树工兵**（`opt-shell`、`opt-charts`、`opt-pages`、`opt-be`）并行落地高收益改造并合并验证。
+
+### 9.1 第四轮提交清单（`f41a7c49..f5fc5776`）
+
+| 提交 SHA | 文件变更 | 主要内容 |
+| --- | --- | --- |
+| `f5fc5776` | 3 files (+6 / -9) | 修复 `web/package.json` `sideEffects` 白名单以保留 `src/ui/chart/echarts*.ts` 副作用注册模块（杜绝生产构建误裁成 `0 B`）、对齐 `GroupOverviewPage.test.tsx` 30s 桶测试时间戳，并清理 `usage/api.ts` 临时 `SignalApiInit` 断言。 |
+| `7fb60806` | 30 files (+2449 / -1221) | **后端压缩缓存、SQL 与安全加固**：根部 `sync.Pool` `gzipMiddleware`（`gzip.BestSpeed`、`>1KB`、透传 Flusher/Hijacker 跳过 SSE/WS）；`console_gzip.go` 锁外压缩 + `index.html` 多语言变体 SHA256 `ETag`/`304`；下游 HTTP 连接池扩容至 `32/64`；`/system/components` 8s 缓存 + `singleflight` + 排空非 200 body；`/nav/counts` 5s 缓存 + `singleflight`（键含 `ID:Role:Username`）；`telemetry/params.go` live `end` 对齐 10s 桶并统一 `services.go`/`export.go` 走缓存；`home/assets.go` 移除持锁网络调用；`topology` 复用 5s 快照并发拉取并消除折叠态重复构图；`knowledge` 混合检索并发与 `readSection` 去 N+1；`auth/api_tokens.go` `last_used_at` 60s 节流；`mcp/session.go` 防子进程泄漏；**P0 修复 `llm/usage.go` 非 admin 越权泄露全站用量**；**P1 修复 `llm/usage_dashboard.go` LATERAL 伪造 `$0.00`、DST `buildHourBuckets`、跨用户私密对话标题泄露、`^[0-9]{1,18}$` 溢出、`ByKind` `FULL OUTER JOIN`、单边单价与多币种诚实口径**；`investigate/analytics.go` JSONB 防溢出；`changes_summary.go`/`incidents/summary.go`/`hostsec/stats.go` 单遍 `GROUP BY` 替换相关子查询；新增合并索引迁移 **`20261219180000_perf_indexes.sql`**（18 条索引）。 |
+| `2f183218` | 69 files (+1108 / -777) | **业务页面重包拆分与缺陷清零**：`ArchView` 懒加载 `ArchExportDialog` 并按需动态导入 `archExport`（`react-dom/server`）；`WorkspacePage` 懒加载 `Workspace`、`addon-webgl` 与 `addon-search`；修 `AiEfficacyTab` 100× 进度条 Bug 与散点重复 `key`；修 `TokenUsageTab` 零用量误标与 `runsOffset` 卡死；合并 `/` 与 `/usage` 双份 KPI 容器；修 `ServiceTrend` Rules-of-Hooks 崩溃；修 `LatencyHeatmap` hover 每像素重建 Canvas；修 `DevicesPage` `lostpointercapture`；修 `Thumbnails.tsx` `null` 评分伪造正值；修 `IncidentListPage` `update` 误删参数与 `ReportsGalleryPage`/`MiddlewareList` `isPlaceholderData` 闪回；`AuditCharts` 默认折叠（消除首屏 ~900px CLS）；对齐 `HostLogs`/`LogsPage` 查询键；合并 `ServiceDetail` 重复 `apm/latency` 与 `ObserveDashboard` `servicePageQuery`；按状态/场景降频或门控轮询；清理 `llm.json` 36 个孤儿 `usage.*` 键并润色研发向文案（保留全部 `404` 降级分支）。 |
+| `b390d084` | 11 files (+944 / -232) | **ECharts 渲染引擎与图表交互优化**：`chartPalette.ts` 补 `okSoft` 去硬编码；`readChartTheme` 与动效时长缓存；`useColorMode` 精确 `attributeFilter: ['data-theme']`；导出 `preloadEChartsBase()`；浏览器交互式 `EChart` 默认切 **`CanvasRenderer`**（保留 `SVGRenderer` 供 SSR/导出）；接入 `IntersectionObserver`（`240px`）懒挂载 + 每帧最多 2 图 rAF 分片队列；`ResizeObserver` 复用 `contentRect` + 100ms 防抖 + `64px` 容器宽度桶量化；`onMark` 透传 `event.data` 修复 `HierarchyTreemapChart` 点击错位；`timeSelection` ref 化防轮询打断刷选与除零/cleanup 防护；`contrastInk()` 修复热力图/树图/漏斗图双主题低对比度；稳定 `QuadrantScatterChart`/`TrendComboChart`/`HorizontalBarChart` 内联引用；`InteractiveChartFrame` 支持惰性 `renderTable`；`KpiSparkCard` 加载态保留等高 `.ui-skeleton`（去 `animate-pulse`）。 |
+| `ccadd0b4` | 25 files (+1100 / -678) | **壳层入口瘦身、Query 缓存与丝滑切页动效**：`QueryClient` 默认 `staleTime: 15_000`、`gcTime: 10*60_000`、`refetchOnWindowFocus: false`、跳过 4xx（除 408/429）与 501 重试；`lib/api.ts` 透传 `AbortSignal`；`formatAgo`/`formatDuration` 防 `NaN` `RangeError`；相对时间窗 `useTimeRange` 对齐 30s 桶、`galleryQuery` 对齐 1m 桶；`i18n.ts` 初始化补 `'ui'` ns 消登录后闪白；拆 `paneFold.ts`/`conversationsQuery.ts`/`title.ts`/懒加载 `CommandPaletteDialog.tsx` 与 `IncidentsPage`；补全 `routePreloads` 与 `onPointerDown` + 80ms hover-intent `prefetchRouteData` + `requestIdleCallback` 空闲预热；修复 View Transition 与 `.page-enter`/`.cascade` 双动画冲突、`routeKey` 改为顶层模块段、`SidebarContent` `React.memo` 化；修复亮色 `.ui-skeleton` 隐形并清理死 CSS；优化 `Time.tsx`/`motion.ts`/`ScrollFade.tsx`。 |
+
+### 9.2 构建分包体积对比（`BEFORE → AFTER`）
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `index-*.js`（入口主包） | `479,441 B` (`468.2 kB`) | `460,007 B` (`449.2 kB`) | **`-19.4 kB` (`-4.0%`)** |
+| 首屏静态 JS 合计 | `834,996 B` (`815.4 kB`) | `815,499 B` (`796.4 kB`) | **`-19.5 kB`** |
+| `index-*.css` | `290,733 B` (`283.9 kB`) | `289,412 B` (`282.6 kB`) | **`-1.3 kB`** |
+| **`ArchView-*.js`**（架构拓扑） | `288,940 B` (`282.2 kB`) | **`36,648 B` (`35.8 kB`)** | **`-252.3 kB` (`-87.3%`)** |
+| **`WorkspacePage-*.js`**（终端首包） | `230,611 B` (`225.2 kB`) | **`8,298 B` (`8.1 kB`)** | **`-222.3 kB` (`-96.4%`)** |
+| `xterm-*.js` | `373,283 B` (`364.5 kB`) | `341,200 B` (`333.2 kB`) | **`-32.1 kB` (`-8.6%`)** |
+| `echarts-shared-*.js` | `446,377 B` (`435.9 kB`) | `446,662 B` (`436.2 kB`) | `+0.3 kB`（含 `CanvasRenderer`） |
+| ECharts 分包完整性 | 16 个分包 | 16 个分包 | **`Empty: 0`**（已修复 `sideEffects`） |
+
+### 9.3 实机只读切页基准对比（`http://127.0.0.1:5290/`，深色 `1440×900`）
+
+| 路由 | 优化前 Settled (`ms`) | 优化后 Settled (`ms`) | 请求数变化 | 说明 |
+| --- | ---: | ---: | --- | --- |
+| `/observe`（冷进） | `2,489` | **`1,377`**（`-44.7%`） | `10 → 3`（`-70%`） | 复用 `servicePageQuery` + 30s 桶 |
+| `/observe`（热回访） | `1,312` | **`770`**（`-41.3%`） | `11 → 4`（`-64%`） | 缓存命中明显 |
+| `/services`（冷进） | `2,157` | **`1,468`**（`-31.9%`） | `3 → 2` | `CanvasRenderer` + 缓存共享 |
+| `/services`（热回访） | `1,796` | **`1,351`**（`-24.8%`） | `1 → 1` | 保持稳定 |
+| `/settings/audit` | `1,336` | **`683`**（`-48.9%`） | `2 → 2` | `AuditCharts` 默认折叠消除 ~900px CLS |
+| `/usage` | `2,720` | **`1,269`**（`-53.3%`） | 旧后端 expected 404 | 中性降级卡片 |
+| `/reports`（挂载） | `1,240` | **`415`**（`-66.5%`） | `3 → 3` | 预加载 + 分包生效 |
+
+### 9.4 自动化验证与双主题/移动端视觉核验
+
+- **后端（`7fb60806`）**：`gofmt` 干净；`GOOS=linux GOARCH=amd64 go vet ./...` 与 3 个二进制（`picus` / `picus-edge` / `picus-demo`）编译通过；`GOOS=linux go test -c ./internal/mcp` 编译通过；`go test -p 1 -count=1` **10/10 改动包通过**（`httpapi`、`telemetry`、`home`、`topology`、`knowledge`、`auth`、`llm`、`investigate`、`incidents`、`hostsec`；`PICUS_TEST_DATABASE_URL` 未设，真实库集成测试按约定跳过）。
+- **前端（集成后 + `f5fc5776`）**：`147` 个语言文件 **`0` 重复键、`0` 缺失或类型差异**；`pnpm build` 通过（`1.63s`）；`pnpm test` 集成首轮 `161/162`（`914/915`）通过，仅 `GroupOverviewPage.test.tsx:102` 为 30s 桶测试种子对齐，修正后复跑 `GroupOverviewPage.test.tsx` + `usage.test.tsx` **`12/12` 通过**；生产构建检出 **16 个 ECharts 分包全部非空**。
+- **实机视觉与 Canvas QA（`1440×900` 深/浅色 + `390×844` 移动端）**：全部验证页 **`0` JS 控制台错误、`0` `ResizeObserver loop` 警告、`0` 横向溢出、`0` 预期外非 `404` 请求错误、`0` 「加载中」闪烁**；肉眼核验 `/`（深/浅/移动）、`/observe`、`/services`（深/浅）、`/settings/audit`（浅色默认折叠）、`/topology?view=arch`（浅色）、`/automation`（`390×844`）Canvas 图表清晰锐利、布局完整。
+
+### 9.5 后续可选演进项（非阻断）
+1. **进一步削减 `index-*.js`（当前 Vite 构建仍输出 2 条 `[INEFFECTIVE_DYNAMIC_IMPORT]` 提示）**：将 `EmptyState`/`Panel`/`WarningBanner` 拆出 `ui/index.tsx`（及调整 `ChartWorkspace.tsx:8`），并将 `ServiceRangeEnd` Context 独立出 `servicesApi.ts`，可进一步将 `SummaryCharts`/`EChart`/`devices/api.ts` 完全移出入口包。
+2. **部署新后端与索引迁移**：当前 `192.168.10.101:5280` 仍运行旧版二进制，部署本分支服务端并执行迁移 **`20261219120000_llm_pricing_and_usage_indexes.sql`** 与 **`20261219180000_perf_indexes.sql`** 后，全局 gzip、`ETag`/304、`/nav/counts` 与 `/system/components` 缓存、`llm/usage` 越权修复及所有新分析看板将全面生效。
+3. **小细节观测**：悬停触发 `prefetchRouteData` 时对旧后端返回 `404` 的接口（`llm/usage/*`、`host-security/stats`）不会写入 React Query 成功缓存，因此部署前切换 `/usage` 等页仍会重复请求 `404`；`/services` 浅色散点图中 `1%` 虚线阈值文字与「慢响应」角标略贴近，可后续微调 `offset`。
