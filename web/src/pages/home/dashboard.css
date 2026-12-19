@@ -38,7 +38,6 @@
     gap: var(--dash-gap);
     align-items: stretch;
   }
-  .dashboard-kpi-scroll { display: none; }
   .dashboard-capsules {
     display: flex;
     flex-direction: column;
@@ -144,19 +143,6 @@
     .dashboard-incident { min-height: auto; }
   }
   @container dashboard (width < 830px) {
-    .dashboard-kpi-strip { display: none; }
-    .dashboard-kpi-scroll { display: flex; padding-bottom: 2px; }
-    .dashboard-kpi-scroll > .dashboard-kpi {
-      flex: 0 0 min(210px, 72cqi);
-      scroll-snap-align: start;
-    }
-    .dashboard-kpi-scroll > .dashboard-capsules {
-      flex: 0 0 min(230px, 78cqi);
-      scroll-snap-align: start;
-      display: flex;
-      flex-direction: column;
-      grid-column: auto;
-    }
     .dashboard-tools { flex-wrap: wrap-reverse; }
   }
   @container dashboard (width < 620px) {
@@ -186,6 +172,24 @@
 .dashboard-tools .dashboard-period { background: var(--color-sidebar); border: 1px solid var(--color-line); height: 35px; }
 .dashboard-group > span[aria-hidden] { height: 7px; gap: 2px; }
 .dashboard-group span[aria-hidden].size-2 { width: 7px; height: 7px; border-radius: 50%; }
+/* Keep unlayered so display toggling beats HScrollStrip's @layer utilities `flex` class. */
+.dashboard-kpi-scroll { display: none; }
+@container dashboard (width < 830px) {
+  .dashboard-kpi-strip { display: none; }
+  .dashboard-kpi-scroll { display: flex; padding-bottom: 2px; }
+  .dashboard-kpi-scroll > .dashboard-kpi {
+    flex: 0 0 min(210px, 72cqi);
+    scroll-snap-align: start;
+  }
+  .dashboard-kpi-scroll > .dashboard-capsules {
+    flex: 0 0 min(230px, 78cqi);
+    scroll-snap-align: start;
+    display: flex;
+    flex-direction: column;
+    grid-column: auto;
+  }
+}
+
 @container dashboard (width < 620px) {
   .dashboard-period [role="radio"] { padding-inline: 9px; }
 }

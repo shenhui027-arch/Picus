@@ -80,6 +80,8 @@
 .overview-module-action {
   font-size: 12px;
   color: var(--color-accent-fg);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .overview-module-value {
@@ -227,10 +229,15 @@
   .overview-assets {
     flex: 1 0 auto;
     min-height: 0;
-    grid-auto-rows: minmax(320px, 1fr);
+    grid-auto-rows: auto;
+    align-items: start;
   }
 
-  .overview-assets > section,
+  .overview-assets > section {
+    min-height: 0;
+    max-height: 416px;
+  }
+
   .overview-observe > section:not(.overview-observe-services),
   .overview-observe .overview-stack > section,
   .overview-automation > section {
@@ -290,7 +297,7 @@
   }
 
   .overview-module {
-    flex: 0 0 min(240px, 78cqi);
+    flex: 0 0 min(260px, 80cqi);
     scroll-snap-align: start;
     min-height: 84px;
     grid-template-columns: minmax(0, 1fr) auto;
