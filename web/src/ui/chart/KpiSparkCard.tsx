@@ -328,8 +328,8 @@ export function KpiSparkCard({
     <>
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-medium text-muted">{label}</div>
-          <div className="mt-1.5 flex min-w-0 items-baseline gap-1.5">
+          <div className="truncate text-xs font-medium text-muted" title={typeof label === 'string' ? label : undefined}>{label}</div>
+          <div className={`mt-1.5 flex min-w-0 items-baseline ${unit === '%' ? 'gap-0.5' : 'gap-1.5'}`}>
             {loading ? (
               <span aria-hidden className="ui-skeleton inline-block h-7 w-20 rounded-sm" />
             ) : (
@@ -381,7 +381,7 @@ export function KpiSparkCard({
             tone={visual.tone}
             size={56}
             strokeWidth={6}
-            formatValue={v => ((visual.max ?? 1) <= 1 ? `${Math.round(v * 100)}%` : formatStatValue(v))}
+            formatValue={v => ((visual.max ?? 1) <= 1 ? `${Math.round(v * 100)}%` : visual.max === 100 ? `${Math.round(v)}%` : formatStatValue(v))}
           />
         )}
       </div>

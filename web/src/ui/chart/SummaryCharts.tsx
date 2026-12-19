@@ -1120,6 +1120,18 @@ interface QuadrantConfig {
   tones?: QuadrantTones;
 }
 
+function niceAxisCeiling(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  const exp = Math.floor(Math.log10(value));
+  const base = 10 ** exp;
+  const norm = value / base;
+  const mult =
+    norm <= 1 ? 1 : norm <= 1.2 ? 1.2 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2
+    : norm <= 2.5 ? 2.5 : norm <= 3 ? 3 : norm <= 4 ? 4 : norm <= 5 ? 5
+    : norm <= 6 ? 6 : norm <= 8 ? 8 : 10;
+  return Number((mult * base).toPrecision(10));
+}
+
 /** Interactive 2D bubble/scatter plot with drag-box selection for Ask Picus, thresholds, and table toggle. */
 export function BubbleScatterChart({
   sourceKey,
@@ -1131,6 +1143,7 @@ export function BubbleScatterChart({
   yThresholds,
   xFormat,
   yFormat,
+  yMax,
   height = 240,
   ariaLabel,
   title,
@@ -1151,6 +1164,7 @@ export function BubbleScatterChart({
   yThresholds?: ScatterThreshold[];
   xFormat?: (value: number) => string;
   yFormat?: (value: number) => string;
+  yMax?: number;
   height?: number;
   ariaLabel: string;
   title?: ReactNode;
@@ -1233,7 +1247,7 @@ export function BubbleScatterChart({
       markLineData.push({
         yAxis: th.value,
         lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
-        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop' },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop', distance: [6, 4], padding: [2, 4] },
       });
     }
     for (const th of xThresholds ?? []) {
@@ -1241,7 +1255,7 @@ export function BubbleScatterChart({
       markLineData.push({
         xAxis: th.value,
         lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
-        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop' },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop', rotate: 0, distance: [4, 4], padding: [2, 4] },
       });
     }
 
@@ -1256,10 +1270,15 @@ export function BubbleScatterChart({
       const rawMaxY = Math.max(...ys);
       const padX = Math.max((rawMaxX - rawMinX) * 0.12, Math.abs(validQuadrant.xThreshold) * 0.15, 1);
       const padY = Math.max((rawMaxY - rawMinY) * 0.14, Math.abs(validQuadrant.yThreshold) * 0.15, 1);
-      const minX = xLog ? Math.max(1e-6, rawMinX * 0.8) : Math.min(0, rawMinX - padX * 0.25);
-      const maxX = xLog ? rawMaxX * 1.25 : rawMaxX + padX;
-      const minY = rawMinY >= 0 ? 0 : rawMinY - padY * 0.5;
-      const maxY = rawMaxY + padY;
+      const minX = xLog
+        ? 10 ** Math.floor(Math.log10(Math.max(1e-6, rawMinX * 0.8)))
+        : rawMinX >= 0 ? 0 : -niceAxisCeiling(Math.abs(rawMinX - padX * 0.25));
+      const maxX = xLog
+        ? 10 ** Math.ceil(Math.log10(Math.max(1e-6, rawMaxX * 1.15)))
+        : niceAxisCeiling(rawMaxX + padX);
+      const minY = rawMinY >= 0 ? 0 : -niceAxisCeiling(Math.abs(rawMinY - padY * 0.5));
+      const rawNiceY = niceAxisCeiling(rawMaxY + padY);
+      const maxY = typeof yMax === 'number' && Number.isFinite(yMax) && rawMaxY <= yMax ? Math.min(yMax, rawNiceY) : rawNiceY;
       axisBounds = { minX, maxX, minY, maxY };
 
       const qArea = (
@@ -1281,7 +1300,7 @@ export function BubbleScatterChart({
             position,
             color: theme.muted,
             fontSize: 10,
-            padding: [4, 6],
+            padding: [6, 8],
           },
         },
         { xAxis: x1, yAxis: y1 },
@@ -1370,7 +1389,7 @@ export function BubbleScatterChart({
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maxSize, validQuadrant, t, theme, validPoints, xFormat, xLog, xName, xThresholds, yFormat, yName, yThresholds]);
+  }, [maxSize, validQuadrant, t, theme, validPoints, xFormat, xLog, xName, xThresholds, yFormat, yMax, yName, yThresholds]);
 
   const renderTable = validPoints.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -1454,6 +1473,7 @@ export interface QuadrantScatterChartProps {
   xLog?: boolean;
   xFormat?: (value: number) => string;
   yFormat?: (value: number) => string;
+  yMax?: number;
   height?: number;
   ariaLabel: string;
   title?: ReactNode;
@@ -1475,8 +1495,8 @@ export function QuadrantScatterChart({
   quadrantTones,
   ...rest
 }: QuadrantScatterChartProps) {
-  const xLabel = xThresholdLabel ?? formatStatValue(xThreshold);
-  const yLabel = yThresholdLabel ?? formatStatValue(yThreshold);
+  const xLabel = xThresholdLabel ?? (rest.xFormat ? rest.xFormat(xThreshold) : formatStatValue(xThreshold));
+  const yLabel = yThresholdLabel ?? (rest.yFormat ? rest.yFormat(yThreshold) : formatStatValue(yThreshold));
   const xThresholds = useMemo<ScatterThreshold[]>(
     () => [{ value: xThreshold, label: xLabel, tone: 'neutral' }],
     [xThreshold, xLabel],
@@ -2253,6 +2273,7 @@ export function SankeyFlowChart({
   extra,
   showTableToggle = true,
   syncGroup,
+  formatValue = formatStatValue,
   onNodeClick,
 }: {
   sourceKey: string;
@@ -2265,12 +2286,15 @@ export function SankeyFlowChart({
   extra?: ReactNode;
   showTableToggle?: boolean;
   syncGroup?: string;
+  formatValue?: (value: number) => string;
   onNodeClick?: (key: string, node?: SankeyNode) => void;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
   const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
   const pick = useChartPick(`sankey:${sourceKey}`);
+  const formatValueRef = useRef(formatValue);
+  formatValueRef.current = formatValue;
 
   const nodeMeta = useMemo(() => {
     const byId = new Map<string, SankeyNode & { id: string }>();
@@ -2350,7 +2374,7 @@ export function SankeyFlowChart({
             return buildTooltipHtml(theme, heading, [
               {
                 label: t('chart.flow'),
-                value: l.detail ?? formatStatValue(l.value),
+                value: l.detail ?? formatValueRef.current(l.value),
                 muted: l.placeholder || l.value <= 0,
               },
             ]);
@@ -2358,7 +2382,7 @@ export function SankeyFlowChart({
           const node = nodeMeta.byId.get(params.name ?? '');
           const total = node ? nodeMeta.flowOf(node.id, node.value) : 0;
           return buildTooltipHtml(theme, node?.name ?? params.name ?? '', [
-            { label: t('chart.flow'), value: formatStatValue(total) },
+            { label: t('chart.flow'), value: formatValueRef.current(total) },
           ]);
         },
       }),
@@ -2366,9 +2390,12 @@ export function SankeyFlowChart({
         {
           type: 'sankey',
           left: 10,
-          right: isNarrow ? 76 : 124,
+          right: isNarrow ? 76 : 104,
           top: 10,
           bottom: 10,
+          nodeGap: 14,
+          layoutIterations: 32,
+          labelLayout: { moveOverlap: 'shiftY' },
           emphasis: { focus: 'adjacency' },
           lineStyle: { color: 'source', curveness: 0.45, opacity: 0.34 },
           label: {
@@ -2378,7 +2405,7 @@ export function SankeyFlowChart({
               const node = nodeMeta.byId.get(params.name ?? '');
               if (!node) return params.name ?? '';
               const total = nodeMeta.flowOf(node.id, node.value);
-              return total > 0 ? `${node.name}  ${formatStatValue(total)}` : node.name;
+              return total > 0 ? `${node.name}  ${formatValueRef.current(total)}` : node.name;
             },
           },
           data: nodeMeta.normalized.map((n, idx) => ({
@@ -2424,7 +2451,7 @@ export function SankeyFlowChart({
               >
                 <Td>{srcNode?.name ?? l.source}</Td>
                 <Td>{tgtNode?.name ?? l.target}</Td>
-                <Td align="right" className="tabular-nums">{l.detail ?? formatStatValue(l.value)}</Td>
+                <Td align="right" className="tabular-nums">{l.detail ?? formatValueRef.current(l.value)}</Td>
               </Tr>
             );
           })}
@@ -2477,7 +2504,7 @@ export function SankeyFlowChart({
                   {
                     key: `edge:${l.source}->${l.target}`,
                     label: `${srcNode?.name ?? l.source} → ${tgtNode?.name ?? l.target}`,
-                    detail: l.detail ?? formatStatValue(l.value),
+                    detail: l.detail ?? formatValueRef.current(l.value),
                   },
                   shift,
                 );

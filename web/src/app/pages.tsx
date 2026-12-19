@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, type ComponentType, type ReactNode
 import { matchPath, Navigate, useLocation } from 'react-router';
 import i18n from '../i18n';
 import { api } from '../lib/api';
-import { ServiceRangeEnd } from '../pages/telemetry/servicesApi';
+import { ServiceRangeEnd } from '../pages/telemetry/serviceRangeEnd';
 import { lazyRetry as lazy } from './ErrorBoundary';
 
 const loadHome = () => import('../pages/home/HomePage').then(module => ({ default: module.HomePage }));

@@ -11,7 +11,7 @@ import {
   type BubblePoint, type ChartSegment, type HorizontalBarItem, type Tone, type TrendAxisOption, type TrendSeries,
 } from '../../ui';
 import {
-  formatBytes, formatCompactTokens, formatMs, formatPct, medianOf, shortDateLabel,
+  formatCompactTokens, formatMs, formatPct, medianOf, shortDateLabel,
   useInvestigationAnalytics, type AiAnalyticsDays,
 } from './api';
 
@@ -58,22 +58,32 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
     return {
       points,
       drillByKey,
-      xThreshold: points.length > 0 ? medianOf(points.map(p => p.x)) : 5,
-      yThreshold: points.length > 0 ? medianOf(points.map(p => p.y)) : 30,
+      xThreshold: points.length > 0 ? Math.round(medianOf(points.map(p => p.x)) * 10) / 10 : 5,
+      yThreshold: points.length > 0 ? Math.round(medianOf(points.map(p => p.y)) * 10) / 10 : 30,
     };
   }, [data, t]);
 
   const contextDates = useMemo(() => (data?.context_parts_daily ?? []).map(p => shortDateLabel(p.date)), [data]);
-  const contextSeries = useMemo<TrendSeries[]>(() => {
+  const { contextSeries, contextUnit } = useMemo<{ contextSeries: TrendSeries[]; contextUnit: string }>(() => {
     const rows = data?.context_parts_daily ?? [];
-    return [
-      { name: t('ai.context.system'), type: 'bar', stack: 'ctx', tone: 'neutral', data: rows.map(r => r.system) },
-      { name: t('ai.context.tools'), type: 'bar', stack: 'ctx', tone: 'info', data: rows.map(r => r.tools) },
-      { name: t('ai.context.prefetch'), type: 'bar', stack: 'ctx', tone: 'accent', data: rows.map(r => r.prefetch) },
-      { name: t('ai.context.history'), type: 'bar', stack: 'ctx', tone: 'warn', data: rows.map(r => r.history) },
-      { name: t('ai.context.toolResults'), type: 'bar', stack: 'ctx', tone: 'ok', data: rows.map(r => r.tool_results) },
-      { name: t('ai.context.thinking'), type: 'bar', stack: 'ctx', tone: 'bad', data: rows.map(r => r.thinking) },
-    ];
+    const maxCtxBytes = rows.reduce(
+      (max, r) => Math.max(max, r.system + r.tools + r.prefetch + r.history + r.tool_results + r.thinking),
+      0,
+    );
+    const unit = maxCtxBytes >= 1024 * 1024 ? 'MB' : maxCtxBytes >= 1024 ? 'KB' : 'B';
+    const div = unit === 'MB' ? 1024 * 1024 : unit === 'KB' ? 1024 : 1;
+    const scale = (v: number) => (unit === 'MB' ? Math.round((v / div) * 100) / 100 : unit === 'KB' ? Math.round((v / div) * 10) / 10 : Math.round(v));
+    return {
+      contextUnit: unit,
+      contextSeries: [
+        { name: t('ai.context.system'), type: 'bar', stack: 'ctx', tone: 'neutral', data: rows.map(r => scale(r.system)) },
+        { name: t('ai.context.tools'), type: 'bar', stack: 'ctx', tone: 'info', data: rows.map(r => scale(r.tools)) },
+        { name: t('ai.context.prefetch'), type: 'bar', stack: 'ctx', tone: 'accent', data: rows.map(r => scale(r.prefetch)) },
+        { name: t('ai.context.history'), type: 'bar', stack: 'ctx', tone: 'warn', data: rows.map(r => scale(r.history)) },
+        { name: t('ai.context.toolResults'), type: 'bar', stack: 'ctx', tone: 'ok', data: rows.map(r => scale(r.tool_results)) },
+        { name: t('ai.context.thinking'), type: 'bar', stack: 'ctx', tone: 'bad', data: rows.map(r => scale(r.thinking)) },
+      ],
+    };
   }, [data, t]);
 
   const toolItems = useMemo<HorizontalBarItem[]>(() => (
@@ -95,7 +105,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   ), [data, t]);
 
   const feedbackDates = useMemo(() => (data?.feedback_daily ?? []).map(p => shortDateLabel(p.date)), [data]);
-  const contextYAxis = useMemo<[TrendAxisOption]>(() => [{ name: 'Bytes', minInterval: 1, formatLabel: formatBytes }], []);
+  const contextYAxis = useMemo<[TrendAxisOption]>(() => [{ name: contextUnit, minInterval: 1, formatLabel: v => `${v} ${contextUnit}` }], [contextUnit]);
   const feedbackYAxis = useMemo<[TrendAxisOption]>(() => [{ name: t('metrics.countAxis'), minInterval: 1 }], [t]);
   const feedbackSeries = useMemo<TrendSeries[]>(() => {
     const rows = data?.feedback_daily ?? [];
@@ -303,8 +313,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
 
       {/* Bottom: RCA Agreement Donut + Feedback Daily */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={t('ai.rca.title')}>
-          <div className="px-[var(--panel-gutter)] py-4">
+        <Panel title={t('ai.rca.title')} className="flex flex-col">
+          <div className="flex flex-1 items-center px-[var(--panel-gutter)] py-4">
             {analytics.isPending ? (
               <ChartSkeleton variant="donut" height={220} />
             ) : rcaSegments.length === 0 ? (

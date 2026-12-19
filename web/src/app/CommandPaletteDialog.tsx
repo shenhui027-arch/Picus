@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import type { User } from '../lib/session';
 import { incidentTitle } from '../pages/incidents/title';
-import { WarningBanner } from '../ui';
+import { WarningBanner } from '../ui/Surface';
 import { Button } from '../ui/Button';
 import { Spinner } from '../ui/Spinner';
 import { allNavItems, canAccessItem, canVisitPath, navItemByKey, type NavItem } from './nav';

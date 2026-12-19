@@ -10,7 +10,7 @@ import { canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
 import { pages, PagePreload, warmInitialPage } from './app/pages';
-import { EmptyState } from './ui';
+import { EmptyState } from './ui/Surface';
 import { Button } from './ui/Button';
 import { Toaster } from './ui/Toast';
 import { TooltipProvider } from './ui/Tooltip';

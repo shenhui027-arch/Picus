@@ -169,7 +169,7 @@
       "limitFailRate": "触限 / 失败率",
       "failedCount": "失败 {{count}}",
       "limitCount": "触限 {{count}}",
-      "rcaTopRate": "根因一致率（Top）",
+      "rcaTopRate": "根因一致率",
       "feedbackUseful": "反馈有用率",
       "pendingNotes": "待审站点笔记 {{count}}",
       "duration": "调查耗时 P50",

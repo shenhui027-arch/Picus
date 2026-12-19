@@ -12,6 +12,18 @@ type ScatterPoint = { x: string | number; y: string | number; series?: string };
 const INIT_BUDGET_PER_FRAME = 2;
 const RESIZE_DEBOUNCE_MS = 100;
 const LAZY_ROOT_MARGIN = '240px';
+const LAZY_ROOT_MARGIN_PX = 240;
+
+function findScrollRoot(el: HTMLElement): Element | null {
+  if (typeof getComputedStyle !== 'function') return null;
+  let current = el.parentElement;
+  while (current) {
+    const { overflowY } = getComputedStyle(current);
+    if (overflowY === 'auto' || overflowY === 'scroll') return current;
+    current = current.parentElement;
+  }
+  return null;
+}
 
 type RenderTask = () => void;
 const renderQueue: RenderTask[] = [];
@@ -140,6 +152,15 @@ export function EChart({
       setInView(true);
       return;
     }
+    const scrollRoot = findScrollRoot(host);
+    const rootBounds = scrollRoot ? scrollRoot.getBoundingClientRect() : null;
+    const rootTop = rootBounds ? rootBounds.top : 0;
+    const rootBottom = rootBounds ? rootBounds.bottom : window.innerHeight;
+    const hostBounds = host.getBoundingClientRect();
+    if (hostBounds.bottom >= rootTop - LAZY_ROOT_MARGIN_PX && hostBounds.top <= rootBottom + LAZY_ROOT_MARGIN_PX) {
+      setInView(true);
+      return;
+    }
     const observer = new IntersectionObserver(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) {
@@ -147,7 +168,7 @@ export function EChart({
           observer.disconnect();
         }
       },
-      { rootMargin: LAZY_ROOT_MARGIN },
+      { root: scrollRoot, rootMargin: LAZY_ROOT_MARGIN },
     );
     observer.observe(host);
     return () => observer.disconnect();

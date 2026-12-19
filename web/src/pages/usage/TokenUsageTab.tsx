@@ -472,6 +472,7 @@ export function TokenUsageTab({
       {/* Dual-column breakdown (1.1 : 1) */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <Panel
+          className="flex flex-col"
           title={showUsersView ? t('users.title') : t('models.title')}
           actions={(
             <Segmented
@@ -487,7 +488,7 @@ export function TokenUsageTab({
             />
           )}
         >
-          <div className="flex flex-col gap-3 px-[var(--panel-gutter)] py-4">
+          <div className="flex flex-1 flex-col gap-3 px-[var(--panel-gutter)] py-4">
             {dashboard.isPending ? (
               <ChartSkeleton variant="bar" height={240} />
             ) : (
@@ -575,7 +576,7 @@ export function TokenUsageTab({
         >
           <div className="px-[var(--panel-gutter)] py-4">
             {dashboard.isPending ? (
-              <ChartSkeleton variant="radar" height={340} />
+              <ChartSkeleton variant="radar" height={280} />
             ) : (
               <QuadrantScatterChart
                 sourceKey={`usage-scatter-${effectiveScatterMode}-${params.days}`}
@@ -586,6 +587,7 @@ export function TokenUsageTab({
                 yThreshold={scatterData.yThreshold}
                 xFormat={formatCompactTokens}
                 yFormat={v => `${v}%`}
+                yMax={100}
                 quadrantLabels={{
                   topLeft: t('scatter.qTopLeft'),
                   topRight: t('scatter.qTopRight'),
@@ -593,7 +595,7 @@ export function TokenUsageTab({
                   bottomRight: t('scatter.qBottomRight'),
                 }}
                 quadrantTones={{ topLeft: 'ok', topRight: 'info', bottomLeft: 'neutral', bottomRight: 'warn' }}
-                height={340}
+                height={280}
                 ariaLabel={t('scatter.title')}
                 emptyText={t('scatter.empty')}
                 onPointClick={key => {
@@ -607,37 +609,37 @@ export function TokenUsageTab({
         </Panel>
       </div>
 
-      {/* Full-width Sankey token flow */}
-      <Panel title={t('sankey.title')}>
-        <div className="px-[var(--panel-gutter)] py-4">
-          {dashboard.isPending ? (
-            <ChartSkeleton variant="treemap" height={280} />
-          ) : sankeyData.nodes.length === 0 ? (
-            <EmptyState compact title={t('empty')} />
-          ) : (
-            <SankeyFlowChart
-              sourceKey={`usage-sankey-${params.days}-${params.kind}-${params.model}-${params.user}`}
-              nodes={sankeyData.nodes}
-              links={sankeyData.links}
-              height={280}
-              ariaLabel={t('sankey.title')}
-              onNodeClick={nodeKey => {
-                setRunsOffset(0);
-                if (nodeKey.startsWith('kind:')) {
-                  const k = nodeKey.slice('kind:'.length) as UsageKind;
-                  onSelectKind(params.kind === k ? '' : k);
-                } else if (nodeKey.startsWith('model:')) {
-                  const m = nodeKey.slice('model:'.length);
-                  onSelectModel(params.model === m ? '' : m);
-                }
-              }}
-            />
-          )}
-        </div>
-      </Panel>
+      {/* Equal-height Sankey token flow + 7x24 heatmap */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title={t('sankey.title')}>
+          <div className="px-[var(--panel-gutter)] py-4">
+            {dashboard.isPending ? (
+              <ChartSkeleton variant="treemap" height={260} />
+            ) : sankeyData.nodes.length === 0 ? (
+              <EmptyState compact title={t('empty')} />
+            ) : (
+              <SankeyFlowChart
+                sourceKey={`usage-sankey-${params.days}-${params.kind}-${params.model}-${params.user}`}
+                nodes={sankeyData.nodes}
+                links={sankeyData.links}
+                height={260}
+                formatValue={formatCompactTokens}
+                ariaLabel={t('sankey.title')}
+                onNodeClick={nodeKey => {
+                  setRunsOffset(0);
+                  if (nodeKey.startsWith('kind:')) {
+                    const k = nodeKey.slice('kind:'.length) as UsageKind;
+                    onSelectKind(params.kind === k ? '' : k);
+                  } else if (nodeKey.startsWith('model:')) {
+                    const m = nodeKey.slice('model:'.length);
+                    onSelectModel(params.model === m ? '' : m);
+                  }
+                }}
+              />
+            )}
+          </div>
+        </Panel>
 
-      {/* Bottom 1 : 1.5 heatmap + Top Runs */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <Panel
           title={t('heatmap.title')}
           actions={(
@@ -656,7 +658,7 @@ export function TokenUsageTab({
         >
           <div className="px-[var(--panel-gutter)] py-4">
             {heatmap.isPending ? (
-              <ChartSkeleton variant="heatmap" height={280} />
+              <ChartSkeleton variant="heatmap" height={260} />
             ) : heatmap.isError && !heatmap.data ? (
               <EmptyState compact tone="bad" title={t('heatmap.failed')}>{heatmap.error.message}</EmptyState>
             ) : (
@@ -668,104 +670,105 @@ export function TokenUsageTab({
                 mode="continuous"
                 valueUnit={heatmapMetric === 'cacheHit' ? '%' : ''}
                 formatValue={heatmapMetric === 'tokens' ? formatCompactTokens : heatmapMetric === 'cacheHit' ? v => `${v.toFixed(1)}%` : v => formatNumber(v)}
-                height={280}
+                height={260}
                 ariaLabel={t('heatmap.title')}
               />
             )}
           </div>
         </Panel>
-
-        <Panel
-          title={(
-            <span className="inline-flex flex-wrap items-center gap-2">
-              <span>{t('runs.title')}</span>
-              {selectedDate && <Badge tone="accent">{selectedDate}</Badge>}
-            </span>
-          )}
-          actions={(
-            <Segmented
-              size="sm"
-              label={t('runs.sortLabel')}
-              value={sort}
-              onChange={v => { setRunsOffset(0); onChangeSort(v as UsageSort); }}
-              options={[
-                { value: 'tokens', label: t('sort.tokens') },
-                { value: 'cost', label: t('sort.cost') },
-                { value: 'duration', label: t('sort.duration') },
-                { value: 'steps', label: t('sort.steps') },
-                { value: 'cache_hit', label: t('sort.cacheHit') },
-              ]}
-            />
-          )}
-          footer={runs.data && runs.data.total > RUNS_PAGE_SIZE ? (
-            <div className="border-t border-line px-[var(--panel-gutter)] py-2">
-              <Pagination
-                page={Math.floor(safeOffset / RUNS_PAGE_SIZE) + 1}
-                pageSize={RUNS_PAGE_SIZE}
-                total={runs.data.total}
-                onPage={p => setRunsOffset((p - 1) * RUNS_PAGE_SIZE)}
-              />
-            </div>
-          ) : undefined}
-        >
-          <div className="max-h-[480px] overflow-auto">
-            {runs.isPending ? (
-              <div className="px-[var(--panel-gutter)] py-4"><SkeletonRows rows={6} /></div>
-            ) : runs.isError && !runs.data ? (
-              <EmptyState compact tone="bad" title={t('runs.failed')}>{runs.error.message}</EmptyState>
-            ) : (runs.data?.items.length ?? 0) === 0 ? (
-              <EmptyState compact title={t('empty')} />
-            ) : (
-              <TableScroll>
-                <Table aria-label={t('runs.title')} className="text-xs">
-                  <THead className="sticky top-0 z-10 bg-panel">
-                    <tr>
-                      <Th>{t('runs.colTarget')}</Th>
-                      <Th>{t('runs.colKind')}</Th>
-                      <Th>{t('runs.colModel')}</Th>
-                      <Th align="right">{t('sort.tokens')}</Th>
-                      <Th align="right">{t('metrics.cacheHit')}</Th>
-                      <Th align="right">{t('sort.cost')}</Th>
-                      <Th align="right">{t('sort.duration')}</Th>
-                      <Th align="right">{t('sort.steps')}</Th>
-                    </tr>
-                  </THead>
-                  <TBody>
-                    {(runs.data?.items ?? []).map(item => (
-                      <Tr key={item.id}>
-                        <Td className="max-w-[200px]">
-                          {item.drill_url ? (
-                            <Link to={item.drill_url} className="inline-flex max-w-full items-center gap-1 font-medium text-accent-fg hover:underline">
-                              <span className="truncate">{item.title || `#${item.id}`}</span>
-                              <ExternalLink size={12} aria-hidden className="shrink-0" />
-                            </Link>
-                          ) : (
-                            <span className="truncate text-muted">{item.title || `#${item.id}`}</span>
-                          )}
-                          <div className="truncate text-[11px] text-dim">{actorLabel(item.actor_type, item.username)}</div>
-                        </Td>
-                        <Td>
-                          <Badge tone={item.kind === 'investigation' ? 'info' : item.kind === 'workflow' ? 'warn' : 'neutral'}>
-                            {kindLabel(item.kind)}
-                          </Badge>
-                        </Td>
-                        <Td className="max-w-[140px] truncate font-mono text-muted">{item.model_name}</Td>
-                        <Td align="right" className="tabular-nums font-medium">{formatCompactTokens(item.total_tokens)}</Td>
-                        <Td align="right" className="tabular-nums">{formatPct(item.cache_hit_ratio)}</Td>
-                        <Td align="right" className="tabular-nums">
-                          {item.cost !== null ? formatCurrencyCost(item.cost, item.currency) : '—'}
-                        </Td>
-                        <Td align="right" className="tabular-nums">{formatMs(item.duration_ms)}</Td>
-                        <Td align="right" className="tabular-nums">{formatNumber(item.steps)}</Td>
-                      </Tr>
-                    ))}
-                  </TBody>
-                </Table>
-              </TableScroll>
-            )}
-          </div>
-        </Panel>
       </div>
+
+      {/* Full-width Top Runs table */}
+      <Panel
+        title={(
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{t('runs.title')}</span>
+            {selectedDate && <Badge tone="accent">{selectedDate}</Badge>}
+          </span>
+        )}
+        actions={(
+          <Segmented
+            size="sm"
+            label={t('runs.sortLabel')}
+            value={sort}
+            onChange={v => { setRunsOffset(0); onChangeSort(v as UsageSort); }}
+            options={[
+              { value: 'tokens', label: t('sort.tokens') },
+              { value: 'cost', label: t('sort.cost') },
+              { value: 'duration', label: t('sort.duration') },
+              { value: 'steps', label: t('sort.steps') },
+              { value: 'cache_hit', label: t('sort.cacheHit') },
+            ]}
+          />
+        )}
+        footer={runs.data && runs.data.total > RUNS_PAGE_SIZE ? (
+          <div className="border-t border-line px-[var(--panel-gutter)] py-2">
+            <Pagination
+              page={Math.floor(safeOffset / RUNS_PAGE_SIZE) + 1}
+              pageSize={RUNS_PAGE_SIZE}
+              total={runs.data.total}
+              onPage={p => setRunsOffset((p - 1) * RUNS_PAGE_SIZE)}
+            />
+          </div>
+        ) : undefined}
+      >
+        <div className="max-h-[440px] overflow-auto">
+          {runs.isPending ? (
+            <div className="px-[var(--panel-gutter)] py-4"><SkeletonRows rows={6} /></div>
+          ) : runs.isError && !runs.data ? (
+            <EmptyState compact tone="bad" title={t('runs.failed')}>{runs.error.message}</EmptyState>
+          ) : (runs.data?.items.length ?? 0) === 0 ? (
+            <EmptyState compact title={t('empty')} />
+          ) : (
+            <TableScroll>
+              <Table aria-label={t('runs.title')} className="text-xs">
+                <THead className="sticky top-0 z-10 bg-panel">
+                  <tr>
+                    <Th>{t('runs.colTarget')}</Th>
+                    <Th>{t('runs.colKind')}</Th>
+                    <Th>{t('runs.colModel')}</Th>
+                    <Th align="right">{t('sort.tokens')}</Th>
+                    <Th align="right">{t('metrics.cacheHit')}</Th>
+                    <Th align="right">{t('sort.cost')}</Th>
+                    <Th align="right">{t('sort.duration')}</Th>
+                    <Th align="right">{t('sort.steps')}</Th>
+                  </tr>
+                </THead>
+                <TBody>
+                  {(runs.data?.items ?? []).map(item => (
+                    <Tr key={item.id}>
+                      <Td className="max-w-[320px]">
+                        {item.drill_url ? (
+                          <Link to={item.drill_url} className="inline-flex max-w-full items-center gap-1 font-medium text-accent-fg hover:underline">
+                            <span className="truncate">{item.title || `#${item.id}`}</span>
+                            <ExternalLink size={12} aria-hidden className="shrink-0" />
+                          </Link>
+                        ) : (
+                          <span className="truncate text-muted">{item.title || `#${item.id}`}</span>
+                        )}
+                        <div className="truncate text-[11px] text-dim">{actorLabel(item.actor_type, item.username)}</div>
+                      </Td>
+                      <Td>
+                        <Badge tone={item.kind === 'investigation' ? 'info' : item.kind === 'workflow' ? 'warn' : 'neutral'}>
+                          {kindLabel(item.kind)}
+                        </Badge>
+                      </Td>
+                      <Td className="max-w-[140px] truncate font-mono text-muted">{item.model_name}</Td>
+                      <Td align="right" className="tabular-nums font-medium">{formatCompactTokens(item.total_tokens)}</Td>
+                      <Td align="right" className="tabular-nums">{formatPct(item.cache_hit_ratio)}</Td>
+                      <Td align="right" className="tabular-nums">
+                        {item.cost !== null ? formatCurrencyCost(item.cost, item.currency) : '—'}
+                      </Td>
+                      <Td align="right" className="tabular-nums">{formatMs(item.duration_ms)}</Td>
+                      <Td align="right" className="tabular-nums">{formatNumber(item.steps)}</Td>
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+            </TableScroll>
+          )}
+        </div>
+      </Panel>
 
       {/* Honest scope & exclusion footnote */}
       <footer className="px-1 text-xs leading-5 text-dim">

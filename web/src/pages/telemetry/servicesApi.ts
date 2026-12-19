@@ -1,5 +1,4 @@
 import { useQueries, type QueryClient, type QueryFunctionContext } from '@tanstack/react-query';
-import { createContext } from 'react';
 import { api } from '../../lib/api';
 import type { Coded } from '../../lib/coded';
 import { serviceEntriesQuery, type MiddlewareInstance } from '../devices/api';
@@ -163,7 +162,7 @@ export function serviceFilters(params: URLSearchParams) {
   };
 }
 
-export const ServiceRangeEnd = createContext<number | undefined>(undefined);
+export { ServiceRangeEnd } from './serviceRangeEnd';
 
 export function servicePageQuery(range: TimeRange, filters: ReturnType<typeof serviceFilters>, refreshSeq = 0, snapshot?: string) {
   return {

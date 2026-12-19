@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { ChartSelectionProvider, type ChartControls } from '../../../packages/ui/src/chartSelection.js';
 import { askAboutTrends } from '../../lib/assistantDock';
 import { maxFollowups } from '../../pages/assistant/a2ui/followup';
-import { Button, IconButton, Tooltip } from '..';
+import { Button } from '../Button';
+import { IconButton } from '../IconButton';
+import { Tooltip } from '../Tooltip';
 
 function SelectionBar({ entries, clear, undo, scope, onAsk }: ChartControls & { scope: string; onAsk?: () => void }) {
   const { t } = useTranslation('ui');

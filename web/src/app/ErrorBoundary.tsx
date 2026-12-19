@@ -1,7 +1,7 @@
 import { Sparkles, X } from 'lucide-react';
 import { Component, lazy, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EmptyState, Panel } from '../ui';
+import { EmptyState, Panel } from '../ui/Surface';
 import { Button } from '../ui/Button';
 
 class LazyImportError extends Error {

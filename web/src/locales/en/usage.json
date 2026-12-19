@@ -169,7 +169,7 @@
       "limitFailRate": "Limit / fail rate",
       "failedCount": "Failed {{count}}",
       "limitCount": "Limit {{count}}",
-      "rcaTopRate": "RCA agreement (Top)",
+      "rcaTopRate": "RCA top rate",
       "feedbackUseful": "Feedback useful rate",
       "pendingNotes": "Pending site notes {{count}}",
       "duration": "Duration P50",
