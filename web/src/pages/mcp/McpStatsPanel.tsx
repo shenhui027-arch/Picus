@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, Button, EmptyState, HorizontalBarChart, IconButton, Panel, Segmented, SkeletonRows, TrendComboChart,
-  type HorizontalBarItem, type TrendSeries,
+  Badge, Button, EmptyState, HorizontalBarChart, IconButton, Panel, QuadrantScatterChart,
+  Segmented, SkeletonRows, TrendComboChart,
+  type BubblePoint, type HorizontalBarItem, type TrendSeries,
 } from '../../ui';
 import { mcpStatsDaysOptions, useMcpStats, type McpStatsDays } from './api';
 
@@ -73,6 +74,34 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
     }));
   }, [data, metric, t]);
 
+  const scatterPoints = useMemo<BubblePoint[]>(() => {
+    const tools = data?.top_tools ?? [];
+    return tools
+      .filter((tool): tool is typeof tool & { p95_ms: number } => tool.p95_ms !== null && Number.isFinite(tool.p95_ms))
+      .map(tool => ({
+        key: tool.name,
+        label: tool.name,
+        x: tool.calls,
+        y: Math.round(tool.p95_ms),
+        size: Math.max(1, tool.errors),
+        tone: tool.errors > 0 ? 'bad' : tool.p95_ms >= 1000 ? 'warn' : 'ok',
+        detail: t('stats.toolDetail', {
+          calls: formatNumber(tool.calls),
+          errors: formatNumber(tool.errors),
+          avg: formatMs(tool.avg_ms),
+          p95: formatMs(tool.p95_ms),
+        }),
+      }));
+  }, [data, t]);
+
+  const scatterThresholds = useMemo(() => {
+    if (scatterPoints.length === 0) return { x: 10, y: 500 };
+    const xs = scatterPoints.map(p => p.x).sort((a, b) => a - b);
+    const ys = scatterPoints.map(p => p.y).sort((a, b) => a - b);
+    const mid = Math.floor(xs.length / 2);
+    return { x: xs[mid] ?? 10, y: ys[mid] ?? 500 };
+  }, [scatterPoints]);
+
   if (!enabled || isNotFound) return null;
 
   return (
@@ -128,35 +157,60 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
               {data.totals.calls === 0 ? (
                 <EmptyState compact title={t('stats.empty', { prefix: data.prefix })} />
               ) : (
-                <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-                  <TrendComboChart
-                    sourceKey={`mcp-stats-${days}`}
-                    dates={dates}
-                    series={trendSeries}
-                    height={220}
-                    ariaLabel={t('stats.trendTitle')}
-                    title={t('stats.trendTitle')}
-                  />
-                  <HorizontalBarChart
-                    sourceKey={`mcp-tools-${days}-${metric}`}
-                    items={toolItems}
-                    unit={metric === 'p95' ? 'ms' : ''}
-                    ariaLabel={t('stats.topToolsTitle')}
-                    title={t('stats.topToolsTitle')}
-                    emptyText={t('stats.noLatency')}
-                    extra={(
-                      <Segmented
-                        size="sm"
-                        label={t('stats.metricLabel')}
-                        value={metric}
-                        onChange={v => setMetric(v as ToolMetric)}
-                        options={[
-                          { value: 'calls', label: t('stats.metric.calls') },
-                          { value: 'p95', label: t('stats.metric.p95') },
-                        ]}
+                <div className="flex flex-col gap-5">
+                  <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+                    <TrendComboChart
+                      sourceKey={`mcp-stats-${days}`}
+                      dates={dates}
+                      series={trendSeries}
+                      height={220}
+                      ariaLabel={t('stats.trendTitle')}
+                      title={t('stats.trendTitle')}
+                    />
+                    <HorizontalBarChart
+                      sourceKey={`mcp-tools-${days}-${metric}`}
+                      items={toolItems}
+                      unit={metric === 'p95' ? 'ms' : ''}
+                      ariaLabel={t('stats.topToolsTitle')}
+                      title={t('stats.topToolsTitle')}
+                      emptyText={t('stats.noLatency')}
+                      extra={(
+                        <Segmented
+                          size="sm"
+                          label={t('stats.metricLabel')}
+                          value={metric}
+                          onChange={v => setMetric(v as ToolMetric)}
+                          options={[
+                            { value: 'calls', label: t('stats.metric.calls') },
+                            { value: 'p95', label: t('stats.metric.p95') },
+                          ]}
+                        />
+                      )}
+                    />
+                  </div>
+                  {scatterPoints.length > 0 && (
+                    <div className="border-t border-panel-2 pt-4">
+                      <QuadrantScatterChart
+                        sourceKey={`mcp-quadrant-${days}`}
+                        title={t('stats.quadrantTitle')}
+                        ariaLabel={t('stats.quadrantTitle')}
+                        points={scatterPoints}
+                        xName={t('stats.metric.calls')}
+                        yName={t('stats.metric.p95')}
+                        xThreshold={scatterThresholds.x}
+                        yThreshold={scatterThresholds.y}
+                        yFormat={formatMs}
+                        quadrantLabels={{
+                          topRight: t('stats.quadrant.hotSlow'),
+                          topLeft: t('stats.quadrant.coldSlow'),
+                          bottomRight: t('stats.quadrant.hotFast'),
+                          bottomLeft: t('stats.quadrant.coldFast'),
+                        }}
+                        quadrantTones={{ topRight: 'bad', topLeft: 'warn', bottomRight: 'ok', bottomLeft: 'neutral' }}
+                        height={240}
                       />
-                    )}
-                  />
+                    </div>
+                  )}
                 </div>
               )}
             </>

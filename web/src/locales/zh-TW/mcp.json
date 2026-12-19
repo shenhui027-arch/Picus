@@ -243,6 +243,13 @@
       "calls": "呼叫次數",
       "p95": "P95 耗時"
     },
-    "toolDetail": "呼叫 {{calls}} · 錯誤 {{errors}} · 均值 {{avg}} · P95 {{p95}}"
+    "toolDetail": "呼叫 {{calls}} · 錯誤 {{errors}} · 均值 {{avg}} · P95 {{p95}}",
+    "quadrantTitle": "呼叫量 × P95 耗時（氣泡大小 = 錯誤數）",
+    "quadrant": {
+      "hotSlow": "高頻高延遲",
+      "coldSlow": "低頻高延遲",
+      "hotFast": "高頻低延遲",
+      "coldFast": "低頻低延遲"
+    }
   }
 }

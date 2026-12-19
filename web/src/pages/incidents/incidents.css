@@ -237,6 +237,14 @@
 }
 @container (min-width: 960px) {
   .incident-workspace { grid-template-columns: minmax(0, 1fr) clamp(300px, 28.75%, 400px); }
+  .incident-context {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 }
 .incident-main, .incident-context {
   min-width: 0;
@@ -244,7 +252,7 @@
   flex-direction: column;
   gap: 14px;
 }
-.incident-scroll { max-height: min(48vh, 440px); }
+.incident-scroll { max-height: min(40vh, 360px); }
 .incident-history, .incident-alerts {
   font-size: 13px;
   line-height: 21px;

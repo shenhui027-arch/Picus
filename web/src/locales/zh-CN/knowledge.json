@@ -648,8 +648,10 @@
       "embedded": "已向量化片段",
       "repos": "代码仓库"
     },
-    "trendUnavailable": "当前后端暂未提供完整按天趋势统计",
-    "trendClientDerived": "当前展示基于已加载文档与仓库按天汇总（不含历史向量化记录）",
+    "trendUnavailable": "当前暂无按天趋势统计",
+    "trendClientDerived": "统计范围：当前已加载文档与仓库（不含历史向量化记录）",
+    "reuseFlowTitle": "知识复用流向",
+    "reuseFlowScope": "统计范围：当前已加载 {{shown}} / {{total}} 篇文档",
     "indexHealth": "RAG 索引与来源健康",
     "keywordBaseMode": "关键词检索（基础模式）",
     "keywordBaseHint": "未配置向量模型，当前仅基于分词与倒排索引检索；接入 Embedding 模型后可开启语义召回与向量覆盖监控。",
@@ -663,7 +665,7 @@
       "excluded": "已排除"
     },
     "sourceBreakdown": "知识来源构成",
-    "sourceUnavailable": "当前后端暂未返回来源细分统计",
+    "sourceUnavailable": "暂无来源细分统计",
     "sources": {
       "manual": "手工导入",
       "case": "调查复盘沉淀",

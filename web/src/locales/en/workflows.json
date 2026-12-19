@@ -499,6 +499,18 @@
     "hideWaterfall": "Hide timeline",
     "runsDuration": "Duration & outcome",
     "durationSec": "Duration (s)",
-    "runsUnit": "runs"
+    "runsUnit": "runs",
+    "successRate": "Workflow success rate",
+    "triggerShare": "Trigger source share",
+    "freqFailure": "Frequency × failure rate (recent runs)",
+    "recentRunsAxis": "Recent runs",
+    "failurePctAxis": "Failure rate (%)",
+    "quadrantDetail": "{{runs}} recent · {{failures}} failed/interrupted ({{rate}})",
+    "quadrant": {
+      "highFreqRisky": "High freq · risky",
+      "lowFreqRisky": "Low freq · risky",
+      "highFreqStable": "High freq · stable",
+      "lowFreqStable": "Low freq · stable"
+    }
   }
 }

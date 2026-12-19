@@ -205,6 +205,27 @@ export interface ApprovalLatency {
   p50_exec_ms: number | null;
 }
 
+export interface ApprovalFunnel {
+  requested: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  expired: number;
+  cancelled: number;
+  succeeded: number;
+  failed: number;
+  unknown: number;
+}
+
+export interface RiskSourceCell {
+  risk: Risk | string;
+  source: string;
+  count: number;
+  rejected_count: number;
+  expired_count: number;
+  friction_rate: number;
+}
+
 export interface ApprovalStats {
   days: number;
   daily: ApprovalDailyStat[];
@@ -213,6 +234,8 @@ export interface ApprovalStats {
   top_actions: ApprovalTopAction[];
   top_devices: ApprovalTopDevice[];
   latency: ApprovalLatency;
+  funnel?: ApprovalFunnel;
+  risk_source_matrix?: RiskSourceCell[];
 }
 
 export function useApprovalStats(days: 14 | 30 = 14, enabled = true) {

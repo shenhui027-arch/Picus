@@ -233,6 +233,14 @@
     "modeBreakdown": "Approval mode",
     "avgDuration": "Avg duration",
     "active": "Active",
-    "other": "Other"
+    "other": "Other",
+    "loadedScope": "Scope: {{count}} loaded runs",
+    "funnel": {
+      "title": "Change lifecycle funnel",
+      "created": "Created",
+      "prechecked": "Passed precheck",
+      "executed": "Executed",
+      "failedOrRollback": "Failed / rolled back"
+    }
   }
 }

@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatDateTime, formatPercent, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, Donut, EmptyState, IconButton, LegendItem, PageHeader, PinnedPage, Segmented, SkeletonRows, Spinner, StackBar, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, TrendComboChart, useKept, type ChartSegment, type TrendSeries } from '../../ui';
+import {
+  Ago, Badge, Button, Donut, EmptyState, IconButton, LegendItem, MetricGauge, PageHeader, PinnedPage,
+  RadarCompareChart, Segmented, SkeletonRows, Spinner, StackBar, Switch, Swap, Table, TBody, Td, Th, THead,
+  toast, Tooltip, Tr, TrendComboChart, useKept, type ChartSegment, type RadarDimension, type RadarSeries, type TrendSeries,
+} from '../../ui';
 import { active, useInspectionStats, useRunTask, useTasks, useToggleTask, type Task } from './api';
 import { CountBar, RunButton, useIntervalLabel } from './parts';
 import { ReportDrawer } from './ReportDrawer';
@@ -121,6 +125,37 @@ export function InspectionsPage() {
       { name: t('status.nodata'), type: 'bar', stack: 'checks', tone: 'neutral', data: daily.map(p => p.nodata), barMaxWidth: 16 },
     ];
   }, [stats.data, t]);
+  const radarDimensions = useMemo<RadarDimension[]>(() => [
+    { key: 'pass', label: t('charts.passRate'), max: 100, unit: '%' },
+    { key: 'coverage', label: t('charts.coverage'), max: 100, unit: '%' },
+    { key: 'warn', label: t('status.warn'), max: 100, unit: '%' },
+    { key: 'fail', label: t('status.fail'), max: 100, unit: '%' },
+  ], [t]);
+
+  const radarSeries = useMemo<RadarSeries[]>(() => {
+    const taskStats = stats.data?.tasks ?? [];
+    const byId = new Map(items.map(task => [task.id, task]));
+    const tones = ['accent', 'info', 'ok'] as const;
+    return [...taskStats]
+      .filter(ts => ts.pass + ts.warn + ts.fail + ts.nodata > 0)
+      .sort((a, b) => (b.pass + b.warn + b.fail + b.nodata) - (a.pass + a.warn + a.fail + a.nodata))
+      .slice(0, 3)
+      .map((ts, idx) => {
+        const total = ts.pass + ts.warn + ts.fail + ts.nodata;
+        const judged = ts.pass + ts.warn + ts.fail;
+        const passPct = judged > 0 ? Number(((ts.pass / judged) * 100).toFixed(1)) : null;
+        const covPct = total > 0 ? Number((((total - ts.nodata) / total) * 100).toFixed(1)) : null;
+        const warnPct = judged > 0 ? Number(((ts.warn / judged) * 100).toFixed(1)) : null;
+        const failPct = judged > 0 ? Number(((ts.fail / judged) * 100).toFixed(1)) : null;
+        return {
+          key: String(ts.task_id),
+          name: byId.get(ts.task_id)?.name ?? `#${ts.task_id}`,
+          values: [passPct, covPct, warnPct, failPct],
+          tone: tones[idx % tones.length],
+        };
+      });
+  }, [items, stats.data?.tasks]);
+
   const open = items.find(task => task.id === openID) ?? null;
   const kept = useKept(open);
   const setOpen = (id: number | null) => {
@@ -148,14 +183,15 @@ export function InspectionsPage() {
   const emptyList = Boolean(tasks.data) && items.length === 0;
 
   return (
-    <PinnedPage scroll="card" header={
-      <>
-        <PageHeader
-          title={t('title')}
-          actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
-        />
+    <PinnedPage scroll="page" header={
+      <PageHeader
+        title={t('title')}
+        actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
+      />
+    }>
+      <div className="flex flex-col gap-3">
         {items.length > 0 && (fleetTotal > 0 || stats.data) && (
-          <section className="rounded-[10px] border border-line bg-panel px-3 py-2">
+          <section className="rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               {fleetTotal > 0 && (
                 <>
@@ -200,57 +236,86 @@ export function InspectionsPage() {
                 </div>
               )}
             </div>
-            {trendOpen && stats.data && trendDates.length > 0 && (
-              <div className="mt-3 border-t border-panel-2 pt-3">
-                <TrendComboChart
-                  sourceKey={`inspections-daily-${days}`}
-                  title={t('charts.dailyTrend')}
-                  ariaLabel={t('charts.dailyTrend')}
-                  dates={trendDates}
-                  series={trendSeries}
-                  yAxis={[{ minInterval: 1 }]}
-                  height={185}
-                />
+            {trendOpen && stats.data && (
+              <div className="mt-3 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 lg:grid-cols-[auto_minmax(0,1.4fr)_minmax(0,1fr)]">
+                <div className="flex flex-col items-center justify-center px-2">
+                  <MetricGauge
+                    value={fleetPassRate !== null ? Number((fleetPassRate * 100).toFixed(1)) : null}
+                    min={0}
+                    max={100}
+                    target={95}
+                    unit="%"
+                    size={108}
+                    label={t('charts.globalPassRate')}
+                    bands={[
+                      { from: 0, to: 75, tone: 'bad' },
+                      { from: 75, to: 95, tone: 'warn' },
+                      { from: 95, to: 100, tone: 'ok' },
+                    ]}
+                  />
+                </div>
+                {trendDates.length > 0 && (
+                  <TrendComboChart
+                    sourceKey={`inspections-daily-${days}`}
+                    title={t('charts.dailyTrend')}
+                    ariaLabel={t('charts.dailyTrend')}
+                    dates={trendDates}
+                    series={trendSeries}
+                    yAxis={[{ minInterval: 1 }]}
+                    height={210}
+                  />
+                )}
+                {radarSeries.length > 0 && (
+                  <RadarCompareChart
+                    sourceKey={`inspections-radar-${days}`}
+                    title={t('charts.taskRadar')}
+                    ariaLabel={t('charts.taskRadar')}
+                    dimensions={radarDimensions}
+                    series={radarSeries}
+                    height={220}
+                  />
+                )}
               </div>
             )}
           </section>
         )}
-      </>
-    }>
-      <div className="inspection-list">
-        {tasks.isPending && <SkeletonRows rows={4} label={t('loading')} />}
-        {tasks.isError && !tasks.data && (
-          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
-        )}
-        {tasks.data && items.length === 0 && (
-          <div className="page-enter">
-            <EmptyState
-              icon={<ClipboardCheck size={18} strokeWidth={1.8} />}
-              title={t('list.empty')}
-              action={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
-            >
-              {t('list.emptyHint')}
-            </EmptyState>
+        <section className="ui-list overflow-x-auto">
+          <div className="inspection-list">
+            {tasks.isPending && <SkeletonRows rows={4} label={t('loading')} />}
+            {tasks.isError && !tasks.data && (
+              <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void tasks.refetch()}>{t('retry')}</Button>}>{tasks.error.message}</EmptyState>
+            )}
+            {tasks.data && items.length === 0 && (
+              <div className="page-enter">
+                <EmptyState
+                  icon={<ClipboardCheck size={18} strokeWidth={1.8} />}
+                  title={t('list.empty')}
+                  action={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
+                >
+                  {t('list.emptyHint')}
+                </EmptyState>
+              </div>
+            )}
+            {items.length > 0 && (
+              <Table className="inspection-tasks">
+                <THead>
+                  <Tr>
+                    <Th>{t('list.task')}</Th><Th>{t('list.result')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.nextRun')}</Th>
+                    <Th>{t('list.enabled')}</Th><Th className="text-right">{t('list.actions')}</Th>
+                  </Tr>
+                </THead>
+                <TBody>
+                  {items.map(task => (
+                    <Row
+                      key={task.id} task={task} selected={task.id === openID} canOperate={canOperate} running={isRunning(task)}
+                      onOpen={() => setOpen(task.id)} onRun={() => run(task)} onEdit={() => setEditing({ task, key: Date.now(), open: true })}
+                    />
+                  ))}
+                </TBody>
+              </Table>
+            )}
           </div>
-        )}
-        {items.length > 0 && (
-            <Table className="inspection-tasks">
-              <THead>
-                <Tr>
-                  <Th>{t('list.task')}</Th><Th>{t('list.result')}</Th><Th>{t('list.lastRun')}</Th><Th>{t('list.interval')}</Th><Th>{t('list.nextRun')}</Th>
-                  <Th>{t('list.enabled')}</Th><Th className="text-right">{t('list.actions')}</Th>
-                </Tr>
-              </THead>
-              <TBody>
-                {items.map(task => (
-                  <Row
-                    key={task.id} task={task} selected={task.id === openID} canOperate={canOperate} running={isRunning(task)}
-                    onOpen={() => setOpen(task.id)} onRun={() => run(task)} onEdit={() => setEditing({ task, key: Date.now(), open: true })}
-                  />
-                ))}
-              </TBody>
-            </Table>
-        )}
+        </section>
       </div>
 
       <ReportDrawer

@@ -312,6 +312,17 @@
     "empty": "當前範圍內暫無審計記錄",
     "allUses30d": "圖表視窗：最近 30 天",
     "localFallback": "基於當前已載入全部記錄本地彙總",
-    "truncated": "共 {{total}} 條，圖表僅統計最近 50,000 條"
+    "truncated": "共 {{total}} 條，圖表僅統計最近 50,000 條",
+    "activityHeatmap": "7×24 審計活躍熱力圖",
+    "actorModuleMatrix": "操作者 × 模組 矩陣",
+    "weekdays": {
+      "mon": "週一",
+      "tue": "週二",
+      "wed": "週三",
+      "thu": "週四",
+      "fri": "週五",
+      "sat": "週六",
+      "sun": "週日"
+    }
   }
 }

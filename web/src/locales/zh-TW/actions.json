@@ -520,6 +520,14 @@
     "p50Decide": "審批 P50",
     "p90Decide": "審批 P90",
     "p50Exec": "執行 P50",
-    "other": "其他"
+    "other": "其他",
+    "latencySummary": "響應耗時概覽",
+    "slaTimely": "審批及時率",
+    "riskSourceMatrix": "風險 × 來源 駁回/過期率",
+    "frictionDetail": "總計 {{count}} · 駁回 {{rejected}} · 過期 {{expired}}",
+    "funnel": {
+      "title": "審批轉化漏斗",
+      "requested": "申請總數"
+    }
   }
 }

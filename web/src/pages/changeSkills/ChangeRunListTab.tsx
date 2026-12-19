@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  FunnelChart,
   LegendItem,
   SkeletonRows,
   StackBar,
@@ -20,6 +21,7 @@ import {
   Tr,
   TrendComboChart,
   type ChartSegment,
+  type FunnelStage,
   type TrendSeries,
 } from '../../ui';
 import { formatSpan } from '../investigate/format';
@@ -126,12 +128,32 @@ export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
     { value: agg.group, tone: 'info', label: t('mode.group') },
   ], [agg.group, agg.stepwise, t]);
 
+  const lifecycleStages = useMemo<FunnelStage[]>(() => {
+    if (chartItems.length === 0) return [];
+    const total = chartItems.length;
+    const passedPrecheck = chartItems.filter(r => r.status !== 'precheck_failed' && r.status !== 'prechecking').length;
+    const executed = chartItems.filter(r =>
+      ['running', 'paused', 'unknown', 'failed', 'succeeded', 'rolling_back', 'rollback_failed', 'manual'].includes(r.status),
+    ).length;
+    const succeeded = chartItems.filter(r => r.status === 'succeeded').length;
+    const rolledBackOrFailed = chartItems.filter(r =>
+      ['failed', 'rollback_failed', 'rolling_back', 'precheck_failed'].includes(r.status),
+    ).length;
+    return [
+      { key: 'created', label: t('charts.funnel.created'), value: total, tone: 'info' },
+      { key: 'prechecked', label: t('charts.funnel.prechecked'), value: passedPrecheck, tone: 'accent' },
+      { key: 'executed', label: t('charts.funnel.executed'), value: executed, tone: 'neutral' },
+      { key: 'succeeded', label: t('status.succeeded'), value: succeeded, tone: 'ok' },
+      { key: 'failed', label: t('charts.funnel.failedOrRollback'), value: rolledBackOrFailed, tone: 'bad' },
+    ];
+  }, [chartItems, t]);
+
   const items = list.data?.items ?? [];
 
   return (
     <div className="flex flex-col gap-3">
       {chartItems.length > 0 && (
-        <section className="mx-4 mt-3 flex flex-col gap-3 rounded-[10px] border border-line bg-panel px-4 py-3">
+        <section className="mx-4 mt-3 flex flex-col gap-3 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <div className="flex min-w-[180px] flex-1 flex-col gap-1">
               <div className="flex items-center justify-between text-[11px]">
@@ -147,16 +169,27 @@ export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
                 {t('charts.avgDuration')} <span className="ml-1 tabular-nums text-fg">{formatSpan(agg.avgDurationMs)}</span>
               </Badge>
             )}
+            <span className="text-[11px] text-dim">{t('charts.loadedScope', { count: chartItems.length })}</span>
           </div>
-          <TrendComboChart
-            sourceKey={`change-runs-${revisionId}`}
-            title={t('charts.dailyTrend')}
-            ariaLabel={t('charts.dailyTrend')}
-            dates={agg.dates}
-            series={trendSeries}
-            yAxis={[{ minInterval: 1 }]}
-            height={175}
-          />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <TrendComboChart
+              sourceKey={`change-runs-${revisionId}`}
+              title={t('charts.dailyTrend')}
+              ariaLabel={t('charts.dailyTrend')}
+              dates={agg.dates}
+              series={trendSeries}
+              yAxis={[{ minInterval: 1 }]}
+              height={190}
+            />
+            <FunnelChart
+              sourceKey={`change-runs-funnel-${revisionId}`}
+              title={t('charts.funnel.title')}
+              ariaLabel={t('charts.funnel.title')}
+              stages={lifecycleStages}
+              mode="conversion"
+              height={190}
+            />
+          </div>
         </section>
       )}
       <div className="px-4 pt-3">

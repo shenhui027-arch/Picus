@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, HorizontalBarChart, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
+import { Ago, Badge, gridRow, HorizontalBarChart, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { useApprovalStats, type ActionRequest } from '../actions/api';
@@ -255,6 +255,35 @@ function AutomationActivityPanel({
     return out;
   }, [apprStats.data, dates.length, inspStats.data, t, wfStats.data]);
 
+  const gauges = useMemo(() => {
+    const wfDaily = wfStats.data?.daily ?? [];
+    const wfOk = wfDaily.reduce((s, p) => s + p.succeeded, 0);
+    const wfEnded = wfDaily.reduce((s, p) => s + p.succeeded + p.failed + p.interrupted, 0);
+    const wfRate = wfEnded > 0 ? Number(((wfOk / wfEnded) * 100).toFixed(1)) : null;
+
+    const inspDaily = inspStats.data?.daily ?? [];
+    const inspPass = inspDaily.reduce((s, p) => s + p.pass, 0);
+    const inspJudged = inspDaily.reduce((s, p) => s + p.pass + p.warn + p.fail, 0);
+    const inspRate = inspJudged > 0 ? Number(((inspPass / inspJudged) * 100).toFixed(1)) : null;
+
+    const apprFunnel = apprStats.data?.funnel;
+    const apprDaily = apprStats.data?.daily ?? [];
+    const apprTotal = apprFunnel
+      ? apprFunnel.requested
+      : apprDaily.reduce(
+          (s, p) => s + p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled,
+          0,
+        );
+    const apprExpired = apprFunnel ? apprFunnel.expired : apprDaily.reduce((s, p) => s + p.expired, 0);
+    const apprRate = apprTotal > 0 ? Number((((apprTotal - apprExpired) / apprTotal) * 100).toFixed(1)) : null;
+
+    return [
+      hasWorkflows ? { key: 'wf', label: t('workflows:charts.successRate'), value: wfRate } : null,
+      hasInspections ? { key: 'insp', label: t('inspections:charts.globalPassRate'), value: inspRate } : null,
+      hasApprovals ? { key: 'appr', label: t('actions:charts.slaTimely'), value: apprRate } : null,
+    ].filter((g): g is { key: string; label: string; value: number | null } => g !== null);
+  }, [apprStats.data, hasApprovals, hasInspections, hasWorkflows, inspStats.data, t, wfStats.data]);
+
   if (dates.length === 0 || series.length === 0) return null;
 
   return (
@@ -263,7 +292,29 @@ function AutomationActivityPanel({
       className="col-span-full"
       scrollHeight={false}
     >
-      <div className="px-4 py-3">
+      <div className="flex flex-col gap-3 px-4 py-3">
+        {gauges.length > 0 && (
+          <div className="flex flex-wrap items-center justify-around gap-4 border-b border-panel-2 pb-3">
+            {gauges.map(g => (
+              <MetricGauge
+                key={g.key}
+                value={g.value}
+                min={0}
+                max={100}
+                target={95}
+                unit="%"
+                size={96}
+                strokeWidth={8}
+                label={g.label}
+                bands={[
+                  { from: 0, to: 75, tone: 'bad' },
+                  { from: 75, to: 95, tone: 'warn' },
+                  { from: 95, to: 100, tone: 'ok' },
+                ]}
+              />
+            ))}
+          </div>
+        )}
         <TrendComboChart
           sourceKey="automation-activity-14d"
           dates={dates}

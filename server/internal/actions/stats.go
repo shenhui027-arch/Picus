@@ -40,14 +40,52 @@ type latencyStats struct {
 	P50ExecMS   *int64 `json:"p50_exec_ms"`
 }
 
+type approvalFunnel struct {
+	Requested int `json:"requested"`
+	Pending   int `json:"pending"`
+	Approved  int `json:"approved"`
+	Rejected  int `json:"rejected"`
+	Expired   int `json:"expired"`
+	Cancelled int `json:"cancelled"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Unknown   int `json:"unknown"`
+}
+
+type riskSourceCell struct {
+	Risk          string  `json:"risk"`
+	Source        string  `json:"source"`
+	Count         int     `json:"count"`
+	RejectedCount int     `json:"rejected_count"`
+	ExpiredCount  int     `json:"expired_count"`
+	FrictionRate  float64 `json:"friction_rate"`
+}
+
 type statsResponse struct {
-	Days       int            `json:"days"`
-	Daily      []dailyStat    `json:"daily"`
-	BySource   map[string]int `json:"by_source"`
-	ByRisk     map[string]int `json:"by_risk"`
-	TopActions []actionCount  `json:"top_actions"`
-	TopDevices []deviceCount  `json:"top_devices"`
-	Latency    latencyStats   `json:"latency"`
+	Days             int              `json:"days"`
+	Daily            []dailyStat      `json:"daily"`
+	BySource         map[string]int   `json:"by_source"`
+	ByRisk           map[string]int   `json:"by_risk"`
+	TopActions       []actionCount    `json:"top_actions"`
+	TopDevices       []deviceCount    `json:"top_devices"`
+	Latency          latencyStats     `json:"latency"`
+	Funnel           approvalFunnel   `json:"funnel"`
+	RiskSourceMatrix []riskSourceCell `json:"risk_source_matrix"`
+}
+
+func buildRiskSourceCell(risk, source string, count, rejected, expired int) riskSourceCell {
+	rate := 0.0
+	if count > 0 {
+		rate = float64(rejected+expired) / float64(count)
+	}
+	return riskSourceCell{
+		Risk:          risk,
+		Source:        source,
+		Count:         count,
+		RejectedCount: rejected,
+		ExpiredCount:  expired,
+		FrictionRate:  rate,
+	}
 }
 
 const maxTopApprovalItems = 8
@@ -133,12 +171,13 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		daily[i].Date = label
 	}
 	out := statsResponse{
-		Days:       days,
-		Daily:      daily,
-		BySource:   initialSourceMap(isAdmin),
-		ByRisk:     initialRiskMap(),
-		TopActions: []actionCount{},
-		TopDevices: []deviceCount{},
+		Days:             days,
+		Daily:            daily,
+		BySource:         initialSourceMap(isAdmin),
+		ByRisk:           initialRiskMap(),
+		TopActions:       []actionCount{},
+		TopDevices:       []deviceCount{},
+		RiskSourceMatrix: []riskSourceCell{},
 	}
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 
@@ -288,6 +327,62 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		Scan(&out.Latency.P50DecideMS, &out.Latency.P90DecideMS, &out.Latency.P50ExecMS)
 	if err != nil {
 		return statsResponse{}, fmt.Errorf("query approval latency stats: %w", err)
+	}
+
+	err = m.pool.QueryRow(ctx, `
+		SELECT
+			count(*)::int,
+			count(*) FILTER (WHERE status = 'pending')::int,
+			count(*) FILTER (WHERE status IN ('approved', 'running', 'succeeded', 'failed', 'unknown'))::int,
+			count(*) FILTER (WHERE status = 'rejected')::int,
+			count(*) FILTER (WHERE status = 'expired')::int,
+			count(*) FILTER (WHERE status = 'cancelled')::int,
+			count(*) FILTER (WHERE status = 'succeeded')::int,
+			count(*) FILTER (WHERE status = 'failed')::int,
+			count(*) FILTER (WHERE status = 'unknown')::int
+		FROM approval_requests
+		WHERE created_at >= $1 AND created_at < $2
+		  AND ($3::boolean OR source <> 'managed')`, windowStart, windowEnd, isAdmin).
+		Scan(
+			&out.Funnel.Requested,
+			&out.Funnel.Pending,
+			&out.Funnel.Approved,
+			&out.Funnel.Rejected,
+			&out.Funnel.Expired,
+			&out.Funnel.Cancelled,
+			&out.Funnel.Succeeded,
+			&out.Funnel.Failed,
+			&out.Funnel.Unknown,
+		)
+	if err != nil {
+		return statsResponse{}, fmt.Errorf("query approval funnel stats: %w", err)
+	}
+
+	rsRows, err := m.pool.Query(ctx, `
+		SELECT risk, source, count(*)::int,
+			count(*) FILTER (WHERE status = 'rejected')::int,
+			count(*) FILTER (WHERE status = 'expired')::int
+		FROM approval_requests
+		WHERE created_at >= $1 AND created_at < $2
+		  AND ($3::boolean OR source <> 'managed')
+		GROUP BY risk, source
+		ORDER BY risk ASC, source ASC`, windowStart, windowEnd, isAdmin)
+	if err != nil {
+		return statsResponse{}, fmt.Errorf("query approval risk-source matrix: %w", err)
+	}
+	defer rsRows.Close()
+	for rsRows.Next() {
+		var risk, source string
+		var count, rejected, expired int
+		if err := rsRows.Scan(&risk, &source, &count, &rejected, &expired); err != nil {
+			return statsResponse{}, fmt.Errorf("scan approval risk-source cell: %w", err)
+		}
+		if allowManagedSource(source, isAdmin) {
+			out.RiskSourceMatrix = append(out.RiskSourceMatrix, buildRiskSourceCell(risk, source, count, rejected, expired))
+		}
+	}
+	if err := rsRows.Err(); err != nil {
+		return statsResponse{}, fmt.Errorf("iterate approval risk-source matrix: %w", err)
 	}
 	return out, nil
 }

@@ -66,16 +66,14 @@ export function KnowledgeListPage() {
   const items = list.data?.items ?? [];
   const filtered = type !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
   const viewMode = view === 'cards' || view === 'table' ? view : page === 1 && total <= 12 ? 'cards' : 'table';
-  const useCardGrid = !list.isError && !list.isPending && items.length > 0 && viewMode === 'cards';
   const pagination = !list.isError && !list.isPending && items.length > 0 && total > 0 ? (
     <Pagination page={page} pageSize={listPageSize} total={total} onPage={setPage} />
   ) : undefined;
 
   return (
     <PinnedPage
-      scroll={useCardGrid ? 'page' : 'card'}
+      scroll="page"
       scrollKey={`${page}:${type}:${q}:${attrs.service}:${attrs.environment}`}
-      footer={!useCardGrid ? pagination : undefined}
       header={
         <>
       <PageHeader
@@ -138,8 +136,6 @@ export function KnowledgeListPage() {
         </div>
       )}
 
-      <VectorIndexPanel hideOff={!stats.isError} />
-
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex w-full flex-wrap items-center gap-2 sm:contents">
           <FilterSelect<DocType | ''>
@@ -201,23 +197,26 @@ export function KnowledgeListPage() {
         </>
       }
     >
-      <div role="region" aria-label={t('list.listLabel')} className={`motion-base transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+      <div role="region" aria-label={t('list.listLabel')} className={`flex flex-col gap-3 motion-base transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+        <VectorIndexPanel hideOff={!stats.isError} />
         {list.isError && !list.data ? (
-          <EmptyState tone="bad" title={list.error.message} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>} />
+          <div className="ui-list"><EmptyState tone="bad" title={list.error.message} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>} /></div>
         ) : list.isPending ? (
-          <RowsSkeleton />
+          <div className="ui-list"><RowsSkeleton /></div>
         ) : items.length === 0 ? (
-          filtered ? (
-            <EmptyState
-              title={t('list.empty.filtered')}
-              action={<Button onClick={() => { setInput(''); setParams(current => withParams(current, { q: '', page: '', type: '', service: '', environment: '' })); }}>{t('docs.empty.clearType')}</Button>}
-            />
-          ) : (
-            <EmptyState
-              title={canImport ? t('list.empty.none') : t('list.empty.noneNoAccess')}
-              action={canImport ? <Button onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
-            />
-          )
+          <div className="ui-list">
+            {filtered ? (
+              <EmptyState
+                title={t('list.empty.filtered')}
+                action={<Button onClick={() => { setInput(''); setParams(current => withParams(current, { q: '', page: '', type: '', service: '', environment: '' })); }}>{t('docs.empty.clearType')}</Button>}
+              />
+            ) : (
+              <EmptyState
+                title={canImport ? t('list.empty.none') : t('list.empty.noneNoAccess')}
+                action={canImport ? <Button onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined}
+              />
+            )}
+          </div>
         ) : viewMode === 'cards' ? (
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
@@ -276,50 +275,55 @@ export function KnowledgeListPage() {
             {total > listPageSize && <div className="overflow-hidden rounded-[10px] border border-line bg-panel [&>nav]:border-t-0">{pagination}</div>}
           </div>
         ) : (
-          <Table className="min-w-[820px]">
-              <THead>
-                <Tr>
-                  <Th className="text-left">{t('list.columns.title')}</Th>
-                  <Th>{t('list.columns.type')}</Th>
-                  <Th>{t('list.columns.source')}</Th>
-                  <Th>{t('list.columns.owner')}</Th>
-                  <Th className="pr-5 text-right">{t('list.columns.updated')}</Th>
-                  <Th>{t('list.columns.status')}</Th>
-                  {canDelete && <Th>{t('list.columns.actions')}</Th>}
-                </Tr>
-              </THead>
-              <TBody>
-                {items.map(doc => (
-                  <Tr key={doc.id}>
-                    <Td className="py-2">
-                      <Link to={`/knowledge/documents/${doc.id}`} state={documentState} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
-                      <span className="block break-all font-mono text-xs leading-[18px] text-dim">
-                        {doc.path}
-                        <AttrTags doc={doc} />
-                        {doc.incident_id != null && (
-                          <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}?report=${doc.report_id}#investigation` : postmortemPath(doc.incident_id, doc.postmortem_id)} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
-                        )}
-                      </span>
-                    </Td>
-                    <Td className="py-2"><TypeBadge type={doc.type} /></Td>
-                    <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
-                    <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
-                    <Td className="whitespace-nowrap py-2 pr-5 text-right tabular-nums text-muted">{date.day(doc.updated_at)}</Td>
-                    <Td className="py-2">
-                      <span className="flex flex-wrap items-center gap-1">
-                        <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill>
-                        {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
-                      </span>
-                    </Td>
-                    {canDelete && (
-                      <Td className="py-2">
-                        {doc.repo_id == null && <IconButton tone="danger" label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}><Trash2 size={15} aria-hidden /></IconButton>}
-                      </Td>
-                    )}
+          <div className="flex flex-col gap-3">
+            <div className="ui-list overflow-x-auto">
+              <Table className="min-w-[820px]">
+                <THead>
+                  <Tr>
+                    <Th className="text-left">{t('list.columns.title')}</Th>
+                    <Th>{t('list.columns.type')}</Th>
+                    <Th>{t('list.columns.source')}</Th>
+                    <Th>{t('list.columns.owner')}</Th>
+                    <Th className="pr-5 text-right">{t('list.columns.updated')}</Th>
+                    <Th>{t('list.columns.status')}</Th>
+                    {canDelete && <Th>{t('list.columns.actions')}</Th>}
                   </Tr>
-                ))}
-              </TBody>
-          </Table>
+                </THead>
+                <TBody>
+                  {items.map(doc => (
+                    <Tr key={doc.id}>
+                      <Td className="py-2">
+                        <Link to={`/knowledge/documents/${doc.id}`} state={documentState} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
+                        <span className="block break-all font-mono text-xs leading-[18px] text-dim">
+                          {doc.path}
+                          <AttrTags doc={doc} />
+                          {doc.incident_id != null && (
+                            <> · <Link to={doc.report_id ? `/incidents/${doc.incident_id}?report=${doc.report_id}#investigation` : postmortemPath(doc.incident_id, doc.postmortem_id)} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{doc.report_id ? t('list.report', { id: doc.report_id }) : t('list.incident', { id: doc.incident_id })}</Link></>
+                          )}
+                        </span>
+                      </Td>
+                      <Td className="py-2"><TypeBadge type={doc.type} /></Td>
+                      <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
+                      <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
+                      <Td className="whitespace-nowrap py-2 pr-5 text-right tabular-nums text-muted">{date.day(doc.updated_at)}</Td>
+                      <Td className="py-2">
+                        <span className="flex flex-wrap items-center gap-1">
+                          <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill>
+                          {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
+                        </span>
+                      </Td>
+                      {canDelete && (
+                        <Td className="py-2">
+                          {doc.repo_id == null && <IconButton tone="danger" label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}><Trash2 size={15} aria-hidden /></IconButton>}
+                        </Td>
+                      )}
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
+            {total > listPageSize && <div className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel [&>nav]:border-t-0">{pagination}</div>}
+          </div>
         )}
       </div>
 

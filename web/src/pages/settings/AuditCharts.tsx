@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { api, ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
-  HorizontalBarChart, IconButton, Panel, TrendComboChart,
-  type HorizontalBarItem, type Tone, type TrendSeries,
+  HorizontalBarChart, IconButton, MatrixHeatmapChart, Panel, TrendComboChart,
+  type HorizontalBarItem, type MatrixHeatmapCell, type Tone, type TrendSeries,
 } from '../../ui';
 import type { AuditRange, AuditRow } from './api';
 
@@ -25,6 +25,18 @@ export interface AuditCountItem {
   count: number;
 }
 
+export interface AuditHeatCell {
+  dow: number;
+  hour: number;
+  count: number;
+}
+
+export interface AuditActorModuleCell {
+  actor: string;
+  module: string;
+  count: number;
+}
+
 export interface AuditSummary {
   range: AuditSummaryRange;
   total: number;
@@ -35,10 +47,14 @@ export interface AuditSummary {
   actors: AuditCountItem[];
   actions: AuditCountItem[];
   sources: AuditCountItem[];
+  activity_heatmap?: AuditHeatCell[];
+  actor_module_matrix?: AuditActorModuleCell[];
 }
 
 const maxVisibleModules = 6;
 const moduleTones: Tone[] = ['accent', 'info', 'ok', 'warn', 'bad', 'neutral'];
+const hourLabels = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
+const weekdayKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -121,6 +137,8 @@ export function deriveAuditSummaryFromRows(
   const actorCounts = new Map<string, number>();
   const actionCounts = new Map<string, number>();
   const sourceCounts = new Map<string, number>();
+  const heatCounts = new Map<string, number>();
+  const actorModCounts = new Map<string, number>();
 
   for (const row of rows) {
     const ts = Date.parse(row.at);
@@ -131,9 +149,31 @@ export function deriveAuditSummaryFromRows(
     buckets[idx].total += 1;
     buckets[idx].by_module[mod] = (buckets[idx].by_module[mod] ?? 0) + 1;
     modCounts.set(mod, (modCounts.get(mod) ?? 0) + 1);
-    if (row.actor) actorCounts.set(row.actor, (actorCounts.get(row.actor) ?? 0) + 1);
+    if (row.actor) {
+      actorCounts.set(row.actor, (actorCounts.get(row.actor) ?? 0) + 1);
+      const amKey = `${row.actor}\0${mod}`;
+      actorModCounts.set(amKey, (actorModCounts.get(amKey) ?? 0) + 1);
+    }
     if (row.action) actionCounts.set(row.action, (actionCounts.get(row.action) ?? 0) + 1);
     if (row.source) sourceCounts.set(row.source, (sourceCounts.get(row.source) ?? 0) + 1);
+    const d = new Date(ts);
+    const dow = (d.getDay() + 6) % 7;
+    const hour = d.getHours();
+    heatCounts.set(`${dow}:${hour}`, (heatCounts.get(`${dow}:${hour}`) ?? 0) + 1);
+  }
+
+  const topActors = topN(actorCounts, 8);
+  const topActorSet = new Set(topActors.map(a => a.key));
+  const activity_heatmap: AuditHeatCell[] = [];
+  for (let dow = 0; dow < 7; dow++) {
+    for (let hour = 0; hour < 24; hour++) {
+      activity_heatmap.push({ dow, hour, count: heatCounts.get(`${dow}:${hour}`) ?? 0 });
+    }
+  }
+  const actor_module_matrix: AuditActorModuleCell[] = [];
+  for (const [k, count] of actorModCounts) {
+    const [act, module] = k.split('\0');
+    if (topActorSet.has(act)) actor_module_matrix.push({ actor: act, module, count });
   }
 
   return {
@@ -143,9 +183,11 @@ export function deriveAuditSummaryFromRows(
     bucket_unit: unit,
     modules: topN(modCounts, modCounts.size).map(m => m.key),
     buckets,
-    actors: topN(actorCounts, 8),
+    actors: topActors,
     actions: topN(actionCounts, 8),
     sources: topN(sourceCounts, 8),
+    activity_heatmap,
+    actor_module_matrix,
   };
 }
 
@@ -243,6 +285,37 @@ export function AuditCharts({
     [summary],
   );
 
+  const dayLabels = useMemo(() => weekdayKeys.map(k => t(`summary.weekdays.${k}`)), [t]);
+
+  const activityCells = useMemo<MatrixHeatmapCell[]>(() => {
+    const heat = summary?.activity_heatmap ?? [];
+    if (!heat.some(c => c.count > 0)) return [];
+    return heat.map(c => ({ x: c.hour, y: c.dow, value: c.count }));
+  }, [summary?.activity_heatmap]);
+
+  const actorModuleMatrix = useMemo(() => {
+    const rows = summary?.actor_module_matrix ?? [];
+    if (rows.length === 0) return null;
+    const actors = (summary?.actors ?? [])
+      .map(a => a.key)
+      .filter(actor => rows.some(r => r.actor === actor));
+    const yActors = actors.length > 0 ? actors : [...new Set(rows.map(r => r.actor))];
+    const modTotals = new Map<string, number>();
+    for (const r of rows) modTotals.set(r.module, (modTotals.get(r.module) ?? 0) + r.count);
+    const xModules = [...modTotals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8).map(([m]) => m);
+    const xIdx = new Map(xModules.map((m, i) => [m, i]));
+    const yIdx = new Map(yActors.map((a, i) => [a, i]));
+    const cells: MatrixHeatmapCell[] = [];
+    for (const r of rows) {
+      const xi = xIdx.get(r.module);
+      const yi = yIdx.get(r.actor);
+      if (xi === undefined || yi === undefined) continue;
+      cells.push({ x: xi, y: yi, value: r.count });
+    }
+    if (cells.length === 0) return null;
+    return { xLabels: xModules, yLabels: yActors, cells };
+  }, [summary?.actor_module_matrix, summary?.actors]);
+
   if (isNotFound && !fallback) return null;
   if (query.isError && !summary) return null;
   if (!summary && query.isPending) return null;
@@ -311,6 +384,43 @@ export function AuditCharts({
               />
             )}
           </div>
+          {(activityCells.length > 0 || actorModuleMatrix) && (
+            <div className="grid gap-4 border-t border-panel-2 pt-3 @3xl:grid-cols-2">
+              {activityCells.length > 0 && (
+                <div className={!actorModuleMatrix ? '@3xl:col-span-2' : ''}>
+                  <MatrixHeatmapChart
+                    sourceKey={`audit-activity-heat-${effectiveRange}-${actor}-${action}`}
+                    title={t('summary.activityHeatmap')}
+                    ariaLabel={t('summary.activityHeatmap')}
+                    xLabels={hourLabels}
+                    yLabels={dayLabels}
+                    cells={activityCells}
+                    mode="continuous"
+                    height={240}
+                  />
+                </div>
+              )}
+              {actorModuleMatrix && (
+                <div className={activityCells.length === 0 ? '@3xl:col-span-2' : ''}>
+                  <MatrixHeatmapChart
+                    sourceKey={`audit-actor-module-${effectiveRange}-${actor}-${action}`}
+                    title={t('summary.actorModuleMatrix')}
+                    ariaLabel={t('summary.actorModuleMatrix')}
+                    xLabels={actorModuleMatrix.xLabels}
+                    yLabels={actorModuleMatrix.yLabels}
+                    cells={actorModuleMatrix.cells}
+                    mode="continuous"
+                    showValues
+                    height={Math.max(200, actorModuleMatrix.yLabels.length * 28 + 84)}
+                    onCellClick={(_x, y) => {
+                      const pickedActor = actorModuleMatrix.yLabels[y];
+                      if (pickedActor) onSelectActor(pickedActor);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </Panel>

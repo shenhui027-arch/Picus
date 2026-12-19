@@ -58,13 +58,36 @@ func TestBuildAndSummarizeAuditBuckets(t *testing.T) {
 	}
 
 	unit, defs := buildAuditBuckets(now, loc, "7d")
-	entries := []auth.AuditEntry{
-		{ID: 1, At: defs[0].start.Add(time.Hour), Actor: "admin", Action: "llm.model.update", Source: "10.0.0.1"},
-		{ID: 2, At: defs[0].start.Add(2 * time.Hour), Actor: "admin", Action: "llm.provider.test", Source: "10.0.0.1"},
-		{ID: 3, At: defs[6].start.Add(3 * time.Hour), Actor: "alice", Action: "login", Source: "10.0.0.2"},
-		{ID: 4, At: defs[0].start.Add(-time.Minute), Actor: "old", Action: "user.create", Source: "10.0.0.9"},
+	slots := buildAuditHeatSlots(defs[0].start, defs[len(defs)-1].end, loc)
+	if len(slots) != 7*24 {
+		t.Fatalf("heat slot count = %d, want %d", len(slots), 7*24)
 	}
-	res := summarizeAuditEntries("7d", unit, defs, entries)
+	// 2026-12-13 is Sunday -> dow 6 (Mon=0..Sun=6)
+	if slots[0].DOW != 6 || slots[0].Hour != 0 {
+		t.Fatalf("first heat slot = (%d, %d), want (6, 0)", slots[0].DOW, slots[0].Hour)
+	}
+	for i := 1; i < len(slots); i++ {
+		if !slots[i].Start.Equal(slots[i-1].End) {
+			t.Fatalf("heat slot discontinuity at %d", i)
+		}
+	}
+
+	res := assembleAuditSummary("7d", unit, defs, auth.AuditSummaryData{
+		Total: 3,
+		Buckets: []auth.AuditBucketAgg{
+			{Index: 0, Module: "llm", Count: 2},
+			{Index: 6, Module: "login", Count: 1},
+		},
+		Modules:     []auth.AuditCount{{Key: "llm", Count: 2}, {Key: "login", Count: 1}},
+		Actors:      []auth.AuditCount{{Key: "admin", Count: 2}, {Key: "alice", Count: 1}},
+		Actions:     []auth.AuditCount{{Key: "llm.model.update", Count: 1}, {Key: "llm.provider.test", Count: 1}, {Key: "login", Count: 1}},
+		Sources:     []auth.AuditCount{{Key: "10.0.0.1", Count: 2}, {Key: "10.0.0.2", Count: 1}},
+		Heatmap:     []auth.AuditHeatCell{{DOW: 6, Hour: 1, Count: 2}},
+		ActorModule: []auth.AuditActorModuleCell{{Actor: "admin", Module: "llm", Count: 2}},
+	})
+	if res.Truncated || res.Total != 3 {
+		t.Fatalf("unexpected total/truncated: %d %v", res.Total, res.Truncated)
+	}
 	if res.Buckets[0].Total != 2 || res.Buckets[0].ByModule["llm"] != 2 {
 		t.Fatalf("bucket 0 mismatch: %+v", res.Buckets[0])
 	}
@@ -82,6 +105,12 @@ func TestBuildAndSummarizeAuditBuckets(t *testing.T) {
 	}
 	if len(res.Sources) != 2 || res.Sources[0].Key != "10.0.0.1" || res.Sources[0].Count != 2 {
 		t.Fatalf("unexpected sources: %+v", res.Sources)
+	}
+	if len(res.ActivityHeatmap) != 168 || res.ActivityHeatmap[6*24+1].Count != 2 {
+		t.Fatalf("unexpected heatmap: len=%d target=%+v", len(res.ActivityHeatmap), res.ActivityHeatmap[6*24+1])
+	}
+	if len(res.ActorModuleMatrix) != 1 || res.ActorModuleMatrix[0].Actor != "admin" {
+		t.Fatalf("unexpected actor-module matrix: %+v", res.ActorModuleMatrix)
 	}
 	if got := actionModulePrefix(".leading"); got != "other" {
 		t.Fatalf("actionModulePrefix(.leading) = %q, want other", got)

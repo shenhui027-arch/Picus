@@ -491,6 +491,18 @@
     "hideWaterfall": "收起時間線",
     "runsDuration": "耗時與結果",
     "durationSec": "耗時 (s)",
-    "runsUnit": "次"
+    "runsUnit": "次",
+    "successRate": "工作流成功率",
+    "triggerShare": "觸發來源佔比",
+    "freqFailure": "執行頻率 × 失敗率（近期執行）",
+    "recentRunsAxis": "近期執行次數",
+    "failurePctAxis": "失敗率 (%)",
+    "quadrantDetail": "近期 {{runs}} 次 · 失敗/中斷 {{failures}} 次（{{rate}}）",
+    "quadrant": {
+      "highFreqRisky": "高頻高風險",
+      "lowFreqRisky": "低頻異常",
+      "highFreqStable": "高頻穩定",
+      "lowFreqStable": "低頻穩定"
+    }
   }
 }

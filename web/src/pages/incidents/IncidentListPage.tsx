@@ -421,14 +421,16 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   );
 
   const paged = !settingViews.includes(view) && total > size;
+  const pageScroll = inConfig || view === 'incidents' || view === 'alerts';
+  const pagination = paged ? <Pagination page={page} pageSize={size} total={total} onPage={value => update({ page: String(value) })} /> : undefined;
 
   return (
     <Tabs className="incident-list flex min-h-0 flex-col md:h-full" value={view} onValueChange={value => update({ view: value, page: '' })}>
       <PinnedPage
-        scroll={inConfig ? 'page' : 'card'}
-        fill={paged}
+        scroll={pageScroll ? 'page' : 'card'}
+        fill={!pageScroll && paged}
         scrollKey={isActions ? JSON.stringify([view, page, actionStatus, owner, exactOwner, ownerKind, ownerUserId, service, dateField, dateFrom, dateTo]) : `${view}:${page}`}
-        footer={paged && <Pagination page={page} pageSize={size} total={total} onPage={value => update({ page: String(value) })} />}
+        footer={!pageScroll ? pagination : undefined}
         header={(
           <>
             <PageHeader
@@ -502,95 +504,105 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
         )}
       >
         <TabsContent value="incidents" className="@container page-enter !pt-0">
-          <>
+          <div className="flex flex-col gap-3">
             <IncidentTrendsStrip
               groups={listed?.items}
               total={listed?.total ?? 0}
               activeSeverity={severity}
               onSeveritySelect={value => update({ severity: value, page: '' })}
             />
-            {(groups.isPending || (groups.isPlaceholderData && !groups.data?.total)) && <SkeletonRows rows={3} label={t('list.loading')} />}
-            {groups.isError && !groups.data && (
-              <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
-            )}
-            {groups.isError && groups.data && (
-              <StaleStrip message={t('list.stale')} onRetry={() => void groups.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
-            )}
-            {calm && (
-              <>
-                <div className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-panel-2/40 px-4 py-2.5 text-[13px] text-muted">
-                  <History size={15} aria-hidden className="shrink-0" />
-                  <span className="font-medium text-fg">{t('list.calm')}</span>
-                  {(recent.data?.total ?? 0) > 0 && (
-                    <>
-                      <span className="text-xs text-dim">· {t('list.calmHint')}</span>
-                      <Button size="sm" variant="ghost" className="ml-auto" onClick={() => update({ status: 'all', page: '' })}>{t('list.showAll')}</Button>
-                    </>
+            <section className="ui-list overflow-x-auto">
+              {(groups.isPending || (groups.isPlaceholderData && !groups.data?.total)) && <SkeletonRows rows={3} label={t('list.loading')} />}
+              {groups.isError && !groups.data && (
+                <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
+              )}
+              {groups.isError && groups.data && (
+                <StaleStrip message={t('list.stale')} onRetry={() => void groups.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
+              )}
+              {calm && (
+                <>
+                  <div className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-panel-2/40 px-4 py-2.5 text-[13px] text-muted">
+                    <History size={15} aria-hidden className="shrink-0" />
+                    <span className="font-medium text-fg">{t('list.calm')}</span>
+                    {(recent.data?.total ?? 0) > 0 && (
+                      <>
+                        <span className="text-xs text-dim">· {t('list.calmHint')}</span>
+                        <Button size="sm" variant="ghost" className="ml-auto" onClick={() => update({ status: 'all', page: '' })}>{t('list.showAll')}</Button>
+                      </>
+                    )}
+                  </div>
+                  {recent.data?.total === 0 && <EmptyState icon={<History size={20} />} title={t('list.empty')} />}
+                  {recent.isPending && <SkeletonRows rows={3} label={t('list.loading')} />}
+                  {recent.isError && !recent.data && (
+                    <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void recent.refetch()}>{t('list.retry')}</Button>}>{recent.error.message}</EmptyState>
                   )}
-                </div>
-                {recent.data?.total === 0 && <EmptyState icon={<History size={20} />} title={t('list.empty')} />}
-                {recent.isPending && <SkeletonRows rows={3} label={t('list.loading')} />}
-                {recent.isError && !recent.data && (
-                  <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void recent.refetch()}>{t('list.retry')}</Button>}>{recent.error.message}</EmptyState>
-                )}
-                {recent.isError && recent.data && (
-                  <StaleStrip message={t('list.stale')} onRetry={() => void recent.refetch()} retryLabel={t('list.retry')} />
-                )}
-              </>
+                  {recent.isError && recent.data && (
+                    <StaleStrip message={t('list.stale')} onRetry={() => void recent.refetch()} retryLabel={t('list.retry')} />
+                  )}
+                </>
+              )}
+              {!calm && !groups.isPlaceholderData && groups.data?.total === 0 && (
+                filtered
+                  ? <EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
+                  : <EmptyState icon={<History size={20} />} title={t('list.empty')} />
+              )}
+              {listed && listed.total > 0 && (
+                <Table className="incident-table incident-groups" busy={calm ? recent.isPlaceholderData : groups.isPlaceholderData} aria-label={t(calm ? 'list.recent' : 'views.incidents')}>
+                  <THead>
+                    <Tr>
+                      <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
+                      <Th>{t(calm ? 'list.recent' : 'list.columns.incident')}</Th>
+                      <Th align="center" className={cx(wide, 'incident-state-col')}>{t('list.columns.groupStatus')}</Th>
+                      <Th align="center" className={cx(wide, 'incident-review-col')}>{t('list.columns.investigation')}</Th>
+                      <Th className={cx(wide, 'incident-time-col text-right')}>{t('list.columns.duration')}</Th>
+                      <Th className={cx(wide, 'incident-owner-col text-right')}>{t('list.columns.assignee')}</Th>
+                    </Tr>
+                  </THead>
+                  <TBody>{listed.items.flatMap(rows)}</TBody>
+                </Table>
+              )}
+            </section>
+            {paged && view === 'incidents' && (
+              <div className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel [&>nav]:border-t-0">{pagination}</div>
             )}
-            {!calm && !groups.isPlaceholderData && groups.data?.total === 0 && (
-              filtered
-                ? <EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
-                : <EmptyState icon={<History size={20} />} title={t('list.empty')} />
-            )}
-            {listed && listed.total > 0 && (
-              <Table className="incident-table incident-groups" busy={calm ? recent.isPlaceholderData : groups.isPlaceholderData} aria-label={t(calm ? 'list.recent' : 'views.incidents')}>
-                <THead>
-                  <Tr>
-                    <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
-                    <Th>{t(calm ? 'list.recent' : 'list.columns.incident')}</Th>
-                    <Th align="center" className={cx(wide, 'incident-state-col')}>{t('list.columns.groupStatus')}</Th>
-                    <Th align="center" className={cx(wide, 'incident-review-col')}>{t('list.columns.investigation')}</Th>
-                    <Th className={cx(wide, 'incident-time-col text-right')}>{t('list.columns.duration')}</Th>
-                    <Th className={cx(wide, 'incident-owner-col text-right')}>{t('list.columns.assignee')}</Th>
-                  </Tr>
-                </THead>
-                <TBody>{listed.items.flatMap(rows)}</TBody>
-              </Table>
-            )}
-          </>
+          </div>
         </TabsContent>
         <TabsContent value="alerts" className="@container page-enter !pt-0">
-          <>
+          <div className="flex flex-col gap-3">
             <AlertStormStrip />
-            {(alerts.isPending || (alerts.isPlaceholderData && !alerts.data?.total)) && <SkeletonRows rows={3} label={t('alerts.loading')} />}
-            {alerts.isError && !alerts.data && (
-              <EmptyState tone="bad" title={t('alerts.failed')} action={<Button size="sm" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>}>{alerts.error.message}</EmptyState>
+            <section className="ui-list overflow-x-auto">
+              {(alerts.isPending || (alerts.isPlaceholderData && !alerts.data?.total)) && <SkeletonRows rows={3} label={t('alerts.loading')} />}
+              {alerts.isError && !alerts.data && (
+                <EmptyState tone="bad" title={t('alerts.failed')} action={<Button size="sm" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>}>{alerts.error.message}</EmptyState>
+              )}
+              {alerts.isError && alerts.data && (
+                <StaleStrip message={t('list.stale')} onRetry={() => void alerts.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
+              )}
+              {!alerts.isPlaceholderData && alerts.data?.total === 0 && (
+                severity !== ''
+                  ? <EmptyState icon={<Search size={20} />} title={t('alerts.emptyFiltered')} action={<Button size="sm" onClick={() => update({ severity: '', page: '' })}>{t('alerts.showAll')}</Button>} />
+                  : <EmptyState icon={<BellOff size={20} />} title={t('alerts.empty')} action={<Button size="sm" onClick={() => update({ view: 'incidents', status: 'all', page: '' })}>{t('list.showAll')}</Button>}>{t('alerts.emptyHint')}</EmptyState>
+              )}
+              {alerts.data && alerts.data.total > 0 && (
+                <Table className="incident-table incident-active-alerts" busy={alerts.isPlaceholderData} aria-label={t('views.alerts')}>
+                  <THead>
+                    <Tr>
+                      <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
+                      <Th>{t('alerts.columns.title')}</Th>
+                      <Th align="center" className={cx(wide, 'incident-alert-status-col')}>{t('list.columns.status')}</Th>
+                      <Th className={cx(wide, 'incident-trigger-col text-right')}>{t('alerts.columns.triggers')}</Th>
+                      <Th className={cx(wide, 'incident-time-col text-right')}>{t('alerts.columns.lastTriggered')}</Th>
+                      <Th className={cx(wide, 'incident-fault-col')}>{t('alerts.columns.relatedFault')}</Th>
+                    </Tr>
+                  </THead>
+                  <TBody>{alerts.data.items.map(alertRow)}</TBody>
+                </Table>
+              )}
+            </section>
+            {paged && view === 'alerts' && (
+              <div className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel [&>nav]:border-t-0">{pagination}</div>
             )}
-            {alerts.isError && alerts.data && (
-              <StaleStrip message={t('list.stale')} onRetry={() => void alerts.refetch()} retryLabel={t('list.retry')} className="rounded-none border-x-0 border-t-0" />
-            )}
-            {!alerts.isPlaceholderData && alerts.data?.total === 0 && (
-              severity !== ''
-                ? <EmptyState icon={<Search size={20} />} title={t('alerts.emptyFiltered')} action={<Button size="sm" onClick={() => update({ severity: '', page: '' })}>{t('alerts.showAll')}</Button>} />
-                : <EmptyState icon={<BellOff size={20} />} title={t('alerts.empty')} action={<Button size="sm" onClick={() => update({ view: 'incidents', status: 'all', page: '' })}>{t('list.showAll')}</Button>}>{t('alerts.emptyHint')}</EmptyState>
-            )}
-            {alerts.data && alerts.data.total > 0 && (
-              <Table className="incident-table incident-active-alerts" busy={alerts.isPlaceholderData} aria-label={t('views.alerts')}>
-                <THead>
-                  <Tr>
-                    <Th align="center" className={cx(wide, 'incident-level-col')}>{t('list.columns.severity')}</Th>
-                    <Th>{t('alerts.columns.title')}</Th>
-                    <Th align="center" className={cx(wide, 'incident-alert-status-col')}>{t('list.columns.status')}</Th>
-                    <Th className={cx(wide, 'incident-trigger-col text-right')}>{t('alerts.columns.triggers')}</Th>
-                    <Th className={cx(wide, 'incident-time-col text-right')}>{t('alerts.columns.lastTriggered')}</Th>
-                    <Th className={cx(wide, 'incident-fault-col')}>{t('alerts.columns.relatedFault')}</Th>
-                  </Tr>
-                </THead>
-                <TBody>{alerts.data.items.map(alertRow)}</TBody>
-              </Table>
-            )}
-          </>
+          </div>
         </TabsContent>
         <TabsContent value="actions" className="@container page-enter !pt-0">
           {isActions && (mine && !username

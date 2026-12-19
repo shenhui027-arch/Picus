@@ -282,6 +282,35 @@ export interface NoisyRuleRow {
   suppressed: number;
 }
 
+export interface IncidentFunnel {
+  generations: number;
+  cycles: number;
+  incidents: number;
+  fault_groups: number;
+  investigated: number;
+  human_confirmed: number;
+  postmortems: number;
+}
+
+export interface StormHeatmapCell {
+  dow: number;
+  hour: number;
+  count: number;
+}
+
+export interface FlappingRuleRow {
+  rule: string;
+  avg_trigger_count: number;
+  suppressed_ratio: number;
+  incident_count: number;
+}
+
+export interface ShadowRuleRow {
+  rule: string;
+  firings: number;
+  median_duration_seconds: number | null;
+}
+
 export interface IncidentSummary {
   days: number;
   timezone: string;
@@ -295,6 +324,10 @@ export interface IncidentSummary {
   top_services: ServiceSummaryRow[];
   alerts_daily: AlertStormPoint[];
   top_rules: NoisyRuleRow[];
+  funnel?: IncidentFunnel;
+  storm_heatmap?: StormHeatmapCell[];
+  flapping_rules?: FlappingRuleRow[];
+  shadow_rules?: ShadowRuleRow[];
 }
 
 export type SummaryDays = 7 | 14 | 30;

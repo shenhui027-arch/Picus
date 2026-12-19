@@ -248,6 +248,13 @@
       "calls": "Calls",
       "p95": "P95 latency"
     },
-    "toolDetail": "Calls {{calls}} · Errors {{errors}} · Avg {{avg}} · P95 {{p95}}"
+    "toolDetail": "Calls {{calls}} · Errors {{errors}} · Avg {{avg}} · P95 {{p95}}",
+    "quadrantTitle": "Calls × P95 latency (bubble size = errors)",
+    "quadrant": {
+      "hotSlow": "High calls · slow",
+      "coldSlow": "Low calls · slow",
+      "hotFast": "High calls · fast",
+      "coldFast": "Low calls · fast"
+    }
   }
 }

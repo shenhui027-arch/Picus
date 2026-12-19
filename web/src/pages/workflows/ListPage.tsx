@@ -15,6 +15,7 @@ import {
   PageHeader,
   Panel,
   PinnedPage,
+  QuadrantScatterChart,
   Segmented,
   SkeletonRows,
   Swap,
@@ -23,6 +24,7 @@ import {
   Tooltip,
   TrendComboChart,
   useLeaving,
+  type BubblePoint,
   type TrendSeries,
 } from '../../ui';
 import {
@@ -313,6 +315,36 @@ export function ListPage() {
       ]
     : [];
 
+  const triggerSeries: TrendSeries[] = stats.data
+    ? [
+        { name: t('trigger.type.manual'), type: 'line', stack: 'trigger', area: true, tone: 'accent', data: stats.data.daily.map(p => p.manual), showSymbol: false },
+        { name: t('trigger.type.incident'), type: 'line', stack: 'trigger', area: true, tone: 'warn', data: stats.data.daily.map(p => p.incident), showSymbol: false },
+        { name: t('trigger.type.schedule'), type: 'line', stack: 'trigger', area: true, tone: 'info', data: stats.data.daily.map(p => p.schedule), showSymbol: false },
+      ]
+    : [];
+  const hasTriggerData = Boolean(stats.data?.daily.some(p => p.manual + p.incident + p.schedule > 0));
+
+  const workflowById = new Map(items.map(wf => [wf.id, wf]));
+  const quadrantPoints: BubblePoint[] = (stats.data?.workflows ?? []).flatMap(entry => {
+    const runs = entry.recent_runs ?? [];
+    if (runs.length === 0) return [];
+    const ended = runs.filter(r => r.status === 'succeeded' || r.status === 'failed' || r.status === 'interrupted');
+    const failures = ended.filter(r => r.status === 'failed' || r.status === 'interrupted').length;
+    const failRate = ended.length > 0 ? Number(((failures / ended.length) * 100).toFixed(1)) : 0;
+    const wf = workflowById.get(entry.workflow_id);
+    return [{
+      key: String(entry.workflow_id),
+      label: wf?.name ?? `#${entry.workflow_id}`,
+      x: runs.length,
+      y: failRate,
+      size: runs.length,
+      tone: failRate >= 50 ? 'bad' : failRate >= 20 ? 'warn' : 'ok',
+      detail: t('charts.quadrantDetail', { runs: runs.length, failures, rate: `${failRate}%` }),
+    }];
+  });
+  const freqValues = quadrantPoints.map(p => p.x).sort((a, b) => a - b);
+  const medianFreq = freqValues.length > 0 ? freqValues[Math.floor(freqValues.length / 2)] : 5;
+
   // Fetch definitions for cards on screen so each renders a real trigger -> step chain preview.
   const definitions = useQueries({
     queries: items.slice(0, 24).map(workflow => ({
@@ -393,7 +425,7 @@ export function ListPage() {
       {items.length > 0 && (
         <div className="flex flex-col gap-5">
           {stats.data && trendDates.length > 0 && (
-            <Panel className="px-4 py-3">
+            <Panel className="flex flex-col gap-4 px-4 py-3">
               <TrendComboChart
                 sourceKey={`workflows-daily-${days}`}
                 title={t(days === 14 ? 'charts.trend14d' : 'charts.trend30d')}
@@ -414,6 +446,45 @@ export function ListPage() {
                   />
                 }
               />
+              {(hasTriggerData || quadrantPoints.length > 0) && (
+                <div className="grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 lg:grid-cols-2">
+                  {hasTriggerData && (
+                    <TrendComboChart
+                      sourceKey={`workflows-trigger-share-${days}`}
+                      title={t('charts.triggerShare')}
+                      ariaLabel={t('charts.triggerShare')}
+                      dates={trendDates}
+                      series={triggerSeries}
+                      stackMode="percent"
+                      boundaryGap={false}
+                      yAxis={[{ formatLabel: v => `${Math.round(v)}%` }]}
+                      height={195}
+                    />
+                  )}
+                  {quadrantPoints.length > 0 && (
+                    <QuadrantScatterChart
+                      sourceKey={`workflows-quadrant-${days}`}
+                      title={t('charts.freqFailure')}
+                      ariaLabel={t('charts.freqFailure')}
+                      points={quadrantPoints}
+                      xName={t('charts.recentRunsAxis')}
+                      yName={t('charts.failurePctAxis')}
+                      xThreshold={Math.max(2, medianFreq)}
+                      yThreshold={25}
+                      yFormat={v => `${Math.round(v)}%`}
+                      quadrantLabels={{
+                        topRight: t('charts.quadrant.highFreqRisky'),
+                        topLeft: t('charts.quadrant.lowFreqRisky'),
+                        bottomRight: t('charts.quadrant.highFreqStable'),
+                        bottomLeft: t('charts.quadrant.lowFreqStable'),
+                      }}
+                      quadrantTones={{ topRight: 'bad', topLeft: 'warn', bottomRight: 'ok', bottomLeft: 'neutral' }}
+                      height={195}
+                      onPointClick={id => navigate(`/workflows/${id}`)}
+                    />
+                  )}
+                </div>
+              )}
             </Panel>
           )}
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">

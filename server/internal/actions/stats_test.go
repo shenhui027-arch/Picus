@@ -49,4 +49,13 @@ func TestActionsStatsHelpers(t *testing.T) {
 	if !allowManagedSource("managed", true) {
 		t.Fatal("admin must allow managed source")
 	}
+
+	cell := buildRiskSourceCell("high", "ai", 10, 2, 1)
+	if cell.FrictionRate != 0.3 {
+		t.Fatalf("friction rate = %v, want 0.3", cell.FrictionRate)
+	}
+	emptyCell := buildRiskSourceCell("low", "manual", 0, 0, 0)
+	if emptyCell.FrictionRate != 0 {
+		t.Fatalf("empty friction rate = %v, want 0", emptyCell.FrictionRate)
+	}
 }

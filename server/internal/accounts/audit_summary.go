@@ -1,9 +1,7 @@
 package accounts
 
 import (
-	"context"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -13,8 +11,6 @@ import (
 
 const (
 	defaultAuditSummaryRange = "7d"
-	auditSummaryPageSize     = 2000
-	maxAuditSummaryRows      = 50000
 	auditSummaryTopN         = 8
 )
 
@@ -38,15 +34,17 @@ type auditCountItem struct {
 }
 
 type auditSummaryResponse struct {
-	Range      string             `json:"range"`
-	Total      int                `json:"total"`
-	Truncated  bool               `json:"truncated"`
-	BucketUnit string             `json:"bucket_unit"`
-	Modules    []string           `json:"modules"`
-	Buckets    []auditBucketPoint `json:"buckets"`
-	Actors     []auditCountItem   `json:"actors"`
-	Actions    []auditCountItem   `json:"actions"`
-	Sources    []auditCountItem   `json:"sources"`
+	Range             string                      `json:"range"`
+	Total             int                         `json:"total"`
+	Truncated         bool                        `json:"truncated"`
+	BucketUnit        string                      `json:"bucket_unit"`
+	Modules           []string                    `json:"modules"`
+	Buckets           []auditBucketPoint          `json:"buckets"`
+	Actors            []auditCountItem            `json:"actors"`
+	Actions           []auditCountItem            `json:"actions"`
+	Sources           []auditCountItem            `json:"sources"`
+	ActivityHeatmap   []auth.AuditHeatCell        `json:"activity_heatmap"`
+	ActorModuleMatrix []auth.AuditActorModuleCell `json:"actor_module_matrix"`
 }
 
 func parseAuditSummaryRange(raw string) (string, bool) {
@@ -126,6 +124,58 @@ func buildAuditBuckets(now time.Time, loc *time.Location, rng string) (unit stri
 	}
 }
 
+// buildAuditHeatSlots expands [windowStart, windowEnd) into explicit hour slots tagged with
+// local weekday (0=Mon..6=Sun) and hour (0..23) so Postgres never interprets zone names.
+func buildAuditHeatSlots(windowStart, windowEnd time.Time, loc *time.Location) []auth.AuditHeatSlot {
+	if loc == nil {
+		loc = time.UTC
+	}
+	if !windowEnd.After(windowStart) {
+		return nil
+	}
+	var slots []auth.AuditHeatSlot
+	startLocal := windowStart.In(loc)
+	cur := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), startLocal.Hour(), 0, 0, 0, loc)
+	for cur.Before(windowEnd) {
+		next := cur.Add(time.Hour)
+		s := cur
+		if s.Before(windowStart) {
+			s = windowStart
+		}
+		e := next
+		if e.After(windowEnd) {
+			e = windowEnd
+		}
+		if e.After(s) {
+			local := s.In(loc)
+			dow := (int(local.Weekday()) + 6) % 7 // Mon=0 .. Sun=6
+			slots = append(slots, auth.AuditHeatSlot{
+				DOW:   int32(dow),
+				Hour:  int32(local.Hour()),
+				Start: s,
+				End:   e,
+			})
+		}
+		cur = next
+	}
+	return slots
+}
+
+func fillAuditHeatmap(rows []auth.AuditHeatCell) []auth.AuditHeatCell {
+	grid := make([]auth.AuditHeatCell, 7*24)
+	for dow := range 7 {
+		for hour := range 24 {
+			grid[dow*24+hour] = auth.AuditHeatCell{DOW: dow, Hour: hour}
+		}
+	}
+	for _, r := range rows {
+		if r.DOW >= 0 && r.DOW < 7 && r.Hour >= 0 && r.Hour < 24 {
+			grid[r.DOW*24+r.Hour].Count = r.Count
+		}
+	}
+	return grid
+}
+
 // actionModulePrefix matches Postgres split_part(action, '.', 1).
 func actionModulePrefix(action string) string {
 	if idx := strings.IndexByte(action, '.'); idx >= 0 {
@@ -140,113 +190,47 @@ func actionModulePrefix(action string) string {
 	return action
 }
 
-func topCounts(counts map[string]int, limit int) []auditCountItem {
-	items := make([]auditCountItem, 0, len(counts))
-	for k, c := range counts {
-		items = append(items, auditCountItem{Key: k, Count: c})
+func toCountItems(items []auth.AuditCount) []auditCountItem {
+	out := make([]auditCountItem, len(items))
+	for i, it := range items {
+		out[i] = auditCountItem{Key: it.Key, Count: it.Count}
 	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Count != items[j].Count {
-			return items[i].Count > items[j].Count
-		}
-		return items[i].Key < items[j].Key
-	})
-	if len(items) > limit {
-		items = items[:limit]
-	}
-	return items
+	return out
 }
 
-func summarizeAuditEntries(rng, unit string, defs []auditBucketDef, entries []auth.AuditEntry) auditSummaryResponse {
+func assembleAuditSummary(rng, unit string, defs []auditBucketDef, data auth.AuditSummaryData) auditSummaryResponse {
 	buckets := make([]auditBucketPoint, len(defs))
 	for i, d := range defs {
 		buckets[i] = auditBucketPoint{Label: d.label, Start: d.start, End: d.end, ByModule: map[string]int{}}
 	}
-	moduleCounts := map[string]int{}
-	actorCounts := map[string]int{}
-	actionCounts := map[string]int{}
-	sourceCounts := map[string]int{}
-
-	for _, e := range entries {
-		// Find matching explicit [start, end) bucket via linear scan (at most 30 buckets).
-		var bucket *auditBucketPoint
-		for i := range defs {
-			if !e.At.Before(defs[i].start) && e.At.Before(defs[i].end) {
-				bucket = &buckets[i]
-				break
-			}
-		}
-		if bucket == nil {
+	for _, agg := range data.Buckets {
+		if agg.Index < 0 || agg.Index >= len(buckets) {
 			continue
 		}
-		mod := actionModulePrefix(e.Action)
-		bucket.Total++
-		bucket.ByModule[mod]++
-		moduleCounts[mod]++
-		if e.Actor != "" {
-			actorCounts[e.Actor]++
-		}
-		if e.Action != "" {
-			actionCounts[e.Action]++
-		}
-		if e.Source != "" {
-			sourceCounts[e.Source]++
-		}
+		buckets[agg.Index].Total += agg.Count
+		buckets[agg.Index].ByModule[agg.Module] += agg.Count
 	}
-
-	sortedModules := topCounts(moduleCounts, len(moduleCounts))
-	modules := make([]string, 0, len(sortedModules))
-	for _, m := range sortedModules {
-		modules = append(modules, m.Key)
+	modules := make([]string, len(data.Modules))
+	for i, m := range data.Modules {
+		modules[i] = m.Key
 	}
-
+	actorModule := data.ActorModule
+	if actorModule == nil {
+		actorModule = []auth.AuditActorModuleCell{}
+	}
 	return auditSummaryResponse{
-		Range:      rng,
-		Total:      len(entries),
-		BucketUnit: unit,
-		Modules:    modules,
-		Buckets:    buckets,
-		Actors:     topCounts(actorCounts, auditSummaryTopN),
-		Actions:    topCounts(actionCounts, auditSummaryTopN),
-		Sources:    topCounts(sourceCounts, auditSummaryTopN),
+		Range:             rng,
+		Total:             data.Total,
+		Truncated:         false,
+		BucketUnit:        unit,
+		Modules:           modules,
+		Buckets:           buckets,
+		Actors:            toCountItems(data.Actors),
+		Actions:           toCountItems(data.Actions),
+		Sources:           toCountItems(data.Sources),
+		ActivityHeatmap:   fillAuditHeatmap(data.Heatmap),
+		ActorModuleMatrix: actorModule,
 	}
-}
-
-func (m *Module) loadAuditWindow(ctx context.Context, actor, action string, from, to time.Time) (entries []auth.AuditEntry, total int, truncated bool, err error) {
-	offset := 0
-	for len(entries) < maxAuditSummaryRows {
-		remaining := maxAuditSummaryRows - len(entries)
-		limit := min(auditSummaryPageSize, remaining)
-		batch, _, err := m.auth.AuditLog(ctx, auth.AuditFilter{
-			Actor:   actor,
-			Action:  action,
-			From:    from,
-			To:      to,
-			Limit:   limit,
-			Offset:  offset,
-			NoTotal: true,
-		})
-		if err != nil {
-			return nil, 0, false, err
-		}
-		entries = append(entries, batch...)
-		if len(batch) < limit {
-			return entries, len(entries), false, nil
-		}
-		offset += len(batch)
-	}
-	// Reached scan cap; ask for exact total so the caller can show an honest truncation notice.
-	_, total, err = m.auth.AuditLog(ctx, auth.AuditFilter{
-		Actor:  actor,
-		Action: action,
-		From:   from,
-		To:     to,
-		Limit:  0,
-	})
-	if err != nil {
-		return nil, 0, false, err
-	}
-	return entries, total, total > len(entries), nil
 }
 
 func (m *Module) auditSummary(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -258,14 +242,23 @@ func (m *Module) auditSummary(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	unit, defs := buildAuditBuckets(time.Now(), time.Local, rng)
 	windowStart := defs[0].start
-	windowEnd := defs[len(defs)-1].end.Add(-time.Nanosecond)
-	entries, total, truncated, err := m.loadAuditWindow(r.Context(), q.Get("actor"), q.Get("action"), windowStart, windowEnd)
+	windowEnd := defs[len(defs)-1].end
+	specs := make([]auth.AuditBucketSpec, len(defs))
+	for i, d := range defs {
+		specs[i] = auth.AuditBucketSpec{Start: d.start, End: d.end}
+	}
+	data, err := m.auth.AuditSummary(r.Context(), auth.AuditSummaryFilter{
+		Actor:   q.Get("actor"),
+		Action:  q.Get("action"),
+		From:    windowStart,
+		To:      windowEnd,
+		TopN:    auditSummaryTopN,
+		Buckets: specs,
+		Heat:    buildAuditHeatSlots(windowStart, windowEnd, time.Local),
+	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	res := summarizeAuditEntries(rng, unit, defs, entries)
-	res.Total = total
-	res.Truncated = truncated
-	httpapi.WriteJSON(w, http.StatusOK, res)
+	httpapi.WriteJSON(w, http.StatusOK, assembleAuditSummary(rng, unit, defs, data))
 }

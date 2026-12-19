@@ -41,17 +41,18 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
       )}
       {swimlane && (
         <div className="border-b border-line px-[var(--panel-gutter,16px)] py-2">
-          <InteractiveChartFrame title={t('charts.alertSwimlane')} collapsible defaultCollapsed={swimlane.rows.length <= 1} showTableToggle={false}>
+          <InteractiveChartFrame title={t('charts.alertSwimlane')} collapsible defaultCollapsed={swimlane.rows.length <= 2} showTableToggle={false}>
             <TimelineWaterfallChart
               sourceKey={`incident-alerts-${incident.id}`}
               ariaLabel={t('charts.alertSwimlane')}
               rows={swimlane.rows}
               originMs={swimlane.originMs}
+              height={Math.max(120, Math.min(200, swimlane.rows.length * 24 + 32))}
             />
           </InteractiveChartFrame>
         </div>
       )}
-      <ScrollFade className="incident-scroll">
+      <ScrollFade className="incident-scroll !max-h-[min(34vh,300px)]">
         <ul className="incident-alerts">
           {alerts.map(alert => {
             const note = alertNote(alert, incident);

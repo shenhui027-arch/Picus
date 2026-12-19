@@ -312,6 +312,17 @@
     "empty": "当前范围内暂无审计记录",
     "allUses30d": "图表窗口：最近 30 天",
     "localFallback": "基于当前已加载全部记录本地汇总",
-    "truncated": "共 {{total}} 条，图表仅统计最近 50,000 条"
+    "truncated": "共 {{total}} 条，图表仅统计最近 50,000 条",
+    "activityHeatmap": "7×24 审计活跃热力图",
+    "actorModuleMatrix": "操作者 × 模块 矩阵",
+    "weekdays": {
+      "mon": "周一",
+      "tue": "周二",
+      "wed": "周三",
+      "thu": "周四",
+      "fri": "周五",
+      "sat": "周六",
+      "sun": "周日"
+    }
   }
 }

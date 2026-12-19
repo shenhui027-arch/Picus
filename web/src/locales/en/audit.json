@@ -312,6 +312,17 @@
     "empty": "No audit entries in this window",
     "allUses30d": "Chart window: last 30 days",
     "localFallback": "Aggregated locally from all loaded rows",
-    "truncated": "{{total}} total; chart summarizes latest 50,000 entries"
+    "truncated": "{{total}} total; chart summarizes latest 50,000 entries",
+    "activityHeatmap": "7×24 audit activity",
+    "actorModuleMatrix": "Actor × module matrix",
+    "weekdays": {
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri",
+      "sat": "Sat",
+      "sun": "Sun"
+    }
   }
 }

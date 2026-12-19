@@ -24,12 +24,12 @@ export function SettingsPage() {
   }, [current.path]);
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-[var(--page-gutter)] py-3 xl:py-4">
+    <div className="@container flex h-full flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-[var(--page-gutter)] py-3 @[1024px]:py-4">
         <h1 className="ui-page-heading">{t('title')}</h1>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button className="min-h-11 min-w-0 xl:hidden">
+            <Button className="min-h-11 min-w-0 @[1024px]:hidden">
               <span className="sr-only">{t('categories')} </span>
               <span className="truncate">{t(current.label)}</span>
               <ChevronDown size={15} aria-hidden />
@@ -54,7 +54,7 @@ export function SettingsPage() {
         <nav
           ref={nav}
           aria-label={t('categories')}
-          className="hidden w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-line py-4 pl-[calc(var(--page-gutter)-10px)] pr-3 xl:flex"
+          className="hidden w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r border-line py-4 pl-[calc(var(--page-gutter)-10px)] pr-3 @[1024px]:flex"
         >
           {sections.map((section, index) => (
             <Fragment key={section.path}>

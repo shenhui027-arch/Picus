@@ -55,4 +55,30 @@ func TestSummaryDaysAndBuckets(t *testing.T) {
 			t.Errorf("gap between bucket %d end %v and bucket %d start %v", i-1, ends[i-1], i, starts[i])
 		}
 	}
+
+	dows, hours, slotStarts, slotEnds := buildWeekHourSlots(starts, ends, cst)
+	if len(dows) != 14*24 || len(hours) != 14*24 || len(slotStarts) != 14*24 || len(slotEnds) != 14*24 {
+		t.Fatalf("unexpected slot lengths: %d %d %d %d", len(dows), len(hours), len(slotStarts), len(slotEnds))
+	}
+	// 2026-12-06 is Sunday -> dow 6 under Mon=0..Sun=6
+	if dows[0] != 6 || hours[0] != 0 {
+		t.Fatalf("first slot (dow, hour) = (%d, %d), want (6, 0)", dows[0], hours[0])
+	}
+	// 2026-12-19 is Saturday -> dow 5
+	if dows[len(dows)-1] != 5 || hours[len(hours)-1] != 23 {
+		t.Fatalf("last slot (dow, hour) = (%d, %d), want (5, 23)", dows[len(dows)-1], hours[len(hours)-1])
+	}
+	for i := 1; i < len(slotStarts); i++ {
+		if !slotStarts[i].Equal(slotEnds[i-1]) {
+			t.Fatalf("gap between slot %d and %d", i-1, i)
+		}
+	}
+
+	grid := fillStormHeatmap([]StormHeatmapCell{{DOW: 2, Hour: 14, Count: 7}})
+	if len(grid) != 168 {
+		t.Fatalf("grid length = %d, want 168", len(grid))
+	}
+	if grid[2*24+14].Count != 7 || grid[0].Count != 0 {
+		t.Fatalf("unexpected grid counts: target=%+v zero=%+v", grid[2*24+14], grid[0])
+	}
 }

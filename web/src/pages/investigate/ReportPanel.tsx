@@ -570,7 +570,7 @@ function RunButton({ incidentId, label, repeat, onStarted }: {
   };
   return (
     <>
-      <Button size="sm" className="text-accent-fg" loading={run.isPending} aria-haspopup={repeat ? 'dialog' : undefined}
+      <Button size="sm" variant="secondary" loading={run.isPending} aria-haspopup={repeat ? 'dialog' : undefined}
         onClick={() => repeat ? setConfirming(true) : start()}>
         <SearchCheck size={15} aria-hidden />{label}
       </Button>

@@ -47,6 +47,35 @@ type NoisyRuleRow struct {
 	Suppressed int    `json:"suppressed"`
 }
 
+type IncidentFunnel struct {
+	Generations    int `json:"generations"`
+	Cycles         int `json:"cycles"`
+	Incidents      int `json:"incidents"`
+	FaultGroups    int `json:"fault_groups"`
+	Investigated   int `json:"investigated"`
+	HumanConfirmed int `json:"human_confirmed"`
+	Postmortems    int `json:"postmortems"`
+}
+
+type StormHeatmapCell struct {
+	DOW   int `json:"dow"`  // 0=Mon .. 6=Sun in summary timezone
+	Hour  int `json:"hour"` // 0..23 in summary timezone
+	Count int `json:"count"`
+}
+
+type FlappingRuleRow struct {
+	Rule            string  `json:"rule"`
+	AvgTriggerCount float64 `json:"avg_trigger_count"`
+	SuppressedRatio float64 `json:"suppressed_ratio"`
+	IncidentCount   int     `json:"incident_count"`
+}
+
+type ShadowRuleRow struct {
+	Rule                  string   `json:"rule"`
+	Firings               int      `json:"firings"`
+	MedianDurationSeconds *float64 `json:"median_duration_seconds"`
+}
+
 type IncidentSummary struct {
 	Days                  int                  `json:"days"`
 	Timezone              string               `json:"timezone"`
@@ -60,6 +89,10 @@ type IncidentSummary struct {
 	TopServices           []ServiceSummaryRow  `json:"top_services"`
 	AlertsDaily           []AlertStormPoint    `json:"alerts_daily"`
 	TopRules              []NoisyRuleRow       `json:"top_rules"`
+	Funnel                IncidentFunnel       `json:"funnel"`
+	StormHeatmap          []StormHeatmapCell   `json:"storm_heatmap"`
+	FlappingRules         []FlappingRuleRow    `json:"flapping_rules"`
+	ShadowRules           []ShadowRuleRow      `json:"shadow_rules"`
 }
 
 func parseSummaryDays(raw string) (int, bool) {
@@ -107,6 +140,45 @@ func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, 
 	return idx, starts, ends, labels
 }
 
+// buildWeekHourSlots expands day buckets into explicit hourly [start, end) boundaries
+// tagged with local weekday (0=Mon..6=Sun) and hour (0..23) without passing zone names to Postgres.
+func buildWeekHourSlots(starts, ends []time.Time, loc *time.Location) (dows, hours []int32, slotStarts, slotEnds []time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	for i := range starts {
+		for cur := starts[i]; cur.Before(ends[i]); {
+			next := cur.Add(time.Hour)
+			if next.After(ends[i]) {
+				next = ends[i]
+			}
+			local := cur.In(loc)
+			dow := (int(local.Weekday()) + 6) % 7 // Mon=0 .. Sun=6
+			dows = append(dows, int32(dow))
+			hours = append(hours, int32(local.Hour()))
+			slotStarts = append(slotStarts, cur)
+			slotEnds = append(slotEnds, next)
+			cur = next
+		}
+	}
+	return dows, hours, slotStarts, slotEnds
+}
+
+func fillStormHeatmap(rows []StormHeatmapCell) []StormHeatmapCell {
+	grid := make([]StormHeatmapCell, 7*24)
+	for dow := range 7 {
+		for hour := range 24 {
+			grid[dow*24+hour] = StormHeatmapCell{DOW: dow, Hour: hour}
+		}
+	}
+	for _, r := range rows {
+		if r.DOW >= 0 && r.DOW < 7 && r.Hour >= 0 && r.Hour < 24 {
+			grid[r.DOW*24+r.Hour].Count = r.Count
+		}
+	}
+	return grid
+}
+
 func (s *Service) summary(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	days, ok := parseSummaryDays(r.URL.Query().Get("days"))
 	if !ok {
@@ -124,7 +196,9 @@ func (s *Service) summary(w http.ResponseWriter, r *http.Request, _ auth.User) {
 
 func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Location, tzName string, days int) (IncidentSummary, error) {
 	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
+	slotDows, slotHours, slotStarts, slotEnds := buildWeekHourSlots(starts, ends, loc)
 	windowStart := starts[0]
+	windowEnd := ends[len(ends)-1]
 	out := IncidentSummary{
 		Days:        days,
 		Timezone:    tzName,
@@ -140,6 +214,9 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 		TopServices:           []ServiceSummaryRow{},
 		AlertsDaily:           make([]AlertStormPoint, 0, days),
 		TopRules:              []NoisyRuleRow{},
+		StormHeatmap:          fillStormHeatmap(nil),
+		FlappingRules:         []FlappingRuleRow{},
+		ShadowRules:           []ShadowRuleRow{},
 	}
 
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -296,6 +373,126 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 		}
 		if out.TopRules == nil {
 			out.TopRules = []NoisyRuleRow{}
+		}
+
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				(SELECT count(*)::int FROM incident_alert_generations WHERE received_at >= $1 AND received_at < $2),
+				(SELECT count(*)::int FROM incident_alert_cycles WHERE opened_at >= $1 AND opened_at < $2),
+				(SELECT count(*)::int FROM incidents WHERE started_at >= $1 AND started_at < $2),
+				(SELECT count(DISTINCT m.group_id)::int
+				   FROM fault_group_members m
+				   JOIN incidents i ON i.id = m.incident_id
+				  WHERE i.started_at >= $1 AND i.started_at < $2),
+				(SELECT count(DISTINCT i.id)::int
+				   FROM incidents i
+				   JOIN investigation_reports ir ON ir.incident_id = i.id
+				  WHERE i.started_at >= $1 AND i.started_at < $2 AND ir.status <> 'skipped'),
+				(SELECT count(DISTINCT i.id)::int
+				   FROM incidents i
+				   JOIN investigation_reports ir ON ir.incident_id = i.id
+				  WHERE i.started_at >= $1 AND i.started_at < $2 AND ir.status = 'confirmed'),
+				(SELECT count(DISTINCT i.id)::int
+				   FROM incidents i
+				   JOIN postmortems p ON p.incident_id = i.id
+				  WHERE i.started_at >= $1 AND i.started_at < $2)`,
+			windowStart, windowEnd,
+		).Scan(
+			&out.Funnel.Generations,
+			&out.Funnel.Cycles,
+			&out.Funnel.Incidents,
+			&out.Funnel.FaultGroups,
+			&out.Funnel.Investigated,
+			&out.Funnel.HumanConfirmed,
+			&out.Funnel.Postmortems,
+		); err != nil {
+			return fmt.Errorf("query incident funnel: %w", err)
+		}
+
+		if len(slotStarts) > 0 {
+			heatRows, err := tx.Query(ctx, `
+				WITH slots(dow, hour, s, e) AS (
+					SELECT * FROM unnest($1::int[], $2::int[], $3::timestamptz[], $4::timestamptz[])
+				)
+				SELECT sl.dow, sl.hour, count(*)::int
+				FROM incident_alert_generations g
+				JOIN slots sl ON g.received_at >= sl.s AND g.received_at < sl.e
+				WHERE g.received_at >= $5 AND g.received_at < $6
+				GROUP BY sl.dow, sl.hour
+				ORDER BY sl.dow ASC, sl.hour ASC`,
+				slotDows, slotHours, slotStarts, slotEnds, windowStart, windowEnd,
+			)
+			if err != nil {
+				return fmt.Errorf("query alert storm heatmap: %w", err)
+			}
+			sparse, err := pgx.CollectRows(heatRows, pgx.RowToStructByPos[StormHeatmapCell])
+			if err != nil {
+				return fmt.Errorf("scan alert storm heatmap: %w", err)
+			}
+			out.StormHeatmap = fillStormHeatmap(sparse)
+		}
+
+		flapRows, err := tx.Query(ctx, `
+			WITH cycles AS (
+				SELECT incident_id, sum(trigger_count)::int AS triggers
+				FROM incident_alert_cycles
+				GROUP BY incident_id
+			),
+			alerts AS (
+				SELECT incident_id,
+					count(*)::int AS total_cnt,
+					count(*) FILTER (WHERE suppressed_at IS NOT NULL)::int AS suppressed_cnt
+				FROM incident_alerts
+				GROUP BY incident_id
+			)
+			SELECT
+				COALESCE(NULLIF(i.rule, ''), NULLIF(i.labels->>'alertname', ''), '') AS rule_name,
+				COALESCE(AVG(COALESCE(c.triggers, i.alert_count))::float8, 0),
+				CASE
+					WHEN COALESCE(sum(a.total_cnt), 0) > 0
+						THEN LEAST(1.0, COALESCE(sum(a.suppressed_cnt), 0)::float8 / sum(a.total_cnt)::float8)
+					ELSE 0.0
+				END,
+				count(*)::int
+			FROM incidents i
+			LEFT JOIN cycles c ON c.incident_id = i.id
+			LEFT JOIN alerts a ON a.incident_id = i.id
+			WHERE i.started_at >= $1
+			  AND COALESCE(NULLIF(i.rule, ''), NULLIF(i.labels->>'alertname', ''), '') <> ''
+			GROUP BY rule_name
+			ORDER BY COALESCE(AVG(COALESCE(c.triggers, i.alert_count)), 0) DESC, count(*) DESC, rule_name ASC
+			LIMIT 20`, windowStart)
+		if err != nil {
+			return fmt.Errorf("query flapping rules: %w", err)
+		}
+		out.FlappingRules, err = pgx.CollectRows(flapRows, pgx.RowToStructByPos[FlappingRuleRow])
+		if err != nil {
+			return fmt.Errorf("scan flapping rules: %w", err)
+		}
+		if out.FlappingRules == nil {
+			out.FlappingRules = []FlappingRuleRow{}
+		}
+
+		shadowRows, err := tx.Query(ctx, `
+			SELECT
+				rule,
+				count(*)::int,
+				(percentile_cont(0.5) WITHIN GROUP (ORDER BY GREATEST(EXTRACT(EPOCH FROM (ends_at - starts_at)), 0))
+					FILTER (WHERE ends_at IS NOT NULL AND ends_at >= starts_at))::float8
+			FROM anomaly_shadow_firings
+			WHERE starts_at >= $1 AND rule <> ''
+			GROUP BY rule
+			ORDER BY count(*) DESC, rule ASC
+			LIMIT 15`, windowStart)
+		if err != nil {
+			return fmt.Errorf("query shadow rules: %w", err)
+		}
+		out.ShadowRules, err = pgx.CollectRows(shadowRows, pgx.RowToStructByPos[ShadowRuleRow])
+		if err != nil {
+			return fmt.Errorf("scan shadow rules: %w", err)
+		}
+		if out.ShadowRules == nil {
+			out.ShadowRules = []ShadowRuleRow{}
 		}
 		return nil
 	})

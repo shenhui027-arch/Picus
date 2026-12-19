@@ -275,14 +275,14 @@ function RunCanvas({
   return (
     <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden', snapshotAt && '[&_.animate-spin]:animate-none')}>
       {waterfallOpen && waterfallRows.length > 0 && (
-        <section className="max-h-[240px] shrink-0 overflow-y-auto border-b border-panel-2 bg-panel px-5 py-2.5">
+        <section className="max-h-[42vh] shrink-0 overflow-y-auto border-b border-panel-2 bg-panel px-5 py-2.5">
           <TimelineWaterfallChart
             sourceKey={`workflow-run-${run.id}`}
             title={t('charts.waterfall')}
             ariaLabel={t('charts.waterfall')}
             rows={waterfallRows}
             originMs={originMs}
-            height={Math.max(130, Math.min(200, waterfallRows.length * 24 + 36))}
+            height={Math.max(160, Math.min(340, waterfallRows.length * 26 + 40))}
             onRowClick={focusStep}
           />
         </section>

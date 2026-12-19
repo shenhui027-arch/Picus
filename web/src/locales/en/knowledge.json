@@ -653,8 +653,10 @@
       "embedded": "Embedded passages",
       "repos": "Repositories"
     },
-    "trendUnavailable": "Daily trend statistics are not available from this backend version",
-    "trendClientDerived": "Derived from currently loaded documents and repositories (embedding history unavailable)",
+    "trendUnavailable": "Daily trend statistics are not available",
+    "trendClientDerived": "Scope: loaded documents and repositories (embedding history omitted)",
+    "reuseFlowTitle": "Knowledge reuse flow",
+    "reuseFlowScope": "Scope: {{shown}} / {{total}} loaded documents",
     "indexHealth": "RAG index & sources",
     "keywordBaseMode": "Keyword search (base mode)",
     "keywordBaseHint": "No embedding model is configured; retrieval currently uses full-text keyword indexing only.",
@@ -668,7 +670,7 @@
       "excluded": "Excluded"
     },
     "sourceBreakdown": "Source breakdown",
-    "sourceUnavailable": "Source breakdown is not available from this backend version",
+    "sourceUnavailable": "Source breakdown is not available",
     "sources": {
       "manual": "Manual import",
       "case": "Investigation cases",

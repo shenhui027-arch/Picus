@@ -10,9 +10,9 @@ import {
   Button,
   Donut,
   EmptyState,
-  Gauge,
   gridRow,
   LegendItem,
+  MetricGauge,
   Page,
   PageHeader,
   Panel,
@@ -38,7 +38,13 @@ import {
 } from './api';
 import { AttrTags, indexTone, needsReview, repoTone, TypeBadge, useKnowledgeAccess } from './common';
 import { ImportDialog } from './ImportDialog';
-import { deriveDailyFromLoaded, KnowledgeGrowthChart, ServiceCoverageChart } from './KnowledgeCharts';
+import {
+  deriveDailyFromLoaded,
+  KnowledgeFlowSankey,
+  KnowledgeGrowthChart,
+  RepoLanguageTreemap,
+  ServiceCoverageChart,
+} from './KnowledgeCharts';
 import { KnowledgeTabs } from './KnowledgeTabs';
 
 // One shade of the accent per type, the same in the ring and its legend.
@@ -240,7 +246,19 @@ export function KnowledgeOverview() {
                 value={s ? formatNumber(s.chunks) : '—'}
                 unit={s ? t('overview.chunkUnit') : undefined}
                 live={(s?.chunks ?? 0) > 0}
-                visual={activeSpace && indexState !== 'off' ? <Gauge ratio={activeSpace.coverage} tone={indexState ? indexTone[indexState] : 'accent'} size={48} label={t('tabs.search')} /> : undefined}
+                visual={activeSpace && indexState !== 'off' ? (
+                  <MetricGauge
+                    value={Number((activeSpace.coverage * 100).toFixed(1))}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    tone={indexState ? indexTone[indexState] : 'accent'}
+                    size={56}
+                    strokeWidth={6}
+                    formatValue={v => `${Math.round(v)}%`}
+                    label={t('tabs.search')}
+                  />
+                ) : undefined}
                 detail={
                   index.isPending ? t('common:loading')
                     : index.isError ? t('common:overview.defaultErrorHint')
@@ -361,11 +379,16 @@ export function KnowledgeOverview() {
               ) : (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center gap-3">
-                    <Gauge
-                      ratio={activeSpace.coverage}
+                    <MetricGauge
+                      value={Number((activeSpace.coverage * 100).toFixed(1))}
+                      min={0}
+                      max={100}
+                      target={95}
+                      unit="%"
                       tone={indexState ? indexTone[indexState] : 'accent'}
-                      size={52}
-                      label={t('tabs.search')}
+                      size={92}
+                      strokeWidth={8}
+                      label={t('overview.indexHealth')}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-mono text-xs font-medium text-fg">{activeSpace.model}</div>
@@ -595,6 +618,31 @@ export function KnowledgeOverview() {
           )}
         </Panel>
       </div>
+
+      {(recent.data?.items.length ?? 0) > 0 || repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.keys(r.graph.stats.languages).length > 0) ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {(recent.data?.items.length ?? 0) > 0 && (
+            <Panel
+              title={t('overview.reuseFlowTitle')}
+              className={repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0)) ? '' : 'lg:col-span-2'}
+            >
+              <div className="p-3">
+                <KnowledgeFlowSankey docs={recent.data!.items} totalDocs={recent.data!.total} />
+              </div>
+            </Panel>
+          )}
+          {repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0)) && (
+            <Panel
+              title={t('overview.languageDist')}
+              className={(recent.data?.items.length ?? 0) > 0 ? '' : 'lg:col-span-2'}
+            >
+              <div className="p-3">
+                <RepoLanguageTreemap repos={repoItems} />
+              </div>
+            </Panel>
+          )}
+        </div>
+      ) : null}
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
     </Page>

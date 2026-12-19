@@ -1,9 +1,13 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { HorizontalBarChart, TrendComboChart, type TrendSeries } from '../../ui';
+import {
+  HierarchyTreemapChart, HorizontalBarChart, SankeyFlowChart, TrendComboChart,
+  type HierarchyNode, type SankeyLink, type SankeyNode, type Tone, type TrendSeries,
+} from '../../ui';
 import {
   isFullRepo,
+  type DocType,
   type FacetValue,
   type KnowledgeDailyPoint,
   type KnowledgeDocument,
@@ -154,7 +158,7 @@ export function KnowledgeGrowthChart({
         ]
       : [
           { name: docLabel, type: 'bar', yAxisIndex: 0, tone: 'accent', data: docValues, barMaxWidth: 18 },
-          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, lineWidth: 2, showSymbol: showDots },
+          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, area: true, lineWidth: 2, showSymbol: showDots },
         ];
 
     if (showEmbedded) {
@@ -214,6 +218,127 @@ export function ServiceCoverageChart({
       unit={t('overview.docUnit')}
       ariaLabel={t('overview.distTabs.services')}
       onItemClick={service => onSelectService(service)}
+    />
+  );
+}
+
+const sourceToneMap: Record<'manual' | 'case' | 'repo', Tone> = {
+  manual: 'accent',
+  case: 'info',
+  repo: 'ok',
+};
+
+const docTypeToneMap: Record<DocType, Tone> = {
+  sop: 'accent',
+  runbook: 'info',
+  case: 'warn',
+  manual: 'neutral',
+};
+
+/** Honest source -> type -> state/service Sankey built strictly from loaded documents. */
+export function KnowledgeFlowSankey({
+  docs,
+  totalDocs,
+}: {
+  docs: KnowledgeDocument[];
+  totalDocs: number;
+}) {
+  const { t } = useTranslation('knowledge');
+  const { nodes, links } = useMemo(() => {
+    const srcToType = new Map<string, number>();
+    const typeToOutcome = new Map<string, number>();
+    const nodeMap = new Map<string, SankeyNode>();
+
+    const ensureNode = (key: string, name: string, tone: Tone) => {
+      if (!nodeMap.has(key)) nodeMap.set(key, { key, name, tone });
+    };
+
+    for (const doc of docs) {
+      const src: 'manual' | 'case' | 'repo' = doc.incident_id != null ? 'case' : doc.repo_id != null ? 'repo' : 'manual';
+      const srcKey = `src:${src}`;
+      const typeKey = `type:${doc.type}`;
+      const outcomeKey = doc.needs_review
+        ? 'out:review'
+        : doc.service
+          ? `svc:${doc.service}`
+          : 'out:indexed';
+
+      ensureNode(srcKey, t(`overview.sources.${src}`), sourceToneMap[src]);
+      ensureNode(typeKey, t(`type.${doc.type}`), docTypeToneMap[doc.type]);
+      if (outcomeKey === 'out:review') ensureNode(outcomeKey, t('list.status.needsReview'), 'warn');
+      else if (outcomeKey === 'out:indexed') ensureNode(outcomeKey, t('list.status.indexed'), 'ok');
+      else ensureNode(outcomeKey, doc.service, 'info');
+
+      const stKey = `${srcKey}->${typeKey}`;
+      srcToType.set(stKey, (srcToType.get(stKey) ?? 0) + 1);
+      const toKey = `${typeKey}->${outcomeKey}`;
+      typeToOutcome.set(toKey, (typeToOutcome.get(toKey) ?? 0) + 1);
+    }
+
+    const outLinks: SankeyLink[] = [];
+    for (const [edge, value] of srcToType) {
+      const [source, target] = edge.split('->');
+      outLinks.push({ source, target, value });
+    }
+    for (const [edge, value] of typeToOutcome) {
+      const [source, target] = edge.split('->');
+      outLinks.push({ source, target, value });
+    }
+    return { nodes: [...nodeMap.values()], links: outLinks };
+  }, [docs, t]);
+
+  if (links.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <SankeyFlowChart
+        sourceKey="knowledge-reuse-flow"
+        title={t('overview.reuseFlowTitle')}
+        ariaLabel={t('overview.reuseFlowTitle')}
+        nodes={nodes}
+        links={links}
+        height={240}
+      />
+      {totalDocs > docs.length && (
+        <p className="text-right text-[11px] text-dim">
+          {t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Treemap/Sunburst breakdown of repository symbols by language, hidden cleanly when no stats exist. */
+export function RepoLanguageTreemap({ repos }: { repos: (Repo | RepoSummary)[] }) {
+  const { t } = useTranslation('knowledge');
+  const nodes = useMemo<HierarchyNode[]>(() => {
+    const out: HierarchyNode[] = [];
+    for (const repo of repos) {
+      if (!isFullRepo(repo) || !repo.graph?.stats.languages) continue;
+      const children: HierarchyNode[] = Object.entries(repo.graph.stats.languages)
+        .filter(([, item]) => item.symbols > 0)
+        .sort((a, b) => b[1].symbols - a[1].symbols)
+        .map(([lang, item]) => ({
+          key: `${repo.id}:${lang}`,
+          name: lang,
+          value: item.symbols,
+        }));
+      if (children.length > 0) {
+        out.push({ key: `repo:${repo.id}`, name: repo.name, children });
+      }
+    }
+    return out;
+  }, [repos]);
+
+  if (nodes.length === 0) return null;
+
+  return (
+    <HierarchyTreemapChart
+      sourceKey="knowledge-repo-languages"
+      title={t('overview.languageDist')}
+      ariaLabel={t('overview.languageDist')}
+      nodes={nodes}
+      height={240}
     />
   );
 }
