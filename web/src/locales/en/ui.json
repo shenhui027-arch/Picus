@@ -3,7 +3,15 @@
     "zoomIn": "Zoom to selection",
     "picked": "{{count}} selected",
     "undo": "Undo last selection",
-    "clear": "Clear selections"
+    "clear": "Clear selections",
+    "chartView": "Chart",
+    "tableView": "Table",
+    "toggleView": "Switch chart and data table",
+    "collapse": "Collapse chart",
+    "expand": "Expand chart",
+    "brushHint": "Drag to brush for follow-up or filter; Shift+click to multi-select",
+    "pickHint": "Click to drill down; Shift+click to ask Picus",
+    "noData": "No data"
   },
   "pagination": {
     "label": "Pagination",

@@ -58,6 +58,23 @@ export {
   type TrendPoint,
 } from '../../packages/ui/src/history.js';
 export { Donut, Gauge, LegendItem, Meter, StackBar, toneInk, type ChartSegment } from './MiniCharts';
+export {
+  BubbleScatterChart,
+  HorizontalBarChart,
+  InteractiveChartFrame,
+  SankeyFlowChart,
+  StatusHeatmapChart,
+  TimelineWaterfallChart,
+  TrendComboChart,
+  type BubblePoint,
+  type HeatmapCell,
+  type HorizontalBarItem,
+  type HorizontalBarSeries,
+  type TrendAxisOption,
+  type TrendMarkArea,
+  type TrendSeries,
+  type WaterfallRow,
+} from './chart/SummaryCharts';
 export { gridRow, TagCell } from './ListGrid';
 export { Button, buttonClass } from './Button';
 export { ChartSkeleton } from './ChartSkeleton';

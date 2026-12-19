@@ -3,7 +3,15 @@
     "zoomIn": "缩放至选区",
     "picked": "已选择 {{count}} 项",
     "undo": "撤销上次选择",
-    "clear": "清空选区"
+    "clear": "清空选区",
+    "chartView": "图表",
+    "tableView": "数据表",
+    "toggleView": "切换图表与数据表",
+    "collapse": "收起图表",
+    "expand": "展开图表",
+    "brushHint": "拖拽框选可追问或筛选，Shift+点击可多选",
+    "pickHint": "点击下钻，Shift+点击可多选追问",
+    "noData": "暂无数据"
   },
   "pagination": {
     "label": "分页",

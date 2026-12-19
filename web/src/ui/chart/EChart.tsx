@@ -35,6 +35,21 @@ export interface EChartProps {
   };
 }
 
+function optionModuleKey(option: EChartsCoreOption): string {
+  const series = Array.isArray(option.series) ? option.series : option.series ? [option.series] : [];
+  const mods = new Set<string>();
+  for (const s of series) {
+    if (!s) continue;
+    if (s.type === 'line' || s.type === 'scatter') mods.add('trend');
+    else if (typeof s.type === 'string') mods.add(s.type);
+    if (s.markLine || s.markArea || s.markPoint) mods.add('marks');
+  }
+  if (option.tooltip) mods.add('tooltip');
+  if (option.legend) mods.add('legend');
+  if (option.visualMap && series.some(s => s?.type === 'line')) mods.add('threshold');
+  return [...mods].sort().join(',');
+}
+
 export function EChart({
   option,
   height = 220,
@@ -47,12 +62,14 @@ export function EChart({
   const { t } = useTranslation();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
+  const loadedModsRef = useRef<Set<string>>(new Set());
   const bandRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const marksRef = useRef<HTMLDivElement>(null);
   const scatterLegend = useRef<Record<string, boolean>>({});
   const brushing = !!scatterSelection;
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [chartGen, setChartGen] = useState(0);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -66,19 +83,31 @@ export function EChart({
       observer?.disconnect();
       instanceRef.current?.dispose();
       instanceRef.current = null;
+      loadedModsRef.current = new Set();
     };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const requiredMods = optionModuleKey(option).split(',').filter(Boolean);
     void loadECharts(option).then(init => {
       if (cancelled || !hostRef.current) return;
+      const missingMod = requiredMods.some(mod => !loadedModsRef.current.has(mod));
+      let recreated = false;
+      if (instanceRef.current && missingMod) {
+        instanceRef.current.dispose();
+        instanceRef.current = null;
+        recreated = true;
+      }
       const first = !instanceRef.current;
-      instanceRef.current ??= init(hostRef.current, undefined, { renderer: 'svg' });
+      if (first) {
+        instanceRef.current = init(hostRef.current, undefined, { renderer: 'svg' });
+        loadedModsRef.current = new Set(requiredMods);
+      }
       const reduced = prefersReducedMotion();
       const motion = getComputedStyle(hostRef.current);
       const duration = (name: string) => parseFloat(motion.getPropertyValue(name)) || 0;
-      instanceRef.current.setOption(
+      instanceRef.current!.setOption(
         {
           animationDuration: reduced || !first ? 0 : duration('--picus-slow'),
           animationEasing: 'cubicOut',
@@ -90,11 +119,13 @@ export function EChart({
         },
         { notMerge: true },
       );
+      if (recreated) setChartGen(gen => gen + 1);
       setStatus('ready');
     }).catch(() => {
       if (cancelled) return;
       instanceRef.current?.dispose();
       instanceRef.current = null;
+      loadedModsRef.current = new Set();
       setStatus('failed');
     });
     return () => {
@@ -112,7 +143,7 @@ export function EChart({
     };
     chart.on('click', pick);
     return () => { if (!chart.isDisposed()) chart.off('click', pick); };
-  }, [status, onMark]);
+  }, [status, chartGen, onMark]);
 
   useEffect(() => {
     const chart = instanceRef.current;
@@ -179,7 +210,7 @@ export function EChart({
         chart.off('legendselectchanged', legendChanged);
       }
     };
-  }, [status, scatterSelection]);
+  }, [status, chartGen, scatterSelection]);
 
   useEffect(() => {
     const chart = instanceRef.current;
@@ -244,7 +275,7 @@ export function EChart({
       if (!chart.isDisposed()) chart.off('rendered', restore);
       detach();
     };
-  }, [status, timeSelection]);
+  }, [status, chartGen, timeSelection]);
 
   return (
     <div

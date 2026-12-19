@@ -1,11 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import '../../ui/chart/echartsBar';
-import { EChart } from '../../ui/chart/EChart';
-import type { EChartsCoreOption } from '../../ui/chart/echartsCore';
-import { readChartTheme, seriesColor } from '../../ui/chart/theme';
-import { usePaletteKey } from '../../ui/useColorMode';
+import { HorizontalBarChart, TrendComboChart, type TrendSeries } from '../../ui';
 import {
   isFullRepo,
   type FacetValue,
@@ -111,20 +107,14 @@ export function KnowledgeGrowthChart({
   height?: number;
 }) {
   const { t } = useTranslation('knowledge');
-  const paletteKey = usePaletteKey();
+  const dates = useMemo(() => daily.map(point => shortDateLabel(point.date)), [daily]);
 
-  const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
-    const dates = daily.map(point => shortDateLabel(point.date));
-    const docColor = theme.accent;
-    const chunkColor = seriesColor(theme, 1);
-    const embedColor = theme.ok;
-    const repoColor = theme.warn;
-
+  const series = useMemo<TrendSeries[]>(() => {
     const docLabel = t('overview.series.documents');
     const chunkLabel = t('overview.series.chunks');
     const embedLabel = t('overview.series.embedded');
     const repoLabel = t('overview.series.repos');
+    const showDots = days <= 14;
 
     let docValues: number[];
     let chunkValues: number[];
@@ -157,170 +147,39 @@ export function KnowledgeGrowthChart({
       repoValues = daily.map(point => point.repos);
     }
 
-    const showDots = days <= 14;
-    const series: Record<string, unknown>[] = [];
+    const result: TrendSeries[] = mode === 'cumulative'
+      ? [
+          { name: docLabel, type: 'line', yAxisIndex: 0, tone: 'accent', data: docValues, area: true, lineWidth: 2.5, z: 4, showSymbol: showDots },
+          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, dashed: true, lineWidth: 2, z: 5, showSymbol: showDots },
+        ]
+      : [
+          { name: docLabel, type: 'bar', yAxisIndex: 0, tone: 'accent', data: docValues, barMaxWidth: 18 },
+          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, lineWidth: 2, showSymbol: showDots },
+        ];
 
-    if (mode === 'cumulative') {
-      series.push(
-        {
-          name: docLabel,
-          type: 'line',
-          yAxisIndex: 0,
-          smooth: 0.25,
-          showSymbol: showDots,
-          symbolSize: 5,
-          z: 4,
-          data: docValues,
-          lineStyle: { width: 2.5, color: docColor },
-          itemStyle: { color: docColor },
-          areaStyle: { color: docColor, opacity: 0.14 },
-        },
-        {
-          name: chunkLabel,
-          type: 'line',
-          yAxisIndex: 1,
-          smooth: 0.25,
-          showSymbol: showDots,
-          symbolSize: 5,
-          z: 5,
-          data: chunkValues,
-          lineStyle: { width: 2, type: [5, 4], color: chunkColor },
-          itemStyle: { color: chunkColor },
-        },
-      );
-      if (showEmbedded) {
-        series.push({
-          name: embedLabel,
-          type: 'line',
-          yAxisIndex: 1,
-          smooth: 0.25,
-          showSymbol: false,
-          data: embedValues,
-          lineStyle: { width: 1.75, type: 'dashed', color: embedColor },
-          itemStyle: { color: embedColor },
-        });
-      }
-      if (showRepos) {
-        series.push({
-          name: repoLabel,
-          type: 'line',
-          yAxisIndex: 0,
-          smooth: 0.25,
-          showSymbol: showDots,
-          symbolSize: 4,
-          data: repoValues,
-          lineStyle: { width: 1.75, color: repoColor },
-          itemStyle: { color: repoColor },
-        });
-      }
-    } else {
-      series.push(
-        {
-          name: docLabel,
-          type: 'bar',
-          yAxisIndex: 0,
-          barMaxWidth: 18,
-          data: docValues,
-          itemStyle: { color: docColor, borderRadius: [3, 3, 0, 0] },
-        },
-        {
-          name: chunkLabel,
-          type: 'line',
-          yAxisIndex: 1,
-          smooth: 0.2,
-          showSymbol: showDots,
-          symbolSize: 5,
-          data: chunkValues,
-          lineStyle: { width: 2, color: chunkColor },
-          itemStyle: { color: chunkColor },
-        },
-      );
-      if (showEmbedded) {
-        series.push({
-          name: embedLabel,
-          type: 'line',
-          yAxisIndex: 1,
-          smooth: 0.2,
-          showSymbol: false,
-          data: embedValues,
-          lineStyle: { width: 1.75, type: 'dashed', color: embedColor },
-          itemStyle: { color: embedColor },
-        });
-      }
-      if (showRepos) {
-        series.push({
-          name: repoLabel,
-          type: 'line',
-          yAxisIndex: 0,
-          smooth: 0.2,
-          showSymbol: true,
-          symbolSize: 5,
-          data: repoValues,
-          lineStyle: { width: 1.75, color: repoColor },
-          itemStyle: { color: repoColor },
-        });
-      }
+    if (showEmbedded) {
+      result.push({ name: embedLabel, type: 'line', yAxisIndex: 1, tone: 'ok', data: embedValues, dashed: true, lineWidth: 1.75, showSymbol: false });
     }
+    if (showRepos) {
+      result.push({ name: repoLabel, type: 'line', yAxisIndex: 0, tone: 'warn', data: repoValues, lineWidth: 1.75, showSymbol: mode === 'daily' || showDots });
+    }
+    return result;
+  }, [baseline, daily, days, mode, showEmbedded, showRepos, t]);
 
-    return {
-      textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
-        axisPointer: {
-          type: mode === 'daily' ? 'shadow' : 'line',
-          lineStyle: { color: theme.lineStrong, type: 'dashed' },
-          shadowStyle: { color: theme.panel2, opacity: 0.35 },
-        },
-      },
-      legend: {
-        bottom: 0,
-        itemWidth: 12,
-        itemHeight: 8,
-        itemGap: 16,
-        textStyle: { color: theme.muted, fontSize: 12 },
-      },
-      grid: { top: 28, left: 40, right: 44, bottom: 52, containLabel: false },
-      xAxis: {
-        type: 'category',
-        data: dates,
-        boundaryGap: mode === 'daily',
-        axisLine: { lineStyle: { color: theme.line } },
-        axisTick: { show: false },
-        axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true },
-      },
-      yAxis: [
-        {
-          type: 'value',
-          name: docLabel,
-          nameTextStyle: { color: theme.dim, fontSize: 11, align: 'left', padding: [0, 0, 2, -6] },
-          minInterval: 1,
-          axisLine: { show: false },
-          axisTick: { show: false },
-          axisLabel: { color: theme.dim, fontSize: 11 },
-          splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
-        },
-        {
-          type: 'value',
-          name: chunkLabel,
-          nameTextStyle: { color: theme.dim, fontSize: 11, align: 'right', padding: [0, -6, 2, 0] },
-          minInterval: 1,
-          axisLine: { show: false },
-          axisTick: { show: false },
-          axisLabel: { color: theme.dim, fontSize: 11 },
-          splitLine: { show: false },
-        },
-      ],
-      series,
-    };
-    // paletteKey triggers theme re-read when toggling Light/Dark or CSS token overrides.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseline, daily, days, mode, paletteKey, showEmbedded, showRepos, t]);
-
-  return <EChart key={mode} option={option} height={height} ariaLabel={t('overview.trendTitle')} />;
+  return (
+    <TrendComboChart
+      sourceKey={`knowledge-growth-${mode}-${days}`}
+      dates={dates}
+      series={series}
+      yAxis={[
+        { name: t('overview.series.documents'), minInterval: 1 },
+        { name: t('overview.series.chunks'), minInterval: 1 },
+      ]}
+      boundaryGap={mode === 'daily'}
+      height={height}
+      ariaLabel={t('overview.trendTitle')}
+    />
+  );
 }
 
 export function ServiceCoverageChart({
@@ -331,53 +190,12 @@ export function ServiceCoverageChart({
   onSelectService: (service: string) => void;
 }) {
   const { t } = useTranslation('knowledge');
-  const paletteKey = usePaletteKey();
-  const top = useMemo(() => items.slice(0, 8), [items]);
+  const barItems = useMemo(
+    () => items.slice(0, 8).map(item => ({ key: item.value, label: item.value, value: item.count })),
+    [items],
+  );
 
-  const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
-    const reversed = [...top].reverse();
-    return {
-      textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow', shadowStyle: { color: theme.panel2, opacity: 0.35 } },
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
-      },
-      grid: { top: 8, left: 100, right: 32, bottom: 10, containLabel: false },
-      xAxis: {
-        type: 'value',
-        minInterval: 1,
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: { show: false },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
-      },
-      yAxis: {
-        type: 'category',
-        data: reversed.map(item => item.value),
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11, width: 88, overflow: 'truncate' },
-      },
-      series: [
-        {
-          name: t('overview.docUnit'),
-          type: 'bar',
-          barMaxWidth: 16,
-          data: reversed.map(item => item.count),
-          itemStyle: { color: theme.accent, borderRadius: [0, 3, 3, 0] },
-          label: { show: true, position: 'right', color: theme.text, fontSize: 11 },
-        },
-      ],
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paletteKey, t, top]);
-
-  if (top.length === 0) {
+  if (barItems.length === 0) {
     return (
       <div className="flex min-h-[196px] flex-col items-center justify-center gap-2 px-4 py-6 text-center text-[13px] text-muted">
         <span>{t('overview.noServiceCoverage')}</span>
@@ -389,16 +207,13 @@ export function ServiceCoverageChart({
   }
 
   return (
-    <EChart
-      option={option}
+    <HorizontalBarChart
+      sourceKey="knowledge-services"
+      items={barItems}
       height={208}
-      className="cursor-pointer"
+      unit={t('overview.docUnit')}
       ariaLabel={t('overview.distTabs.services')}
-      onMark={(_series, dataIndex) => {
-        const reversedIndex = top.length - 1 - dataIndex;
-        const target = top[reversedIndex];
-        if (target) onSelectService(target.value);
-      }}
+      onItemClick={service => onSelectService(service)}
     />
   );
 }
