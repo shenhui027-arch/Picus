@@ -176,6 +176,14 @@ type lokiLine struct {
 	ns     int64
 	line   string
 	labels map[string]string
+	key    string
+}
+
+func (l lokiLine) streamKey() string {
+	if l.key != "" {
+		return l.key
+	}
+	return streamKey(l.labels)
 }
 
 var errLokiBudget = errors.New("Loki overview budget exhausted")
@@ -327,8 +335,9 @@ func readLokiLines(ctx context.Context, m *Module, query string, tr timeRange, l
 		if stream.Stream == nil {
 			stream.Stream = map[string]string{}
 		}
+		key := streamKey(stream.Stream)
 		for _, entry := range stream.Values {
-			lines = append(lines, lokiLine{entry.ns, entry.line, stream.Stream})
+			lines = append(lines, lokiLine{entry.ns, entry.line, stream.Stream, key})
 		}
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].ns < lines[j].ns })
@@ -363,7 +372,7 @@ func mergeLokiLineCounts(lines []lokiLine) ([]lokiLine, []int) {
 	counts := make([]int, 0, len(lines))
 	previous := make(map[string]int)
 	for _, line := range lines {
-		key := streamKey(line.labels)
+		key := line.streamKey()
 		if logpattern.Continuation(line.line) {
 			if i, ok := previous[key]; ok {
 				merged[i].line += "\n" + line.line
@@ -402,7 +411,7 @@ type lokiLineKey struct {
 }
 
 func lineKey(line lokiLine) lokiLineKey {
-	return lokiLineKey{line.ns, line.line, streamKey(line.labels)}
+	return lokiLineKey{line.ns, line.line, line.streamKey()}
 }
 
 // pages retains the boundary nanosecond; moving past it would silently lose tied timestamps.
@@ -612,23 +621,41 @@ func overviewSlice(span timeRange, i, n int) timeRange {
 }
 
 func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job overviewJob, n, limit int) ([]lokiLine, int, bool, []timeRange) {
-	lines := make([]lokiLine, 0)
-	physical := 0
-	var missing []timeRange
+	type sliceResult struct {
+		lines    []lokiLine
+		physical int
+		missing  bool
+		span     timeRange
+	}
+	results := make([]sliceResult, n)
+	var group errgroup.Group
+	group.SetLimit(overviewConcurrency)
 	for i := 0; i < n; i++ {
 		span := overviewSlice(job.span, i, n)
 		if !span.start.Before(span.end) {
 			continue
 		}
-		page, allowed, err := b.fetch(ctx, m, job.query, span, limit, i%2 == 0)
-		if err != nil || allowed != limit {
-			missing = append(missing, span)
+		group.Go(func() error {
+			page, allowed, err := b.fetch(ctx, m, job.query, span, limit, i%2 == 0)
+			res := sliceResult{span: span, missing: err != nil || allowed != limit}
+			if err == nil {
+				res.physical = len(page)
+				res.lines = mergeLokiLines(page)
+			}
+			results[i] = res
+			return nil
+		})
+	}
+	_ = group.Wait()
+	lines := make([]lokiLine, 0)
+	physical := 0
+	var missing []timeRange
+	for _, res := range results {
+		if res.missing {
+			missing = append(missing, res.span)
 		}
-		if err != nil {
-			continue
-		}
-		physical += len(page)
-		lines = append(lines, mergeLokiLines(page)...)
+		physical += res.physical
+		lines = append(lines, res.lines...)
 	}
 	sort.SliceStable(lines, func(i, j int) bool {
 		if lines[i].ns != lines[j].ns {

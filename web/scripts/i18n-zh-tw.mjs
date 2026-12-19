@@ -23,6 +23,7 @@ function convertText(text) {
 
 function mapStrings(node, fn) {
   if (typeof node === 'string') return fn(node);
+  if (Array.isArray(node)) return node.map(item => mapStrings(item, fn));
   return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, mapStrings(value, fn)]));
 }
 

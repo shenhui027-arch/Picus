@@ -8,6 +8,7 @@ import {
   Boxes,
   CheckCircle2,
   ClipboardCheck,
+  Coins,
   Compass,
   Cpu,
   HardDrive,
@@ -37,6 +38,8 @@ export interface NavItem {
   children?: NavItem[];
   /** Additional URL prefixes whose active page should highlight this item. */
   matchPrefixes?: string[];
+  /** Keep the route searchable/resolvable in nav data while hiding it from the sidebar list. */
+  sidebarHidden?: boolean;
   milestone?: string;
 }
 
@@ -50,6 +53,7 @@ export const primaryNavItems: NavItem[] = [
     matchPrefixes: ['/alert-rules'],
   },
   { key: 'reports', path: '/reports', labelKey: 'nav.reports', icon: BarChart2 },
+  { key: 'usage', path: '/usage', labelKey: 'nav.usage', icon: Coins },
   {
     key: 'assistant',
     path: '/assistant',
@@ -82,9 +86,10 @@ export const primaryNavItems: NavItem[] = [
     labelKey: 'nav.assets',
     icon: Server,
     group: 'assets',
+    matchPrefixes: ['/devices', '/kube'],
     children: [
-      { key: 'devices', path: '/devices', labelKey: 'nav.devices', icon: HardDrive, group: 'assets' },
-      { key: 'kube', path: '/kube', labelKey: 'nav.kube', icon: Boxes, group: 'assets' },
+      { key: 'devices', path: '/devices', labelKey: 'nav.devices', icon: HardDrive, group: 'assets', sidebarHidden: true },
+      { key: 'kube', path: '/kube', labelKey: 'nav.kube', icon: Boxes, group: 'assets', sidebarHidden: true },
       { key: 'security', path: '/security', labelKey: 'nav.security', icon: ShieldCheck, group: 'assets' },
       { key: 'terminal', path: '/terminal', labelKey: 'nav.terminal', icon: Terminal, operatorOnly: true, group: 'assets' },
     ],

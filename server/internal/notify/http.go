@@ -32,6 +32,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/notify/channels/{id}", "admin", s.deleteChannelHandler)
 	r.Handle("POST /api/v1/notify/channels/{id}/test", "admin", s.testChannel)
 	r.Handle("GET /api/v1/notify/deliveries", "admin", s.listDeliveries)
+	r.Handle("GET /api/v1/notify/deliveries/summary", "admin", s.deliveriesSummary)
 	r.Handle("POST /api/v1/notify/deliveries/{id}/retry", "admin", s.retryDelivery)
 }
 

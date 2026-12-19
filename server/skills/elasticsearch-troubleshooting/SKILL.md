@@ -4,6 +4,8 @@ description: "Elasticsearch 或 OpenSearch 集群 red、yellow、分片 UNASSIGN
 compatibility: "elasticsearch >=7.17 <7.18 || >=8.19 <8.20 || >=1.3 <1.4 || >=2.19 <2.20"
 metadata:
   category: "数据服务"
+  description.en: "When Elasticsearch or OpenSearch goes red/yellow, leaves shards UNASSIGNED, or hits disk watermarks, check allocation explain, read-only blocks, and recovery. Inspect thread pool rejections, queues, GC, circuit breakers for slowness, and ILM/ISM/SLM for stalled rollover or snapshots."
+  description.zh-TW: "Elasticsearch 或 OpenSearch 叢集 red、yellow、分片 UNASSIGNED，或達到磁碟水位時，查分配原因、唯讀區塊和復原進度，定位主分片或副本及對應節點。寫入或搜尋變慢時核對執行緒池 rejected、佇列、GC 和熔斷，索引滾動、保留或快照停滯時查 ILM、ISM、SLM 與快照儲存庫。"
   title: "Elasticsearch 与 OpenSearch 故障排查"
   title.zh-TW: "Elasticsearch 與 OpenSearch 故障排查"
   title.en: "Elasticsearch and OpenSearch troubleshooting"

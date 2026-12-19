@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/httpapi"
 	"picus/internal/llm/catalog"
 )
 
@@ -964,8 +965,11 @@ func TestRateLimitAndQuotaAreWordedApart(t *testing.T) {
 		status int
 	}{
 		{"throttled", &Error{Status: 429, Code: "rate_limit_exceeded", Detail: "Rate limit reached"}, "rate_limited", 429},
+		{"throttled quota", &Error{Status: 429, Code: "rate_limit_exceeded", Detail: "TPM quota exceeded, retry soon"}, "rate_limited", 429},
+		{"throttled credit", &Error{Status: 429, Detail: "Token bucket credit limit reached"}, "rate_limited", 429},
 		{"throttled, no words", &Error{Status: 429}, "rate_limited", 429},
 		{"quota code", &Error{Status: 429, Code: "insufficient_quota", Detail: "You exceeded your current quota"}, "quota_exceeded", 429},
+		{"out of credit", &Error{Status: 429, Detail: "Your account is out of credit"}, "quota_exceeded", 429},
 		{"balance", &Error{Status: 429, Detail: "账户余额不足"}, "quota_exceeded", 429},
 		{"payment required", &Error{Status: 402, Detail: "Insufficient Balance"}, "quota_exceeded", 402},
 		{"payment required, no words", &Error{Status: 402}, "quota_exceeded", 402},
@@ -1474,5 +1478,25 @@ func TestAnthropicBlankAnswerAndReminderKeepTheTurn(t *testing.T) {
 	last := get(t, body, "messages", 2, "content").([]any)
 	if len(last) != 2 || get(t, last, 0, "type") != "tool_result" || get(t, last, 1, "text") != "少想一点，直接回答" {
 		t.Fatalf("the reminder is not after the tool result: %v", last)
+	}
+}
+
+func TestSharedTransportReuseAndHardening(t *testing.T) {
+	c1, c2 := newHTTPClient(), newHTTPClient()
+	if c1.Transport != sharedTransport || c2.Transport != sharedTransport {
+		t.Fatal("expected newHTTPClient to reuse sharedTransport")
+	}
+	if sharedTransport.Proxy != nil || c1.Timeout <= 0 {
+		t.Fatalf("client hardening: Proxy=%v Timeout=%v", sharedTransport.Proxy != nil, c1.Timeout)
+	}
+	for _, blocked := range []string{"169.254.169.254:443", "[fe80::1]:443", "224.0.0.1:443", "0.0.0.0:443", "100.100.100.200:443"} {
+		if err := httpapi.SafeDialControl("tcp", blocked, nil); err == nil {
+			t.Errorf("SafeDialControl allowed %s", blocked)
+		}
+	}
+	for _, allowed := range []string{"127.0.0.1:11434", "[::1]:11434", "10.0.0.8:8080"} {
+		if err := httpapi.SafeDialControl("tcp", allowed, nil); err != nil {
+			t.Errorf("SafeDialControl blocked %s: %v", allowed, err)
+		}
 	}
 }

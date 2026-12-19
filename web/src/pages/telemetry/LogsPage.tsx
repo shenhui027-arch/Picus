@@ -1,22 +1,22 @@
 import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useNavigationType } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { ExploreLink, useExploreParams } from './exploreNavigation';
-import { GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, buttonClass, Drawer, EmptyState, IconButton, Input, PinnedPage, StaleStrip, StatusPill, Tooltip } from '../../ui';
+import { Button, buttonClass, Drawer, EmptyState, HierarchyTreemapChart, HorizontalBarChart, IconButton, Input, PinnedPage, Segmented, StaleStrip, StatusPill, Tooltip, TrendComboChart, type HierarchyNode, type TrendSeries } from '../../ui';
 import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
-import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult, type VolumeResult } from './logsApi';
+import { toLogBuckets } from './logBuckets';
+import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult } from './logsApi';
 import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
 
-const maxBars = 120;
-const barAreaHeight = 64;
 const previewChars = 600;
 
 /** An absolute window from `?from=&to=` (Unix seconds); anything but two integers with from < to is ignored. */
@@ -30,64 +30,44 @@ function historyDepth(state: unknown): number {
   return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : 0;
 }
 
-interface Bucket {
-  time: number;
-  error: number;
-  warn: number;
-  other: number;
-}
-
-/**
- * Folds the per-level series into fixed-width time buckets covering the whole range, so a bar's
- * horizontal position matches the time ticks below. Points are Unix milliseconds stamped at the
- * END of their step (Loki count_over_time at t counts (t - step, t]) and aligned to absolute
- * multiples of step, not to range.start. Using the midpoint of that span keeps each point in the
- * bucket it mostly overlaps despite the misalignment. Empty buckets are kept so gaps stay visible.
- */
-function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
-  const step = Math.max(1, volume.step);
-  const count = Math.max(1, Math.min(maxBars, Math.ceil((range.end - range.start) / step)));
-  const buckets: Bucket[] = Array.from({ length: count }, (_, i) => ({ time: (range.start + (i + 1) * step) * 1000, error: 0, warn: 0, other: 0 }));
-  for (const series of volume.items) {
-    const key = isErrorLevel(series.level) ? 'error' : isWarnLevel(series.level) ? 'warn' : 'other';
-    for (const [time, n] of series.points) {
-      // Loki aligns evaluation times to multiples of step, so the first point can lie mostly before
-      // the range; it is dropped instead of being stacked onto the first bar.
-      const index = Math.floor((time / 1000 - step / 2 - range.start) / step);
-      if (index >= 0) buckets[Math.min(count - 1, index)][key] += n;
-    }
-  }
-  return buckets;
-}
-
 /** The level filter the legend sets: Loki's detected_level, the label the facets count as well. */
 const levelFacet = 'detected_level';
 
-function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, shown }: {
+function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomRange, shown }: {
   query: string;
   range: TimeRange;
   runSeq: number;
   pickedLevel?: string;
   onPickLevel: (level: string) => void;
+  onZoomRange: (window: TimeRange) => void;
   /** Which lines the page below holds, 1-based, when the window holds more than one page. */
   shown?: { from: number; to: number };
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const [stackMode, setStackMode] = useState<'stacked' | 'percent'>('stacked');
   const volume = useQuery({
-    queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq],
+    queryKey: runSeq ? ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq] : ['telemetry', 'logs', 'volume', query, range.start, range.end],
     queryFn: () => fetchVolume(query, range),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
-  const buckets = useMemo(() => (volume.data ? toBuckets(volume.data, range) : []), [volume.data, range.start, range.end]);
+  const buckets = useMemo(() => (volume.data ? toLogBuckets(volume.data, range) : []), [volume.data, range.start, range.end]);
   const stepMs = (volume.data?.step ?? 0) * 1000;
-  const peak = Math.max(1, ...buckets.map(b => b.error + b.warn + b.other));
-  const ticks = [0, 1, 2, 3, 4].map(i => formatTime((range.start + ((range.end - range.start) * i) / 4) * 1000, timeZone, 'minute'));
   const totals = useMemo(
     () => buckets.reduce((sum, b) => ({ error: sum.error + b.error, warn: sum.warn + b.warn, other: sum.other + b.other }), { error: 0, warn: 0, other: 0 }),
     [buckets],
   );
+  const dates = useMemo(() => {
+    const mode = range.end - range.start >= 86400 ? 'date' : 'minute';
+    return buckets.map(b => formatTime(b.time, timeZone, mode));
+  }, [buckets, range.start, range.end, timeZone]);
+  const series = useMemo<TrendSeries[]>(() => [
+    { name: t('logs.volume.levels.error'), data: buckets.map(b => b.error), type: 'bar', stack: 'volume', tone: 'bad', barMaxWidth: 24 },
+    { name: t('logs.volume.levels.warn'), data: buckets.map(b => b.warn), type: 'bar', stack: 'volume', tone: 'warn', barMaxWidth: 24 },
+    { name: t('logs.volume.levels.other'), data: buckets.map(b => b.other), type: 'bar', stack: 'volume', tone: 'accent', barMaxWidth: 24 },
+  ], [buckets, t]);
 
   // Nothing counted in this window (or the store keeps no volume for it): no empty chart, and no "0" over a list
   // that may still hold lines.
@@ -108,7 +88,7 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, shown }
         </div>
       ) : (
         <>
-          <div className="flex min-h-6 items-center gap-3 text-[13px]">
+          <div className="mb-1.5 flex min-h-6 flex-wrap items-center gap-3 text-[13px]">
             <span className="tabular-nums">
               {!volume.data ? '—' : shown ? (
                 <>
@@ -120,67 +100,189 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, shown }
               )}
             </span>
             {volume.data && (
-              <span className="ui-reveal ml-auto flex items-center gap-1 text-xs">
-                {legend.map(item => {
-                  const label = t(`logs.volume.levels.${item.key}`);
-                  const body = (
-                    <>
-                      <span aria-hidden className={`size-2 rounded-sm ${item.swatch}`} />
-                      <span>{label}</span>
-                      <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
-                    </>
-                  );
-                  if (!item.value || item.count === 0) {
-                    return <span key={item.key} className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-muted">{body}</span>;
-                  }
-                  const active = pickedLevel === item.value;
-                  return (
-                    <Tooltip key={item.key} content={active ? t('logs.facets.unpick') : t('logs.volume.onlyLevel', { level: label })}>
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => onPickLevel(item.value)}
-                        className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${active ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
-                      >
-                        {body}
-                      </button>
-                    </Tooltip>
-                  );
-                })}
+              <span className="ui-reveal ml-auto flex flex-wrap items-center gap-2 text-xs">
+                <span className="flex flex-wrap items-center gap-1">
+                  {legend.map(item => {
+                    const label = t(`logs.volume.levels.${item.key}`);
+                    const body = (
+                      <>
+                        <span aria-hidden className={`size-2 rounded-sm ${item.swatch}`} />
+                        <span>{label}</span>
+                        <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                      </>
+                    );
+                    if (!item.value || item.count === 0) {
+                      return <span key={item.key} className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-muted">{body}</span>;
+                    }
+                    const active = pickedLevel === item.value;
+                    return (
+                      <Tooltip key={item.key} content={active ? t('logs.facets.unpick') : t('logs.volume.onlyLevel', { level: label })}>
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => onPickLevel(item.value)}
+                          className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${active ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
+                        >
+                          {body}
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </span>
+                <Segmented<'stacked' | 'percent'>
+                  size="xs"
+                  label={t('logs.volume.chart')}
+                  value={stackMode}
+                  onChange={setStackMode}
+                  options={[
+                    { value: 'stacked', label: t('logs.volume.stackAbsolute') },
+                    { value: 'percent', label: t('logs.volume.stackPercent') },
+                  ]}
+                />
               </span>
             )}
           </div>
-          <div role="img" aria-label={t('logs.volume.chart')} className="mt-2 flex items-end gap-[3px]" style={{ height: barAreaHeight }}>
-            {buckets.map(bucket => {
-              const total = bucket.error + bucket.warn + bucket.other;
-              const tip = (
-                <>
-                  <span className="block tabular-nums">{formatTime(bucket.time - stepMs, timeZone, 'time')} – {formatTime(bucket.time, timeZone, 'time')}</span>
-                  <span className="block">{t('logs.volume.bucket', { error: bucket.error, warn: bucket.warn, other: bucket.other })}</span>
-                </>
-              );
-              if (total === 0) {
-                return (
-                  <Tooltip key={bucket.time} content={tip}>
-                    <span className="h-0.5 min-w-0.5 flex-1 rounded-t-sm bg-panel-2" />
-                  </Tooltip>
-                );
-              }
-              return (
-                <Tooltip key={bucket.time} content={tip}>
-                  <span className="flex min-w-0.5 flex-1 flex-col overflow-hidden rounded-t-sm" style={{ height: Math.max(2, (total / peak) * barAreaHeight) }}>
-                    {bucket.error > 0 && <span className="bg-bad" style={{ flexGrow: bucket.error }} />}
-                    {bucket.warn > 0 && <span className="bg-warn" style={{ flexGrow: bucket.warn }} />}
-                    {bucket.other > 0 && <span className="bg-bar" style={{ flexGrow: bucket.other }} />}
-                  </span>
-                </Tooltip>
-              );
-            })}
-          </div>
-          <div aria-hidden className="mt-1 flex justify-between text-[11px] tabular-nums text-dim">
-            {ticks.map((tick, i) => <span key={i}>{tick}</span>)}
-          </div>
+          {volume.data ? (
+            <TrendComboChart
+              sourceKey="logs-volume"
+              ariaLabel={t('logs.volume.chart')}
+              dates={dates}
+              series={series}
+              stackMode={stackMode}
+              yAxis={stackMode === 'percent' ? [{ max: 100, formatLabel: v => `${v}%` }] : undefined}
+              legend={false}
+              height={128}
+              enableBrush
+              rangeActionLabel={t('logs.volume.zoomRange')}
+              onRangeSelect={(fromLabel, toLabel) => {
+                const lo = dates.indexOf(fromLabel);
+                const hi = dates.lastIndexOf(toLabel);
+                if (lo < 0 || hi < lo || !stepMs) return;
+                const start = Math.floor((buckets[lo].time - stepMs) / 1000);
+                const end = Math.ceil(buckets[hi].time / 1000);
+                if (end > start) onZoomRange({ start, end });
+              }}
+            />
+          ) : (
+            <div className="h-[128px]"><Skeleton height={128} /></div>
+          )}
         </>
+      )}
+    </section>
+  );
+}
+
+function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickService }: {
+  query: string;
+  serviceLabel: string;
+  range: TimeRange;
+  runSeq: number;
+  onPickService: (label: string, service: string) => void;
+}) {
+  const { t } = useTranslation('telemetry');
+  const [open, setOpen] = useState(false);
+  const stats = useQuery({
+    queryKey: ['telemetry', 'logs', 'stats', query, range.start, range.end, runSeq],
+    queryFn: () => fetchLogStats(query, range),
+    enabled: open,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  if (stats.isError && stats.error instanceof ApiError && stats.error.status === 404) {
+    return null;
+  }
+
+  const services = stats.data?.services ?? [];
+  const stackedSeries = [
+    { name: t('logs.volume.levels.error'), tone: 'bad' as const },
+    { name: t('logs.volume.levels.warn'), tone: 'warn' as const },
+    { name: t('logs.volume.levels.other'), tone: 'accent' as const },
+  ];
+  const barItems = services.slice(0, 10).map(entry => {
+    let error = 0;
+    let warn = 0;
+    let other = 0;
+    for (const [level, count] of Object.entries(entry.levels ?? {})) {
+      if (isErrorLevel(level)) error += count;
+      else if (isWarnLevel(level)) warn += count;
+      else other += count;
+    }
+    return {
+      key: entry.service,
+      label: entry.service,
+      values: [error, warn, other],
+      detail: `${t('logs.volume.levels.error')} ${error} · ${t('logs.volume.levels.warn')} ${warn} · ${t('logs.volume.levels.other')} ${other}`,
+    };
+  });
+  const targetLabel = stats.data?.service_label || serviceLabel;
+  const errorTreemapNodes: HierarchyNode[] = useMemo(() => {
+    const rows: HierarchyNode[] = [];
+    for (const entry of services) {
+      let error = 0;
+      let warn = 0;
+      for (const [level, count] of Object.entries(entry.levels ?? {})) {
+        if (isErrorLevel(level)) error += count;
+        else if (isWarnLevel(level)) warn += count;
+      }
+      if (error > 0) {
+        rows.push({
+          key: entry.service,
+          name: entry.service,
+          value: error,
+          tone: 'bad',
+          detail: `${t('logs.volume.levels.error')} ${error}${warn > 0 ? ` · ${t('logs.volume.levels.warn')} ${warn}` : ''}`,
+        });
+      }
+    }
+    return rows;
+  }, [services, t]);
+
+  return (
+    <section aria-label={t('logs.volume.topServices')} className="shrink-0 border-b border-panel-2 px-4 py-2 md:pl-5 md:pr-7">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+        className="motion-fast flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
+      >
+        {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+        <span>{t('logs.volume.topServices')}</span>
+        <span className="hidden text-[11px] font-normal text-dim sm:inline">{t('logs.volume.topServicesHint')}</span>
+      </button>
+      {open && (
+        <div className="ui-scroll mt-2 max-h-[38vh] overflow-y-auto">
+          {stats.isPending ? (
+            <Skeleton height={140} />
+          ) : stats.isError ? (
+            <p className="text-xs text-muted">{t('logs.volume.topServicesEmpty')}</p>
+          ) : barItems.length === 0 ? (
+            <p className="text-xs text-muted">{t('logs.volume.topServicesEmpty')}</p>
+          ) : (
+            <div className={errorTreemapNodes.length > 0 ? 'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : undefined}>
+              <HorizontalBarChart
+                sourceKey="logs-top-services"
+                ariaLabel={t('logs.volume.topServices')}
+                items={barItems}
+                stackedSeries={stackedSeries}
+                height={Math.max(150, Math.min(280, barItems.length * 26 + 44))}
+                onItemClick={service => onPickService(targetLabel, service)}
+              />
+              {errorTreemapNodes.length > 0 && (
+                <HierarchyTreemapChart
+                  sourceKey="logs-error-services-treemap"
+                  title={t('logs.volume.serviceTreemap')}
+                  ariaLabel={t('logs.volume.serviceTreemap')}
+                  nodes={errorTreemapNodes}
+                  unit={t('logs.volume.errorCount')}
+                  height={Math.max(150, Math.min(280, barItems.length * 26 + 44))}
+                  onNodeClick={service => onPickService(targetLabel, service)}
+                />
+              )}
+            </div>
+          )}
+        </div>
       )}
     </section>
   );
@@ -200,6 +302,7 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: 
   const facets = useQuery({
     queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end, runSeq],
     queryFn: () => fetchFacets(query, range),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -470,7 +573,7 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
     <section
       ref={sectionRef}
       aria-label={t('logs.table.label')}
-      className={`motion-base shrink-0 overflow-x-auto transition-opacity md:min-h-0 md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
+      className={`motion-base min-h-[180px] shrink-0 overflow-x-auto transition-opacity md:min-h-[180px] md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
     >
       {logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />}
       {body}
@@ -505,7 +608,6 @@ export function LogsPage() {
   const [params, setParams] = useExploreParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? 'service_name';
@@ -539,17 +641,6 @@ export function LogsPage() {
 
   // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);
-
-  // Going back (this page's button or the browser's) lands on an earlier query: run it again rather than show a stale result.
-  // Adjusted while rendering, not in an effect, so the stale range is never fetched first.
-  const [seenKey, setSeenKey] = useState(location.key);
-  if (location.key !== seenKey) {
-    setSeenKey(location.key);
-    if (navigationType === 'POP') {
-      refresh();
-      setRunSeq(n => n + 1);
-    }
-  }
 
   // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
   // A new query is a step the back button can undo; re-running the same one replaces the entry and keeps its depth.
@@ -608,12 +699,14 @@ export function LogsPage() {
   const [pageSize, setPageSize] = useState(logLimit);
   // A new query, window or page size starts from the newest lines again.
   const pages = useCursorPages(JSON.stringify([applied, range.start, range.end, runSeq, pageSize]));
+  const defaultFirstPage = !runSeq && pageSize === logLimit && !pages.cursor;
   const logs = useQuery({
-    queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
+    queryKey: defaultFirstPage
+      ? ['telemetry', 'logs', 'query', applied, range.start, range.end]
+      : ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
     queryFn: () => fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
     enabled: queryReady,
-    // Turning a page keeps the current one on screen, dimmed, until the next arrives.
-    placeholderData: pages.page > 0 || pages.cursor ? keepPreviousData : undefined,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -656,13 +749,26 @@ export function LogsPage() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
-            <VolumeSection query={applied} range={range} runSeq={runSeq} pickedLevel={facetValue(applied, levelFacet, serviceLabel)} onPickLevel={level => pick(levelFacet, level)}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+            <VolumeSection
+              query={applied}
+              range={range}
+              runSeq={runSeq}
+              pickedLevel={facetValue(applied, levelFacet, serviceLabel)}
+              onPickLevel={level => pick(levelFacet, level)}
+              onZoomRange={changeFixed}
               shown={
                 logs.data && logs.data.items.length > 0 && (pages.page > 0 || !!logs.data.next_cursor)
                   ? { from: pages.page * pageSize + 1, to: pages.page * pageSize + logs.data.items.length }
                   : undefined
               }
+            />
+            <TopServicesStatsSection
+              query={applied}
+              serviceLabel={serviceLabel}
+              range={range}
+              runSeq={runSeq}
+              onPickService={pick}
             />
             <LogTable logs={logs} traceSearch={exploreTabParams(params, 'logs', 'traces', serviceLabel).toString()} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
             {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (

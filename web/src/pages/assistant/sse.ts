@@ -42,5 +42,19 @@ export function createSseParser(onEvent: (event: SseEvent) => void) {
         dispatch(block);
       }
     },
+    flush() {
+      const tail = (heldCR ? '\r' : '') + decoder.decode();
+      heldCR = false;
+      buffer += tail.replace(/\r\n?/g, '\n');
+      for (let boundary = buffer.indexOf('\n\n'); boundary !== -1; boundary = buffer.indexOf('\n\n')) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        dispatch(block);
+      }
+      if (buffer !== '') {
+        dispatch(buffer);
+        buffer = '';
+      }
+    },
   };
 }

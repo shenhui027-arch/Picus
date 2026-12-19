@@ -42,7 +42,7 @@ function BaselineList({ deviceId, ruleId, canOperate }: { deviceId: number; rule
   }
   return (
     <>
-      <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 p-0 pl-9 pr-4">
+      <ul className="m-0 flex max-h-[280px] list-none flex-col divide-y divide-panel-2/70 overflow-y-auto p-0 pl-9 pr-4">
         {items.map(entry => {
           const revocable = entry.source === 'accepted' || entry.source === 'ignored';
           const tip = entry.note ? `${entry.summary}\n${entry.note}` : entry.summary;

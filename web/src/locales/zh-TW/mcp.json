@@ -215,5 +215,41 @@
     "credentials_lost": "儲存的憑據用當前主金鑰解不開，請重新填寫",
     "server_disabled": "服務已停用，請先啟用再連線",
     "unauthorized": "缺少或不正確的存取權杖"
+  },
+  "stats": {
+    "title": "工具呼叫統計",
+    "prefixHint": "包含以 {{prefix}} 開頭的工具呼叫",
+    "rangeLabel": "統計週期",
+    "days": "{{count}} 天",
+    "collapse": "收起呼叫統計",
+    "expand": "展開呼叫統計",
+    "loading": "正在讀取呼叫統計",
+    "failed": "呼叫統計讀取失敗",
+    "empty": "當前週期內暫無匹配 {{prefix}}* 字首的工具呼叫",
+    "trendTitle": "每日呼叫狀態",
+    "topToolsTitle": "常用工具 Top 10",
+    "metricLabel": "排序指標",
+    "noLatency": "暫無已完成呼叫的耗時資料",
+    "kpi": {
+      "calls": "總呼叫",
+      "tools": "涉及工具"
+    },
+    "status": {
+      "ok": "成功",
+      "error": "錯誤",
+      "denied": "被拒絕"
+    },
+    "metric": {
+      "calls": "呼叫次數",
+      "p95": "P95 耗時"
+    },
+    "toolDetail": "呼叫 {{calls}} · 錯誤 {{errors}} · 均值 {{avg}} · P95 {{p95}}",
+    "quadrantTitle": "呼叫量 × P95 耗時（氣泡大小 = 錯誤數）",
+    "quadrant": {
+      "hotSlow": "高頻高延遲",
+      "coldSlow": "低頻高延遲",
+      "hotFast": "高頻低延遲",
+      "coldFast": "低頻低延遲"
+    }
   }
 }

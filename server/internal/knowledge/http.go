@@ -612,8 +612,25 @@ func (m *Module) searchNeighbors(r *http.Request, items []SearchHit, docType str
 	return found, nil
 }
 
+func parseStatsDays(raw string) (int, bool) {
+	if raw == "" {
+		return 30, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 365 {
+		return 0, false
+	}
+	return n, true
+}
+
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	st, err := m.store.stats(r.Context(), m.weekStart(), m.now().Add(-reviewAfter))
+	days, ok := parseStatsDays(r.URL.Query().Get("days"))
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_days", "days 参数必须在 1 到 365 之间")
+		return
+	}
+	now := m.now()
+	st, err := m.store.stats(r.Context(), m.weekStart(), now.Add(-reviewAfter), now, m.loc, days)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -636,11 +653,15 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"documents":        st.documents,
 		"by_type":          byType,
+		"by_source":        st.bySource,
 		"added_this_week":  st.addedSince,
 		"chunks":           st.chunks,
 		"needs_review":     st.needsReview,
 		"last_imported_at": lastImported,
 		"unresolved_links": st.unresolvedLinks,
+		"days":             days,
+		"baseline":         st.baseline,
+		"daily":            st.daily,
 		"semantic":         map[string]any{"state": semantic.State, "reason": semantic.Reason},
 	})
 }

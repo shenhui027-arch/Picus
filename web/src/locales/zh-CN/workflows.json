@@ -477,5 +477,32 @@
     "saveDisable": "保存并停用触发器",
     "saveKeep": "保存为 v{{version}} 并继续启用",
     "stepIssue": "{{step}}：{{issue}}"
+  },
+  "charts": {
+    "trend14d": "14 天运行趋势",
+    "trend30d": "30 天运行趋势",
+    "days14": "14 天",
+    "days30": "30 天",
+    "totalRuns": "运行总数",
+    "active": "进行中",
+    "recentRuns": "近期 {{count}} 次",
+    "waterfall": "步骤执行瀑布图",
+    "showWaterfall": "时间线",
+    "hideWaterfall": "收起时间线",
+    "runsDuration": "耗时与结果",
+    "durationSec": "耗时 (s)",
+    "runsUnit": "次",
+    "successRate": "工作流成功率",
+    "triggerShare": "触发来源占比",
+    "freqFailure": "执行频率 × 失败率（近期运行）",
+    "recentRunsAxis": "近期运行次数",
+    "failurePctAxis": "失败率 (%)",
+    "quadrantDetail": "近期 {{runs}} 次 · 失败/中断 {{failures}} 次（{{rate}}）",
+    "quadrant": {
+      "highFreqRisky": "高频高风险",
+      "lowFreqRisky": "低频异常",
+      "highFreqStable": "高频稳定",
+      "lowFreqStable": "低频稳定"
+    }
   }
 }

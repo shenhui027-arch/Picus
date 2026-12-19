@@ -1,3 +1,5 @@
+import { RefreshCw } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, useNavigate } from 'react-router';
 import { useNavCounts } from '../../app/navApi';
@@ -7,11 +9,12 @@ import { Button, PageHeader, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SnapshotTime } from './blocks';
 
-function Tab({ to, label, count }: { to: string; label: string; count: number | undefined }) {
+function Tab({ to, label, count, end = true }: { to: string; label: string; count?: number; end?: boolean }) {
   return (
     <NavLink
       to={to}
-      end
+      end={end}
+      viewTransition
       className={({ isActive }) => cx(
         'motion-fast inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap border-b-2 px-3 transition-colors',
         isActive ? 'border-accent-fg font-semibold text-fg' : 'border-transparent font-medium text-muted hover:text-fg',
@@ -23,28 +26,53 @@ function Tab({ to, label, count }: { to: string; label: string; count: number | 
   );
 }
 
-/** The top of the resource lists: the title, enrolling a machine, and one tab per kind of resource with its count. */
-export function ResourcesHeader({ hideEnroll = false, now, hosts, middleware }: {
+/** Unified Asset Center header across overview, hosts, middleware and Kubernetes clusters. */
+export function ResourcesHeader({
+  hideEnroll = false,
+  now,
+  hosts,
+  middleware,
+  clusters,
+  actions,
+  onRefresh,
+  refreshing = false,
+}: {
   hideEnroll?: boolean;
   now?: string;
   hosts?: number;
   middleware?: number;
+  clusters?: number;
+  actions?: ReactNode;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'common']);
   const navigate = useNavigate();
   const isAdmin = useIsAdmin();
   // On narrow screens the sidebar only subscribes while its drawer is open.
-  const entry = useNavCounts().data?.items.devices;
+  const navCounts = useNavCounts().data?.items;
+  const entry = navCounts?.devices;
   const counts = entry?.state === 'ok' ? entry.counts : undefined;
+  const kubeEntry = navCounts?.kube;
+  const kubeCount = kubeEntry?.state === 'ok' ? kubeEntry.counts?.total : undefined;
   return (
     <>
-      <PageHeader title={t('title')} actions={<div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:w-full max-sm:justify-between">
+      <PageHeader title={t('hubTitle')} actions={<div className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:w-full max-sm:justify-between">
+        {actions}
         <SnapshotTime now={now} />
+        {onRefresh && (
+          <Button variant="secondary" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing}>
+            <RefreshCw size={14} aria-hidden className={refreshing ? 'animate-spin' : undefined} />
+            {t('common:overview.refresh', { defaultValue: 'Refresh' })}
+          </Button>
+        )}
         {isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>}
       </div>} />
       <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <Tab to="/assets" label={t('tabs.overview')} />
         <Tab to="/devices" label={t('tabs.hosts')} count={counts?.hosts ?? hosts} />
         <Tab to="/devices/middleware" label={t('tabs.middleware')} count={counts?.middleware ?? middleware} />
+        <Tab to="/kube" end={false} label={t('tabs.clusters')} count={kubeCount ?? clusters} />
       </nav>
     </>
   );

@@ -4,6 +4,8 @@ description: "Loki 日志写入被拒、按租户或标签查不到日志、查�
 compatibility: "loki >=2.9 <4"
 metadata:
   category: "可观测性"
+  description.en: "When Loki rejects log writes, misses logs by tenant or label, slows down queries, or reports unready components, check distributor, ingester, ring heartbeats, index labels, index_stats, rejected counts, object storage, and component logs. Use log-surge for app log spikes."
+  description.zh-TW: "Loki 日誌寫入遭拒、按租戶或標籤查不到日誌、查詢變慢或模組未就緒時，核對 distributor、ingester、ring 心跳、索引標籤與 index_stats，結合拒寫計數、物件儲存和模組日誌確定故障環節。應用本身印出量激增時選 log-surge。"
   title: "Loki 故障排查"
   title.zh-TW: "Loki 故障排查"
   title.en: "Loki troubleshooting"

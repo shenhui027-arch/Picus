@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
+import type { ISearchOptions, SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { WebglAddon } from '@xterm/addon-webgl';
+import type { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { connectUrl, parseFrame, type TerminalWindow } from './api';
@@ -84,7 +84,11 @@ export class TerminalPane {
   readonly term: Terminal;
   readonly host: HTMLDivElement;
   private readonly fitAddon = new FitAddon();
-  private readonly searchAddon = new SearchAddon({ highlightLimit: 2000 });
+  private searchAddon: SearchAddon | null = null;
+  private searchLoad: Promise<SearchAddon | null> | null = null;
+  private searchSub: { dispose(): void } | null = null;
+  private readonly searchListeners = new Set<(result: { resultIndex: number; resultCount: number }) => void>();
+  private pendingSearch: { term: string; options: { caseSensitive: boolean; regex: boolean }; backwards: boolean } | null = null;
   private webgl: WebglAddon | null = null;
   private socket: WebSocket | null = null;
   private opened = false;
@@ -130,7 +134,6 @@ export class TerminalPane {
       drawBoldTextInBrightColors: true,
     });
     this.term.loadAddon(this.fitAddon);
-    this.term.loadAddon(this.searchAddon);
     this.term.loadAddon(new WebLinksAddon(
       (event, uri) => {
         if (!(event.ctrlKey || event.metaKey)) return;
@@ -219,7 +222,11 @@ export class TerminalPane {
     this.host.addEventListener('contextmenu', onContextMenu);
     // Back on the network: no reason to sit out the rest of a wait.
     const onOnline = () => {
-      if (this.state.phase !== 'reconnecting' || this.socket) return;
+      if (this.disposed || this.state.phase !== 'reconnecting' || this.socket) return;
+      if (Date.now() >= this.resumeUntil) {
+        this.finish('connection_lost', '');
+        return;
+      }
       window.clearTimeout(this.timers.resume);
       this.open(true);
     };
@@ -273,17 +280,64 @@ export class TerminalPane {
   }
 
   private loadWebgl() {
-    try {
-      const addon = new WebglAddon();
-      addon.onContextLoss(() => {
-        // The GPU context went away: the default renderer takes over.
-        addon.dispose();
+    void import('@xterm/addon-webgl')
+      .then(({ WebglAddon }) => {
+        if (this.disposed) return;
+        const addon = new WebglAddon();
+        addon.onContextLoss(() => {
+          // The GPU context went away: the default renderer takes over.
+          addon.dispose();
+          this.webgl = null;
+        });
+        this.term.loadAddon(addon);
+        this.webgl = addon;
+      })
+      .catch(() => {
         this.webgl = null;
       });
-      this.term.loadAddon(addon);
-      this.webgl = addon;
+  }
+
+  private ensureSearchAddon(): Promise<SearchAddon | null> {
+    if (this.disposed) return Promise.resolve(null);
+    if (this.searchAddon) return Promise.resolve(this.searchAddon);
+    if (!this.searchLoad) {
+      this.searchLoad = import('@xterm/addon-search')
+        .then(({ SearchAddon }) => {
+          if (this.disposed) return null;
+          const addon = new SearchAddon({ highlightLimit: 2000 });
+          this.term.loadAddon(addon);
+          this.searchAddon = addon;
+          this.searchSub = addon.onDidChangeResults(result => {
+            this.searchListeners.forEach(listener => listener(result));
+          });
+          if (this.pendingSearch) {
+            const { term, options, backwards } = this.pendingSearch;
+            this.pendingSearch = null;
+            this.runSearch(addon, term, options, backwards);
+          }
+          return addon;
+        })
+        .catch(() => {
+          this.searchLoad = null;
+          return null;
+        });
+    }
+    return this.searchLoad;
+  }
+
+  private runSearch(addon: SearchAddon, term: string, options: { caseSensitive: boolean; regex: boolean }, backwards: boolean): boolean {
+    const scheme = schemeById(this.settings.scheme);
+    const search: ISearchOptions = {
+      ...options,
+      incremental: !backwards,
+      decorations: { matchBackground: scheme.match, matchOverviewRuler: scheme.match, activeMatchBackground: scheme.activeMatch, activeMatchColorOverviewRuler: scheme.activeMatch },
+    };
+    try {
+      return backwards ? addon.findPrevious(term, search) : addon.findNext(term, search);
     } catch {
-      this.webgl = null;
+      // An unfinished regular expression: the last search's marks go.
+      this.clearSearch();
+      return false;
     }
   }
 
@@ -584,30 +638,31 @@ export class TerminalPane {
 
   find(term: string, options: { caseSensitive: boolean; regex: boolean }, backwards = false): boolean {
     if (!term) {
-      this.searchAddon.clearDecorations();
+      this.pendingSearch = null;
+      this.searchAddon?.clearDecorations();
       return false;
     }
-    const scheme = schemeById(this.settings.scheme);
-    const search: ISearchOptions = {
-      ...options,
-      incremental: !backwards,
-      decorations: { matchBackground: scheme.match, matchOverviewRuler: scheme.match, activeMatchBackground: scheme.activeMatch, activeMatchColorOverviewRuler: scheme.activeMatch },
-    };
-    try {
-      return backwards ? this.searchAddon.findPrevious(term, search) : this.searchAddon.findNext(term, search);
-    } catch {
-      // An unfinished regular expression: the last search's marks go.
-      this.clearSearch();
-      return false;
+    if (!this.searchAddon) {
+      this.pendingSearch = { term, options, backwards };
+      void this.ensureSearchAddon();
+      return true;
     }
+    return this.runSearch(this.searchAddon, term, options, backwards);
   }
 
   onSearchResults(listener: (result: { resultIndex: number; resultCount: number }) => void) {
-    return this.searchAddon.onDidChangeResults(listener);
+    this.searchListeners.add(listener);
+    void this.ensureSearchAddon();
+    return {
+      dispose: () => {
+        this.searchListeners.delete(listener);
+      },
+    };
   }
 
   clearSearch() {
-    this.searchAddon.clearDecorations();
+    this.pendingSearch = null;
+    this.searchAddon?.clearDecorations();
     this.term.clearSelection();
   }
 
@@ -631,6 +686,8 @@ export class TerminalPane {
       ws.close(1000);
     }
     this.cleanups.forEach(cleanup => cleanup());
+    this.searchSub?.dispose();
+    this.searchListeners.clear();
     this.webgl?.dispose();
     this.term.dispose();
     this.host.remove();

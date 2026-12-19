@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"picus/internal/httpapi"
+	"picus/internal/jobs"
 )
 
 func TestAlertSettlementBeforeServingAndRetryAfterTimeout(t *testing.T) {
@@ -184,4 +185,77 @@ func TestShutdownLeavesModulesTimeAfterStreamingDeadline(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("streaming handler did not receive cancellation")
 	}
+}
+
+func TestShutdownWaitsForQueueCancelGraceAndClosesPool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		serveCtx, cancelServe := context.WithCancel(context.Background())
+		defer cancelServe()
+		s := httptest.NewUnstartedServer(http.NotFoundHandler())
+		s.Config.BaseContext = func(net.Listener) context.Context { return serveCtx }
+		s.Start()
+		defer s.Close()
+
+		writebackDone := false
+		poolClosed := 0
+		bgDone := false
+
+		err := shutdownServerWithWait(ctx, time.Second, s.Config, cancelServe, func(qctx context.Context) error {
+			<-qctx.Done()
+			// Simulate jobs.Queue.Stop taking CancelGrace to flush cancelled outcomes after ctx.Done().
+			time.Sleep(jobs.CancelGrace)
+			writebackDone = true
+			return nil
+		}, nil, func() {
+			poolClosed++
+		}, func() {
+			<-serveCtx.Done()
+			bgDone = true
+		})
+		if err != nil {
+			t.Fatalf("shutdown error = %v, want nil after CancelGrace writeback", err)
+		}
+		if !writebackDone {
+			t.Fatal("shutdown returned before queue CancelGrace writeback completed")
+		}
+		if !bgDone {
+			t.Fatal("shutdown returned before background waiter completed")
+		}
+		if poolClosed != 1 {
+			t.Fatalf("poolClosed = %d, want 1", poolClosed)
+		}
+	})
+}
+
+func TestShutdownClosesPoolEvenWhenGraceExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		serveCtx, cancelServe := context.WithCancel(context.Background())
+		defer cancelServe()
+		s := httptest.NewUnstartedServer(http.NotFoundHandler())
+		s.Config.BaseContext = func(net.Listener) context.Context { return serveCtx }
+		s.Start()
+		defer s.Close()
+
+		release := make(chan struct{})
+		defer close(release)
+		poolClosed := 0
+
+		err := shutdownServerWithWait(ctx, 500*time.Millisecond, s.Config, cancelServe, func(qctx context.Context) error {
+			<-qctx.Done()
+			<-release
+			return nil
+		}, nil, func() {
+			poolClosed++
+		}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("shutdown error = %v, want context.DeadlineExceeded", err)
+		}
+		if poolClosed != 1 {
+			t.Fatalf("poolClosed = %d, want 1 even when grace window expires", poolClosed)
+		}
+	})
 }

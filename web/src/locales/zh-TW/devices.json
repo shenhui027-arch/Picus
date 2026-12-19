@@ -1,5 +1,6 @@
 {
   "title": "裝置與中介軟體",
+  "hubTitle": "資產中心",
   "snapshot": "快照時間",
   "enroll": "接入新機器",
   "edgeRuntime": {
@@ -114,6 +115,13 @@
     "wasRunning": "當時執行 {{count}}",
     "exited": "已退出 {{count}}",
     "other": "其他 {{count}}",
+    "treemapTitle": "容器資源佔比",
+    "chartBar": "排行",
+    "chartTreemap": "佔比",
+    "otherGroup": "其他",
+    "topResources": "容器資源 Top 8",
+    "cpuCores": "CPU (核)",
+    "memoryBytes": "記憶體",
     "unconfirmed": "當前採集狀態未知",
     "noneRecorded": "上次未記錄到容器",
     "previouslyRunning": "當時執行",
@@ -124,9 +132,39 @@
     "historicalHint": "僅顯示上次記錄，無法確認容器當前狀態。"
   },
   "tabs": {
-    "label": "裝置類型",
+    "label": "資產檢視",
+    "overview": "總覽",
     "hosts": "主機",
-    "middleware": "資料庫與中介軟體"
+    "middleware": "中介軟體",
+    "clusters": "叢集"
+  },
+  "overview": {
+    "label": "主機概覽",
+    "hostsOnline": "線上 {{online}} / {{total}}",
+    "abnormal": "異常 {{count}}",
+    "avgCpu": "平均 CPU",
+    "avgMemory": "平均記憶體",
+    "avgDisk": "平均磁碟",
+    "edgeOnline": "Edge 線上 {{online}} / {{total}}",
+    "resourceDist": "資源使用分佈",
+    "platformDist": "系統與執行環境分佈",
+    "platformOther": "其他",
+    "buckets": {
+      "lt50": "< 50%",
+      "mid": "50–79%",
+      "warn": "80–89%",
+      "high": "≥ 90%"
+    },
+    "chartsToggle": "資源分佈與象限",
+    "quadrantTitle": "CPU × 記憶體 × 磁碟負載象限",
+    "quadrantHint": "氣泡大小代表磁碟使用率；75% 警戒 / 90% 高危；框選點位可「問 Picus」批次排查",
+    "quadrantThreshold75": "75% 警戒",
+    "quadrantTopLeft": "高記憶體",
+    "quadrantTopRight": "雙高負載",
+    "quadrantBottomLeft": "負載平穩",
+    "quadrantBottomRight": "高 CPU",
+    "missingMetrics": "{{count}} 台主機缺少即時 CPU/記憶體指標，未納入象限圖",
+    "resizePane": "調整列表與詳情寬度"
   },
   "filters": {
     "searchLabel": "搜尋主機",
@@ -185,7 +223,10 @@
     "open": "開啟詳情頁",
     "close": "關閉詳情",
     "offline": "Edge 離線，當前用量不可用",
-    "noMetrics": "暫無資源指標"
+    "noMetrics": "暫無資源指標",
+    "showVirtualInterfaces": "展開 {{count}} 個虛擬網路卡",
+    "showMoreInterfaces": "展開其餘 {{count}} 個網路卡",
+    "hideExtraInterfaces": "收起"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -549,7 +590,21 @@
     "peerFromTraces": "來自呼叫鏈",
     "tracedAs": "呼叫鏈名稱",
     "joinedBy": "匹配地址 {{endpoint}}",
-    "unknownPort": "埠未知"
+    "unknownPort": "埠未知",
+    "summary": {
+      "liveness": "監聽分佈",
+      "subtypes": "類型分佈",
+      "staleCount": "{{count}} 已過期",
+      "otherSubtype": "未分類",
+      "toggle": "摘要圖表",
+      "matrixTitle": "類型 × 監聽狀態",
+      "matrixScope": "僅統計當前頁 {{shown}} / {{total}} 條"
+    },
+    "charts": {
+      "callsTitle": "呼叫速率",
+      "callsEmpty": "當前時段暫無呼叫指標",
+      "callsUnavailable": "當前環境未提供呼叫指標"
+    }
   },
   "grants": {
     "title": "Edge",
@@ -684,7 +739,13 @@
       "errorCheck": "錯誤率達到 1.00% 時標記異常，達到 5.00% 時突出顯示。",
       "latencyCheck": "列表中有效 P99 的中位數為 {{median}}，超過其 1.6 倍時標記偏慢。",
       "noMedian": "缺少有效的 P99 樣本，無法比較。",
-      "window": "觀測時段"
+      "window": "觀測時段",
+      "endpointScatter": "端點 P95 與錯誤率分佈",
+      "instanceChart": "實例指標對比",
+      "medianLabel": "中位數 {{value}}",
+      "slowThresholdLabel": "1.6× 中位數",
+      "errorThresholdLabel": "1%",
+      "dependencyFlow": "依賴呼叫流向"
     },
     "overview": "服務概況",
     "namespace": "名稱空間",

@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Pencil, Play, Trash2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
   Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, Panel, PinnedPage, SkeletonRows, Spinner, Swap, Switch, Table, TabsContent, TBody, Td, Th, THead,
-  StatusDot, TableScroll, toast, Tooltip, Tr,
+  StatusDot, TableScroll, toast, Tooltip, Tr, TrendComboChart, type TrendSeries,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
@@ -23,7 +23,7 @@ const stop = (event: { stopPropagation: () => void }) => event.stopPropagation()
 function LastRunCell({ run }: { run: Run | null }) {
   const { t } = useTranslation('security');
   const timezone = useTimezone();
-  if (!run) return <span className="text-dim">—</span>;
+  if (!run) return null;
   const active = isRunActive(run);
   const token = active ? `active:${run.device_done}` : run.status;
 
@@ -120,9 +120,7 @@ function TaskRow({
               {formatRecent(task.next_run_at, timezone)}
             </span>
           </Tooltip>
-        ) : (
-          <span className="text-dim">—</span>
-        )}
+        ) : null}
       </Td>
       <Td className="w-[1%]">
         {canOperate ? (
@@ -179,7 +177,7 @@ function RunRow({ run, selected, onOpen }: { run: Run; selected: boolean; onOpen
         <span className="inline-flex items-center gap-2">
           <StatusDot
             size="xs"
-            tone={active ? 'info' : run.status === 'failed' ? 'bad' : run.failed_devices > 0 ? 'warn' : 'ok'}
+            tone={active ? 'info' : run.status === 'failed' ? 'bad' : run.failed_devices > 0 ? 'warn' : run.device_total === 0 ? 'neutral' : 'ok'}
             pulse={active}
           />
           <Ago at={run.started_at ?? run.created_at} timezone={timezone} />
@@ -289,6 +287,13 @@ export function TasksTab({
 
   const taskItems = tasks.data?.items ?? [];
   const runItems = runs.data?.items ?? [];
+  const chartRuns = useMemo(() => [...runItems].reverse(), [runItems]);
+  const chartDates = useMemo(() => chartRuns.map(r => `#${r.id}`), [chartRuns]);
+  const chartSeries = useMemo<TrendSeries[]>(() => [
+    { name: t('runs.columns.new'), type: 'bar', yAxisIndex: 0, tone: 'warn', data: chartRuns.map(r => r.new_count), barMaxWidth: 16 },
+    { name: t('runs.columns.open'), type: 'bar', yAxisIndex: 0, tone: 'info', data: chartRuns.map(r => r.open_count), barMaxWidth: 16 },
+    { name: t('charts.durationSec'), type: 'line', yAxisIndex: 1, tone: 'accent', data: chartRuns.map(r => Number((r.duration_ms / 1000).toFixed(1))), lineWidth: 2, showSymbol: chartRuns.length <= 14 },
+  ], [chartRuns, t]);
 
   const isTaskRunning = (task: Task) =>
     isRunActive(task.last_run) || (runTask.isPending && runTask.variables === task.id);
@@ -363,6 +368,7 @@ export function TasksTab({
         {isEmptyTasks && (
           <div className="page-enter">
             <EmptyState
+              compact
               title={t('tasks.empty')}
               action={canOperate ? <Button size="sm" variant="primary" onClick={openCreate}>{t('tasks.create')}</Button> : undefined}
             />
@@ -416,11 +422,29 @@ export function TasksTab({
         )}
         {runs.data && runItems.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t('runs.empty')} />
+            <EmptyState compact title={t('runs.empty')} />
           </div>
         )}
         {runItems.length > 0 && (
-          <TableScroll aria-label={t('runs.title')} className={cx('relative motion-fast transition-opacity', runs.isPlaceholderData && 'opacity-60')}>
+          <div className="flex flex-col gap-3">
+            {runItems.length >= 2 && (
+              <div className="border-b border-panel-2 px-4 py-3">
+                <TrendComboChart
+                  sourceKey="security-recent-runs"
+                  title={t('charts.recentRuns')}
+                  ariaLabel={t('charts.recentRuns')}
+                  dates={chartDates}
+                  series={chartSeries}
+                  yAxis={[{ minInterval: 1 }, { name: t('charts.durationSec'), minInterval: 1 }]}
+                  height={190}
+                  onPointClick={(_date, index) => {
+                    const target = chartRuns[index];
+                    if (target) onOpenRun(target.id);
+                  }}
+                />
+              </div>
+            )}
+            <TableScroll aria-label={t('runs.title')} className={cx('relative motion-fast transition-opacity', runs.isPlaceholderData && 'opacity-60')}>
             <Table className="min-w-[780px]">
               <THead>
                 <Tr>
@@ -447,6 +471,7 @@ export function TasksTab({
               </TBody>
             </Table>
           </TableScroll>
+          </div>
         )}
       </Panel>
 

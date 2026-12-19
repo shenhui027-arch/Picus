@@ -168,7 +168,3 @@ func judge(kind string, status int, body []byte) error {
 	}
 	return &DeliveryFailure{Code: "notify.delivery_receiver_rejected", Params: params}
 }
-
-// noRedirect makes a 3xx answer the result instead of something to follow: the address carries the
-// receiver's token, and a redirect would hand the request, and the message in it, to another host.
-func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

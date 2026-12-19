@@ -29,6 +29,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+
+	"picus/internal/redact"
 )
 
 const (
@@ -81,10 +83,11 @@ func (r *recorder) output(p []byte) bool {
 		return false
 	}
 	r.bytes += int64(len(p))
+	redacted, _ := redact.String(string(p))
 	r.buf = append(r.buf, '[')
 	r.buf = strconv.AppendInt(r.buf, r.offset(), 10)
 	r.buf = append(r.buf, `,"o","`...)
-	r.buf = base64.StdEncoding.AppendEncode(r.buf, p)
+	r.buf = base64.StdEncoding.AppendEncode(r.buf, []byte(redacted))
 	r.buf = append(r.buf, '"', ']', '\n')
 	return true
 }

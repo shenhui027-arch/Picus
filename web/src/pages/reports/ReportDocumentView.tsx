@@ -63,7 +63,7 @@ function escapeCssString(raw: string): string {
     .replaceAll('<', '\\3c ');
 }
 
-function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
+function buildDynamicPageCss(doc: ReportDoc, isEn: boolean, isTraditional = false): string {
   const shortTitle = escapeCssString(doc.meta.header.split(' · ')[0] || doc.cover.title);
   const headerRight = escapeCssString(`${doc.cover.classification} · ${doc.cover.status}`);
   const footerLeft = escapeCssString(`Picus · ${doc.cover.reportNo} · ${doc.cover.version}`);
@@ -71,7 +71,9 @@ function buildDynamicPageCss(doc: ReportDoc, isEn: boolean): string {
   const footerMid = escapeCssString(doc.meta.footer.split(' · ')[3] ?? doc.cover.timestamp.value);
   const pageExpr = isEn
     ? '"Page " counter(page) " / " counter(pages)'
-    : '"第 " counter(page) " / " counter(pages) " 页"';
+    : isTraditional
+      ? '"第 " counter(page) " / " counter(pages) " 頁"'
+      : '"第 " counter(page) " / " counter(pages) " 页"';
 
   return `
 @page {
@@ -544,11 +546,13 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
     [effectiveTz, parentCtx],
   );
 
+  const lang = i18n.resolvedLanguage || i18n.language || '';
   const isEn =
-    /^en\b/i.test(i18n.resolvedLanguage || i18n.language || '') ||
+    /^en\b/i.test(lang) ||
     !/[\u4e00-\u9fff]/.test(`${doc.cover.kind} ${doc.meta.footer}`);
+  const isTraditional = !isEn && /^zh-(?:tw|hk|mo|hant)\b/i.test(lang);
 
-  const pageCss = useMemo(() => buildDynamicPageCss(doc, isEn), [doc, isEn]);
+  const pageCss = useMemo(() => buildDynamicPageCss(doc, isEn, isTraditional), [doc, isEn, isTraditional]);
 
   const isLongDoc =
     doc.sections.length + doc.meta.figures.length + doc.meta.tables.length > 8;

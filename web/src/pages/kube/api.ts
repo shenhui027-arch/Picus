@@ -335,14 +335,17 @@ export function useClusters() {
   return useQuery({ queryKey: clustersKey, queryFn: () => api<{ items: Cluster[] | null; total: number }>('/kube/clusters'), refetchInterval: viewRefresh });
 }
 
-/** The view queries of a cluster: refreshed every 15 seconds, the last answer kept on screen meanwhile. */
-function useView<T>(cluster: number, key: unknown[], path: string, enabled = true) {
+/** The view queries of a cluster: refreshed every 15 seconds, keeping the previous answer only for the same cluster. */
+function useView<T>(cluster: number, key: unknown[], path: string, enabled = true, refetchInterval = viewRefresh) {
   return useQuery({
     queryKey: [...kubeKey(cluster), ...key],
     queryFn: () => api<T>(`${base(cluster)}${path}`),
     enabled: enabled && cluster > 0,
-    refetchInterval: viewRefresh,
-    placeholderData: keepPreviousData,
+    refetchInterval,
+    placeholderData: (data, previous) => {
+      const prevKey = previous?.queryKey;
+      return prevKey && prevKey[0] === 'kube' && prevKey[1] === cluster ? data : undefined;
+    },
     retry: retryOnce,
   });
 }
@@ -359,13 +362,33 @@ function listQuery({ page = 1, ...rest }: ListParams) {
 }
 
 export const useOverview = (cluster: number) => useView<Overview>(cluster, ['overview'], '/overview');
-export const useNamespaces = (cluster: number) => useView<Page<Namespace>>(cluster, ['namespaces'], `/namespaces${query({ limit: 500 })}`);
+export const useNamespaces = (cluster: number) => useView<Page<Namespace>>(cluster, ['namespaces'], `/namespaces${query({ limit: 500 })}`, true, 60_000);
 export const useNodes = (cluster: number, params: ListParams) => useView<Page<KubeNode>>(cluster, ['nodes', params], `/nodes${listQuery(params)}`);
 export const useWorkloads = (cluster: number, params: ListParams) => useView<Page<Workload>>(cluster, ['workloads', params], `/workloads${listQuery(params)}`);
 export const usePods = (cluster: number, params: ListParams) => useView<Page<Pod>>(cluster, ['pods', params], `/pods${listQuery(params)}`);
 export const useServices = (cluster: number, params: ListParams) => useView<Page<Service>>(cluster, ['services', params], `/services${listQuery(params)}`);
 export const useIngresses = (cluster: number, params: ListParams) => useView<Page<Ingress>>(cluster, ['ingresses', params], `/ingresses${listQuery(params)}`);
-export const useEvents = (cluster: number, params: ListParams) => useView<Page<KubeEvent>>(cluster, ['events', params], `/events${listQuery(params)}`);
+export interface EventBucket {
+  time: string;
+  normal: number;
+  warning: number;
+}
+
+export interface EventReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface EventSummary {
+  buckets: EventBucket[];
+  reasons: EventReasonCount[];
+}
+
+export interface EventPage extends Page<KubeEvent> {
+  summary?: EventSummary;
+}
+
+export const useEvents = (cluster: number, params: ListParams) => useView<EventPage>(cluster, ['events', params], `/events${listQuery(params)}`);
 
 export const useNode = (cluster: number, name: string | null) =>
   useView<NodeDetail>(cluster, ['node', name], `/nodes/${seg(name ?? '')}`, !!name);

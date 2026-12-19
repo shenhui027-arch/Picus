@@ -51,6 +51,13 @@ func newRedis(ctx context.Context, t *Target, call Call) (*redis.Client, error) 
 }
 
 func (redisDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	component := t.Component
+	if component == "" {
+		component = skilltool.ProtocolRedis
+	}
+	if err := checkCall(component, call); err != nil {
+		return err
+	}
 	args := call.Request.Redis
 	command := make([]any, len(args))
 	for i, arg := range args {

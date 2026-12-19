@@ -113,7 +113,7 @@ func (s *store) createToken(ctx context.Context, createdBy string, ttl time.Dura
 }
 
 func (s *store) activeTokens(ctx context.Context) ([]enrollmentToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, created_by, created_at, uses, max_uses, expires_at FROM edge_enrollment_tokens WHERE uses < max_uses AND expires_at > now() ORDER BY created_at DESC`)
+	rows, err := s.pool.Query(ctx, `SELECT id, created_by, created_at, uses, max_uses, expires_at FROM edge_enrollment_tokens WHERE uses < max_uses AND expires_at > now() ORDER BY created_at DESC LIMIT 1000`)
 	if err != nil {
 		return nil, fmt.Errorf("list enrollment tokens: %w", err)
 	}
@@ -260,7 +260,7 @@ func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
 }
 
 func (s *store) listRows(ctx context.Context, where string, args ...any) ([]row, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices `+where+` ORDER BY name, id`,
+	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices `+where+` ORDER BY name, id LIMIT 5000`,
 		append([]any{edgeproto.OfflineAfter.Seconds()}, args...)...)
 	if err != nil {
 		return nil, err
@@ -371,7 +371,7 @@ func (s *store) onlineDevices(ctx context.Context) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `SELECT device_id FROM (
 		SELECT DISTINCT ON (device_id) device_id, kind FROM device_events
 		WHERE kind IN ('online', 'offline') ORDER BY device_id, at DESC, id DESC
-	) latest WHERE kind = 'online'`)
+	) latest WHERE kind = 'online' LIMIT 5000`)
 	if err != nil {
 		return nil, err
 	}

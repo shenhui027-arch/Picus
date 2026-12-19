@@ -295,18 +295,20 @@ function AssistantMarkdownTable({ children }: { children?: ReactNode }) {
   const kvCards = tryExtractKvCards(children);
   if (kvCards) {
     return (
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {kvCards.map((item, idx) => (
-          <div
-            key={`${item.label}-${idx}`}
-            className="flex items-baseline justify-between gap-3 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2"
-          >
-            <span className="truncate text-xs text-muted">{item.label}</span>
-            <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-fg">
-              {item.value}
-            </span>
-          </div>
-        ))}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-2 @min-[30rem]:grid-cols-2">
+          {kvCards.map((item, idx) => (
+            <div
+              key={`${item.label}-${idx}`}
+              className="flex items-baseline justify-between gap-3 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2 last:odd:col-span-full"
+            >
+              <span className="truncate text-xs text-muted">{item.label}</span>
+              <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-fg">
+                {item.value}
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

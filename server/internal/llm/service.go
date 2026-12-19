@@ -25,11 +25,12 @@ const (
 )
 
 var (
-	errNotFound    = errors.New("not found")
-	errNameTaken   = errors.New("provider name taken")
-	errModelExists = errors.New("model already added")
-	errDisabled    = errors.New("model is disabled")
-	errNotChat     = errors.New("model is not a chat model")
+	errNotFound         = errors.New("not found")
+	errNameTaken        = errors.New("provider name taken")
+	errModelExists      = errors.New("model already added")
+	errDisabled         = errors.New("model is disabled")
+	errNotChat          = errors.New("model is not a chat model")
+	errCurrencyRequired = errors.New("price currency required when any price is set")
 	// ErrKeyLost lets the knowledge status report a lost master key without opening it elsewhere.
 	ErrKeyLost = errors.New("stored key cannot be opened")
 )
@@ -60,8 +61,14 @@ type Model struct {
 	MaxOutput int `json:"max_output"`
 	// PrefixCheck is what the administrator set for catalog.Profile.PrefixCheck; nil follows the
 	// catalog, whose value is CatalogPrefixCheck.
-	PrefixCheck        *bool `json:"prefix_check"`
-	CatalogPrefixCheck bool  `json:"catalog_prefix_check" db:"-"`
+	PrefixCheck *bool `json:"prefix_check"`
+	// Optional per-million-token pricing; nil means unpriced (never defaults to 0).
+	InputPricePerM      *float64 `json:"input_price_per_m"`
+	OutputPricePerM     *float64 `json:"output_price_per_m"`
+	CacheReadPricePerM  *float64 `json:"cache_read_price_per_m"`
+	CacheWritePricePerM *float64 `json:"cache_write_price_per_m"`
+	PriceCurrency       *string  `json:"price_currency"`
+	CatalogPrefixCheck  bool     `json:"catalog_prefix_check" db:"-"`
 	// Replay is whether the model's thinking goes back with later requests, as its profile says
 	// (see ReplaysAcrossTurns). Set by Client only; "" elsewhere.
 	Replay catalog.Replay `json:"-" db:"-"`
@@ -96,7 +103,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, log *s
 	return &Service{pool: pool, auth: authService, box: box, log: log}
 }
 
-const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens, m.max_output, m.prefix_check`
+const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens, m.max_output, m.prefix_check, m.input_price_per_m, m.output_price_per_m, m.cache_read_price_per_m, m.cache_write_price_per_m, m.price_currency`
 
 // Models lists every configured model, oldest first.
 func (s *Service) Models(ctx context.Context) ([]Model, error) {
@@ -135,7 +142,9 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 		`SELECT `+modelColumns+`, p.kind, p.base_url, p.api_key, p.enabled
 		   FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
 		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
-			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck, &kind, &base, &sealed, &provider)
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck,
+			&m.InputPricePerM, &m.OutputPricePerM, &m.CacheReadPricePerM, &m.CacheWritePricePerM, &m.PriceCurrency,
+			&kind, &base, &sealed, &provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Model{}, ErrNoModel
 	}
@@ -179,7 +188,8 @@ func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
 	err := s.pool.QueryRow(ctx,
 		`SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
 		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
-			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck)
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck,
+			&m.InputPricePerM, &m.OutputPricePerM, &m.CacheReadPricePerM, &m.CacheWritePricePerM, &m.PriceCurrency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNoModel
 	}

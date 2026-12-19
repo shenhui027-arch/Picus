@@ -619,5 +619,6 @@
   "compare": {
     "title": "Compare evidence",
     "source": "Evidence source {{n}}"
-  }
+  },
+  "processWaterfall": "Step duration waterfall"
 }

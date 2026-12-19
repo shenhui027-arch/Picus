@@ -608,12 +608,68 @@
     "docUnit": "篇",
     "chunkUnit": "個片段",
     "repoUnit": "個",
+    "issueUnit": "項",
+    "ragChunks": "RAG 檢索片段",
+    "governance": "知識治理",
+    "governancePending": "待處理",
+    "governanceClean": "健康",
+    "governanceDetail": "待複核 {{review, number}} · 斷鏈 {{broken, number}}",
+    "reposSymbols": "已解析符號 {{count, number}} 個",
     "docsEmpty": "還沒有文件",
     "addedThisWeek": "本週新增 {{count, number}} 篇",
     "semantic": "語義檢索 · {{model}} · 覆蓋 {{percent}}",
     "lastSynced": "最近同步",
     "recent": "最近更新",
+    "recentFilterLabel": "篩選最近更新",
+    "filterAll": "全部",
+    "noReviewNeeded": "當前沒有待複核文件",
     "allDocs": "全部文件",
-    "composition": "文件構成"
+    "composition": "文件構成",
+    "distribution": "構成與覆蓋",
+    "distTabs": {
+      "composition": "文件構成",
+      "services": "服務覆蓋",
+      "repos": "程式碼儲存庫"
+    },
+    "noServiceCoverage": "文件暫未標註所屬服務",
+    "connectRepo": "去接入程式碼儲存庫",
+    "languageDist": "程式碼符號語言分佈",
+    "trendTitle": "知識入庫與 RAG 增長趨勢",
+    "trendModeLabel": "圖表模式",
+    "trendWindowLabel": "統計週期",
+    "days": "{{count}} 天",
+    "mode": {
+      "cumulative": "累計折線",
+      "daily": "每日新增"
+    },
+    "series": {
+      "documents": "文件",
+      "chunks": "RAG 片段",
+      "embedded": "已向量化片段",
+      "repos": "程式碼儲存庫"
+    },
+    "trendUnavailable": "當前暫無按天趨勢統計",
+    "trendClientDerived": "統計範圍：當前已載入文件與儲存庫（不含歷史向量化記錄）",
+    "reuseFlowTitle": "知識複用流向",
+    "reuseFlowScope": "統計範圍：當前已載入 {{shown}} / {{total}} 篇文件",
+    "indexHealth": "RAG 索引與來源健康",
+    "keywordBaseMode": "關鍵詞檢索（基礎模式）",
+    "keywordBaseHint": "未配置向量模型，當前僅基於分詞與倒排索引檢索；接入 Embedding 模型後可開啟語義召回與向量覆蓋監控。",
+    "openSearch": "前往檢索",
+    "indexedTokens": "已嵌入 {{count, number}} tokens",
+    "indexCounts": {
+      "indexed": "已索引",
+      "pending": "待嵌入",
+      "retrying": "重試中",
+      "failed": "已放棄",
+      "excluded": "已排除"
+    },
+    "sourceBreakdown": "知識來源構成",
+    "sourceUnavailable": "暫無來源細分統計",
+    "sources": {
+      "manual": "手工匯入",
+      "case": "調查復盤沉澱",
+      "repo": "儲存庫釋出說明"
+    }
   }
 }

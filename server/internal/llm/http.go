@@ -3,10 +3,11 @@ package llm
 import (
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"time"
+
+	"picus/internal/httpapi"
 )
 
 const (
@@ -28,19 +29,22 @@ const (
 // errTooLarge means the answer exceeded the text, per-call argument, total byte or tool-call count limit.
 var errTooLarge = errors.New("model response too large")
 
+// sharedTransport pools connections across model calls, embeds, reranks and discovery while
+// disabling environment proxies and blocking link-local / metadata addresses.
+var sharedTransport = httpapi.NewSafeTransport(
+	httpapi.WithDialTimeout(15*time.Second),
+	httpapi.WithTLSHandshakeTimeout(15*time.Second),
+	httpapi.WithResponseHeaderTimeout(headerTimeout),
+	httpapi.WithMaxIdleConns(32),
+)
+
 // newHTTPClient never follows redirects: a redirect would carry the API key to another host, so a
 // moved endpoint is reported instead of followed.
 func newHTTPClient() *http.Client {
 	return &http.Client{
+		Timeout:       callTimeout,
 		CheckRedirect: refuseRedirect,
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: headerTimeout,
-			MaxIdleConns:          10,
-			IdleConnTimeout:       90 * time.Second,
-		},
+		Transport:     sharedTransport,
 	}
 }
 

@@ -167,6 +167,31 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
     </Section>
   );
 
+  const hasDisposal = !unknownEpisode && ((view.disposal.actions?.length ?? 0) > 0 || (view.disposal.workflow_runs?.length ?? 0) > 0);
+  const hasHistory = (view.history?.length ?? 0) > 0;
+  const hasSidebar = hasDisposal || hasHistory;
+  const impactContent = (
+    <div className={hasSidebar ? 'flex flex-col gap-3 px-[var(--panel-gutter)] py-3' : 'flex flex-wrap items-center gap-x-5 gap-y-2.5 px-[var(--panel-gutter)] py-2.5'}>
+      <div className={hasSidebar ? undefined : 'min-w-[220px] flex-1'}>
+        {editable ? (
+          <TagInput
+            aria-label={t('impact.services')} placeholder={t('impact.addService')} value={form.services} max={30} mono
+            accept={word => word.length <= 100} onChange={services => setForm(current => ({ ...current, services }))}
+          />
+        ) : form.services.length > 0 ? (
+          <div className="flex flex-wrap gap-1">{form.services.map(name => <span key={name} className="rounded-md bg-panel-2 px-2 font-mono text-xs leading-6">{name}</span>)}</div>
+        ) : (
+          <p className="m-0 text-[13px] text-dim">{t('impact.noServices')}</p>
+        )}
+      </div>
+      {view.durations && (
+        <div className={hasSidebar ? undefined : 'min-w-0'}>
+          <ImpactFacts durations={view.durations} timezone={timezone} />
+        </div>
+      )}
+    </div>
+  );
+
   // One solid button: Save while there are edits, otherwise Confirm on a draft.
   const primary = dirty ? 'save' : confirmed ? null : 'confirm';
 
@@ -254,8 +279,9 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
         {failed && !conflict && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
       </div>
 
-      <div inert={busy || !!reloading} className="flex flex-wrap items-start gap-3.5">
-        <div className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
+      <div inert={busy || !!reloading} className={hasSidebar ? 'flex flex-wrap items-start gap-3.5' : 'flex flex-col gap-3.5'}>
+        {!hasSidebar && <Panel title={t('fields.impact')}>{impactContent}</Panel>}
+        <div className={`min-w-0 ${hasSidebar ? 'flex-[999_1_560px]' : 'w-full'} motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
           <Panel>
             {textField('summary', t('fields.summary'), 2000)}
             <Section title={t('fields.timeline')} extra={<span className="-ml-2"><InfoTip>{t('timeline.onsetHint')}</InfoTip></span>}>
@@ -292,27 +318,19 @@ function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incident
           </Panel>
         </div>
 
-        <div className="flex min-w-0 flex-[1_1_clamp(300px,28.75%,400px)] flex-col gap-3.5">
-          <Panel title={t('fields.impact')}>
-            <div className="flex flex-col gap-3 px-[var(--panel-gutter)] py-3">
-              {editable ? (
-                <TagInput
-                  aria-label={t('impact.services')} placeholder={t('impact.addService')} value={form.services} max={30} mono
-                  accept={word => word.length <= 100} onChange={services => setForm(current => ({ ...current, services }))}
-                />
-              ) : form.services.length > 0 ? (
-                <div className="flex flex-wrap gap-1">{form.services.map(name => <span key={name} className="rounded-md bg-panel-2 px-2 font-mono text-xs leading-6">{name}</span>)}</div>
-              ) : (
-                <p className="m-0 text-[13px] text-dim">{t('impact.noServices')}</p>
-              )}
-              {view.durations && <ImpactFacts durations={view.durations} timezone={timezone} />}
-            </div>
-          </Panel>
-          <ReviewHistory incidentId={incidentId} view={view} />
-          {!unknownEpisode && <Panel title={t('fields.disposal')}>
-            <div className="px-[var(--panel-gutter)] py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
-          </Panel>}
-        </div>
+        {hasSidebar && (
+          <div className="flex min-w-0 flex-[1_1_clamp(300px,28.75%,400px)] flex-col gap-3.5 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
+            <Panel title={t('fields.impact')}>
+              {impactContent}
+            </Panel>
+            <ReviewHistory incidentId={incidentId} view={view} />
+            {hasDisposal && (
+              <Panel title={t('fields.disposal')}>
+                <div className="px-[var(--panel-gutter)] py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
+              </Panel>
+            )}
+          </div>
+        )}
       </div>
 
       <ConfirmDialog

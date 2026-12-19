@@ -258,6 +258,9 @@ function ChangeDetailPage() {
   const windows = record.windows ?? [];
   const events = record.events ?? [];
   const drafts = draftsQuery.data?.items ?? [];
+  const singleLineNote = Boolean(record.note) && !record.note.includes('\n');
+  const singleWindow = windows.length === 1 ? windows[0] : null;
+  const showWindowsPanel = windows.length > 1;
 
   return (
     <Page>
@@ -296,6 +299,32 @@ function ChangeDetailPage() {
                 </span>
               )}
             </div>
+            {singleWindow && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                <span className="text-dim">{t('changeSkills:change.windows')}:</span>
+                <span className="font-mono font-medium text-fg">{singleWindow.device_name}</span>
+                <span className="tabular-nums text-dim">
+                  {formatDateTime(singleWindow.starts_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+                </span>
+                <span>{singleWindow.requester}</span>
+                {(singleWindow.sessions ?? []).map((sid, idx) => (
+                  <Link
+                    key={sid}
+                    to={`/terminal/sessions/${sid}?change=${record.id}`}
+                    className="inline-flex items-center gap-1 rounded bg-panel-2 px-1.5 py-0.5 text-[11px] text-accent-fg hover:text-accent-text"
+                  >
+                    <History size={11} aria-hidden />
+                    {t('terminal:replay.side.terminal', { n: idx + 1 })}
+                  </Link>
+                ))}
+              </div>
+            )}
+            {singleLineNote && (
+              <p className="m-0 text-xs text-muted [overflow-wrap:anywhere]">
+                <span className="mr-1.5 text-dim">{t('changeSkills:change.note')}:</span>
+                <span className="text-fg">{record.note}</span>
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -310,7 +339,7 @@ function ChangeDetailPage() {
           </div>
         </header>
 
-        {record.note && (
+        {record.note && !singleLineNote && (
           <Panel className="px-4 py-3 text-[13px]">
             <span className="mr-2 text-xs font-medium text-dim">{t('changeSkills:change.note')}:</span>
             <span className="whitespace-pre-line text-fg [overflow-wrap:anywhere]">{record.note}</span>
@@ -343,13 +372,15 @@ function ChangeDetailPage() {
         </Panel>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <Panel title={t('changeSkills:change.windows')} actions={<Badge tone="neutral">{windows.length}</Badge>}>
-          <div className="flex flex-col divide-y divide-panel-2">
-            {windows.length === 0 ? (
-              <p className="m-0 px-4 py-4 text-xs text-dim">—</p>
-            ) : (
-              windows.map(win => (
+      <div className={showWindowsPanel ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]' : ''}>
+        {showWindowsPanel && (
+          <Panel
+            title={t('changeSkills:change.windows')}
+            actions={<Badge tone="neutral">{windows.length}</Badge>}
+            className="ui-scroll lg:sticky lg:top-4 lg:max-h-[calc(100vh-120px)] lg:overflow-y-auto"
+          >
+            <div className="flex flex-col divide-y divide-panel-2">
+              {windows.map(win => (
                 <div key={win.window_id} className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-semibold text-fg">{win.device_name}</span>
@@ -371,10 +402,10 @@ function ChangeDetailPage() {
                     ))}
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        </Panel>
+              ))}
+            </div>
+          </Panel>
+        )}
 
         <Panel title={t('changeSkills:change.timeline')} actions={<Badge tone="neutral">{events.length}</Badge>}>
           {events.length === 0 ? (

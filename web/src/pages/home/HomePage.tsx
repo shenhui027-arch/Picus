@@ -180,7 +180,7 @@ function Watch({ anchor }: { anchor: string }) {
             )}
           </section>
           {showTodo && (
-            <Suspense fallback={<SkeletonRows rows={2} lead />}>
+            <Suspense fallback={<div className="rounded-[var(--radius-panel)] border border-line bg-panel"><SkeletonRows rows={2} lead /></div>}>
               <TodoPanel id="home-todo" scrollHeight="fill" query={todo} activeFollowup={{
                 awaitingReview: items.filter(item => item.finding?.status === 'awaiting_review').length,
                 unassigned: items.filter(item => !item.assignee).length,
@@ -188,8 +188,8 @@ function Watch({ anchor }: { anchor: string }) {
             </Suspense>
           )}
           <AssetsPanel query={assets} admin={admin} />
-          <Suspense fallback={<SkeletonRows rows={2} />}>
-            <ChangesPanel query={changes} scrollHeight="fill" />
+          <Suspense fallback={<div className="rounded-[var(--radius-panel)] border border-line bg-panel"><SkeletonRows rows={2} /></div>}>
+            <ChangesPanel query={changes} scrollHeight="fill" showTrend />
             {status.active && <RecentResolved />}
           </Suspense>
           <ComponentsStrip id="home-components" query={components} admin={admin} />

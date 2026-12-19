@@ -80,8 +80,13 @@ type Module struct {
 
 // New returns the module; Run starts it.
 func New(pool *pgxpool.Pool, sources httpapi.ComponentSource, incs Incidents, log *slog.Logger) *Module {
+	transport := httpapi.NewSafeTransport(
+		httpapi.WithDialTimeout(probeTimeout),
+		httpapi.WithTLSHandshakeTimeout(probeTimeout),
+		httpapi.WithMaxIdleConns(16),
+	)
 	m := &Module{pool: pool, sources: sources, incidents: incs, log: log, now: time.Now,
-		client: &http.Client{CheckRedirect: httpapi.NoRedirect}, states: map[string]*state{}}
+		client: &http.Client{Timeout: probeTimeout, Transport: transport, CheckRedirect: httpapi.NoRedirect}, states: map[string]*state{}}
 	m.probe = func(ctx context.Context, component config.Component) httpapi.ComponentStatus {
 		return httpapi.Probe(ctx, m.client, component)
 	}

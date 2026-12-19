@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,17 +7,17 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, type Tone } from '../../ui';
+import { Ago, Badge, ChartSkeleton, gridRow, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
-import { type ActionRequest } from '../actions/api';
+import { useApprovals, useApprovalStats, type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
 import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
-import { active as inspectionActive, type Task as InspectionTask } from '../inspections/api';
+import { active as inspectionActive, useInspectionStats, type Task as InspectionTask } from '../inspections/api';
 import { CountBar } from '../inspections/parts';
 import { useSkills, type Skill } from '../skills/api';
-import type { RunStatus, Workflow } from '../workflows/api';
+import { useWorkflowStats, type RunStatus, type Workflow } from '../workflows/api';
 import { RunStatusBadge } from '../workflows/parts';
 
 const soonMs = 15 * 60_000;
@@ -59,6 +59,7 @@ function PendingApprovalsPanel({
   const shown = items.slice(0, 20);
   return (
     <OverviewPanel
+      scrollHeight="md"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -136,6 +137,7 @@ function AutomationTimelinePanel({
 
   return (
     <OverviewPanel
+      scrollHeight="md"
       title={t('overview.dashboard.timelineTitle')}
       count={entries.length}
       loading={loading}
@@ -187,10 +189,151 @@ function AutomationTimelinePanel({
           );
         })}
       </ul>
-      {entries.length <= 5 && (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.timelineSummary', { count: entries.length })}</span>
-        </CardSummary>
+    </OverviewPanel>
+  );
+}
+
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
+
+function AutomationActivityPanel({
+  hasWorkflows,
+  hasInspections,
+  hasApprovals,
+}: {
+  hasWorkflows: boolean;
+  hasInspections: boolean;
+  hasApprovals: boolean;
+}) {
+  const { t } = useTranslation(['common', 'workflows', 'inspections', 'actions']);
+  const wfStats = useWorkflowStats(14, hasWorkflows);
+  const inspStats = useInspectionStats(14, hasInspections);
+  const apprStats = useApprovalStats(14, hasApprovals);
+
+  const dates = useMemo(() => {
+    const raw = wfStats.data?.daily ?? inspStats.data?.daily ?? apprStats.data?.daily ?? [];
+    return raw.map(p => shortDay(p.date));
+  }, [apprStats.data, inspStats.data, wfStats.data]);
+
+  const series = useMemo<TrendSeries[]>(() => {
+    if (dates.length === 0) return [];
+    const out: TrendSeries[] = [];
+    if (wfStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindWorkflow'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'info',
+        barMaxWidth: 16,
+        data: wfStats.data.daily.map(p => p.succeeded + p.failed + p.interrupted + p.cancelled + p.skipped + p.active),
+      });
+    }
+    if (inspStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindInspection'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'ok',
+        barMaxWidth: 16,
+        data: inspStats.data.daily.map(p => p.runs),
+      });
+    }
+    if (apprStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindAction'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'accent',
+        barMaxWidth: 16,
+        data: apprStats.data.daily.map(
+          p => p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled,
+        ),
+      });
+    }
+    return out;
+  }, [apprStats.data, dates.length, inspStats.data, t, wfStats.data]);
+
+  const gauges = useMemo(() => {
+    const wfDaily = wfStats.data?.daily ?? [];
+    const wfOk = wfDaily.reduce((s, p) => s + p.succeeded, 0);
+    const wfEnded = wfDaily.reduce((s, p) => s + p.succeeded + p.failed + p.interrupted, 0);
+    const wfRate = wfEnded > 0 ? Number(((wfOk / wfEnded) * 100).toFixed(1)) : null;
+
+    const inspDaily = inspStats.data?.daily ?? [];
+    const inspPass = inspDaily.reduce((s, p) => s + p.pass, 0);
+    const inspJudged = inspDaily.reduce((s, p) => s + p.pass + p.warn + p.fail, 0);
+    const inspRate = inspJudged > 0 ? Number(((inspPass / inspJudged) * 100).toFixed(1)) : null;
+
+    const apprFunnel = apprStats.data?.funnel;
+    const apprDaily = apprStats.data?.daily ?? [];
+    const apprTotal = apprFunnel
+      ? apprFunnel.requested
+      : apprDaily.reduce(
+          (s, p) => s + p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled,
+          0,
+        );
+    const apprExpired = apprFunnel ? apprFunnel.expired : apprDaily.reduce((s, p) => s + p.expired, 0);
+    const apprRate = apprTotal > 0 ? Number((((apprTotal - apprExpired) / apprTotal) * 100).toFixed(1)) : null;
+
+    return [
+      hasWorkflows ? { key: 'wf', label: t('workflows:charts.successRate'), value: wfRate } : null,
+      hasInspections ? { key: 'insp', label: t('inspections:charts.globalPassRate'), value: inspRate } : null,
+      hasApprovals ? { key: 'appr', label: t('actions:charts.slaTimely'), value: apprRate } : null,
+    ].filter((g): g is { key: string; label: string; value: number | null } => g !== null);
+  }, [apprStats.data, hasApprovals, hasInspections, hasWorkflows, inspStats.data, t, wfStats.data]);
+
+  const activityPending = (hasWorkflows && wfStats.isPending && !wfStats.data)
+    || (hasInspections && inspStats.isPending && !inspStats.data)
+    || (hasApprovals && apprStats.isPending && !apprStats.data);
+
+  if (!activityPending && (dates.length === 0 || series.length === 0)) return null;
+
+  return (
+    <OverviewPanel
+      title={t('workflows:charts.trend14d')}
+      scrollHeight={false}
+    >
+      {activityPending && dates.length === 0 ? (
+        <div className="grid grid-cols-1 gap-4 px-4 py-3 @[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center">
+          <div className="flex flex-wrap items-center justify-around gap-3 border-b border-panel-2 pb-3 @[780px]:flex-nowrap @[780px]:border-b-0 @[780px]:border-r @[780px]:pb-0 @[780px]:pr-4">
+            {[hasWorkflows, hasInspections, hasApprovals].filter(Boolean).map((_, idx) => (
+              <span key={idx} className="ui-skeleton size-[88px] rounded-full" />
+            ))}
+          </div>
+          <ChartSkeleton variant="bar" height={185} />
+        </div>
+      ) : (
+        <div className={cx('grid grid-cols-1 gap-4 px-4 py-3', gauges.length > 0 && '@[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center')}>
+          {gauges.length > 0 && (
+            <div className="flex flex-wrap items-center justify-around gap-3 border-b border-panel-2 pb-3 @[780px]:flex-nowrap @[780px]:border-b-0 @[780px]:border-r @[780px]:pb-0 @[780px]:pr-4">
+              {gauges.map(g => (
+                <MetricGauge
+                  key={g.key}
+                  value={g.value}
+                  min={0}
+                  max={100}
+                  target={95}
+                  unit="%"
+                  size={88}
+                  strokeWidth={8}
+                  label={g.label}
+                  bands={[
+                    { from: 0, to: 75, tone: 'bad' },
+                    { from: 75, to: 95, tone: 'warn' },
+                    { from: 95, to: 100, tone: 'ok' },
+                  ]}
+                />
+              ))}
+            </div>
+          )}
+          <TrendComboChart
+            sourceKey="automation-activity-14d"
+            dates={dates}
+            series={series}
+            yAxis={[{ minInterval: 1 }]}
+            height={185}
+            ariaLabel={t('workflows:charts.trend14d')}
+          />
+        </div>
       )}
     </OverviewPanel>
   );
@@ -222,6 +365,8 @@ function SkillsShowcasePanel() {
 
   return (
     <OverviewPanel
+      className="col-span-full"
+      scrollHeight={false}
       loading={skills.isPending}
       error={skills.isError}
       empty={items.length === 0}
@@ -338,10 +483,12 @@ export function inspectionRunTone(run: NonNullable<InspectionTask['last_run']>):
 
 export function AutomationDashboard({
   countItems,
+  countsPending = false,
   changes,
   canConfigure,
 }: {
   countItems: Record<string, NavCountEntry>;
+  countsPending?: boolean;
   changes: Change[] | null | undefined;
   canConfigure: boolean;
 }) {
@@ -350,18 +497,13 @@ export function AutomationDashboard({
   const actionName = useActionName();
   const auditActionName = useAuditActionName();
 
-  const canCheckApprovals = canConfigure && countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0;
-  const hasWorkflows = countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0;
-  const hasInspections = countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0;
-  const showSkills = countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0;
+  const canCheckApprovals = canConfigure && (countsPending || (countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0));
+  const hasApprovals = countsPending || countItems.approvals?.state === 'ok';
+  const hasWorkflows = countsPending || (countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0);
+  const hasInspections = countsPending || (countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0);
+  const showSkills = countsPending || (countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0);
 
-  const approvalsQuery = useQuery({
-    queryKey: ['actions', 'approvals', 'todo', 1],
-    queryFn: () => api<{ items: ActionRequest[]; total: number; todo_count: number }>('/approvals?scope=todo&page=1&page_size=20'),
-    enabled: canCheckApprovals,
-    placeholderData: keepPreviousData,
-    refetchInterval: 15_000,
-  });
+  const approvalsQuery = useApprovals('todo', 1, 'all', canCheckApprovals);
 
   const { workflowsQuery, inspectionsQuery } = useAutomationLists(hasWorkflows, hasInspections);
 
@@ -464,28 +606,39 @@ export function AutomationDashboard({
   if (!canCheckApprovals && !showTimeline && !showSkills) return null;
 
   return (
-    <div className="overview-grid overview-automation">
-      {canCheckApprovals && (
-        <PendingApprovalsPanel
-          items={approvalItems}
-          total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
-          loading={approvalsQuery.isPending}
-          error={approvalsQuery.isError}
-          onRetry={() => void approvalsQuery.refetch()}
+    <>
+      {(hasWorkflows || hasInspections || hasApprovals) && (
+        <AutomationActivityPanel
+          hasWorkflows={hasWorkflows}
+          hasInspections={hasInspections}
+          hasApprovals={hasApprovals}
         />
       )}
-      {showTimeline && (
-        <AutomationTimelinePanel
-          entries={timelineEntries}
-          loading={timelineLoading}
-          error={timelineError}
-          onRetry={() => {
-            if (hasWorkflows) void workflowsQuery.refetch();
-            if (hasInspections) void inspectionsQuery.refetch();
-          }}
-        />
+      {(canCheckApprovals || showTimeline) && (
+        <div className="overview-grid overview-automation">
+          {canCheckApprovals && (
+            <PendingApprovalsPanel
+              items={approvalItems}
+              total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
+              loading={approvalsQuery.isPending}
+              error={approvalsQuery.isError}
+              onRetry={() => void approvalsQuery.refetch()}
+            />
+          )}
+          {showTimeline && (
+            <AutomationTimelinePanel
+              entries={timelineEntries}
+              loading={timelineLoading}
+              error={timelineError}
+              onRetry={() => {
+                if (hasWorkflows) void workflowsQuery.refetch();
+                if (hasInspections) void inspectionsQuery.refetch();
+              }}
+            />
+          )}
+        </div>
       )}
       {showSkills && <SkillsShowcasePanel />}
-    </div>
+    </>
   );
 }

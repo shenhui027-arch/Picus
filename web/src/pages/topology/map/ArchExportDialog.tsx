@@ -2,13 +2,8 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Segmented, Switch, toast } from '../../../ui';
 import type { MapView } from './api';
-import {
-  archExportPages,
-  archToPng,
-  archToSvg,
-  buildDrawioDiagramXml,
-  type ArchExportOptions,
-} from './archExport';
+import type { ArchExportOptions } from './archExport';
+import { archExportPages } from './archExportPages';
 import { buildArchModel, layoutArch } from './archModel';
 
 function buildArchFilename(
@@ -108,6 +103,7 @@ export function ArchExportDialog({
     if (exporting) return;
     setExporting(true);
     try {
+      const { archToPng, archToSvg, buildDrawioDiagramXml } = await import('./archExport');
       const options: ArchExportOptions = {
         format,
         theme,

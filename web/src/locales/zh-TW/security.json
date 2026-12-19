@@ -85,6 +85,7 @@
     "rule": "規則",
     "allRules": "全部規則",
     "search": "搜尋摘要、標識或主機",
+    "moreFilters": "篩選",
     "clear": "重置篩選"
   },
   "columns": {
@@ -415,5 +416,33 @@
     "supported": "維護中",
     "noRelease": "沒有對應的版本",
     "noPlatform": "沒有這個系統"
+  },
+  "charts": {
+    "severityDist": "待處理隱患分級",
+    "scanCoverage": "掃描覆蓋",
+    "insights": "態勢圖表",
+    "affectedHosts": "受影響主機 Top 8",
+    "dailyTrend": "每日新增 / 關閉與待處理趨勢",
+    "categorySeverity": "類別 × 級別分佈",
+    "newSeries": "新增",
+    "closedSeries": "關閉",
+    "openSeries": "待處理存量",
+    "days14": "14 天",
+    "days30": "30 天",
+    "recentRuns": "近期掃描趨勢",
+    "durationSec": "耗時 (s)",
+    "deviceDuration": "各主機耗時",
+    "deviceStatus": "主機掃描結果",
+    "viewMatrix": "矩陣與合規",
+    "viewTrends": "趨勢與分佈",
+    "complianceTitle": "基線合規得分",
+    "complianceFormula": "100 − (嚴重×20 + 高危×10 + 中危×4 + 低危×1) ÷ 已掃描主機",
+    "complianceNoScan": "暫無已掃描主機，不計算得分",
+    "complianceLegacy": "當前服務端未返回合規得分",
+    "complianceExempt": "已確認 {{accepted}} · 已忽略 {{ignored}}",
+    "matrixTitle": "主機 × 風險類別熱力圖",
+    "matrixHint": "點選單元格篩選對應主機與類別；虛線框表示未完成掃描",
+    "maxLevel": "最高級別",
+    "findingCount": "隱患數"
   }
 }

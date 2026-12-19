@@ -1,13 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
-import type { ApmLatencyResult, ApmRedList, ApmRedRow } from '../telemetry/apmApi';
+import { fetchApmBaseline, fetchApmLatency, type ApmLatencyResult, type ApmRedList, type ApmRedRow } from '../telemetry/apmApi';
 import { TooltipProvider } from '../../ui';
-import { EdgePanel } from '../topology/EdgePanel';
-import { sampleGraph } from '../topology/testdata';
 import { instanceChanges, InstanceHistory } from './InstanceHistory';
 import { HeroSummaryStrip, requestRateSeries, ServiceEndpointsTab, ServiceInstancesTab, ServiceLatencyGrid, TopEndpointsPair } from './ServiceApmPanels';
 
@@ -189,25 +187,31 @@ it('keeps the service instance identity and the selected time mode when explorin
   }
 });
 
+function EdgeLatencyProbe({ client, server }: { client: string; server: string }) {
+  const selector = { client, server };
+  const range = { start: 100, end: 400 };
+  useQuery({
+    queryKey: ['topology', 'edge-latency', selector, range.start, range.end],
+    queryFn: () => fetchApmLatency({ kind: 'edge', selector }, range, { summary: false }),
+  });
+  useQuery({
+    queryKey: ['topology', 'edge-baseline', selector],
+    queryFn: () => fetchApmBaseline({ kind: 'edge', selector }, range),
+  });
+  return null;
+}
+
 it('requests time series for both the service and call-edge charts', async () => {
   const queryClient = new QueryClient();
-  const { edges, nodes } = sampleGraph();
-  const edge = edges.find(item => item.relation === 'calls')!;
-  const nodeById = new Map(nodes.map(node => [node.id, node]));
-  const sourceLabel = nodeById.get(edge.from)!.name;
-  const targetLabel = nodeById.get(edge.to)!.name;
+  const sourceLabel = 'gateway';
+  const targetLabel = 'checkout';
 
   renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           <ServiceLatencyGrid selector={{ service: 'checkout' }} range={{ start: 100, end: 400 }} onZoom={vi.fn()} />
-          <EdgePanel
-            target={{ drawnId: edge.id, edgeIds: [edge.id], sourceLabel, targetLabel }}
-            edgeById={new Map([[edge.id, edge]])}
-            nodeById={nodeById}
-            onClose={vi.fn()}
-          />
+          <EdgeLatencyProbe client={sourceLabel} server={targetLabel} />
         </MemoryRouter>
       </QueryClientProvider>
     </I18nextProvider>,

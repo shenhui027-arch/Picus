@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -20,7 +20,7 @@ import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
 import { formatNumber, formatPercent } from '../../lib/format';
-import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SearchBox, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, HScrollStrip, InteractiveChartFrame, Panel, QuadrantScatterChart, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type SankeyLink, type SankeyNode, type Tone, type TrendRibbon, type TrendSeries } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -35,6 +35,7 @@ import {
   type ApmAlertTemplate,
   type ApmBaselineItem,
   type ApmLatencyResult,
+  type ApmRedList,
   type ApmRedRow,
   type ApmServiceSelector,
 } from '../telemetry/apmApi';
@@ -87,27 +88,32 @@ export function HeroSummaryStrip({
   selector,
   range,
   currentInstances,
+  latencyQuery: sharedLatency,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
   currentInstances: number | null;
+  latencyQuery?: UseQueryResult<ApmLatencyResult>;
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
-  const latencyQuery = useQuery({
+  const localLatencyQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'latency', 'hero', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: true, baseline: true }),
+    enabled: !sharedLatency,
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
+  const latencyQuery = sharedLatency ?? localLatencyQuery;
   const summary = latencyQuery.data;
   const baselineByMetric = new Map(summary?.baseline?.map(item => [item.metric, item]));
   const series = summary?.series;
   const requests = latestPoint(series?.requests);
-  const rps = summary && requests !== null && summary.step > 0 ? requests / summary.step : null;
-  const errorRate = latestPoint(series?.error_rate);
+  const rps = (sharedLatency ? baselineByMetric.get('rps')?.current : null)
+    ?? (summary && requests !== null && summary.step > 0 ? requests / summary.step : null);
+  const errorRate = (sharedLatency ? baselineByMetric.get('error_rate')?.current : null) ?? latestPoint(series?.error_rate);
   const p50 = latestPoint(series?.p50_ms);
-  const p95 = latestPoint(series?.p95_ms);
+  const p95 = (sharedLatency ? baselineByMetric.get('p95_ms')?.current : null) ?? latestPoint(series?.p95_ms);
   const p99 = latestPoint(series?.p99_ms);
   const apdex = latestPoint(series?.apdex);
   const threshold = summary?.apdex_threshold_ms;
@@ -173,22 +179,27 @@ export function HeroSummaryStrip({
 
   return (
     <div className="space-y-2">
-      <dl className="grid grid-cols-2 gap-px border-y border-line bg-line @[330px]:grid-cols-3 @[840px]:grid-cols-6">
-        {cards.map(card => (
-          <div key={card.label} className="flex min-w-0 flex-col bg-bg px-2.5 py-2 @[560px]:px-4">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
-                <span className="[overflow-wrap:anywhere]">{card.label}</span>
-              </dt>
-              {card.delta}
+      <HScrollStrip
+        aria-label={t('service.apm.tabs.overview')}
+        className="gap-px border-y border-line bg-line @[840px]:grid @[840px]:grid-cols-6 @[840px]:overflow-visible"
+      >
+        <dl className="contents">
+          {cards.map(card => (
+            <div key={card.label} className="flex w-[148px] shrink-0 snap-start flex-col bg-bg px-3 py-2 @[560px]:px-4 @[840px]:w-auto @[840px]:min-w-0 @[840px]:shrink">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
+                  <span className="[overflow-wrap:anywhere]">{card.label}</span>
+                </dt>
+                {card.delta}
+              </div>
+              <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
+                {card.value}
+              </dd>
+              {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
             </div>
-            <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
-              {card.value}
-            </dd>
-            {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
-          </div>
-        ))}
-      </dl>
+          ))}
+        </dl>
+      </HScrollStrip>
       {latencyQuery.isError && <BlockError message={summary ? t('stale') : errorMessage(latencyQuery.error)} onRetry={() => void latencyQuery.refetch()} />}
       {summary?.warnings.includes('baseline_unavailable') && (
         <p role="status" className="text-xs text-warn">{t('telemetry:apm.warnings.baseline_unavailable')}</p>
@@ -240,16 +251,19 @@ export function ServiceLatencyGrid({
   range,
   onZoom,
   chartHeight = 165,
+  latencyQuery: sharedLatency,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
   onZoom: (next: TimeRange) => void;
   chartHeight?: number;
+  latencyQuery?: UseQueryResult<ApmLatencyResult>;
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
+  const timezone = useTimezone();
   const navigate = useNavigate();
   const jump = useAssetJump();
-  const query = useQuery({
+  const localQuery = useQuery({
     queryKey: [
       'telemetry',
       'apm',
@@ -264,10 +278,12 @@ export function ServiceLatencyGrid({
       range.end,
     ],
     queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: false }),
+    enabled: !sharedLatency,
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
+  const query = sharedLatency ?? localQuery;
 
   const subject = [selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ');
   const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
@@ -287,6 +303,37 @@ export function ServiceLatencyGrid({
       { name: 'P99', points: s.p99_ms, colorVar: '--color-bad', dash: [4, 3] },
     ]);
   }, [query.data]);
+
+  const percentileCombo = useMemo<{ dates: string[]; series: TrendSeries[]; ribbons: TrendRibbon[] }>(() => {
+    const s = query.data?.series;
+    if (!s || percentileSeries.length === 0) return { dates: [], series: [], ribbons: [] };
+    const stamps = new Set<number>();
+    for (const p of s.p50_ms ?? []) stamps.add(p[0]);
+    for (const p of s.p95_ms ?? []) stamps.add(p[0]);
+    for (const p of s.p99_ms ?? []) stamps.add(p[0]);
+    const ordered = [...stamps].sort((a, b) => a - b);
+    const mapOf = (pts?: [number, number | null][]) => new Map(pts ?? []);
+    const p50Map = mapOf(s.p50_ms);
+    const p95Map = mapOf(s.p95_ms);
+    const p99Map = mapOf(s.p99_ms);
+    const p50 = ordered.map(ts => p50Map.get(ts) ?? null);
+    const p95 = ordered.map(ts => p95Map.get(ts) ?? null);
+    const p99 = ordered.map(ts => p99Map.get(ts) ?? null);
+    const has = (arr: (number | null)[]) => arr.some(v => typeof v === 'number' && Number.isFinite(v));
+    const has50 = has(p50);
+    const has95 = has(p95);
+    const has99 = has(p99);
+    const lines: TrendSeries[] = [];
+    if (has50) lines.push({ name: 'P50', type: 'line', tone: 'info', data: p50, aggregate: 'avg', lineWidth: 1.6 });
+    if (has95) lines.push({ name: 'P95', type: 'line', tone: 'warn', data: p95, aggregate: 'avg', lineWidth: 1.6 });
+    if (has99) lines.push({ name: 'P99', type: 'line', tone: 'bad', dashed: true, data: p99, aggregate: 'avg', lineWidth: 1.6 });
+    const ribbons: TrendRibbon[] = [];
+    if (has50 && has95) ribbons.push({ name: 'P50–P95', lower: p50, upper: p95, tone: 'warn', opacity: 0.14 });
+    if (has95 && has99) ribbons.push({ name: 'P95–P99', lower: p95, upper: p99, tone: 'bad', opacity: 0.12 });
+    else if (has50 && has99) ribbons.push({ name: 'P50–P99', lower: p50, upper: p99, tone: 'bad', opacity: 0.1 });
+    const mode = range.end - range.start >= 86400 ? 'date' : 'minute';
+    return { dates: ordered.map(ts => formatTime(ts, timezone, mode)), series: lines, ribbons };
+  }, [query.data, percentileSeries.length, range.start, range.end, timezone]);
 
   const qualitySeries = useMemo<ChartSeries[]>(() => {
     const s = query.data?.series;
@@ -314,12 +361,14 @@ export function ServiceLatencyGrid({
       t('service.apm.charts.errorAndApdex'),
     ];
     return (
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {titles.map(chartTitle => (
-          <Panel key={chartTitle} title={chartTitle}>
-            <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
-          </Panel>
-        ))}
+      <div className="@container">
+        <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+          {titles.map(chartTitle => (
+            <Panel key={chartTitle} title={chartTitle}>
+              <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
+            </Panel>
+          ))}
+        </div>
       </div>
     );
   }
@@ -342,80 +391,95 @@ export function ServiceLatencyGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <Panel title={t('service.apm.charts.requests')}>
-        {throughputSeries.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
-        )}
-      </Panel>
+    <div className="@container">
+      <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+        <Panel title={t('service.apm.charts.requests')}>
+          {throughputSeries.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          )}
+        </Panel>
 
-      <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
-        {percentileSeries.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <TimeSeriesChart subject={subject} title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
-        )}
-      </Panel>
+        <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
+          {percentileCombo.series.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <div className="px-3 pb-2 pt-2">
+              <TrendComboChart
+                sourceKey={`svc-pct:${syncKey}`}
+                ariaLabel={t('service.apm.charts.percentiles')}
+                dates={percentileCombo.dates}
+                series={percentileCombo.series}
+                ribbons={percentileCombo.ribbons}
+                yAxis={[{ formatLabel: v => formatDuration(v) }]}
+                areaGradient={false}
+                height={chartHeight + 24}
+                syncGroup={syncKey}
+                showTableToggle={false}
+              />
+            </div>
+          )}
+        </Panel>
 
-      <Panel title={t('telemetry:apm.charts.heatmap')}>
-        {!hasHeatmap || !query.data ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <LatencyHeatmap
-            subject={subject}
-            buckets={query.data.heatmap}
-            window={query.data.window}
-            stepSec={query.data.step}
-            height={chartHeight + 28}
-            onZoom={onZoom}
-            onSelectCell={cell => {
-              if (query.isPlaceholderData) return;
-              void navigate(
-                tracesHref(selector.service, undefined, {
-                  endpoint: selector.endpoint,
-                  namespace: selector.namespace,
-                  environment: selector.environment,
-                  serviceScope: true,
-                  from: cell.start,
-                  to: cell.end,
-                  minDurationMs: cell.minMs,
-                  maxDurationMs: cell.maxMs,
-                  scope: 'span',
-                }),
-                { state: jump },
-              );
-            }}
-          />
-        )}
-      </Panel>
+        <Panel title={t('telemetry:apm.charts.heatmap')}>
+          {!hasHeatmap || !query.data ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <LatencyHeatmap
+              subject={subject}
+              buckets={query.data.heatmap}
+              window={query.data.window}
+              stepSec={query.data.step}
+              height={chartHeight + 28}
+              onZoom={onZoom}
+              onSelectCell={cell => {
+                if (query.isPlaceholderData) return;
+                void navigate(
+                  tracesHref(selector.service, undefined, {
+                    endpoint: selector.endpoint,
+                    namespace: selector.namespace,
+                    environment: selector.environment,
+                    serviceScope: true,
+                    from: cell.start,
+                    to: cell.end,
+                    minDurationMs: cell.minMs,
+                    maxDurationMs: cell.maxMs,
+                    scope: 'span',
+                  }),
+                  { state: jump },
+                );
+              }}
+            />
+          )}
+        </Panel>
 
-      <Panel title={t('service.apm.charts.errorAndApdex')} actions={missingSeries(qualitySeries, [t('service.figures.errorRate'), 'Apdex'])}>
-        {qualitySeries.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <TimeSeriesChart
-            subject={subject}
-            title={t('service.apm.charts.errorAndApdex')}
-            series={qualitySeries}
-            unit={latestPoint(query.data?.series.error_rate) === null ? 'apdex' : 'ratio'}
-            y2Unit="apdex"
-            range={range}
-            height={chartHeight}
-            syncKey={syncKey}
-            onZoom={onZoom}
-          />
-        )}
-      </Panel>
+        <Panel title={t('service.apm.charts.errorAndApdex')} actions={missingSeries(qualitySeries, [t('service.figures.errorRate'), 'Apdex'])}>
+          {qualitySeries.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <TimeSeriesChart
+              subject={subject}
+              title={t('service.apm.charts.errorAndApdex')}
+              series={qualitySeries}
+              unit={latestPoint(query.data?.series.error_rate) === null ? 'apdex' : 'ratio'}
+              y2Unit="apdex"
+              range={range}
+              height={chartHeight}
+              syncKey={syncKey}
+              onZoom={onZoom}
+            />
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -426,52 +490,96 @@ export function TopEndpointsPair({
   range,
   onSelectEndpoint,
   onViewAll,
+  endpointsQuery: sharedEndpoints,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
   onSelectEndpoint: (spanName: string) => void;
   onViewAll: () => void;
+  endpointsQuery?: UseQueryResult<ApmRedList>;
 }) {
   const { t } = useTranslation('devices');
-  const slowQuery = useQuery({
+  const localSlowQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'endpoints', 'top-slow', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'p95', 5),
+    enabled: !sharedEndpoints,
     placeholderData: keepPreviousData,
     staleTime: 25_000,
     retry: false,
   });
-  const errQuery = useQuery({
+  const localErrQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'endpoints', 'top-err', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'error_rate', 5),
+    enabled: !sharedEndpoints,
     placeholderData: keepPreviousData,
     staleTime: 25_000,
     retry: false,
   });
+  const slowQuery = sharedEndpoints ?? localSlowQuery;
+  const errQuery = sharedEndpoints ?? localErrQuery;
+  const sharedSlowRows = useMemo(() => {
+    if (!sharedEndpoints?.data?.items) return undefined;
+    return [...sharedEndpoints.data.items]
+      .sort((a, b) => (b.p95_ms ?? -1) - (a.p95_ms ?? -1))
+      .slice(0, 5);
+  }, [sharedEndpoints?.data?.items]);
+  const sharedErrRows = useMemo(() => {
+    if (!sharedEndpoints?.data?.items) return undefined;
+    return [...sharedEndpoints.data.items]
+      .sort((a, b) => (b.error_rate ?? -1) - (a.error_rate ?? -1))
+      .slice(0, 5);
+  }, [sharedEndpoints?.data?.items]);
+
+  const slowRows = sharedSlowRows ?? slowQuery.data?.items ?? [];
+  const errRows = sharedErrRows ?? errQuery.data?.items ?? [];
+  const bothEmpty =
+    !(slowQuery.isPending && slowRows.length === 0) &&
+    !(errQuery.isPending && errRows.length === 0) &&
+    !(slowQuery.isError && !slowQuery.data) &&
+    !(errQuery.isError && !errQuery.data) &&
+    slowRows.length === 0 &&
+    errRows.length === 0;
+
+  if (bothEmpty) {
+    return (
+      <Missing className="flex-wrap items-center border-y border-line">
+        <strong className="mr-3 font-medium text-fg">{t('service.apm.topSlow')} / {t('service.apm.topError')}</strong>
+        {t('service.apm.noEndpoints')}
+      </Missing>
+    );
+  }
 
   const renderList = (
     query: typeof slowQuery,
     kind: 'slow' | 'err',
+    overrideRows?: ApmRedRow[],
   ) => {
-    const rows = query.data?.items ?? [];
+    const rows = overrideRows ?? query.data?.items ?? [];
     if (query.isPending && rows.length === 0) return <Rows count={3} height="h-7" />;
     if (query.isError && !query.data) return <BlockError message={errorMessage(query.error)} onRetry={() => void query.refetch()} />;
-    if (rows.length === 0) return <Missing className="flex-1 items-center">{t('service.apm.noEndpoints')}</Missing>;
+    if (rows.length === 0) return <Missing>{t('service.apm.noEndpoints')}</Missing>;
     const maxVal = Math.max(
-      ...rows.map(r => (kind === 'slow' ? r.p95_ms : r.error_rate) ?? 0),
+      ...rows.map(r => {
+        const v = kind === 'slow' ? r.p95_ms : r.error_rate;
+        return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+      }),
       kind === 'slow' ? 1 : 0.001,
     );
     return (
       <ul className="divide-y divide-panel-2">
-        {rows.map(row => {
-          const ep = row.labels.span_name ?? '—';
+        {rows.map((row, idx) => {
+          const rawName = row.labels.span_name?.trim();
+          const ep = rawName || '—';
           const metricVal = kind === 'slow' ? row.p95_ms : row.error_rate;
-          const pct = Math.min(100, ((metricVal ?? 0) / maxVal) * 100);
+          const finiteVal = typeof metricVal === 'number' && Number.isFinite(metricVal) ? metricVal : 0;
+          const pct = Math.min(100, (finiteVal / maxVal) * 100);
           return (
-            <li key={ep}>
+            <li key={rawName || `__missing_${idx}`}>
               <button
                 type="button"
-                onClick={() => onSelectEndpoint(ep)}
-                className="relative flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-panel-2"
+                disabled={!rawName}
+                onClick={rawName ? () => onSelectEndpoint(rawName) : undefined}
+                className="relative flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-panel-2 disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <span
                   aria-hidden
@@ -502,24 +610,20 @@ export function TopEndpointsPair({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
-        scrollHeight={slowQuery.data?.items?.length ? 'sm' : undefined}
-        scrollAt="lg"
         warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
-        {renderList(slowQuery, 'slow')}
+        {renderList(slowQuery, 'slow', sharedSlowRows)}
       </HomePanel>
       <HomePanel
         title={t('service.apm.topError')}
-        scrollHeight={errQuery.data?.items?.length ? 'sm' : undefined}
-        scrollAt="lg"
         warning={errQuery.data && errQuery.isError ? errorMessage(errQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
-        {renderList(errQuery, 'err')}
+        {renderList(errQuery, 'err', sharedErrRows)}
       </HomePanel>
     </div>
   );
@@ -535,6 +639,7 @@ export function ServiceEndpointsTab({
   onOpenTemplates,
   initialEndpoint,
   onClearInitialEndpoint,
+  endpointsQuery: sharedEndpoints,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
@@ -542,8 +647,9 @@ export function ServiceEndpointsTab({
   onOpenTemplates: (endpoint: string) => void;
   initialEndpoint?: string | null;
   onClearInitialEndpoint?: () => void;
+  endpointsQuery?: UseQueryResult<ApmRedList>;
 }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<EndpointCol>('requests');
   const [desc, setDesc] = useState(true);
@@ -553,13 +659,15 @@ export function ServiceEndpointsTab({
   const [selectedEndpoint, setSelectedEndpoint] = useState<string | null>(null);
   const activeEndpoint = selectedEndpoint ?? initialEndpoint ?? null;
 
-  const query = useQuery({
+  const localQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'endpoints', 'full', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'requests', 100),
+    enabled: !sharedEndpoints,
     placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
+  const query = sharedEndpoints ?? localQuery;
 
   const rows = useMemo(() => {
     const raw = query.data?.items ?? [];
@@ -578,7 +686,34 @@ export function ServiceEndpointsTab({
     });
   }, [query.data, search, sortKey, desc]);
 
-  const maxReqs = useMemo(() => Math.max(...(query.data?.items ?? []).map(r => r.requests ?? 0), 1), [query.data]);
+  const maxReqs = useMemo(
+    () => Math.max(...(query.data?.items ?? []).map(r => (typeof r.requests === 'number' && Number.isFinite(r.requests) ? r.requests : 0)), 1),
+    [query.data],
+  );
+  const scatterPoints: BubblePoint[] = useMemo(() => rows
+    .filter(r => r.p95_ms !== null && r.error_rate !== null && Boolean(r.labels.span_name))
+    .map(r => {
+      const ep = r.labels.span_name!;
+      const errPct = r.error_rate! * 100;
+      const tone: Tone = (r.rps ?? 0) === 0 ? 'neutral' : errPct >= 5 ? 'bad' : errPct >= 1 ? 'warn' : 'ok';
+      const rpsText = r.rps !== null ? `${r.rps.toFixed(r.rps < 1 ? 2 : 1)}/s` : '—';
+      return {
+        key: ep,
+        label: ep,
+        x: Number(r.p95_ms!.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: r.rps ?? undefined,
+        tone,
+        detail: `P95 ${formatDuration(r.p95_ms!)} · ${formatPercent(r.error_rate)} · ${rpsText}`,
+      };
+    }), [rows]);
+  const scatterLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
 
   const toggleSort = (col: EndpointCol) => {
     if (sortKey === col) setDesc(d => !d);
@@ -622,7 +757,44 @@ export function ServiceEndpointsTab({
         )}
       </div>
 
-      <Panel className="overflow-x-auto">
+      {scatterPoints.length >= 2 && (
+        <Panel className="px-4 py-3">
+          <InteractiveChartFrame
+            collapsible
+            showTableToggle={false}
+            title={t('service.apm.endpointScatter')}
+          >
+            <QuadrantScatterChart
+              sourceKey={`svc-endpoints:${selector.service}`}
+              ariaLabel={t('service.apm.endpointScatter')}
+              points={scatterPoints}
+              xName="P95 (ms)"
+              yName="Error %"
+              xThreshold={500}
+              yThreshold={1}
+              xThresholdLabel="500ms"
+              yThresholdLabel="1%"
+              quadrantLabels={{
+                topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+                topRight: t('telemetry:services.stats.quadrant.topRight'),
+                bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+                bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+              }}
+              quadrantTones={{
+                topLeft: 'warn',
+                topRight: 'bad',
+                bottomLeft: 'ok',
+                bottomRight: 'warn',
+              }}
+              xLog={scatterLogX}
+              height={230}
+              onPointClick={ep => setSelectedEndpoint(ep)}
+            />
+          </InteractiveChartFrame>
+        </Panel>
+      )}
+
+      <Panel className="overflow-hidden">
         {query.isPending && !query.data ? (
           <Rows count={6} />
         ) : query.isError && !query.data ? (
@@ -630,8 +802,9 @@ export function ServiceEndpointsTab({
         ) : rows.length === 0 ? (
           <Missing>{t('service.apm.noEndpoints')}</Missing>
         ) : (
-          <Table>
-            <THead>
+          <div className="ui-scroll max-h-[560px] overflow-auto">
+            <Table>
+              <THead className="sticky top-0 z-[1] bg-panel">
               <Tr>
                 {sortHeader('name', t('service.apm.cols.endpoint'), 'left')}
                 {sortHeader('requests', t('service.apm.cols.requests'))}
@@ -644,13 +817,15 @@ export function ServiceEndpointsTab({
               </Tr>
             </THead>
             <TBody>
-              {rows.map(row => {
-                const ep = row.labels.span_name ?? '—';
-                const share = row.requests !== null ? Math.min(100, (row.requests / maxReqs) * 100) : 0;
+              {rows.map((row, idx) => {
+                const rawName = row.labels.span_name?.trim();
+                const ep = rawName || '—';
+                const reqs = typeof row.requests === 'number' && Number.isFinite(row.requests) ? row.requests : null;
+                const share = reqs !== null ? Math.min(100, (reqs / maxReqs) * 100) : 0;
                 const badErr = (row.error_rate ?? 0) >= 0.05;
                 const warnErr = (row.error_rate ?? 0) >= 0.01 && !badErr;
                 return (
-                  <Tr key={ep} onClick={() => setSelectedEndpoint(ep)} className="cursor-pointer hover:bg-panel-2/80">
+                  <Tr key={rawName || `__missing_${idx}`} onClick={rawName ? () => setSelectedEndpoint(rawName) : undefined} className={rawName ? 'cursor-pointer hover:bg-panel-2/80' : undefined}>
                     <Td className="max-w-[320px] truncate font-mono text-xs text-fg" title={ep}>{ep}</Td>
                     <Td className="text-right font-mono text-xs tabular-nums">
                       <div className="ml-auto flex max-w-[120px] flex-col items-end gap-1">
@@ -671,8 +846,9 @@ export function ServiceEndpointsTab({
                   </Tr>
                 );
               })}
-            </TBody>
-          </Table>
+              </TBody>
+            </Table>
+          </div>
         )}
       </Panel>
 
@@ -747,6 +923,7 @@ export function ServiceInstancesTab({
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<InstanceFilter>('all');
+  const [chartMetric, setChartMetric] = useState<'p99_ms' | 'error_rate' | 'rps'>('p99_ms');
   const [sort, setSort] = useState<{ metric: InstanceMetric; direction: SortDirection }>();
   const { rows, medianP99 } = useMemo(() => {
     const items = query.data?.items ?? [];
@@ -796,6 +973,54 @@ export function ServiceInstancesTab({
     instance: id, ...interval,
   });
 
+  const chartRows = shown.filter(r => Boolean(r.labels.service_instance_id)).slice(0, 20);
+  const chartDates = chartRows.map(r => {
+    const id = r.labels.service_instance_id;
+    return id.length > 18 ? `…${id.slice(-16)}` : id;
+  });
+  const chartSeries: TrendSeries[] = [];
+  if (chartRows.length > 0) {
+    if (chartMetric === 'p99_ms') {
+      chartSeries.push({
+        name: 'P99 (ms)',
+        type: 'bar',
+        tone: 'accent',
+        data: chartRows.map(r => (r.p99_ms === null ? null : Number(r.p99_ms.toFixed(2)))),
+        ...(medianP99 > 0
+          ? { markLineValue: Number(medianP99.toFixed(2)), markLineLabel: t('service.apm.medianLabel', { value: formatDuration(medianP99) }) }
+          : {}),
+      });
+      if (medianP99 > 0) {
+        chartSeries.push({
+          name: t('service.apm.slowThresholdLabel'),
+          type: 'line',
+          tone: 'bad',
+          dashed: true,
+          showSymbol: false,
+          lineWidth: 1.5,
+          data: chartRows.map(() => Number((medianP99 * 1.6).toFixed(2))),
+        });
+      }
+    } else if (chartMetric === 'error_rate') {
+      chartSeries.push({
+        name: `${t('service.figures.errorRate')} (%)`,
+        type: 'bar',
+        tone: 'bad',
+        data: chartRows.map(r => (r.error_rate === null ? null : Number((r.error_rate * 100).toFixed(2)))),
+        markLineValue: 1,
+        markLineLabel: t('service.apm.errorThresholdLabel'),
+      });
+    } else {
+      chartSeries.push({
+        name: t('service.apm.cols.rps'),
+        type: 'bar',
+        tone: 'info',
+        data: chartRows.map(r => (r.rps === null ? null : Number(r.rps.toFixed(2)))),
+      });
+    }
+  }
+  const hasChartData = chartSeries.some(s => s.type === 'bar' && s.data.some(v => v !== null));
+
   return (
     <>
       <Panel title={t('service.apm.tabs.instances')} actions={rows.length > 0 && <span className="text-xs text-muted tabular-nums">{query.data?.truncated ? t('service.apm.showingCount', { shown: rows.length, total: query.data.matched }) : rows.length}</span>}>
@@ -817,9 +1042,43 @@ export function ServiceInstancesTab({
               <SearchBox label={t('history.searchInstance')} placeholder={t('history.searchInstance')}
                 value={search} onChange={setSearch} className="ml-auto min-w-0 max-w-xs flex-[1_1_12rem]" />
             </FilterBar>
+            {hasChartData && chartRows.length >= 2 && (
+              <div className="border-b border-line px-4 py-3">
+                <InteractiveChartFrame
+                  collapsible
+                  showTableToggle={false}
+                  title={t('service.apm.instanceChart')}
+                  extra={
+                    <Segmented<'p99_ms' | 'error_rate' | 'rps'>
+                      label={t('service.apm.instanceChart')}
+                      value={chartMetric}
+                      onChange={setChartMetric}
+                      options={[
+                        { value: 'p99_ms', label: 'P99' },
+                        { value: 'error_rate', label: t('service.figures.errorRate') },
+                        { value: 'rps', label: 'RPS' },
+                      ]}
+                    />
+                  }
+                >
+                  <TrendComboChart
+                    sourceKey={`svc-instances:${selector.service}:${chartMetric}`}
+                    ariaLabel={t('service.apm.instanceChart')}
+                    dates={chartDates}
+                    series={chartSeries}
+                    height={210}
+                    onPointClick={(_date, index) => {
+                      const row = chartRows[index];
+                      if (row?.labels.service_instance_id) setSelected(row.labels.service_instance_id);
+                    }}
+                  />
+                </InteractiveChartFrame>
+              </div>
+            )}
             {!!query.data?.warnings?.length && <p className="px-4 pt-2 text-xs text-warn">{t('history.partial')}</p>}
             {!shown.length ? <Missing>{t('history.noMatch')}</Missing> : (
-              <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
+              <div className="ui-scroll max-h-[560px] overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-panel">
+                <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
                 rows={shown} rowKey={row => row.labels.service_instance_id} missing="—"
                 rowClassName={row => assessment(row, medianP99).flagged ? 'bg-bad-soft/30' : undefined}
                 columns={[
@@ -844,6 +1103,7 @@ export function ServiceInstancesTab({
                   { key: 'traces', label: <span className="sr-only">{t('service.jump.traces')}</span>, align: 'right', className: 'hidden @[380px]:table-cell',
                     render: row => row.labels.service_instance_id ? <Link state={jump} to={traceLink(row.labels.service_instance_id)} className="text-xs text-accent-fg hover:underline">{t('service.jump.traces')}</Link> : null },
                 ]} />
+              </div>
             )}
           </>
         )}
@@ -883,6 +1143,7 @@ export function ServiceInstancesTab({
 /** Dependencies tab merging topology relations with live service-graph edge RED telemetry. */
 export function ServiceDependenciesTab({ service, range }: { service: Service; range: TimeRange }) {
   const { t } = useTranslation('devices');
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const downstreamEdges = useQuery({
     queryKey: ['telemetry', 'apm', 'edges', 'out', service.name, range.start, range.end],
@@ -922,11 +1183,11 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
       title={title}
       count={relations.length}
       scrollHeight="md"
-      scrollAt="lg"
+      scrollAt="max"
       warning={edgeQuery.isError ? errorMessage(edgeQuery.error) : undefined}
     >
       {relations.length === 0 ? (
-        <Missing className="flex-1 items-center">{t('service.noDependencies')}</Missing>
+        <Missing>{t('service.noDependencies')}</Missing>
       ) : (
         <ul className="divide-y divide-panel-2">
           {relations.map(rel => {
@@ -956,10 +1217,96 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
     </HomePanel>
   );
 
+  const sankey = useMemo(() => {
+    const upstream = service.upstream ?? [];
+    const downstream = service.downstream ?? [];
+    if (upstream.length === 0 && downstream.length === 0) return null;
+    const nodeByKey = new Map<string, AssetRelation['node']>();
+    const nodeTone = (status: AssetRelation['node']['status']): Tone =>
+      status === 'bad' || status === 'offline' ? 'bad' : status === 'warn' ? 'warn' : status === 'ok' ? 'ok' : 'neutral';
+    const centerKey = `svc:${service.id}`;
+    const nodes: SankeyNode[] = [{ key: centerKey, name: service.name, tone: nodeTone(service.status) }];
+    const links: SankeyLink[] = [];
+    const metricDetail = (metric: ApmRedRow | undefined) => {
+      if (!metric) return t('values.noData');
+      const parts = [
+        metric.rps != null ? `${metric.rps.toFixed(metric.rps < 1 ? 2 : 1)}/s` : '—',
+        metric.error_rate != null ? formatPercent(metric.error_rate) : null,
+        metric.p95_ms != null ? `P95 ${formatDuration(metric.p95_ms)}` : null,
+      ].filter(Boolean);
+      return parts.join(' · ') || t('values.noData');
+    };
+    const linkTone = (metric: ApmRedRow | undefined, node: AssetRelation['node']): Tone | undefined => {
+      if ((metric?.error_rate ?? 0) >= 0.05 || node.status === 'bad') return 'bad';
+      if ((metric?.error_rate ?? 0) >= 0.01 || node.status === 'warn') return 'warn';
+      return undefined;
+    };
+    const seenNodes = new Set<string>([centerKey]);
+    for (const rel of upstream) {
+      const key = `up:${rel.node.id}`;
+      if (seenNodes.has(key)) continue;
+      seenNodes.add(key);
+      nodeByKey.set(key, rel.node);
+      nodes.push({ key, name: rel.node.name, tone: nodeTone(rel.node.status) });
+      const metric = inMap.get(rel.node.name);
+      const hasFlow = Boolean(metric?.rps && metric.rps > 0);
+      links.push({
+        source: key,
+        target: centerKey,
+        value: hasFlow ? Number(metric!.rps!.toFixed(3)) : 0,
+        placeholder: !hasFlow,
+        tone: linkTone(metric, rel.node),
+        detail: metricDetail(metric),
+      });
+    }
+    for (const rel of downstream) {
+      const key = `down:${rel.node.id}`;
+      if (seenNodes.has(key)) continue;
+      seenNodes.add(key);
+      nodeByKey.set(key, rel.node);
+      nodes.push({ key, name: rel.node.name, tone: nodeTone(rel.node.status) });
+      const metric = outMap.get(rel.node.name);
+      const hasFlow = Boolean(metric?.rps && metric.rps > 0);
+      links.push({
+        source: centerKey,
+        target: key,
+        value: hasFlow ? Number(metric!.rps!.toFixed(3)) : 0,
+        placeholder: !hasFlow,
+        tone: linkTone(metric, rel.node),
+        detail: metricDetail(metric),
+      });
+    }
+    return { nodes, links, nodeByKey };
+  }, [service, inMap, outMap, t]);
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
-      {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
+    <div className="space-y-4">
+      {sankey && (
+        <Panel className="px-4 py-3">
+          <InteractiveChartFrame
+            collapsible
+            defaultCollapsed={sankey.links.length <= 1 || sankey.links.every(l => l.placeholder)}
+            showTableToggle={false}
+            title={t('service.apm.dependencyFlow')}
+          >
+            <SankeyFlowChart
+              sourceKey={`svc-deps:${service.id}`}
+              ariaLabel={t('service.apm.dependencyFlow')}
+              nodes={sankey.nodes}
+              links={sankey.links}
+              height={Math.max(200, Math.min(340, Math.max(service.upstream?.length ?? 0, service.downstream?.length ?? 0) * 34 + 60))}
+              onNodeClick={key => {
+                const target = sankey.nodeByKey.get(key);
+                if (target) void navigate(nodeHref(target, params));
+              }}
+            />
+          </InteractiveChartFrame>
+        </Panel>
+      )}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
+        {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
+      </div>
     </div>
   );
 }

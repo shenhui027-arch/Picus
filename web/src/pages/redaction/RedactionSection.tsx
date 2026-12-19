@@ -1,4 +1,4 @@
-import { ChevronRight, Lock, Plus, ShieldAlert, X } from 'lucide-react';
+import { ChevronRight, FlaskConical, Lock, Plus, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fieldRule, issueAt, issuesOf, patchOver, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry } from '../../lib/catalog';
@@ -60,10 +60,6 @@ export function RedactionSection() {
 
   return (
     <div className="flex max-w-[920px] flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <h2 className="m-0 text-base font-semibold">{t('title')}</h2>
-        {!canEdit && <span className="flex items-center gap-1 text-xs text-dim"><Lock size={12} aria-hidden />{t('adminOnly')}</span>}
-      </div>
       <BuiltinPanel entry={settingsEntry} fields={fields} canEdit={canEdit} onCandidate={setSettings} />
       <Panel
         title={<span className="flex items-center gap-2">{t('custom.title')}<span className="text-xs font-normal tabular-nums text-dim">{patterns.length}</span></span>}
@@ -71,7 +67,7 @@ export function RedactionSection() {
       >
         <div className="flex flex-col">
           {creating && <PatternRow entry={null} open existing={patterns.map(p => p.key)} fields={fields} canEdit={canEdit} onToggle={() => {}} onDone={key => { setCreating(false); setOpen(key ?? null); }} />}
-          {patterns.length === 0 && !creating && <EmptyState compact title={t('custom.empty')} />}
+          {patterns.length === 0 && !creating && <p className="m-0 px-4 py-3 text-[13px] text-dim">{t('custom.empty')}</p>}
           {patterns.map(entry => (
             <PatternRow key={entry.key} entry={entry} open={open === entry.key} existing={[]} fields={fields} canEdit={canEdit}
               onToggle={() => setOpen(o => (o === entry.key ? null : entry.key))} />
@@ -119,7 +115,7 @@ function BuiltinPanel({ entry, fields, canEdit, onCandidate }: { entry: Entry | 
 
   return (
     <Panel
-      title={<span className="flex items-center gap-2">{t('builtin.title')}{entry && <SourceBadge source={entry.source} />}</span>}
+      title={<span className="flex items-center gap-2">{t('builtin.title')}{entry && <SourceBadge source={entry.source} />}{!canEdit && <span className="flex items-center gap-1 text-xs font-normal text-dim"><Lock size={12} aria-hidden />{t('adminOnly')}</span>}</span>}
       actions={entry && <EntryMenu dir={redactionDir} entry={entry} title={t('builtin.title')} fields={fields} />}
     >
       <div className="flex flex-col">
@@ -138,14 +134,14 @@ function BuiltinPanel({ entry, fields, canEdit, onCandidate }: { entry: Entry | 
             const turnedOff = builtin && !locked && off.includes(rule) && !savedAdded.includes(rule);
             return (
               <li key={rule} className="border-b border-panel-2 last:border-b-0">
-                <div className="flex items-center gap-3 px-4 py-3">
+                <div className="flex items-center gap-3 px-4 py-2.5">
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className={cx('text-[13px] font-medium', !on && 'text-muted')}>{t(`builtin.${rule}.name`)}</span>
+                      <code className="max-w-full truncate rounded bg-code-bg px-1.5 font-mono text-[11px] leading-5 text-code-fg">{t(`builtin.${rule}.example`)}</code>
                       {locked && <span className="inline-flex items-center gap-1 rounded bg-panel-2 px-1.5 text-[11px] leading-5 text-dim"><Lock size={10} aria-hidden />{t('builtin.lockedOff')}</span>}
                     </span>
                     <span className="text-xs leading-5 text-dim">{t(`builtin.${rule}.desc`)}</span>
-                    <code className="w-fit max-w-full whitespace-pre-wrap rounded bg-code-bg px-1.5 font-mono text-[11px] leading-5 text-code-fg">{t(`builtin.${rule}.example`)}</code>
                   </span>
                   {locked ? (
                     <Tooltip content={lockNote ?? t('builtin.lockedNote')}>
@@ -388,6 +384,8 @@ function FormRow({ label, hint, error, children }: { label: string; hint?: strin
 
 function RedactionTry({ settings, canEdit, ruleName }: { settings: RedactionSettings | null; canEdit: boolean; ruleName: (r: string) => string }) {
   const { t } = useTranslation('redaction');
+  const { t: tc } = useTranslation('catalog');
+  const [open, setOpen] = useState(false);
   const [text, setText] = useState(sampleText);
   const [result, setResult] = useState<{ ran: RedactionTryResult; text: string } | null>(null);
   const [view, setView] = useState<'marked' | 'output'>('marked');
@@ -403,33 +401,46 @@ function RedactionTry({ settings, canEdit, ruleName }: { settings: RedactionSett
   };
   const ran = result?.ran;
   return (
-    <TryPanel
-      running={running}
-      onRun={canEdit ? run : () => setError(t('adminOnly'))}
-      error={error}
-      inputs={<Textarea value={text} onChange={e => setText(e.target.value)} rows={4} spellCheck={false} className="font-mono text-xs leading-5" aria-label={t('fields.text')} placeholder={t('try.placeholder')} />}
-      result={ran && result && (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[13px] font-medium">{t('try.count', { count: ran.count })}</span>
-            {ran.hits.map(h => <span key={h.rule} className="rounded-md bg-accent-soft px-2 text-xs leading-6 text-accent-text">{ruleName(h.rule)} · {h.count}</span>)}
-            <Segmented<'marked' | 'output'>
-              value={view}
-              onChange={setView}
-              label={t('try.view')}
-              className="ml-auto"
-              options={[{ value: 'marked', label: t('try.marked') }, { value: 'output', label: t('try.output') }]}
-            />
-          </div>
-          <div className="rounded-lg border border-line bg-code-bg px-3 py-2">
-            {view === 'marked'
-              ? <Marked text={result.text} spans={ran.spans} ruleName={ruleName} />
-              : <div className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-code-fg">{highlightPlaceholders(ran.output)}</div>}
-          </div>
-          <p className="m-0 text-[11px] text-dim">{t('try.private')}</p>
-        </div>
+    <Panel
+      title={<span className="inline-flex items-center gap-2"><FlaskConical size={14} aria-hidden className="text-accent-fg" />{tc('try.title')}</span>}
+      actions={(
+        <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <ChevronRight size={14} aria-hidden className={cx('motion-fast transition-transform', open && 'rotate-90')} />
+          {tc('try.title')}
+        </Button>
       )}
-    />
+    >
+      {open && (
+        <TryPanel
+          className="rounded-none border-0 bg-transparent p-4 [&>div:first-child]:hidden"
+          running={running}
+          onRun={canEdit ? run : () => setError(t('adminOnly'))}
+          error={error}
+          inputs={<Textarea value={text} onChange={e => setText(e.target.value)} rows={4} spellCheck={false} className="font-mono text-xs leading-5" aria-label={t('fields.text')} placeholder={t('try.placeholder')} />}
+          result={ran && result && (
+            <div className="flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[13px] font-medium">{t('try.count', { count: ran.count })}</span>
+                {ran.hits.map(h => <span key={h.rule} className="rounded-md bg-accent-soft px-2 text-xs leading-6 text-accent-text">{ruleName(h.rule)} · {h.count}</span>)}
+                <Segmented<'marked' | 'output'>
+                  value={view}
+                  onChange={setView}
+                  label={t('try.view')}
+                  className="ml-auto"
+                  options={[{ value: 'marked', label: t('try.marked') }, { value: 'output', label: t('try.output') }]}
+                />
+              </div>
+              <div className="rounded-lg border border-line bg-code-bg px-3 py-2">
+                {view === 'marked'
+                  ? <Marked text={result.text} spans={ran.spans} ruleName={ruleName} />
+                  : <div className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-code-fg">{highlightPlaceholders(ran.output)}</div>}
+              </div>
+              <p className="m-0 text-[11px] text-dim">{t('try.private')}</p>
+            </div>
+          )}
+        />
+      )}
+    </Panel>
   );
 }
 

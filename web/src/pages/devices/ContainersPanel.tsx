@@ -1,9 +1,9 @@
-import { TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { BarChart3, ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { DetailGrid } from '../../../packages/ui/src/detail.js';
-import { Badge, BlockError, Button, buttonClass, Drawer, useKept, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, Drawer, HierarchyTreemapChart, HorizontalBarChart, Segmented, StackBar, useKept, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment, type HierarchyNode, type Tone } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
@@ -70,18 +70,22 @@ function StateLine({ data, panel = false, historical }: { data: HostContainers; 
 }
 
 /** The containers on one host, as its Edge last listed them. */
-export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean }) {
+export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false, previewLimit, hideChart = false }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean; previewLimit?: number; hideChart?: boolean }) {
   const { t } = useTranslation('devices');
   const query = useHostContainers(deviceId);
   const data = query.data;
   const [expanded, setExpanded] = useState(false);
+  const [chartsOpen, setChartsOpen] = useState(false);
   // The host's restart records, shared with its restarts panel: each container carries its own count.
   const restarts = byObject(useRestarts({ deviceIds: [deviceId] }).data?.items);
   const all = data?.items ?? [];
   const [selected, setSelected] = useState<number | null>(null);
+  const [resourceMode, setResourceMode] = useState<'cpu' | 'memory'>('cpu');
+  const [chartView, setChartView] = useState<'bar' | 'treemap'>('bar');
   const active = all.find(item => item.id === selected);
   const detail = useKept(active);
-  const items = expanded ? all : all.slice(0, previewRows);
+  const limit = previewLimit ?? previewRows;
+  const items = expanded ? all : all.slice(0, limit);
   const refreshStale = data && query.isError ? t('stale') : undefined;
 
   // The API returns retained topology records even when the latest collection failed.
@@ -89,14 +93,142 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
   const running = all.filter(item => item.state === 'running').length;
   const exited = all.filter(item => item.state === 'exited').length;
   const other = all.length - running - exited;
+  const statusSegments: ChartSegment[] = [
+    { value: running, tone: historical ? 'neutral' : 'ok', label: t(historical ? 'containers.wasRunning' : 'containers.running', { count: running }) },
+    { value: exited, tone: 'neutral', label: t('containers.exited', { count: exited }) },
+    { value: other, tone: 'warn', label: t('containers.other', { count: other }) },
+  ];
+  const hasCpuSample = useMemo(() => all.some(c => c.sample?.cpu_cores !== null && c.sample?.cpu_cores !== undefined && Number.isFinite(c.sample.cpu_cores)), [all]);
+  const hasMemSample = useMemo(() => all.some(c => c.sample?.memory_bytes !== null && c.sample?.memory_bytes !== undefined && Number.isFinite(c.sample.memory_bytes)), [all]);
+  const effectiveMode = resourceMode === 'cpu' && !hasCpuSample && hasMemSample ? 'memory' : resourceMode === 'memory' && !hasMemSample && hasCpuSample ? 'cpu' : resourceMode;
+  const topContainers = useMemo(() => {
+    const field = effectiveMode === 'cpu' ? 'cpu_cores' : 'memory_bytes';
+    return all
+      .filter(c => {
+        const v = c.sample?.[field];
+        return v !== null && v !== undefined && Number.isFinite(v);
+      })
+      .sort((a, b) => (b.sample?.[field] ?? 0) - (a.sample?.[field] ?? 0))
+      .slice(0, 8)
+      .map(c => {
+        const raw = c.sample?.[field] ?? 0;
+        const value = effectiveMode === 'cpu' ? Number(raw.toFixed(3)) : Number((raw / (1024 * 1024)).toFixed(1));
+        return {
+          key: String(c.id),
+          label: c.name || c.container_id.slice(0, 12),
+          value,
+          tone: (historical ? 'neutral' : stateTone[c.state] ?? 'accent') as Tone,
+          detail: effectiveMode === 'cpu'
+            ? `${formatCpuCores(raw)}`
+            : formatBytes(raw),
+        };
+      });
+  }, [all, effectiveMode, historical]);
+  const treemapNodes = useMemo<HierarchyNode[]>(() => {
+    const field = effectiveMode === 'cpu' ? 'cpu_cores' : 'memory_bytes';
+    const byGroup = new Map<string, HierarchyNode[]>();
+    for (const c of all) {
+      const raw = c.sample?.[field];
+      if (raw === null || raw === undefined || !Number.isFinite(raw) || raw <= 0) continue;
+      const value = effectiveMode === 'cpu' ? Number(raw.toFixed(3)) : Number((raw / (1024 * 1024)).toFixed(1));
+      const groupKey = c.namespace || t('containers.otherGroup');
+      const bucket = byGroup.get(groupKey) ?? [];
+      bucket.push({
+        key: String(c.id),
+        name: c.name || c.container_id.slice(0, 12),
+        value,
+        tone: (historical ? 'neutral' : stateTone[c.state] ?? 'accent') as Tone,
+        detail: effectiveMode === 'cpu' ? formatCpuCores(raw) : formatBytes(raw),
+      });
+      byGroup.set(groupKey, bucket);
+    }
+    if (byGroup.size === 1) {
+      const [onlyGroup] = byGroup.values();
+      return onlyGroup.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+    }
+    return Array.from(byGroup.entries()).map(([name, children]) => ({
+      key: `ns:${name}`,
+      name,
+      children: children.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
+    }));
+  }, [all, effectiveMode, historical, t]);
+  const hasChartData = !hideChart && (hasCpuSample || hasMemSample) && (topContainers.length > 0 || treemapNodes.length > 0);
   const summary = data && all.length > 0 && (
-    <div className={variant === 'panel' ? 'flex flex-col gap-1 border-b border-panel-2 px-4 py-2.5' : 'flex flex-col gap-1'}>
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
+    <div className={variant === 'panel' ? 'flex flex-col gap-2 border-b border-panel-2 px-4 py-2.5' : 'flex flex-col gap-2'}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
         <span className="font-medium text-fg">{t(historical ? 'containers.history' : 'containers.records', { count: all.length })}</span>
         <span>{t(historical ? 'containers.wasRunning' : 'containers.running', { count: running })}</span>
         <span>{t('containers.exited', { count: exited })}</span>
         {other > 0 && <span>{t('containers.other', { count: other })}</span>}
+        {hasChartData && (
+          <Button size="sm" variant="ghost" className="ml-auto" aria-expanded={chartsOpen} onClick={() => setChartsOpen(v => !v)}>
+            <BarChart3 size={14} aria-hidden />
+            <span>{t('containers.topResources')}</span>
+            {chartsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          </Button>
+        )}
       </div>
+      <StackBar subject={`containers:${deviceId}:state`} segments={statusSegments} />
+      {hasChartData && chartsOpen && (() => {
+        const chartControls = (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {treemapNodes.length > 0 && (
+              <Segmented<'bar' | 'treemap'>
+                size="xs"
+                label={t('containers.treemapTitle')}
+                value={chartView}
+                onChange={setChartView}
+                options={[
+                  { value: 'bar', label: t('containers.chartBar') },
+                  { value: 'treemap', label: t('containers.chartTreemap') },
+                ]}
+              />
+            )}
+            {hasCpuSample && hasMemSample && (
+              <Segmented<'cpu' | 'memory'>
+                size="xs"
+                label={t('containers.topResources')}
+                value={effectiveMode}
+                onChange={setResourceMode}
+                options={[
+                  { value: 'cpu', label: t('columns.cpu') },
+                  { value: 'memory', label: t('columns.memory') },
+                ]}
+              />
+            )}
+          </div>
+        );
+        return (
+          <div className="pt-1">
+            {chartView === 'treemap' && treemapNodes.length > 0 ? (
+              <HierarchyTreemapChart
+                sourceKey={`containers-share:${deviceId}:${effectiveMode}`}
+                title={t('containers.treemapTitle')}
+                ariaLabel={t('containers.treemapTitle')}
+                nodes={treemapNodes}
+                unit={effectiveMode === 'cpu' ? 'cores' : 'MiB'}
+                height={200}
+                extra={chartControls}
+                onNodeClick={key => {
+                  const id = Number(key);
+                  if (Number.isSafeInteger(id) && id > 0) setSelected(id);
+                }}
+              />
+            ) : (
+              <HorizontalBarChart
+                sourceKey={`containers:${deviceId}:${effectiveMode}`}
+                title={t('containers.topResources')}
+                ariaLabel={t('containers.topResources')}
+                unit={effectiveMode === 'cpu' ? '' : 'MiB'}
+                items={topContainers}
+                height={Math.max(120, Math.min(220, topContainers.length * 24 + 28))}
+                onItemClick={key => setSelected(Number(key))}
+                extra={chartControls}
+              />
+            )}
+          </div>
+        );
+      })()}
       {data.state !== 'collected' && <StateLine data={data} />}
       {data.observed_at && <p className="text-xs tabular-nums text-muted">{t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}</p>}
     </div>
@@ -125,7 +257,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       </THead>
       <TBody>
         {items.map((item, index) => (
-          <Tr key={item.id} className={index >= previewRows ? 'ui-reveal' : undefined}>
+          <Tr key={item.id} className={index >= limit ? 'ui-reveal' : undefined}>
             <Td className="max-w-[36cqi] @[520px]:max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Tooltip content={item.container_id}>
@@ -206,7 +338,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
     </Drawer>
   );
 
-  const expandToggle = all.length > previewRows && (
+  const expandToggle = all.length > limit && (
     <Button size="sm" className="w-fit" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? t('containers.showLess') : t('containers.showAll', { count: all.length })}
     </Button>
@@ -219,7 +351,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         {query.isError && !data && <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} />}
         {data && all.length === 0 && <StateLine data={data} panel historical={historical} />}
         {summary}
-        {table && <div className="ui-reveal @container overflow-x-auto">{table}</div>}
+        {table && <div className="ui-reveal @container max-h-[420px] overflow-auto">{table}</div>}
         {drawer}
         {expandToggle && <div className="border-t border-panel-2 px-4 py-2.5">{expandToggle}</div>}
       </HomePanel>
@@ -250,7 +382,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       )}
       {data && all.length === 0 && <StateLine data={data} historical={historical} />}
       {summary}
-      {table && <div className="ui-reveal @container -mx-4 overflow-x-auto">{table}</div>}
+      {table && <div className="ui-reveal @container -mx-4 max-h-[420px] overflow-auto">{table}</div>}
       {drawer}
       {expandToggle}
     </div>

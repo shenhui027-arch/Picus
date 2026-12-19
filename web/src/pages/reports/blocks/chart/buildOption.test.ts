@@ -408,6 +408,27 @@ it('marks the exact selected instant separately from clustered frozen event line
   expect(lines.map(line => line.xAxis)).toEqual([start + 60000, start + 61000]);
 });
 
+it('separates right-edge incident markArea and event markLine labels without clipping', () => {
+  const start = Date.parse('2026-12-19T00:00:00Z');
+  const end = Date.parse('2026-12-19T04:00:00Z');
+  const data: ChartBlockData = {
+    kind: 'line',
+    window: { start: '2026-12-19T00:00:00Z', end: '2026-12-19T04:00:00Z' },
+    highlight: { start: end - 16 * 60_000, end },
+    annotations: [{ at: end - 15 * 60_000, kind: 'onset', label: '异常最早变化' }],
+    series: [{ label: 'avail', points: [[start, 6.5], [end - 60_000, 6.8]] }],
+  };
+  const compiled = compileChartOption(data, reportChartTheme('screen-dark'), {
+    resolveSliceLabel: () => '',
+    labels: { incidentWindow: '故障时窗' },
+  });
+  const series0 = (compiled?.option.series as Record<string, unknown>[])[0];
+  const markAreaData = (series0.markArea as { data: [{ label: Record<string, unknown> }, unknown][] }).data;
+  const markLineData = (series0.markLine as { data: { label: Record<string, unknown> }[] }).data;
+  expect(markAreaData[0][0].label).toMatchObject({ position: 'top', align: 'right' });
+  expect(markLineData[0].label).toMatchObject({ rotate: 0, align: 'right', position: 'insideEndBottom' });
+});
+
 it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportional bar', () => {
   const rt = reportChartTheme('screen-dark');
   const opts = { resolveSliceLabel: (k?: string, fb?: string) => fb ?? k ?? '' };

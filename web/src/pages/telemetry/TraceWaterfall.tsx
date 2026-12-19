@@ -380,7 +380,7 @@ export function TraceWaterfall<T extends TraceWaterfallSpan = TraceWaterfallSpan
       )}
       <div className={compact ? 'min-w-[460px]' : 'min-w-[600px]'}>
         <div
-          className={cx(rowGrid, 'pb-1.5 text-[11px] font-mono tabular-nums text-dim')}
+          className={cx(rowGrid, 'sticky top-0 z-10 bg-panel pb-1.5 text-[11px] font-mono tabular-nums text-dim')}
           aria-hidden="true"
         >
           <span>{operationHeader}</span>

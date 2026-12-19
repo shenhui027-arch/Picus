@@ -190,7 +190,7 @@ export function DocsPage() {
     >
 
       {!hasQuery ? (
-        <div className="rounded-[10px] border border-line bg-panel">
+        <div className="flex flex-1 items-center justify-center rounded-[10px] border border-line bg-panel">
           {empty ? (
             <EmptyState title={canImport ? t('docs.empty.none') : t('docs.empty.noneNoAccess')} action={canImport ? <Button variant="secondary" onClick={() => setImporting(true)}>{t('docs.import')}</Button> : undefined} />
           ) : (
@@ -218,7 +218,7 @@ export function DocsPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-4 md:min-h-0 md:flex-1 md:flex-row">
-          <section ref={listRef} aria-label={t('docs.results')} className={`min-w-0 rounded-[10px] md:min-h-0 md:flex-[1_1_420px] md:overflow-y-auto md:overscroll-contain border border-line bg-panel ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
+          <section ref={listRef} aria-label={t('docs.results')} className={`min-w-0 rounded-[10px] border border-line bg-panel md:min-h-0 md:max-h-full md:flex-[1_1_420px] md:self-start md:overflow-y-auto md:overscroll-contain ${search.isPlaceholderData ? 'opacity-60' : ''}`}>
             {items.map((hit, index) => (
               <ResultRow key={hit.document.id} hit={hit} selected={hit.document.id === selectedId} first={index === 0} to={`?${withParams(params, { doc: String(hit.document.id) })}`} />
             ))}
@@ -277,7 +277,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       </div>
       {section && expandable && (
         <Expand open={expanded} id={sectionId}>
-          <div className="my-2 max-h-80 overflow-y-auto overscroll-contain rounded-lg border border-line bg-panel-2/40 px-3 py-2.5 text-[13px] leading-[22px] text-muted">
+          <div className="my-2 rounded-lg border border-line bg-panel-2/40 px-3 py-2.5 text-[13px] leading-[22px] text-muted">
             <p className="m-0 whitespace-pre-wrap break-words">
               {section.hit_end < chars.length || section.hit_start > 0 ? chars.slice(0, section.hit_start).join('') : null}
               {section.hit_start === 0 && section.hit_end >= chars.length

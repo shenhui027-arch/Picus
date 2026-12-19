@@ -1,5 +1,5 @@
 import i18n from '../../i18n';
-import { formatNumber, formatPercent } from '../../lib/format';
+import { formatBytes as sharedFormatBytes, formatNumber, formatPercent } from '../../lib/format';
 import { pickScale, type ValueScale } from './blocks/chart/reportChartTheme';
 import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
@@ -186,20 +186,7 @@ export function parseSafeInlineMarkdown(line: string): InlineToken[] {
 }
 
 export function formatBytes(bytes: number): string {
-  const abs = Math.abs(bytes);
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  let idx = 0;
-  let value = abs;
-  while (value >= 1024 && idx < units.length - 1) {
-    value /= 1024;
-    idx += 1;
-  }
-  const signed = bytes < 0 ? -value : value;
-  const formatted = formatNumber(signed, {
-    maximumFractionDigits: idx === 0 ? 0 : 1,
-    useGrouping: Math.abs(signed) >= 10_000,
-  });
-  return `${withMinus(formatted)} ${units[idx]}`;
+  return sharedFormatBytes(bytes, { signed: true });
 }
 
 /** Formats a number using a pre-computed axis/column scale so every tick/cell shares unit and precision (§3.7). */

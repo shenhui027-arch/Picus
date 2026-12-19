@@ -2,9 +2,12 @@ package home
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -46,10 +49,51 @@ type navCount struct {
 	HostsNow *time.Time     `json:"hosts_now,omitempty"`
 }
 
-func (m *Module) navCounts(w http.ResponseWriter, r *http.Request, user auth.User) {
+const navCountsTTL = 5 * time.Second
+
+type navCountsEntry struct {
+	items map[string]navCount
+	at    time.Time
+}
+
+type navCountsCache struct {
+	mu      sync.Mutex
+	entries map[string]navCountsEntry
+	flight  singleflight.Group
+}
+
+func (c *navCountsCache) get(key string) (map[string]navCount, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	if !ok || time.Since(entry.at) >= navCountsTTL {
+		return nil, false
+	}
+	return entry.items, true
+}
+
+func (c *navCountsCache) put(key string, items map[string]navCount) {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]navCountsEntry)
+	}
+	if len(c.entries) >= 64 {
+		for k, v := range c.entries {
+			if now.Sub(v.at) >= navCountsTTL {
+				delete(c.entries, k)
+			}
+		}
+	}
+	c.entries[key] = navCountsEntry{items: items, at: now}
+}
+
+func (m *Module) loadNavCounts(ctx context.Context, user auth.User) (map[string]navCount, bool) {
 	items := make(map[string]navCount, len(navRoutes))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	allOK := true
 	for _, route := range navRoutes {
 		if !user.Can(route.role) {
 			continue
@@ -58,20 +102,48 @@ func (m *Module) navCounts(w http.ResponseWriter, r *http.Request, user auth.Use
 		go func() {
 			defer wg.Done()
 			var item navCount
-			if !m.read(r.Context(), route.key, func(ctx context.Context) error {
+			ok := m.read(ctx, route.key, func(rctx context.Context) error {
 				var err error
-				item, err = m.countNavPage(ctx, route.key, user)
+				item, err = m.countNavPage(rctx, route.key, user)
 				return err
-			}) {
+			})
+			if !ok {
 				item = navCount{State: StateError}
 			}
 			mu.Lock()
 			items[route.key] = item
+			if !ok {
+				allOK = false
+			}
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	return items, allOK
+}
+
+func (m *Module) navCounts(w http.ResponseWriter, r *http.Request, user auth.User) {
+	key := fmt.Sprintf("%d:%s:%s", user.ID, user.Role, user.Username)
+	if items, ok := m.navCache.get(key); ok {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+		return
+	}
+	ch := m.navCache.flight.DoChan(key, func() (any, error) {
+		if items, ok := m.navCache.get(key); ok {
+			return items, nil
+		}
+		items, allOK := m.loadNavCounts(context.WithoutCancel(r.Context()), user)
+		if allOK {
+			m.navCache.put(key, items)
+		}
+		return items, nil
+	})
+	select {
+	case res := <-ch:
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": res.Val.(map[string]navCount)})
+	case <-r.Context().Done():
+		return
+	}
 }
 
 func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (navCount, error) {

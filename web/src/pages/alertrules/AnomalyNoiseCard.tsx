@@ -54,6 +54,22 @@ export function AnomalyNoiseCard({ anomaly, canChange, changing, onModeChange }:
     </Button>
   );
 
+  if (!noise && !shadow) {
+    return (
+      <section aria-label={t('noise.title')} className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-bg/50 px-3.5 py-2">
+        <h3 className="m-0 text-[13px] font-semibold text-fg">{t('noise.title')}</h3>
+        <span className="min-w-0 flex-1 text-xs text-dim">{t('noise.unavailable')}</span>
+        <span>
+          {canChange ? button : (
+            <Tooltip content={t('noise.noPermission')}>
+              <span tabIndex={0} className="inline-flex rounded [&>button]:pointer-events-none">{button}</span>
+            </Tooltip>
+          )}
+        </span>
+      </section>
+    );
+  }
+
   return (
     <section aria-label={t('noise.title')} className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/50 p-3.5">
       <header className="flex flex-wrap items-center gap-2">

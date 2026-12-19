@@ -27,10 +27,16 @@ const (
 	apiPrefix      = "/api/v1/telemetry"
 )
 
+// AuditRecorder records operator and admin actions.
+type AuditRecorder interface {
+	Audit(ctx context.Context, actor, action, target string) error
+}
+
 // Module serves /api/v1/telemetry/….
 type Module struct {
 	source            func(name string) config.Component // where each store is; replaced by UseSources
 	log               *slog.Logger
+	audit             AuditRecorder
 	timeout           time.Duration
 	maxBody           int64 // largest upstream response accepted, in bytes
 	now               func() time.Time
@@ -53,6 +59,9 @@ type Module struct {
 // UseSources makes the module follow the data source settings instead of the environment, so an
 // address saved in the console is used by the next request.
 func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.source = r.Source }
+
+// UseAudit records admin operations such as manual capability refreshes.
+func (m *Module) UseAudit(a AuditRecorder) { m.audit = a }
 
 // SetLocation sets the site's time zone for incident times written for the model.
 // Call it before serving requests; without it, times are written in UTC.
@@ -120,12 +129,17 @@ func redactAuth(text, header string) string {
 	return text
 }
 
+var defaultTransport = httpapi.NewSafeTransport(httpapi.WithDialTimeout(upstreamTimeout))
+
 func (m *Module) httpClient(store config.Component, next http.RoundTripper) *http.Client {
+	if next == nil {
+		next = defaultTransport
+	}
 	host := ""
 	if base, err := url.Parse(store.URL); err == nil {
 		host = base.Host
 	}
-	return &http.Client{Transport: &sourceTransport{host: host, header: store.AuthHeader, next: next}, CheckRedirect: httpapi.NoRedirect}
+	return &http.Client{Timeout: m.timeout, Transport: &sourceTransport{host: host, header: store.AuthHeader, next: next}, CheckRedirect: httpapi.NoRedirect}
 }
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -174,9 +188,17 @@ func (m *Module) Register(r *httpapi.Router) {
 	for _, route := range routes {
 		r.HandleAPIRead(apiPrefix+route.path, auth.ScopeTelemetry, route.handler)
 	}
-	r.Handle("POST "+apiPrefix+"/capabilities/refresh", "admin", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
-		httpapi.WriteJSON(w, http.StatusOK, m.RefreshCapabilities(r.Context()))
-	})
+	r.Handle("POST "+apiPrefix+"/capabilities/refresh", "admin", m.refreshCapabilities)
+}
+
+func (m *Module) refreshCapabilities(w http.ResponseWriter, r *http.Request, user auth.User) {
+	if m.audit != nil {
+		if err := m.audit.Audit(r.Context(), user.Username, "telemetry.capabilities_refresh", "telemetry:capabilities"); err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, m.RefreshCapabilities(r.Context()))
 }
 
 func (m *Module) config(w http.ResponseWriter, r *http.Request, _ auth.User) {

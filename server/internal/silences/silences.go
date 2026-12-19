@@ -306,11 +306,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.WriteErrorCode(w, http.StatusConflict, "silences.not_configured", "未配置 Alertmanager")
 		return
 	case errors.Is(err, alertmanager.ErrRejected):
-		detail, ok := strings.CutPrefix(err.Error(), alertmanager.ErrRejected.Error()+": ")
-		if !ok {
-			detail = ""
-		}
-		httpapi.WriteErrorParams(w, http.StatusBadRequest, "silences.rejected", "Alertmanager 拒绝了静默设置", map[string]any{"detail": detail})
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "silences.rejected", "Alertmanager 拒绝了静默设置", map[string]any{"detail": rejectedDetail(err)})
 		return
 	case err != nil:
 		m.log.Warn("create silence", "error", err)
@@ -379,4 +375,36 @@ func checkMatchers(in []Matcher) (out []alertmanager.Matcher, code string, index
 		return nil, "silences.matchers_all_negative", 0
 	}
 	return out, "", 0
+}
+
+func rejectedDetail(err error) string {
+	var detailed interface{ Detail() string }
+	if errors.As(err, &detailed) {
+		return detailed.Detail()
+	}
+	return unwrapRejectedDetail(err)
+}
+
+func unwrapRejectedDetail(err error) string {
+	if err == nil || err == alertmanager.ErrRejected {
+		return ""
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range multi.Unwrap() {
+			if detail := unwrapRejectedDetail(sub); detail != "" {
+				return detail
+			}
+		}
+		return ""
+	}
+	inner := errors.Unwrap(err)
+	if inner == alertmanager.ErrRejected {
+		base := alertmanager.ErrRejected.Error()
+		msg := err.Error()
+		if len(msg) > len(base)+2 && msg[:len(base)] == base && msg[len(base):len(base)+2] == ": " {
+			return msg[len(base)+2:]
+		}
+		return ""
+	}
+	return unwrapRejectedDetail(inner)
 }

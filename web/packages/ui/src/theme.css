@@ -1,9 +1,9 @@
 /* Each scope defines its entire palette. A light subtree can sit inside a dark host. */
 :where(.picus-ui) {
   color-scheme: light;
-  --picus-radius: 8px;
-  --picus-control-height: 36px;
-  --picus-row-height: 48px;
+  --picus-radius: 4px;
+  --picus-control-height: 34px;
+  --picus-row-height: 40px;
   background: var(--picus-bg);
   color: var(--picus-fg);
   font: 400 14px/1.55 var(--picus-font);
@@ -18,7 +18,7 @@
 
 :where(.picus-ui[data-picus-density="compact"]) {
   --picus-control-height: 32px;
-  --picus-row-height: 40px;
+  --picus-row-height: 36px;
 }
 
 :where(.picus-ui) ::selection {

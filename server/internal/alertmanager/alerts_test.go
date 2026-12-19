@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/httpapi"
 )
 
 func alertMember(t *testing.T, status int, body string) string {
@@ -82,6 +85,26 @@ func TestActiveFingerprints(t *testing.T) {
 		client := New(sources{}, nil)
 		if got, err := client.ActiveFingerprints(ctx); !errors.Is(err, ErrNotConfigured) || got != nil {
 			t.Fatalf("fingerprints = %v, err = %v, want ErrNotConfigured", got, err)
+		}
+	})
+	t.Run("hardened transport and bounded response body", func(t *testing.T) {
+		client := New(primary, nil)
+		tr := client.http.Transport.(*http.Transport)
+		if tr.Proxy != nil || client.http.Timeout <= 0 {
+			t.Fatalf("transport hardening: Proxy=%v Timeout=%v", tr.Proxy != nil, client.http.Timeout)
+		}
+		if err := httpapi.SafeDialControl("tcp", "169.254.169.254:80", nil); err == nil {
+			t.Fatal("expected metadata IP to be blocked")
+		}
+		if err := httpapi.SafeDialControl("tcp", "0.0.0.0:80", nil); err == nil {
+			t.Fatal("expected unspecified IP to be blocked")
+		}
+		if err := httpapi.SafeDialControl("tcp", "127.0.0.1:9093", nil); err != nil {
+			t.Fatalf("expected loopback IP to be allowed: %v", err)
+		}
+		oversize := alertMember(t, http.StatusOK, `[{"fingerprint":"`+strings.Repeat("a", maxResponseBytes+10)+`"}]`)
+		if _, err := New(sources{url: oversize}, nil).Alerts(ctx, nil); err == nil {
+			t.Fatal("expected oversized response body to fail")
 		}
 	})
 }

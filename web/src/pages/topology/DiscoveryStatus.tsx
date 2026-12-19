@@ -52,7 +52,7 @@ export function DiscoveryStatus({ discovery, timezone }: { discovery: Discovery;
   const sources = discovery.sources ?? [];
   if (sources.length === 0) return <p className="text-[13px] text-muted">{t('discovery.none')}</p>;
   return (
-    <ul className="flex flex-col gap-2.5 text-[13px] leading-5">
+    <ul className="grid grid-cols-1 gap-x-6 gap-y-3 text-[13px] leading-5 sm:grid-cols-2 lg:grid-cols-3">
       {sources.map(source => {
         const runs = source.runs ?? [];
         return (

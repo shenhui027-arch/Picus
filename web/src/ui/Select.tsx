@@ -2,39 +2,61 @@ import * as Primitive from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 import type { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ControlSize } from '../../packages/ui/src/controls.js';
 import { cx } from './cx';
 
 export const Select = Primitive.Root;
 
-/** The closed control. Give it the Field's `id` / aria props, like an Input. */
+const sizeHeights: Record<ControlSize, string> = {
+  xs: 'h-[calc(var(--control-height)-8px)]',
+  sm: 'h-[calc(var(--control-height)-4px)]',
+  md: 'h-[var(--control-height)]',
+  lg: 'h-[calc(var(--control-height)+4px)]',
+};
+
+const sizePaddings: Record<ControlSize, string> = {
+  xs: 'px-2',
+  sm: 'px-2',
+  md: 'px-2.5',
+  lg: 'px-3',
+};
+
+const sizeText: Record<ControlSize, string> = {
+  xs: 'text-xs leading-4',
+  sm: 'text-[13px] leading-5',
+  md: 'text-[13px] leading-5',
+  lg: 'text-sm leading-5',
+};
+
 /**
  * Size and fill defaults a caller may replace. Class order does not decide which of two
  * Tailwind utilities wins, so a default the caller overrides is left out instead.
  */
-const triggerDefaults: [RegExp, string][] = [
-  [/^!?w-|^flex-1!?$/, 'w-full'],
-  [/^!?h-/, 'h-[var(--control-height)]'],
-  [/^!?px-/, 'px-2.5'],
-  [/^!?bg-/, 'bg-field'],
-];
-
-export function triggerDefaultsFor(className: string | undefined) {
+export function triggerDefaultsFor(className: string | undefined, size: ControlSize = 'md') {
   const tokens = (className ?? '').split(/\s+/).filter(Boolean);
+  const triggerDefaults: [RegExp, string][] = [
+    [/^!?w-|^flex-1!?$/, 'w-full'],
+    [/^!?h-/, sizeHeights[size]],
+    [/^!?px-/, sizePaddings[size]],
+    [/^!?bg-/, 'bg-field'],
+  ];
   return triggerDefaults.filter(([pattern]) => !tokens.some(token => pattern.test(token))).map(([, value]) => value).join(' ');
 }
 
-export function SelectTrigger({ className, children, ...props }: ComponentProps<typeof Primitive.Trigger>) {
+/** The closed control. Give it the Field's `id` / aria props, like an Input. */
+export function SelectTrigger({ className, size = 'md', children, ...props }: ComponentProps<typeof Primitive.Trigger> & { size?: ControlSize }) {
   return (
     <Primitive.Trigger
       {...props}
       className={cx(
-        'motion-fast inline-flex items-center justify-between gap-2 min-w-0 rounded-[var(--picus-radius)] border border-line-strong text-left text-[13px] leading-5 text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad data-[placeholder]:text-muted data-[state=open]:border-accent-fg [&>span]:min-w-0 [&>span]:truncate',
-        triggerDefaultsFor(className),
+        'motion-fast inline-flex items-center justify-between gap-2 min-w-0 rounded-[var(--picus-radius)] border border-line-strong text-left text-fg transition-colors hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-bad data-[placeholder]:text-muted data-[state=open]:border-accent-fg [&>span]:min-w-0 [&>span]:truncate',
+        sizeText[size],
+        triggerDefaultsFor(className, size),
         className,
       )}
     >
       {children}
-      <Primitive.Icon asChild><ChevronDown size={14} aria-hidden className="shrink-0 text-muted" /></Primitive.Icon>
+      <Primitive.Icon asChild><ChevronDown size={size === 'xs' ? 12 : 14} aria-hidden className="shrink-0 text-muted" /></Primitive.Icon>
     </Primitive.Trigger>
   );
 }

@@ -284,7 +284,7 @@ func (t *toolset) runServiceOverview(ctx context.Context, user auth.User, raw js
 		}
 		out.Services = append(out.Services, s)
 		status := item.Status
-		if status == "idle" && item.RPS == nil {
+		if telemetry.IsTrafficUnknown(item.ReasonCode) || (status == "idle" && item.RPS == nil) {
 			status = "traffic_unknown"
 		}
 		out.StatusCounts[status]++

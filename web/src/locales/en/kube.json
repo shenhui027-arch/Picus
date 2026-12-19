@@ -127,7 +127,14 @@
     "empty": "No pods"
   },
   "events": {
-    "none": "No events"
+    "none": "No events",
+    "trendTitle": "Event trend",
+    "reasonsTitle": "Top warning reasons",
+    "reasonsHint": "Click a bar to filter",
+    "heatmapTitle": "7×24 warning frequency",
+    "heatmapScope": "Based on {{shown}} of {{total}} returned events ({{tz}})",
+    "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "warningCount": "Warnings"
   },
   "network": {
     "services": "Services",
@@ -163,7 +170,21 @@
     "noRestarting": "No pod has restarted",
     "warnings": "Recent warnings",
     "noWarnings": "No recent warnings",
-    "allEvents": "All events"
+    "allEvents": "All events",
+    "podPending": "Pending",
+    "podSucceeded": "Succeeded",
+    "podFailed": "Failed",
+    "healthyCount": "Healthy",
+    "unhealthyCount": "Unhealthy",
+    "restartsUnit": "restarts",
+    "nsHealthTitle": "Namespace pod health",
+    "nsHealthEmpty": "No pod health data",
+    "nsHealthScope": "Based on {{shown}} of {{total}} fetched pods",
+    "nsHealthHint": "Click a namespace to inspect health breakdown",
+    "podOk": "Healthy",
+    "podWarn": "Warning",
+    "podError": "Error",
+    "podDone": "Completed"
   },
   "drawer": {
     "back": "Back to the previous object",

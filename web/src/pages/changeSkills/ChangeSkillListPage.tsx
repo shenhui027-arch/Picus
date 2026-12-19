@@ -1,4 +1,5 @@
-import { Layers, X } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, Layers, X } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatDateTime } from '../../lib/format';
@@ -20,11 +21,13 @@ import {
   Td,
   Th,
   THead,
+  ToggleChips,
   Tr,
 } from '../../ui';
 import { useChangeSkills, type RevisionStatus } from './api';
-import { ChangeRunListTab } from './ChangeRunListTab';
+import { ChangeRunListTab, ChangeRunStatsPanel, runStatusFilters, type RunFilter } from './ChangeRunListTab';
 import { ExecutableBadge, FindingCountBadges, RevisionStatusBadge } from './parts';
+import { useChangeRuns } from './runsApi';
 
 type TopView = 'skills' | 'runs';
 type StatusFilter = 'all' | RevisionStatus;
@@ -43,6 +46,9 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
   const rawChangeId = Number(params.get('change_id'));
   const changeId = Number.isInteger(rawChangeId) && rawChangeId > 0 ? rawChangeId : 0;
 
+  const [runStatus, setRunStatus] = useState<RunFilter>('all');
+  const [runStatsOpen, setRunStatsOpen] = useState(false);
+
   const list = useChangeSkills(
     {
       status: status === 'all' ? '' : status,
@@ -50,6 +56,11 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
     },
     view === 'skills',
   );
+  const runsList = useChangeRuns(
+    { status: runStatus === 'all' ? '' : runStatus },
+    view === 'runs',
+  );
+  const allRunsList = useChangeRuns({}, view === 'runs' && runStatus !== 'all');
 
   function updateParams(changes: { status?: StatusFilter; change_id?: string | null }) {
     const next = new URLSearchParams(params);
@@ -73,6 +84,8 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
   }
 
   const items = list.data?.items ?? [];
+  const runItems = runsList.data?.items ?? [];
+  const runChartItems = (runStatus === 'all' ? runsList.data?.items : allRunsList.data?.items) ?? [];
 
   return (
     <Tabs
@@ -81,9 +94,9 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
       className="flex min-h-0 flex-col md:h-full"
     >
       <PinnedPage
-        scroll="card"
-        fill={view === 'skills' ? items.length > 0 : true}
-        scrollKey={`${view}:${status}:${changeId}`}
+        scroll={view === 'runs' ? 'page' : 'card'}
+        fill={view === 'skills' ? items.length > 0 : runItems.length > 0}
+        scrollKey={`${view}:${status}:${runStatus}:${changeId}`}
         header={(
           <>
             <PageHeader
@@ -116,7 +129,7 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
                 </div>
               )}
             </div>
-            {view === 'skills' && (
+            {view === 'skills' ? (
               <div className="pt-0.5">
                 <Segmented<StatusFilter>
                   value={status}
@@ -128,12 +141,45 @@ export function ChangeSkillListPage({ defaultView = 'skills' }: { defaultView?: 
                   }))}
                 />
               </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <ToggleChips<RunFilter>
+                  single
+                  aria-label={tRuns('list.columns.status')}
+                  value={[runStatus]}
+                  options={runStatusFilters.map(item => ({
+                    value: item,
+                    label: item === 'all' ? tRuns('list.all') : tRuns(`status.${item}`),
+                  }))}
+                  onChange={([picked]) => setRunStatus(picked ?? 'all')}
+                />
+                {runChartItems.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto shrink-0"
+                    aria-expanded={runStatsOpen}
+                    onClick={() => setRunStatsOpen(v => !v)}
+                  >
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{tRuns('charts.dailyTrend')}</span>
+                    {runStatsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                )}
+              </div>
             )}
           </>
         )}
       >
         {view === 'runs' ? (
-          <ChangeRunListTab />
+          <div className="flex flex-col gap-3">
+            {runStatsOpen && runChartItems.length > 0 && (
+              <ChangeRunStatsPanel items={runChartItems} />
+            )}
+            <section className="ui-list overflow-x-auto">
+              <ChangeRunListTab status={runStatus} showControls={false} />
+            </section>
+          </div>
         ) : (
           <>
             {list.isPending && <SkeletonRows rows={5} />}

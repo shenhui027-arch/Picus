@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"picus/internal/auth"
+	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
 )
 
@@ -53,5 +55,21 @@ func TestSteerAReplyInProgress(t *testing.T) {
 	waitIdle(t)
 	if status, _ := api(t, "alice", "POST", base+"/steer", map[string]string{"content": "晚了"}); status != http.StatusConflict {
 		t.Fatalf("steer with nothing going on: %d", status)
+	}
+}
+
+func TestAgentRequestRedactsUserSecrets(t *testing.T) {
+	m := &Module{}
+	req := m.agentRequest(auth.User{Username: "alice", Role: "viewer"}, runInput{
+		history: []llm.Message{
+			{Role: llm.RoleUser, Text: "请查 postgres://admin:supersecret@db.internal/app"},
+			{Role: llm.RoleAssistant, Text: "好的"},
+		},
+	})
+	if strings.Contains(req.History[0].Text, "supersecret") || !strings.Contains(req.History[0].Text, "[REDACTED]") {
+		t.Fatalf("user secret was not redacted before LLM: %q", req.History[0].Text)
+	}
+	if redactString("token=sk-1234567890abcdef1234567890") == "token=sk-1234567890abcdef1234567890" {
+		t.Fatal("redactString failed to mask secret")
 	}
 }

@@ -16,8 +16,9 @@
 # run the same command again after an interruption and it continues the same run (evalresume_test.go).
 #
 # Needs Docker; a throwaway pgvector/pgvector:pg17 is started and removed.
-set -u
+set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel) || exit 2
+BUILD_TAGS=$(tr -d '\r\n' < "$ROOT/server/build.tags")
 TEST=TestRetrievalEval
 set_args=()
 if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
@@ -31,7 +32,7 @@ if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
 fi
 NET=picus-rageval-$$
 PG=picus-rageval-pg-$$
-cleanup() { docker rm -fv "$PG" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
+cleanup() { docker rm -fv "$PG" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker network create "$NET" >/dev/null &&
   docker run -d --name "$PG" --network "$NET" -e POSTGRES_USER=picus -e POSTGRES_PASSWORD=rageval -e POSTGRES_DB=picus pgvector/pgvector:pg17 >/dev/null || exit 1
@@ -40,8 +41,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" --add-host=host.docker.inter
   -e PICUS_TEST_DATABASE_URL="postgres://picus:rageval@$PG:5432/picus?sslmode=disable" \
   -e RAGEVAL_DOCS=/repo -e RAGEVAL_OUT=/repo/rageval-out \
   -e RAGEVAL_EMBED_URL="${RAGEVAL_EMBED_URL:-}" -e RAGEVAL_EMBED_MODEL="${RAGEVAL_EMBED_MODEL:-}" -e RAGEVAL_EMBED_KEY="${RAGEVAL_EMBED_KEY:-}" \
-  "${set_args[@]}" -e RAGEVAL_RERANK_URL="${RAGEVAL_RERANK_URL:-}" -e RAGEVAL_RERANK_MODEL="${RAGEVAL_RERANK_MODEL:-}" -e RAGEVAL_RERANK_KEY="${RAGEVAL_RERANK_KEY:-}" \
+  ${set_args[@]+"${set_args[@]}"} -e RAGEVAL_RERANK_URL="${RAGEVAL_RERANK_URL:-}" -e RAGEVAL_RERANK_MODEL="${RAGEVAL_RERANK_MODEL:-}" -e RAGEVAL_RERANK_KEY="${RAGEVAL_RERANK_KEY:-}" \
   -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
   -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.27-alpine \
-  go test -count=1 -timeout 6h -run "^$TEST$" -v ./internal/knowledge/ 2>&1 | grep -v '^=== \|^--- PASS' | tail -100
+  go test -tags "$BUILD_TAGS" -count=1 -timeout 6h -run "^$TEST$" -v ./internal/knowledge/ 2>&1 | grep -v '^=== \|^--- PASS' | tail -100
 echo "results: $ROOT/rageval-out.md"

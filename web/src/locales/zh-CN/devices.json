@@ -1,5 +1,6 @@
 {
   "title": "设备与中间件",
+  "hubTitle": "资产中心",
   "snapshot": "快照时间",
   "enroll": "接入新机器",
   "edgeRuntime": {
@@ -114,6 +115,13 @@
     "wasRunning": "当时运行 {{count}}",
     "exited": "已退出 {{count}}",
     "other": "其他 {{count}}",
+    "treemapTitle": "容器资源占比",
+    "chartBar": "排行",
+    "chartTreemap": "占比",
+    "otherGroup": "其他",
+    "topResources": "容器资源 Top 8",
+    "cpuCores": "CPU (核)",
+    "memoryBytes": "内存",
     "unconfirmed": "当前采集状态未知",
     "noneRecorded": "上次未记录到容器",
     "previouslyRunning": "当时运行",
@@ -124,9 +132,39 @@
     "historicalHint": "仅显示上次记录，无法确认容器当前状态。"
   },
   "tabs": {
-    "label": "设备类型",
+    "label": "资产视图",
+    "overview": "总览",
     "hosts": "主机",
-    "middleware": "数据库与中间件"
+    "middleware": "中间件",
+    "clusters": "集群"
+  },
+  "overview": {
+    "label": "主机概览",
+    "hostsOnline": "在线 {{online}} / {{total}}",
+    "abnormal": "异常 {{count}}",
+    "avgCpu": "平均 CPU",
+    "avgMemory": "平均内存",
+    "avgDisk": "平均磁盘",
+    "edgeOnline": "Edge 在线 {{online}} / {{total}}",
+    "resourceDist": "资源使用分布",
+    "platformDist": "系统与运行环境分布",
+    "platformOther": "其他",
+    "buckets": {
+      "lt50": "< 50%",
+      "mid": "50–79%",
+      "warn": "80–89%",
+      "high": "≥ 90%"
+    },
+    "chartsToggle": "资源分布与象限",
+    "quadrantTitle": "CPU × 内存 × 磁盘负载象限",
+    "quadrantHint": "气泡大小代表磁盘使用率；75% 警戒 / 90% 高危；框选点位可「问 Picus」批量排查",
+    "quadrantThreshold75": "75% 警戒",
+    "quadrantTopLeft": "高内存",
+    "quadrantTopRight": "双高负载",
+    "quadrantBottomLeft": "负载平稳",
+    "quadrantBottomRight": "高 CPU",
+    "missingMetrics": "{{count}} 台主机缺少实时 CPU/内存指标，未纳入象限图",
+    "resizePane": "调整列表与详情宽度"
   },
   "filters": {
     "searchLabel": "搜索主机",
@@ -185,7 +223,10 @@
     "open": "打开详情页",
     "close": "关闭详情",
     "offline": "Edge 离线，当前用量不可用",
-    "noMetrics": "暂无资源指标"
+    "noMetrics": "暂无资源指标",
+    "showVirtualInterfaces": "展开 {{count}} 个虚拟网卡",
+    "showMoreInterfaces": "展开其余 {{count}} 个网卡",
+    "hideExtraInterfaces": "收起"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -549,7 +590,21 @@
     "peerFromTraces": "来自调用链",
     "tracedAs": "调用链名称",
     "joinedBy": "匹配地址 {{endpoint}}",
-    "unknownPort": "端口未知"
+    "unknownPort": "端口未知",
+    "summary": {
+      "liveness": "监听分布",
+      "subtypes": "类型分布",
+      "staleCount": "{{count}} 已过期",
+      "otherSubtype": "未分类",
+      "toggle": "摘要图表",
+      "matrixTitle": "类型 × 监听状态",
+      "matrixScope": "仅统计当前页 {{shown}} / {{total}} 条"
+    },
+    "charts": {
+      "callsTitle": "调用速率",
+      "callsEmpty": "当前时段暂无调用指标",
+      "callsUnavailable": "当前环境未提供调用指标"
+    }
   },
   "grants": {
     "title": "Edge",
@@ -684,7 +739,13 @@
       "errorCheck": "错误率达到 1.00% 时标记异常，达到 5.00% 时突出显示。",
       "latencyCheck": "列表中有效 P99 的中位数为 {{median}}，超过其 1.6 倍时标记偏慢。",
       "noMedian": "缺少有效的 P99 样本，无法比较。",
-      "window": "观测时段"
+      "window": "观测时段",
+      "endpointScatter": "端点 P95 与错误率分布",
+      "instanceChart": "实例指标对比",
+      "medianLabel": "中位数 {{value}}",
+      "slowThresholdLabel": "1.6× 中位数",
+      "errorThresholdLabel": "1%",
+      "dependencyFlow": "依赖调用流向"
     },
     "overview": "服务概况",
     "namespace": "命名空间",

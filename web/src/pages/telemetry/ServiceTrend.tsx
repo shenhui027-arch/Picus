@@ -1,4 +1,5 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
 import { RangePick } from '../../ui/chart/RangePick';
@@ -83,24 +84,45 @@ interface ServiceTrendProps {
 
 export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWindow, timeZone, compact = false }: ServiceTrendProps) {
   const { t } = useTranslation('telemetry');
+  const gradId = useId();
   const chart = useMemo(() => projectTrend(service.trend, range, trendWindow, compact),
     [service.trend, range.start, range.end, trendWindow?.start_ms, trendWindow?.end_ms, trendWindow?.step_seconds, compact]);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const { samples, width, height, path, peak, gaps, step, isolated } = chart;
+  const areaPolygons = useMemo(() => {
+    if (!path) return [];
+    const baseline = height - 2;
+    return path.split('M').filter(Boolean).map(segment => {
+      const coords = segment.split('L').map(pair => pair.trim()).filter(Boolean);
+      if (coords.length < 2) return '';
+      const firstX = coords[0].split(/\s+/)[0];
+      const lastX = coords[coords.length - 1].split(/\s+/)[0];
+      return `${firstX},${baseline} ${coords.map(c => c.replace(/\s+/, ',')).join(' ')} ${lastX},${baseline}`;
+    }).filter(Boolean);
+  }, [path, height]);
   // A round cap on each zero-length subpath draws independent dots without
   // joining gaps. Keep the static trace intact as the pointer or slider moves.
   const trace = useMemo(() => {
     const radius = !step && samples.length > 1 ? (compact ? 0.8 : 1.2) : 1.8;
     return (
       <>
+        {areaPolygons.length > 0 && (
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+        )}
+        {areaPolygons.map((pts, idx) => <polygon key={idx} points={pts} fill={`url(#${gradId})`} />)}
         {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
         {isolated.length > 2
           ? <path d={isolated.map(({ x, y }) => `M${x} ${y}h0`).join('')} stroke="currentColor" strokeWidth={radius * 2} strokeLinecap="round" />
           : isolated.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={radius} fill="currentColor" />)}
       </>
     );
-  }, [path, isolated, step, samples.length, compact]);
+  }, [areaPolygons, gradId, path, isolated, step, samples.length, compact]);
   const { label, peakLabel, coverage } = useMemo(() => {
     if (!samples.length) return { label: t('services.sparkline.empty') };
     const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });
@@ -108,9 +130,29 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
     const label = [t('services.sparkline.label', { name: service.name, count: samples.length }), peakLabel, coverage].filter(Boolean).join(' · ');
     return { label, peakLabel, coverage };
   }, [t, samples.length, peak, step, gaps, service.name]);
-  if (!samples.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
-  const last = samples.length - 1;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
+  const last = Math.max(0, samples.length - 1);
   const cursor = hover ?? focus;
+  useLayoutEffect(() => {
+    if (compact || !samples.length || cursor === null) {
+      setAnchor(null);
+      return;
+    }
+    const update = () => {
+      const rect = hostRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom });
+    };
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [compact, samples.length, cursor]);
+  if (!samples.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
   const sample = cursor === null ? undefined : samples[Math.min(cursor, last)];
   const selected = sample && trendPoint(chart, sample);
   const describe = ([ms, value]: [number, number]) => `${formatTime(ms, timeZone, 'date')} · ${formatPercent(value)}`;
@@ -142,8 +184,21 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   );
   if (compact) return <span className="relative inline-flex cursor-crosshair select-none">{plot}{selection}</span>;
 
+  const tipNode = cursor !== null && anchor && typeof document !== 'undefined' ? createPortal(
+    <div
+      role="tooltip"
+      className="pointer-events-none fixed z-50 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-float tabular-nums"
+      style={anchor.top < 56 ? { left: anchor.left, top: anchor.bottom + 6 } : { left: anchor.left, top: anchor.top - 6, transform: 'translate(-50%, -100%)' }}
+    >
+      {sample ? describe(sample) : t('services.sparkline.missing')}
+      <span className="ml-1.5 text-muted">({peakLabel})</span>
+      {!step && <div className="text-muted">{coverage}</div>}
+    </div>,
+    document.body,
+  ) : null;
+
   return (
-    <div className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
+    <div ref={hostRef} className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
       onPointerMove={e => setHover(trendIndex(chart, e.nativeEvent.offsetX))}
       onPointerLeave={() => setHover(null)}
       onPointerCancel={() => setHover(null)}
@@ -157,13 +212,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
         onBlur={() => setFocus(null)}
         onKeyDown={e => { if (e.key === 'Escape') { setHover(null); setFocus(null); } }}
       />
-      {cursor !== null && (
-        <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg shadow-float tabular-nums">
-          {sample ? describe(sample) : t('services.sparkline.missing')}
-          <span className="ml-1.5 text-muted">({peakLabel})</span>
-          {!step && <div className="text-muted">{coverage}</div>}
-        </div>
-      )}
+      {tipNode}
     </div>
   );
 });

@@ -32,6 +32,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/host-security/runs/{id}", "viewer", m.runDetail)
 	r.Handle("POST /api/v1/host-security/scans", "operator", m.scanNow)
 	r.Handle("GET /api/v1/host-security/overview", "viewer", m.overview)
+	r.Handle("GET /api/v1/host-security/stats", "viewer", m.stats)
 	r.Handle("GET /api/v1/host-security/findings", "viewer", m.listFindings)
 	r.Handle("GET /api/v1/host-security/findings/{id}", "viewer", m.findingDetail)
 	r.Handle("POST /api/v1/host-security/findings/{id}/accept", "operator", func(w http.ResponseWriter, r *http.Request, user auth.User) {

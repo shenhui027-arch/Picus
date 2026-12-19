@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 export type Unit = 'percent' | 'ratio' | 'state' | 'days' | 'seconds';
 export type Targets = 'none' | 'units' | 'endpoints';
@@ -106,6 +106,55 @@ export function useChecks() {
   return useQuery({ queryKey: ['inspections', 'checks'], queryFn: () => api<{ items: Check[] }>('/inspections/checks'), staleTime: Infinity });
 }
 
+export interface InspectionDailyStat {
+  date: string;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  runs: number;
+  failed_runs: number;
+}
+
+export interface InspectionTaskRecentRun {
+  id: number;
+  status: RunStatus;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  pass_rate: number | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface InspectionTaskStat {
+  task_id: number;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  pass_rate: number | null;
+  recent_runs: InspectionTaskRecentRun[];
+}
+
+export interface InspectionStats {
+  days: number;
+  daily: InspectionDailyStat[];
+  tasks: InspectionTaskStat[];
+}
+
+export function useInspectionStats(days: 14 | 30 = 14, enabled = true) {
+  return useQuery({
+    queryKey: ['inspections', 'stats', days],
+    queryFn: () => api<InspectionStats>(`/inspections/stats?days=${days}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+}
+
 /** The task list; every 2 s while one of them is running, every 15 s otherwise. */
 export function useTasks() {
   return useQuery({
@@ -122,7 +171,7 @@ export function useRuns(taskID: number | null, page: number, poll: boolean) {
     queryKey: ['inspections', 'runs', taskID, page],
     queryFn: () => api<{ items: Run[]; total: number }>(`/inspections/tasks/${taskID}/runs?page=${page}&page_size=${runsPageSize}`),
     enabled: taskID !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[2] === taskID ? data : undefined),
     refetchInterval: poll ? 2000 : false,
   });
 }
@@ -133,7 +182,7 @@ export function useRun(runID: number | null) {
     queryKey: ['inspections', 'run', runID],
     queryFn: () => api<RunDetail>(`/inspections/runs/${runID}`),
     enabled: runID !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[2] === runID ? data : undefined),
     retry: false,
     refetchInterval: query => (active(query.state.data?.run) ? 2000 : false),
   });
@@ -141,7 +190,15 @@ export function useRun(runID: number | null) {
 
 function useInspectionMutation<Input, Output>(request: (input: Input) => Promise<Output>) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: request, onSuccess: () => client.invalidateQueries({ queryKey: ['inspections'] }) });
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: tasksKey });
+      void client.invalidateQueries({ queryKey: ['inspections', 'runs'] });
+      void client.invalidateQueries({ queryKey: ['inspections', 'run'] });
+      void client.invalidateQueries({ queryKey: ['inspections', 'stats'] });
+    },
+  });
 }
 
 export const useCreateTask = () => useInspectionMutation((input: TaskInput) => api<Task>('/inspections/tasks', { method: 'POST', body: input }));

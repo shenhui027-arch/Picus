@@ -25,6 +25,13 @@ func init() { Register(postgresDriver{}) }
 func (postgresDriver) Protocol() string { return skilltool.ProtocolPostgres }
 
 func (postgresDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	component := t.Component
+	if component == "" {
+		component = skilltool.ProtocolPostgres
+	}
+	if err := checkCall(component, call); err != nil {
+		return err
+	}
 	request := call.Request.SQL
 	conn, err := connectPostgres(ctx, t, request.Database)
 	if err != nil {

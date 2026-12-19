@@ -4,6 +4,8 @@ description: "Prometheus 抓取失败、目标消失、规则评估报错或 TSD
 compatibility: "prometheus >=2.45 <4"
 metadata:
   category: "可观测性"
+  description.en: "When Prometheus scrape jobs fail, targets vanish, rules fail to evaluate, or TSDB/WAL degrades, inspect targets, scrape pools, lastError, rules, active series, walreplay, firing alerts, and activeAlertmanagers. Use alertmanager-troubleshooting when Alertmanager received alerts without delivering notifications."
+  description.zh-TW: "Prometheus 抓取失敗、目標消失、規則評估報錯或 TSDB、WAL 異常時，查 targets、scrape pool、lastError、rules、活躍時序和 walreplay。告警未產生或 Prometheus 未發現接收端時查 firing 與 activeAlertmanagers。Alertmanager 已收到告警但未送達接收器時，選 alertmanager-troubleshooting。"
   title: "Prometheus 故障排查"
   title.zh-TW: "Prometheus 故障排查"
   title.en: "Prometheus troubleshooting"

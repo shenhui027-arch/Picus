@@ -234,6 +234,48 @@ func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
 	return parts
 }
 
+// fixedPrefixGuard stops or closes FixedPrefix runs near the context window without rewriting
+// earlier turns, so thinking traces stay valid and gathered findings are not lost to overflow.
+func (r *run) fixedPrefixGuard(l *loop, parts *ContextParts) (outcome, bool) {
+	if !llm.FixedPrefix(r.req.Model) {
+		return outcome{}, false
+	}
+	window := r.contextWindow()
+	est := l.estimate(parts.total())
+	if est <= window*compressAbovePercent/100 {
+		return outcome{}, false
+	}
+	if l.parent != nil {
+		return outcome{status: StatusCompleted, closed: true}, true
+	}
+	if l.final == nil {
+		return outcome{}, false
+	}
+	if !r.closing {
+		r.closing = true
+		r.emit(Event{Type: EventNotice, Message: "请求接近模型的上下文窗口上限，已进入结案轮。"})
+	}
+	const closingPrompt = "closing_prompt"
+	if r.turns > 0 && est >= window {
+		if r.draft != nil && !r.draftGrace {
+			r.draftGrace = true
+		} else {
+			r.notice(l, StopBudget)
+			return outcome{status: StatusLimit, stop: StopBudget}, true
+		}
+	}
+	if !r.notified[closingPrompt] {
+		r.notified[closingPrompt] = true
+		l.messages = append(l.messages, llm.Message{
+			Role:    llm.RoleUser,
+			Text:    fmt.Sprintf(msgClosing, l.finalName()),
+			MidTurn: true,
+		})
+		*parts = measure(l.system, r.specs(l), l.messages, l.prefetch)
+	}
+	return outcome{}, false
+}
+
 // compress swaps older tool results for their one-line summaries, oldest first, until enough says
 // so or only the keepRecentResults latest are left whole, and keeps parts up to date. It reports
 // whether it swapped anything.
@@ -241,7 +283,7 @@ func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
 	if llm.FixedPrefix(r.req.Model) {
 		// A result rewritten in the middle of a run voids the thinking of every turn after it, the
 		// open one included, which has to go back as it was: nothing is rewritten. A request that
-		// still does not fit fails as too long.
+		// still does not fit relies on fixedPrefixGuard to close before overflowing.
 		return false
 	}
 	compressed := false

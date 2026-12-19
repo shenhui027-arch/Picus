@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
 import { exactReading, reportUnit } from './format';
-import { Button, Donut, IconButton, Tooltip } from '../../../ui';
+import { Button, Donut, IconButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../../ui';
 import { formatDateTime } from '../../../lib/format';
 import { useA2uiReply } from './context';
 import { useFigureSelection } from './useFigureSelection';
@@ -13,7 +13,7 @@ import { tableSelectionLimit } from './tableRows';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
-import { ChartSkeleton } from '../../../ui/ChartSkeleton';
+import { ChartSkeleton } from '../../../ui/chart/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
 import type { RangeSeries } from '../../telemetry/metricsApi';
 
@@ -108,7 +108,7 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null, windo
 
 const categoryColors = ['accent-fg', 'info', 'ok', 'warn', 'bad', 'dim'];
 const statusColors = new Map([
-  ['ok', 'ok'], ['degraded', 'warn'], ['down', 'bad'], ['idle', 'dim'], ['traffic_unknown', 'accent-fg'],
+  ['ok', 'ok'], ['degraded', 'warn'], ['down', 'bad'], ['idle', 'dim'], ['traffic_unknown', 'traffic-unknown'],
 ]);
 
 /** A requested donut keeps every category visible, including small failure counts. */
@@ -260,10 +260,14 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
           }}>
             {(['from', 'to'] as const).map((name, index) => (
               <label key={name} className="flex items-center gap-1 text-muted">{t(`a2ui.period.${name}`)}
-                <select name={name} defaultValue={ranges.at(-1)?.[index] ?? times[index ? times.length - 1 : 0]}
-                  className="rounded border border-line bg-panel px-1 py-1 text-fg tabular-nums">
-                  {times.map(ms => <option key={ms} value={ms}>{clock(ms)}</option>)}
-                </select>
+                <Select name={name} defaultValue={String(ranges.at(-1)?.[index] ?? times[index ? times.length - 1 : 0])}>
+                  <SelectTrigger className="h-7 w-auto bg-panel px-2 text-xs tabular-nums">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {times.map(ms => <SelectItem key={ms} value={String(ms)} className="tabular-nums">{clock(ms)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </label>
             ))}
             <Button type="submit" size="sm">{t('a2ui.period.add')}</Button>

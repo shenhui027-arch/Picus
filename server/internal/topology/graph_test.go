@@ -37,6 +37,7 @@ func newFixture() *fixture { return &fixture{snap: snapshot{now: testNow}} }
 func TestServiceStatusDistinguishesTrafficUnknown(t *testing.T) {
 	for _, tt := range []struct{ input, want string }{
 		{"no_recent_samples", "traffic_unknown"},
+		{"no_inbound_requests", "traffic_unknown"},
 		{"no_requests", "no_traffic"},
 	} {
 		t.Run(tt.input, func(t *testing.T) {

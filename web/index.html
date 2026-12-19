@@ -5,10 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
     <script>
-      // Apply the saved appearance before the first paint, including sign-in.
+      // Apply the saved appearance before the first paint, falling back to system preference.
       try {
-        if (localStorage.getItem('picus.theme') === 'light') document.documentElement.dataset.theme = 'light'
-      } catch {}
+        var saved = localStorage.getItem('picus.theme')
+        var theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        document.documentElement.dataset.theme = theme
+      } catch (e) {
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+          document.documentElement.dataset.theme = 'light'
+        }
+      }
     </script>
     <!-- Match the same-origin fetch in useMe while the application bundle downloads. -->
     <link rel="preload" as="fetch" href="/api/v1/auth/me" crossorigin />

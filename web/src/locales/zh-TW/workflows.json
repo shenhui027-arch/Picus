@@ -477,5 +477,32 @@
     "saveDisable": "儲存並停用觸發器",
     "saveKeep": "儲存為 v{{version}} 並繼續啟用",
     "stepIssue": "{{step}}：{{issue}}"
+  },
+  "charts": {
+    "trend14d": "14 天執行趨勢",
+    "trend30d": "30 天執行趨勢",
+    "days14": "14 天",
+    "days30": "30 天",
+    "totalRuns": "執行總數",
+    "active": "進行中",
+    "recentRuns": "近期 {{count}} 次",
+    "waterfall": "步驟執行瀑布圖",
+    "showWaterfall": "時間線",
+    "hideWaterfall": "收起時間線",
+    "runsDuration": "耗時與結果",
+    "durationSec": "耗時 (s)",
+    "runsUnit": "次",
+    "successRate": "工作流成功率",
+    "triggerShare": "觸發來源佔比",
+    "freqFailure": "執行頻率 × 失敗率（近期執行）",
+    "recentRunsAxis": "近期執行次數",
+    "failurePctAxis": "失敗率 (%)",
+    "quadrantDetail": "近期 {{runs}} 次 · 失敗/中斷 {{failures}} 次（{{rate}}）",
+    "quadrant": {
+      "highFreqRisky": "高頻高風險",
+      "lowFreqRisky": "低頻異常",
+      "highFreqStable": "高頻穩定",
+      "lowFreqStable": "低頻穩定"
+    }
   }
 }

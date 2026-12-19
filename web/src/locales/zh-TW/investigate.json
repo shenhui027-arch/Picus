@@ -206,7 +206,7 @@
     "rejectSubmit": "確認駁回",
     "cancel": "取消",
     "note": "備註（可選）",
-    "someone": "有人",
+    "someone": "操作人員",
     "noteSuffix": "：{{note}}",
     "confirmedBy": "<name>{{name}}</name> 於 {{when}} 確認",
     "rejectedBy": "<name>{{name}}</name> 於 {{when}} 否定了該根因",
@@ -609,5 +609,6 @@
   "compare": {
     "title": "對比證據",
     "source": "證據來源 {{n}}"
-  }
+  },
+  "processWaterfall": "步驟耗時瀑布"
 }

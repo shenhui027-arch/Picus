@@ -20,6 +20,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.HandleAPIRead("/api/v1/incidents", auth.ScopeIncidents, s.list)
 	// The literal path is more specific than {id}, so ServeMux routes it here and never to detail.
 	r.Handle("GET /api/v1/incidents/ingest", "viewer", s.ingestStatus)
+	r.Handle("GET /api/v1/incidents/summary", "viewer", s.summary)
 	r.HandleAPIRead("/api/v1/incidents/groups", auth.ScopeIncidents, s.groups)
 	r.HandleAPIRead("/api/v1/incidents/{id}", auth.ScopeIncidents, s.detail)
 	for _, action := range []string{"acknowledge", "resolve", "close"} {

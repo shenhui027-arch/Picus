@@ -733,7 +733,7 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("put: %d %s", status, body)
 	}
 	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
-	if s := decode[Settings](t, body); !s.Enabled || !slices.Equal(s.Severities, []string{"P1", "P3"}) || s.MaxConcurrent != 3 || !s.UseMCP || s.MaxPerHour != 20 {
+	if s := decode[Settings](t, body); !s.Enabled || !slices.Equal(s.Severities, []string{"P1", "P3"}) || s.MaxConcurrent != 3 || !s.UseMCP || s.MaxPerHour != 20 || s.ReportLanguage != agent.DefaultLanguage {
 		t.Fatalf("settings = %+v", s)
 	}
 }

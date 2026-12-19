@@ -158,5 +158,16 @@
     "skipVerifyWarning": "不校验服务器证书，连接可能被冒充。只在服务器使用自签名证书、又没法配置可信证书时打开。",
     "recipientCount_one": "{{count}} 位收件人",
     "recipientCount_other": "{{count}} 位收件人"
+  },
+  "summary": {
+    "title": "投递趋势与渠道健康",
+    "days": "{{count}} 天",
+    "latency": "平均延迟 (ms)",
+    "channelRate": "渠道投递成功率",
+    "channelVolume": "渠道投递量",
+    "events": "事件类型分布",
+    "fallback": "统计范围：当前已加载的投递记录",
+    "unavailable": "当前仅展示已加载投递明细，完整趋势汇总暂不可用",
+    "empty": "统计窗口内暂无投递记录"
   }
 }

@@ -791,7 +791,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		req = NewRequest(setup)
 	}
 	f.promptHash = req.PromptHash
-	req.Model, req.ModelName, req.ContextWindow, req.Steering = client, model.Name, model.ContextWindow, session.steering
+	req.Model, req.ModelID, req.ModelName, req.ContextWindow, req.Steering = client, model.ID, model.Name, model.ContextWindow, session.steering
 	req.OnEvent = func(e agent.Event) {
 		if e.Type == agent.EventStepEnd && e.Step != nil && e.Step.Kind == agent.StepSteer && e.Step.Name == agent.SteerSystemName {
 			for _, id := range joinedNoteIDs(e.Step.Text) {

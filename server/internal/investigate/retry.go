@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
 )
 
 // Queuing an investigation again when it failed for a reason that waiting may cure: the model could
@@ -265,26 +267,35 @@ func earlierClues(notes []SteerNote, loc *time.Location) string {
 
 // keepSteer stores a clue for a running report or one queued for retry, so it survives to the next
 // attempt. kept is false for other reports or when adding the clue would exceed the count or text
-// limit (full is true when the limit prevents the addition).
-func (m *Module) keepSteer(ctx context.Context, id int64, note SteerNote) (kept, full bool, err error) {
+// limit (full is true when the limit prevents the addition). Audit failure rolls back the update.
+func (m *Module) keepSteer(ctx context.Context, id int64, user auth.User, note SteerNote) (kept, full bool, err error) {
 	value, err := json.Marshal(note)
 	if err != nil {
 		return false, false, err
 	}
-	err = m.pool.QueryRow(ctx,
-		`WITH target AS (
-		    SELECT id, steer_notes, jsonb_array_length(steer_notes) >= $4
-		        OR (SELECT COALESCE(sum(char_length(e->>'text')), 0) FROM jsonb_array_elements(steer_notes) e) + char_length($5::text) > $6 AS over_limit
-		    FROM investigation_reports
-		    WHERE id = $1 AND (status = 'investigating' OR (status = 'queued' AND reason_code = $3))
-		    FOR UPDATE
-		), added AS (
-		    UPDATE investigation_reports r SET steer_notes = t.steer_notes || jsonb_build_array($2::jsonb)
-		    FROM target t WHERE r.id = t.id AND NOT t.over_limit
-		    RETURNING r.id
-		)
-		SELECT EXISTS (SELECT 1 FROM added), COALESCE((SELECT over_limit FROM target), false)`,
-		id, string(value), reasonRetryScheduled, maxSteerNotes, note.Text, maxSteerNoteRunes).Scan(&kept, &full)
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var incidentID int64
+		if err := tx.QueryRow(ctx,
+			`WITH target AS (
+			    SELECT id, steer_notes, jsonb_array_length(steer_notes) >= $4
+			        OR (SELECT COALESCE(sum(char_length(e->>'text')), 0) FROM jsonb_array_elements(steer_notes) e) + char_length($5::text) > $6 AS over_limit
+			    FROM investigation_reports
+			    WHERE id = $1 AND (status = 'investigating' OR (status = 'queued' AND reason_code = $3))
+			    FOR UPDATE
+			), added AS (
+			    UPDATE investigation_reports r SET steer_notes = t.steer_notes || jsonb_build_array($2::jsonb)
+			    FROM target t WHERE r.id = t.id AND NOT t.over_limit
+			    RETURNING r.incident_id
+			)
+			SELECT EXISTS (SELECT 1 FROM added), COALESCE((SELECT over_limit FROM target), false), COALESCE((SELECT incident_id FROM added), 0)`,
+			id, string(value), reasonRetryScheduled, maxSteerNotes, note.Text, maxSteerNoteRunes).Scan(&kept, &full, &incidentID); err != nil {
+			return err
+		}
+		if kept {
+			return auth.AuditIn(ctx, tx, user.Username, "investigation.steer", target(Report{ID: id, IncidentID: incidentID}))
+		}
+		return nil
+	})
 	if err != nil {
 		return false, false, fmt.Errorf("keep clue of investigation %d: %w", id, err)
 	}

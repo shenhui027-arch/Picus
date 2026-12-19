@@ -4,6 +4,8 @@ description: "DolphinScheduler 工作流失败、任务迟迟不派发、Worker 
 compatibility: "dolphinscheduler >=3.1 <3.4"
 metadata:
   category: "中间件"
+  description.en: "When DolphinScheduler workflows fail, tasks wait undispatched, Workers go offline, or alerts fail to send, inspect Master/Worker heartbeats and overload by project and Worker Group alongside queue counts, task/command state, Hikari pending, metadata DB health, and pending alert records."
+  description.zh-TW: "DolphinScheduler 工作流失敗、任務遲遲不派發、Worker 失聯或告警不發送時，按專案和 Worker Group 核對 Master、Worker 心跳及過載狀態，對照 queue count、任務與指令狀態、Hikari pending 和元資料庫健康。排程正常但告警滯留時查待發告警及 Alert Server 註冊。"
   title: "DolphinScheduler 故障排查"
   title.zh-TW: "DolphinScheduler 故障排查"
   title.en: "DolphinScheduler troubleshooting"

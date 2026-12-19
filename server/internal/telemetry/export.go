@@ -216,12 +216,12 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	end := m.now()
-	data, err := m.fetchServices(ctx, prom, base, timeRange{start: end.Add(-defaultRangeSpan), end: end}, false)
+	end := m.now().Truncate(10 * time.Second)
+	read, err := m.cachedServiceSnapshot(ctx, prom, base, timeRange{start: end.Add(-defaultRangeSpan), end: end}, false)
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
-	items, components, _ := m.assembleServices(data)
+	items, components := read.snapshot.items, read.snapshot.components
 	out := make([]ServiceState, 0, len(items)+len(components))
 	traced := make(map[ServiceID]struct{}, len(items))
 	for _, item := range items {

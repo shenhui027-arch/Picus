@@ -507,5 +507,27 @@
     "groupConfirmDesc": "批准後將覆蓋下方列出的 {{count}} 個可合批步驟；不含 root、重啟、改配置、包管理器和回滾步驟。",
     "selfBlocked": "發起人不能批准自己發起的技能執行",
     "openRun": "檢視執行"
+  },
+  "charts": {
+    "analytics": "審批統計",
+    "dailyTrend": "每日審批結果",
+    "bySource": "來源分佈",
+    "byRisk": "風險分佈",
+    "topActions": "高頻動作 Top 8",
+    "topDevices": "高頻目標 Top 8",
+    "days14": "14 天",
+    "days30": "30 天",
+    "p50Decide": "審批 P50",
+    "p90Decide": "審批 P90",
+    "p50Exec": "執行 P50",
+    "other": "其他",
+    "latencySummary": "響應耗時概覽",
+    "slaTimely": "審批及時率",
+    "riskSourceMatrix": "風險 × 來源 駁回/過期率",
+    "frictionDetail": "總計 {{count}} · 駁回 {{rejected}} · 過期 {{expired}}",
+    "funnel": {
+      "title": "審批轉化漏斗",
+      "requested": "申請總數"
+    }
   }
 }

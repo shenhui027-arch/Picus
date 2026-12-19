@@ -613,12 +613,68 @@
     "docUnit": "documents",
     "chunkUnit": "passages",
     "repoUnit": "repositories",
+    "issueUnit": "items",
+    "ragChunks": "RAG passages",
+    "governance": "Governance",
+    "governancePending": "Needs attention",
+    "governanceClean": "Healthy",
+    "governanceDetail": "{{review, number}} to review · {{broken, number}} broken links",
+    "reposSymbols": "{{count, number}} symbols indexed",
     "docsEmpty": "No documents yet",
     "addedThisWeek": "{{count, number}} added this week",
     "semantic": "Semantic search · {{model}} · {{percent}} covered",
     "lastSynced": "Last synced",
     "recent": "Recently updated",
+    "recentFilterLabel": "Filter recent updates",
+    "filterAll": "All",
+    "noReviewNeeded": "No documents need review",
     "allDocs": "All documents",
-    "composition": "By type"
+    "composition": "By type",
+    "distribution": "Breakdown & coverage",
+    "distTabs": {
+      "composition": "By type",
+      "services": "By service",
+      "repos": "Repositories"
+    },
+    "noServiceCoverage": "No documents are tagged with a service yet",
+    "connectRepo": "Connect a repository",
+    "languageDist": "Symbol language distribution",
+    "trendTitle": "Knowledge & RAG growth",
+    "trendModeLabel": "Chart mode",
+    "trendWindowLabel": "Time window",
+    "days": "{{count}}d",
+    "mode": {
+      "cumulative": "Cumulative",
+      "daily": "Daily"
+    },
+    "series": {
+      "documents": "Documents",
+      "chunks": "RAG passages",
+      "embedded": "Embedded passages",
+      "repos": "Repositories"
+    },
+    "trendUnavailable": "Daily trend statistics are not available",
+    "trendClientDerived": "Scope: loaded documents and repositories (embedding history omitted)",
+    "reuseFlowTitle": "Knowledge reuse flow",
+    "reuseFlowScope": "Scope: {{shown}} / {{total}} loaded documents",
+    "indexHealth": "RAG index & sources",
+    "keywordBaseMode": "Keyword search (base mode)",
+    "keywordBaseHint": "No embedding model is configured; retrieval currently uses full-text keyword indexing only.",
+    "openSearch": "Open search",
+    "indexedTokens": "{{count, number}} tokens embedded",
+    "indexCounts": {
+      "indexed": "Indexed",
+      "pending": "Pending",
+      "retrying": "Retrying",
+      "failed": "Failed",
+      "excluded": "Excluded"
+    },
+    "sourceBreakdown": "Source breakdown",
+    "sourceUnavailable": "Source breakdown is not available",
+    "sources": {
+      "manual": "Manual import",
+      "case": "Investigation cases",
+      "repo": "Repo release notes"
+    }
   }
 }

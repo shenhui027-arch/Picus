@@ -4,6 +4,8 @@ description: "ClickHouse 写入报 Too many parts、复制表只读、分发或 
 compatibility: "clickhouse >=22.8"
 metadata:
   category: "数据库"
+  description.en: "When ClickHouse writes hit Too many parts, read-only replicas, or distribution and DDL backlogs, inspect parts, merges, mutations, replication_queue, and distribution_queue to separate merge pressure, Keeper issues, and peer send failures. Check slow queries for Code 159/241 and disk usage."
+  description.zh-TW: "ClickHouse 寫入報 Too many parts、複寫表唯讀、分發或 DDL 積壓時，查系統表裡的 parts、merges、mutations、replication_queue 和 distribution_queue，區分合併壓力、Keeper 工作階段異常和目標節點發送失敗。查詢變慢或報 Code 159、241 時核對目前查詢與慢查記錄，磁碟告警時核對磁碟餘裕和表占用。"
   title: "ClickHouse 故障排查"
   title.zh-TW: "ClickHouse 故障排查"
   title.en: "ClickHouse troubleshooting"

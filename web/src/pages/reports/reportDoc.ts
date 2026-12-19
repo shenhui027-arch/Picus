@@ -325,7 +325,8 @@ function lookupCounted(dict: unknown, key: string, isEn: boolean, params?: Recor
 export function createReportTranslator(language: string) {
   const locale = language.trim();
   const isEn = /^en\b/i.test(locale);
-  const reportsDict = isEn ? enReports : /^zh-TW\b/i.test(locale) ? zhTwReports : zhReports;
+  const isTraditional = /^zh-TW\b/i.test(locale);
+  const reportsDict = isEn ? enReports : isTraditional ? zhTwReports : zhReports;
   const lookup = (key: string, params?: Record<string, unknown>) => lookupCounted(reportsDict, key, isEn, params);
 
   const tr = (key: string, params?: Record<string, unknown>, fallback?: string): string => {
@@ -335,13 +336,12 @@ export function createReportTranslator(language: string) {
     return key;
   };
 
-  return { isEn, tr, lookup };
+  return { isEn, isTraditional, tr, lookup };
 }
 
 function createTranslator(language: string, timezone: string) {
   const locale = language.trim();
-  const { isEn, tr, lookup } = createReportTranslator(locale);
-  const isTraditional = /^zh-TW\b/i.test(locale);
+  const { isEn, isTraditional, tr, lookup } = createReportTranslator(locale);
   const toolsetsDict = isEn ? enToolsets : isTraditional ? zhTwToolsets : zhToolsets;
   const invDict = isEn ? enInvestigate : isTraditional ? zhTwInvestigate : zhInvestigate;
 
@@ -409,9 +409,9 @@ function createTranslator(language: string, timezone: string) {
   return { isEn, isTraditional, tr, resolveLabel, toolLabel, evidenceStateLabel, statusLabel, classificationLabel };
 }
 
-function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions): string {
+function formatNum(value: number, isEn: boolean, opts?: Intl.NumberFormatOptions, isTraditional = false): string {
   const abs = Math.abs(value);
-  const formatted = new Intl.NumberFormat(isEn ? 'en-US' : 'zh-CN', {
+  const formatted = new Intl.NumberFormat(isEn ? 'en-US' : isTraditional ? 'zh-TW' : 'zh-CN', {
     useGrouping: abs >= 10_000,
     ...opts,
   }).format(abs);
@@ -425,11 +425,11 @@ function formatDurationSec(seconds: number, isEn: boolean, isTraditional = false
   if (abs < 1) {
     const ms = abs * 1000;
     const digits = ms < 10 ? 1 : 0;
-    return `${sign}${formatNum(ms, isEn, { maximumFractionDigits: digits })} ms`;
+    return `${sign}${formatNum(ms, isEn, { maximumFractionDigits: digits }, isTraditional)} ms`;
   }
   if (abs < 60) {
     const digits = abs < 10 ? 2 : 1;
-    return `${sign}${formatNum(abs, isEn, { maximumFractionDigits: digits })} s`;
+    return `${sign}${formatNum(abs, isEn, { maximumFractionDigits: digits }, isTraditional)} s`;
   }
   const rounded = Math.round(abs);
   const mins = Math.floor(rounded / 60);
@@ -445,20 +445,20 @@ function formatDurationSec(seconds: number, isEn: boolean, isTraditional = false
   return remMins > 0 ? `${sign}${hours} ${hour} ${remMins} 分` : `${sign}${hours} ${hour}`;
 }
 
-export function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—'): string {
+export function formatDocMetric(value: unknown, unit: string | undefined, isEn: boolean, empty = '—', isTraditional = false): string {
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return formatPercentLiteral(value);
   if (typeof value === 'boolean') return isEn ? (value ? 'Yes' : 'No') : value ? '是' : '否';
   if (typeof value !== 'number' || Number.isNaN(value)) return empty;
 
   const u = (unit ?? '').trim();
-  if (u === 'ms') return formatDurationSec(value / 1000, isEn);
-  if (u === 's') return formatDurationSec(value, isEn);
+  if (u === 'ms') return formatDurationSec(value / 1000, isEn, isTraditional);
+  if (u === 's') return formatDurationSec(value, isEn, isTraditional);
   if (u === 'min') {
     const abs = Math.abs(value);
-    if (abs >= 60) return formatDurationSec(value * 60, isEn);
-    const num = formatNum(value, isEn, { maximumFractionDigits: 1 });
-    return isEn ? `${num} min` : `${num} 分钟`;
+    if (abs >= 60) return formatDurationSec(value * 60, isEn, isTraditional);
+    const num = formatNum(value, isEn, { maximumFractionDigits: 1 }, isTraditional);
+    return isEn ? `${num} min` : `${num} ${isTraditional ? '分鐘' : '分钟'}`;
   }
   if (u === 'bytes' || u === 'B' || u === 'bytes/s' || u === 'B/s') {
     const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
@@ -469,22 +469,22 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
       idx += 1;
     }
     const signed = value < 0 ? -v : v;
-    const num = formatNum(signed, isEn, { maximumFractionDigits: idx === 0 ? 0 : 1 });
+    const num = formatNum(signed, isEn, { maximumFractionDigits: idx === 0 ? 0 : 1 }, isTraditional);
     const suffix = u.endsWith('/s') ? `${units[idx]}/s` : units[idx];
     return `${num} ${suffix}`;
   }
   if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') return formatMetricValue(value, u);
   if (u === 'pp') {
     const abs = Math.abs(value);
-    const num = formatNum(value, isEn, { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 });
-    return isEn ? `${num} pp` : `${num} 个百分点`;
+    const num = formatNum(value, isEn, { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 }, isTraditional);
+    return isEn ? `${num} pp` : `${num} ${isTraditional ? '個百分點' : '个百分点'}`;
   }
   if (u === 'count') {
-    return formatNum(value, isEn, { maximumFractionDigits: 0 });
+    return formatNum(value, isEn, { maximumFractionDigits: 0 }, isTraditional);
   }
   const abs = Math.abs(value);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  const num = formatNum(value, isEn, { maximumFractionDigits: digits });
+  const num = formatNum(value, isEn, { maximumFractionDigits: digits }, isTraditional);
   return u ? `${num} ${u}` : num;
 }
 
@@ -747,7 +747,7 @@ function deriveFigureCaption(
     const chart = (block.data ?? {}) as ChartBlockData;
     if (chart.field && chart.field.state !== 'missing' && typeof chart.field.value === 'number') {
       return t.tr('doc.figure.gaugeCaption', {
-        value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn),
+        value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn, '—', t.isTraditional),
       });
     }
     if (chart.categories && chart.categories.length > 0) {
@@ -757,7 +757,7 @@ function deriveFigureCaption(
       }
       return t.tr('doc.figure.topCategoryCaption', {
         name: best.label,
-        value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn),
+        value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
       });
     }
     if (chart.series && chart.series.length > 0) {
@@ -780,10 +780,10 @@ function deriveFigureCaption(
         }
         const denom = Math.max(Math.abs(maxPt[1]), Math.abs(minPt[1]));
         if (denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
-          const range = `${formatDocMetric(minPt[1], unit, t.isEn)}–${formatDocMetric(maxPt[1], unit, t.isEn)}`;
+          const range = `${formatDocMetric(minPt[1], unit, t.isEn, '—', t.isTraditional)}–${formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional)}`;
           return t.tr('doc.figure.flatCaption', { name, range });
         }
-        const valText = formatDocMetric(maxPt[1], unit, t.isEn);
+        const valText = formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional);
         const timeText = formatAbsDateTime(maxPt[0], tz);
         return timeText
           ? t.tr('doc.figure.peakAtCaption', { name, value: valText, time: timeText })
@@ -919,19 +919,19 @@ function buildKpis(
       // The series is the subject; "latest" is only which point of it the number is.
       const label = block.title || last.label || t.tr('blocks.defaultTitle.stats');
       const missing = last.state === 'missing' || last.value === null || last.value === undefined;
-      const value = missing ? '—' : formatDocMetric(last.value, last.unit, t.isEn);
+      const value = missing ? '—' : formatDocMetric(last.value, last.unit, t.isEn, '—', t.isTraditional);
       let compare = t.tr('doc.kpi.compareNone');
       if (missing) {
         compare = t.tr('doc.kpi.compareMissing');
       } else if (peak && avg && typeof peak.value === 'number' && typeof avg.value === 'number') {
         compare = t.tr('doc.kpi.comparePeakAvg', {
-          peak: formatDocMetric(peak.value, peak.unit || last.unit, t.isEn),
-          avg: formatDocMetric(avg.value, avg.unit || last.unit, t.isEn),
+          peak: formatDocMetric(peak.value, peak.unit || last.unit, t.isEn, '—', t.isTraditional),
+          avg: formatDocMetric(avg.value, avg.unit || last.unit, t.isEn, '—', t.isTraditional),
         });
       } else if (delta && typeof delta.value === 'number') {
         const sign = delta.value > 0 ? '+' : delta.value < 0 ? '' : '';
         compare = t.tr('doc.kpi.compareChange', {
-          value: `${sign}${formatDocMetric(delta.value, delta.unit || last.unit, t.isEn)}`,
+          value: `${sign}${formatDocMetric(delta.value, delta.unit || last.unit, t.isEn, '—', t.isTraditional)}`,
         });
       }
       kpis.push({ label, value, compare, tone: kpiToneFromField(delta ?? last) });
@@ -948,7 +948,7 @@ function buildKpis(
       const label = item.label || block.title || t.tr('blocks.defaultTitle.stats');
       const value = missing ? '—' : POSTMORTEM_TIMING_PICKS.has(item.pick) && typeof item.value === 'number'
         ? formatDurationSec(item.value, t.isEn, t.isTraditional)
-        : formatDocMetric(item.value, item.unit, t.isEn);
+        : formatDocMetric(item.value, item.unit, t.isEn, '—', t.isTraditional);
       let compare = t.tr('doc.kpi.compareNone');
       let tone = kpiToneFromField(item);
       if (missing) {
@@ -958,7 +958,7 @@ function buildKpis(
       } else if (item.compare) {
         if (item.compare.kind === 'threshold') {
           compare = t.tr('doc.kpi.compareThreshold', {
-            value: formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn),
+            value: formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn, '—', t.isTraditional),
           });
         } else {
           const cmpLabel = t.tr(
@@ -966,7 +966,7 @@ function buildKpis(
             undefined,
             item.compare.kind,
           );
-          compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn)}`;
+          compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn, '—', t.isTraditional)}`;
         }
         const resolvedTone = item.compare.tone;
         if (
@@ -1066,7 +1066,7 @@ function formatEvidenceFindingPure(
     const { label_key, label, label_params, value, unit, pick } = row.observation;
     return t.tr(pick === 'series.last' ? 'evidence.latest' : 'evidence.observation', {
       label: t.resolveLabel(label_key, label, label_params),
-      value: formatDocMetric(value, unit, t.isEn),
+      value: formatDocMetric(value, unit, t.isEn, '—', t.isTraditional),
     });
   }
   if (row.observed_counts) {
@@ -1074,7 +1074,7 @@ function formatEvidenceFindingPure(
     for (const key of ['series', 'logLines', 'errorLines', 'traces', 'errorTraces', 'restarts']) {
       const val = row.observed_counts[key];
       if (val !== undefined) {
-        parts.push(t.tr(`evidence.counts.${key}`, { count: val, value: formatDocMetric(val, 'count', t.isEn) }));
+        parts.push(t.tr(`evidence.counts.${key}`, { count: val, value: formatDocMetric(val, 'count', t.isEn, '—', t.isTraditional) }));
       }
     }
     if (parts.length > 0) return parts.join(' · ');
@@ -1664,7 +1664,7 @@ export function buildReportDoc(
       const val =
         item.state === 'missing' || item.value === null || item.value === undefined
           ? '—'
-          : formatDocMetric(item.value, unit, t.isEn);
+          : formatDocMetric(item.value, unit, t.isEn, '—', t.isTraditional);
       appendixDItems.push({
         id: `D-${appendixDItems.length + 1}`,
         title: label,

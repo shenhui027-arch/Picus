@@ -59,24 +59,27 @@ export function Skeleton({ height }: { height: number }) {
   return <div role="status" aria-label={t('loading')} className="ui-skeleton rounded-lg" style={{ height }} />;
 }
 
+const bucketEnd = () => Math.floor(Date.now() / 30_000) * 30;
+
 /**
- * The page's time range: a preset length ending at the moment of the last refresh. The end only
- * moves on `refresh()`, so query keys built from `range` stay stable between refreshes. When
- * `initialSeconds` comes from the URL and changes on navigation, internal state follows it.
+ * The page's time range: a preset length ending at a 30s-aligned bucket so navigating back within
+ * the window reuses cached responses. Manual `refresh()` breaks out to the current second, and a
+ * fixed `?from=&to=` window keeps its exact seconds. When `initialSeconds` comes from the URL and
+ * changes on navigation, internal state follows it.
  */
 export function useTimeRange(initialSeconds = defaultRangeSeconds, fixed?: TimeRange, initialEnd?: number) {
   const [prevInitial, setPrevInitial] = useState(initialSeconds);
   const [seconds, setSecondsState] = useState(initialSeconds);
-  const [end, setEnd] = useState(() => initialEnd ?? Math.floor(Date.now() / 1000));
+  const [end, setEnd] = useState(() => initialEnd ?? bucketEnd());
   if (initialSeconds !== prevInitial) {
     setPrevInitial(initialSeconds);
     setSecondsState(initialSeconds);
-    setEnd(Math.floor(Date.now() / 1000));
+    setEnd(bucketEnd());
   }
   const refresh = useCallback(() => setEnd(Math.floor(Date.now() / 1000)), []);
   const setSeconds = useCallback((value: number) => {
     setSecondsState(value);
-    setEnd(Math.floor(Date.now() / 1000));
+    setEnd(bucketEnd());
   }, []);
   // A fixed window (a link from a trace, say) wins over the preset until the caller drops it;
   // depending on its numbers rather than the object keeps the range stable across renders.

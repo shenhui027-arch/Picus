@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -107,18 +109,24 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 		defer wg.Done()
 		incidentsOK = m.read(r.Context(), "incidents", func(ctx context.Context) error {
 			unassigned := ""
+			username := user.Username
 			var unclaimedTotal, mineTotal int
-			var err error
-			unclaimed, unclaimedTotal, err = m.deps.Incidents.Search(ctx, incidents.Query{
-				Statuses: []string{"firing"}, Severities: []string{"P1", "P2"}, Assignee: &unassigned,
-			}, maxTodoPerKind)
-			if err != nil {
+			g, gctx := errgroup.WithContext(ctx)
+			g.Go(func() error {
+				var err error
+				unclaimed, unclaimedTotal, err = m.deps.Incidents.Search(gctx, incidents.Query{
+					Statuses: []string{"firing"}, Severities: []string{"P1", "P2"}, Assignee: &unassigned,
+				}, maxTodoPerKind)
 				return err
-			}
-			mine, mineTotal, err = m.deps.Incidents.Search(ctx, incidents.Query{
-				Statuses: []string{"acknowledged"}, Assignee: &user.Username,
-			}, maxTodoPerKind)
-			if err != nil {
+			})
+			g.Go(func() error {
+				var err error
+				mine, mineTotal, err = m.deps.Incidents.Search(gctx, incidents.Query{
+					Statuses: []string{"acknowledged"}, Assignee: &username,
+				}, maxTodoPerKind)
+				return err
+			})
+			if err := g.Wait(); err != nil {
 				return err
 			}
 			incidentTotal = unclaimedTotal + mineTotal

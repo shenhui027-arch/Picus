@@ -4,6 +4,8 @@ description: "HAProxy 后端 DOWN、探活失败、前端 503 或会话持续排
 compatibility: "haproxy >=2.2 <2.3 || >=3.0 <3.2"
 metadata:
   category: "网络"
+  description.en: "When HAProxy backends go DOWN, health checks fail, frontends return 503, or sessions queue, locate frontends, backends, and servers in stats CSV and compare check_status, qcur, scur, maxconn, 5xx, econ, and eresp deltas. Use keepalived-troubleshooting for VIP failover."
+  description.zh-TW: "HAProxy 後端 DOWN、探活失敗、前端 503 或工作階段持續排隊時，用 stats CSV 定位 frontend、backend 和 server，比較 check_status、qcur、scur、maxconn 及 5xx、econ、eresp 增量，區分後端失效、後端限額或處理程序連線上限。告警指向 VIP 漂移選 keepalived-troubleshooting。"
   title: "HAProxy 故障排查"
   title.zh-TW: "HAProxy 故障排查"
   title.en: "HAProxy troubleshooting"
@@ -26,7 +28,7 @@ metadata:
 
 ## 诊断与版本差异
 
-用 `haproxy_get` 的 `/stats/csv` 读取 CSV，可用 `query=scope=<实际代理名>` 聚焦。用 `/stats/process` 读 HTML 页头的进程字段。请求落在 Edge 登记的 stats URI。401 时核对 Basic 凭据。503 时核对端口和 URI，路径错误可能落到其他前端。
+用 `run_skill_tool` 按 `load_skill` 返回的目录操作名调用；用 `haproxy_get` 的 `/stats/csv` 读取 CSV，可用 `query=scope=<实际代理名>` 聚焦。用 `/stats/process` 读 HTML 页头的进程字段。请求落在 Edge 登记的 stats URI。401 时核对 Basic 凭据。503 时核对端口和 URI，路径错误可能落到其他前端。
 
 2.2 与 3.x 的 CSV 列数不同，目录按列名读取共有字段。版本从 HTML 页头获取。设置 `stats hide-version` 时版本留空，两种状态读取仍可用。空的 HTTP 计数列也可能只是该 proxy 使用 TCP 模式。
 

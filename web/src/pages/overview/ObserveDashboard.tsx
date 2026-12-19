@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
+import { Ago, ChartSkeleton, gridRow, InteractiveChartFrame, LegendItem, QuadrantScatterChart, StackBar, StatusDot, StatusPill, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { serviceEntriesQuery } from '../devices/api';
@@ -15,9 +15,10 @@ import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents 
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { defaultRangeSeconds, formatDuration as formatLatency, useTimeRange } from '../telemetry/common';
-import { fetchServices, identityKey, serviceStatusKey, type ServiceStatus } from '../telemetry/servicesApi';
+import { defaultRangeSeconds, formatDuration as formatLatency, formatUnit, useTelemetryConfig, useTimeRange } from '../telemetry/common';
+import { identityKey, serviceFilters, servicePageQuery, serviceStatusKey, type ServiceStatus } from '../telemetry/servicesApi';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
+import { TrafficChart, TrafficSpark, useTraffic } from '../telemetry/Traffic';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
 import { layerTierTone, tierTokens } from '../topology/map/visual';
@@ -39,20 +40,91 @@ const serviceStatusTone: Record<ServiceStatus, Tone> = {
 };
 
 const maxServicesShown = 30;
+// Fetch up to the backend max (100) so low-traffic degraded services are ranked before slicing to 30, while resolving node IDs inline via include_nodes=1.
+export const observeServiceFilters = { ...serviceFilters(new URLSearchParams()), page_size: 100 };
 const maxNodesPerLayer = 3;
 const emptyGraphQuery: GraphQuery = {};
 const observeChangePrefixes = ['topology.', 'datasource.', 'alertrule.'];
 
+const FleetTrafficPanel = memo(function FleetTrafficPanel() {
+  const { t } = useTranslation(['telemetry']);
+  const { range } = useTimeRange(defaultRangeSeconds);
+  const config = useTelemetryConfig();
+  const traceMetrics = config.data?.trace_metrics;
+  const traffic = useTraffic(range, traceMetrics);
+  if (config.isPending) {
+    return (
+      <section aria-busy="true" className="ui-panel flex min-h-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel">
+        <div className="h-[220px] min-h-0 px-4 py-3">
+          <ChartSkeleton variant="line" height={196} />
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-panel-2 border-t border-panel-2 bg-bg/35 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {[0, 1, 2].map(idx => (
+            <div key={idx} className="flex min-w-0 items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="flex flex-col gap-1.5">
+                <span className="ui-skeleton h-3 w-14 rounded" />
+                <span className="ui-skeleton h-5 w-16 rounded" />
+              </div>
+              <span className="ui-skeleton h-8 flex-1 max-w-[140px] rounded" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (!traceMetrics) return null;
+  const hasAnyTraffic =
+    traffic.series.rps.some(([, v]) => v != null) ||
+    traffic.series.errorRate.some(([, v]) => v != null) ||
+    traffic.series.p99.some(([, v]) => v != null);
+  if (!traffic.loading && !hasAnyTraffic) {
+    return (
+      <section role="status" className="ui-panel flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2 text-xs text-muted">
+        <span className="font-medium text-fg">{t('telemetry:services.stats.fleetTraffic')}</span>
+        <span className="flex items-center gap-2">
+          <span>{t(traffic.failed || traffic.partial ? 'telemetry:traffic.failed' : 'telemetry:traffic.empty')}</span>
+          {(traffic.failed || traffic.partial) && (
+            <button type="button" onClick={traffic.retry} className="text-accent-fg hover:underline">
+              {t('telemetry:common.retry')}
+            </button>
+          )}
+        </span>
+      </section>
+    );
+  }
+  const sparkMeta = [
+    { key: 'rps' as const, label: t('telemetry:traffic.rps'), value: traffic.rps == null ? '—' : formatUnit(traffic.rps, 'rps') },
+    { key: 'errorRate' as const, label: t('telemetry:traffic.errorRate'), value: traffic.errorRate == null ? '—' : formatUnit(traffic.errorRate, 'ratio') },
+    { key: 'p99' as const, label: t('telemetry:traffic.p99'), value: traffic.p99 == null ? '—' : formatUnit(traffic.p99, 'ms') },
+  ];
+  return (
+    <section className="ui-panel flex min-h-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel">
+      <div className="h-[220px] min-h-0">
+        <TrafficChart traffic={traffic} title={t('telemetry:services.stats.fleetTraffic')} syncGroup="observe" />
+      </div>
+      <div className="grid grid-cols-1 divide-y divide-panel-2 border-t border-panel-2 bg-bg/35 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        {sparkMeta.map(item => (
+          <div key={item.key} className="flex min-w-0 items-center justify-between gap-3 px-3.5 py-2.5">
+            <div className="min-w-0 shrink-0">
+              <span className="block truncate text-[11px] text-dim">{item.label}</span>
+              <span className="mt-0.5 block whitespace-nowrap text-[19px] font-semibold leading-6 tracking-tight tabular-nums text-fg">{item.value}</span>
+            </div>
+            <div className="h-8 min-w-0 flex-1 max-w-[140px]">
+              <TrafficSpark traffic={traffic} metric={item.key} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+});
+
 const ServicesHealthPanel = memo(function ServicesHealthPanel() {
   const { t } = useTranslation(['common', 'telemetry']);
+  const navigate = useNavigate();
   const { range } = useTimeRange(defaultRangeSeconds);
-  const services = useQuery({
-    queryKey: ['telemetry', 'services', 'overview', range.start, range.end],
-    queryFn: () => fetchServices(range),
-    staleTime: 30_000,
-    retry: false,
-  });
-  // Rank the whole fleet by severity, error ratio and traffic. Resolve only the links that we show.
+  const services = useQuery({ ...servicePageQuery(range, observeServiceFilters), placeholderData: keepPreviousData });
+  // Rank the whole fleet by severity, error ratio and traffic. Resolve links from include_nodes=1 first, falling back only when unresolved.
   const items = services.data?.items;
   const total = services.data?.total ?? items?.length ?? 0;
   const sorted = useMemo(() => [...(items ?? [])]
@@ -65,38 +137,126 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
     })
     .slice(0, maxServicesShown), [items]);
   const keys = useMemo(() => sorted.map(identityKey), [sorted]);
-  const entries = useQuery(serviceEntriesQuery(keys));
-  const pageByIdentity = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry), entry.id])), [entries.data]);
+  const needsFallbackEntries = Boolean(services.data && !services.data.nodes_resolved && keys.length > 0);
+  const entries = useQuery({ ...serviceEntriesQuery(keys), enabled: needsFallbackEntries });
+  const pageByIdentity = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of entries.data?.items ?? []) map.set(identityKey(entry), entry.id);
+    for (const service of sorted) {
+      if (service.node_id) map.set(identityKey(service), service.node_id);
+    }
+    return map;
+  }, [entries.data, sorted]);
   const okCount = sorted.filter(item => item.status === 'ok').length;
   const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
+  const serviceByKey = useMemo(() => new Map(sorted.map((s, idx) => [keys[idx], s])), [sorted, keys]);
+  const scatterPoints: BubblePoint[] = useMemo(() => sorted
+    .filter(s => s.p99_seconds !== null && s.error_rate !== null)
+    .map(s => {
+      const k = identityKey(s);
+      const p99Ms = s.p99_seconds! * 1000;
+      const errPct = s.error_rate! * 100;
+      const rpsText = s.rps !== null ? `${s.rps.toFixed(s.rps < 1 ? 2 : 1)} req/s` : '—';
+      return {
+        key: k,
+        label: s.name,
+        x: Number(p99Ms.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: s.rps ?? undefined,
+        tone: serviceStatusTone[s.status],
+        detail: `P99 ${formatLatency(p99Ms)} · ${formatPercent(s.error_rate)} · ${rpsText}`,
+      };
+    }), [sorted]);
+  const useLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
+  const resolveServiceLink = (key: string) => {
+    const nodeId = pageByIdentity.get(key);
+    if (nodeId) return `/services/${nodeId}`;
+    const service = serviceByKey.get(key);
+    if (!service) return '/services';
+    const fallback = new URLSearchParams({ q: service.name });
+    if (service.namespace) fallback.set('namespace', service.namespace);
+    if (service.status === 'down' || service.status === 'degraded') fallback.set('status', 'abnormal');
+    return `/services?${fallback}`;
+  };
 
   return (
-    <OverviewPanel
-      loading={services.isPending}
-      error={services.isError}
-      empty={!sorted.length}
-      onRetry={() => void services.refetch()}
-      partial={entries.isError || Boolean(services.data?.warnings.length)}
-      title={t('common:overview.dashboard.servicesTitle')}
-      hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
-      count={total}
-      action={
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {shownAbnormal > 0 && (
-            <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
-              <StatusDot tone="bad" size="xs" />
-              <span>{t('common:overview.dashboard.abnormalServices')}</span>
+    <div className="flex min-w-0 flex-col gap-[var(--overview-gap)]">
+      {services.isPending && !services.data ? (
+        <section className="ui-panel rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+          <ChartSkeleton variant="radar" height={220} />
+        </section>
+      ) : scatterPoints.length > 0 ? (
+        <section className="ui-panel rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+          <InteractiveChartFrame
+            collapsible
+            defaultCollapsed={scatterPoints.length < 3}
+            showTableToggle={false}
+            title={t('telemetry:services.stats.scatterTitle')}
+          >
+            <QuadrantScatterChart
+              sourceKey="observe-services-scatter"
+              ariaLabel={t('telemetry:services.stats.scatterTitle')}
+              points={scatterPoints}
+              xName={t('telemetry:services.stats.scatterP99')}
+              yName={t('telemetry:services.stats.scatterError')}
+              xThreshold={500}
+              yThreshold={1}
+              xThresholdLabel="500ms"
+              yThresholdLabel="1%"
+              quadrantLabels={{
+                topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+                topRight: t('telemetry:services.stats.quadrant.topRight'),
+                bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+                bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+              }}
+              quadrantTones={{
+                topLeft: 'warn',
+                topRight: 'bad',
+                bottomLeft: 'ok',
+                bottomRight: 'warn',
+              }}
+              xLog={useLogX}
+              syncGroup="observe"
+              height={220}
+              onPointClick={key => void navigate(resolveServiceLink(key))}
+            />
+          </InteractiveChartFrame>
+        </section>
+      ) : null}
+      <OverviewPanel
+        className="overview-observe-services"
+        scrollHeight="lg"
+        loading={services.isPending}
+        error={services.isError}
+        empty={!sorted.length}
+        onRetry={() => void services.refetch()}
+        partial={entries.isError || Boolean(services.data?.warnings.length)}
+        title={t('common:overview.dashboard.servicesTitle')}
+        hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
+        count={total}
+        action={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {shownAbnormal > 0 && (
+              <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
+                <StatusDot tone="bad" size="xs" />
+                <span>{t('common:overview.dashboard.abnormalServices')}</span>
+              </Link>
+            )}
+            <Link to="/services" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+              <span>{t('common:overview.dashboard.allServices')}</span>
+              <ChevronRight size={13} aria-hidden />
             </Link>
-          )}
-          <Link to="/services" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
-            <span>{t('common:overview.dashboard.allServices')}</span>
-            <ChevronRight size={13} aria-hidden />
-          </Link>
-        </span>
-      }
-    >
-      <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
+          </span>
+        }
+      >
+        <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
         <li aria-hidden className={cx(gridRow, 'overview-table-head hidden border-b border-line py-2 text-xs font-medium text-muted @[520px]:grid')}>
           <span>{t('common:overview.dashboard.serviceCol')}</span>
           <span className="text-center">{t('common:overview.dashboard.statusCol')}</span>
@@ -166,7 +326,8 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
           <span className="tabular-nums">{t('common:overview.dashboard.servicesSummary', { ok: okCount, abnormal: shownAbnormal, other: otherCount })}</span>
         </CardSummary>
       ) : null}
-    </OverviewPanel>
+      </OverviewPanel>
+    </div>
   );
 });
 
@@ -575,13 +736,16 @@ function ObserveActivityPanel({
       <div className="flex flex-col">
         {activeIncidents.length > 0 ? (
           <div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5">
-              {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
-              {total > activeIncidents.length && (
-                <span className="ml-auto text-xs tabular-nums text-muted">
-                  {t('common:overview.dashboard.listTruncated', { shown: activeIncidents.length, total })}
-                </span>
-              )}
+            <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-2.5">
+              <StackBar subject="observe:incident-severity" segments={severitySegments} />
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
+                {total > activeIncidents.length && (
+                  <span className="ml-auto text-xs tabular-nums text-muted">
+                    {t('common:overview.dashboard.listTruncated', { shown: activeIncidents.length, total })}
+                  </span>
+                )}
+              </div>
             </div>
             <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-2.5 @[480px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
               {activeIncidents.map(incident => {
@@ -612,6 +776,10 @@ function ObserveActivityPanel({
               })}
             </ul>
           </div>
+        ) : observeChanges.length > 0 && !error && !loading ? (
+          <p role="status" className="px-4 py-3 text-xs text-muted">
+            {t('home:incidents.none')}
+          </p>
         ) : (
           <p role="status" className="overview-empty">
             {error ? t('common:overview.defaultErrorHint') : loading ? t('common:loading') : t('common:overview.defaultEmptyHint')}
@@ -647,15 +815,17 @@ function ObserveActivityPanel({
 
 export function ObserveDashboard({
   countItems,
+  countsPending = false,
   changes,
 }: {
   countItems: Record<string, NavCountEntry>;
+  countsPending?: boolean;
   changes: Change[] | null | undefined;
 }) {
   // Every namespace the panels below use loads here, in one wait: a panel suspending on its own words can freeze a cold load.
   useTranslation(['common', 'telemetry', 'topology', 'home', 'incidents']);
-  const hasServices = countItems.services?.state === 'ok' && (countItems.services.counts?.total ?? 0) > 0;
-  const hasTopology = countItems.topology?.state === 'ok' && (countItems.topology.counts?.total ?? 0) > 0;
+  const hasServices = countsPending || (countItems.services?.state === 'ok' && (countItems.services.counts?.total ?? 0) > 0);
+  const hasTopology = countsPending || (countItems.topology?.state === 'ok' && (countItems.topology.counts?.total ?? 0) > 0);
 
   const graphQuery = useQuery({
     queryKey: ['topology', 'graph', emptyGraphQuery],
@@ -679,26 +849,45 @@ export function ObserveDashboard({
     .slice(0, 4);
   const activityError = incidentsQuery.isError || incidents?.state === 'error' || incidents?.stale;
 
+  const activityPanel = (
+    <ObserveActivityPanel
+      activeIncidents={activeIncidents}
+      observeChanges={observeChanges}
+      total={incidents?.state === 'ok' ? incidents.total : 0}
+      bySeverity={incidents?.by_severity ?? {}}
+      loading={incidentsQuery.isPending}
+      error={activityError}
+      onRetry={() => void incidentsQuery.refetch()}
+    />
+  );
+  const topologyPanel = hasTopology ? (
+    <MiniTopologyPanel
+      layout={topoLayout}
+      loading={graphQuery.isPending}
+      error={graphQuery.isError}
+      onRetry={() => void graphQuery.refetch()}
+    />
+  ) : null;
+
   return (
-    <div className="overview-grid overview-observe">
-      {hasServices && <ServicesHealthPanel />}
-      <ObserveActivityPanel
-        activeIncidents={activeIncidents}
-        observeChanges={observeChanges}
-        total={incidents?.state === 'ok' ? incidents.total : 0}
-        bySeverity={incidents?.by_severity ?? {}}
-        loading={incidentsQuery.isPending}
-        error={activityError}
-        onRetry={() => void incidentsQuery.refetch()}
-      />
-      {hasTopology && (
-        <MiniTopologyPanel
-          layout={topoLayout}
-          loading={graphQuery.isPending}
-          error={graphQuery.isError}
-          onRetry={() => void graphQuery.refetch()}
-        />
-      )}
+    <div className="flex min-w-0 flex-col gap-[var(--overview-gap)]">
+      {hasServices && <FleetTrafficPanel />}
+      <div className="overview-grid overview-observe">
+        {hasServices ? (
+          <>
+            <ServicesHealthPanel />
+            <div className="overview-stack flex min-w-0 flex-col gap-[var(--overview-gap)]">
+              {activityPanel}
+              {topologyPanel}
+            </div>
+          </>
+        ) : (
+          <>
+            {activityPanel}
+            {topologyPanel}
+          </>
+        )}
+      </div>
     </div>
   );
 }

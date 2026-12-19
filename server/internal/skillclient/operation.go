@@ -79,7 +79,7 @@ func RunOperation(component string, detected Detected, op *skilltool.Operation, 
 			return
 		}
 		attempts++
-		err = run(Call{Request: request, Traits: detected.Traits})
+		err = run(Call{Request: request, Traits: detected.Traits, operation: true})
 		if !serverOperationError(err) {
 			break
 		}

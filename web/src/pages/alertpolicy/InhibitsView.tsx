@@ -64,7 +64,13 @@ export function InhibitsView() {
           </Tooltip>
         </div>
         <IssueList issues={toggle.issues} />
-        {entries.length === 0 && <EmptyState icon={<ShieldOff size={20} />} title={t('inhibit.empty')} />}
+        {entries.length === 0 && (
+          <EmptyState
+            icon={<ShieldOff size={20} />}
+            title={t('inhibit.empty')}
+            action={canEdit ? <Button size="sm" variant="primary" onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button> : undefined}
+          />
+        )}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {entries.map((e, i) => {
             const v = e.effective;

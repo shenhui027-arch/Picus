@@ -1,11 +1,12 @@
-import { useCallback, useMemo } from 'react';
+import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, BlockError, Count, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
+  Badge, BlockError, Button, Count, HScrollStrip, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
 } from '../../ui';
-import { categories, useOverview, validLevels } from './api';
+import { categories, useHostSecStats, useOverview, validLevels } from './api';
 import { FindingDrawer } from './FindingDrawer';
 import { FindingsTab, validStatuses } from './FindingsTab';
 import { LevelCounts, scanTone } from './parts';
@@ -48,7 +49,10 @@ export function SecurityPage() {
   const findingId = parsePositiveInt(params.get('finding'));
   const runId = parsePositiveInt(params.get('run'));
 
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightDays, setInsightDays] = useState<14 | 30>(14);
   const overview = useOverview();
+  const stats = useHostSecStats(insightDays);
 
   const update = useCallback(
     (changes: Record<string, string | null>, replace = false) => {
@@ -97,6 +101,9 @@ export function SecurityPage() {
     </span>
   ) : null;
 
+  const complianceScore = stats.data?.compliance?.score ?? null;
+  const canShowInsights = devices.length > 0 || (openTotal ?? 0) > 0 || Boolean(stats.data);
+
   const head = (
     <>
       <PageHeader
@@ -104,7 +111,7 @@ export function SecurityPage() {
         actions={overview.data?.enabled === false ? <Badge tone="neutral">{t('disabled')}</Badge> : undefined}
       />
 
-      <section className="rounded-[10px] border border-line bg-panel px-3.5 py-2">
+      <section className="rounded-[10px] border border-line bg-panel px-3 py-1.5">
         {overview.isPending ? (
           <div role="status" aria-label={t('common:loading')} className="flex flex-wrap items-center justify-between gap-3">
             <span aria-hidden className="ui-skeleton h-7 w-64 rounded-md" />
@@ -115,23 +122,26 @@ export function SecurityPage() {
           <BlockError message={overview.error.message} onRetry={() => void overview.refetch()} />
         ) : overview.data ? (
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5">
-            <LevelCounts
-              counts={overview.data.open}
-              active={isGlobalOpenFilter ? level : undefined}
-              onPick={picked => {
-                const toggleOff = isGlobalOpenFilter && level === picked;
-                update({
-                  tab: null,
-                  status: null,
-                  category: null,
-                  device: null,
-                  rule: null,
-                  q: null,
-                  page: null,
-                  level: toggleOff ? null : picked,
-                });
-              }}
-            />
+            <HScrollStrip aria-label={t('columns.level')} className="max-w-full min-w-0 sm:overflow-visible">
+              <LevelCounts
+                counts={overview.data.open}
+                active={isGlobalOpenFilter ? level : undefined}
+                className="flex-nowrap sm:flex-wrap"
+                onPick={picked => {
+                  const toggleOff = isGlobalOpenFilter && level === picked;
+                  update({
+                    tab: null,
+                    status: null,
+                    category: null,
+                    device: null,
+                    rule: null,
+                    q: null,
+                    page: null,
+                    level: toggleOff ? null : picked,
+                  });
+                }}
+              />
+            </HScrollStrip>
 
             {rulesSummary && (
               rulesSummary.covered > 0 ? (
@@ -148,7 +158,7 @@ export function SecurityPage() {
               )
             )}
 
-            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
               <span className="tabular-nums text-muted">
                 {t('overview.scanned', { scanned: formatNumber(scannedCount), total: formatNumber(devices.length) })}
               </span>
@@ -175,6 +185,19 @@ export function SecurityPage() {
                   </Tooltip>
                 );
               })}
+              {tab === 'findings' && complianceScore !== null && (
+                <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
+                  <span>{t('charts.complianceTitle')}</span>
+                  <span className="font-semibold text-fg">{Math.round(complianceScore)}</span>
+                </span>
+              )}
+              {tab === 'findings' && canShowInsights && (
+                <Button size="sm" variant="ghost" aria-expanded={insightsOpen} onClick={() => setInsightsOpen(v => !v)}>
+                  <BarChart3 size={14} aria-hidden />
+                  <span>{t('charts.insights')}</span>
+                  {insightsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                </Button>
+              )}
             </div>
           </div>
         ) : null}
@@ -200,6 +223,7 @@ export function SecurityPage() {
         <FindingsTab
           head={head}
           devices={devices}
+          openCounts={openCounts}
           status={status}
           category={category}
           level={level}
@@ -208,6 +232,9 @@ export function SecurityPage() {
           q={q}
           page={page}
           findingId={findingId}
+          insightsOpen={insightsOpen}
+          days={insightDays}
+          onDaysChange={setInsightDays}
           onUpdateParams={update}
         />
       )}

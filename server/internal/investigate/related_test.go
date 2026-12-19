@@ -573,3 +573,43 @@ func TestCategoryJudgmentCoversItsMembers(t *testing.T) {
 		t.Fatalf("related ids %v", ids)
 	}
 }
+
+func TestRelatedRejectedThreeTimesKeepsSuggestOnlyAndGap(t *testing.T) {
+	run := &concurrentRun{}
+	run.add(concurrentView{
+		PrimaryID:    1,
+		Investigated: 1,
+		Window:       [2]string{"2026-11-13T09:00:00+08:00", "2026-11-13T10:00:00+08:00"},
+		InGroup:      []alertView{{ID: 1, Primary: true, StartedAt: "2026-11-13T09:30:00+08:00"}},
+		Outside:      []alertView{{ID: 2, Object: "billing", StartedAt: "2026-11-13T09:29:00+08:00"}},
+	}, run.begin())
+
+	final := withRelated(&agent.FinalTool{Name: submitName, Schema: submitSchema}, run)
+	incomplete := json.RawMessage(`{"conclusion":"inconclusive","root_cause":"","object":"","window_start":"","window_end":"","evidence":[],"gaps":["证据不足"],"actions":[],"related":[]}`)
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := final.Check(incomplete, nil); err == nil {
+			t.Fatalf("attempt %d: expected rejection for missing related judgment", attempt)
+		}
+		if run.isSuggestOnly() {
+			t.Fatalf("attempt %d: suggestOnly should remain false while still rejecting", attempt)
+		}
+	}
+	if err := final.Check(incomplete, nil); err != nil {
+		t.Fatalf("attempt 4: expected waiver, got %v", err)
+	}
+	if !run.isSuggestOnly() {
+		t.Fatal("attempt 4: expected suggestOnly = true after 3 rejections")
+	}
+	out, _, _, suggestOnly := settleRun(agent.Result{Status: agent.StatusCompleted, Final: incomplete}, nil, run)
+	if !suggestOnly || !slices.ContainsFunc(out.systemGaps, func(g Gap) bool { return g.Code == "related_incomplete" }) {
+		t.Fatalf("settleRun = suggestOnly:%v gaps:%+v, want suggestOnly=true with related_incomplete", suggestOnly, out.systemGaps)
+	}
+
+	complete := json.RawMessage(`{"conclusion":"inconclusive","root_cause":"","object":"","window_start":"","window_end":"","evidence":[],"gaps":["证据不足"],"actions":[],"related":[{"incident_id":2,"relation":"unrelated","reason":"不相关","refs":[]}]}`)
+	if err := final.Check(complete, nil); err != nil {
+		t.Fatalf("clean submission after waiver failed: %v", err)
+	}
+	if run.isSuggestOnly() {
+		t.Fatal("expected clean submission to clear suggestOnly")
+	}
+}

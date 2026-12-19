@@ -9,6 +9,7 @@ import { formatNumber } from '../../lib/format';
 import { useCanOperate, useComponents, useIsAdmin, useMe, useTimezone, type ComponentStatus } from '../../lib/session';
 import { Ago, Button, StackBar, PageHeader, PinnedPage, WarningBanner, type ChartSegment, type Tone } from '../../ui';
 import { useSkills } from '../skills/api';
+import { ResourcesHeader } from '../devices/ResourcesHeader';
 import { useHomeAssets, useHomeChanges, type Asset, type AssetKind, type Change } from '../home/api';
 import { useAuditActionName } from '../home/parts';
 import { AssetsDashboard } from './AssetsDashboard';
@@ -326,16 +327,20 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
     <PinnedPage
       scrollKey={group}
       header={
-        <PageHeader
-          className="overview-header"
-          title={title}
-          actions={
-            <Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing}>
-              <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
-              {t('overview.refresh')}
-            </Button>
-          }
-        />
+        group === 'assets' ? (
+          <ResourcesHeader onRefresh={refresh} refreshing={refreshing} />
+        ) : (
+          <PageHeader
+            className="overview-header"
+            title={title}
+            actions={
+              <Button variant="secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing}>
+                <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} aria-hidden />
+                {t('overview.refresh')}
+              </Button>
+            }
+          />
+        )
       }
     >
       <div className="overview-page">
@@ -362,10 +367,10 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                 />
               ))}
         </nav>
-        {!loading && group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'automation' && (
-          <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
+        {group === 'observe' && <ObserveDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} />}
+        {group === 'assets' && <AssetsDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} />}
+        {group === 'automation' && (
+          <AutomationDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} canConfigure={canConfigure} />
         )}
       </div>
     </PinnedPage>

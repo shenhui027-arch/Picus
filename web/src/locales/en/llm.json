@@ -112,7 +112,24 @@
     "prefixCheckTip": "Some Anthropic models check that nothing before the thinking sent back has changed. When on, a run keeps the same tools throughout and never compacts tool results it has already sent.",
     "prefixCatalog": "Default ({{state}})",
     "on": "On",
-    "off": "Off"
+    "off": "Off",
+    "pricing": {
+      "title": "Pricing (optional)",
+      "currency": "Currency",
+      "currencyNone": "Not set",
+      "currencies": {
+        "CNY": "CNY (¥)",
+        "USD": "USD ($)",
+        "EUR": "EUR (€)"
+      },
+      "input": "Input (/ 1M tokens)",
+      "output": "Output (/ 1M tokens)",
+      "cacheRead": "Cache read (/ 1M tokens)",
+      "cacheWrite": "Cache write (/ 1M tokens)",
+      "hint": "Leave blank to keep unpriced; the usage dashboard shows “Unpriced” instead of estimating cost. Thinking tokens are billed at the output rate.",
+      "currencyRequired": "Select a currency when setting any unit price",
+      "invalid": "Enter a number between 0 and 999999.999999"
+    }
   },
   "add": {
     "title": "Add provider",
@@ -161,6 +178,9 @@
     "context_invalid": "The context window must be a token count from 0 (unknown) to 100M",
     "max_output_invalid": "Max output must be a token count from 0 (unknown) to 100M",
     "prefix_check_invalid": "Thinking prefix check must be default, on or off",
+    "price_invalid": "Unit price must be a non-negative number",
+    "price_currency_invalid": "Currency must be CNY, USD or EUR",
+    "price_currency_required": "Select a currency when setting any unit price",
     "too_many_models": "You can add at most {{max}} models at a time",
     "defaults_incomplete": "Provide both chat and investigation; use null for none",
     "model_disabled": "This model or its provider is disabled. Enable it before making it a default.",
@@ -301,5 +321,17 @@
     "rejected": "Request rejected ({{status}})",
     "malformed": "The reply is not a vector",
     "malformed_rerank": "The reply is not a valid rerank result"
+  },
+  "usage": {
+    "summaryTitle": "14-day model usage summary",
+    "openDashboard": "Open full dashboard",
+    "loading": "Loading usage statistics",
+    "failed": "Couldn't load usage statistics",
+    "kpi": {
+      "tokens": "Total tokens",
+      "cacheHit": "Cache hit rate",
+      "calls": "Model calls",
+      "errorsRetries": "Errors / Retries"
+    }
   }
 }

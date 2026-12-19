@@ -5,10 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useIsAdmin } from '../../lib/session';
 import {
-  Button, EmptyState, IconButton, Page, PageHeader, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, StaleStrip, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
+  Button, EmptyState, IconButton, Panel, PinnedPage, Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue, StaleStrip, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { kubeKey, useClusters, useNamespaces, useOverview, type Cluster } from './api';
+import { ResourcesHeader } from '../devices/ResourcesHeader';
 import { EventsTab } from './EventsTab';
 import { KubeDrawer } from './KubeDrawer';
 import { NetworkTab } from './NetworkTab';
@@ -63,8 +64,7 @@ function ClusterView() {
   if (clusters.isPending) return <HeaderSkeleton />;
   if (clusters.isError && !clusters.data) {
     return (
-      <Page>
-        <PageHeader title={t('title')} />
+      <PinnedPage header={<ResourcesHeader hideEnroll />}>
         <Panel>
           <EmptyState
             tone="bad"
@@ -73,20 +73,19 @@ function ClusterView() {
             action={<Button size="sm" onClick={() => void clusters.refetch()}>{t('retry')}</Button>}
           />
         </Panel>
-      </Page>
+      </PinnedPage>
     );
   }
   if (items.length === 0) {
     return (
-      <Page>
-        <PageHeader title={t('title')} />
+      <PinnedPage header={<ResourcesHeader hideEnroll clusters={0} />}>
         <Panel>
           <EmptyState
             title={admin ? t('empty.admin') : t('empty.viewer')}
             action={admin ? <Button variant="primary" onClick={() => navigate('/settings/kubernetes')}>{t('empty.add')}</Button> : undefined}
           />
         </Panel>
-      </Page>
+      </PinnedPage>
     );
   }
   if (!cluster) {
@@ -130,8 +129,9 @@ function ClusterPage({ cluster, clusters, clustersError, onRetryClusters, tab }:
 
   const head = (
     <>
-      <PageHeader
-        title={t('title')}
+      <ResourcesHeader
+        hideEnroll
+        clusters={clusters.length}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             <ClusterSwitch cluster={effectiveCluster} clusters={effectiveClusters} onChange={id => go({ cluster: id, tab: 'overview' })} />
@@ -238,12 +238,11 @@ function RefreshButton({ cluster }: { cluster: number }) {
 function HeaderSkeleton() {
   const { t } = useTranslation('kube');
   return (
-    <Page>
-      <PageHeader title={t('title')} actions={<span aria-hidden className="ui-skeleton h-8 w-72 max-w-full rounded-lg" />} />
+    <PinnedPage header={<ResourcesHeader hideEnroll actions={<span aria-hidden className="ui-skeleton h-8 w-64 max-w-full rounded-lg" />} />}>
       <div role="status" aria-label={t('loading')} className="flex flex-col gap-3">
         <span className="ui-skeleton h-[34px] w-[420px] max-w-full rounded-md" />
         <StatsSkeleton />
       </div>
-    </Page>
+    </PinnedPage>
   );
 }

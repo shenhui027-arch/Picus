@@ -54,6 +54,9 @@ func TestDeepSeekDSMLFallback(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "malformed tool calls") || len(resp.ToolCalls) != 0 {
 					t.Fatalf("invalid call was not rejected: %+v, %v", resp, err)
 				}
+				if got := Classify(err).Kind; got != FailureRetryable {
+					t.Fatalf("malformed DSML failure kind = %s, want %s", got, FailureRetryable)
+				}
 				return
 			}
 			if err != nil || resp.Text != live.String() || resp.Reasoning == nil || resp.Reasoning.Text != thought.String() {
@@ -73,5 +76,17 @@ func TestDeepSeekDSMLFallback(t *testing.T) {
 				t.Fatalf("unexpected call: %+v", call)
 			}
 		})
+	}
+}
+
+func TestDSMLFinishFlushesPendingWithPipe(t *testing.T) {
+	for _, input := range []string{"foo <|", "bar <｜DS"} {
+		var s dsmlText
+		var streamed strings.Builder
+		s.write(input, func(delta string) { streamed.WriteString(delta) })
+		got := s.finish(func(delta string) { streamed.WriteString(delta) })
+		if got != input || streamed.String() != input {
+			t.Fatalf("input %q: got=%q streamed=%q", input, got, streamed.String())
+		}
 	}
 }

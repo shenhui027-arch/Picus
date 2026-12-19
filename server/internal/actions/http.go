@@ -18,6 +18,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/actions/preview", "viewer", m.preview)
 	r.Handle("POST /api/v1/actions/requests", "operator", m.create)
 	r.Handle("GET /api/v1/approvals", "viewer", m.list)
+	r.Handle("GET /api/v1/approvals/stats", "viewer", m.stats)
 	r.Handle("GET /api/v1/approvals/{id}", "viewer", m.detail)
 	r.Handle("POST /api/v1/approvals/{id}/approve", "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		m.decideHTTP(w, req, user, true)

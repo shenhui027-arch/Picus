@@ -4,6 +4,8 @@ description: "Nacos 注册失败、服务发现缺实例、客户端频繁重连
 compatibility: "nacos >=1.4 <1.5 || >=2.4 <2.5 || >=3.0 <3.1"
 metadata:
   category: "中间件"
+  description.en: "When Nacos registrations fail, discovery misses instances, clients reconnect repeatedly, or Raft leader elections flap, inspect instance healthy, enabled, and protection thresholds by namespace/group/service alongside module readiness, Raft leader/term, gRPC connections, and subscriptions. Use eureka-troubleshooting for Eureka."
+  description.zh-TW: "Nacos 註冊失敗、服務發現缺執行個體、用戶端頻繁重連或叢集反覆選主時，按 namespace、group、service 核對執行個體的 healthy、enabled 和保護門檻，並檢查模組就緒、Raft leader、term、gRPC 連線與訂閱。Eureka 租約續約和自我保護選 eureka-troubleshooting。"
   title: "Nacos 故障排查"
   title.zh-TW: "Nacos 故障排查"
   title.en: "Nacos troubleshooting"

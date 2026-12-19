@@ -1,14 +1,14 @@
 import { createContext, memo, startTransition, Suspense, useContext, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Layers, Pause, Play, Plug, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { ApiError, errorText } from '../../lib/api';
-import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterBox, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, Donut, Drawer, EmptyState, FilterSelect, HierarchyTreemapChart, HScrollStrip, InfoTip, InteractiveChartFrame, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, QuadrantScatterChart, SearchBox, Segmented, Spinner, StackBar, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type BubblePoint, type ChartSegment, type HierarchyNode, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
@@ -229,7 +229,7 @@ function rateNumber(rps: number) {
 
 function StatCell({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: string; tone?: 'bad' | 'warn' }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
+    <div className="flex w-[156px] shrink-0 snap-start flex-col gap-1 px-3 py-2.5 sm:w-auto sm:min-w-0 sm:shrink">
       <span className="truncate text-xs text-muted">{label}</span>
       <span className={`text-base font-semibold leading-6 tabular-nums [overflow-wrap:anywhere] sm:text-xl sm:leading-7 ${tone === 'bad' ? 'text-bad-text' : tone === 'warn' ? 'text-warn' : 'text-fg'}`}>{value}</span>
       <span title={sub} className="hidden truncate text-xs leading-4 text-muted sm:block">{sub ?? ' '}</span>
@@ -238,30 +238,71 @@ function StatCell({ label, value, sub, tone }: { label: string; value: ReactNode
 }
 
 /** The traced services at a glance: how many and how they are, total traffic, overall error rate, the slowest. */
-const ServiceStats = memo(function ServiceStats({ data }: { data: ServicePage }) {
+const statusKeyTone: Record<ServiceStatusKey, Tone> = {
+  down: 'bad',
+  degraded: 'warn',
+  ok: 'ok',
+  idle: 'neutral',
+  trafficUnknown: 'neutral',
+  unknown: 'neutral',
+};
+
+const ServiceStats = memo(function ServiceStats({ data, onPickStatus }: { data: ServicePage; onPickStatus?: (status: ServiceStatusKey) => void }) {
   const { t } = useTranslation('telemetry');
   const { count, rps, error_rate: errorRate, busiest, worst, worst_error_rate: worstRate, slowest, p99_seconds: p99 } = data.stats;
   const { down = 0, degraded = 0 } = data.status_counts;
+  const statusEntries = serviceStatusKeys
+    .map(key => ({ key, value: data.status_counts[key] ?? 0 }))
+    .filter(entry => entry.value > 0);
+  const segments: ChartSegment[] = statusEntries.map(entry => ({
+    value: entry.value,
+    tone: statusKeyTone[entry.key],
+    label: t(`services.status.${entry.key}`),
+  }));
   return (
-    <section aria-label={t('services.stats.label')} className="grid grid-cols-2 divide-line overflow-hidden rounded-[10px] border border-line bg-panel sm:grid-cols-4 sm:divide-x">
-      <StatCell
-        label={t('services.stats.services')}
-        value={formatNumber(count)}
-        tone={down > 0 ? 'bad' : degraded > 0 ? 'warn' : undefined}
-        sub={down + degraded > 0 ? `${t('services.status.down')} ${down} · ${t('services.status.degraded')} ${degraded}` : undefined}
-      />
-      <StatCell
-        label={t('services.stats.requests')}
-        value={rps === null ? '—' : <>{rateNumber(rps)}<span className="ml-1 inline-block whitespace-nowrap text-xs font-medium text-muted">{t('services.rateUnit')}</span></>}
-        sub={busiest ? t('services.stats.most', { name: busiest }) : undefined}
-      />
-      <StatCell
-        label={t('services.stats.errorRate')}
-        value={formatPercent(errorRate)}
-        tone={errorRate !== null && errorRate >= 0.05 ? 'bad' : errorRate !== null && errorRate >= 0.01 ? 'warn' : undefined}
-        sub={worst && worstRate !== null ? t('services.stats.highest', { name: worst, value: formatPercent(worstRate) }) : undefined}
-      />
-      <StatCell label={t('services.stats.p99')} value={p99 === null ? '—' : formatDuration(p99 * 1000)} sub={slowest || undefined} />
+    <section aria-label={t('services.stats.label')} className="overflow-hidden rounded-[10px] border border-line bg-panel">
+      <HScrollStrip className="gap-0 divide-x divide-line sm:grid sm:grid-cols-4 sm:overflow-visible">
+        <div className="flex w-[168px] shrink-0 snap-start flex-col gap-1.5 px-3 py-2.5 sm:w-auto sm:min-w-0 sm:shrink">
+          <span className="truncate text-xs text-muted">{t('services.stats.services')}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className={`block text-base font-semibold leading-6 tabular-nums [overflow-wrap:anywhere] sm:text-xl sm:leading-7 ${down > 0 ? 'text-bad-text' : degraded > 0 ? 'text-warn' : 'text-fg'}`}>
+                {formatNumber(count)}
+              </span>
+              {down + degraded > 0 && (
+                <span className="hidden truncate text-xs leading-4 text-muted sm:block">
+                  {`${t('services.status.down')} ${down} · ${t('services.status.degraded')} ${degraded}`}
+                </span>
+              )}
+            </div>
+            {segments.length > 0 && (
+              <Donut
+                subject={t('services.stats.services')}
+                size={42}
+                thickness={5}
+                segments={segments}
+                onSegment={onPickStatus ? idx => {
+                  const hit = statusEntries[idx];
+                  if (hit) onPickStatus(hit.key);
+                } : undefined}
+              />
+            )}
+          </div>
+          {segments.length > 0 && <StackBar subject={t('services.stats.services')} segments={segments} />}
+        </div>
+        <StatCell
+          label={t('services.stats.requests')}
+          value={rps === null ? '—' : <>{rateNumber(rps)}<span className="ml-1 inline-block whitespace-nowrap text-xs font-medium text-muted">{t('services.rateUnit')}</span></>}
+          sub={busiest ? t('services.stats.most', { name: busiest }) : undefined}
+        />
+        <StatCell
+          label={t('services.stats.errorRate')}
+          value={formatPercent(errorRate)}
+          tone={errorRate !== null && errorRate >= 0.05 ? 'bad' : errorRate !== null && errorRate >= 0.01 ? 'warn' : undefined}
+          sub={worst && worstRate !== null ? t('services.stats.highest', { name: worst, value: formatPercent(worstRate) }) : undefined}
+        />
+        <StatCell label={t('services.stats.p99')} value={p99 === null ? '—' : formatDuration(p99 * 1000)} sub={slowest || undefined} />
+      </HScrollStrip>
     </section>
   );
 });
@@ -315,26 +356,25 @@ function ServiceStatusButton({ service, range, metrics, timeZone, labels }: Pick
   const mounted = useKept(activated || null);
   const { reason_code: code, reason_params: params } = service;
   const reason = code && t(`services.reasons.${serviceReasonKey(code, params)}`, { ...reasonValues(service, timeZone), defaultValue: code });
-  // On wide screens the same value is already shown in the highlighted metric column.
-  const repeated = (code === 'error_rate' && service.error_rate !== null) || (code === 'slow_p99' && service.p99_seconds !== null);
   const button = (
     <button
       type="button"
       {...((trafficUnknown || !activated) && { 'aria-haspopup': 'dialog' as const, 'aria-expanded': activated, onClick: () => setActivated(true) })}
-      className="group/status inline-flex min-h-8 max-w-full flex-col items-center justify-center gap-0.5 rounded motion-fast transition-colors hover:text-accent-fg pointer-coarse:min-h-11"
+      className="group/status inline-flex min-h-8 max-w-full items-center justify-center rounded motion-fast transition-colors hover:text-accent-fg pointer-coarse:min-h-11"
     >
       <span className="sr-only">{t('services.check.label', { name: service.name })}</span>
-      <Badge tone={statusTones[service.status]} className="min-w-[min(5rem,100%)] max-w-full whitespace-normal text-balance">
+      <Badge tone={statusTones[service.status]} className="min-w-[min(5rem,100%)] max-w-full whitespace-nowrap">
         {statuses[status]}
         <ChevronDown size={12} aria-hidden className="shrink-0 motion-fast transition-transform group-data-[state=open]/status:rotate-180" />
       </Badge>
-      {reason && <span className={`text-balance text-xs text-muted [overflow-wrap:anywhere] ${repeated ? '@[640px]:sr-only' : ''}`}>{reason}</span>}
+      {reason && <span className="sr-only">{reason}</span>}
     </button>
   );
+  const trigger = reason ? <Tooltip content={reason}>{button}</Tooltip> : button;
   if (trafficUnknown) {
     return (
       <>
-        {button}
+        {trigger}
         {mounted && (
           <Drawer open={activated} onClose={() => setActivated(false)} width="w-[min(28rem,100vw)]"
             title={statuses.trafficUnknown} meta={<span className="text-sm text-muted">{reason}</span>}>
@@ -344,10 +384,10 @@ function ServiceStatusButton({ service, range, metrics, timeZone, labels }: Pick
       </>
     );
   }
-  if (!activated) return button;
+  if (!activated) return trigger;
   return (
     <Popover defaultOpen>
-      <PopoverTrigger asChild>{button}</PopoverTrigger>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent align="center" className="w-[min(20rem,calc(100vw-2rem))]">
         {reason && <p className="mb-1 text-xs font-medium [overflow-wrap:anywhere]">{reason}</p>}
         <ServiceEvidence service={service} range={range} metrics={metrics} timeZone={timeZone} />
@@ -388,7 +428,7 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
       <Metric value={service.rps}>{rps}</Metric>
       <Metric value={service.error_rate} highlight={service.reason_code === 'error_rate' ? service.status : undefined}>{errors}</Metric>
       <Metric value={service.p99_seconds} highlight={service.reason_code === 'slow_p99' ? service.status : undefined}>{p99}</Metric>
-      <Td className="hidden @[1000px]:table-cell"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></Td>
+      <Td className="hidden pl-4 @[1000px]:table-cell"><div className="flex justify-center"><ServiceTrend service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} /></div></Td>
       <Td className="hidden text-right @[800px]:table-cell">
         {service.instances === null ? <Tooltip content={labels.instancesHint}><span className="text-dim" aria-label={labels.instancesHint}>—</span></Tooltip> : instances}
       </Td>
@@ -489,7 +529,13 @@ function ServiceDirectory({ initial }: { initial: string }) {
           label={t('services.search.label')} placeholder={t('services.search.placeholder')} />
       </div>
       {nodes.isError && <StaleStrip message={t('common.assetLookupFailed')} onRetry={() => void nodes.refetch()} />}
-      {nodes.isPending && <div className="grid place-items-center p-6"><Spinner /></div>}
+      {nodes.isPending && (
+        <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-2.5 p-4">
+          {Array.from({ length: 6 }, (_, idx) => (
+            <span key={idx} className="ui-skeleton h-9 w-full rounded-md" />
+          ))}
+        </div>
+      )}
       {nodes.data && !matched.length && <EmptyState title={t('services.directoryEmpty')} />}
       {matched.slice(offset, offset + size).map(item => (
         <Link key={item.id} to={{ pathname: '/services/' + item.id, search: context.toString() }}
@@ -512,9 +558,11 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const config = telemetry?.grafana_url && telemetry.explore.prometheus ? telemetry : undefined;
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const fixed = fixedRange(params.get('from'), params.get('to'));
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed, useContext(ServiceRangeEnd));
+  const [chartView, setChartView] = useState<'scatter' | 'treemap'>('scatter');
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [pin, setPin] = useState<{ range: TimeRange; token: string }>();
   const snapshot = pin?.range.start === range.start && pin.range.end === range.end ? pin.token : undefined;
@@ -612,16 +660,16 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const shownSeconds = shownEnd - shownStart;
   const traceMetrics = data?.trace_metrics;
   const rows = data?.items ?? [];
-  const [showNamespaces, setShowNamespaces] = useState(false);
   const namespaces = data?.namespaces;
-  const options = useMemo(() => {
+  const namespaceOptions = useMemo(() => {
     if (!namespaces) return null;
     const names = namespace && !namespaces.includes(namespace) ? [namespace, ...namespaces] : namespaces;
     if (!names.length) return null;
-    // Keep the closed control light even when every service has its own namespace.
-    if (!showNamespaces) return <option value={namespace}>{namespace || t('common.all')}</option>;
-    return <><option value="">{t('common.all')}</option>{names.map(name => <option key={name} value={name}>{name}</option>)}</>;
-  }, [namespace, namespaces, showNamespaces, t]);
+    return [
+      { value: '', label: t('common.all') },
+      ...names.map(name => ({ value: name, label: name })),
+    ];
+  }, [namespace, namespaces, t]);
 
   const sortHeader = (key: ServiceSortKey, label: string, className = '') => {
     const active = sortKey === key;
@@ -640,10 +688,91 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const showComponents = !!data?.components.length && !namespace;
   const counts = data?.component_counts;
   const groups = counts ? Object.values(counts.roles).filter(Boolean).length + Number(counts.down + counts.partial > 0) : 0;
-  const summaryColumns = !showComponents ? '' : groups === 1 ? 'xl:grid-cols-[minmax(0,4fr)_minmax(0,1fr)]'
-    : groups === 2 ? 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]';
+  const summaryColumns = !showComponents ? '' : groups === 1 ? 'xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]'
+    : groups === 2 ? 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]';
 
   const ready = !!data && (data.service_count > 0 || data.components.length > 0);
+  const toggleStatus = (status: ServiceStatusKey) => {
+    setStatuses(statuses.length === 1 && statuses[0] === status ? [] : [status]);
+  };
+  const scatterPoints: BubblePoint[] = useMemo(() => rows
+    .filter(s => s.p99_seconds !== null && s.error_rate !== null)
+    .map(s => {
+      const p99Ms = s.p99_seconds! * 1000;
+      const errPct = s.error_rate! * 100;
+      const rpsText = s.rps !== null ? `${rateNumber(s.rps)} ${t('services.rateUnit')}` : '—';
+      return {
+        key: identityKey(s),
+        label: s.name,
+        x: Number(p99Ms.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: s.rps ?? undefined,
+        tone: statusTones[s.status],
+        detail: `P99 ${formatDuration(p99Ms)} · ${formatPercent(s.error_rate)} · ${rpsText}`,
+      };
+    }), [rows, t]);
+  const scatterLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
+  const namespaceNodes: HierarchyNode[] = useMemo(() => {
+    if (!rows.length) return [];
+    const grouped = new Map<string, ServiceSummary[]>();
+    for (const s of rows) {
+      const ns = s.namespace || t('common.all');
+      const list = grouped.get(ns);
+      if (list) list.push(s);
+      else grouped.set(ns, [s]);
+    }
+    return [...grouped.entries()].map(([ns, list]) => {
+      const hasDown = list.some(s => s.status === 'down');
+      const hasDegraded = list.some(s => s.status === 'degraded');
+      const hasOk = list.some(s => s.status === 'ok');
+      const tone: Tone = hasDown ? 'bad' : hasDegraded ? 'warn' : hasOk ? 'ok' : 'neutral';
+      return {
+        key: `ns:${ns}`,
+        name: ns,
+        tone,
+        children: list.map(s => ({
+          key: identityKey(s),
+          name: s.name,
+          value: 1,
+          tone: statusTones[s.status],
+          detail: [
+            t(`services.status.${serviceStatusKey(s)}`),
+            s.error_rate != null ? formatPercent(s.error_rate) : null,
+            s.p99_seconds != null ? `P99 ${formatDuration(s.p99_seconds * 1000)}` : null,
+          ].filter(Boolean).join(' · '),
+        })),
+      };
+    });
+  }, [rows, t]);
+  const statusChips = data ? (
+    <ToggleChips
+      aria-label={t('services.statusFilter')}
+      value={statuses.length === 0 ? ['all'] : statuses}
+      onChange={next => setStatuses(next.includes('all') && statuses.length > 0 ? [] : next.filter((value): value is ServiceStatusKey => value !== 'all'))}
+      options={[
+        { value: 'all' as const, label: <ChipCount label={t('common.all')} count={data.stats.count} /> },
+        ...serviceStatusKeys
+          .filter(status => count(status) > 0 || statuses.includes(status))
+          .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
+      ]}
+    />
+  ) : null;
+  const namespaceFilter = namespaceOptions ? (
+    <FilterSelect
+      label={t('services.namespaceFilter')}
+      value={namespace}
+      onChange={value => update({ namespace: value })}
+      options={namespaceOptions}
+      className="min-w-0 sm:max-w-64"
+    />
+  ) : null;
+  const activeFilterCount = (statuses.length > 0 ? 1 : 0) + (namespace ? 1 : 0);
 
   return (
     <PinnedPage
@@ -684,7 +813,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             </>
           }
         />
-          {ready && data && (
+          {(ready || services.isPending) && (
             <>
                 <div className="flex flex-wrap items-center gap-2">
                   <SearchBox
@@ -694,37 +823,45 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                     onChange={q => update({ q })}
                     className="min-w-0 flex-[1_1_186px] max-w-80"
                   />
-                  <ToggleChips
-                    aria-label={t('services.statusFilter')}
-                    value={statuses.length === 0 ? ['all'] : statuses}
-                    onChange={next => setStatuses(next.includes('all') && statuses.length > 0 ? [] : next.filter((value): value is ServiceStatusKey => value !== 'all'))}
-                    options={[
-                      { value: 'all' as const, label: <ChipCount label={t('common.all')} count={data.stats.count} /> },
-                      ...serviceStatusKeys
-                        .filter(status => count(status) > 0 || statuses.includes(status))
-                        .map(status => ({ value: status, label: <ChipCount label={t(`services.status.${status}`)} count={count(status)} dot={statusDot[status]} /> })),
-                    ]}
-                  />
-                  {options && (
-                    <FilterBox label={t('services.namespaceFilter')} className="relative min-w-0 sm:max-w-64 has-focus-visible:outline-2 has-focus-visible:outline-accent-fg">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-                        <span aria-hidden className="truncate">{namespace || t('common.all')}</span>
-                        <ChevronDown size={14} aria-hidden className="shrink-0 text-muted" />
-                        <select onPointerDown={() => setShowNamespaces(true)} onFocus={() => setShowNamespaces(true)} onBlur={() => setShowNamespaces(false)}
-                          value={namespace} aria-label={t('services.namespaceFilter')} onChange={e => update({ namespace: e.target.value })}
-                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
-                          {options}
-                        </select>
-                      </span>
-                    </FilterBox>
+                  {ready && data ? (
+                    <>
+                      <div className="sm:hidden">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button variant="secondary" size="sm" className="gap-1.5">
+                              <SlidersHorizontal size={13} aria-hidden />
+                              <span>{t('services.filterButton')}</span>
+                              {activeFilterCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-accent-fg" />}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent align="end" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3">
+                            {statusChips}
+                            {namespaceFilter}
+                            <div className="border-t border-line pt-2">
+                              <ServiceDrawerButton instrumentation />
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                      <div className="hidden sm:contents">
+                        {statusChips}
+                        {namespaceFilter}
+                      </div>
+                      {snapshot && !services.isError && (
+                        <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
+                          <Pause size={12} aria-hidden />
+                          {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
+                        </span>
+                      )}
+                      <span className="ml-auto hidden sm:inline-flex"><ServiceDrawerButton instrumentation /></span>
+                    </>
+                  ) : (
+                    <div aria-hidden className="hidden items-center gap-2 sm:flex">
+                      <span className="ui-skeleton h-7 w-20 rounded-full" />
+                      <span className="ui-skeleton h-7 w-24 rounded-full" />
+                      <span className="ui-skeleton h-7 w-28 rounded-md" />
+                    </div>
                   )}
-                  {snapshot && !services.isError && (
-                    <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
-                      <Pause size={12} aria-hidden />
-                      {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
-                    </span>
-                  )}
-                  <span className="ml-auto"><ServiceDrawerButton instrumentation /></span>
                 </div>
             </>
           )}
@@ -738,19 +875,115 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
         </Panel>
       ) : services.isPending || !data ? (
-        <Panel>
-          <div className="p-4"><Skeleton height={160} /></div>
-        </Panel>
+        <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3">
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <span className="ui-skeleton h-[116px] rounded-[var(--radius-panel)]" />
+            <span className="ui-skeleton h-[116px] rounded-[var(--radius-panel)]" />
+          </div>
+          <Panel className="px-4 py-3">
+            <Skeleton height={230} />
+          </Panel>
+          <Panel className="p-4">
+            <div className="flex flex-col gap-2.5">
+              {Array.from({ length: 8 }, (_, idx) => (
+                <span key={idx} className="ui-skeleton h-10 w-full rounded-md" />
+              ))}
+            </div>
+          </Panel>
+        </div>
       ) : (
         <>
           {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
-          {ready && <div className={`grid gap-3 ${summaryColumns}`}>
-            <ServiceStats data={data} />
+          {ready && <div className={`grid items-start gap-3 ${summaryColumns}`}>
+            <ServiceStats data={data} onPickStatus={toggleStatus} />
             {showComponents && (
               <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} />
             )}
           </div>}
+
+          {ready && (scatterPoints.length > 0 || namespaceNodes.length > 0) && (
+            <Panel className="px-4 py-3">
+              <InteractiveChartFrame
+                collapsible
+                defaultCollapsed={scatterPoints.length < 3 && (chartView === 'scatter' || namespaceNodes.length === 0)}
+                showTableToggle={false}
+                title={chartView === 'scatter' && scatterPoints.length > 0 ? t('services.stats.scatterTitle') : t('services.stats.namespaceHealth')}
+                extra={scatterPoints.length > 0 && namespaceNodes.length > 0 ? (
+                  <Segmented<'scatter' | 'treemap'>
+                    size="xs"
+                    label={t('services.stats.scatterTitle')}
+                    value={chartView}
+                    onChange={setChartView}
+                    options={[
+                      { value: 'scatter', label: t('services.stats.scatterTitle') },
+                      { value: 'treemap', label: t('services.stats.namespaceHealth') },
+                    ]}
+                  />
+                ) : undefined}
+              >
+                {chartView === 'treemap' || scatterPoints.length === 0 ? (
+                  <HierarchyTreemapChart
+                    sourceKey="services-page-namespace-health"
+                    ariaLabel={t('services.stats.namespaceHealth')}
+                    nodes={namespaceNodes}
+                    height={230}
+                    onNodeClick={key => {
+                      if (key.startsWith('ns:')) {
+                        const ns = key.slice(3);
+                        update({ namespace: ns === t('common.all') ? '' : ns });
+                        return;
+                      }
+                      const target = rows.find(item => identityKey(item) === key);
+                      if (!target) return;
+                      if (target.node_id) {
+                        const ctx = serviceContext(new URLSearchParams(params));
+                        void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
+                      } else {
+                        update({ q: target.name });
+                      }
+                    }}
+                  />
+                ) : (
+                  <QuadrantScatterChart
+                    sourceKey="services-page-scatter"
+                    ariaLabel={t('services.stats.scatterTitle')}
+                    points={scatterPoints}
+                    xName={t('services.stats.scatterP99')}
+                    yName={t('services.stats.scatterError')}
+                    xThreshold={500}
+                    yThreshold={1}
+                    xThresholdLabel="500ms"
+                    yThresholdLabel="1%"
+                    quadrantLabels={{
+                      topLeft: t('services.stats.quadrant.topLeft'),
+                      topRight: t('services.stats.quadrant.topRight'),
+                      bottomLeft: t('services.stats.quadrant.bottomLeft'),
+                      bottomRight: t('services.stats.quadrant.bottomRight'),
+                    }}
+                    quadrantTones={{
+                      topLeft: 'warn',
+                      topRight: 'bad',
+                      bottomLeft: 'ok',
+                      bottomRight: 'warn',
+                    }}
+                    xLog={scatterLogX}
+                    height={230}
+                    onPointClick={key => {
+                      const target = rows.find(item => identityKey(item) === key);
+                      if (!target) return;
+                      if (target.node_id) {
+                        const ctx = serviceContext(new URLSearchParams(params));
+                        void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
+                      } else {
+                        update({ q: target.name });
+                      }
+                    }}
+                  />
+                )}
+              </InteractiveChartFrame>
+            </Panel>
+          )}
 
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn [overflow-wrap:anywhere]">
@@ -775,18 +1008,18 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
               <EmptyState title={t('services.noMatch')} action={<Button size="sm" onClick={clearFilters}>{t('services.clearFilters')}</Button>} />
             </Panel>
           ) : (
-          <Panel className="@container overflow-hidden" footer={data.total > data.page_size && (
+          <Panel className="@container" footer={data.total > data.page_size && (
             <Pagination jump page={data.page} pageSize={data.page_size} total={data.total} onPage={n => update({ page: String(n) })} />
           )}>
             <Table density="compact" busy={services.isPlaceholderData} aria-label={t('services.table.label')} className="w-full table-fixed tabular-nums [overflow-wrap:anywhere] [&_th]:whitespace-nowrap">
-              <THead>
+              <THead className="sticky top-0 z-[1] bg-panel">
                 <Tr>
                   {sortHeader('name', t('services.table.service'), 'text-left')}
                   {sortHeader('status', t('services.table.status'), 'w-[42%] text-center @[380px]:w-36 @[800px]:w-40')}
                   {sortHeader('rps', t('services.table.requests'), 'hidden w-28 text-right @[640px]:table-cell')}
                   {sortHeader('error_rate', t('services.table.errorRate'), 'hidden w-24 text-right @[640px]:table-cell')}
                   {sortHeader('p99_seconds', t('services.table.p99'), 'hidden w-28 text-right @[640px]:table-cell')}
-                  <Th className="hidden w-36 text-left @[1000px]:table-cell">{t('services.table.trend')}</Th>
+                  <Th className="hidden w-40 pl-4 text-center @[1000px]:table-cell">{t('services.table.trend')}</Th>
                   {sortHeader('instances', t('services.table.instances'), 'hidden w-24 text-right @[800px]:table-cell')}
                   <Th className="hidden w-[15%] text-left @[1000px]:table-cell">{t('services.table.dependencies')}</Th>
                 </Tr>

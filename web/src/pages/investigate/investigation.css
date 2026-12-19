@@ -301,7 +301,7 @@
   padding-inline: 9px;
   border-radius: var(--picus-radius);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 600;
   color: var(--color-muted);
   transition: background-color var(--motion-fast), color var(--motion-fast);
 }

@@ -90,7 +90,10 @@ async function streamReply(path: string, body: object, signal: AbortSignal, onEv
       if (signal.aborted) throw error;
       return done;
     }
-    if (chunk.done) return done;
+    if (chunk.done) {
+      parser.flush();
+      return done;
+    }
     parser.push(chunk.value);
   }
 }
@@ -108,4 +111,50 @@ export function answerQuestion(conversationId: string, messageId: number, option
 /** Generates the last reply again (it failed, was stopped or hit a limit) and streams it. */
 export function retryReply(conversationId: string, options: ReplyOptions, signal: AbortSignal, onEvent: (event: StreamEvent) => void) {
   return streamReply(`/assistant/conversations/${conversationId}/retry`, options, signal, onEvent);
+}
+
+/** Restores a draft lost to route navigation when the request never started a server reply. */
+export function shouldRestoreAbortedDraft(params: {
+  manual: boolean;
+  hasSelections: boolean;
+  hasTrends: boolean;
+  replyStarted: boolean;
+  movedAway: boolean;
+  inExistingChat: boolean;
+}): boolean {
+  return (params.manual || params.hasSelections || params.hasTrends)
+    && !params.replyStarted
+    && params.movedAway
+    && params.inExistingChat;
+}
+
+/**
+ * Polls the server conversation copy until reply `messageId` stops streaming or hits a terminal
+ * status/retry cap, preventing `busy` / `sendingRef` from getting stuck on 5xx or offline faults.
+ */
+export async function settleReply<T extends { messages: { id: number; status: string }[] }>(
+  convId: string,
+  messageId: number,
+  mine: () => boolean,
+  deps: {
+    fetchPage: (id: string) => Promise<T>;
+    onPage: (page: T) => void;
+    wait?: (ms: number) => Promise<void>;
+    now?: () => number;
+  },
+): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const wait = deps.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const deadline = now() + 15_000;
+  for (let attempt = 0; attempt < 15 && mine() && now() < deadline; attempt += 1) {
+    try {
+      const page = await deps.fetchPage(convId);
+      if (!mine()) return;
+      deps.onPage(page);
+      if (!page.messages.some(message => message.id === messageId && message.status === 'streaming')) return;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status === 404 || error.status === 0 || error.status >= 500) return;
+    }
+    await wait(1000);
+  }
 }

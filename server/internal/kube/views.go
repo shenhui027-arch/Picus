@@ -98,6 +98,31 @@ type WorkloadPage struct {
 	Missing map[string]Reason `json:"missing,omitempty"`
 }
 
+// EventBucket counts Normal and Warning event occurrences within one time slice.
+type EventBucket struct {
+	Time    time.Time `json:"time"`
+	Normal  int       `json:"normal"`
+	Warning int       `json:"warning"`
+}
+
+// EventReasonCount aggregates Warning event occurrences by Reason.
+type EventReasonCount struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+}
+
+// EventSummary summarizes all cached events in the requested namespace scope.
+type EventSummary struct {
+	Buckets []EventBucket      `json:"buckets"`
+	Reasons []EventReasonCount `json:"reasons"`
+}
+
+// EventPage is the events list: a Page plus an additive summary over cached events in scope.
+type EventPage struct {
+	Page[Event]
+	Summary *EventSummary `json:"summary,omitempty"`
+}
+
 type Namespace struct {
 	Name      string    `json:"name"`
 	Phase     string    `json:"phase"` // "Active", "Terminating"

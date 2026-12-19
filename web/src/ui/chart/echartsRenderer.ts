@@ -1,6 +1,6 @@
 import { use } from 'echarts/core';
-import { SVGRenderer } from 'echarts/renderers';
+import { CanvasRenderer, SVGRenderer } from 'echarts/renderers';
 
-use(SVGRenderer);
+use([CanvasRenderer, SVGRenderer]);
 
 export { init } from 'echarts/core';

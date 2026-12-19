@@ -175,11 +175,86 @@ export function useCatalog() {
   return useQuery({ queryKey: ['actions', 'catalog'], queryFn: () => api<{ items: CatalogAction[] }>('/actions/catalog'), staleTime: Infinity });
 }
 
+export interface ApprovalDailyStat {
+  date: string;
+  pending: number;
+  approved: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  unknown: number;
+  rejected: number;
+  expired: number;
+  cancelled: number;
+}
+
+export interface ApprovalTopAction {
+  name: string;
+  count: number;
+}
+
+export interface ApprovalTopDevice {
+  device_id: number;
+  name: string;
+  count: number;
+}
+
+export interface ApprovalLatency {
+  p50_decide_ms: number | null;
+  p90_decide_ms: number | null;
+  p50_exec_ms: number | null;
+}
+
+export interface ApprovalFunnel {
+  requested: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  expired: number;
+  cancelled: number;
+  succeeded: number;
+  failed: number;
+  unknown: number;
+}
+
+export interface RiskSourceCell {
+  risk: Risk | string;
+  source: string;
+  count: number;
+  rejected_count: number;
+  expired_count: number;
+  friction_rate: number;
+}
+
+export interface ApprovalStats {
+  days: number;
+  daily: ApprovalDailyStat[];
+  by_source: Record<string, number>;
+  by_risk: Record<string, number>;
+  top_actions: ApprovalTopAction[];
+  top_devices: ApprovalTopDevice[];
+  latency: ApprovalLatency;
+  funnel?: ApprovalFunnel;
+  risk_source_matrix?: RiskSourceCell[];
+}
+
+export function useApprovalStats(days: 14 | 30 = 14, enabled = true) {
+  return useQuery({
+    queryKey: ['actions', 'approvals', 'stats', days],
+    queryFn: () => api<ApprovalStats>(`/approvals/stats?days=${days}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+}
+
 /** One page of approvals; every 2 s while a listed request is running, every 15 s otherwise. The previous page stays while the next loads. */
-export function useApprovals(scope: Scope, page: number, type: ApprovalType) {
+export function useApprovals(scope: Scope, page: number, type: ApprovalType, enabled = true) {
   return useQuery({
     queryKey: ['actions', 'approvals', scope, page, type],
     queryFn: () => api<ApprovalList>(`/approvals?scope=${scope}&page=${page}&page_size=${pageSize}${type === 'all' ? '' : `&type=${type}`}`),
+    enabled,
     placeholderData: keepPreviousData,
     refetchInterval: query => (query.state.data?.items.some(fastPoll) ? 2000 : 15_000),
   });

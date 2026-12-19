@@ -43,7 +43,7 @@ type ChannelRef struct {
 
 // Channels returns all channel references in id order.
 func (s *Service) Channels(ctx context.Context) ([]ChannelRef, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, kind, enabled FROM notify_channels ORDER BY id`)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, kind, enabled FROM notify_channels ORDER BY id LIMIT 1000`)
 	if err != nil {
 		return nil, fmt.Errorf("list channel references: %w", err)
 	}
@@ -135,7 +135,8 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 		   LEFT JOIN LATERAL (SELECT status, event, created_at, error, error_info FROM notify_deliveries
 		                       WHERE channel_id = c.id ORDER BY id DESC LIMIT 1) d ON true
 		  WHERE $1 = 0 OR c.id = $1
-		  ORDER BY c.id`, id)
+		  ORDER BY c.id
+		  LIMIT 1000`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}

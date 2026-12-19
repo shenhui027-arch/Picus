@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { incidentDetailQuery } from './detailQueries';
 import type { Coded } from '../../lib/coded';
 import type { ReportStatus } from '../investigate/api';
@@ -205,6 +205,7 @@ export function useInvestigationStatuses(incidentIds: number[]) {
     queryKey: ['investigate', 'incident', 'status', ids],
     queryFn: () => api<{ statuses: Partial<Record<number, ReportStatus>>; reasons?: Partial<Record<number, string>> }>(`/investigations/status?incident_ids=${ids.join(',')}`),
     enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
     refetchInterval: refreshMs,
     retry: false,
   });
@@ -250,6 +251,100 @@ export function useGroupAction(id: number) {
   });
 }
 
+export interface IncidentDailyPoint {
+  date: string;
+  p1: number;
+  p2: number;
+  p3: number;
+  p4: number;
+  avg_mttr_seconds: number | null;
+}
+
+export interface ServiceSummaryRow {
+  service: string;
+  total: number;
+  p1: number;
+  p2: number;
+  p3: number;
+  p4: number;
+}
+
+export interface AlertStormPoint {
+  date: string;
+  triggered: number;
+  suppressed: number;
+  cycles: number;
+}
+
+export interface NoisyRuleRow {
+  rule: string;
+  incidents: number;
+  triggers: number;
+  suppressed: number;
+}
+
+export interface IncidentFunnel {
+  generations: number;
+  cycles: number;
+  incidents: number;
+  fault_groups: number;
+  investigated: number;
+  human_confirmed: number;
+  postmortems: number;
+}
+
+export interface StormHeatmapCell {
+  dow: number;
+  hour: number;
+  count: number;
+}
+
+export interface FlappingRuleRow {
+  rule: string;
+  avg_trigger_count: number;
+  suppressed_ratio: number;
+  incident_count: number;
+}
+
+export interface ShadowRuleRow {
+  rule: string;
+  firings: number;
+  median_duration_seconds: number | null;
+}
+
+export interface IncidentSummary {
+  days: number;
+  timezone: string;
+  window_start: string;
+  total: number;
+  resolved_total: number;
+  avg_mttr_seconds: number | null;
+  daily: IncidentDailyPoint[];
+  by_status: Record<string, number>;
+  by_investigation_status: Record<string, number>;
+  top_services: ServiceSummaryRow[];
+  alerts_daily: AlertStormPoint[];
+  top_rules: NoisyRuleRow[];
+  funnel?: IncidentFunnel;
+  storm_heatmap?: StormHeatmapCell[];
+  flapping_rules?: FlappingRuleRow[];
+  shadow_rules?: ShadowRuleRow[];
+}
+
+export type SummaryDays = 7 | 14 | 30;
+
+export function useIncidentSummary(days: SummaryDays, enabled = true) {
+  return useQuery({
+    queryKey: ['incidents', 'summary', days],
+    queryFn: () => api<IncidentSummary>(`/incidents/summary?days=${days}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
+  });
+}
+
 /** Whether the platform has an alert webhook token; without it every alert from Alertmanager is rejected. */
 export function useIngestStatus() {
   return useQuery({
@@ -264,7 +359,12 @@ export function useIncident(id: string) {
   const client = useQueryClient();
   const detail = useQuery({
     ...incidentDetailQuery(id),
-    refetchInterval: refreshMs,
+    refetchInterval: query => {
+      const status = query.state.data?.incident.status;
+      if (status === 'closed') return false;
+      if (status === 'resolved') return 60_000;
+      return refreshMs;
+    },
   });
   const previous = useRef<IncidentDetail | undefined>(undefined);
   useEffect(() => {

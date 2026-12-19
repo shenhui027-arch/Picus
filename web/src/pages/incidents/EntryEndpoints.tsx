@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, FactList } from '../../../packages/ui/src/detail.js';
+import { HorizontalBarChart } from '../../ui';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { fetchApmCoverage, fetchApmEndpoints, type ApmCoverage, type ApmRedRow, type ApmServiceSelector } from '../telemetry/apmApi';
 import type { ImpactEntry } from './api';
@@ -100,6 +101,33 @@ function EndpointComparison({ entry, start }: Props) {
       {rows.length > 0 && (
         <>
           <p className="my-1 text-muted">{t('group.endpoints.hint')} {t('group.red.estimateNote')}</p>
+          {(() => {
+            const deltaItems = rows
+              .filter(r => r.change !== null)
+              .sort((a, b) => Math.abs(b.change!.failures) - Math.abs(a.change!.failures))
+              .slice(0, 8)
+              .map(r => {
+                const delta = r.change!.failures;
+                return {
+                  key: r.name,
+                  label: r.name,
+                  value: delta,
+                  tone: delta > 0 ? ('bad' as const) : delta < 0 ? ('ok' as const) : ('neutral' as const),
+                  detail: `${signed(delta)} (${t('group.red.points', { value: signed(r.change!.points) })})`,
+                };
+              });
+            return deltaItems.length > 0 ? (
+              <div className="my-2">
+                <HorizontalBarChart
+                  sourceKey={`incident-endpoints-${entry.node_id ?? selector.service}-${start}`}
+                  ariaLabel={t('charts.endpointDelta')}
+                  title={t('charts.endpointDelta')}
+                  items={deltaItems}
+                  onItemClick={name => select(selected === name ? undefined : name)}
+                />
+              </div>
+            ) : null;
+          })()}
           <ComparisonTable aria-label={t('group.endpoints.title')} metric={t('group.endpoints.endpoint')}
             before={heading(t('group.red.before'))} after={heading(t('group.red.after'))}
             change={heading(t('group.red.change'))} missing={missing}

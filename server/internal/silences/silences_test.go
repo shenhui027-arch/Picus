@@ -3,6 +3,8 @@ package silences
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -223,5 +225,20 @@ func TestExpire(t *testing.T) {
 	}
 	if refreshes != 1 {
 		t.Fatalf("expire triggered %d suppression refreshes, want 1 for the successful expiry", refreshes)
+	}
+}
+
+type structuredRejectErr struct{ detail string }
+
+func (e structuredRejectErr) Error() string  { return alertmanager.ErrRejected.Error() }
+func (e structuredRejectErr) Detail() string { return e.detail }
+
+func TestRejectedDetailStructuredAndJoined(t *testing.T) {
+	if got := rejectedDetail(structuredRejectErr{detail: "structured matcher error"}); got != "structured matcher error" {
+		t.Fatalf("structured detail = %q", got)
+	}
+	joined := errors.Join(errors.New("member 1 down"), fmt.Errorf("%w: bad matcher", alertmanager.ErrRejected))
+	if got := rejectedDetail(joined); got != "bad matcher" {
+		t.Fatalf("joined detail = %q, want bad matcher", got)
 	}
 }

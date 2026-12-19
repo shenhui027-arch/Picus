@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -24,10 +26,12 @@ import {
   SelectValue,
   Switch,
   Tooltip,
+  useKept,
 } from '../../../ui';
 import { reasonText } from '../format';
 import type { MapStatus, MapView } from './api';
-import { ArchExportDialog } from './ArchExportDialog';
+
+const ArchExportDialog = lazy(() => import('./ArchExportDialog').then(m => ({ default: m.ArchExportDialog })));
 import {
   buildArchModel,
   layoutArch,
@@ -1418,6 +1422,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
     selectedSystem === 'all'
       ? t('arch.exportGlobal')
       : (map.systems.find(s => s.id === selectedSystem)?.name ?? t('arch.exportGlobal'));
+  const exportMounted = useKept(exportOpen || null);
 
   return (
     <ArchLabelsContext.Provider value={labels}>
@@ -1802,15 +1807,19 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
           </div>
         </div>
 
-        <ArchExportDialog
-          open={exportOpen}
-          onOpenChange={setExportOpen}
-          map={map}
-          selectedSystem={selectedSystem}
-          scopeLabel={currentScopeLabel}
-          initialStatus={showStatus}
-          initialProtocols={showProtocols}
-        />
+        {exportMounted && (
+          <Suspense fallback={null}>
+            <ArchExportDialog
+              open={exportOpen}
+              onOpenChange={setExportOpen}
+              map={map}
+              selectedSystem={selectedSystem}
+              scopeLabel={currentScopeLabel}
+              initialStatus={showStatus}
+              initialProtocols={showProtocols}
+            />
+          </Suspense>
+        )}
       </div>
     </ArchLabelsContext.Provider>
   );

@@ -1,7 +1,9 @@
 node_modules/
 web/dist/
+web/**/dist/
 web/picus-ui-*.tgz
 web/ui-preview/
+web/debug.log
 server/internal/web/dist/*
 !server/internal/web/dist/.gitkeep
 .vite/
@@ -13,12 +15,17 @@ server/internal/web/dist/*
 .env.local
 data/
 bin/
-dist/
+/dist/
+/_dist/
 rageval-out*
 chunkeval-out*
 eval-results/
 eval-cases/
 .evaltmp/
+tools/fakeembed/fakeembed
+tools/fakeim/fakeim
+tools/fakellm/fakellm
+tools/fakemcp/fakemcp
 # Sample machines for the Edge host probes carry their own bin/ and sbin/ trees.
 !server/internal/edge/testdata/hosts/**/bin/
 

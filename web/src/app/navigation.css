@@ -24,7 +24,7 @@
   padding-left: 5px;
   gap: 9px;
   font-size: 20px;
-  font-weight: 670;
+  font-weight: 600;
   letter-spacing: -.025em;
   color: var(--color-fg);
 }
@@ -35,7 +35,7 @@
   flex-shrink: 0;
   width: var(--control-height);
   height: var(--control-height);
-  border-radius: 7px;
+  border-radius: var(--picus-radius);
   color: var(--color-dim);
 }
 .nav-brand .nav-fold { position: absolute; right: 0; }
@@ -51,7 +51,7 @@
 }
 .nav-link, .nav-group, .nav-action, .nav-profile {
   min-height: var(--nav-size);
-  border-radius: 8px;
+  border-radius: 6px;
   color: var(--color-muted);
   font-size: 14px;
   line-height: 20px;
@@ -87,7 +87,7 @@
 }
 .nav-search kbd {
   padding-inline: 5px;
-  border-radius: 5px;
+  border-radius: var(--picus-radius);
   border: 1px solid var(--color-line);
   background: var(--color-panel);
 }
@@ -106,7 +106,7 @@
   margin: 21px 11px 7px;
   color: var(--color-dim);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
 }
@@ -138,16 +138,17 @@
 .nav-expand:hover { color: var(--color-fg); background: var(--color-line); }
 .nav-group[data-ancestor] .nav-link, .nav-link:hover > svg { color: var(--color-fg); }
 .nav-link[aria-current], .nav-link[data-active], .nav-group[data-active], .nav-assistant[data-active] {
-  background: var(--picus-nav-active);
-  color: var(--picus-nav-on-active);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent-fg) 18%, transparent);
   font-weight: 600;
 }
-.nav-group[data-active] .nav-link { background: transparent; color: inherit; font-weight: 600; }
+.nav-group[data-active] .nav-link { background: transparent; box-shadow: none; color: inherit; font-weight: 600; }
 .nav-group[data-ancestor] .nav-link > svg { color: var(--color-accent-fg); }
 .nav-link:is([aria-current], [data-active]) > svg, .nav-group[data-active] .nav-link > svg,
 .nav-assistant[data-active] svg, .nav-assistant[data-active] kbd, .nav-group[data-active] .nav-expand:not(:hover),
 :is(.nav-link[aria-current], .nav-link[data-active], .nav-group[data-active]) .nav-count:is(:not([data-tone]), [data-tone=muted]) {
-  color: var(--picus-nav-on-active);
+  color: var(--color-accent-text);
 }
 .nav-count {
   flex-shrink: 0;
@@ -155,7 +156,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--color-dim);
-  font-weight: 450;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .nav-count[data-tone=bad] { background-color: var(--color-bad-soft); color: var(--color-bad-text); }
@@ -164,7 +165,7 @@
 .nav-count[data-tone]:not([data-tone=muted], [data-dot]) {
   min-width: 20px;
   padding-inline: 5px;
-  border-radius: 6px;
+  border-radius: var(--picus-radius);
   text-align: center;
   font-weight: 600;
 }
@@ -187,7 +188,7 @@
 .nav-popover, .nav-account-menu {
   width: min(252px, calc(100vw - 24px));
   overflow-y: auto;
-  border-radius: var(--radius-panel);
+  border-radius: 8px;
   border-color: var(--color-line);
   padding: 6px;
   box-shadow: var(--shadow-float);
@@ -215,12 +216,17 @@
 .nav-password-notice {
   flex-wrap: wrap;
   gap: 3px 10px;
-  padding: 8px var(--page-gutter);
+  padding: 7px var(--page-gutter);
   color: var(--color-warn);
-  background: color-mix(in srgb, var(--color-warn-soft) 72%, var(--color-bg));
-  border-bottom: 1px solid color-mix(in srgb, var(--color-warn) 24%, transparent);
+  background: color-mix(in srgb, var(--color-warn-soft) 58%, var(--color-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--color-warn) 20%, transparent);
   font-size: 13px;
   line-height: 20px;
+}
+:root:not([data-theme='light']) .nav-password-notice {
+  color: var(--color-muted);
+  background: color-mix(in srgb, var(--color-warn-soft) 30%, var(--color-panel));
+  border-bottom-color: color-mix(in srgb, var(--color-warn) 14%, var(--color-line));
 }
 
 /* The combobox owns focus. Selection follows the keyboard or actual pointer movement. */
@@ -236,7 +242,7 @@
   max-height: 80dvh;
   overflow: hidden;
   border: 1px solid var(--color-line-strong);
-  border-radius: 16px;
+  border-radius: 8px;
   background: var(--color-panel);
   box-shadow: var(--shadow-modal);
   outline: none;
@@ -250,7 +256,7 @@
   padding: 8px 11px 5px;
   font-size: 12px;
   line-height: 18px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--color-dim);
 }
 .command-heading span { font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -258,23 +264,25 @@
   width: 100%;
   min-height: calc(var(--row-height) - 4px);
   gap: 12px;
-  border-radius: 8px;
+  border-radius: var(--picus-radius);
   padding-inline: 11px;
   color: var(--color-muted);
   font-size: 14px;
   text-align: left;
 }
 .command-option svg { flex-shrink: 0; }
-.command-option[aria-selected="true"] { color: var(--color-accent-text); background: var(--color-accent-soft); font-weight: 550; }
+.command-option[aria-selected="true"] { color: var(--color-accent-text); background: var(--color-accent-soft); font-weight: 500; }
 .command-option[aria-selected="false"] svg:last-child { visibility: hidden; }
 .command-path {
   max-width: 40%;
+  flex-shrink: 0;
   color: var(--color-dim);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 12px;
   font-weight: 400;
+  text-align: right;
 }
 .command-option[aria-selected="true"] .command-path { color: inherit; }
 .command-footer {
@@ -303,10 +311,10 @@
   .workspace-nav, .nav-password-notice, .nav-mobile { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-nav { transition: width var(--motion-slow) var(--ease-smooth); }
-  .nav-copy { transition: opacity var(--motion-base) var(--ease-smooth) 80ms; }
+  .workspace-nav { transition: width 220ms var(--ease-smooth); }
+  .nav-copy { transition: opacity 220ms var(--ease-smooth) 60ms; }
   .workspace-nav[data-folded] .nav-copy { transition-delay: 0ms; }
-  .nav-expand svg { transition: transform var(--motion-base) var(--ease-smooth); }
+  .nav-expand svg { transition: transform 220ms var(--ease-smooth); }
   .nav-brand svg, .nav-link, .nav-group, .nav-action, .nav-fold, .nav-profile, .nav-expand, .command-option {
     transition-property: opacity, color, background-color, border-color;
     transition-duration: var(--motion-fast);

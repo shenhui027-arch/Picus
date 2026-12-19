@@ -227,5 +227,20 @@
     "ok": "通过",
     "unavailable": "本机不可用",
     "failed": "失败"
+  },
+  "charts": {
+    "dailyTrend": "每日变更运行趋势",
+    "modeBreakdown": "审批方式",
+    "avgDuration": "平均耗时",
+    "active": "进行中",
+    "other": "其他",
+    "loadedScope": "统计范围：当前已加载 {{count}} 条运行",
+    "funnel": {
+      "title": "变更生命周期漏斗",
+      "created": "已发起",
+      "prechecked": "通过前提检查",
+      "executed": "进入执行",
+      "failedOrRollback": "失败 / 回滚"
+    }
   }
 }

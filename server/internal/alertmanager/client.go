@@ -39,10 +39,13 @@ type Client struct {
 }
 
 // requestTimeout bounds one call to one address.
-const requestTimeout = 10 * time.Second
+const (
+	requestTimeout   = 10 * time.Second
+	maxResponseBytes = 8 << 20
+)
 
 func New(sources Sources, peers []string) *Client {
-	return &Client{sources: sources, peers: peers, http: &http.Client{CheckRedirect: httpapi.NoRedirect}}
+	return &Client{sources: sources, peers: peers, http: httpapi.NewSafeClient(requestTimeout)}
 }
 
 // Address is one Alertmanager to call: its base URL (no trailing slash) and Authorization header.
@@ -379,8 +382,12 @@ func (c *Client) request(ctx context.Context, address Address, method, endpoint 
 		return status, addressError(fmt.Errorf("HTTP %d: %s", status, detail))
 	}
 	if result != nil {
-		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+		limit := &io.LimitedReader{R: resp.Body, N: maxResponseBytes + 1}
+		if err := json.NewDecoder(limit).Decode(result); err != nil {
 			return status, addressError(err)
+		}
+		if limit.N <= 0 {
+			return status, addressError(fmt.Errorf("alertmanager response exceeds %d bytes", maxResponseBytes))
 		}
 	}
 	return status, nil

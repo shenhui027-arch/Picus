@@ -247,10 +247,14 @@ function UnmergedAlertRow({ alert, timezone, arrived, gone, onGone }: {
   );
 }
 
-function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timezone: string | undefined }) {
+function ResolvedIncidentRow({ incident, timezone, maxDuration }: { incident: Incident; timezone: string | undefined; maxDuration: number }) {
+  const { t } = useTranslation('home');
   const { t: ti } = useTranslation('incidents');
   const title = incidentTitle(incident, ti);
   const resolvedAt = incident.resolved_at ?? incident.closed_at ?? incident.last_seen_at;
+  const durationMs = Math.max(0, incidentDuration(incident));
+  const durationText = formatDuration(durationMs);
+  const ratio = maxDuration > 0 ? Math.max(4, Math.min(100, (durationMs / maxDuration) * 100)) : 0;
 
   return (
     <li className="group border-t border-panel-2 first:border-t-0">
@@ -273,8 +277,19 @@ function ResolvedIncidentRow({ incident, timezone }: { incident: Incident; timez
             {incident.service}
           </span>
         )}
-        <span className="hidden min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted @[420px]:inline">
-          {formatDuration(incidentDuration(incident))}
+        <span
+          className="hidden items-center gap-1.5 @[420px]:inline-flex"
+          title={t('charts.durationBar', { duration: durationText })}
+        >
+          <span aria-hidden className="h-1.5 w-14 overflow-hidden rounded-full bg-panel-2">
+            <span
+              className="block h-full rounded-full bg-accent/65"
+              style={{ width: `${ratio}%` }}
+            />
+          </span>
+          <span className="min-w-[3.75rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted">
+            {durationText}
+          </span>
         </span>
         <Ago at={resolvedAt} timezone={timezone} className="min-w-[4.5rem] shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted" />
       </Link>
@@ -290,10 +305,11 @@ export function RecentResolved() {
     .map(group => group.members.find(member => member.id === group.primary_id) ?? group.members[0])
     .filter(Boolean);
   if (!recent.length) return null;
+  const maxDuration = Math.max(0, ...recent.map(item => Math.max(0, incidentDuration(item))));
   return (
     <HomePanel className="watch-recent" scrollHeight="fill" title={t('current.recentResolved')} warning={resolved.isError ? t('stale') : undefined}
       action={<Link to="/incidents?status=resolved" className={panelLink}>{t('current.viewResolved')}</Link>}>
-      <ul>{recent.map(item => <ResolvedIncidentRow key={item.id} incident={item} timezone={timezone} />)}</ul>
+      <ul>{recent.map(item => <ResolvedIncidentRow key={item.id} incident={item} timezone={timezone} maxDuration={maxDuration} />)}</ul>
     </HomePanel>
   );
 }
@@ -316,7 +332,7 @@ export function CurrentPanel({ status }: { status: Situation }) {
             <span className="font-medium">{rows.length ? t('current.unmergedTitle') : t('current.hiddenFiring', { count: alerts })}</span>
             <Link to="/incidents?view=alerts" className={panelLink}>{t('alerts.viewAll')}</Link>
           </div>
-          <ul className="max-h-64 overflow-y-auto">
+          <ul className="watch-unmerged-list">
             {rows.map(({ item, key, gone }) => (
               <UnmergedAlertRow key={key} alert={item} timezone={timezone} arrived={arrived(item.id)} gone={gone} onGone={() => done(key)} />
             ))}

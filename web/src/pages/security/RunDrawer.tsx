@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, Drawer, EmptyState, SkeletonRows, Spinner, Swap, Tooltip, useKept, type Tone } from '../../ui';
+import { Badge, Button, Drawer, EmptyState, HorizontalBarChart, LegendItem, SkeletonRows, Spinner, StackBar, Swap, Tooltip, useKept, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { isRunActive, useRun, type RunDetail, type RunDevice, type RunStatus } from './api';
 import { detailText, formatActualMs, formatRunDuration, scanTone, skipReasonText, useRuleText } from './parts';
@@ -100,7 +100,30 @@ function DeviceRow({ device }: { device: RunDevice }) {
 function RunBody({ detail, placeholder }: { detail: RunDetail; placeholder: boolean }) {
   const { t } = useTranslation('security');
   const active = isRunActive(detail);
-  const devices = detail.devices ?? [];
+  const devices = useMemo(() => detail.devices ?? [], [detail.devices]);
+
+  const statusSegments = useMemo<ChartSegment[]>(() => {
+    const counts = new Map<string, number>();
+    for (const d of devices) counts.set(d.status, (counts.get(d.status) ?? 0) + 1);
+    return (['ok', 'edge_outdated', 'offline', 'failed', 'pending'] as const)
+      .map(st => ({ value: counts.get(st) ?? 0, tone: scanTone[st], label: t(`scan.${st}`) }))
+      .filter(seg => seg.value > 0);
+  }, [devices, t]);
+
+  const durationItems = useMemo(
+    () =>
+      [...devices]
+        .filter(d => d.duration_ms > 0)
+        .sort((a, b) => b.duration_ms - a.duration_ms)
+        .slice(0, 12)
+        .map(d => ({
+          key: String(d.device_id),
+          label: d.device_name || `#${d.device_id}`,
+          value: Number((d.duration_ms / 1000).toFixed(2)),
+          tone: scanTone[d.status],
+        })),
+    [devices],
+  );
 
   return (
     <div
@@ -146,13 +169,36 @@ function RunBody({ detail, placeholder }: { detail: RunDetail; placeholder: bool
       ) : devices.length === 0 ? (
         <p className="m-0 rounded-[10px] border border-line px-4 py-3 text-[13px] text-muted">{t('runs.noDevices')}</p>
       ) : (
-        <section className="overflow-hidden rounded-[10px] border border-line">
-          <ul className="m-0 list-none p-0">
-            {devices.map(device => (
-              <DeviceRow key={device.device_id} device={device} />
-            ))}
-          </ul>
-        </section>
+        <>
+          <section className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/30 px-4 py-3">
+            {statusSegments.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted">{t('charts.deviceStatus')}</span>
+                <StackBar subject={t('charts.deviceStatus')} segments={statusSegments} className="h-2" />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                  {statusSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                </div>
+              </div>
+            )}
+            {devices.length >= 3 && durationItems.length > 0 && (
+              <HorizontalBarChart
+                sourceKey={`security-run-devices-${detail.id}`}
+                title={t('charts.deviceDuration')}
+                ariaLabel={t('charts.deviceDuration')}
+                items={durationItems}
+                unit="s"
+                height={Math.max(140, Math.min(260, durationItems.length * 26 + 24))}
+              />
+            )}
+          </section>
+          <section className="overflow-hidden rounded-[10px] border border-line">
+            <ul className="m-0 list-none p-0">
+              {devices.map(device => (
+                <DeviceRow key={device.device_id} device={device} />
+              ))}
+            </ul>
+          </section>
+        </>
       )}
     </div>
   );

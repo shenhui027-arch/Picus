@@ -265,7 +265,10 @@
     "change_run_group_ended": "技能執行整組審批結束",
     "change_run_eligibility": "更新整組審批資格",
     "change_run_status": "技能執行狀態變化",
-    "change_run_step": "技能執行步驟變化"
+    "change_run_step": "技能執行步驟變化",
+    "investigation_steer": "向調查傳送線索",
+    "assistant_steer": "向對話傳送補充",
+    "telemetry_capabilities_refresh": "重新整理可觀測能力"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"
@@ -295,5 +298,31 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能"
+  },
+  "summary": {
+    "title": "操作分佈與趨勢",
+    "collapse": "收起審計統計",
+    "expand": "展開審計統計",
+    "histogramTitle": "按模組操作頻率",
+    "topActors": "高頻操作者",
+    "topActions": "高頻動作",
+    "topSources": "高頻來源地址",
+    "clickToFilter": "點選篩選",
+    "otherModule": "其他模組",
+    "empty": "當前範圍內暫無審計記錄",
+    "allUses30d": "圖表視窗：最近 30 天",
+    "localFallback": "基於當前已載入全部記錄本地彙總",
+    "truncated": "共 {{total}} 條，圖表僅統計最近 50,000 條",
+    "activityHeatmap": "7×24 審計活躍熱力圖",
+    "actorModuleMatrix": "操作者 × 模組 矩陣",
+    "weekdays": {
+      "mon": "週一",
+      "tue": "週二",
+      "wed": "週三",
+      "thu": "週四",
+      "fri": "週五",
+      "sat": "週六",
+      "sun": "週日"
+    }
   }
 }

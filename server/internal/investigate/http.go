@@ -24,6 +24,7 @@ var severities = []string{"P1", "P2", "P3", "P4"}
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/investigations"
 	r.Handle("GET "+base+"/status", "viewer", m.statuses)
+	r.Handle("GET "+base+"/analytics", "viewer", m.getAnalytics)
 	r.Handle("GET "+base+"/settings", "viewer", m.getSettings)
 	r.Handle("GET "+base+"/tools", "viewer", m.listTools)
 	r.Handle("PUT "+base+"/settings", "admin", m.putSettings)
@@ -99,7 +100,7 @@ func (m *Module) steer(w http.ResponseWriter, r *http.Request, user auth.User) {
 		who = user.Username
 	}
 	note := SteerNote{At: time.Now(), Who: who, Text: content}
-	kept, full, err := m.keepSteer(r.Context(), id, note)
+	kept, full, err := m.keepSteer(r.Context(), id, user, note)
 	switch {
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
@@ -447,6 +448,7 @@ func (m *Module) getSettings(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	settings.ReportLanguage = m.language
 	httpapi.WriteJSON(w, http.StatusOK, settings)
 }
 
@@ -520,6 +522,7 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	settings.ReportLanguage = m.language
 	httpapi.WriteJSON(w, http.StatusOK, settings)
 }
 

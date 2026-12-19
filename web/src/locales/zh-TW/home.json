@@ -24,7 +24,19 @@
     "rate": "請求 / 秒",
     "assets": "檢視資產",
     "online": "線上",
-    "good": "{{ok}} / {{total}} 正常"
+    "good": "{{ok}} / {{total}} 正常",
+    "loopTitle": "閉環待辦",
+    "review": "AI 待複核",
+    "approvals": "審批待辦",
+    "restarts": "24h 重啟",
+    "securityHigh": "高危安全",
+    "changesFallbackTitle": "事件與變更脈衝",
+    "changesAxis": "變更",
+    "incidentsAxis": "事件",
+    "noTrafficFallback": "未接入流量指標，當前展示近 7 天變更趨勢與事件標記",
+    "markIncident": "故障",
+    "markChange": "變更",
+    "markRestart": "重啟"
   },
   "title": "值班概覽",
   "situation": {
@@ -397,5 +409,20 @@
     "unconfirmed": "未配置 Alertmanager，外部告警覆蓋未知",
     "affected": "{{kind}}異常 {{count}}",
     "assets": "資產存在異常，暫無活動事件記錄"
+  },
+  "charts": {
+    "changesTrend": "近 7 天變更趨勢",
+    "changesFallback": "統計範圍：當前已載入的變更記錄",
+    "changesUnavailable": "當前僅展示已載入變更明細，完整趨勢彙總暫不可用",
+    "series": {
+      "action": "操作",
+      "workflow": "工作流",
+      "config": "配置",
+      "failed": "失敗"
+    },
+    "severityMix": "級別分佈",
+    "todoMix": "待辦構成",
+    "assetHealth": "資產健康分佈",
+    "durationBar": "持續時長 {{duration}}"
   }
 }

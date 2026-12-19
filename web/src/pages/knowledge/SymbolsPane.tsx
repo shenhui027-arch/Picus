@@ -234,9 +234,10 @@ function Lookup({ at, name, onBack }: { at: CodeAt; name: string; onBack: () => 
 export function SymbolsPane({ at, symbol, onSymbol }: { at: CodeAt; symbol: string | null; onSymbol: (name: string | null) => void }) {
   const symbols = useFileSymbols(at.repo, at.commit, at.path);
   const items = symbols.data?.symbols ?? [];
-  if (symbol === null && symbols.isSuccess && items.length === 0) return null;
+  const noGraph = symbols.error instanceof ApiError && (symbols.error.code === 'knowledge.graph_not_built' || symbols.error.code === 'knowledge.graph_stale');
+  if (symbol === null && ((symbols.isSuccess && items.length === 0) || noGraph)) return null;
   return (
-    <aside className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-panel p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:overscroll-contain">
+    <aside className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-panel p-2 lg:max-h-full lg:overflow-y-auto lg:overscroll-contain">
       {symbol !== null ? (
         <Lookup at={at} name={symbol} onBack={() => onSymbol(null)} />
       ) : symbols.isPending ? (

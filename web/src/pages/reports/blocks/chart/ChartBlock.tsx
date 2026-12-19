@@ -1,5 +1,5 @@
 import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useColorMode, usePaletteKey } from '../../../../ui/useColorMode';
 import { useTimezone } from '../../../../lib/session';
@@ -171,6 +171,19 @@ export default function ChartBlock({
     return { compiled: option, lineVisuals: visuals, theme: rt };
   }, [colorMode, palette, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
 
+  const mergedTimeSelection = useMemo(
+    () => (timeSelection && compiled ? { ...timeSelection, categories: compiled.timeCategories } : undefined),
+    [timeSelection, compiled],
+  );
+  const handleMark = useCallback(
+    (series: number, index: number, type: string | undefined, shift: boolean) => {
+      if (!onMark || !compiled?.sourceRows) return;
+      const rows = compiled.sourceRows(series, index, type);
+      if (rows?.length) onMark(rows, shift);
+    },
+    [onMark, compiled],
+  );
+
   if (!compiled) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
@@ -315,11 +328,8 @@ export default function ChartBlock({
         <>
           <EChart
             scatterSelection={scatterSelection}
-            timeSelection={timeSelection && { ...timeSelection, categories: compiled.timeCategories }}
-            onMark={onMark && compiled.sourceRows && ((series, index, type, shift) => {
-              const rows = compiled.sourceRows?.(series, index, type);
-              if (rows?.length) onMark(rows, shift);
-            })}
+            timeSelection={mergedTimeSelection}
+            onMark={onMark && compiled.sourceRows ? handleMark : undefined}
             {...selection}
             option={compiled.option}
             height={compiled.height}

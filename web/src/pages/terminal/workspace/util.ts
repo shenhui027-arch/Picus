@@ -1,4 +1,4 @@
-import { formatNumber } from '../../../lib/format';
+export { formatBytes } from '../../../lib/format';
 
 /** The clipboard's text, or null when the browser does not let the page read it. */
 export async function readText(): Promise<string | null> {
@@ -8,15 +8,4 @@ export async function readText(): Promise<string | null> {
   } catch {
     return null;
   }
-}
-
-const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-
-/** 1024-based, one decimal under 10: "812 B", "4.2 MiB", "120 MiB". */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  let index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  let value = bytes / 1024 ** index;
-  if (value >= 1023.95 && index < units.length - 1) { index += 1; value /= 1024; }
-  return `${index === 0 ? formatNumber(value) : formatNumber(value, { maximumFractionDigits: value < 10 ? 1 : 0 })} ${units[index]}`;
 }

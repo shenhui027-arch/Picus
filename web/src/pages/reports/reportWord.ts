@@ -1,5 +1,5 @@
 import { REPORT_PALETTE } from './layoutTokens';
-import { formatPercent } from '../../lib/format';
+import { escapeXml, formatPercent } from '../../lib/format';
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 import {
@@ -1834,15 +1834,6 @@ export async function buildReportDocx(doc: ReportDoc, options: WordExportOptions
   });
 
   return docx.Packer.toBlob(document);
-}
-
-function escapeXml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function renderTopologyToSvg(

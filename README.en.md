@@ -8,7 +8,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
 **When an alert fires, AI follows the topology, gathers evidence, and puts "root cause, evidence, and what is still missing" in front of you. Conclusions are confirmed manually; actions are approved manually.**
 
-[![version](https://img.shields.io/badge/version-v0.1.1-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1)
+[![version](https://img.shields.io/badge/version-v0.1.3-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3)
 [![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -26,7 +26,7 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 ![Incident detail: root-cause report, candidates, refutation attempt and numbered evidence; the top right shows duration, tool calls and tokens](docs/images/en/incident.png)
 
 > [!NOTE]
-> Picus v0.1.1 is released, with the platform and the Edge both at 0.1.1: reports became pages you can export and paste into a deck, the topology has call-flow and layer views, latency incidents get transport-layer evidence, and the real-model replay pass rate rose from 68.6% to 84.3%. See the [changelog](CHANGELOG.md) and the [release packages](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1). The UI comes in Simplified Chinese, Traditional Chinese and English. The product documents under `docs/` are currently in Simplified Chinese, and the report and chat text in the screenshots is model output in Chinese.
+> Picus's latest official release is **v0.1.3** (platform and Edge both at `0.1.3`, with `0.1.4-rc` development active on the main branch): real-model replay pass rate reached **95.8%** (42/42 root-cause hits), running investigations live-merge newly grouped events with an algorithm-only fallback report when models are unavailable, topology adds Architecture (with edit mode), Call-path, and Deployment views, Edge merges per machine with in-container RTT sampling, and recent releases added change-to-skill distillation, anomaly-detection rule packs (periodic baseline + slow growth), trace flame graphs, and cross-host terminal workspaces (60s reconnect and broadcast input). See the [changelog](CHANGELOG.md) and [releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3). The UI comes in Simplified Chinese, Traditional Chinese and English. The product documents under `docs/` are currently in Simplified Chinese, and the report and chat text in the screenshots is model output in Chinese.
 
 ## From alert to fix
 
@@ -58,7 +58,7 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 - **Four sources, fused automatically**: the trace service graph, Edge reports (processes, listening ports, connections, LLDP, ARP, containers), SNMP and Kubernetes. When traces and the Edge see the same middleware, it becomes one node.
 - **Disconnects show immediately**: a link not seen within its source's freshness window turns into a grey dashed line marked offline. When the source itself cannot be read (Edge offline, query failed) it is marked "cannot confirm", not falsely disconnected.
 - **Blast radius**: look at upstream and downstream from any node; the node panel jumps to metrics, logs and traces, and links that carry traffic show the "last traffic" time.
-- **Two views, one data set**: the call-flow view lays out services left to right along call direction, to see who calls whom; the layer view bands nodes by host and layer, to see where services, middleware and workloads run. Applications get grouping frames, health has three levels (healthy, abnormal, cannot confirm), and isolated components with no calls are folded away. Both views draw the impact path from the same computation, so switching views never gives two answers.
+- **Multiple views, one data set**: offers Architecture (with edit mode to drag, rename, hide, merge, and group into apps), Call-path, and Deployment views. Health has three levels (healthy, abnormal, cannot confirm), and isolated components with no calls can be folded away. Every view draws the impact path from the same computation, so switching views never gives two answers.
 - **Vendor profiles**: devices found by SNMP / LLDP are classified by built-in vendor profiles, extensible on site under `catalog.d/snmp-profiles/`.
 
 ### AI investigation: alert fusion + RCA algorithm + multiple specialist agents
@@ -73,7 +73,7 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 - **Regression-testable**: `picus eval` replays 12 built-in simulated scenarios and exported real investigations, so you can regression-test investigation quality after changing prompts or models.
 - **Transport-layer evidence for latency incidents**: when a latency alert arrives, the system automatically runs the read-only script shipped with the "interface latency" skill and samples TCP RTT on the caller, the receiver or the proxy hop. The Edge records the RTT of every link each minute, and the investigation judges by **sustained deviation** from that same link's minute-by-minute history before the fault, not by a single glance; aggregates across peers or ports are only supporting evidence. When the caller is invisible inside a container, sampling moves to the receiver; a primary and its standby proxy are sampled on the same instance. In acceptance, F-07 (300 ms of MySQL network latency) was judged correctly.
 - **Evidence gathering by scripts, not by prompt reminders**: diagnostic steps the model tended to skip became skill scripts that run automatically on conditions. Built-in skill scripts on the Edge are allowed by default through a SHA-256 allow-list (only built-in read-only scripts with a matching hash run); custom scripts still need `--allow-skill-scripts`.
-- **Quality in numbers**: on the 17-question real-model replay the pass rate went from 68.6% to 84.3% and the root-cause hit rate from 72% to 87%. Time-series evidence marks data gaps and forbids inferring across a gap; alerts that join a fault group while it is being investigated are passed to the running investigation.
+- **Quality in numbers**: on the 17-question real-model replay the pass rate rose from 84.3% to 95.8% with 42/42 root-cause hits, and tools load on demand via `search_tools`. Time-series evidence marks data gaps and forbids inferring across a gap; alerts that join a fault group while it is being investigated are passed to the running investigation, and when models are unavailable an algorithm-only report is still produced.
 
 ### Page artifacts: a report is a page, and exporting it is paste-ready for a deck
 
@@ -173,7 +173,7 @@ Every main page is described in the [product tour](docs/product-tour.en.md). The
 
 ## Supported components and versions
 
-The Edge native read-only skill tools cover **33 component catalogs and 510 read-only operations** (including derivatives such as MariaDB, Percona, Valkey and OpenSearch). The versions below are those on which **every variant was run against a real container and passed**; components and versions that were not tested are not listed; SQL Server, Oracle, MongoDB, etcd and RocketMQ, new in v0.1.1, are not in the table yet. The full list with operation counts is in [Supported components and versions](docs/components.en.md).
+The Edge native read-only skill tools cover **33 component catalogs and 510 read-only operations** (including derivatives such as MariaDB, Percona, Valkey and OpenSearch). The versions below are those on which **every variant was run against a real container and passed**; components and versions that were not tested are not listed; SQL Server, Oracle, MongoDB, etcd and RocketMQ are in the catalog awaiting full container variant verification and are not in the table yet. The full list with operation counts is in [Supported components and versions](docs/components.en.md).
 
 | Category | Component | Tested versions |
 |---|---|---|
@@ -203,28 +203,28 @@ The Edge native read-only skill tools cover **33 component catalogs and 510 read
 | | OpenTelemetry Collector | 0.96, 0.158 |
 | Runtime | Docker | 20.10, 27.5 |
 
-Doris has **no** native read-only operations yet; SQL Server, Oracle, MongoDB, etcd and RocketMQ are new in v0.1.1 and their tested versions are still to be added; see the [roadmap](#roadmap).
+Doris has **no** native read-only operations yet; tested container versions for SQL Server, Oracle, MongoDB, etcd and RocketMQ are still to be added—see the [roadmap](#roadmap) and [Supported components and versions](docs/components.en.md).
 
 ## Quick start
 
 Requirements: Linux (x86_64 or aarch64), Docker Engine 20.10+ with the compose plugin 2.24+; 4 GB of memory (2 GB without the bundled observability stack) and 20 GB free on the data disk. Managed machines need no inbound ports; they only have to reach the console address.
 
-Download `picus-0.1.1-linux-amd64.tar.gz` from the [release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1), verify it with the attached `.sha256`, then:
+Download `picus-0.1.3-linux-amd64.tar.gz` from the [release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3), verify it with the attached `.sha256`, then:
 
 ```bash
-tar xzf picus-0.1.1-linux-amd64.tar.gz && cd picus-0.1.1-linux-amd64
+tar xzf picus-0.1.3-linux-amd64.tar.gz && cd picus-0.1.3-linux-amd64
 sudo sh install.sh install
 ```
 
-**Fully offline**: copy `picus-0.1.1-linux-amd64.tar.gz`, `picus-0.1.1-images-amd64.tar.gz` and their `.sha256` files into the network, then run:
+**Fully offline**: copy `picus-0.1.3-linux-amd64.tar.gz`, `picus-0.1.3-images-amd64.tar.gz` and their `.sha256` files into the network, then run:
 
 ```bash
-sudo sh install.sh install --bundle picus-0.1.1-images-amd64.tar.gz
+sudo sh install.sh install --bundle picus-0.1.3-images-amd64.tar.gz
 ```
 
 When the install finishes, open `http://<server address>:5280` and sign in as `admin`. If `security.initial_admin_password` in `application.yaml` is left empty, the initial password is the product default `123456`, so **change it right after signing in**. Then generate a one-time token under "Settings → Edge agents" and run the install command shown on that page on each managed machine; configure a model under "Settings → Models" to enable investigations and chat.
 
-On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.1-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
+On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.3-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
 
 Start the development stack from source:
 
@@ -286,12 +286,13 @@ All settings are in sections 16 and 18 of [docs/部署.md](docs/部署.md).
 
 ## Known limitations
 
-These were known when v0.1.1 shipped (including items carried over from v0.1.0):
+These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
 
 - The "sustained rise" verdict on link RTT needs at least 30 minutes of history on the same link before the fault; when a short-connection link has sparse history it is judged "insufficient baseline", and the investigation relies on live sampling and model reasoning.
-- One investigation still takes about 500k input tokens (cache hit rate about 94%); tool definitions and the system prompt are large, and v0.1.2 loads them on demand.
-- The Edge cannot see connections inside a container network namespace (receiver-side sampling is the fallback).
-- Install only one kind of Edge per node (host service or Kubernetes); v0.1.2 merges them.
+- On-demand tool loading (`v0.1.2`) lowered average input per investigation to about 320k tokens (cached), still short of the sub-250k goal, and occasional first-pass investigations hit the token budget before reaching a conclusion (completed by follow-up investigation); `v0.1.3` trims prefetched context before turn 1 to improve this further.
+- Anomaly-detection rules require at least half a day of historical data before judging; newly added services rely on static alerts until then.
+- Built-in anomaly rule pack names and annotations are currently in Simplified Chinese only.
+- Remediations proposed in a chat session not linked to an incident do not appear in that incident's post-mortem.
 - When a disk fills up, `HostDiskSpaceCritical` fires late (in acceptance only `HostDiskSpaceLow` fired within 10 minutes), and the root cause lacks file-level detail.
 - Concurrent skill-tool calls to the same host are rejected; the model retries by itself.
 - P4 incidents (for example a Pod restarting continuously) do not trigger automatic investigation by default.
@@ -320,10 +321,9 @@ These were known when v0.1.1 shipped (including items carried over from v0.1.0):
 
 ## Roadmap
 
-The theme of v0.1.2: turn operations experience into runnable skills, and make investigations cheaper and more accurate (directions only, no dates; details in [docs/设计/v0.1.2规划.md](docs/设计/v0.1.2规划.md)):
+`v0.1.2` and `v0.1.3` delivered change-to-skill distillation, on-demand tool loading, Edge merge per machine with in-container RTT sampling, anomaly-detection rule packs (periodic baseline + slow growth), trace flame graphs, cross-host terminal workspaces, and automated data retention. Next directions (`0.1.4` scope, directions only, no dates):
 
-- **Changes become skills (the headline)**: multi-host changes made in a terminal are recorded and de-noised, then distilled by AI into skills with re-entrant scripts; they run on another group of hosts step by step under approval, refuse to run when preconditions fail, and stop on failure.
-- **Cheaper investigations**: always-loaded tools tightened by call rate, shorter descriptions, old tool results reduced to a conclusion and reference numbers; the goal is a pass rate no lower than 84.3% with average input under 250k tokens per investigation.
-- **Edge merge per machine**: the host Edge and the Kubernetes Edge on one machine become one device and split the work automatically.
-- **Anomaly-detection rule pack**: sustained deviation and same-period comparison instead of static thresholds, with rules pushed to Alertmanager.
-- **In-container connections and RTT history**: cover connections inside container network namespaces and extend RTT history to 7 days.
+- **Lower investigation token cost**: tighten prefetched context and tool payloads further toward under 250k average input tokens per investigation and fewer first-pass budget exhaustions.
+- **Multi-language rule packs**: add Traditional Chinese and English names and annotations to the built-in anomaly rule packs.
+- **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).
+- **Platform history & MCP write integration**: record Kubernetes workload version transitions under recent changes, and support approval-gated external MCP write tools in workflows and incident investigations.

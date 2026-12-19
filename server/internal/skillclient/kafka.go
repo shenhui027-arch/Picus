@@ -30,6 +30,13 @@ func init() { Register(kafkaDriver{}) }
 func (kafkaDriver) Protocol() string { return skilltool.ProtocolKafka }
 
 func (kafkaDriver) Run(ctx context.Context, t *Target, call Call, out io.Writer) error {
+	component := t.Component
+	if component == "" {
+		component = skilltool.ProtocolKafka
+	}
+	if err := checkCall(component, call); err != nil {
+		return err
+	}
 	client, admin, metadata, err := connectKafka(ctx, t)
 	if err != nil {
 		return err

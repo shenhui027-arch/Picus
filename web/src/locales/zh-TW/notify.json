@@ -158,5 +158,16 @@
     "skipVerifyWarning": "不校驗伺服器證書，連線可能被冒充。只在伺服器使用自簽名證書、又沒法配置可信證書時開啟。",
     "recipientCount_one": "{{count}} 位收件人",
     "recipientCount_other": "{{count}} 位收件人"
+  },
+  "summary": {
+    "title": "投遞趨勢與管道健康",
+    "days": "{{count}} 天",
+    "latency": "平均延遲 (ms)",
+    "channelRate": "管道投遞成功率",
+    "channelVolume": "管道投遞量",
+    "events": "事件類型分佈",
+    "fallback": "統計範圍：當前已載入的投遞記錄",
+    "unavailable": "當前僅展示已載入投遞明細，完整趨勢彙總暫不可用",
+    "empty": "統計視窗內暫無投遞記錄"
   }
 }

@@ -35,6 +35,7 @@ export class TransferQueue {
   private readonly listeners = new Set<() => void>();
   private readonly aborts = new Map<number, AbortController>();
   private next = 1;
+  private disposed = false;
 
   constructor(private readonly windowId: number, private readonly hooks: { onFinished(item: TransferItem): void; onConflict(item: TransferItem): void }) {}
 
@@ -46,11 +47,13 @@ export class TransferQueue {
   getItems = () => this.items;
 
   private change(key: number, change: Partial<TransferItem>) {
+    if (this.disposed) return;
     this.items = this.items.map(item => (item.key === key ? { ...item, ...change } : item));
     this.listeners.forEach(listener => listener());
   }
 
   private add(item: Omit<TransferItem, 'key' | 'loaded' | 'speed'>) {
+    if (this.disposed) return -1;
     const key = this.next++;
     this.items = [...this.items, { ...item, key, loaded: 0, speed: 0 }];
     this.listeners.forEach(listener => listener());
@@ -87,6 +90,7 @@ export class TransferQueue {
   }
 
   retry(key: number, overwrite?: boolean) {
+    if (this.disposed) return;
     const item = this.items.find(entry => entry.key === key);
     if (!item || (item.state !== 'failed' && item.state !== 'cancelled')) return;
     if ((item.direction === 'upload' && !item.file) || item.error?.code === 'limit_reached') return;
@@ -118,6 +122,7 @@ export class TransferQueue {
   }
 
   private pump() {
+    if (this.disposed) return;
     while (this.items.filter(item => item.state === 'running').length < parallel) {
       const item = this.items.find(entry => entry.state === 'queued');
       if (!item) return;
@@ -149,13 +154,16 @@ export class TransferQueue {
     try {
       if (item.direction === 'upload') {
         const transfer = await uploadFile(this.windowId, item.path, item.file as File, item.overwrite, onProgress, controller.signal);
+        if (this.disposed) return;
         this.change(item.key, { state: 'done', loaded: item.size, sha256: transfer?.sha256, transferId: transfer?.id, file: undefined });
       } else {
         const { blob, transferId } = await downloadFile(this.windowId, item.path, onProgress, controller.signal);
+        if (this.disposed) return;
         saveBlob(blob, item.name);
         this.change(item.key, { state: 'done', loaded: blob.size, size: blob.size, transferId: transferId ?? undefined });
       }
     } catch (error) {
+      if (this.disposed) return;
       const failure = error instanceof TransferError ? error : new TransferError('failed');
       if (failure.code === 'cancelled' && controller.signal.aborted) this.change(item.key, { state: 'cancelled' });
       else {
@@ -164,13 +172,18 @@ export class TransferQueue {
       }
     } finally {
       this.aborts.delete(item.key);
+      if (this.disposed) return;
       this.hooks.onFinished(this.items.find(entry => entry.key === item.key) as TransferItem);
       this.pump();
     }
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.items = this.items.map(item => (item.state === 'queued' ? { ...item, state: 'cancelled' } : item));
     this.aborts.forEach(controller => controller.abort());
+    this.aborts.clear();
     this.listeners.clear();
   }
 }

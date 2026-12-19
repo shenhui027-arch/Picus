@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 )
@@ -139,5 +140,46 @@ func TestBindHostsPrefersAddressableMatch(t *testing.T) {
 	want = HostBinding{DeviceID: 1, Device: "web", State: "unknown"}
 	if got := bindHosts(devs, hosts[:1], nil, false); len(got) != 1 || got[0] != want {
 		t.Errorf("binding with node only: %+v, want %+v", got, want)
+	}
+}
+
+type fakeAuditRecorder struct {
+	err     error
+	records []string
+}
+
+func (f *fakeAuditRecorder) Audit(_ context.Context, actor, action, target string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.records = append(f.records, actor+":"+action+":"+target)
+	return nil
+}
+
+func TestCapabilitiesRefreshAuditBlocksOnFailure(t *testing.T) {
+	var hits int
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.NotFound(w, r)
+	}))
+	defer prom.Close()
+
+	m := newModule(prom.URL, "", "")
+	rec := &fakeAuditRecorder{err: errors.New("audit down")}
+	m.UseAudit(rec)
+
+	admin := auth.User{Username: "admin", Role: "admin"}
+	req := httptest.NewRequest(http.MethodPost, apiPrefix+"/capabilities/refresh", nil)
+	w := httptest.NewRecorder()
+	m.refreshCapabilities(w, req, admin)
+	if w.Code != http.StatusInternalServerError || hits != 0 {
+		t.Fatalf("audit failure: HTTP %d, upstream hits %d; want 500 and 0 hits", w.Code, hits)
+	}
+
+	rec.err = nil
+	w2 := httptest.NewRecorder()
+	m.refreshCapabilities(w2, req, admin)
+	if w2.Code != http.StatusOK || len(rec.records) != 1 || rec.records[0] != "admin:telemetry.capabilities_refresh:telemetry:capabilities" {
+		t.Fatalf("audit success: HTTP %d, records %v", w2.Code, rec.records)
 	}
 }

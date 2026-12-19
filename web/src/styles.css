@@ -5,6 +5,9 @@
 @import '../packages/ui/src/data.css' layer(components);
 @import '../packages/ui/src/detail.css' layer(components);
 @source not '../packages/ui/demo';
+@source not '**/*.test.*';
+@source not '../packages/ui/dist';
+@source not '../scripts';
 
 /* Register the component library's palette with Tailwind and the canvas renderers. */
 @theme static {
@@ -12,6 +15,7 @@
   --color-plot-ok: var(--picus-plot-ok);
   --color-plot-warn: var(--picus-plot-warn);
   --color-plot-bad: var(--picus-plot-bad);
+  --color-traffic-unknown: var(--picus-traffic-unknown);
   --color-sidebar: var(--picus-sidebar);
   --color-panel: var(--picus-panel);
   --color-panel-2: var(--picus-panel-2);
@@ -115,20 +119,24 @@
   --color-wf-edge: var(--picus-wf-edge);
   --color-on-crit: var(--picus-on-crit);
   --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
-  --breakpoint-dock: 1600px;
+  --breakpoint-dock: 1280px;
 }
 
-.report-theme-light, html[data-theme='light'] { color-scheme: light; }
+.report-theme-light, html[data-theme='light'] {
+  color-scheme: light;
+  --panel-shadow: 0 1px 2px rgb(16 17 23 / 4%), inset 0 1px 0 rgb(255 255 255 / 80%);
+}
 
 :root {
   color-scheme: dark;
   --page-gutter: 16px;
-  --page-gap: 16px;
-  --page-inset: 18px;
-  --panel-gutter: 14px;
-  --radius-panel: 12px;
-  --control-height: 34px;
-  --row-height: 44px;
+  --page-gap: 12px;
+  --page-inset: 14px;
+  --panel-gutter: 12px;
+  --radius-panel: 8px;
+  --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 3px rgb(0 0 0 / 28%);
+  --control-height: 32px;
+  --row-height: 36px;
   --motion-fast: var(--picus-fast);
   --motion-base: var(--picus-base);
   --motion-slow: var(--picus-slow);
@@ -136,22 +144,33 @@
 
 @media (min-width: 48rem) {
   :root {
-    --page-gutter: 28px;
-    --page-gap: 20px;
-    --page-inset: 24px;
-    --panel-gutter: 16px;
+    --page-gutter: 20px;
+    --page-gap: 14px;
+    --page-inset: 16px;
+    --panel-gutter: 14px;
   }
 }
 
 @media (min-width: 90rem) {
-  :root { --page-gutter: 32px; }
+  :root { --page-gutter: 24px; }
 }
 
 /* With "reduce motion" on, nothing travels or fades: every transition and animation lands at once. */
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+  }
   *,
   ::before,
   ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; transition-delay: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
+  ::view-transition-group(picus-page),
+  ::view-transition-old(picus-page),
+  ::view-transition-new(picus-page) {
+    animation: none !important;
+    animation-duration: 0ms !important;
+  }
 }
 
 /* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
@@ -205,7 +224,7 @@ body {
 
 /* The console uses compact controls; the public package also supports comfortable density. */
 :root, .report-theme-light {
-  --picus-radius: 7px;
+  --picus-radius: 4px;
   --picus-control-height: var(--control-height);
   --picus-row-height: var(--row-height);
 }
@@ -235,15 +254,15 @@ body {
   .ui-page-header > :first-child > p { text-wrap: pretty; }
   .ui-page-heading {
     text-wrap: balance;
-    font-size: 21px;
-    font-weight: 650;
-    line-height: 32px;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 28px;
     letter-spacing: -.015em;
     overflow-wrap: anywhere;
   }
 
   @media (min-width: 48rem) {
-    .ui-page-heading { font-size: clamp(24px, 1.8vw, 26px); }
+    .ui-page-heading { font-size: 20px; }
   }
 
   .ui-panel {
@@ -251,6 +270,7 @@ body {
     border-radius: var(--radius-panel);
     border: 1px solid var(--color-line);
     background: var(--color-panel);
+    box-shadow: var(--panel-shadow);
   }
 
   .ui-panel-heading {
@@ -301,36 +321,44 @@ body {
 
   .picus-badge {
     min-height: 22px;
-    border-radius: 5px;
+    border-radius: var(--picus-radius);
     line-height: 18px;
     text-align: center;
-    font-weight: 550;
+    font-weight: 500;
   }
 
-  .picus-button { line-height: 20px; font-weight: 550; padding-inline: 12px; }
+  .picus-button { line-height: 20px; font-weight: 500; padding-inline: 12px; }
   .picus-button--primary { font-weight: 600; }
   .picus-input, .picus-textarea { background-color: var(--color-field); }
   .picus-field { gap: 6px; }
-  .picus-field__label { font-size: 13px; line-height: 20px; font-weight: 550; }
+  .picus-field__label { font-size: 13px; line-height: 20px; font-weight: 500; }
   .picus-field__note { line-height: 18px; }
 
   .ui-surface-float {
     background: var(--color-float);
     border: 1px solid var(--color-line-strong);
-    border-radius: 10px;
+    border-radius: 8px;
     box-shadow: var(--shadow-float);
   }
 
   .ui-popover {
     width: 18rem;
     max-width: calc(100vw - 1rem);
+    border-radius: 8px;
+    padding: 14px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .ui-popover:not([data-overflow="visible"]):not(:has([aria-haspopup="menu"], [role="menu"])) {
     max-height: var(--radix-popover-content-available-height, calc(100dvh - 1rem));
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-block: 8px;
-    padding: 14px;
-    font-size: 13px;
-    line-height: 20px;
+  }
+
+  .ui-popover:where([data-overflow="visible"], :has([aria-haspopup="menu"], [role="menu"])) {
+    overflow: visible;
   }
 
   .ui-menu-item {
@@ -342,7 +370,7 @@ body {
     line-height: 20px;
     user-select: none;
     cursor: default;
-    border-radius: 6px;
+    border-radius: var(--picus-radius);
     padding-block: 5px;
     overflow-wrap: anywhere;
   }
@@ -362,7 +390,7 @@ body {
     padding: var(--dialog-inset);
     scroll-padding-block: var(--dialog-inset) 72px;
     border: 1px solid var(--color-line-strong);
-    border-radius: 14px;
+    border-radius: 8px;
     background: var(--color-panel);
     box-shadow: var(--shadow-modal);
     overflow-wrap: anywhere;
@@ -380,7 +408,7 @@ body {
 
   .ui-dialog-title {
     font-size: clamp(16px, 2vw, 18px);
-    font-weight: 620;
+    font-weight: 600;
     line-height: 26px;
     letter-spacing: -.015em;
     overflow-wrap: anywhere;
@@ -453,7 +481,7 @@ body {
     color: var(--color-fg);
     font-size: 14px;
     line-height: 20px;
-    font-weight: 550;
+    font-weight: 500;
   }
 }
 @container records (500px <= width < 780px) {
@@ -516,45 +544,61 @@ body {
    A page only fades: shifted down, a page as tall as the window would overflow its scroll area for
    the length of the fade and flash a scrollbar. `route-wait` is a page's loading line, shown only
    when the code takes long enough to be worth saying so. */
-@keyframes page-enter { from { opacity: 0; } }
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ui-cascade-in { from { opacity: 0; transform: translateY(4px); } }
 @keyframes shell-enter { from { opacity: 0; } }
 @keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
 @keyframes ui-skeleton { 50% { opacity: 0.45; } }
-.ui-skeleton { background: var(--color-panel-2); }
+.ui-skeleton { background: color-mix(in srgb, var(--color-line) 72%, var(--color-panel-2)); }
+.page-enter { overflow-x: clip; }
+
+.app-page-stage { view-transition-name: picus-page; }
+@media (prefers-reduced-motion: reduce) {
+  .app-page-stage { view-transition-name: none; }
+}
+@keyframes picus-vt-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes picus-vt-in { from { opacity: 0; transform: translateY(6px); } }
+::view-transition-group(picus-page) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(picus-page) {
+  animation: picus-vt-out 130ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+::view-transition-new(picus-page) {
+  animation: picus-vt-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-vt-nav] .cascade > :nth-child(-n+5) {
+  animation: none;
+}
+
 /* Entrances fill backwards only: held after the end, their identity transform would keep the
    element a containing block, and fixed-position anchors inside (pointer menus) land off the pointer. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) backwards; }
+  .page-enter { animation: page-enter 150ms var(--ease-smooth) backwards; }
+  .cascade > :nth-child(1) { animation: ui-cascade-in 200ms var(--ease-smooth) 0ms backwards; }
+  .cascade > :nth-child(2) { animation: ui-cascade-in 200ms var(--ease-smooth) 20ms backwards; }
+  .cascade > :nth-child(3) { animation: ui-cascade-in 200ms var(--ease-smooth) 40ms backwards; }
+  .cascade > :nth-child(4) { animation: ui-cascade-in 200ms var(--ease-smooth) 60ms backwards; }
+  .cascade > :nth-child(5) { animation: ui-cascade-in 200ms var(--ease-smooth) 80ms backwards; }
   .route-wait { animation: ui-fade-in var(--motion-base) ease-out var(--motion-slow) backwards; }
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-shimmer calc(var(--motion-slow) * 5) linear infinite; }
+  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
 }
 
 /* The route fades once. Data and controls are available together, without a delay per row.
-   Charts keep their local drawing sequence, and skeletons shimmer in sync. */
+   Charts keep their local drawing sequence, and skeletons breathe on opacity alone. */
 @keyframes chart-wipe { from { clip-path: inset(0 100% 0 0); } }
 @keyframes scatter-in { from { opacity: 0; } }
-@keyframes ui-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-.cascade tbody > tr:nth-child(2) { --ri: 1; }
-.cascade tbody > tr:nth-child(3) { --ri: 2; }
-.cascade tbody > tr:nth-child(4) { --ri: 3; }
-.cascade tbody > tr:nth-child(5) { --ri: 4; }
-.cascade tbody > tr:nth-child(6) { --ri: 5; }
-.cascade tbody > tr:nth-child(7) { --ri: 6; }
-.cascade tbody > tr:nth-child(8) { --ri: 7; }
-.cascade tbody > tr:nth-child(9) { --ri: 8; }
-.cascade tbody > tr:nth-child(n + 10) { --ri: 9; }
 @media (prefers-reduced-motion: no-preference) {
-  .chart-wipe { animation: chart-wipe calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; }
+  .chart-wipe { animation: chart-wipe 260ms var(--ease-smooth) backwards; }
   .scatter-in { animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards; animation-delay: var(--d, 0ms); }
-  .ui-skeleton {
-    background: linear-gradient(100deg, var(--color-panel-2) 40%, color-mix(in srgb, var(--color-line-strong) 45%, var(--color-panel-2)) 50%, var(--color-panel-2) 60%) var(--color-panel-2);
-    background-size: 200% 100%;
-    background-attachment: fixed;
-  }
 }
 
 /* A chart still loading: its frame and a line breathing where the data will be. */
@@ -565,11 +609,11 @@ body {
 
 /* A detail pane switching to another item (`ui-swap`), and a row on its way out of a list (`ui-leave`:
    take it out of the DOM on `animationend`, which still fires when motion is reduced). */
-@keyframes ui-swap { from { opacity: 0; } }
+@keyframes ui-swap { from { opacity: 0; transform: translateY(4px); } }
 @keyframes ui-leave { to { opacity: 0; transform: translateX(12px); } }
 .ui-leave { pointer-events: none; animation: ui-leave var(--motion-fast) ease-in both; }
 @media (prefers-reduced-motion: no-preference) {
-  .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) backwards; }
+  .ui-swap { animation: ui-swap 200ms var(--ease-smooth) backwards; }
 }
 
 /* Menu and listbox rows show focus by their highlighted background, and a field inside a framed
@@ -609,9 +653,7 @@ body {
 .sc-bad-line { fill: none; stroke: var(--color-bad); stroke-width: 1.5; }
 .sc-tick { fill: none; stroke: var(--color-ok); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .sc-pill-bad { fill: var(--color-bad-soft); }
-.sc-pill-bad-text { font: 600 12.5px var(--font-sans); fill: var(--color-bad-text); }
 .sc-pill-warn { fill: var(--color-warn-soft); }
-.sc-pill-warn-text { font: 600 12.5px var(--font-sans); fill: var(--color-warn); }
 .sc-net { fill: none; stroke: var(--sc-net); stroke-width: 1.25; stroke-dasharray: 3 4; }
 .sc-net.sc-solid { stroke-dasharray: none; }
 .sc-call { fill: none; stroke: var(--sc-call); stroke-width: 1.25; }
@@ -704,7 +746,7 @@ body {
 @keyframes dock-fade-out { to { opacity: 0; } }
 .assistant-dock[data-state='open'] { animation: dock-in var(--motion-slow) var(--ease-smooth) both; }
 .assistant-dock[data-state='closed'] { pointer-events: none; animation: dock-out var(--motion-base) ease-in both; }
-@media (width >= 1600px) {
+@media (width >= 1280px) {
   .assistant-column { transition: width var(--motion-base) var(--ease-smooth); }
   @starting-style { .assistant-column { width: 0; } }
   .assistant-dock[data-state='open'] { animation-name: dock-fade-in; }
@@ -732,6 +774,10 @@ body {
 .ui-scroll {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-line-strong) 65%, transparent) transparent;
+}
+.ui-scroll:hover,
+.ui-scroll:focus-within {
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 .ui-scroll::-webkit-scrollbar {
   width: 5px;

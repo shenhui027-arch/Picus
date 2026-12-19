@@ -73,7 +73,7 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
               </div>
             )}
             {!shown.length && <Missing>{t('history.noMatch')}</Missing>}
-            <ScrollFade key={selected + needle} className={panelHeightClass('lg', 'max')}>
+            <ScrollFade key={selected + needle} className={panelHeightClass('sm', 'max')}>
               <ul>
                 {shown.map(({ node, via, stale, last_seen_at: seen }) => {
                   const why = node.reason ? reasonText(node.reason) : '';

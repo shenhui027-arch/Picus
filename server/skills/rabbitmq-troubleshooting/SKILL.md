@@ -4,6 +4,8 @@ description: "RabbitMQ 发布阻塞、队列 ready 或 unacknowledged 积压、�
 compatibility: "rabbitmq >=3.8 <3.9 || >=3.12 <3.13 || >=4.1 <4.2"
 metadata:
   category: "数据服务"
+  description.en: "When RabbitMQ blocks publishers, queues build ready or unacknowledged backlogs, ack latency rises, or messages become unroutable, inspect resource alarms, consumers, prefetch, ack rates, exchange bindings, listeners, quorum queues, Shovel, and Federation via the management API."
+  description.zh-TW: "RabbitMQ 發布阻塞、佇列 ready 或 unacknowledged 積壓、確認延遲或訊息無路由時，按節點、vhost 和佇列查資源水位、消費者、prefetch、ack 速率及 exchange bindings。監聽失敗、quorum queue 成員異常或 Shovel、Federation 鏈路異常時，查管理 API 對應狀態。"
   title: "RabbitMQ 故障排查"
   title.zh-TW: "RabbitMQ 故障排查"
   title.en: "RabbitMQ troubleshooting"

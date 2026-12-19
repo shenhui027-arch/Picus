@@ -134,6 +134,8 @@ export function TimeSeriesChart({
   onZoom?: (next: TimeRange) => void;
 }) {
   const { t, i18n } = useTranslation('telemetry');
+  const y2Min = y2RangeBounds?.[0];
+  const y2Max = y2RangeBounds?.[1];
   const palette = usePaletteKey();
   const timeZone = useTimezone();
   const host = useRef<HTMLDivElement>(null);
@@ -190,7 +192,8 @@ export function TimeSeriesChart({
       y: { range: (_u, min, max) => yRange(unit, min, max) },
     };
     if (hasY2) {
-      scales.y2 = { range: (_u, min, max) => yRange(y2Unit ?? unit, min, max, y2RangeBounds) };
+      const bounds: [number, number] | undefined = y2Min !== undefined && y2Max !== undefined ? [y2Min, y2Max] : undefined;
+      scales.y2 = { range: (_u, min, max) => yRange(y2Unit ?? unit, min, max, bounds) };
     }
 
     const axes: uPlot.Axis[] = [
@@ -270,7 +273,7 @@ export function TimeSeriesChart({
       instance.destroy();
       uPlotRef.current = null;
     };
-  }, [palette, seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2RangeBounds]);
+  }, [palette, seriesKey, unit, y2Unit, timeZone, height, i18n.language, syncKey, hasY2, y2Min, y2Max]);
 
   useEffect(() => {
     const current = uPlotRef.current;
@@ -402,11 +405,13 @@ export function TimeSeriesChart({
           </div>
         )}
       </div>
-      <p className="mt-1 h-4 text-[11px] leading-4 tabular-nums text-dim">
-        {hoverX == null ? '' : formatTime(hoverX * 1000, timeZone, 'date')}
-      </p>
+      {hoverX != null && (
+        <p className="mt-1 text-[11px] leading-4 tabular-nums text-dim">
+          {formatTime(hoverX * 1000, timeZone, 'date')}
+        </p>
+      )}
       {legend && (
-        <ul className="flex max-h-[72px] flex-wrap gap-x-3 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted">
+        <ul className={`flex max-h-[72px] flex-wrap content-start items-start gap-x-3 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted ${series.length <= 1 ? 'min-h-6' : 'min-h-[36px]'}`}>
           {series.map((s, i) => {
             const value = safeHover === null ? undefined : data[i + 1]?.[safeHover];
             const hidden = hiddenIndices.has(i);

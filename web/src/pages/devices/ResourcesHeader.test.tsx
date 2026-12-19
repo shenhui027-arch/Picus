@@ -71,5 +71,8 @@ it('allows horizontal tab scrolling without vertical overflow or a negative tab 
   const classes = tabs.match(/<nav\b[^>]* class="([^"]+)"/)?.[1].split(' ');
   expect(classes).toEqual(expect.arrayContaining(['overflow-x-auto', 'overflow-y-hidden']));
   expect(tabs).not.toContain('-mb-px');
+  expect(tabs).toContain('href="/assets"');
+  expect(tabs).toContain('href="/devices/middleware"');
+  expect(tabs).toContain('href="/kube"');
   expect(tabs).toMatch(/<a\b(?=[^>]*\bhref="\/devices")(?=[^>]*\baria-current="page")(?=[^>]*\bborder-accent-fg\b)/);
 });

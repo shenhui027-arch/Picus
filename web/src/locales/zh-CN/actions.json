@@ -507,5 +507,27 @@
     "groupConfirmDesc": "批准后将覆盖下方列出的 {{count}} 个可合批步骤；不含 root、重启、改配置、包管理器和回滚步骤。",
     "selfBlocked": "发起人不能批准自己发起的技能运行",
     "openRun": "查看运行"
+  },
+  "charts": {
+    "analytics": "审批统计",
+    "dailyTrend": "每日审批结果",
+    "bySource": "来源分布",
+    "byRisk": "风险分布",
+    "topActions": "高频动作 Top 8",
+    "topDevices": "高频目标 Top 8",
+    "days14": "14 天",
+    "days30": "30 天",
+    "p50Decide": "审批 P50",
+    "p90Decide": "审批 P90",
+    "p50Exec": "执行 P50",
+    "other": "其他",
+    "latencySummary": "响应耗时概览",
+    "slaTimely": "审批及时率",
+    "riskSourceMatrix": "风险 × 来源 驳回/过期率",
+    "frictionDetail": "总计 {{count}} · 驳回 {{rejected}} · 过期 {{expired}}",
+    "funnel": {
+      "title": "审批转化漏斗",
+      "requested": "申请总数"
+    }
   }
 }

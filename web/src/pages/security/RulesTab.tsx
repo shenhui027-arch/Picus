@@ -173,6 +173,7 @@ function RuleRow({
   checked,
   expanded,
   canOperate,
+  showCoverageColumn,
   onToggleSelect,
   onToggleExpand,
   onToggleEnabled,
@@ -184,6 +185,7 @@ function RuleRow({
   checked: boolean;
   expanded: boolean;
   canOperate: boolean;
+  showCoverageColumn: boolean;
   onToggleSelect: () => void;
   onToggleExpand: () => void;
   onToggleEnabled: (enabled: boolean) => void;
@@ -208,9 +210,7 @@ function RuleRow({
     />
   );
 
-  const costNode = isCovered ? (
-    <span className="text-dim">—</span>
-  ) : rule.avg_duration_ms > 0 ? (
+  const costNode = isCovered ? null : rule.avg_duration_ms > 0 ? (
     <Tooltip content={t('rules.avgDuration', { duration: formatActualMs(rule.avg_duration_ms) })}>
       <span
         tabIndex={0}
@@ -301,19 +301,17 @@ function RuleRow({
           <SourceLabel source={rule.source} />
         </Td>
         <Td className="w-[1%] whitespace-nowrap">{costNode}</Td>
-        <Td className="w-[1%] whitespace-nowrap">
-          {rule.not_applicable_count > 0 ? (
-            <span className="text-xs tabular-nums text-muted">
-              {t('rules.notApplicableCount', { count: rule.not_applicable_count })}
-            </span>
-          ) : (
-            <span className="text-dim">—</span>
-          )}
-        </Td>
+        {showCoverageColumn && (
+          <Td className="w-[1%] whitespace-nowrap">
+            {rule.not_applicable_count > 0 ? (
+              <span className="text-xs tabular-nums text-muted">
+                {t('rules.notApplicableCount', { count: rule.not_applicable_count })}
+              </span>
+            ) : null}
+          </Td>
+        )}
         <Td className="w-[1%] whitespace-nowrap text-right">
-          {isCovered ? (
-            <span className="text-dim">—</span>
-          ) : rule.open_count > 0 ? (
+          {isCovered ? null : rule.open_count > 0 ? (
             <button
               type="button"
               aria-label={t('rules.viewOpenFindings', { count: rule.open_count })}
@@ -332,7 +330,7 @@ function RuleRow({
         </Td>
       </Tr>
       <tr className={expanded ? 'border-t border-panel-2 bg-bg/40' : 'border-0'}>
-        <td colSpan={9} className="p-0">
+        <td colSpan={showCoverageColumn ? 9 : 8} className="p-0">
           <Expand open={expanded} id={panelId}>
             <RuleDetailPane rule={rule} text={text} canEdit={canOperate} />
           </Expand>
@@ -402,6 +400,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
   }, [items, category, search, ruleText]);
 
   const toggleableIds = useMemo(() => new Set(items.filter(toggleable).map(item => item.id)), [items]);
+  const hasNotApplicable = useMemo(() => shown.some(item => item.not_applicable_count > 0), [shown]);
   const activeSelectedIds = useMemo(() => [...selected].filter(id => toggleableIds.has(id)), [selected, toggleableIds]);
   const visibleToggleable = useMemo(() => shown.filter(toggleable), [shown]);
   const allVisibleSelected = visibleToggleable.length > 0 && visibleToggleable.every(item => selected.has(item.id));
@@ -581,7 +580,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
                     <Th>{t('rules.columns.category')}</Th>
                     <Th>{t('rules.columns.source')}</Th>
                     <Th>{t('rules.columns.cost')}</Th>
-                    <Th>{t('rules.columns.coverage')}</Th>
+                    {hasNotApplicable && <Th>{t('rules.columns.coverage')}</Th>}
                     <Th className="text-right">{t('rules.columns.open')}</Th>
                   </Tr>
                 </THead>
@@ -594,6 +593,7 @@ export function RulesTab({ head, onJumpFindings }: { head: ReactNode; onJumpFind
                       checked={selected.has(item.id)}
                       expanded={expandedId === item.id}
                       canOperate={canOperate}
+                      showCoverageColumn={hasNotApplicable}
                       onToggleSelect={() => toggleSelectOne(item.id)}
                       onToggleExpand={() => setExpandedId(current => (current === item.id ? null : item.id))}
                       onToggleEnabled={enabled => applyEnabled([item.id], enabled)}

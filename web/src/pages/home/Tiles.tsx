@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { ComponentStatus } from '../../lib/session';
-import { Count, Swap, Tooltip } from '../../ui';
+import { Count, StackBar, Swap, Tooltip, type ChartSegment } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useRestartSummary } from '../restarts/api';
 import { todoBreakdown, type HomeAssets, type HomeTodo } from './api';
@@ -15,7 +15,7 @@ const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted'
 
 const ink = { bad: 'text-bad-text', warn: 'text-warn', accent: 'text-accent-text', neutral: 'text-fg' };
 
-function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral' }: {
+function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral', bar }: {
   to?: string;
   label: string;
   icon: LucideIcon;
@@ -23,25 +23,30 @@ function Tile({ to, icon: Icon, label, value, total, note, tone = 'neutral' }: {
   total?: number;
   note?: Note;
   tone?: keyof typeof ink;
+  bar?: ChartSegment[];
 }) {
   const { t } = useTranslation('home');
   // Keep data quality warnings visible. The breakdown belongs to the whole tile.
   const warning = value === null ? t('loadFailed') : note?.inline ? note.text : null;
   const detail = typeof value === 'number' && note && !note.inline ? note : null;
+  const hasBar = Boolean(bar?.some(seg => seg.value > 0));
   const body = (
     <>
       <span className="watch-metric-name">
         {label}
         <Icon size={16} aria-hidden className="shrink-0" />
       </span>
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        {value === undefined ? <span aria-hidden className="ui-skeleton my-1 h-6 w-12 rounded" />
-          : typeof value === 'string' ? <span className="text-sm font-medium leading-8 text-muted">{value}</span>
-          : <span className={cx('watch-number', ink[tone])}>
-            {value === null ? '—' : <Count value={value} />}
-            {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
-          </span>}
-        {warning && <Swap token={warning} className="text-xs text-warn">{warning}</Swap>}
+      <span className="flex min-w-0 flex-col gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          {value === undefined ? <span aria-hidden className="ui-skeleton my-1 h-6 w-12 rounded" />
+            : typeof value === 'string' ? <span className="text-sm font-medium leading-8 text-muted">{value}</span>
+            : <span className={cx('watch-number', ink[tone])}>
+              {value === null ? '—' : <Count value={value} />}
+              {total !== undefined && value !== null && <span className="text-sm font-normal text-muted"> / <Count value={total} /></span>}
+            </span>}
+          {warning && <Swap token={warning} className="text-xs text-warn">{warning}</Swap>}
+        </span>
+        {hasBar && <StackBar segments={bar!} />}
       </span>
     </>
   );
@@ -117,11 +122,18 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     const detail = breakdown.map(({ name, total }) => `${t(`todo.sources.${name}`)} ${total}`).join(' · ');
     const hasP1Todo = todo.data?.items?.some(item => (item.kind === 'unclaimed' || item.kind === 'mine') && item.severity === 'P1');
     const todoValue = todo.data ? (todo.data.actionable_total ?? actionableTotal) : todo.isError ? null : undefined;
+    const todoTone = { approvals: 'accent', incidents: 'bad', terminal: 'warn', requests: 'neutral', inspections: 'info' } as const;
+    const todoBar: ChartSegment[] = breakdown.map(({ name, total }) => ({
+      label: t(`todo.sources.${name}`),
+      value: total,
+      tone: todoTone[name],
+    }));
     last = (
       <Tile
         to={showTodo ? '#home-todo' : undefined} icon={ListChecks} label={t('tiles.todo')}
         value={todoValue}
         tone={typeof todoValue === 'number' && todoValue > 0 ? 'accent' : 'neutral'}
+        bar={todoBar}
         note={
           todo.isError ? previous : failed
             ? { text: t('notes.partial'), inline: true }
@@ -131,11 +143,21 @@ export function Tiles({ status, assets, todo, components, viewer, showTodo }: {
     );
   }
 
+  const severityBar: ChartSegment[] = active && !stale
+    ? [
+        { label: 'P1', value: active.by_severity.P1 ?? 0, tone: 'bad' },
+        { label: 'P2', value: active.by_severity.P2 ?? 0, tone: 'warn' },
+        { label: 'P3', value: active.by_severity.P3 ?? 0, tone: 'info' },
+        { label: 'P4', value: active.by_severity.P4 ?? 0, tone: 'neutral' },
+      ]
+    : [];
+
   return (
     <div className="watch-metrics">
       <Tile
         to={state === 'denied' ? undefined : '/incidents'} icon={CircleAlert} label={t('tiles.incidents')}
         value={count(active?.total)}
+        bar={severityBar}
         note={stale ? previous : active?.total === 0 ? recorded
           : p1 > 0 ? { text: t('notes.p1', { count: p1 }), tone: 'bad' }
           : p2 > 0 ? { text: t('notes.p2', { count: p2 }), tone: 'warn' } : null}

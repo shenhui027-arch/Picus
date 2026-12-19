@@ -181,7 +181,7 @@ export function StepDrawer({
           )}
 
           {/* Approval & OpID metadata */}
-          <dl className="m-0 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <dl className={`m-0 grid grid-cols-1 gap-2.5 ${selected?.op_id ? 'sm:grid-cols-2' : ''}`}>
             <div className="rounded-lg border border-line px-3 py-2.5">
               <dt className="text-xs text-dim">{t('changeRuns:list.columns.mode')}</dt>
               <dd className="m-0 mt-1 flex flex-wrap items-center gap-1.5">

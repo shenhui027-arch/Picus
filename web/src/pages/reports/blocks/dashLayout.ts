@@ -1,4 +1,5 @@
-import { labelVisualLength } from './chart/buildOption';
+import { compileChartOption, labelVisualLength } from './chart/buildOption';
+import { reportSvgTheme } from './chart/reportChartTheme';
 import { hasPhaseTimeline } from './phaseModel';
 import type {
   ActionListBlockData,
@@ -169,7 +170,23 @@ export function isRcaRanking(data: RankingBlockData): boolean {
   return data.verdict !== undefined || (data.items ?? []).some(item => 'ranks' in item || 'object' in item);
 }
 
+const degradedTheme = reportSvgTheme();
+
+const degradedOpts = { narrow: false, resolveSliceLabel: (key?: string, fallback?: string) => fallback ?? key ?? '' };
+
+/** True when a chart block degrades to a compact single-line summary (empty, zero, or flat). */
+export function isChartBlockDegraded(block: ResolvedBlock): boolean {
+  if (block.type !== 'chart' || !block.data) return false;
+  const compiled = compileChartOption(block.data as ChartBlockData, degradedTheme, degradedOpts);
+  const shape = compiled?.degraded?.shape;
+  return shape === 'empty' || shape === 'zero' || shape === 'flat';
+}
+
 function estimateChartBodyHeight(chart: ChartBlockData): number {
+  const compiled = compileChartOption(chart, degradedTheme, degradedOpts);
+  const shape = compiled?.degraded?.shape;
+  if (shape === 'empty' || shape === 'zero') return 48;
+  if (shape === 'flat') return 56;
   const kind = chart.kind ?? 'line';
   switch (kind) {
     case 'gauge':
@@ -362,7 +379,7 @@ function slackAllowed(rowHeight: number): number {
   return Math.max(56, rowHeight * 0.3);
 }
 
-/** A row is balanced when no adjustable card would be stretched far past its own content. */
+/** A row is balanced when no adjustable or measured card would be stretched far past its own content. */
 function isBalanced(row: ResolvedBlock[], spans: number[], metrics: DashMetrics): boolean {
   const heights = row.map((block, idx) => cardHeight(block, spans[idx] ?? 12, metrics));
   const known = heights.filter((h): h is number => h !== null);
@@ -370,7 +387,10 @@ function isBalanced(row: ResolvedBlock[], spans: number[], metrics: DashMetrics)
   const tallest = Math.max(...known);
   return row.every((block, idx) => {
     const h = heights[idx];
-    if (h === null || !flexibleTypes.has(block.type)) return true;
+    if (h === null) return true;
+    const span = spans[idx] ?? 12;
+    const hasMeasured = metrics.measured?.(block.key, span) !== undefined;
+    if (!hasMeasured && !flexibleTypes.has(block.type) && !isChartBlockDegraded(block)) return true;
     return tallest - h <= slackAllowed(tallest);
   });
 }
@@ -443,8 +463,8 @@ export function packDashboardBlocks(
   let gridRow = 1;
   const height = (block: ResolvedBlock, span: number) => cardHeight(block, span, metrics);
   const emitRow = (row: ResolvedBlock[], spans: number[]) => {
-    // Cards sharing a row always end on one baseline; the packing above keeps rows balanced.
-    const canStretch = row.length > 1;
+    // Only stretch cards when they stay height-balanced; otherwise let each keep its natural height.
+    const canStretch = row.length > 1 && isBalanced(row, spans, metrics);
     let col = 1;
     row.forEach((block, idx) => {
       const span = spans[idx] ?? 12;
@@ -473,7 +493,12 @@ export function packDashboardBlocks(
           const count = upTo - fallbackStart;
           if (count <= 0) return;
           for (const spans of chartRunRows(count)) {
-            emitRow(run.slice(fallbackStart, fallbackStart + spans.length), spans);
+            const slice = run.slice(fallbackStart, fallbackStart + spans.length);
+            if (slice.length > 1 && !isBalanced(slice, spans, metrics)) {
+              for (const item of slice) emitRow([item], [12]);
+            } else {
+              emitRow(slice, spans);
+            }
             fallbackStart += spans.length;
           }
         };
@@ -490,8 +515,13 @@ export function packDashboardBlocks(
             const nxtCols = templateCols(run[cursor + 1]);
             if (curCols + nxtCols === 12) {
               flushFallback(cursor);
-              emitRow([run[cursor], run[cursor + 1]], [curCols, nxtCols]);
-              cursor += 2;
+              if (isBalanced([run[cursor], run[cursor + 1]], [curCols, nxtCols], metrics)) {
+                emitRow([run[cursor], run[cursor + 1]], [curCols, nxtCols]);
+                cursor += 2;
+              } else {
+                emitRow([run[cursor]], [12]);
+                cursor += 1;
+              }
               fallbackStart = cursor;
               continue;
             }

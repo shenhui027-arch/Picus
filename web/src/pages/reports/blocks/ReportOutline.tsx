@@ -1,6 +1,7 @@
 import { List } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../ui';
 import type { ResolvedBlock } from '../types';
 
 export function ReportOutline({ blocks, investigation, focusBlock, reviewOrigin }: {
@@ -90,14 +91,28 @@ export function ReportOutline({ blocks, investigation, focusBlock, reviewOrigin 
   return (
     <nav ref={nav} aria-label={t('detail.outline')} className="report-outline print:hidden" data-export-hide="">
       {entries.length > 4 && (
-        <label className="relative grid w-10 shrink-0 place-items-center text-muted hover:text-fg focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent">
-          <List size={16} aria-hidden />
-          <select aria-label={t('detail.outline')} className="absolute inset-0 w-full cursor-pointer opacity-0"
-            value={current} onChange={event => event.target.value ? focusBlock(event.target.value) : overview()}>
-            <option value="">{t('detail.overview')}</option>
-            {entries.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t('detail.outline')}
+              className="grid w-10 shrink-0 place-items-center text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            >
+              <List size={16} aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup
+              value={current}
+              onValueChange={value => (value ? focusBlock(value) : overview())}
+            >
+              <DropdownMenuRadioItem value="">{t('detail.overview')}</DropdownMenuRadioItem>
+              {entries.map(({ key, label }) => (
+                <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
       <div className="report-outline-tabs">
         <button type="button" data-section-target="" aria-current={!current ? 'location' : undefined} onClick={overview}>

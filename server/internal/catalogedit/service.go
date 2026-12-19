@@ -284,21 +284,30 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	tx, err := s.begin(ctx, d.Dir)
-	if err != nil {
-		return result, err
-	}
-	defer rollbackTx(ctx, tx)
+	edits, err := func() ([]pendingEdit, error) {
+		tx, err := s.begin(ctx, d.Dir)
+		if err != nil {
+			return nil, err
+		}
+		defer rollbackTx(ctx, tx)
 
-	if _, err := s.scanIn(ctx, tx, d); err != nil {
-		return result, err
-	}
-	edits, err := s.prepareEdits(ctx, tx, d, requests)
+		if _, err := s.scanIn(ctx, tx, d); err != nil {
+			return nil, err
+		}
+		edits, err := s.prepareEdits(ctx, tx, d, requests)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		return edits, nil
+	}()
 	if err != nil {
 		return result, err
 	}
 	if len(edits) == 0 {
-		return result, tx.Commit(ctx)
+		return result, nil
 	}
 	tmp, err := s.stage(d, edits)
 	if err != nil {
@@ -397,13 +406,29 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 		published = true
 	}
-	for _, edit := range edits {
-		if err := recordEdit(ctx, tx, d.Dir, actor, note, edit); err != nil {
-			return result, err
+	if err := func() error {
+		tx, err := s.begin(ctx, d.Dir)
+		if err != nil {
+			return err
 		}
-		result.Items = append(result.Items, batchItem{Key: edit.key, Version: edit.version, Op: edit.op})
-	}
-	if err := tx.Commit(ctx); err != nil {
+		defer rollbackTx(ctx, tx)
+
+		for _, edit := range edits {
+			latest, err := entryVersion(ctx, tx, d.Dir, edit.key)
+			if err != nil {
+				return err
+			}
+			if latest.Version != edit.version-1 {
+				return refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试",
+					map[string]any{"key": edit.key, "latest": latest.Version})
+			}
+			if err := recordEdit(ctx, tx, d.Dir, actor, note, edit); err != nil {
+				return err
+			}
+			result.Items = append(result.Items, batchItem{Key: edit.key, Version: edit.version, Op: edit.op})
+		}
+		return tx.Commit(ctx)
+	}(); err != nil {
 		return result, err
 	}
 	committed = true

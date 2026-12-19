@@ -215,5 +215,41 @@
     "credentials_lost": "保存的凭据用当前主密钥解不开，请重新填写",
     "server_disabled": "服务已停用，请先启用再连接",
     "unauthorized": "缺少或不正确的访问令牌"
+  },
+  "stats": {
+    "title": "工具调用统计",
+    "prefixHint": "包含以 {{prefix}} 开头的工具调用",
+    "rangeLabel": "统计周期",
+    "days": "{{count}} 天",
+    "collapse": "收起调用统计",
+    "expand": "展开调用统计",
+    "loading": "正在读取调用统计",
+    "failed": "调用统计读取失败",
+    "empty": "当前周期内暂无匹配 {{prefix}}* 前缀的工具调用",
+    "trendTitle": "每日调用状态",
+    "topToolsTitle": "常用工具 Top 10",
+    "metricLabel": "排序指标",
+    "noLatency": "暂无已完成调用的耗时数据",
+    "kpi": {
+      "calls": "总调用",
+      "tools": "涉及工具"
+    },
+    "status": {
+      "ok": "成功",
+      "error": "错误",
+      "denied": "被拒绝"
+    },
+    "metric": {
+      "calls": "调用次数",
+      "p95": "P95 耗时"
+    },
+    "toolDetail": "调用 {{calls}} · 错误 {{errors}} · 均值 {{avg}} · P95 {{p95}}",
+    "quadrantTitle": "调用量 × P95 耗时（气泡大小 = 错误数）",
+    "quadrant": {
+      "hotSlow": "高频高延迟",
+      "coldSlow": "低频高延迟",
+      "hotFast": "高频低延迟",
+      "coldFast": "低频低延迟"
+    }
   }
 }

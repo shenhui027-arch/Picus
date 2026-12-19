@@ -511,5 +511,27 @@
     "groupConfirmDesc": "Approving covers the {{count}} groupable steps below; excludes root, restart, config, package and rollback steps.",
     "selfBlocked": "The requester cannot approve their own skill run",
     "openRun": "Open run"
+  },
+  "charts": {
+    "analytics": "Approval analytics",
+    "dailyTrend": "Daily approval outcomes",
+    "bySource": "By source",
+    "byRisk": "By risk",
+    "topActions": "Top 8 actions",
+    "topDevices": "Top 8 targets",
+    "days14": "14d",
+    "days30": "30d",
+    "p50Decide": "Decide P50",
+    "p90Decide": "Decide P90",
+    "p50Exec": "Exec P50",
+    "other": "Other",
+    "latencySummary": "Latency summary",
+    "slaTimely": "Timely approval rate",
+    "riskSourceMatrix": "Risk × source reject/expire rate",
+    "frictionDetail": "Total {{count}} · Rejected {{rejected}} · Expired {{expired}}",
+    "funnel": {
+      "title": "Approval funnel",
+      "requested": "Requested"
+    }
   }
 }

@@ -411,7 +411,7 @@ export function Disposal({ disposal, timezone }: { disposal: PostmortemView['dis
   const actionName = useActionName();
   const actions = disposal.actions ?? [];
   const runs = disposal.workflow_runs ?? [];
-  if (actions.length === 0 && runs.length === 0) return <p className="m-0 text-[13px] text-dim">{t('disposal.empty')}</p>;
+  if (actions.length === 0 && runs.length === 0) return null;
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {actions.map(action => (

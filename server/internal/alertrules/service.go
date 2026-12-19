@@ -72,7 +72,7 @@ type Service struct {
 func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, am alertmanagerRouting, cfg config.Config, log *slog.Logger) *Service {
 	s := &Service{pool: pool, rules: rules, incidents: incidentService, am: am,
 		dir: cfg.RulesDir, reloadURL: cfg.PrometheusReloadURL, ruleDelivery: cfg.Alerting.Rules,
-		client: &http.Client{Timeout: reloadTimeout, CheckRedirect: httpapi.NoRedirect}, log: log}
+		client: httpapi.NewSafeClient(reloadTimeout), log: log}
 	if s.ruleDelivery.Namespace == "" {
 		s.ruleDelivery.Namespace = "picus"
 	}

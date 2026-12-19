@@ -57,6 +57,7 @@ func (u User) Can(minRole string) bool {
 type Service struct {
 	pool            *pgxpool.Pool
 	limiter         *loginLimiter
+	sourceLimiter   *loginLimiter
 	onDisable       []func(ctx context.Context, tx pgx.Tx, actor, username string) error
 	onAdminRevoked  []func(ctx context.Context, tx pgx.Tx, actor, username string) error
 	onPasswordReset []func(ctx context.Context, tx pgx.Tx, actor string, userID int64, username string) error
@@ -64,7 +65,11 @@ type Service struct {
 
 func NewService(pool *pgxpool.Pool) *Service {
 	dummyHash() // computed now, so the first login for an unknown user takes no longer than the rest
-	return &Service{pool: pool, limiter: &loginLimiter{entries: map[string]limiterEntry{}}}
+	return &Service{
+		pool:          pool,
+		limiter:       &loginLimiter{maxAttempts: loginMaxAttempts},
+		sourceLimiter: &loginLimiter{maxAttempts: loginMaxSourceAttempts},
+	}
 }
 
 // defaultAdminPassword is the password of the first administrator when none is configured.
@@ -101,6 +106,9 @@ func (s *Service) Bootstrap(ctx context.Context, password string) error {
 // source is the caller's address; attempts are limited per username and source.
 func (s *Service) Login(ctx context.Context, username, password, source string) (string, User, error) {
 	attempts := username + "\x00" + source
+	if source != "" && s.sourceLimiter != nil && !s.sourceLimiter.attempt(source) {
+		return "", User{}, ErrTooManyAttempts
+	}
 	if !s.limiter.attempt(attempts) {
 		return "", User{}, ErrTooManyAttempts
 	}
@@ -122,6 +130,9 @@ func (s *Service) Login(ctx context.Context, username, password, source string) 
 		return "", User{}, ErrInvalidCredentials
 	}
 	s.limiter.reset(attempts)
+	if source != "" && s.sourceLimiter != nil {
+		s.sourceLimiter.refund(source)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", User{}, fmt.Errorf("begin: %w", err)

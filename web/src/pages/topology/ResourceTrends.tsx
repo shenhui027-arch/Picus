@@ -42,11 +42,21 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
   const { total, covered, points } = query.data;
   const latest = points.length ? Date.parse(points[points.length - 1].at) : undefined;
   const hasValues = points.some(p => p.cpu_cores !== null || p.memory_bytes !== null);
+  if (!total || !hasValues) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+        <span className="font-medium text-fg/80">{t('resources.title')}</span>
+        <span aria-hidden className="text-dim">·</span>
+        <span>{t(!total ? 'resources.unbound' : covered ? 'resources.incomplete' : 'history.noSamples')}</span>
+        {query.isError && <span className="text-warn">{t('stale')}</span>}
+      </div>
+    );
+  }
   return (
     <section className="@container/resources min-w-0 space-y-2" aria-label={t('resources.title')}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="text-[13px] font-semibold">{t('resources.title')}</h3>
-        {total > 0 && latest !== undefined && (
+        {latest !== undefined && (
           <span className="text-xs tabular-nums text-muted" title={formatDateTime(latest, timezone)}>
             {t('resources.latest', { time: formatDateTime(latest, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) })}
           </span>
@@ -54,14 +64,10 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
       </div>
       {query.isError && <p role="status" className="text-xs text-warn">{t('stale')}</p>}
       {covered > 0 && covered < total && <p className="text-xs text-warn">{t('resources.partial', { covered, total })}</p>}
-      {!total || !hasValues ? (
-        <p className="text-xs text-muted">{t(!total ? 'resources.unbound' : covered ? 'resources.incomplete' : 'history.noSamples')}</p>
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-3 @[700px]/resources:grid-cols-2 @[700px]/resources:gap-4">
-          <ResourcePlot key={nodeId + ':cpu'} data={query.data} metric="cpu_cores" />
-          <ResourcePlot key={nodeId + ':memory'} data={query.data} metric="memory_bytes" />
-        </div>
-      )}
+      <div className="grid min-w-0 grid-cols-1 gap-3 @[700px]/resources:grid-cols-2 @[700px]/resources:gap-4">
+        <ResourcePlot key={nodeId + ':cpu'} data={query.data} metric="cpu_cores" />
+        <ResourcePlot key={nodeId + ':memory'} data={query.data} metric="memory_bytes" />
+      </div>
     </section>
   );
 }
@@ -92,6 +98,22 @@ function ResourcePlot({ data, metric }: { data: Resources; metric: ResourceMetri
     return result;
   }, [data, metric]);
   const observed = points.filter((p): p is [number, number] => p[1] != null);
+  const unitScale = useMemo(() => {
+    if (metric !== 'memory_bytes') return 1;
+    const max = observed.reduce((acc, [, v]) => (Number.isFinite(v) && v > acc ? v : acc), 0);
+    if (max >= 1024 ** 3) return 1024 ** 3;
+    if (max >= 1024 ** 2) return 1024 ** 2;
+    if (max >= 1024) return 1024;
+    return 1;
+  }, [metric, observed]);
+  const plotPoints = useMemo<[number, number | null][]>(
+    () => (unitScale === 1 ? points : points.map(([at, v]) => [at, v == null ? null : v / unitScale])),
+    [points, unitScale],
+  );
+  const formatPlotValue = useMemo(
+    () => (metric === 'memory_bytes' ? (v: number) => formatBytes(v * unitScale) : formats[metric]),
+    [metric, unitScale],
+  );
   const current = observed[cursor ?? -1] ?? observed.at(-1);
   const readout = current && `${formatDateTime(current[0], timezone)} · ${formats[metric](current[1])}`;
   return (
@@ -100,7 +122,7 @@ function ResourcePlot({ data, metric }: { data: Resources; metric: ResourceMetri
     }>
       <div className="page-enter relative h-32 @[700px]/resources:h-44">
         {current ? <>
-          <MetricPlot metric={metric} name={labels[metric]} points={points} formatValue={formats[metric]} />
+          <MetricPlot metric={metric} name={labels[metric]} points={plotPoints} formatValue={formatPlotValue} />
           <input type="range" className="peer sr-only" min={0} max={observed.length - 1}
             aria-label={labels[metric]} aria-valuetext={readout} value={cursor ?? observed.length - 1}
             onChange={e => setCursor(e.currentTarget.valueAsNumber)} onBlur={() => setCursor(null)} />

@@ -22,7 +22,6 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
       title={down > 0 ? t('components.down', { count: down }) : t('components.title')}
       warning={query.isError && data ? t('coverage.staleSource', { time: formatRecent(query.dataUpdatedAt, timezone) }) : undefined}
       className={cx(down > 0 && 'border-bad-line', className)}
-      scrollHeight="fill"
       action={admin && (
         <Link to="/settings/datasources" aria-label={t('components.details')} className={panelLinkQuiet}>
           <ChevronRight size={16} aria-hidden />
@@ -30,17 +29,17 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
       )}
     >
       {data ? (
-        <ul className="watch-components px-4 py-1.5 text-[13px]">
+        <ul className="watch-components px-4 py-2.5 text-[13px]">
           {data.map(component => {
             const role = t(`components.role.${component.name}`, { defaultValue: component.role });
             const detail = `${role} · ${t(`components.status.${component.status}`)} · ${probeText(t, component)}`;
             return (
               <li key={component.name}>
                 <Tooltip content={detail}>
-                  <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('flex items-center gap-2 rounded-sm outline-offset-2', component.status === 'down' && 'text-bad-text')}>
+                  <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('inline-flex items-center gap-1.5 rounded-md bg-panel-2/60 px-2.5 py-1 text-xs outline-offset-2', component.status === 'down' && 'bg-bad-soft text-bad-text')}>
                     <StatusDot tone={query.isError ? 'neutral' : tones[component.status]} size="xs" />
-                    <span className="truncate">{component.name}</span>
-                    <span className="ml-auto hidden truncate text-xs text-muted @[460px]:block">{component.status === 'ok' ? role : t(`components.status.${component.status}`)}</span>
+                    <span className="truncate font-medium">{component.name}</span>
+                    <span className="hidden truncate text-muted @[460px]:inline">{component.status === 'ok' ? role : t(`components.status.${component.status}`)}</span>
                   </span>
                 </Tooltip>
               </li>

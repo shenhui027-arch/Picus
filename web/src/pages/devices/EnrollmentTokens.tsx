@@ -18,7 +18,7 @@ export function EnrollmentTokens({ onRevoked }: { onRevoked?: (id: number) => vo
   if (tokens.isError && !tokens.data) {
     return (
       <Panel title={t('title')}>
-        <EmptyState tone="bad" title={t('loadFailed', { reason: tokens.error.message })} action={<Button size="sm" onClick={() => void tokens.refetch()}>{td('list.retry')}</Button>} />
+        <EmptyState compact tone="bad" title={t('loadFailed', { reason: tokens.error.message })} action={<Button size="sm" onClick={() => void tokens.refetch()}>{td('list.retry')}</Button>} />
       </Panel>
     );
   }

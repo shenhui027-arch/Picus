@@ -265,7 +265,10 @@
     "change_run_group_ended": "Group approval ended for a skill run",
     "change_run_eligibility": "Update group-approval eligibility",
     "change_run_status": "Skill run status changed",
-    "change_run_step": "Skill-run step changed"
+    "change_run_step": "Skill-run step changed",
+    "investigation_steer": "Sent clue to investigation",
+    "assistant_steer": "Sent steering note",
+    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities"
   },
   "errors": {
     "invalid_time": "Invalid time range"
@@ -295,5 +298,31 @@
     "llm_model": "Model",
     "skill": "Skill",
     "skills": "Skill"
+  },
+  "summary": {
+    "title": "Activity & distribution",
+    "collapse": "Collapse audit summary",
+    "expand": "Expand audit summary",
+    "histogramTitle": "Actions by module",
+    "topActors": "Top actors",
+    "topActions": "Top actions",
+    "topSources": "Top sources",
+    "clickToFilter": "Click to filter",
+    "otherModule": "Other",
+    "empty": "No audit entries in this window",
+    "allUses30d": "Chart window: last 30 days",
+    "localFallback": "Aggregated locally from all loaded rows",
+    "truncated": "{{total}} total; chart summarizes latest 50,000 entries",
+    "activityHeatmap": "7×24 audit activity",
+    "actorModuleMatrix": "Actor × module matrix",
+    "weekdays": {
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri",
+      "sat": "Sat",
+      "sun": "Sun"
+    }
   }
 }

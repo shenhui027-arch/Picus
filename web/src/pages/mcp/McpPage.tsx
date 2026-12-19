@@ -6,6 +6,7 @@ import { useMe, useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Page, PageHeader, Panel, PinnedPage, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
 import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
+import { McpStatsPanel } from './McpStatsPanel';
 import { ServerStatus, WriteCount } from './parts';
 import { ServerDialog } from './ServerDialog';
 import { ServerDrawer } from './ServerDrawer';
@@ -122,7 +123,7 @@ export function McpPage() {
 
   return (
     <PinnedPage
-      scroll="card"
+      scroll="page"
       header={
         <>
           <PageHeader
@@ -148,7 +149,9 @@ export function McpPage() {
         </>
       }
     >
-      <div role="region" aria-label={t('list.label')}>
+      <McpStatsPanel enabled={admin} hasServers={items.length > 0} />
+      <Panel>
+      <div role="region" aria-label={t('list.label')} className="overflow-x-auto">
         {servers.isPending && <SkeletonRows rows={3} />}
         {servers.isError && !servers.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>
@@ -190,6 +193,7 @@ export function McpPage() {
           )
         )}
       </div>
+      </Panel>
 
       <ServerDrawer
         open={!!open} server={open ?? keptOpen} actions={actions} onClose={() => setOpenID(null)}

@@ -14,6 +14,7 @@ import {
   deliveriesPageSize, useChannels, useCreateChannel, useDeleteChannel, useDeliveries, useRetryDelivery, useTestChannel, useUpdateChannel,
   type Channel, type ChannelKind, type DeliveryStatus, type EmailSettings,
 } from './api';
+import { DeliverySummaryCharts } from './DeliverySummaryCharts';
 import { EmailFields, emailReady, emptyEmail } from './EmailFields';
 
 const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot', 'email'];
@@ -281,6 +282,7 @@ function DeliveriesPanel() {
   }, [deliveries.data, stale, total, page]);
   return (
     <Panel title={t('deliveries.title')}>
+      <DeliverySummaryCharts deliveries={deliveries.data?.items} total={deliveries.data?.total ?? 0} />
       {deliveries.isPending && !deliveries.data && <SkeletonRows rows={3} label={t('deliveries.loading')} />}
       {deliveries.isError && !deliveries.data && <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('deliveries.failed')} action={<Button size="sm" onClick={() => void deliveries.refetch()}>{t('deliveries.retry')}</Button>}>{deliveries.error.message}</EmptyState>}
       {deliveries.isError && deliveries.data && <StaleStrip onRetry={() => void deliveries.refetch()} className="rounded-none border-x-0 border-t-0" />}
@@ -347,7 +349,13 @@ export function ChannelsSection() {
           <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('channels.failed')} action={<Button size="sm" onClick={() => void channels.refetch()}>{t('channels.retry')}</Button>}>{channels.error.message}</EmptyState>
         )}
         {channels.isError && !forbidden && channels.data && <StaleStrip onRetry={() => void channels.refetch()} className="rounded-none border-x-0 border-t-0" />}
-        {channels.data?.total === 0 && <EmptyState icon={<Bell size={20} />} title={t('channels.empty')} />}
+        {channels.data?.total === 0 && (
+          <EmptyState
+            icon={<Bell size={20} />}
+            title={t('channels.empty')}
+            action={!form ? <Button variant="primary" size="sm" onClick={() => setEditing('new')}><Plus size={14} aria-hidden />{t('channels.add')}</Button> : undefined}
+          />
+        )}
         {channels.data && channels.data.total > 0 && (
           <div className="overflow-x-auto">
             <Table className="min-w-[820px]">

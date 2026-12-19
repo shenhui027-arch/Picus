@@ -52,7 +52,7 @@ func (m *Module) requestJSON(ctx context.Context, store config.Component, method
 	if data != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.httpClient(store, http.DefaultTransport).Do(req)
+	resp, err := m.httpClient(store, defaultTransport).Do(req)
 	if err != nil {
 		return err
 	}

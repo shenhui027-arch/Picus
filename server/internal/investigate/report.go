@@ -1027,8 +1027,11 @@ func settleRun(res agent.Result, steps []agent.Step, run *concurrentRun) (outcom
 }
 
 func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun) (agent.Result, []agent.Step, bool) {
-	if res.Final != nil || res.Status == agent.StatusFailed || res.Status == agent.StatusCancelled {
+	if res.Status == agent.StatusFailed || res.Status == agent.StatusCancelled {
 		return res, steps, false
+	}
+	if res.Final != nil {
+		return res, steps, run.isSuggestOnly()
 	}
 	if res.StopReason == agent.StopFinalRejected {
 		if fallback := run.fallbackSubmission(); len(fallback) > 0 {

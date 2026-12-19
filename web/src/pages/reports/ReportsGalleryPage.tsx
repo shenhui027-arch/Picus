@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -90,7 +90,7 @@ function GalleryStatus({ status }: { status: string }) {
   );
 }
 
-function GalleryReport({
+const GalleryReport = memo(function GalleryReport({
   item,
   timezone,
   onShare,
@@ -205,11 +205,11 @@ function GalleryReport({
       </div>
     </li>
   );
-}
+});
 
 function GallerySkeleton({ label }: { label: string }) {
   return (
-    <div role="status" aria-label={label} className="divide-y divide-line border-y border-line">
+    <div role="status" aria-label={label} className="divide-y divide-line rounded-[var(--radius-panel)] border border-line bg-panel">
       {Array.from({ length: 5 }, (_, idx) => (
         <div key={idx} aria-hidden className="flex items-center justify-between gap-5 px-[var(--panel-gutter)] py-5">
           <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -224,6 +224,39 @@ function GallerySkeleton({ label }: { label: string }) {
   );
 }
 
+function GallerySearchInput({
+  urlQuery,
+  resetTick,
+  onCommit,
+  label,
+  placeholder,
+}: {
+  urlQuery: string;
+  resetTick: number;
+  onCommit: (trimmed: string) => void;
+  label: string;
+  placeholder: string;
+}) {
+  const [draft, setDraft] = useState(urlQuery);
+  useEffect(() => {
+    setDraft(current => (current.trim() === urlQuery ? current : urlQuery));
+  }, [urlQuery, resetTick]);
+  useEffect(() => {
+    if (draft.trim() === urlQuery) return;
+    const timer = window.setTimeout(() => onCommit(draft.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [draft, urlQuery, onCommit]);
+  return (
+    <SearchBox
+      value={draft}
+      onChange={setDraft}
+      label={label}
+      placeholder={placeholder}
+      className="gallery-search"
+    />
+  );
+}
+
 export function ReportsGalleryPage({
   activeTab, urlQuery, mineOnly, timeWindow, pageNum, setSearchParams, gallery, templates, personalTemplates,
 }: ReturnType<typeof useGalleryQuery>) {
@@ -231,33 +264,26 @@ export function ReportsGalleryPage({
   const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
   const isAdmin = useIsAdmin();
-  const [draftQuery, setDraftQuery] = useState(urlQuery);
+  const [searchResetTick, setSearchResetTick] = useState(0);
   const [shareTarget, setShareTarget] = useState<PageSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PageSummary | null>(null);
   const [recentDeleted, setRecentDeleted] = useState<DeletedPageMemo[]>(() => loadDeletedPages());
   const [justDeleted, setJustDeleted] = useState<DeletedPageMemo | null>(null);
 
-  useEffect(() => {
-    setDraftQuery(current => current.trim() === urlQuery ? current : urlQuery);
-  }, [urlQuery]);
-
-  useEffect(() => {
-    if (draftQuery.trim() === urlQuery) return;
-    const timer = window.setTimeout(() => {
-      setSearchParams(
-        prev => {
-          const next = new URLSearchParams(prev);
-          const trimmed = draftQuery.trim();
-          if (trimmed) next.set('q', trimmed);
-          else next.delete('q');
-          next.delete('page');
-          return next;
-        },
-        { replace: true },
-      );
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [draftQuery, urlQuery, setSearchParams]);
+  const commitQuery = useCallback((trimmed: string) => {
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        if (trimmed) next.set('q', trimmed);
+        else next.delete('q');
+        next.delete('page');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+  const handleShareClick = useCallback((item: PageSummary) => setShareTarget(item), []);
+  const handleDeleteClick = useCallback((item: PageSummary) => setDeleteTarget(item), []);
 
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
@@ -321,8 +347,7 @@ export function ReportsGalleryPage({
     });
   };
 
-  // Hide old totals and row actions while a different filter or page is loading.
-  const result = gallery.isPlaceholderData ? undefined : gallery.data;
+  const result = gallery.data;
   const counts = result?.counts;
   const visiblePresetCount = (templates.data?.items ?? []).filter(tpl => !tpl.hidden).length;
   const templateCount =
@@ -332,7 +357,7 @@ export function ReportsGalleryPage({
   const hasFilters = Boolean(urlQuery || mineOnly || timeWindow !== 'all');
 
   const resetFilters = (includeTab = false) => {
-    setDraftQuery('');
+    setSearchResetTick(n => n + 1);
     updateParam(next => {
       if (includeTab) next.delete('tab');
       next.delete('q');
@@ -428,12 +453,12 @@ export function ReportsGalleryPage({
       ) : (
         <div className="reports-browser">
           <div className="gallery-filters">
-            <SearchBox
-              value={draftQuery}
-              onChange={setDraftQuery}
+            <GallerySearchInput
+              urlQuery={urlQuery}
+              resetTick={searchResetTick}
+              onCommit={commitQuery}
               label={t('gallery.searchLabel')}
               placeholder={t('gallery.searchPlaceholder')}
-              className="gallery-search"
             />
             <Select
               value={timeWindow}
@@ -512,7 +537,7 @@ export function ReportsGalleryPage({
           {gallery.isError && result && (
             <StaleStrip message={t('gallery.stale')} onRetry={() => void gallery.refetch()} />
           )}
-          {gallery.isPending || gallery.isPlaceholderData ? (
+          {gallery.isPending && !result ? (
             <GallerySkeleton label={t('common:loading')} />
           ) : gallery.isError && !result ? (
             <EmptyState
@@ -555,7 +580,7 @@ export function ReportsGalleryPage({
                 activeTab === 'brief' ? t('gallery.briefEmptyHint') : t('gallery.emptyHint')}
             </EmptyState>
           ) : (
-            <div className="gallery-reports">
+            <div className={`gallery-reports transition-opacity ${gallery.isPlaceholderData ? 'pointer-events-none opacity-60' : ''}`}>
               <div className="gallery-columns" aria-hidden>
                 <span>{t('gallery.columns.report')}</span>
                 <span>{t('gallery.columns.preview')}</span>
@@ -568,8 +593,8 @@ export function ReportsGalleryPage({
                     key={item.id}
                     item={item}
                     timezone={timezone}
-                    onShare={setShareTarget}
-                    onDelete={setDeleteTarget}
+                    onShare={handleShareClick}
+                    onDelete={handleDeleteClick}
                   />
                 ))}
               </ul>

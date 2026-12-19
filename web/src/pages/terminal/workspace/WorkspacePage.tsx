@@ -1,11 +1,32 @@
-import { ArrowLeft, SquareTerminal, Unplug } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { ArrowLeft, Unplug } from 'lucide-react';
+import { Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router';
+import { lazyRetry } from '../../../app/ErrorBoundary';
 import { ApiError } from '../../../lib/api';
 import { Button, buttonClass, EmptyState } from '../../../ui';
 import { useWindow, type WindowDetail } from './api';
-import { Workspace } from './Workspace';
+
+const Workspace = lazyRetry(async () => ({ default: (await import('./Workspace')).Workspace }));
+
+function WorkspaceSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="flex h-full flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-panel-2 bg-panel px-3">
+        <span className="ui-skeleton h-3 w-32 rounded" />
+        <span className="ui-skeleton h-3 w-14 rounded" />
+      </div>
+      <div className="h-9 shrink-0 border-b border-panel-2 bg-sidebar" />
+      <div className="min-h-0 flex-1 bg-code-bg p-4">
+        <div className="flex flex-col gap-2.5">
+          <span className="ui-skeleton h-3 w-48 rounded opacity-35" />
+          <span className="ui-skeleton h-3 w-72 rounded opacity-25" />
+          <span className="ui-skeleton h-3 w-56 rounded opacity-20" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function Card({ title, note, tone = 'neutral', action }: { title: string; note?: string; tone?: 'neutral' | 'bad'; action: ReactNode }) {
   return (
@@ -56,18 +77,7 @@ export function WorkspacePage() {
   const [opened, setOpened] = useState<number | null>(null);
 
   if (query.isPending) {
-    return (
-      <div role="status" aria-label={t('state.loading')} className="flex h-full flex-col">
-        <div className="flex h-10 shrink-0 items-center gap-3 border-b border-panel-2 bg-panel px-3">
-          <span className="ui-skeleton h-3 w-32 rounded" />
-          <span className="ui-skeleton h-3 w-14 rounded" />
-        </div>
-        <div className="h-9 shrink-0 border-b border-panel-2 bg-sidebar" />
-        <div className="grid min-h-0 flex-1 place-items-center bg-code-bg">
-          <span className="flex items-center gap-2 text-xs text-dim"><SquareTerminal size={14} aria-hidden />{t('state.loading')}</span>
-        </div>
-      </div>
-    );
+    return <WorkspaceSkeleton label={t('state.loading')} />;
   }
   // A failed refresh keeps the window it had; only a first load that failed shows here.
   if (!query.data) {
@@ -92,6 +102,10 @@ export function WorkspacePage() {
   // Once open, the workspace stays when the window ends, so its scrollback stays readable.
   if (opened !== win.id && (win.status !== 'active' || !win.can_use)) return <Unusable window={win} />;
   if (opened !== win.id) setOpened(win.id);
-  return <Workspace key={win.id} window={win} fetchedAt={query.dataUpdatedAt} />;
+  return (
+    <Suspense fallback={<WorkspaceSkeleton label={t('state.loading')} />}>
+      <Workspace key={win.id} window={win} fetchedAt={query.dataUpdatedAt} />
+    </Suspense>
+  );
 }
 

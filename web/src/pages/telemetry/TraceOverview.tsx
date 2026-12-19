@@ -1,7 +1,9 @@
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, Tooltip } from '../../ui';
+import { Badge, IconButton, Tooltip } from '../../ui';
 import { formatDuration } from './common';
-import { durationScale, TraceScatter } from './TraceScatter';
+import { durationPercentiles, durationScale, TraceScatter } from './TraceScatter';
 import type { TraceSummary } from './tracesApi';
 
 /**
@@ -23,11 +25,13 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
   first?: number;
 }) {
   const { t } = useTranslation('telemetry');
+  const [collapsed, setCollapsed] = useState(false);
   const failed = traces.filter(trace => trace.error_count > 0).length;
   const slowest = Math.max(0, ...traces.map(trace => trace.duration_ms));
+  const pct = durationPercentiles(traces);
   return (
     <section aria-label={t('traces.overview.chart')} className={`motion-base ui-reveal transition-opacity ${dimmed ? 'opacity-60' : ''}`}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5 text-[13px] text-muted">
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-[13px] text-muted ${collapsed ? '' : 'border-b border-panel-2'}`}>
         {truncated ? (
           <Tooltip content={t('traces.overview.sampleHint')} side="bottom">
             <span tabIndex={0} role="note" className="inline-flex cursor-default items-center gap-1.5 rounded text-warn outline-none focus-visible:ring-2 focus-visible:ring-accent">
@@ -46,15 +50,35 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
         {traces.length > 0 && (
           <span>{t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest)}</b></span>
         )}
-        <span className="ml-auto flex items-center gap-3 text-xs text-dim">
-          {durationScale(traces) === 'log' && <span className="ui-reveal">{t('traces.overview.logScale')}</span>}
-          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
-          <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
+        <span className="ml-auto flex flex-wrap items-center gap-3 text-xs text-dim">
+          {!collapsed && durationScale(traces) === 'log' && <span className="ui-reveal">{t('traces.overview.logScale')}</span>}
+          {!collapsed && pct && (
+            <>
+              <span className="inline-flex items-center gap-1.5 tabular-nums"><span aria-hidden className="h-0 w-3 border-t border-dashed border-warn" />{t('traces.overview.p95')} {formatDuration(pct.p95)}</span>
+              <span className="inline-flex items-center gap-1.5 tabular-nums"><span aria-hidden className="h-0 w-3 border-t border-dashed border-bad" />{t('traces.overview.p99')} {formatDuration(pct.p99)}</span>
+            </>
+          )}
+          {!collapsed && (
+            <>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
+            </>
+          )}
+          <IconButton
+            size="sm"
+            label={t(collapsed ? 'traces.waterfall.expand' : 'traces.waterfall.collapse')}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(v => !v)}
+          >
+            {collapsed ? <ChevronDown size={14} aria-hidden /> : <ChevronUp size={14} aria-hidden />}
+          </IconButton>
         </span>
       </div>
-      <div className={`px-2 ${chartHeight !== undefined && chartHeight < 200 ? 'pb-1 pt-1.5' : 'pb-2 pt-3'}`}>
-        <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} onBrush={onBrush} />
-      </div>
+      {!collapsed && (
+        <div className={`px-2 ${chartHeight !== undefined && chartHeight < 200 ? 'pb-1 pt-1.5' : 'pb-2 pt-3'}`}>
+          <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} onBrush={onBrush} />
+        </div>
+      )}
     </section>
   );
 }

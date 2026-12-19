@@ -296,3 +296,42 @@ func TestUnfinishedArgsDropsFinishedJobs(t *testing.T) {
 		t.Fatal("a job that has not run yet must be listed as unfinished")
 	}
 }
+
+func TestPeriodicEnqueueDedupsAndUnblocksCrashedLastAttempt(t *testing.T) {
+	queue, _ := newQueue(t, nil)
+	ctx := context.Background()
+	const kind = "test_periodic_dedup"
+	payload := []byte(`{}`)
+
+	if err := queue.enqueuePeriodic(ctx, kind, payload); err != nil {
+		t.Fatal(err)
+	}
+	// A second periodic tick must be a no-op via ON CONFLICT.
+	if err := queue.enqueuePeriodic(ctx, kind, payload); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = $1`, kind).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("periodic jobs count = %d, want 1", count)
+	}
+
+	// Simulate a crashed final attempt whose lease already expired.
+	if _, err := testPool.Exec(ctx,
+		`UPDATE jobs SET attempt = max_attempts, run_at = now() - interval '1 second' WHERE kind = $1 AND periodic`,
+		kind); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.enqueuePeriodic(ctx, kind, payload); err != nil {
+		t.Fatal(err)
+	}
+	var attempt int
+	if err := testPool.QueryRow(ctx, `SELECT attempt FROM jobs WHERE kind = $1 AND periodic`, kind).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt != 0 {
+		t.Fatalf("rescheduled periodic job attempt = %d, want 0", attempt)
+	}
+}

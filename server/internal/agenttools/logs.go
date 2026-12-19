@@ -178,6 +178,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		return agent.ToolResult{}, err
 	}
 	query := strings.TrimSpace(a.Query)
+	if query == "" {
+		return agent.ToolResult{}, userError("query 不能为空")
+	}
 	limit := defaultLogLimit
 	if a.Limit != nil {
 		limit = *a.Limit

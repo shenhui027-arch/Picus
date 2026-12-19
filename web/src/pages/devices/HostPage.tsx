@@ -13,7 +13,7 @@ import { SilenceButton } from '../silences/SilenceButton';
 import { defaultRangeSeconds, fixedRange, formatTime, maxRangeSeconds, parseRangeSeconds, rangeToIso, TimeRangePicker, useTimeRange, type TimeRange } from '../telemetry/common';
 import { coverageQuery, refreshCapabilities, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
-import { useHostChanges, type Device } from './api';
+import { useHostChanges, useHostContainers, type Device, type DeviceList } from './api';
 import { AssetHeader, Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { MachineConflictReview } from './EdgeAgentsSection';
@@ -28,6 +28,7 @@ import { DeviceStatus } from './status';
 
 const card = 'flex min-w-0 flex-col gap-3.5 rounded-[var(--radius-panel)] border border-line bg-panel p-4';
 const columns = 'grid items-start gap-4 @[840px]:grid-cols-[minmax(0,1fr)_minmax(360px,38%)]';
+const activityColumns = 'grid items-start gap-4 @[840px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]';
 
 interface HostSnapshot {
   device: Device;
@@ -39,12 +40,20 @@ interface HostSnapshot {
 export function HostPage() {
   const { t } = useTranslation('devices');
   const id = Number(useParams().id);
+  const client = useQueryClient();
   const valid = Number.isSafeInteger(id) && id > 0;
   const devices = useQuery({
     queryKey: ['devices', id],
     queryFn: () => api<HostSnapshot>(`/devices/${id}`),
     enabled: valid,
-    refetchInterval: 10_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    placeholderData: () => {
+      const list = client.getQueryData<DeviceList>(['devices']);
+      const matched = list?.items.find(d => d.id === id);
+      if (!matched) return undefined;
+      return { device: matched, now: list?.now ?? new Date().toISOString() };
+    },
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
   const missing = !valid || (devices.error instanceof ApiError && devices.error.status === 404);
@@ -79,9 +88,9 @@ function HostActivity({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
   const changes = useHostChanges(device.id);
   return (
-    <div className={columns}>
+    <div className={activityColumns}>
       <HostSecurityPanel deviceId={device.id} online={device.status === 'online'} />
-      <ChangesPanel query={changes} hint={t('changes.hint')} here={`/devices/hosts/${device.id}`} />
+      <ChangesPanel query={changes} scrollHeight="lg" scrollAt="max" hint={t('changes.hint')} here={`/devices/hosts/${device.id}`} />
     </div>
   );
 }
@@ -126,6 +135,8 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
   useEffect(() => () => window.clearTimeout(spinTimer.current), []);
 
   const picker = <TimeRangePicker seconds={seconds} fixed={fixed} onChange={setWindow} onFixed={setWindow} />;
+  const containers = useHostContainers(device.id);
+  const hasContainers = (containers.data?.items?.length ?? 0) > 0;
   const host = hostNameOf(device);
   const iso = useMemo(() => tab === 'telemetry' ? rangeToIso(range) : undefined, [tab, range]);
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name, range: iso };
@@ -188,7 +199,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
       {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
 
       <Tabs value={tab} onValueChange={setTab} className="@container min-w-0" activationMode="manual">
-        <TabsList aria-label={t('detail.label', { name: device.name })} className="max-sm:gap-4">
+        <TabsList aria-label={t('detail.label', { name: device.name })} className="sticky top-0 z-20 -mx-[var(--page-gutter)] bg-bg/95 px-[var(--page-gutter)] backdrop-blur-sm max-sm:gap-4">
           <TabsTrigger value="overview">{t('host.overview')}</TabsTrigger>
           <TabsTrigger value="telemetry">{t('host.telemetry')}</TabsTrigger>
           <TabsTrigger value="activity">{t('host.activity')}</TabsTrigger>
@@ -203,9 +214,11 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
             <RelatedIncidents path={`hosts/${device.id}`} scope="host" />
             <RestartsPanel scope={{ deviceIds: [device.id] }} />
           </div>
-          <div className="col-span-full min-w-0">
-            <ContainersPanel deviceId={device.id} timezone={timezone} variant="panel" offline={device.status === 'offline'} />
-          </div>
+          {hasContainers && (
+            <div className="col-span-full min-w-0">
+              <ContainersPanel deviceId={device.id} timezone={timezone} variant="panel" offline={device.status === 'offline'} />
+            </div>
+          )}
         </TabsContent>
         <TabsContent value="telemetry" className="space-y-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
@@ -224,6 +237,9 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
             <HostFactsSection device={device} timezone={timezone} />
             <InterfacesSection device={device} />
             <DisksSection device={device} />
+            {!hasContainers && (containers.data || containers.isError) && (
+              <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} hideChart />
+            )}
           </section>
           <section aria-label={t('grants.title')} className={card}>
             <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} recommendedEdge={recommended_edge ?? ''} />

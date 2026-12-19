@@ -2,7 +2,7 @@ import { MoreHorizontal, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { formatPercent } from '../lib/format';
 import {
-  Badge, BlockError, Button, buttonClass, CopyButton, Count, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, Donut, DropdownMenu, DropdownMenuContent,
+  Badge, BlockError, Button, CopyButton, Count, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, Donut, DropdownMenu, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Expand, Field,
   FilterBox, FilterSelect, Gauge, IconButton, Input, Labels, LegendItem, Meter, Monogram, Page, PageHeader, Pagination, Panel, Popover, PopoverContent,
   PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, StackBar, StaleStrip, StatusDot,
@@ -43,8 +43,8 @@ export function Gallery() {
 
   return (
     <Page>
-      <PageHeader title="组件陈列" description="控制台组件与交互状态" actions={
-        <a className={buttonClass({ variant: 'primary' })} href="/packages/ui/demo/">打开独立组件库</a>
+      <PageHeader title="组件陈列" actions={
+        <code className="rounded bg-panel-2 px-2 py-1 font-mono text-xs text-muted">pnpm ui:dev</code>
       } />
 
       <Section title="Button">

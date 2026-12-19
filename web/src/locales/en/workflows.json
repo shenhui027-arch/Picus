@@ -485,5 +485,32 @@
     "saveDisable": "Save and turn the trigger off",
     "saveKeep": "Save as v{{version}} and keep enabled",
     "stepIssue": "{{step}}: {{issue}}"
+  },
+  "charts": {
+    "trend14d": "14d run trend",
+    "trend30d": "30d run trend",
+    "days14": "14d",
+    "days30": "30d",
+    "totalRuns": "Runs",
+    "active": "Active",
+    "recentRuns": "Last {{count}} runs",
+    "waterfall": "Step execution waterfall",
+    "showWaterfall": "Timeline",
+    "hideWaterfall": "Hide timeline",
+    "runsDuration": "Duration & outcome",
+    "durationSec": "Duration (s)",
+    "runsUnit": "runs",
+    "successRate": "Workflow success rate",
+    "triggerShare": "Trigger source share",
+    "freqFailure": "Frequency × failure rate (recent runs)",
+    "recentRunsAxis": "Recent runs",
+    "failurePctAxis": "Failure rate (%)",
+    "quadrantDetail": "{{runs}} recent · {{failures}} failed/interrupted ({{rate}})",
+    "quadrant": {
+      "highFreqRisky": "High freq · risky",
+      "lowFreqRisky": "Low freq · risky",
+      "highFreqStable": "High freq · stable",
+      "lowFreqStable": "Low freq · stable"
+    }
   }
 }

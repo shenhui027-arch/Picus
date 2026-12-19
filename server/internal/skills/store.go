@@ -103,29 +103,44 @@ func moveToTrash(dir string) (string, error) {
 
 // place moves a prepared directory into the write directory.
 func (m *Module) place(staged, name string, replace bool) error {
+	_, cleanup, err := m.placeStaged(staged, name, replace)
+	if err != nil {
+		return err
+	}
+	cleanup()
+	return nil
+}
+
+func (m *Module) placeStaged(staged, name string, replace bool) (rollback func() error, cleanup func(), err error) {
 	dest := filepath.Join(m.writeDir(), name)
 	info, err := os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
-		return os.Rename(staged, dest)
+		if err := os.Rename(staged, dest); err != nil {
+			return nil, nil, err
+		}
+		return func() error { return os.RemoveAll(dest) }, func() {}, nil
 	}
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if !replace || !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-		return errNameTaken
+		return nil, nil, errNameTaken
 	}
 	trash, err := moveToTrash(dest)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := os.Rename(staged, dest); err != nil {
-		return errors.Join(err, os.Rename(trash, dest))
+		return nil, nil, errors.Join(err, os.Rename(trash, dest))
 	}
-	// The new skill is in place; what is left of the old one is hidden from the loader.
-	if err := os.RemoveAll(trash); err != nil {
-		m.log.Warn("remove replaced skill", "path", trash, "error", err)
-	}
-	return nil
+	return func() error {
+			return errors.Join(os.RemoveAll(dest), os.Rename(trash, dest))
+		}, func() {
+			// The new skill is in place; what is left of the old one is hidden from the loader.
+			if err := os.RemoveAll(trash); err != nil {
+				m.log.Warn("remove replaced skill", "path", trash, "error", err)
+			}
+		}, nil
 }
 
 // elsewhere reports whether name is a skill of a user directory other than the write directory.
@@ -166,10 +181,14 @@ func (m *Module) create(ctx context.Context, user auth.User, in Input) (string, 
 		return "", err
 	}
 	defer os.RemoveAll(staged)
+	dest := filepath.Join(dir, in.Name)
 	if err := m.place(staged, in.Name, false); err != nil {
 		return "", err
 	}
-	return in.Name, m.auditAndReload(ctx, user, "skills.create", in.Name)
+	if err := auth.AuditIn(ctx, m.pool, user.Username, "skills.create", "skill:"+in.Name); err != nil {
+		return "", errors.Join(err, os.RemoveAll(dest))
+	}
+	return in.Name, m.reload()
 }
 
 func (m *Module) editable(name string) (entry, error) {
@@ -235,17 +254,24 @@ func (m *Module) update(ctx context.Context, user auth.User, name string, in Inp
 		if err := os.Rename(e.path, dest); err != nil {
 			return "", errors.Join(err, replaceSkillFile(e.path, oldData))
 		}
-		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-			return renameState(ctx, tx, name, in.Name)
-		})
-		if err != nil {
+	}
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if in.Name != name {
+			if err := renameState(ctx, tx, name, in.Name); err != nil {
+				return err
+			}
+		}
+		return auth.AuditIn(ctx, tx, user.Username, "skills.update", "skill:"+in.Name)
+	})
+	if err != nil {
+		if in.Name != name {
 			if restoreErr := os.Rename(dest, e.path); restoreErr != nil {
 				return "", errors.Join(err, restoreErr)
 			}
-			return "", errors.Join(err, replaceSkillFile(e.path, oldData))
 		}
+		return "", errors.Join(err, replaceSkillFile(e.path, oldData))
 	}
-	return in.Name, m.auditAndReload(ctx, user, "skills.update", in.Name)
+	return in.Name, m.reload()
 }
 
 func replaceSkillFile(dir string, data []byte) error {
@@ -278,15 +304,18 @@ func (m *Module) remove(ctx context.Context, user auth.User, name string) error 
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		// A restored built-in keeps the skill's state, but the deleted tools lose their decisions.
 		if e.overrides {
-			_, err := tx.Exec(ctx, `DELETE FROM skill_tool_state WHERE skill = $1 AND source = 'user'`, name)
+			if _, err := tx.Exec(ctx, `DELETE FROM skill_tool_state WHERE skill = $1 AND source = 'user'`, name); err != nil {
+				return err
+			}
+		} else if err := deleteState(ctx, tx, name); err != nil {
 			return err
 		}
-		return deleteState(ctx, tx, name)
+		return auth.AuditIn(ctx, tx, user.Username, "skills.delete", "skill:"+name)
 	})
 	if err != nil {
 		return errors.Join(err, os.Rename(trash, e.path))
 	}
-	return errors.Join(os.RemoveAll(trash), m.auditAndReload(ctx, user, "skills.delete", name))
+	return errors.Join(os.RemoveAll(trash), m.reload())
 }
 
 func (m *Module) copySkill(ctx context.Context, user auth.User, name string) (string, error) {
@@ -357,10 +386,14 @@ func (m *Module) copySkill(ctx context.Context, user auth.User, name string) (st
 	}); hasErrors(findings) {
 		return "", &invalidError{findings}
 	}
+	dest := filepath.Join(dir, newName)
 	if err := m.place(staged, newName, false); err != nil {
 		return "", err
 	}
-	return newName, m.auditAndReload(ctx, user, "skills.copy", newName)
+	if err := auth.AuditIn(ctx, m.pool, user.Username, "skills.copy", "skill:"+newName); err != nil {
+		return "", errors.Join(err, os.RemoveAll(dest))
+	}
+	return newName, m.reload()
 }
 
 func copyAttachment(root *os.Root, rel, dest string) error {
@@ -436,11 +469,15 @@ func (m *Module) upload(ctx context.Context, user auth.User, data []byte, overwr
 			return "", nil, &existsError{name, findings}
 		}
 	}
-	if err := m.place(staged, name, overwrite); err != nil {
+	rollback, cleanup, err := m.placeStaged(staged, name, overwrite)
+	if err != nil {
 		return "", nil, err
 	}
-	auditErr := auth.AuditDetailIn(ctx, m.pool, user.Username, "skills.upload", "skill:"+name, map[string]any{"overwrite": overwrite})
-	return name, findings, errors.Join(auditErr, m.reload())
+	if err := auth.AuditDetailIn(ctx, m.pool, user.Username, "skills.upload", "skill:"+name, map[string]any{"overwrite": overwrite}); err != nil {
+		return "", nil, errors.Join(err, rollback())
+	}
+	cleanup()
+	return name, findings, m.reload()
 }
 
 func (m *Module) setEnabled(ctx context.Context, user auth.User, name string, enabled bool) error {
@@ -462,9 +499,4 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, name string, en
 		return err
 	}
 	return m.reload()
-}
-
-func (m *Module) auditAndReload(ctx context.Context, user auth.User, action, name string) error {
-	auditErr := auth.AuditIn(ctx, m.pool, user.Username, action, "skill:"+name)
-	return errors.Join(auditErr, m.reload())
 }

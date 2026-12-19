@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
@@ -97,12 +98,20 @@ func (b *countedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func init() { InstallTransport(http.DefaultTransport) }
+var defaultTransport = httpapi.NewSafeTransport(
+	httpapi.WithDialTimeout(30*time.Second),
+	httpapi.WithMaxIdleConns(32),
+)
+
+func init() { InstallTransport(defaultTransport) }
 
 // InstallTransport routes go-git's HTTP(S) through repoTransport over next. Tests pass the
 // transport of a TLS test server, which trusts its certificate.
 func InstallTransport(next http.RoundTripper) {
-	c := githttp.NewClient(&http.Client{Transport: repoTransport{next: next}, CheckRedirect: httpapi.NoRedirect})
+	if next == nil {
+		next = defaultTransport
+	}
+	c := githttp.NewClient(&http.Client{Timeout: 2 * time.Minute, Transport: repoTransport{next: next}, CheckRedirect: httpapi.NoRedirect})
 	gitclient.InstallProtocol("http", c)
 	gitclient.InstallProtocol("https", c)
 }

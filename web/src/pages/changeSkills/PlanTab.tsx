@@ -59,13 +59,91 @@ export function PlanTab({
     scrollToPlanTarget(`plan-step-${stepId}`);
   };
 
+  const metaCount = (roles.length > 0 ? 1 : 0) + (plan.version_pairs.length > 0 ? 1 : 0) + (plan.params.length > 0 ? 1 : 0);
+  const hasOverview = Boolean(plan.description || plan.summary || metaCount > 0);
+
   return (
     <div className="flex flex-col gap-4">
-      {(plan.description || plan.summary) && (
-        <Panel className="flex flex-col gap-2 px-4 py-3.5">
-          {plan.description && <p className="m-0 text-[13px] leading-5 text-fg">{plan.description}</p>}
-          {plan.summary && (
-            <p className="m-0 whitespace-pre-line text-[13px] leading-5 text-muted">{plan.summary}</p>
+      {hasOverview && (
+        <Panel title={t('plan.summary')} className="flex flex-col divide-y divide-panel-2">
+          {(plan.description || plan.summary) && (
+            <div className="flex flex-col gap-1.5 px-4 py-3">
+              {plan.description && <p className="m-0 text-[13px] leading-5 text-fg">{plan.description}</p>}
+              {plan.summary && (
+                <p className="m-0 whitespace-pre-line text-[13px] leading-5 text-muted">{plan.summary}</p>
+              )}
+            </div>
+          )}
+          {metaCount > 0 && (
+            <div
+              className={cx(
+                'grid grid-cols-1 divide-y divide-panel-2 lg:divide-x lg:divide-y-0',
+                metaCount === 3 ? 'lg:grid-cols-3' : metaCount === 2 ? 'lg:grid-cols-2' : '',
+              )}
+            >
+              {roles.length > 0 && (
+                <div id="plan-roles" className="flex min-w-0 flex-col gap-2 px-4 py-3">
+                  <h3 className="m-0 text-xs font-medium text-muted">{t('plan.roles')}</h3>
+                  <div className="flex flex-col gap-1.5">
+                    {roles.map(role => (
+                      <div key={role.name} className="flex items-center gap-2 text-[13px]">
+                        <span className="font-mono font-medium text-fg">{role.name}</span>
+                        <span className="ml-auto text-xs text-muted">
+                          {t('plan.minNodes', { count: role.min_nodes })} · {t('plan.order', { order: role.order })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {plan.version_pairs.length > 0 && (
+                <div id="plan-version-pairs" className="flex min-w-0 flex-col gap-2 px-4 py-3">
+                  <h3 className="m-0 text-xs font-medium text-muted">{t('plan.versionPairs')}</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {plan.version_pairs.map((pair, idx) => (
+                      <code
+                        key={`${pair.from}-${pair.to}-${idx}`}
+                        className={cx(
+                          'rounded border px-2 py-1 font-mono text-xs',
+                          focusedTarget?.field === 'version_pairs'
+                            ? 'border-accent bg-accent-soft text-accent-text'
+                            : 'border-line bg-code-bg text-code-fg',
+                        )}
+                      >
+                        {pair.from} → {pair.to}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {plan.params.length > 0 && (
+                <div id="plan-params" className="flex min-w-0 flex-col gap-2 px-4 py-3">
+                  <h3 className="m-0 text-xs font-medium text-muted">{t('plan.params')}</h3>
+                  <div className="flex flex-col gap-2">
+                    {plan.params.map(param => (
+                      <div key={param.name} className="flex flex-col gap-0.5 text-[13px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <code className="font-mono font-medium text-fg">{param.name}</code>
+                          <Badge tone="neutral">{t(`plan.paramKind.${param.kind}`, { defaultValue: param.kind })}</Badge>
+                          {param.required && <Badge tone="info">{t('plan.required')}</Badge>}
+                          {param.default && <span className="ml-auto text-xs text-dim">{t('plan.defaultValue', { value: param.default })}</span>}
+                        </div>
+                        {(param.values?.length ?? 0) > 0 && (
+                          <p className="m-0 font-mono text-[11px] text-muted">{param.values!.join(', ')}</p>
+                        )}
+                        {(param.min !== undefined || param.max !== undefined) && (
+                          <p className="m-0 font-mono text-[11px] text-muted">
+                            {param.min ?? ''}..{param.max ?? ''}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </Panel>
       )}
@@ -86,80 +164,6 @@ export function PlanTab({
           </ul>
         </section>
       )}
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div id="plan-roles" className="lg:col-span-1">
-          <Panel title={t('plan.roles')}>
-            <div className="flex flex-col divide-y divide-panel-2">
-              {roles.length === 0 ? (
-                <p className="m-0 px-4 py-3 text-xs text-dim">—</p>
-              ) : (
-                roles.map(role => (
-                  <div key={role.name} className="flex items-center gap-2 px-4 py-2.5 text-[13px]">
-                    <span className="font-mono font-medium text-fg">{role.name}</span>
-                    <span className="ml-auto text-xs text-muted">
-                      {t('plan.minNodes', { count: role.min_nodes })} · {t('plan.order', { order: role.order })}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </Panel>
-        </div>
-
-        <div id="plan-version-pairs" className="lg:col-span-1">
-          <Panel title={t('plan.versionPairs')}>
-            <div className="flex flex-wrap gap-2 px-4 py-3">
-              {plan.version_pairs.length === 0 ? (
-                <span className="text-xs text-dim">—</span>
-              ) : (
-                plan.version_pairs.map((pair, idx) => (
-                  <code
-                    key={`${pair.from}-${pair.to}-${idx}`}
-                    className={cx(
-                      'rounded border px-2 py-1 font-mono text-xs',
-                      focusedTarget?.field === 'version_pairs'
-                        ? 'border-accent bg-accent-soft text-accent-text'
-                        : 'border-line bg-code-bg text-code-fg',
-                    )}
-                  >
-                    {pair.from} → {pair.to}
-                  </code>
-                ))
-              )}
-            </div>
-          </Panel>
-        </div>
-
-        <div id="plan-params" className="lg:col-span-1">
-          <Panel title={t('plan.params')}>
-          <div className="flex flex-col divide-y divide-panel-2">
-            {plan.params.length === 0 ? (
-              <p className="m-0 px-4 py-3 text-xs text-dim">—</p>
-            ) : (
-              plan.params.map(param => (
-                <div key={param.name} className="flex flex-col gap-1 px-4 py-2.5 text-[13px]">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <code className="font-mono font-medium text-fg">{param.name}</code>
-                    <Badge tone="neutral">{t(`plan.paramKind.${param.kind}`, { defaultValue: param.kind })}</Badge>
-                    {param.required && <Badge tone="info">{t('plan.required')}</Badge>}
-                    {param.default && <span className="ml-auto text-xs text-dim">{t('plan.defaultValue', { value: param.default })}</span>}
-                  </div>
-                  {(param.values?.length ?? 0) > 0 && (
-                    <p className="m-0 font-mono text-[11px] text-muted">{param.values!.join(', ')}</p>
-                  )}
-                  {(param.min !== undefined || param.max !== undefined) && (
-                    <p className="m-0 font-mono text-[11px] text-muted">
-                      {param.min ?? ''}..{param.max ?? ''}
-                    </p>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </Panel>
-        </div>
-      </div>
 
       {/* Steps grouped by phase */}
       {phaseGroups.length === 0 ? (
@@ -315,49 +319,52 @@ export function PlanTab({
       )}
 
       {/* Rollback plan */}
-      <div id="plan-rollback">
-      <Panel
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RotateCcw size={14} aria-hidden className="text-muted" />
-            {t('plan.rollback')}
-          </span>
-        }
-      >
-        {plan.rollback.length === 0 ? (
-          <p className="m-0 px-4 py-3 text-xs text-dim">—</p>
-        ) : (
-          <div className="flex flex-col divide-y divide-panel-2">
-            {plan.rollback.map((rb, idx) => (
-              <div key={`${rb.for_step}-${idx}`} className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]">
-                <span className="text-xs text-dim">{t('plan.forStep')}:</span>
-                <code className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-accent-fg">{rb.for_step}</code>
-                {rb.action && (
-                  <>
-                    <code className="rounded bg-code-bg px-1.5 py-0.5 font-mono text-xs text-code-fg">{rb.action}</code>
-                    {rb.params && Object.entries(rb.params).map(([k, v]) => (
-                      <code key={k} className="rounded bg-code-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
-                        {k}={v}
-                      </code>
-                    ))}
-                  </>
-                )}
-                {rb.none && (
-                  <>
-                    <Badge tone="neutral">{t('plan.rollbackNone')}</Badge>
-                    <span className="min-w-0 flex-1 text-muted">{rb.none}</span>
-                  </>
-                )}
-                {rb.manual && <span className="min-w-0 flex-1 text-muted">{rb.manual}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-      </Panel>
-      </div>
+      {plan.rollback.length === 0 ? (
+        <p id="plan-rollback" className="m-0 flex items-center gap-1.5 px-1 text-xs text-dim">
+          <RotateCcw size={12} aria-hidden />
+          <span>{t('plan.rollback')}: —</span>
+        </p>
+      ) : (
+        <div id="plan-rollback">
+          <Panel
+            title={
+              <span className="inline-flex items-center gap-1.5">
+                <RotateCcw size={14} aria-hidden className="text-muted" />
+                {t('plan.rollback')}
+              </span>
+            }
+          >
+            <div className="flex flex-col divide-y divide-panel-2">
+              {plan.rollback.map((rb, idx) => (
+                <div key={`${rb.for_step}-${idx}`} className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]">
+                  <span className="text-xs text-dim">{t('plan.forStep')}:</span>
+                  <code className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-xs text-accent-fg">{rb.for_step}</code>
+                  {rb.action && (
+                    <>
+                      <code className="rounded bg-code-bg px-1.5 py-0.5 font-mono text-xs text-code-fg">{rb.action}</code>
+                      {rb.params && Object.entries(rb.params).map(([k, v]) => (
+                        <code key={k} className="rounded bg-code-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
+                          {k}={v}
+                        </code>
+                      ))}
+                    </>
+                  )}
+                  {rb.none && (
+                    <>
+                      <Badge tone="neutral">{t('plan.rollbackNone')}</Badge>
+                      <span className="min-w-0 flex-1 text-muted">{rb.none}</span>
+                    </>
+                  )}
+                  {rb.manual && <span className="min-w-0 flex-1 text-muted">{rb.manual}</span>}
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
 
       {(plan.risks.length > 0 || plan.manual.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className={cx('grid grid-cols-1 items-start gap-4', plan.risks.length > 0 && plan.manual.length > 0 && 'lg:grid-cols-2')}>
           {plan.risks.length > 0 && (
             <Panel
               title={

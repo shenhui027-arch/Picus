@@ -154,7 +154,7 @@ export interface Device {
   metrics: DeviceMetrics | null;
 }
 
-interface DeviceList {
+export interface DeviceList {
   items: Device[];
   total: number;
   /** The server's clock; relative times are measured against it, not the browser's. */
@@ -165,8 +165,8 @@ interface DeviceList {
 
 const devicesKey = ['devices'];
 
-/** All devices, refreshed every 10 seconds so online status stays current. */
-export function useDevices() {
+/** All devices, refreshed every 30 seconds so online status stays current. */
+export function useDevices(enabled = true) {
   const client = useQueryClient();
   return useQuery({
     queryKey: devicesKey,
@@ -175,7 +175,9 @@ export function useDevices() {
       recordHostSnapshot(client, list);
       return list;
     },
-    refetchInterval: 10_000,
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -420,11 +422,18 @@ export interface PeerEndpoint {
 /** "address:port", as the traces named it. */
 export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address);
 
+export interface MiddlewareSummary {
+  liveness: Record<string, number>;
+  subtypes: { subtype: string; count: number }[];
+  stale: number;
+}
+
 interface MiddlewareList {
   items: MiddlewareInstance[] | null;
   total: number;
   middleware_total?: number;
   now: string;
+  summary?: MiddlewareSummary;
 }
 
 // No placeholder from the previous key: these are read by id, and another asset's answer must never stand in for this one.

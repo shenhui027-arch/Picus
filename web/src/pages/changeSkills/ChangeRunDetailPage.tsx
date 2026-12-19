@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Layers,
@@ -78,6 +80,7 @@ export function ChangeRunDetailPage() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelNote, setCancelNote] = useState('');
   const [groupOpen, setGroupOpen] = useState(false);
+  const [precheckOpenChoice, setPrecheckOpenChoice] = useState<boolean | null>(null);
 
   const now = useNow(1000);
   const run = runQuery.data;
@@ -168,6 +171,135 @@ export function ChangeRunDetailPage() {
     run.status === 'rollback_failed';
 
   const mutationError = refresh.error ?? resume.error ?? requestGroup.error ?? cancelRun.error;
+  const precheckHosts = run.precheck ?? [];
+  const hasPrecheck = precheckHosts.length > 0;
+  const allPrecheckOk = hasPrecheck && precheckHosts.every(host => host.ok);
+  const enteredExecution = !['prechecking', 'precheck_failed', 'ready'].includes(run.status);
+  const precheckCollapsedByDefault = enteredExecution && allPrecheckOk;
+  const precheckExpanded = precheckOpenChoice ?? !precheckCollapsedByDefault;
+
+  const precheckPanel = hasPrecheck ? (
+    precheckCollapsedByDefault && !precheckExpanded ? (
+      <section className="flex flex-wrap items-center gap-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5 text-[13px]">
+        <CheckCircle2 size={15} aria-hidden className="shrink-0 text-ok" />
+        <h2 className="m-0 text-[13px] font-semibold text-fg">{t('changeRuns:detail.precheck')}</h2>
+        <Badge tone="ok">{t('changeRuns:stepStatus.succeeded')}</Badge>
+        <Badge tone="neutral">{precheckHosts.length}</Badge>
+        {run.precheck_at && (
+          <span className="text-xs text-dim">
+            {formatDateTime(run.precheck_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto"
+          aria-expanded={false}
+          aria-label={t('changeRuns:detail.precheck')}
+          onClick={() => setPrecheckOpenChoice(true)}
+        >
+          <ChevronDown size={14} aria-hidden />
+        </Button>
+      </section>
+    ) : (
+      <Panel
+        title={t('changeRuns:detail.precheck')}
+        actions={
+          <div className="flex items-center gap-2">
+            {run.precheck_at && (
+              <span className="text-xs text-dim">
+                {formatDateTime(run.precheck_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+              </span>
+            )}
+            {precheckCollapsedByDefault && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={true}
+                aria-label={t('changeRuns:detail.precheck')}
+                onClick={() => setPrecheckOpenChoice(false)}
+              >
+                <ChevronUp size={14} aria-hidden />
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className="flex flex-col divide-y divide-panel-2">
+          {precheckHosts.map(host => (
+            <div key={host.device_id} className="flex flex-col gap-2 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {host.ok ? (
+                  <CheckCircle2 size={14} aria-hidden className="text-ok" />
+                ) : (
+                  <XCircle size={14} aria-hidden className="text-bad" />
+                )}
+                <code className="font-mono text-[13px] font-semibold text-fg">{host.device}</code>
+                <Badge tone={host.ok ? 'ok' : 'bad'}>
+                  {host.ok ? t('changeRuns:stepStatus.succeeded') : t('changeRuns:status.precheck_failed')}
+                </Badge>
+                {host.result?.package_manager && (
+                  <Badge tone="neutral">
+                    {t('changeRuns:detail.packageManager')}: {host.result.package_manager}
+                  </Badge>
+                )}
+                {host.result && (
+                  <span className="text-muted">
+                    {t('changeRuns:detail.backupFree', { mb: host.result.backup_free_mb })}
+                  </span>
+                )}
+                {host.result?.terminal_open && (
+                  <Badge tone="warn">{t('changeRuns:reasons.terminal_open')}</Badge>
+                )}
+              </div>
+
+              {(host.reasons?.length ?? 0) > 0 && (
+                <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-bad-text">
+                  {host.reasons!.map((item, idx) => (
+                    <li key={`${item.reason}-${idx}`}>
+                      {item.seq ? `#${item.seq} · ` : ''}
+                      {formatHostReason(item, reasonText)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {host.result && (host.result.actions.length > 0 || host.result.probes.length > 0) && (
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {host.result.actions.map(finding => (
+                    <div
+                      key={finding.key}
+                      className="rounded border border-line bg-bg/50 px-2.5 py-1.5 font-mono text-[11px]"
+                    >
+                      <span className={finding.ok ? 'text-ok' : 'text-bad'}>{finding.key}</span>
+                      {finding.installed_version && (
+                        <span className="ml-2 text-muted">{t('changeRuns:detail.installedVersion', { version: finding.installed_version })}</span>
+                      )}
+                      {finding.artifact && (
+                        <span className="ml-2 text-dim">{t('changeRuns:detail.packageDigest', { digest: shortDigest(finding.artifact.sha256) })}</span>
+                      )}
+                      {!finding.ok && finding.reason && (
+                        <span className="ml-2 font-sans text-bad-text">{reasonText(finding.reason)}</span>
+                      )}
+                    </div>
+                  ))}
+                  {host.result.probes.map(probe => (
+                    <div
+                      key={probe.key}
+                      className="rounded border border-line bg-bg/50 px-2.5 py-1.5 font-mono text-[11px]"
+                    >
+                      <span className={probe.ok ? 'text-ok' : 'text-bad'}>{probe.key}</span>
+                      {probe.version && <span className="ml-2 text-fg">{probe.version}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Panel>
+    )
+  ) : null;
 
   function openMatrixCell(cell: MatrixCell, fallbackTitle: string) {
     setDrawerTarget({
@@ -342,6 +474,8 @@ export function ChangeRunDetailPage() {
         )}
       </div>
 
+      {precheckFailed && precheckPanel}
+
       {/* Progress matrix */}
       <Panel
         title={t('changeRuns:detail.matrix')}
@@ -486,93 +620,7 @@ export function ChangeRunDetailPage() {
       </Panel>
 
       {/* Precheck panel */}
-      <Panel
-        title={t('changeRuns:detail.precheck')}
-        actions={
-          run.precheck_at && (
-            <span className="text-xs text-dim">
-              {formatDateTime(run.precheck_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
-            </span>
-          )
-        }
-      >
-        {!run.precheck || run.precheck.length === 0 ? (
-          <p className="m-0 px-4 py-4 text-xs text-dim">—</p>
-        ) : (
-          <div className="flex flex-col divide-y divide-panel-2">
-            {run.precheck.map(host => (
-              <div key={host.device_id} className="flex flex-col gap-2 px-4 py-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  {host.ok ? (
-                    <CheckCircle2 size={14} aria-hidden className="text-ok" />
-                  ) : (
-                    <XCircle size={14} aria-hidden className="text-bad" />
-                  )}
-                  <code className="font-mono text-[13px] font-semibold text-fg">{host.device}</code>
-                  <Badge tone={host.ok ? 'ok' : 'bad'}>
-                    {host.ok ? t('changeRuns:stepStatus.succeeded') : t('changeRuns:status.precheck_failed')}
-                  </Badge>
-                  {host.result?.package_manager && (
-                    <Badge tone="neutral">
-                      {t('changeRuns:detail.packageManager')}: {host.result.package_manager}
-                    </Badge>
-                  )}
-                  {host.result && (
-                    <span className="text-muted">
-                      {t('changeRuns:detail.backupFree', { mb: host.result.backup_free_mb })}
-                    </span>
-                  )}
-                  {host.result?.terminal_open && (
-                    <Badge tone="warn">{t('changeRuns:reasons.terminal_open')}</Badge>
-                  )}
-                </div>
-
-                {(host.reasons?.length ?? 0) > 0 && (
-                  <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-bad-text">
-                    {host.reasons!.map((item, idx) => (
-                      <li key={`${item.reason}-${idx}`}>
-                        {item.seq ? `#${item.seq} · ` : ''}
-                        {formatHostReason(item, reasonText)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {host.result && (host.result.actions.length > 0 || host.result.probes.length > 0) && (
-                  <div className="flex flex-wrap gap-2 pt-0.5">
-                    {host.result.actions.map(finding => (
-                      <div
-                        key={finding.key}
-                        className="rounded border border-line bg-bg/50 px-2.5 py-1.5 font-mono text-[11px]"
-                      >
-                        <span className={finding.ok ? 'text-ok' : 'text-bad'}>{finding.key}</span>
-                        {finding.installed_version && (
-                          <span className="ml-2 text-muted">{t('changeRuns:detail.installedVersion', { version: finding.installed_version })}</span>
-                        )}
-                        {finding.artifact && (
-                          <span className="ml-2 text-dim">{t('changeRuns:detail.packageDigest', { digest: shortDigest(finding.artifact.sha256) })}</span>
-                        )}
-                        {!finding.ok && finding.reason && (
-                          <span className="ml-2 font-sans text-bad-text">{reasonText(finding.reason)}</span>
-                        )}
-                      </div>
-                    ))}
-                    {host.result.probes.map(probe => (
-                      <div
-                        key={probe.key}
-                        className="rounded border border-line bg-bg/50 px-2.5 py-1.5 font-mono text-[11px]"
-                      >
-                        <span className={probe.ok ? 'text-ok' : 'text-bad'}>{probe.key}</span>
-                        {probe.version && <span className="ml-2 text-fg">{probe.version}</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Panel>
+      {!precheckFailed && precheckPanel}
 
       {/* Rollback section (separate segment) */}
       {showRollbackPanel && (

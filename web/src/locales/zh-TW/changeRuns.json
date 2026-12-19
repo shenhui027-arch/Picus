@@ -227,5 +227,20 @@
     "ok": "通過",
     "unavailable": "本機不可用",
     "failed": "失敗"
+  },
+  "charts": {
+    "dailyTrend": "每日變更執行趨勢",
+    "modeBreakdown": "審批方式",
+    "avgDuration": "平均耗時",
+    "active": "進行中",
+    "other": "其他",
+    "loadedScope": "統計範圍：當前已載入 {{count}} 條執行",
+    "funnel": {
+      "title": "變更生命週期漏斗",
+      "created": "已發起",
+      "prechecked": "通過前提檢查",
+      "executed": "進入執行",
+      "failedOrRollback": "失敗 / 回滾"
+    }
   }
 }

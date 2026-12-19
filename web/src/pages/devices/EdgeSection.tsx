@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { copyToClipboard } from '../../lib/clipboard';
 import { Link } from 'react-router';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Badge, Button, EmptyState, Expand, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
+import { Badge, Button, Expand, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
 import { useCreateEnrollmentToken, useDevices } from './api';
 import { Consequence } from './blocks';
 import { formatAt } from './format';
@@ -165,7 +165,7 @@ function GrantOptions({ grants, onChange, disabled }: { grants: Grants; onChange
                 <Consequence>{t('terminalConsequence')}</Consequence>
                 <div className={`${grid} items-start`}>
                   {field('terminalUser', 'ops', !grants.terminalUser.trim(), userErr ? t(userErr) : undefined)}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-7">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:pt-7">
                     <Toggle checked={grants.upload} disabled={disabled} onChange={upload => set({ upload })} label={t('upload')} />
                     <Toggle checked={grants.download} disabled={disabled} onChange={download => set({ download })} label={t('download')} />
                     <Toggle checked={grants.terminalRoot} disabled={disabled} onChange={terminalRoot => set({ terminalRoot })} label={t('terminalRoot')} hint={t('terminalRootHint')} />
@@ -272,7 +272,6 @@ function UpgradeCommand({ server }: { server: URL }) {
 /** Enrollment of new machines: the install command with a one-time token, and a count of what is already enrolled. */
 export function EdgeSection() {
   const { t } = useTranslation('devices');
-  const { t: common } = useTranslation('common');
   const me = useMe();
   const info = useSystemInfo();
   const devices = useDevices();
@@ -335,7 +334,18 @@ export function EdgeSection() {
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
-      <Panel title={<span className="inline-flex items-center gap-1">{t('edge.enrollTitle')}<InfoTip>{t('edge.requirement')}</InfoTip></span>}>
+      <Panel
+        title={<span className="inline-flex items-center gap-1">{t('edge.enrollTitle')}<InfoTip>{t('edge.requirement')}</InfoTip></span>}
+        actions={(
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal">
+            {devices.data && <span className="text-muted tabular-nums">{t('edge.summary', { count: devices.data.total, online })}</span>}
+            {devices.isError && !devices.data && (
+              <button type="button" onClick={() => void devices.refetch()} className="text-bad-text hover:underline">{t('list.retry')}</button>
+            )}
+            <Link to="/devices" className="motion-fast font-semibold text-accent-fg transition-colors hover:text-accent-text">{t('edge.viewAll')}</Link>
+          </div>
+        )}
+      >
         <Tabs defaultValue="host">
           <TabsList aria-label={t('edge.methods.label')} className="px-[var(--panel-gutter)]">
             <TabsTrigger value="host" className="motion-fast transition-colors">{t('edge.methods.host')}</TabsTrigger>
@@ -379,18 +389,6 @@ export function EdgeSection() {
       </Panel>
 
       {isAdmin && <EnrollmentTokens onRevoked={onTokenRevoked} />}
-
-      <Panel title={t('edge.enrolledTitle')} actions={<Link to="/devices" className="motion-fast text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">{t('edge.viewAll')}</Link>}>
-        {devices.isPending && (
-          <div role="status" aria-label={common('loading')} className="p-4">
-            <span aria-hidden className="ui-skeleton block h-5 w-40 rounded-md" />
-          </div>
-        )}
-        {devices.isError && !devices.data && (
-          <EmptyState tone="bad" title={t('list.loadFailed', { reason: devices.error.message })} action={<Button onClick={() => void devices.refetch()}>{t('list.retry')}</Button>} />
-        )}
-        {devices.data && <p className="px-4 py-3.5 text-[13px]">{t('edge.summary', { count: devices.data.total, online })}</p>}
-      </Panel>
     </div>
   );
 }

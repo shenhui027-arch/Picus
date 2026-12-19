@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { conversationSubject, sendMessage } from './stream';
+import { ApiError } from '../../lib/api';
+import { conversationSubject, sendMessage, settleReply, shouldRestoreAbortedDraft } from './stream';
 import type { Message } from './types';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
@@ -15,14 +16,16 @@ it('restores the incident and window a reloaded conversation was asked about', (
   expect(conversationSubject([message(1, 'user'), message(2, 'assistant')])).toBeNull();
 });
 
-it('sends a follow-up as coordinates alongside the original question', async () => {
+it('sends a follow-up as coordinates alongside the original question and flushes EOF stream events', async () => {
   const selection = { kind: 'chart' as const, message_id: 7, step_id: 11, component_id: 'latency', from_ms: 1000, to_ms: 2000 };
   const selections = [selection, { kind: 'message' as const, message_id: 13, quote: 'slow requests' }];
-  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}\n\n'));
+  // Omit trailing blank line to verify parser.flush() runs on EOF.
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}'));
   vi.stubGlobal('fetch', fetch);
   try {
-    await sendMessage('12', 'Why?', { model_id: 9, use_knowledge: false, reasoning: '', language: 'en', selections },
+    const finished = await sendMessage('12', 'Why?', { model_id: 9, use_knowledge: false, reasoning: '', language: 'en', selections },
       new AbortController().signal, vi.fn());
+    expect(finished).toBe(true);
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('/api/v1/assistant/conversations/12/messages');
     expect(JSON.parse(String(init.body))).toEqual({
@@ -31,4 +34,39 @@ it('sends a follow-up as coordinates alongside the original question', async () 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('exits settleReply promptly on 5xx, network errors, and bounded timeout while allowing plain-text draft recovery', async () => {
+  const onPage = vi.fn();
+  await settleReply('1', 10, () => true, {
+    fetchPage: vi.fn().mockRejectedValueOnce(new ApiError(502, 'bad gateway', 'bad_gateway')),
+    onPage,
+    wait: async () => undefined,
+  });
+  await settleReply('1', 10, () => true, {
+    fetchPage: vi.fn().mockRejectedValueOnce(new TypeError('network down')),
+    onPage,
+    wait: async () => undefined,
+  });
+
+  let polls = 0;
+  await settleReply('1', 10, () => true, {
+    fetchPage: vi.fn(async () => {
+      polls += 1;
+      return { messages: [{ id: 10, status: 'streaming' }] };
+    }),
+    onPage,
+    wait: async () => undefined,
+    now: () => 1_000,
+  });
+  expect(polls).toBe(15);
+
+  expect(shouldRestoreAbortedDraft({
+    manual: true, hasSelections: false, hasTrends: false,
+    replyStarted: false, movedAway: true, inExistingChat: true,
+  })).toBe(true);
+  expect(shouldRestoreAbortedDraft({
+    manual: true, hasSelections: false, hasTrends: false,
+    replyStarted: true, movedAway: true, inExistingChat: true,
+  })).toBe(false);
 });

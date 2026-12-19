@@ -443,7 +443,7 @@ func serviceStatus(s telemetry.ServiceState) (string, *reason) {
 	case "ok":
 		return statusOK, nil
 	case "idle":
-		if s.ReasonCode == "no_recent_samples" {
+		if telemetry.IsTrafficUnknown(s.ReasonCode) {
 			return statusIdle, because(reasonTrafficUnknown, nil)
 		}
 		return statusIdle, because("no_traffic", nil)

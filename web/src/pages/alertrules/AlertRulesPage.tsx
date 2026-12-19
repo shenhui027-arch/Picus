@@ -293,7 +293,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                           <span className="truncate font-medium text-fg">{rule.name}</span>
                           {rule.anomaly?.title && rule.anomaly.title !== rule.name && (
                             <Tooltip content={rule.anomaly.title}>
-                              <span className="truncate text-xs text-muted">{rule.anomaly.title}</span>
+                              <span tabIndex={0} data-row-tooltip="" className="truncate rounded-sm text-xs text-muted">{rule.anomaly.title}</span>
                             </Tooltip>
                           )}
                           {rule.last_error && <EvalError error={rule.last_error} />}
@@ -313,7 +313,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                         )}
                       </Td>
                       <Td className="max-w-[340px]">
-                        <Tooltip content={<ExprTip expr={rule.expr} />}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-muted">{rule.expr}</span></Tooltip>
+                        <Tooltip content={<ExprTip expr={rule.expr} />}><span tabIndex={0} data-row-tooltip="" className="block truncate rounded-sm font-mono text-xs text-muted">{rule.expr}</span></Tooltip>
                       </Td>
                       <Td className="whitespace-nowrap text-muted">{rule.for || t('forNow')}</Td>
                       <Td className="whitespace-nowrap"><LevelLabel rule={rule} /></Td>

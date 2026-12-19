@@ -2,13 +2,26 @@ import { Sparkles } from 'lucide-react';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
+import i18n from '../i18n';
 import { assistantDock, useAssistantDock } from '../lib/assistantDock';
-import { Tooltip } from '../ui';
+import { Tooltip } from '../ui/Tooltip';
 import { isMac } from './sidebarFold';
 import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 
-// The conversation view loads with the first opening, not with the shell.
-const DockPanel = lazyRetry<{ open: boolean; onClose: () => void }>(() => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel })));
+// The conversation view loads with the first opening (or on entry hover/focus/pointerdown), not with the shell.
+const loadDockPanel = () => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel }));
+let dockPreloaded = false;
+
+export function preloadAssistantDrawer() {
+  if (dockPreloaded) return;
+  dockPreloaded = true;
+  void i18n.loadNamespaces?.('assistant')?.catch(() => {});
+  void loadDockPanel().catch(() => {
+    dockPreloaded = false;
+  });
+}
+
+const DockPanel = lazyRetry<{ open: boolean; onClose: () => void }>(loadDockPanel);
 
 const shortcut = isMac ? 'Meta+I' : 'Control+I';
 
@@ -35,6 +48,9 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
         aria-label={folded ? t('assistantDock.entry') : undefined}
         aria-expanded={onPage ? undefined : open}
         aria-keyshortcuts={shortcut}
+        onMouseEnter={preloadAssistantDrawer}
+        onFocus={preloadAssistantDrawer}
+        onPointerDown={preloadAssistantDrawer}
         onClick={() => {
           if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
           else assistantDock.toggle();
@@ -53,7 +69,7 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
 }
 
 /**
- * The assistant beside the page, non-modal: no backdrop, no scroll lock, no focus trap. From 1600px
+ * The assistant beside the page, non-modal: no backdrop, no scroll lock, no focus trap. From 1280px
  * it is a column of the shell's row (the page gives up its width once); below that it floats over
  * the page's right edge. Once opened it stays mounted, so closing it or changing pages neither stops
  * a reply being written nor loses the draft.
@@ -61,7 +77,7 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
 export function AssistantDrawer({ documentScroll = false }: { documentScroll?: boolean } = {}) {
   const { t } = useTranslation();
   const { open } = useAssistantDock();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const onPage = onAssistantPage(pathname);
   const [mounted, setMounted] = useState(open);
   // Stays true while the panel slides out; the column collapses after that.
@@ -124,7 +140,7 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
   return (
     <div
       // Clips the panel while it slides; the left inset leaves room for the floating shadow.
-      className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:overflow-clip dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
+      className={`assistant-column fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:z-auto dock:shrink-0 dock:overflow-clip dock:[clip-path:inset(0)] print:hidden ${documentScroll ? 'dock:sticky dock:top-0 dock:h-dvh dock:self-start' : 'dock:relative'} ${open ? 'dock:w-[380px] min-[1600px]:w-[440px]' : 'dock:w-0'} ${shown ? '' : 'invisible'}`}
     >
       <aside
         ref={asideRef}
@@ -143,9 +159,9 @@ export function AssistantDrawer({ documentScroll = false }: { documentScroll?: b
         onAnimationEnd={event => {
           if (event.target === event.currentTarget && event.animationName.endsWith('-out')) setShown(false);
         }}
-        className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-modal dock:w-[440px]"
+        className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-modal dock:w-[380px] min-[1600px]:w-[440px]"
       >
-        <ErrorBoundary variant="drawer" resetKey={pathname} onClose={close}>
+        <ErrorBoundary variant="drawer" resetKey={`${pathname}${search}`} onClose={close}>
           <Suspense
             fallback={
               <>

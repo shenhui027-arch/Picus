@@ -112,7 +112,24 @@
     "prefixCheckTip": "部分 Anthropic 模型會校驗回傳的思考之前的內容有沒有改動。開啟後，同一次執行裡工具列表保持不變，已發出的工具結果不再壓縮。",
     "prefixCatalog": "預設（{{state}}）",
     "on": "開",
-    "off": "關"
+    "off": "關",
+    "pricing": {
+      "title": "計費單價（可選）",
+      "currency": "幣種",
+      "currencyNone": "不設定",
+      "currencies": {
+        "CNY": "人民幣 (CNY)",
+        "USD": "美元 (USD)",
+        "EUR": "歐元 (EUR)"
+      },
+      "input": "輸入（/ 1M token）",
+      "output": "輸出（/ 1M token）",
+      "cacheRead": "快取讀取（/ 1M token）",
+      "cacheWrite": "快取寫入（/ 1M token）",
+      "hint": "留空表示未配置單價，用量看板將顯示「未配置單價」而不估算費用；思考 token 按輸出單價計費。",
+      "currencyRequired": "填寫任一單價時必須選擇幣種",
+      "invalid": "請輸入大於等於 0 且不超過 999999.999999 的數字"
+    }
   },
   "add": {
     "title": "新增提供方",
@@ -160,6 +177,9 @@
     "context_invalid": "上下文視窗必須是 0（未知）到 100M 之間的 token 數",
     "max_output_invalid": "最大輸出必須是 0（未知）到 100M 之間的 token 數",
     "prefix_check_invalid": "思考字首檢查只能是預設、開或關",
+    "price_invalid": "單價必須是大於等於 0 的數字",
+    "price_currency_invalid": "幣種只能是 CNY、USD 或 EUR",
+    "price_currency_required": "設定任一單價時必須選擇幣種",
     "too_many_models": "一次最多新增 {{max}} 個模型",
     "defaults_incomplete": "請同時給出 chat 和 investigation 兩個用途，不指定的用 null",
     "model_disabled": "這個模型或它的提供方已停用，請先啟用再設為預設",
@@ -300,5 +320,17 @@
     "rejected": "請求被拒絕（{{status}}）",
     "malformed": "返回的內容不是向量",
     "malformed_rerank": "返回的重排結果格式不正確"
+  },
+  "usage": {
+    "summaryTitle": "近 14 天模型用量摘要",
+    "openDashboard": "開啟完整看板",
+    "loading": "正在讀取用量統計",
+    "failed": "用量統計讀取失敗",
+    "kpi": {
+      "tokens": "總 Token",
+      "cacheHit": "快取命中率",
+      "calls": "模型呼叫",
+      "errorsRetries": "錯誤 / 重試"
+    }
   }
 }

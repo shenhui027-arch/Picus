@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -157,11 +159,35 @@ func TestConsoleAssetCompression(t *testing.T) {
 	if failed.Code != http.StatusPreconditionFailed || failed.Header().Get("Content-Encoding") != "" || failed.Body.Len() != 0 {
 		t.Fatalf("precondition: status %d, headers %v", failed.Code, failed.Header())
 	}
-	for _, path := range []string{"/reports", "/assets/app.svg", "/assets/tiny.js", "/api/v1/system/public"} {
+	for _, path := range []string{"/assets/tiny.js", "/api/v1/system/public"} {
 		got := request("GET", path, "gzip", nil)
 		if got.Code != http.StatusOK || got.Header().Get("Content-Encoding") != "" {
 			t.Fatalf("%s: status %d, headers %v", path, got.Code, got.Header())
 		}
+	}
+	for _, path := range []string{"/reports", "/assets/app.svg"} {
+		got := request("GET", path, "gzip", nil)
+		if got.Code != http.StatusOK || got.Header().Get("Content-Encoding") != "gzip" || got.Body.Len() >= len(source) {
+			t.Fatalf("%s: status %d, headers %v, bytes %d", path, got.Code, got.Header(), got.Body.Len())
+		}
+		z, err := gzip.NewReader(got.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(z)
+		z.Close()
+		if err != nil || string(data) != source {
+			t.Fatalf("%s: gzip round trip failed, bytes %d, error %v", path, len(data), err)
+		}
+	}
+	index := request("GET", "/reports", "gzip", nil)
+	etag := index.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag on index.html response")
+	}
+	notMod := request("GET", "/reports", "gzip", map[string]string{"If-None-Match": etag})
+	if notMod.Code != http.StatusNotModified || notMod.Body.Len() != 0 || notMod.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("If-None-Match: status %d, headers %v, bytes %d", notMod.Code, notMod.Header(), notMod.Body.Len())
 	}
 	missing := request("GET", "/assets/missing.js", "gzip", nil)
 	if missing.Code != http.StatusNotFound || missing.Header().Get("Cache-Control") != "no-store" || missing.Header().Get("Content-Encoding") != "" {
@@ -295,5 +321,143 @@ func TestLoginRejectsOversizedUsernamesBeforeTheyReachTheAuditLog(t *testing.T) 
 		if recorder.Code != http.StatusUnauthorized {
 			t.Fatalf("username of %d bytes: status %d, want 401", len(username), recorder.Code)
 		}
+	}
+}
+
+func TestSecurityHeadersIncludeCSPAndPermissionsPolicy(t *testing.T) {
+	handler := newTestServer(fstest.MapFS{
+		"index.html": {Data: []byte("<html>console</html>")},
+	})
+	h := get(t, handler, "/").Header()
+	if pp := h.Get("Permissions-Policy"); !strings.Contains(pp, "camera=()") || !strings.Contains(pp, "microphone=()") {
+		t.Fatalf("unexpected Permissions-Policy: %q", pp)
+	}
+	csp := h.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self' ws: wss:", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("CSP %q missing %q", csp, want)
+		}
+	}
+}
+
+func TestSameOriginFetchMiddleware(t *testing.T) {
+	handler := newTestServer(fstest.MapFS{})
+	for _, tc := range []struct {
+		name      string
+		method    string
+		site      string
+		wantError int
+	}{
+		{"cross-site empty POST", http.MethodPost, "cross-site", http.StatusForbidden},
+		{"same-site empty DELETE", http.MethodDelete, "same-site", http.StatusForbidden},
+		{"same-origin empty POST passes to auth", http.MethodPost, "same-origin", http.StatusUnauthorized},
+		{"absent header passes to auth", http.MethodPost, "", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/api/v1/auth/password", nil)
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantError {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.wantError, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestClientIPWithTrustedProxies(t *testing.T) {
+	untrusted := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req.RemoteAddr = "203.0.113.9:4321"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	req.Header.Set("X-Real-IP", "5.6.7.8")
+	if got := untrusted.clientIP(req); got != "203.0.113.9" {
+		t.Fatalf("untrusted proxy clientIP = %q, want 203.0.113.9", got)
+	}
+
+	trusted := &Server{trustedProxies: parseTrustedProxies([]string{"10.0.0.0/8", "172.16.0.1"})}
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req2.RemoteAddr = "172.16.0.1:443"
+	req2.Header.Set("X-Forwarded-For", "198.51.100.42, 10.1.2.3")
+	if got := trusted.clientIP(req2); got != "198.51.100.42" {
+		t.Fatalf("trusted proxy clientIP = %q, want 198.51.100.42", got)
+	}
+
+	// Untrusted peer sending X-Forwarded-For even when trustedProxies is configured stays ignored.
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+	req3.RemoteAddr = "203.0.113.77:5555"
+	req3.Header.Set("X-Forwarded-For", "198.51.100.42")
+	if got := trusted.clientIP(req3); got != "203.0.113.77" {
+		t.Fatalf("spoofed clientIP = %q, want 203.0.113.77", got)
+	}
+}
+
+type hijackRecorder struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h.hijacked = true
+	return nil, nil, nil
+}
+
+func TestGzipMiddlewareStreamingAndBypass(t *testing.T) {
+	large := strings.Repeat("hello gzip world\n", 128)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/large", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(large))
+	})
+	mux.HandleFunc("/small", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("small"))
+	})
+	mux.HandleFunc("/sse", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + large + "\n\n"))
+		w.(http.Flusher).Flush()
+	})
+	mux.HandleFunc("/nocontent", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, _ *http.Request) {
+		_, _, _ = w.(http.Hijacker).Hijack()
+	})
+	handler := gzipMiddleware(mux)
+
+	r := httptest.NewRequest(http.MethodGet, "/large", nil)
+	r.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Header().Get("Content-Encoding") != "gzip" || w.Body.Len() >= len(large) {
+		t.Fatalf("large: encoding=%q len=%d", w.Header().Get("Content-Encoding"), w.Body.Len())
+	}
+
+	for _, tc := range []struct {
+		method, path string
+		wantCode     int
+	}{
+		{http.MethodGet, "/small", http.StatusOK},
+		{http.MethodGet, "/sse", http.StatusOK},
+		{http.MethodHead, "/large", http.StatusOK},
+		{http.MethodGet, "/nocontent", http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.wantCode || rec.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("%s %s: code=%d encoding=%q", tc.method, tc.path, rec.Code, rec.Header().Get("Content-Encoding"))
+		}
+	}
+
+	wsReq := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	wsReq.Header.Set("Accept-Encoding", "gzip")
+	wsRec := &hijackRecorder{ResponseRecorder: httptest.NewRecorder()}
+	handler.ServeHTTP(wsRec, wsReq)
+	if !wsRec.hijacked {
+		t.Fatal("expected Hijacker to pass through gzipMiddleware")
 	}
 }

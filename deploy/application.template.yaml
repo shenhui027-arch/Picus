@@ -207,6 +207,12 @@ investigation:
   # 这次调查占每小时自动调查的次数，报告和事件时间线上写明是因为持续未恢复而调查的。
   persist_after: 15m
 
+pages:
+  # 对话和简报类页面在最后更新多少天后清理（1–3650）；事件调查报告和复盘页面随所属事件保留，已删除页面 7 天后清理。
+  retention_days: 180
+  # 每个页面最多保留多少个历史版本（1–1000），超出后从最旧版本起清理。
+  max_versions: 20
+
 # 故障组：新事件或重开的事件与「正在进行或恢复不到 window」的事件比较关联度，分数达到 threshold 就并入同一个故障组。
 # 同一对象、拓扑关系（运行于、调用/依赖、同主机、共同依赖、网络相连）、同一服务（不指明对象的服务级告警）、同组标签取最强的一项，再加上相同标签与时间接近的分数。
 fusion:
@@ -301,7 +307,7 @@ restarts:
     severity: P4
     notify: false
   loop:
-    severity: P2
+    severity: P3
     notify: true
   loop_count: 3
   loop_window: 10m

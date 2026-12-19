@@ -158,5 +158,16 @@
     "skipVerifyWarning": "The server's certificate is not checked, so the connection can be impersonated. Turn it on only for a self-signed certificate you cannot replace.",
     "recipientCount_one": "{{count}} recipient",
     "recipientCount_other": "{{count}} recipients"
+  },
+  "summary": {
+    "title": "Delivery trends & channel health",
+    "days": "{{count}}d",
+    "latency": "Avg latency (ms)",
+    "channelRate": "Channel success rate",
+    "channelVolume": "Channel volume",
+    "events": "By event",
+    "fallback": "Scope: currently loaded deliveries",
+    "unavailable": "Showing loaded delivery entries only; full trend summary is unavailable",
+    "empty": "No deliveries in this window"
   }
 }

@@ -27,9 +27,9 @@ interface DetailsProps {
   toolsRequest: number;
 }
 
-function Fold({ title, hint, reveal = 0, children }: { title: string; hint?: string; reveal?: number; children: ReactNode }) {
+function Fold({ title, hint, reveal = 0, defaultOpen = false, children }: { title: string; hint?: string; reveal?: number; defaultOpen?: boolean; children: ReactNode }) {
   const id = useId();
-  const [open, setOpen] = useState(!!reveal);
+  const [open, setOpen] = useState(defaultOpen || !!reveal);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!reveal) return;
@@ -189,24 +189,27 @@ function ContextDetails({ usage, capacity, messages, hasMore, canCompact, compac
   const latest = [...messages].reverse().find(({ message }) => message.role === 'assistant' && (message.run_id || message.model_name || message.status === 'streaming'))?.message;
   const calls = messages.flatMap(({ message }) => message.steps?.filter(step => step.kind === 'tool') ?? []);
   const summary = usage?.compaction;
+  const hasTotalUsage = Boolean(usage && (usage.input_tokens > 0 || usage.output_tokens > 0 || summary));
   return (
     <div className="py-2 text-xs leading-5 text-muted tabular-nums [overflow-wrap:anywhere]">
       <WindowUsage usage={usage} capacity={capacity} replied={!!latest} />
-      <section className="mx-4 border-y border-line py-2">
-        <div className="flex items-center justify-between gap-1">
-          <span>{summary ? t('context.summarized', { id: summary.upto_message_id }) : t('context.noSummary')}</span>
-          <Button size="sm" disabled={!canCompact || compacting} onClick={onCompact}>
-            <Shrink size={13} aria-hidden />{t(compacting ? 'compaction.running' : 'compaction.action')}
-          </Button>
-        </div>
-        {summary && (
-          <div className="mt-1">
-            <time dateTime={summary.at}>{formatDateTime(summary.at, timezone)}</time>
-            <div>{fullTokens(summary.tokens_before)} → {t('context.tokens', { value: fullTokens(summary.summary_tokens) })}</div>
+      {(summary || canCompact) && (
+        <section className="mx-4 border-y border-line py-2">
+          <div className="flex items-center justify-between gap-1">
+            <span>{summary ? t('context.summarized', { id: summary.upto_message_id }) : t('context.noSummary')}</span>
+            <Button size="sm" disabled={!canCompact || compacting} onClick={onCompact}>
+              <Shrink size={13} aria-hidden />{t(compacting ? 'compaction.running' : 'compaction.action')}
+            </Button>
           </div>
-        )}
-      </section>
-      <Fold title={t('context.total')}>
+          {summary && (
+            <div className="mt-1">
+              <time dateTime={summary.at}>{formatDateTime(summary.at, timezone)}</time>
+              <div>{fullTokens(summary.tokens_before)} → {t('context.tokens', { value: fullTokens(summary.summary_tokens) })}</div>
+            </div>
+          )}
+        </section>
+      )}
+      <Fold title={t('context.total')} defaultOpen={hasTotalUsage}>
         <div className="flex justify-between">{t('usage.input')}<span>{usage ? fullTokens(usage.input_tokens) : '—'}</span></div>
         <div className="flex justify-between">{t('usage.output')}<span>{usage ? fullTokens(usage.output_tokens) : '—'}</span></div>
         {summary && <>
@@ -216,7 +219,7 @@ function ContextDetails({ usage, capacity, messages, hasMore, canCompact, compac
         <ModelCalls steps={latest?.steps ?? []} />
       </Fold>
       {calls.length > 0 && (
-        <Fold title={t('context.calls')} hint={String(calls.length)}>
+        <Fold title={t('context.calls')} hint={String(calls.length)} defaultOpen>
           {hasMore && <p className="m-0 mb-1">{t('context.loadedOnly')}</p>}
           <ToolCalls calls={calls} />
         </Fold>

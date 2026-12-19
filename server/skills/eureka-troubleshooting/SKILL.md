@@ -4,6 +4,8 @@ description: "Eureka 注册表缺实例、客户端拿到已下线实例、租�
 compatibility: "eureka >=1.10 <1.11 || >=2.0 <2.1"
 metadata:
   category: "中间件"
+  description.en: "When Eureka misses instances, serves stale deregistered endpoints, times out lease renewals, or disagrees across peers, compare registry apps/VIP, deltas, last renewals, peer replication, renewal thresholds, and self-preservation state. Use nacos-troubleshooting for Nacos issues."
+  description.zh-TW: "Eureka 註冊表缺執行個體、用戶端拿到已下線執行個體、租約續約逾時或不同 peer 結果不一致時，按應用和 VIP 比較註冊記錄、delta、最後續約時間和 peer 複寫。核對續約門檻、上一分鐘續約數和租約剔除開關，識別 self-preservation。Nacos 命名空間或訂閱異常選 nacos-troubleshooting。"
   title: "Eureka 故障排查"
   title.zh-TW: "Eureka 故障排查"
   title.en: "Eureka troubleshooting"

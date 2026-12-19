@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useExploreParams } from './exploreNavigation';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, StaleStrip, Tooltip } from '../../ui';
+import { Badge, Button, FilterBox, FilterSelect, IconButton, Input, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StaleStrip, Tooltip } from '../../ui';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaLink, Pager, parseRangeSeconds, SourceErrorState, TimeRangePicker, useCursorPages, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader } from './ExploreTabs';
 import { traceServiceScope } from './links';
@@ -27,8 +27,6 @@ export function TracesPage() {
   // The trace last opened stays marked in the list after going back to it.
   const [lastOpened, setLastOpened] = useState('');
   const [sortBy, setSortBy] = useState<TraceSort>('priority');
-  // The trace under the pointer, in the list or in the overview: each lights the other's mark.
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const service = params.get('service') ?? '';
   const host = params.get('host');
@@ -140,9 +138,8 @@ export function TracesPage() {
     }, { replace: true });
   }
 
-  function select(id: string) {
+  const select = useCallback((id: string) => {
     setCompareTarget(null);
-    setHoveredId(null);
     if (id) setLastOpened(id);
     setParams(prev => {
       const next = new URLSearchParams(prev);
@@ -150,7 +147,7 @@ export function TracesPage() {
       else next.delete('trace');
       return next;
     }, { replace: true });
-  }
+  }, [setParams]);
 
   const filtered = !!(service || requestedNamespace || requestedEnvironment || instance || endpoint || status || minDuration || maxDuration || tags.length);
 
@@ -234,11 +231,6 @@ export function TracesPage() {
     placeholderData: keepPreviousData,
   });
   const refreshing = search.isPlaceholderData;
-  // Another page starts at the top of the list.
-  useEffect(() => {
-    listRef.current?.parentElement?.scrollTo({ top: 0 });
-  }, [pages.cursor]);
-
   const items = search.data?.items ?? [];
   // Read off the same result as the items: a result kept on screen while the next loads keeps its own.
   const truncated = search.data?.truncated ?? false;
@@ -269,10 +261,6 @@ export function TracesPage() {
 
   const serviceNames = [...(services.data?.items ?? [])];
   if (service && !serviceNames.includes(service)) serviceNames.push(service);
-  const listRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId, sortedItems]);
   const noServices = services.isSuccess && services.data.items.length === 0;
   const nothingOpen = !selectedId && !compareTarget;
   // With no trace open and none to list, the list's message takes the whole width.
@@ -395,15 +383,18 @@ export function TracesPage() {
                   <div className="space-y-1">
                     <span className="text-[11px] font-medium text-dim">{t('traces.filters.durationRange')}</span>
                     <div className="flex items-center gap-1.5 text-xs">
-                      <select
-                        aria-label={t('traces.filters.durationScope')}
+                      <Select
                         value={durationScope}
-                        onChange={e => updateFilter('scope', e.target.value === 'span' ? 'span' : '')}
-                        className="h-8 rounded-md border border-line bg-bg px-1.5 text-muted outline-none"
+                        onValueChange={value => updateFilter('scope', value === 'span' ? 'span' : '')}
                       >
-                        <option value="trace">{t('traces.filters.scopeTrace')}</option>
-                        <option value="span">{t('traces.filters.scopeSpan')}</option>
-                      </select>
+                        <SelectTrigger aria-label={t('traces.filters.durationScope')} className="h-8 w-auto bg-bg px-2 text-xs text-muted">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="trace">{t('traces.filters.scopeTrace')}</SelectItem>
+                          <SelectItem value="span">{t('traces.filters.scopeSpan')}</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <Input type="number" min={0} value={minDuration} onChange={e => updateFilter('min', e.target.value)} placeholder={t('traces.filters.minMs')} className="h-8 min-w-0 flex-1 font-mono text-xs" />
                       <span className="text-dim">–</span>
                       <Input type="number" min={0} value={maxDuration} onChange={e => updateFilter('max', e.target.value)} placeholder={t('traces.filters.maxMs')} className="h-8 min-w-0 flex-1 font-mono text-xs" />
@@ -516,35 +507,163 @@ export function TracesPage() {
           )}
         </div>
       )}
-      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-hidden md:px-7">
+      <TraceBrowseBody
+        open={open}
+        listAlone={listAlone}
+        sortedItems={sortedItems}
+        truncated={truncated}
+        refreshing={refreshing}
+        isPending={search.isPending}
+        isError={search.isError}
+        error={search.error}
+        hasData={!!search.data}
+        nextCursor={search.data?.next_cursor ?? ''}
+        filtered={filtered}
+        noServices={noServices}
+        selectedId={selectedId}
+        lastOpened={lastOpened}
+        hasCompareTarget={!!compareTarget}
+        compareBaseline={compareBaseline}
+        maxItemDuration={maxItemDuration}
+        sortBy={sortBy}
+        onSortBy={setSortBy}
+        page={pages.page}
+        pageSize={pageSize}
+        cursor={pages.cursor}
+        onPrev={pages.prev}
+        onNext={pages.next}
+        onFirst={pages.first}
+        onSize={setPageSize}
+        onSelect={select}
+        onStartCompare={startCompareWith}
+        onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })}
+        onClearFilters={clearFilters}
+        onRefresh={runSearch}
+        onRetry={() => void search.refetch()}
+        timeZone={timeZone}
+      />
+    </PinnedPage>
+  );
+}
+
+const TraceBrowseBody = memo(function TraceBrowseBody({
+  open,
+  listAlone,
+  sortedItems,
+  truncated,
+  refreshing,
+  isPending,
+  isError,
+  error,
+  hasData,
+  nextCursor,
+  filtered,
+  noServices,
+  selectedId,
+  lastOpened,
+  hasCompareTarget,
+  compareBaseline,
+  maxItemDuration,
+  sortBy,
+  onSortBy,
+  page,
+  pageSize,
+  cursor,
+  onPrev,
+  onNext,
+  onFirst,
+  onSize,
+  onSelect,
+  onStartCompare,
+  onBrush,
+  onClearFilters,
+  onRefresh,
+  onRetry,
+  timeZone,
+}: {
+  open: boolean;
+  listAlone: boolean;
+  sortedItems: TraceSummary[];
+  truncated: boolean;
+  refreshing: boolean;
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  hasData: boolean;
+  nextCursor: string;
+  filtered: boolean;
+  noServices: boolean;
+  selectedId: string;
+  lastOpened: string;
+  hasCompareTarget: boolean;
+  compareBaseline: TraceSummary | null;
+  maxItemDuration: number;
+  sortBy: TraceSort;
+  onSortBy: (value: TraceSort) => void;
+  page: number;
+  pageSize: number;
+  cursor: string;
+  onPrev: () => void;
+  onNext: (cursor: string) => void;
+  onFirst: () => void;
+  onSize: (size: number) => void;
+  onSelect: (id: string) => void;
+  onStartCompare: (trace: TraceSummary) => void;
+  onBrush: (start: number, end: number) => void;
+  onClearFilters: () => void;
+  onRefresh: () => void;
+  onRetry: () => void;
+  timeZone: string | undefined;
+}) {
+  const { t } = useTranslation('telemetry');
+  // The trace under the pointer, in the list or in the overview: each lights the other's mark.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  // Another page starts at the top of the list.
+  useEffect(() => {
+    listRef.current?.parentElement?.scrollTo({ top: 0 });
+  }, [cursor]);
+
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId, sortedItems]);
+
+  const handleSelect = useCallback((id: string) => {
+    setHoveredId(null);
+    onSelect(id);
+  }, [onSelect]);
+
+  return (
+      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-y-auto md:px-7">
         {!listAlone && (
           <div className="min-w-0 shrink-0">
-            {search.isPending ? (
+            {isPending ? (
               <Panel>
                 <div role="status" aria-label={t('traces.overview.chart')} className="flex flex-col gap-3 p-4">
                   <span className="ui-skeleton h-4 w-48 rounded" />
                   <span className="ui-skeleton rounded-lg" style={{ height: 150 }} />
                 </div>
               </Panel>
-            ) : search.isError && !search.data ? null : (
+            ) : isError && !hasData ? null : (
               <Panel>
-                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={select} onBrush={(start, end) => changeFixed({ start: Math.floor(start / 1000), end: Math.ceil(end / 1000) })} chartHeight={150}
-                  first={search.data && (pages.page > 0 || !!search.data.next_cursor) ? pages.page * pageSize + 1 : undefined}
+                <TraceOverview traces={sortedItems} truncated={truncated} dimmed={refreshing} activeId={hoveredId} onActive={setHoveredId} onSelect={handleSelect} onBrush={onBrush} chartHeight={150}
+                  first={hasData && (page > 0 || !!nextCursor) ? page * pageSize + 1 : undefined}
                 />
               </Panel>
             )}
           </div>
         )}
-        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : 'md:min-h-[240px] md:flex-1 md:shrink'}`}>
+        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : 'md:min-h-[180px] md:max-h-full md:shrink'}`}>
           {!listAlone && (
             <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
               <span className="inline-flex items-center gap-1.5">
                 <span>{t('traces.list.label')}</span>
-                {search.data && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
+                {hasData && <span className="tabular-nums text-muted">{sortedItems.length}</span>}
               </span>
               <Segmented
                 value={sortBy}
-                onChange={setSortBy}
+                onChange={onSortBy}
                 label={t('traces.sort.label')}
                 className="h-7 bg-bg/60"
                 options={traceSorts.map(mode => ({ value: mode, label: t(`traces.sort.${mode}`) }))}
@@ -562,34 +681,34 @@ export function TracesPage() {
               <span />
             </div>
           )}
-          <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
-            {search.isError && search.data && <StaleStrip onRetry={() => void search.refetch()} />}
-            {search.isPending ? (
+          <div className={`ui-scroll min-h-0 flex-1 overflow-y-auto ${listAlone ? 'flex items-center justify-center' : ''}`}>
+            {isError && hasData && <StaleStrip onRetry={onRetry} />}
+            {isPending ? (
               <TraceListSkeleton />
-            ) : search.isError && !search.data ? (
-              <SourceErrorState error={search.error} onRetry={() => void search.refetch()} />
+            ) : isError && !hasData ? (
+              <SourceErrorState error={error} onRetry={onRetry} />
             ) : sortedItems.length === 0 ? (
               <TraceListEmpty
                 truncated={truncated}
-                nextCursor={search.data?.next_cursor ?? ''}
+                nextCursor={nextCursor}
                 filtered={filtered}
                 noServices={noServices}
-                onNext={pages.next}
-                onClearFilters={clearFilters}
-                onRefresh={runSearch}
+                onNext={onNext}
+                onClearFilters={onClearFilters}
+                onRefresh={onRefresh}
               />
             ) : (
               <>
               <ul ref={listRef} className={`motion-base divide-y divide-panel-2 transition-opacity ${refreshing ? 'opacity-60' : ''}`}>
                 {sortedItems.map(trace => {
-                  const selected = trace.trace_id === (selectedId || lastOpened) && !compareTarget;
+                  const selected = trace.trace_id === (selectedId || lastOpened) && !hasCompareTarget;
                   const err = trace.error_count > 0;
                   const pct = Math.min(100, Math.max(4, (trace.duration_ms / maxItemDuration) * 100));
                   const isBase = compareBaseline?.trace_id === trace.trace_id;
                   const called = (trace.services ?? []).filter(name => name !== trace.root_service);
                   const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
                   const rowHandlers = {
-                    onClick: () => select(trace.trace_id),
+                    onClick: () => handleSelect(trace.trace_id),
                     onMouseEnter: () => setHoveredId(trace.trace_id),
                     onMouseLeave: () => setHoveredId(null),
                   };
@@ -600,7 +719,7 @@ export function TracesPage() {
                         type="button"
                         onClick={e => {
                           e.stopPropagation();
-                          startCompareWith(trace);
+                          onStartCompare(trace);
                         }}
                         aria-label={t('traces.compare.action')}
                         className={`-my-1 rounded p-1 transition-opacity hover:bg-panel-2 hover:text-fg ${
@@ -631,7 +750,7 @@ export function TracesPage() {
                               type="button"
                               onClick={e => {
                                 e.stopPropagation();
-                                select(trace.trace_id);
+                                handleSelect(trace.trace_id);
                               }}
                               className="min-w-0 truncate text-left font-mono text-xs font-semibold text-fg transition-colors hover:text-accent-fg"
                             >
@@ -658,24 +777,23 @@ export function TracesPage() {
               </>
             )}
           </div>
-          {search.data && (pages.page > 0 || !!search.data.next_cursor) && (
+          {hasData && (page > 0 || !!nextCursor) && (
             <Pager
-              page={pages.page}
-              nextCursor={search.data.next_cursor ?? ''}
-              onPrev={pages.prev}
-              onNext={pages.next}
-              onFirst={pages.first}
+              page={page}
+              nextCursor={nextCursor}
+              onPrev={onPrev}
+              onNext={onNext}
+              onFirst={onFirst}
               size={pageSize}
               sizes={traceSearchSizes}
-              onSize={setPageSize}
+              onSize={onSize}
               busy={refreshing}
             />
           )}
         </aside>
       </div>
-    </PinnedPage>
   );
-}
+});
 
 /** Rows shaped like the list's own, standing in for it on first load. */
 /** The list's columns, one row a trace: start, entry with its failures, the services it called, spans, the duration bar, the duration, the compare button. */

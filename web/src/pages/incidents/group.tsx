@@ -2,11 +2,11 @@ import type { TFunction } from 'i18next';
 import { ChevronRight, Crown, GitMerge, Repeat2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { FactList, GroupSummary } from '../../../packages/ui/src/detail.js';
 import { formatDuration } from '../../lib/format';
 import { useCanOperate } from '../../lib/session';
-import { Badge, BlockError, Button, Dialog, DialogContent, DialogFooter, Expand, Input, SkeletonRows, Tooltip } from '../../ui';
+import { Badge, BlockError, Button, Dialog, DialogContent, DialogFooter, Expand, Input, SkeletonRows, TimelineWaterfallChart, Tooltip, type WaterfallRow } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useGroupAction, useIncidentGroups, type GroupMember, type Incident, type IncidentGroup, type Reason } from './api';
 import { postmortemPath, usePostmortemStatuses } from '../postmortem/api';
@@ -277,6 +277,7 @@ export function ActiveMember({ member, current }: { member: GroupMember; current
 
 export function GroupPanel({ incident, group }: { incident: Incident; group: IncidentGroup | null }) {
   const { t } = useTranslation('incidents');
+  const navigate = useNavigate();
   const action = useGroupAction(incident.id);
   const canOperate = useCanOperate();
   const origin = useIncidentOrigin();
@@ -288,6 +289,23 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
   const { firstActive, counts } = memberProgress(group.members, group.member_count);
   const title = t('group.title', { id: group.id });
   const leadLabel = t('group.primarySummary', { id: group.primary_id });
+  const nowMs = Date.now();
+  const swimlaneRows: WaterfallRow[] = group.members.flatMap(member => {
+    const startMs = Date.parse(member.started_at);
+    if (!Number.isFinite(startMs)) return [];
+    const parsedEnd = Date.parse(member.resolved_at ?? member.closed_at ?? '');
+    const endMs = Number.isFinite(parsedEnd) ? Math.max(startMs + 1, parsedEnd) : Math.max(startMs + 1, nowMs);
+    const tone = member.status === 'firing' ? ('bad' as const) : member.status === 'acknowledged' ? ('warn' as const) : ('ok' as const);
+    return [{
+      key: String(member.id),
+      label: `#${member.id} ${incidentTitle(member, t)}`,
+      startMs,
+      endMs,
+      tone,
+      detail: `${member.severity} · ${t(`status.${member.status}`)}`,
+    }];
+  });
+  const swimlaneOrigin = swimlaneRows.length > 0 ? Math.min(...swimlaneRows.map(r => r.startMs)) : 0;
   return (
     <section aria-label={title} className="incident-membership">
       <GroupSummary
@@ -315,6 +333,18 @@ export function GroupPanel({ incident, group }: { incident: Incident; group: Inc
       </GroupSummary>
       <Expand open={open}>
         <div className="mt-2 border-y border-line">
+          {open && swimlaneRows.length > 0 && (
+            <div className="border-b border-line px-4 py-2">
+              <TimelineWaterfallChart
+                sourceKey={`incident-group-${group.id}`}
+                ariaLabel={t('charts.groupSwimlane')}
+                title={t('charts.groupSwimlane')}
+                rows={swimlaneRows}
+                originMs={swimlaneOrigin}
+                onRowClick={id => void navigate(`/incidents/${id}`, { state: origin })}
+              />
+            </div>
+          )}
           <GroupMembers group={group} current={incident.id} />
           {canOperate && (
             <div className="flex flex-wrap justify-end gap-1 border-t border-line px-3 py-2">

@@ -42,7 +42,7 @@ export function DialectsView({ selected, onSelect }: { selected: string; onSelec
 
   return (
     <div className="grid min-h-0 items-start gap-3.5 min-[900px]:grid-cols-[264px_minmax(0,1fr)]">
-      <nav aria-label={t('dialects.title')} className={cx('flex flex-col gap-4 rounded-[10px] border border-line bg-panel p-2 min-[900px]:sticky min-[900px]:top-0', current && 'max-[899px]:hidden')}>
+      <nav aria-label={t('dialects.title')} className={cx('ui-scroll flex flex-col gap-4 rounded-[10px] border border-line bg-panel p-2 min-[900px]:sticky min-[900px]:top-0 min-[900px]:max-h-[calc(100dvh-13rem)] min-[900px]:overflow-y-auto', current && 'max-[899px]:hidden')}>
         {objectOrder.map(object => {
           const group = items.filter(e => e.effective!.object === object).sort((a, b) => (a.effective!.priority ?? 0) - (b.effective!.priority ?? 0));
           if (group.length === 0) return null;

@@ -25,7 +25,6 @@ import {
   Field,
   Labels,
   Panel,
-  ScrollFade,
   SkeletonRows,
   StatusPill,
   Tabs,
@@ -41,7 +40,7 @@ import { cx } from '../../ui/cx';
 import { useAssetReturn } from '../devices/AssetReturn';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { useReviewReturn } from '../postmortem/ReviewReturn';
-import { usePostmortemStatuses } from '../postmortem/api';
+import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/PostmortemBadge';
 import { incidentTopologyHref } from '../telemetry/links';
 import { useSilences } from '../silences/api';
@@ -77,30 +76,28 @@ function Activity({ entries }: { entries: TimelineEntry[] }) {
   return (
     <Panel actions={<History size={15} aria-hidden className="text-muted" />} title={<>{t('detail.timeline.title')} <span className="incident-count">{entries.length}</span></>}>
       {entries.length === 0 ? <p className="incident-empty">{t('detail.timeline.empty')}</p> : (
-        <ScrollFade className="incident-scroll">
-          <Timeline className="incident-history">
-            {entries.map(entry => {
-              const Icon = kindIcon[entry.kind];
-              const kind = t(`detail.kind.${entry.kind}`);
-              return (
-                <TimelineItem
-                  key={entry.id}
-                  data-kind={entry.kind}
-                  icon={<Icon size={15} />}
-                  time={(
-                    <Tooltip content={formatDateTime(entry.at, timezone)}>
-                      <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
-                    </Tooltip>
-                  )}
-                >
-                  <span className="sr-only">{kind} </span>
-                  {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
-                  <span className="whitespace-pre-line">{timelineLine(entry, t)}</span>
-                </TimelineItem>
-              );
-            })}
-          </Timeline>
-        </ScrollFade>
+        <Timeline className="incident-history">
+          {entries.map(entry => {
+            const Icon = kindIcon[entry.kind];
+            const kind = t(`detail.kind.${entry.kind}`);
+            return (
+              <TimelineItem
+                key={entry.id}
+                data-kind={entry.kind}
+                icon={<Icon size={15} />}
+                time={(
+                  <Tooltip content={formatDateTime(entry.at, timezone)}>
+                    <time dateTime={entry.at} tabIndex={0}>{formatTime(entry.at, timezone)}</time>
+                  </Tooltip>
+                )}
+              >
+                <span className="sr-only">{kind} </span>
+                {entry.kind === 'human' && entry.actor && <strong className="font-semibold text-fg">{entry.actor} </strong>}
+                <span className="whitespace-pre-line">{timelineLine(entry, t)}</span>
+              </TimelineItem>
+            );
+          })}
+        </Timeline>
       )}
     </Panel>
   );
@@ -232,16 +229,6 @@ function RunbookLinks({ alerts }: { alerts: IncidentAlert[] }) {
         </Tooltip>
       ))}
     </>
-  );
-}
-
-function IncidentBrief({ incident }: { incident: Incident }) {
-  const { t } = useTranslation('incidents');
-  if (!incident.description.trim()) return null;
-  return (
-    <Disclosure title={t('detail.background')}>
-      <p className="m-0 whitespace-pre-wrap px-4 text-[13px] leading-5 text-muted">{incident.description}</p>
-    </Disclosure>
   );
 }
 
@@ -600,8 +587,7 @@ export function IncidentDetailPage() {
             </div>
             <AlertsPanel incident={incident} alerts={alerts} />
             <GroupPanel key={`${incident.id}:${group?.id}`} incident={incident} group={group} />
-            <IncidentBrief incident={incident} />
-            <LabelsPanel key={incident.id} groupKey={incident.group_key} labels={labels} />
+            <ContextDisclosure key={incident.id} description={incident.description} groupKey={incident.group_key} labels={labels} />
           </aside>
         </div>
       </Sections>
@@ -611,8 +597,13 @@ export function IncidentDetailPage() {
 
 function HistoryDisclosure({ incidentId }: { incidentId: number }) {
   const { t } = useTranslation('postmortem');
-  const { hash } = useLocation();
-  const [open, setOpen] = useState(hash.startsWith('#overview-history-'));
+  const { hash, state } = useLocation();
+  const anchored = hash.startsWith('#overview-history-');
+  const [open, setOpen] = useState(anchored);
+  const episode = state?.historyEpisode;
+  const selection = Number.isSafeInteger(episode) && episode > 0 ? `episode_id=${episode}` : '';
+  const view = usePostmortemView(incidentId, selection);
+  if (!anchored && !view.data?.history?.length) return null;
   return (
     <Disclosure title={t('history.overview')} open={open} onOpenChange={setOpen}>
       {open && (
@@ -624,25 +615,33 @@ function HistoryDisclosure({ incidentId }: { incidentId: number }) {
   );
 }
 
-function LabelsPanel({ groupKey, labels }: { groupKey: string; labels: [string, string][] }) {
+function ContextDisclosure({ description, groupKey, labels }: { description: string; groupKey: string; labels: [string, string][] }) {
   const { t } = useTranslation('incidents');
+  const hasDesc = Boolean(description.trim());
   const totalCount = labels.length + (groupKey ? 1 : 0);
-  if (!totalCount) return null;
+  if (!hasDesc && !totalCount) return null;
+  const title = hasDesc ? t('detail.background') : t('detail.labels.title');
+  const summary = totalCount > 0
+    ? (hasDesc ? `${t('detail.labels.title')} · ${t('detail.labels.count', { count: totalCount })}` : t('detail.labels.count', { count: totalCount }))
+    : undefined;
   return (
-    <Disclosure
-      className="incident-labels"
-      title={t('detail.labels.title')}
-      summary={t('detail.labels.count', { count: totalCount })}
-    >
-      <dl>
-        {groupKey && <><dt>{t('detail.labels.groupKey')}</dt><dd><GroupKey value={groupKey} /></dd></>}
-        {labels.map(([key, value]) => (
-          <div key={key} className="contents font-mono">
-            <dt>{key}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+    <Disclosure className="incident-labels" title={title} summary={summary}>
+      {hasDesc && (
+        <p className={cx('m-0 whitespace-pre-wrap px-4 text-[13px] leading-5 text-muted', totalCount > 0 && 'mb-3 border-b border-panel-2 pb-3')}>
+          {description}
+        </p>
+      )}
+      {totalCount > 0 && (
+        <dl>
+          {groupKey && <><dt>{t('detail.labels.groupKey')}</dt><dd><GroupKey value={groupKey} /></dd></>}
+          {labels.map(([key, value]) => (
+            <div key={key} className="contents font-mono">
+              <dt>{key}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </Disclosure>
   );
 }

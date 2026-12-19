@@ -50,4 +50,21 @@ export const logLabelPath = (label: string, range: TimeRange, selector?: string)
 export const fetchLogLabelValues = (label: string, range: TimeRange, selector?: string) =>
   api<{ items: { name: string; values: string[] | null }[] }>(logLabelPath(label, range, selector)).then(result => result.items[0]?.values ?? []);
 
+export interface LogStatsService {
+  service: string;
+  count: number;
+  levels: Record<string, number>;
+}
+
+export interface LogStatsResult {
+  service_label: string;
+  total: number;
+  levels: { level: string; count: number }[];
+  services: LogStatsService[];
+  other_services?: { services: number; count: number };
+  step: number;
+  points: { time: number; counts: Record<string, number> }[];
+}
+
 export const fetchFacets = (query: string, range: TimeRange) => api<{ items: FacetGroup[]; total: number }>(`/telemetry/logs/facets?${queryString(range, { query })}`);
+export const fetchLogStats = (query: string, range: TimeRange) => api<LogStatsResult>(`/telemetry/logs/stats?${queryString(range, { query })}`);

@@ -239,6 +239,9 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, err
 	}
 	id := strings.TrimSpace(a.TraceID)
+	if id == "" {
+		return agent.ToolResult{}, userError("trace_id 不能为空")
+	}
 	var resp struct {
 		Source       string  `json:"source"`
 		TraceID      string  `json:"trace_id"`

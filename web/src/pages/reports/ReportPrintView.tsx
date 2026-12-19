@@ -244,7 +244,7 @@ export function ReportPrintView({
 
   return (
     <div
-      className="report-print-overlay report-theme-light fixed inset-0 z-40 overflow-y-auto bg-white print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white"
+      className="report-print-overlay report-theme-light fixed inset-0 z-40 overflow-y-auto bg-bg print:static print:inset-auto print:z-auto print:overflow-visible print:bg-white"
       style={{ colorScheme: 'light' }}
     >
 
@@ -338,7 +338,7 @@ export function ReportPrintView({
               ? 'max-w-[560px]'
               : layout === 'slides'
                 ? 'max-w-[1280px]'
-                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-white px-[13.5mm] py-[14mm] shadow-modal',
+                : 'report-theme-light max-w-[210mm] rounded-[4px] border border-line bg-bg px-[13.5mm] py-[14mm] shadow-modal',
           )}
         >
           {exportQuery.isPending ? (

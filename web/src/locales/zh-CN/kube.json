@@ -127,7 +127,14 @@
     "empty": "没有 Pod"
   },
   "events": {
-    "none": "没有事件"
+    "none": "没有事件",
+    "trendTitle": "事件趋势",
+    "reasonsTitle": "高频警告原因",
+    "reasonsHint": "点击柱条筛选",
+    "heatmapTitle": "7×24 警告频次分布",
+    "heatmapScope": "按当前返回的 {{shown}} / {{total}} 条事件时间统计（{{tz}}）",
+    "weekdays": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
+    "warningCount": "警告次数"
   },
   "network": {
     "services": "Service",
@@ -160,7 +167,21 @@
     "noRestarting": "没有重启过的 Pod",
     "warnings": "最近的警告事件",
     "noWarnings": "最近没有警告事件",
-    "allEvents": "全部事件"
+    "allEvents": "全部事件",
+    "podPending": "等待中",
+    "podSucceeded": "已完成",
+    "podFailed": "失败",
+    "healthyCount": "健康",
+    "unhealthyCount": "异常",
+    "restartsUnit": "次",
+    "nsHealthTitle": "命名空间 Pod 健康分布",
+    "nsHealthEmpty": "暂无 Pod 健康数据",
+    "nsHealthScope": "按当前读取的 {{shown}} / {{total}} 个 Pod 统计",
+    "nsHealthHint": "点击命名空间下钻查看健康构成",
+    "podOk": "正常",
+    "podWarn": "警告",
+    "podError": "异常",
+    "podDone": "已完成"
   },
   "drawer": {
     "back": "返回上一个对象",

@@ -203,7 +203,7 @@ func (m *Module) validBindings(ctx context.Context, platform string) ([]boundUse
 func (m *Module) bindingViews(ctx context.Context, userID int64) ([]bindingView, error) {
 	rows, err := m.pool.Query(ctx, `SELECT b.id, b.platform, b.im_name, b.user_id, u.username, b.created_at
 		FROM imbot_bindings b JOIN users u ON u.id = b.user_id
-		WHERE ($1::bigint = 0 OR b.user_id = $1) ORDER BY b.platform, b.id`, userID)
+		WHERE ($1::bigint = 0 OR b.user_id = $1) ORDER BY b.platform, b.id LIMIT 1000`, userID)
 	if err != nil {
 		return nil, err
 	}

@@ -6,19 +6,21 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { navCountsKey, type NavCountEntry } from '../../app/navApi';
 import common from '../../locales/en/common.json';
+import devices from '../../locales/en/devices.json';
 import home from '../../locales/en/home.json';
 import { TooltipProvider } from '../../ui';
 import { serviceEntriesQuery } from '../devices/api';
-import { identityKey } from '../telemetry/servicesApi';
+import { identityKey, servicePageQuery } from '../telemetry/servicesApi';
 import type { HomeIncidents } from '../home/api';
 import type { Run } from '../inspections/api';
 import { inspectionRunTone } from './AutomationDashboard';
 import { GroupOverviewPage } from './GroupOverviewPage';
+import { observeServiceFilters } from './ObserveDashboard';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 
 const i18n = createInstance();
-await i18n.init({ lng: 'en', defaultNS: 'common', resources: { en: { common, home } } });
+await i18n.init({ lng: 'en', defaultNS: 'common', resources: { en: { common, devices, home } } });
 
 function render(
   group: 'observe' | 'assets' | 'automation',
@@ -77,10 +79,13 @@ it('uses server severity counts while limiting the incident preview to four dril
 });
 
 it('retains asset navigation when a previously counted host is absent from the inventory', () => {
-  const devices = { state: 'ok', counts: { hosts: 1, total: 1 } } as const;
-  const html = render('assets', { devices }, 'viewer', client => client.setQueryData(['devices'], { items: [], total: 0 }));
+  const devicesEntry = { state: 'ok', counts: { hosts: 1, total: 1 } } as const;
+  const html = render('assets', { devices: devicesEntry }, 'viewer', client => client.setQueryData(['devices'], { items: [], total: 0 }));
   expect(html).toContain('role="status"');
-  expect(html.match(/href="\/devices"/g)).toHaveLength(2);
+  expect(html).toContain('href="/assets"');
+  expect(html).toContain('href="/devices/middleware"');
+  expect(html).toContain('href="/kube"');
+  expect(html.match(/href="\/devices"/g)).toHaveLength(3);
 });
 
 it('does not report an inspection without samples as healthy', () => {
@@ -94,7 +99,7 @@ it('does not report an inspection without samples as healthy', () => {
 });
 
 it('ranks all services before resolving the visible links, including a low-traffic failure outside the first 30', () => {
-  const end = 1790003600;
+  const end = 1790003580;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(end * 1000);
   try {
     const items = Array.from({ length: 31 }, (_, index) => ({
@@ -103,7 +108,7 @@ it('ranks all services before resolving the visible links, including a low-traff
     }));
     const visible = [items[30], ...items.slice(0, 29)];
     const html = render('observe', { services: { state: 'ok', counts: { total: 31 } } }, 'viewer', client => {
-      client.setQueryData(['telemetry', 'services', 'overview', end - 3600, end], { items, total: items.length, warnings: [] });
+      client.setQueryData(servicePageQuery({ start: end - 3600, end }, observeServiceFilters).queryKey, { items, total: items.length, warnings: [] });
       client.setQueryData(serviceEntriesQuery(visible.map(identityKey)).queryKey, { items: [{ ...items[30], id: 701 }] });
     });
     expect(html).toContain('href="/services/701"');

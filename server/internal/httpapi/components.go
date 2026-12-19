@@ -27,7 +27,10 @@ type ComponentStatus struct {
 	Value int64  `json:"value,omitempty"`
 }
 
-const componentTimeout = 2 * time.Second
+const (
+	componentTimeout  = 2 * time.Second
+	componentCacheTTL = 8 * time.Second
+)
 
 // maxProbeBody bounds what a probe reads; the probe paths answer a few kilobytes.
 const maxProbeBody = 1 << 20
@@ -115,10 +118,12 @@ func Probe(ctx context.Context, client *http.Client, component config.Component)
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("认证失败或权限不足（返回 %d）", response.StatusCode), "auth_failed", int64(response.StatusCode)
 		return status
 	case http.StatusOK:
 	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode), "bad_status", int64(response.StatusCode)
 		return status
 	}
@@ -133,6 +138,42 @@ func Probe(ctx context.Context, client *http.Client, component config.Component)
 	return status
 }
 
+func (s *Server) cachedComponentStatuses(ctx context.Context) ([]ComponentStatus, error) {
+	s.compMu.Lock()
+	if !s.compAt.IsZero() && time.Since(s.compAt) < componentCacheTTL {
+		cached := s.compCached
+		s.compMu.Unlock()
+		return cached, nil
+	}
+	s.compMu.Unlock()
+
+	ch := s.compFlight.DoChan("components", func() (any, error) {
+		s.compMu.Lock()
+		if !s.compAt.IsZero() && time.Since(s.compAt) < componentCacheTTL {
+			cached := s.compCached
+			s.compMu.Unlock()
+			return cached, nil
+		}
+		s.compMu.Unlock()
+
+		statuses := s.componentStatuses(context.WithoutCancel(ctx))
+		s.compMu.Lock()
+		s.compCached, s.compAt = statuses, time.Now()
+		s.compMu.Unlock()
+		return statuses, nil
+	})
+	select {
+	case res := <-ch:
+		return res.Val.([]ComponentStatus), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (s *Server) components(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	WriteJSON(w, http.StatusOK, s.componentStatuses(r.Context()))
+	statuses, err := s.cachedComponentStatuses(r.Context())
+	if err != nil {
+		return
+	}
+	WriteJSON(w, http.StatusOK, statuses)
 }

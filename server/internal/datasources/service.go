@@ -78,7 +78,7 @@ type Service struct {
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
-	s := &Service{pool: pool, box: box, cfg: cfg, log: log, probeClient: &http.Client{CheckRedirect: httpapi.NoRedirect}}
+	s := &Service{pool: pool, box: box, cfg: cfg, log: log, probeClient: httpapi.NewSafeClient(15 * time.Second)}
 	list := s.build(nil)
 	s.current.Store(&list)
 	return s

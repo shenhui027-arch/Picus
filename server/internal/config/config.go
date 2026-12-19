@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -95,6 +96,8 @@ type Server struct {
 	// investigations, and requests that did not say (zh-CN, zh-TW or en).
 	ReportLanguage string `yaml:"report_language"`
 	CookieSecure   bool   `yaml:"cookie_secure"` // set when the console is served over HTTPS
+	// TrustedProxies lists proxy IPs or CIDRs whose X-Forwarded-For / X-Real-IP headers are trusted.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 type Pages struct {
@@ -787,6 +790,18 @@ func (c *Config) finish(bundledDeclared bool) error {
 	case "zh-CN", "zh-TW", "en":
 	default:
 		bad("server.report_language 应为 zh-CN、zh-TW 或 en：%q", c.Server.ReportLanguage)
+	}
+	for i, raw := range c.Server.TrustedProxies {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			bad("server.trusted_proxies[%d] 不能为空", i)
+			continue
+		}
+		if _, err := netip.ParsePrefix(raw); err != nil {
+			if _, err := netip.ParseAddr(raw); err != nil {
+				bad("server.trusted_proxies[%d] 应为有效的 IP 或 CIDR：%q", i, raw)
+			}
+		}
 	}
 
 	for key, value := range map[string]string{"database.host": c.Database.Host, "database.name": c.Database.Name, "database.user": c.Database.User} {

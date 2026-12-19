@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Button, EmptyState, Expand, Page, PageHeader, Panel } from '../../ui';
+import { Button, EmptyState, Expand, Page, PageHeader, Panel, PinnedPage } from '../../ui';
 import { codeLink, shortCommit, useCodeFile, useCodeTree, useRepos } from './api';
 import { CodeView, parseLines } from './CodeView';
 import { actionLink, RowsSkeleton } from './common';
@@ -125,27 +125,31 @@ export function CodePage() {
     );
   }
   return (
-    <Page>
-      <PageHeader
-        title={source?.name ?? t('code.title')}
-        description={
-          <span className="break-words">
-            {version && <>{version} · </>}
-            {commit && <span className="font-mono text-xs" title={commit}>{shortCommit(commit)}</span>}
-            {path && <> · <span className="break-all font-mono text-xs">{path}</span></>}
-          </span>
-        }
-        actions={<Link to="/knowledge?tab=repos" className={actionLink}>{t('code.backToRepos')}</Link>}
-      />
-      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)] lg:has-[>aside]:grid-cols-[220px_minmax(0,1fr)_260px] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px] lg:items-start">
-        <Panel className="max-h-[40vh] overflow-y-auto overscroll-contain p-1.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
+    <PinnedPage
+      scroll="none"
+      header={(
+        <PageHeader
+          title={source?.name ?? t('code.title')}
+          description={
+            <span className="break-words">
+              {version && <>{version} · </>}
+              {commit && <span className="font-mono text-xs" title={commit}>{shortCommit(commit)}</span>}
+              {path && <> · <span className="break-all font-mono text-xs">{path}</span></>}
+            </span>
+          }
+          actions={<Link to="/knowledge?tab=repos" className={actionLink}>{t('code.backToRepos')}</Link>}
+        />
+      )}
+    >
+      <div className="grid min-h-0 flex-1 gap-4 lg:items-start lg:grid-cols-[240px_minmax(0,1fr)] lg:has-[>aside]:grid-cols-[220px_minmax(0,1fr)_260px] xl:has-[>aside]:grid-cols-[240px_minmax(0,1fr)_300px]">
+        <Panel className="max-h-[40vh] overflow-y-auto overscroll-contain p-1.5 lg:max-h-full">
           <TreeDir repo={repo} rev={rev} dir="" current={path} depth={0} />
         </Panel>
-        <Panel className="min-w-0 p-3">
+        <Panel className="min-w-0 p-3 lg:max-h-full lg:overflow-y-auto lg:overscroll-contain">
           <FileView repo={repo} rev={rev} path={path} onWord={openSymbol} />
         </Panel>
         {file.isSuccess && <SymbolsPane at={{ repo, commit, rev, path }} symbol={symbol} onSymbol={openSymbol} />}
       </div>
-    </Page>
+    </PinnedPage>
   );
 }

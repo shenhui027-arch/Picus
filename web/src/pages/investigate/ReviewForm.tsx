@@ -4,6 +4,7 @@ import { Button, Input, Textarea } from '../../ui';
 import { RefutationResult } from '../reports/blocks/CoreBlocks';
 import type { ManualCauseInput, Report } from './api';
 import { InvestigateCitationChip } from './EvidenceChips';
+import { useSiteTimes } from './RcaEvidence';
 import { Truncated } from './Truncated';
 
 type ReviewProps = {
@@ -19,6 +20,7 @@ type ReviewProps = {
 
 export function ReviewForm({ report, cited, systemGaps, decision, pending, error, onSubmit, onCancel }: ReviewProps) {
   const { t } = useTranslation('investigate');
+  const siteTimes = useSiteTimes();
   const [note, setNote] = useState('');
   const [rootCause, setRootCause] = useState('');
   const [object, setObject] = useState('');
@@ -49,7 +51,7 @@ export function ReviewForm({ report, cited, systemGaps, decision, pending, error
           <div className="rounded-lg bg-panel-2 px-3 py-2.5">
             {report.object && <code className="mb-1 block text-xs text-code-fg">{report.object}<Truncated report={report} field="object" /></code>}
             <p className="m-0 whitespace-pre-wrap font-medium">
-              {hasCause ? report.root_cause : report.no_fault}
+              {siteTimes(hasCause ? report.root_cause : report.no_fault)}
               <Truncated report={report} field={hasCause ? 'root_cause' : 'no_fault'} />
             </p>
           </div>
@@ -65,7 +67,7 @@ export function ReviewForm({ report, cited, systemGaps, decision, pending, error
                 <span className="shrink-0 whitespace-nowrap"><InvestigateCitationChip code={item.ref} /></span>
                 <span className="min-w-0 whitespace-pre-wrap">
                   {item.origin === 'draft' && <span className="me-1 text-warn">{t('evidenceDraft')}</span>}
-                  {item.finding}<Truncated report={report} field={`evidence[${item.index}].finding`} />
+                  {siteTimes(item.finding)}<Truncated report={report} field={`evidence[${item.index}].finding`} />
                 </span>
               </div>
             ))}
@@ -76,9 +78,9 @@ export function ReviewForm({ report, cited, systemGaps, decision, pending, error
               {checks.length ? checks.map((check, index) => (
                 <div className="flex items-start gap-2 py-0.5" key={index}>
                   <RefutationResult result={check.result === 'held' ? 'pass' : check.result === 'refuted' ? 'fail' : 'unknown'} />
-                  <span className="min-w-0">{check.check} {check.refs?.join(' ')}</span>
+                  <span className="min-w-0">{siteTimes(check.check)} {check.refs?.join(' ')}</span>
                 </div>
-              )) : <p className="m-0 whitespace-pre-wrap">{report.refutation}<Truncated report={report} field="refutation" /></p>}
+              )) : <p className="m-0 whitespace-pre-wrap">{siteTimes(report.refutation)}<Truncated report={report} field="refutation" /></p>}
             </section>
           )}
           {(gaps.length > 0 || systemGaps.length > 0) && (
@@ -88,7 +90,7 @@ export function ReviewForm({ report, cited, systemGaps, decision, pending, error
                 <Truncated report={report} field="gaps" />
               </h3>
               <ul className="m-0 flex list-disc flex-col gap-1 pl-5 marker:text-warn">
-                {gaps.map((gap, index) => <li key={index}>{gap}<Truncated report={report} field={`gaps[${index}]`} /></li>)}
+                {gaps.map((gap, index) => <li key={index}>{siteTimes(gap)}<Truncated report={report} field={`gaps[${index}]`} /></li>)}
                 {systemGaps.map((gap, index) => <li key={`system-${index}`}>{gap}</li>)}
               </ul>
             </section>

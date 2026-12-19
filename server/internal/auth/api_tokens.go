@@ -118,8 +118,8 @@ func (s *Service) RevokeAPIToken(ctx context.Context, actor User, id int64) erro
 	})
 }
 
-// UseAPIToken checks the salted hash and scope, then records an admitted request. The second
-// expiry/revocation check closes the gap between reading the hash and recording the use.
+// UseAPIToken checks the salted hash and scope, then updates last_used_at at most once per minute
+// so hot read-only tokens do not write a tuple on every request.
 func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, error) {
 	value, prefixed := strings.CutPrefix(token, APITokenPrefix)
 	salt, secret, separated := strings.Cut(value, ".")
@@ -135,8 +135,11 @@ func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, e
 	var id int64
 	var hash []byte
 	var scopes []string
-	err := s.pool.QueryRow(ctx, `SELECT id, token_hash, scopes FROM readonly_api_tokens
-		WHERE salt = $1 AND revoked_at IS NULL AND expires_at > now()`, salt).Scan(&id, &hash, &scopes)
+	var needsTouch bool
+	err := s.pool.QueryRow(ctx, `SELECT id, token_hash, scopes,
+		(last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')
+		FROM readonly_api_tokens
+		WHERE salt = $1 AND revoked_at IS NULL AND expires_at > now()`, salt).Scan(&id, &hash, &scopes, &needsTouch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrInvalidAPIToken
 	}
@@ -149,13 +152,22 @@ func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, e
 	if len(scopes) > 0 && !slices.Contains(scopes, scope) {
 		return User{}, ErrAPITokenScope
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE readonly_api_tokens SET last_used_at = GREATEST(last_used_at, now())
-		WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()`, id)
-	if err != nil {
-		return User{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		return User{}, ErrInvalidAPIToken
+	if needsTouch {
+		tag, err := s.pool.Exec(ctx, `UPDATE readonly_api_tokens SET last_used_at = GREATEST(last_used_at, now())
+			WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()
+			  AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')`, id)
+		if err != nil {
+			return User{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			var active bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readonly_api_tokens WHERE id = $1 AND revoked_at IS NULL AND expires_at > now())`, id).Scan(&active); err != nil {
+				return User{}, err
+			}
+			if !active {
+				return User{}, ErrInvalidAPIToken
+			}
+		}
 	}
 	// A token has no user ID and cannot inherit access to its creator's private resources.
 	return User{Username: fmt.Sprintf("api_token:%d", id), Role: "viewer"}, nil

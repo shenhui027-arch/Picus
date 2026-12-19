@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"picus/internal/agent"
@@ -97,7 +98,11 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 	case "compare":
 		path = telemetry + "/traces/compare"
 	case "trace-logs":
-		path = telemetry + "/traces/" + url.PathEscape(a.TraceID) + "/logs"
+		traceID := strings.TrimSpace(a.TraceID)
+		if traceID == "" {
+			return agent.ToolResult{}, userError("view=trace-logs 时必须填写 trace_id")
+		}
+		path = telemetry + "/traces/" + url.PathEscape(traceID) + "/logs"
 	default:
 		return agent.ToolResult{}, userError("请指定支持的 APM 查询 view")
 	}

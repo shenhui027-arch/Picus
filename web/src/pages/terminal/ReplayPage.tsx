@@ -783,13 +783,14 @@ export function ReplayPage() {
   const navigate = useNavigate();
   const session = useSession(id);
   const recording = useRecording(id);
-  const [side, setSide] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
+  const [sideChoice, setSideChoice] = useState<boolean | null>(null);
   const [activeCommandId, setActiveCommandId] = useState<number | null>(null);
   const seekRef = useRef<((realMs: number) => void) | null>(null);
 
   // Answers that stay the same however often it is asked: back to the list; anything else can be tried again.
   const final = recording.error instanceof ApiError && finalCodes.has(recording.error.code ?? '');
   const windowId = session.data?.window_id ?? 0;
+  const windowDetail = useWindow(windowId);
   const changeId = useSessionChangeId(windowId, explicitChangeId || session.data?.change_id || 0);
   const changeDetail = useChangeDetail(changeId);
 
@@ -807,6 +808,11 @@ export function ReplayPage() {
 
   const hasChange = changeId > 0;
   const showAside = windowId > 0 || hasChange;
+  const hasExtraWindowActivity = windowDetail.data
+    ? windowDetail.data.sessions.length > 1 || windowDetail.data.transfers.length > 0
+    : false;
+  const defaultSide = (typeof window === 'undefined' || window.innerWidth >= 1024) && (hasChange || hasExtraWindowActivity);
+  const side = sideChoice ?? defaultSide;
 
   return (
     <div className="flex min-h-full flex-col gap-3 px-4 py-4 sm:px-7 sm:py-5 lg:h-full lg:min-h-0">
@@ -819,7 +825,7 @@ export function ReplayPage() {
             {session.data ? <span className="font-mono">{session.data.device_name}</span> : t('replay.title')}
           </h1>
           {showAside && (
-            <IconButton label={t(side ? 'replay.side.hide' : 'replay.side.show')} onClick={() => setSide(!side)} className={side ? 'text-fg' : ''}>
+            <IconButton label={t(side ? 'replay.side.hide' : 'replay.side.show')} onClick={() => setSideChoice(!side)} className={side ? 'text-fg' : ''}>
               <PanelRight size={16} aria-hidden />
             </IconButton>
           )}

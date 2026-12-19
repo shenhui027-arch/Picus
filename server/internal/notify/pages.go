@@ -90,22 +90,75 @@ func (s *Service) QueuePagePublication(ctx context.Context, tx pgx.Tx, page int6
 func waitingForSend(status string) bool { return status == "pending" || status == "retrying" }
 
 func (s *Service) sendPageDelivery(ctx context.Context, id int64, last bool) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
+	var prep preparedPageDelivery
+	var ready, acknowledged bool
+	if err := func() error {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+			defer cancel()
+			_ = tx.Rollback(cleanup)
+		}()
+		var d pageDelivery
+		var status string
+		err = tx.QueryRow(ctx, `SELECT status, page_id, page_version, page_user_id, channel_id, page_binding_id
+			FROM notify_deliveries WHERE id = $1 AND event = 'page_published'`, id).
+			Scan(&status, &d.page, &d.version, &d.user, &d.channel, &d.binding)
+		if errors.Is(err, pgx.ErrNoRows) || err != nil || !waitingForSend(status) {
+			return err
+		}
+		ready = true
+		_, acknowledged = s.pageAcks.Load(id)
+		if !acknowledged {
+			prep, err = s.preparePageDelivery(ctx, tx, d)
+			if err != nil {
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	}(); err != nil || !ready {
 		return err
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-		defer cancel()
-		_ = tx.Rollback(cleanup)
-	}()
-	sendErr, err := s.attemptPageDelivery(ctx, tx, id, last)
-	if err != nil {
-		return err
+
+	var sendErr error
+	if !acknowledged && prep.reason == "" {
+		sendErr = s.bot.DeliverToBoundUser(ctx, id, prep.platform, prep.person, prep.title, prep.body)
+		if sendErr == nil {
+			s.pageAcks.Store(id, struct{}{})
+		}
 	}
+	recordErr := sendErr
+	if prep.reason != "" {
+		recordErr = &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": prep.reason}}
+		last = true
+	}
+
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if err := tx.Commit(recordCtx); err != nil {
+	if err := func() error {
+		tx, err := s.pool.Begin(recordCtx)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+			defer cancel()
+			_ = tx.Rollback(cleanup)
+		}()
+		var status string
+		err = tx.QueryRow(recordCtx, `SELECT status FROM notify_deliveries WHERE id = $1 AND event = 'page_published' FOR UPDATE`, id).
+			Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) || err != nil || !waitingForSend(status) {
+			return err
+		}
+		if err := s.record(recordCtx, tx, id, recordErr, last); err != nil {
+			return err
+		}
+		return tx.Commit(recordCtx)
+	}(); err != nil {
 		return err
 	}
 	s.pageAcks.Delete(id)
@@ -115,6 +168,14 @@ func (s *Service) sendPageDelivery(ctx context.Context, id int64, last bool) err
 type pageDelivery struct {
 	page, user, channel, binding int64
 	version                      int
+}
+
+type preparedPageDelivery struct {
+	reason   string
+	platform string
+	person   string
+	title    string
+	body     string
 }
 
 func (s *Service) attemptPageDelivery(ctx context.Context, tx pgx.Tx, id int64, last bool) (sendErr, err error) {
@@ -147,33 +208,41 @@ func (s *Service) attemptPageDelivery(ctx context.Context, tx pgx.Tx, id int64, 
 }
 
 func (s *Service) deliverPage(ctx context.Context, tx pgx.Tx, id int64, d pageDelivery) (reason string, err error) {
+	prep, err := s.preparePageDelivery(ctx, tx, d)
+	if err != nil || prep.reason != "" {
+		return prep.reason, err
+	}
+	return "", s.bot.DeliverToBoundUser(ctx, id, prep.platform, prep.person, prep.title, prep.body)
+}
+
+func (s *Service) preparePageDelivery(ctx context.Context, tx pgx.Tx, d pageDelivery) (preparedPageDelivery, error) {
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT true FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
-		WHERE p.id = $1 AND sub.user_id = $3 AND sub.channel_id = $4 AND sub.binding_id = $5 FOR SHARE OF sub`,
+	err := tx.QueryRow(ctx, `SELECT true FROM pages p JOIN page_subscriptions sub ON `+eligiblePageSubscription+`
+		WHERE p.id = $1 AND sub.user_id = $3 AND sub.channel_id = $4 AND sub.binding_id = $5`,
 		d.page, d.version, d.user, d.channel, d.binding).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "page_subscription_unavailable", nil
+		return preparedPageDelivery{reason: "page_subscription_unavailable"}, nil
 	}
 	if err != nil {
-		return "", err
+		return preparedPageDelivery{}, err
 	}
 	to, err := s.pageRecipient(ctx, tx, d.user, d.channel, d.binding)
 	if err != nil {
-		return "", err
+		return preparedPageDelivery{}, err
 	}
 	if to.channel == 0 {
-		return "page_target_unavailable", nil
+		return preparedPageDelivery{reason: "page_target_unavailable"}, nil
 	}
 	if s.pageReader == nil {
-		return "page_version_unavailable", nil
+		return preparedPageDelivery{reason: "page_version_unavailable"}, nil
 	}
 	title, path, err := s.pageReader(ctx, tx, d.page, d.version, d.user)
 	if err != nil {
-		return "", err
+		return preparedPageDelivery{}, err
 	}
 	if path == "" {
-		return "page_version_unavailable", nil
+		return preparedPageDelivery{reason: "page_version_unavailable"}, nil
 	}
 	body := fmt.Sprintf("v%d\n%s%s", d.version, s.cfg.Server.PublicURL, path)
-	return "", s.bot.DeliverToBoundUser(ctx, id, to.platform, to.person, title, body)
+	return preparedPageDelivery{platform: to.platform, person: to.person, title: title, body: body}, nil
 }

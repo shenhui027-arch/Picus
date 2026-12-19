@@ -265,7 +265,10 @@
     "change_run_group_ended": "技能运行整组审批结束",
     "change_run_eligibility": "更新整组审批资格",
     "change_run_status": "技能运行状态变化",
-    "change_run_step": "技能运行步骤变化"
+    "change_run_step": "技能运行步骤变化",
+    "investigation_steer": "向调查发送线索",
+    "assistant_steer": "向对话发送补充",
+    "telemetry_capabilities_refresh": "刷新可观测能力"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
@@ -295,5 +298,31 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能"
+  },
+  "summary": {
+    "title": "操作分布与趋势",
+    "collapse": "收起审计统计",
+    "expand": "展开审计统计",
+    "histogramTitle": "按模块操作频率",
+    "topActors": "高频操作者",
+    "topActions": "高频动作",
+    "topSources": "高频来源地址",
+    "clickToFilter": "点击筛选",
+    "otherModule": "其他模块",
+    "empty": "当前范围内暂无审计记录",
+    "allUses30d": "图表窗口：最近 30 天",
+    "localFallback": "基于当前已加载全部记录本地汇总",
+    "truncated": "共 {{total}} 条，图表仅统计最近 50,000 条",
+    "activityHeatmap": "7×24 审计活跃热力图",
+    "actorModuleMatrix": "操作者 × 模块 矩阵",
+    "weekdays": {
+      "mon": "周一",
+      "tue": "周二",
+      "wed": "周三",
+      "thu": "周四",
+      "fri": "周五",
+      "sat": "周六",
+      "sun": "周日"
+    }
   }
 }

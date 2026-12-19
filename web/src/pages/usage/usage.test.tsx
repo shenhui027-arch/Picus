@@ -1,0 +1,248 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createInstance } from 'i18next';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
+import enLlm from '../../locales/en/llm.json';
+import zhUsage from '../../locales/zh-CN/usage.json';
+import { TooltipProvider } from '../../ui';
+import { UsagePanel } from '../llm/UsagePanel';
+import { AiEfficacyTab } from './AiEfficacyTab';
+import {
+  computeDeltaRatio, formatCurrencyCost, formatCurrencyList, formatSavingsList,
+  type InvestigationAnalyticsReport, type UsageDashboardReport,
+} from './api';
+import { TokenUsageTab } from './TokenUsageTab';
+
+const mockState = vi.hoisted(() => ({
+  dashboard: null as UsageDashboardReport | null,
+  dashboardError: null as Error | null,
+  analytics: null as InvestigationAnalyticsReport | null,
+  analyticsError: null as Error | null,
+}));
+
+vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+vi.mock('../../ui', async importOriginal => {
+  const ui = await importOriginal<typeof import('../../ui')>();
+  return {
+    ...ui,
+    TrendComboChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="trend">{ariaLabel}</div>,
+    HorizontalBarChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="hbar">{ariaLabel}</div>,
+    QuadrantScatterChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="scatter">{ariaLabel}</div>,
+    SankeyFlowChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="sankey">{ariaLabel}</div>,
+    MatrixHeatmapChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="heatmap">{ariaLabel}</div>,
+  };
+});
+vi.mock('./api', async importOriginal => {
+  const actual = await importOriginal<typeof import('./api')>();
+  return {
+    ...actual,
+    useUsageDashboard: () => ({ data: mockState.dashboard, isPending: false, isError: Boolean(mockState.dashboardError), error: mockState.dashboardError, refetch: vi.fn() }),
+    useUsageHeatmap: () => ({ data: { days: 14, tz: 'UTC', scope: 'all', cells: [] }, isPending: false, isError: false, error: null }),
+    useUsageRuns: () => ({ data: { items: [], total: 0, limit: 20, offset: 0, sort: 'tokens', tz: 'UTC', scope: 'all' }, isPending: false, isError: false, error: null }),
+    useInvestigationAnalytics: () => ({ data: mockState.analytics, isPending: false, isError: Boolean(mockState.analyticsError), error: mockState.analyticsError, refetch: vi.fn() }),
+  };
+});
+vi.mock('../llm/api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../llm/api')>();
+  return {
+    ...actual,
+    useLlmUsage: () => ({
+      isPending: false,
+      isError: false,
+      error: null,
+      data: {
+        days: 14,
+        totals: {
+          runs: 3, calls: 12, errors: 1, retries: 2, limit_hits: 0, compactions: 0,
+          input: 1000, cache_read: 500, cache_write: 0, output: 200, thinking: 0,
+          total_input: 1500, total_output: 200, cache_hit_ratio: 0.333, p50_ms: 400, p95_ms: 900,
+        },
+        daily: [], by_kind: [], by_model: [], top_users: [],
+      },
+    }),
+  };
+});
+
+async function renderWithI18n(node: React.ReactElement) {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { usage: zhUsage, llm: enLlm } } });
+  const client = new QueryClient();
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <MemoryRouter>{node}</MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+const baseDashboard: UsageDashboardReport = {
+  days: 14,
+  tz: 'Asia/Shanghai',
+  scope: 'all',
+  include_system: true,
+  totals: {
+    runs: 4, calls: 16, errors: 2, retries: 1, limit_hits: 0, compactions: 0,
+    rate_limited: 0, error_code_reported: 0,
+    input: 20_000, cache_read: 80_000, cache_write: 0, output: 10_000, thinking: 0,
+    total_input: 100_000, total_output: 10_000, total_tokens: 110_000,
+    cache_hit_ratio: 0.8, cache_reported_ratio: 1, p50_ms: 500, p95_ms: 1500,
+    avg_tokens_per_run: 27_500, avg_tokens_per_chat: 25_000, avg_tokens_per_investigation: 30_000,
+  },
+  prev_totals: {
+    runs: 0, calls: 0, errors: 0, retries: 0, limit_hits: 0, compactions: 0,
+    rate_limited: 0, error_code_reported: 0,
+    input: 0, cache_read: 0, cache_write: 0, output: 0, thinking: 0,
+    total_input: 0, total_output: 0, total_tokens: 0,
+    cache_hit_ratio: null, cache_reported_ratio: null, p50_ms: null, p95_ms: null,
+    avg_tokens_per_run: null, avg_tokens_per_chat: null, avg_tokens_per_investigation: null,
+  },
+  costs_by_currency: [],
+  pricing_coverage: {
+    total_tokens: 110_000, priced_tokens: 0, unpriced_tokens: 110_000, unmatched_tokens: 0, ambiguous_tokens: 0,
+    priced_ratio: 0, unpriced_models: ['deepseek-chat'], unmatched_models: [], ambiguous_models: [],
+  },
+  daily: [], by_kind: [], by_model: [], by_user: [], scatter_models: [], scatter_users: [],
+  sankey: { nodes: [], links: [] },
+};
+
+beforeEach(() => {
+  mockState.dashboard = baseDashboard;
+  mockState.dashboardError = null;
+  mockState.analyticsError = null;
+  mockState.analytics = {
+    days: 14,
+    tz: 'Asia/Shanghai',
+    totals: {
+      total_reports: 10, finished_reports: 8, awaiting_review: 2, confirmed: 5, rejected: 1,
+      inconclusive: 1, failed: 1, skipped: 0, limit_hits: 0,
+      confirm_rate: 5 / 6, limit_or_fail_rate: 0.1,
+      rca_compared: 4, rca_top_count: 3, rca_top_rate: 0.75,
+      feedback_useful: 3, feedback_not_useful: 1, feedback_useful_rate: 0.75,
+      p50_duration_ms: 12_000, p95_duration_ms: 35_000,
+      avg_steps: 6.5, avg_tool_calls: 9, total_tokens: 200_000, pending_site_notes: 2,
+    },
+    by_status: [],
+    rca_agreement: [{ agreement: 'top', count: 3 }, { agreement: 'lower', count: 1 }],
+    mttr_comparison: {
+      with_ai_count: 5, with_ai_p50_ms: 600_000, with_ai_p95_ms: 1_200_000, with_ai_avg_ms: 700_000,
+      without_ai_count: 3, without_ai_p50_ms: 1_500_000, without_ai_p95_ms: 2_400_000, without_ai_avg_ms: 1_600_000,
+      note: 'observational_correlation',
+    },
+    scatter_runs: [], context_parts_daily: [], top_tools: [], feedback_daily: [],
+  };
+});
+
+describe('usage pricing & honest formatting helpers', () => {
+  it('never mixes currencies or coerces null to 0', () => {
+    expect(formatCurrencyCost(null, 'USD')).toBe('—');
+    expect(formatCurrencyCost(undefined, 'CNY')).toBe('—');
+    expect(formatCurrencyCost(1.5, null)).toBe('—');
+    expect(formatCurrencyList([])).toBeNull();
+    expect(formatCurrencyList([
+      { currency: 'CNY', total_cost: 2.5, input_cost: 2.5, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: 0.4 },
+      { currency: 'USD', total_cost: 0.0052, input_cost: 0.0052, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: null },
+    ])).toBe('¥2.500 + $0.0052');
+    expect(formatSavingsList([
+      { currency: 'CNY', total_cost: 2.5, input_cost: 2.5, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: 0.4 },
+      { currency: 'USD', total_cost: 0.0052, input_cost: 0.0052, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: null },
+    ])).toBe('¥0.400');
+    expect(computeDeltaRatio(100, 0)).toBeNull();
+    expect(computeDeltaRatio(150, 100)).toBeCloseTo(0.5);
+  });
+});
+
+describe('TokenUsageTab & AiEfficacyTab rendering', () => {
+  it('shows unpriced label + CTA and legacy rate-limit dash when unpriced', async () => {
+    const html = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: '', model: '', user: '', includeSystem: true }}
+        metric="tokens"
+        isAdmin
+        selectedDate=""
+        sort="tokens"
+        onSelectDate={() => {}}
+        onSelectModel={() => {}}
+        onSelectUser={() => {}}
+        onSelectKind={() => {}}
+        onChangeSort={() => {}}
+      />,
+    );
+    expect(html).toContain('未配置单价');
+    expect(html).toContain('/settings/models');
+    expect(html).toContain('限流 —');
+    expect(html).not.toContain('$0');
+  });
+
+  it('renders separated multi-currency totals when priced', async () => {
+    mockState.dashboard = {
+      ...baseDashboard,
+      costs_by_currency: [
+        { currency: 'CNY', total_cost: 12.5, input_cost: 10, cache_read_cost: 1, cache_write_cost: 0, output_cost: 1.5, thinking_cost: 0, cache_savings: 2.5 },
+        { currency: 'USD', total_cost: 1.25, input_cost: 1, cache_read_cost: 0.05, cache_write_cost: 0, output_cost: 0.2, thinking_cost: 0, cache_savings: null },
+      ],
+      pricing_coverage: { ...baseDashboard.pricing_coverage, priced_tokens: 110_000, unpriced_tokens: 0, priced_ratio: 1 },
+    };
+    const html = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: '', model: '', user: '', includeSystem: true }}
+        metric="tokens"
+        isAdmin
+        selectedDate=""
+        sort="tokens"
+        onSelectDate={() => {}}
+        onSelectModel={() => {}}
+        onSelectUser={() => {}}
+        onSelectKind={() => {}}
+        onChangeSort={() => {}}
+      />,
+    );
+    expect(html).toContain('¥12.50 + $1.250');
+    expect(html).toContain('缓存节省 ¥2.500');
+  });
+
+  it('renders AI efficacy tab with observational MTTR note and RCA donut', async () => {
+    const html = await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
+    expect(html).toContain('观测相关性非因果');
+    expect(html).toContain('待审站点笔记 2');
+    expect(html).toContain('75%');
+  });
+
+  it('renders slim UsagePanel linking to /usage', async () => {
+    const html = await renderWithI18n(<UsagePanel isAdmin />);
+    expect(html).toContain('href="/usage"');
+    expect(html).toContain(enLlm.usage.openDashboard);
+  });
+
+  it('shows neutral unavailable state on 404 instead of misleading report-not-found error', async () => {
+    mockState.dashboard = null;
+    mockState.dashboardError = new ApiError(404, '接口不存在');
+    mockState.analytics = null;
+    mockState.analyticsError = new ApiError(404, '报告不存在');
+    const tokenHtml = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: '', model: '', user: '', includeSystem: true }}
+        metric="tokens"
+        isAdmin
+        selectedDate=""
+        sort="tokens"
+        onSelectDate={() => {}}
+        onSelectModel={() => {}}
+        onSelectUser={() => {}}
+        onSelectKind={() => {}}
+        onChangeSort={() => {}}
+      />,
+    );
+    const aiHtml = await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
+    expect(tokenHtml).toContain('统计接口尚未启用');
+    expect(tokenHtml).not.toContain('text-bad');
+    expect(aiHtml).toContain('统计接口尚未启用');
+    expect(aiHtml).not.toContain('报告不存在');
+    expect(aiHtml).not.toContain('text-bad');
+  });
+});

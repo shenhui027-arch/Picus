@@ -121,7 +121,7 @@ func (p servicePage) apply(body map[string]any, items []serviceItem) []serviceIt
 			continue
 		}
 		status := item.Status
-		if trafficUnknown(item.ReasonCode) {
+		if IsTrafficUnknown(item.ReasonCode) {
 			status = statusTrafficUnknown
 		}
 		stats.Count++
@@ -214,8 +214,10 @@ func serviceSortValue[T int | float64](value *T) T {
 	return *value
 }
 
-func trafficUnknown(reason string) bool {
-	return reason == "no_recent_samples" || reason == "no_inbound_requests"
+// IsTrafficUnknown reports whether an idle service reason indicates missing
+// traffic samples rather than confirmed zero requests.
+func IsTrafficUnknown(reasonCode string) bool {
+	return reasonCode == "no_recent_samples" || reasonCode == "no_inbound_requests"
 }
 
 func serviceLabels(items []serviceItem, label func(serviceItem) string) []string {

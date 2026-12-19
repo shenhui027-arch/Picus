@@ -6,6 +6,8 @@
     "errorRate": "Error rate",
     "p99": "P99 latency",
     "requests": "Requests/s",
+    "ok": "Success/s",
+    "total": "Total/s",
     "failures": "Failures/s",
     "empty": "No trend data",
     "failed": "Metric query failed",
@@ -112,6 +114,7 @@
     "noMatch": "No matching services",
     "clearFilters": "Clear filters",
     "noTraced": "Components found, but no service trace metrics were observed.",
+    "filterButton": "Filters",
     "namespaceFilter": "Namespace filter",
     "rate": "{{value}} req/s",
     "cardInstances_one": "{{count}} instance",
@@ -245,7 +248,19 @@
       "errorRate": "Observed errors",
       "p99": "Highest P99",
       "most": "Most: {{name}}",
-      "highest": "Highest: {{name}} {{value}}"
+      "highest": "Highest: {{name}} {{value}}",
+      "scatterTitle": "Service P99 vs error rate",
+      "namespaceHealth": "Namespace health",
+      "quadrant": {
+        "topLeft": "High error · Fast",
+        "topRight": "Slow & failing",
+        "bottomLeft": "Healthy",
+        "bottomRight": "Slow"
+      },
+      "scatterP99": "P99 (ms)",
+      "scatterError": "Error rate (%)",
+      "fleetTraffic": "Fleet traffic",
+      "incidentSeverity": "Active incidents by severity"
     },
     "check": {
       "label": "Check the status of {{name}}",
@@ -348,7 +363,15 @@
       },
       "onlyLevel": "Show only {{level}}",
       "window": "Lines {{from, number}}–{{to, number}}",
-      "about": "about {{count, number}} in all"
+      "about": "about {{count, number}} in all",
+      "zoomRange": "Zoom to range",
+      "topServices": "Top services volume",
+      "topServicesEmpty": "No per-service log counts in this window",
+      "topServicesHint": "Click a bar to filter by service",
+      "stackAbsolute": "Count",
+      "stackPercent": "Share %",
+      "serviceTreemap": "Error service share",
+      "errorCount": "Errors"
     },
     "facets": {
       "label": "Fields",
@@ -441,7 +464,9 @@
       "failedInSample_other": "{{count}} with failures in this sample",
       "slowestInSample": "Slowest in sample",
       "logScale": "log scale",
-      "window": "{{from, number}}–{{to, number}}"
+      "window": "{{from, number}}–{{to, number}}",
+      "p95": "P95",
+      "p99": "P99"
     },
     "sort": {
       "label": "Sort traces",

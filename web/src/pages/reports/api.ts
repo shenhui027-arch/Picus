@@ -50,6 +50,7 @@ export function usePageDetail(id: number | null, version?: number | null, enable
     queryFn: () =>
       api<PageDetail>(version ? `/pages/${id}/versions/${version}` : `/pages/${id}`),
     enabled: enabled && id !== null && id > 0,
+    staleTime: version ? 5 * 60_000 : undefined,
     retry: false,
   });
 }
@@ -225,6 +226,7 @@ export function usePageDiff(
       id !== null &&
       id > 0 &&
       (previousIssue || (from !== null && from > 0 && to !== null && to > 0 && from !== to)),
+    staleTime: 5 * 60_000,
     retry: false,
   });
 }

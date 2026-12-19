@@ -2,9 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DetailGrid, FactList } from '../../../packages/ui/src/detail.js';
-import { Info } from 'lucide-react';
+import { ChevronDown, ChevronUp, Info } from 'lucide-react';
 import { formatPercent } from '../../lib/format';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
+import { cx } from '../../ui/cx';
 import { useRemoveDevice, type Device, type DeviceCapability } from './api';
 import { ConnectionsCommands } from './ConnectionsCommands';
 import { multiAgentSegments } from './edgeAgents';
@@ -21,10 +22,13 @@ import { newerRelease } from './release';
  * Sections are divided by a line, except the first one in its card.
  */
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 border-t border-panel-2 pt-3 first:border-t-0 first:pt-0">
-      <h3 className="text-[13px] font-semibold leading-5 text-muted">{title}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[13px] font-semibold leading-5 text-muted">{title}</h3>
+        {meta}
+      </div>
       {children}
     </div>
   );
@@ -128,52 +132,153 @@ export function HostFactsSection({ device, timezone }: { device: Device; timezon
   );
 }
 
+type DeviceInterface = NonNullable<Device['facts']['interfaces']>[number];
+
+const virtualInterfacePattern = /^(veth|docker\d*|br-|virbr|cni\d*|flannel|cali|tunl|vxlan|kube-|cilium|weave|podman|lo$|wg\d*|tailscale|zt)/i;
+
+function ownsPrimaryIp(item: DeviceInterface, primaryIp: string): boolean {
+  return Boolean(primaryIp) && (item.addrs ?? []).some(addr => addr.split('/')[0] === primaryIp);
+}
+
+function isVirtualInterface(item: DeviceInterface, primaryIp: string): boolean {
+  return virtualInterfacePattern.test(item.name) && !ownsPrimaryIp(item, primaryIp);
+}
+
+function partitionInterfaces(interfaces: DeviceInterface[], primaryIp: string) {
+  const indexed = interfaces.map((item, index) => ({ item, index }));
+  const primary = indexed
+    .filter(({ item }) => !isVirtualInterface(item, primaryIp))
+    .sort((a, b) => {
+      const aPrimary = Number(ownsPrimaryIp(a.item, primaryIp));
+      const bPrimary = Number(ownsPrimaryIp(b.item, primaryIp));
+      if (aPrimary !== bPrimary) return bPrimary - aPrimary;
+      const aUp = Number(a.item.up);
+      const bUp = Number(b.item.up);
+      if (aUp !== bUp) return bUp - aUp;
+      return a.index - b.index;
+    })
+    .map(({ item }) => item);
+  const virtual = indexed
+    .filter(({ item }) => isVirtualInterface(item, primaryIp))
+    .sort((a, b) => {
+      const aUp = Number(a.item.up);
+      const bUp = Number(b.item.up);
+      if (aUp !== bUp) return bUp - aUp;
+      return a.index - b.index;
+    })
+    .map(({ item }) => item);
+  const visible = primary.length > 0 ? primary.slice(0, 3) : virtual.slice(0, 2);
+  const hidden = primary.length > 0 ? [...primary.slice(3), ...virtual] : virtual.slice(2);
+  const allHiddenVirtual = hidden.length > 0 && hidden.every(item => isVirtualInterface(item, primaryIp));
+  return { visible, hidden, allHiddenVirtual };
+}
+
+function InterfaceRow({ item, upLabel, downLabel }: { item: DeviceInterface; upLabel: string; downLabel: string }) {
+  return (
+    <li className="flex flex-col gap-0.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
+        <span className="font-mono text-xs font-medium">{item.name}</span>
+        <span className={`text-xs ${item.up ? 'text-ok' : 'text-dim'}`}>{item.up ? upLabel : downLabel}</span>
+        {item.mac && <span className="ml-auto font-mono text-xs text-dim">{item.mac}</span>}
+      </div>
+      {(item.addrs ?? []).length > 0 && (
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+          {(item.addrs ?? []).map(addr => <span key={addr} className="break-all font-mono text-xs text-muted">{addr}</span>)}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function InterfacesSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
+  const [expanded, setExpanded] = useState(false);
   const interfaces = device.facts.interfaces ?? [];
+  const { visible, hidden, allHiddenVirtual } = partitionInterfaces(interfaces, device.primary_ip);
+  const upLabel = t('detail.up');
+  const downLabel = t('detail.down');
   return (
-    <Section title={t('detail.interfaces')}>
+    <Section
+      title={t('detail.interfaces')}
+      meta={interfaces.length > 0 ? <span className="text-xs tabular-nums text-dim">{interfaces.length}</span> : undefined}
+    >
       {interfaces.length === 0 ? <p className="text-[13px] text-dim">{t('values.missing')}</p> : (
-        <ul className="flex flex-col gap-2 text-[13px] leading-5">
-          {interfaces.map(item => (
-            <li key={item.name} className="flex flex-col gap-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
-                <span className="font-mono text-xs font-medium">{item.name}</span>
-                <span className={`text-xs ${item.up ? 'text-ok' : 'text-dim'}`}>{item.up ? t('detail.up') : t('detail.down')}</span>
-                {item.mac && <span className="ml-auto font-mono text-xs text-dim">{item.mac}</span>}
-              </div>
-              {(item.addrs ?? []).map(addr => <span key={addr} className="break-all font-mono text-xs text-muted">{addr}</span>)}
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="flex flex-col gap-2 text-[13px] leading-5">
+            {visible.map(item => <InterfaceRow key={item.name} item={item} upLabel={upLabel} downLabel={downLabel} />)}
+          </ul>
+          {hidden.length > 0 && (
+            <>
+              {expanded && (
+                <ul className={cx('ui-reveal flex flex-col gap-2 border-t border-panel-2 pt-2 text-[13px] leading-5', hidden.length > 6 && 'max-h-60 overflow-y-auto pr-1')}>
+                  {hidden.map(item => <InterfaceRow key={item.name} item={item} upLabel={upLabel} downLabel={downLabel} />)}
+                </ul>
+              )}
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(v => !v)}
+                className="-ml-2 mt-0.5 w-fit gap-1 text-muted hover:text-fg"
+              >
+                {expanded ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+                {expanded
+                  ? t('detail.hideExtraInterfaces')
+                  : t(allHiddenVirtual ? 'detail.showVirtualInterfaces' : 'detail.showMoreInterfaces', { count: hidden.length })}
+              </Button>
+            </>
+          )}
+        </>
       )}
     </Section>
   );
 }
 
+const diskPreviewRows = 6;
+
 export function DisksSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
+  const [expanded, setExpanded] = useState(false);
   const disks = device.facts.disks ?? [];
+  const hasMore = disks.length > diskPreviewRows;
+  const shown = expanded || !hasMore ? disks : disks.slice(0, diskPreviewRows);
   return (
-    <Section title={t('detail.disks')}>
+    <Section
+      title={t('detail.disks')}
+      meta={disks.length > 0 ? <span className="text-xs tabular-nums text-dim">{disks.length}</span> : undefined}
+    >
       {disks.length === 0 ? <p className="text-[13px] text-dim">{t('values.missing')}</p> : (
-        <div className="overflow-x-auto">
-          <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
-            <thead className="text-xs text-dim">
-              <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
-            </thead>
-            <tbody>
-              {disks.map(disk => (
-                <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
-                  <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
-                  <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
-                  <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
-                  <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className={cx('overflow-x-auto', expanded && hasMore && 'max-h-64 overflow-y-auto pr-1')}>
+            <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
+              <thead className="sticky top-0 bg-panel text-xs text-dim">
+                <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
+              </thead>
+              <tbody>
+                {shown.map(disk => (
+                  <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
+                    <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
+                    <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
+                    <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
+                    <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {hasMore && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(v => !v)}
+              className="-ml-2 mt-0.5 w-fit gap-1 text-muted hover:text-fg"
+            >
+              {expanded ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+              {expanded ? t('containers.showLess') : t('containers.showAll', { count: disks.length })}
+            </Button>
+          )}
+        </>
       )}
     </Section>
   );

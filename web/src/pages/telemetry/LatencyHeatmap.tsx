@@ -82,6 +82,7 @@ export function LatencyHeatmap({
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<HoveredCell | null>(null);
+  const [canvasWidth, setCanvasWidth] = useState(360);
 
   const grid = useMemo(() => buildLatencyGrid(buckets, sampleWindow, stepSec), [buckets, sampleWindow, stepSec]);
 
@@ -99,6 +100,7 @@ export function LatencyHeatmap({
 
     const draw = () => {
       const width = Math.max(wrap.clientWidth, minWidth);
+      setCanvasWidth(prev => (prev === width ? prev : width));
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
@@ -140,14 +142,6 @@ export function LatencyHeatmap({
       }
       ctx.globalAlpha = 1;
 
-      if (hover) {
-        const x = pad.left + hover.colIdx * cellW;
-        const y = pad.top + plotH - (hover.rowIdx + 1) * cellH;
-        ctx.strokeStyle = theme.text;
-        ctx.lineWidth = 1.25;
-        ctx.strokeRect(x + 0.5, y + 0.5, Math.max(2, cellW - 1), Math.max(2, cellH - 1));
-      }
-
       // Axes & sparse labels
       ctx.fillStyle = theme.dim;
       ctx.font = `11px ${theme.fontSans}`;
@@ -175,7 +169,7 @@ export function LatencyHeatmap({
     const observer = new ResizeObserver(draw);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, [palette, grid, height, timeZone, hover, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
+  }, [palette, grid, height, timeZone, minWidth, pad.bottom, pad.left, pad.right, pad.top]);
 
   const locateCell = (clientX: number, clientY: number): HoveredCell | null => {
     const wrap = wrapRef.current;
@@ -197,8 +191,22 @@ export function LatencyHeatmap({
     if (cell?.count != null && cell.count > 0) onSelectCell?.(cell);
   };
 
-  const wrapWidth = wrapRef.current?.clientWidth ?? 360;
+  const wrapWidth = canvasWidth;
   const flipLeft = hover !== null && hover.px > wrapWidth * 0.6;
+  const hoverRect = hover && grid.columns.length > 0 && grid.rows.length > 0
+    ? (() => {
+        const plotW = Math.max(minWidth, canvasWidth) - pad.left - pad.right;
+        const plotH = Math.max(40, height - pad.top - pad.bottom);
+        const cellW = plotW / grid.columns.length;
+        const cellH = plotH / grid.rows.length;
+        return {
+          left: pad.left + hover.colIdx * cellW + 0.5,
+          top: pad.top + plotH - (hover.rowIdx + 1) * cellH + 0.5,
+          width: Math.max(2, cellW - 1),
+          height: Math.max(2, cellH - 1),
+        };
+      })()
+    : null;
 
   return (
     <div className="px-3 pb-3 pt-2">
@@ -211,6 +219,13 @@ export function LatencyHeatmap({
         onMouseLeave={() => setHover(null)}
       >
         <canvas ref={canvasRef} role="img" aria-label={t('apm.charts.heatmap')} className="chart-wipe block h-full w-full" />
+        {hoverRect && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute border border-fg"
+            style={hoverRect}
+          />
+        )}
         <RangePick source={`latency:${subject ?? ''}`} title={[subject, t('apm.charts.heatmap')].filter(Boolean).join(' · ')}
           style={pad} timeZone={timeZone} start={grid.columns[0].start * 1000} end={grid.columns.at(-1)!.end * 1000}
           step={stepSec * 1000} zoom={onZoom && ((from, to) => onZoom({ start: from / 1000, end: to / 1000 }))}

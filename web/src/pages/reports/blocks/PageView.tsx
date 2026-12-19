@@ -47,7 +47,7 @@ import { resolveLineSeriesVisuals, resolveQueryWindow, safeExploreUrl } from './
 import { ReportOutline } from './ReportOutline';
 import { hasPhaseTimeline } from './phaseModel';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
-import { dashTier, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
+import { dashTier, isChartBlockDegraded, packDashboardBlocks, widthCols, type DashMetrics, type PackedBlock } from './dashLayout';
 import { InterpolatedText, PageRenderContext, RefChips, referenceAction, SafeMarkdown, usePageRenderContext, type RefSourceMeta, type TimelineLink } from './RichText';
 import {
   ChartBlock,
@@ -500,7 +500,7 @@ function useDashMetrics(
   // Before paint, after every commit: the first layout a reader sees is already the measured one.
   useLayoutEffect(() => {
     if (enabled) measure();
-  });
+  }, [enabled, measure, blocks]);
 
   const observe = useCallback(() => {
     const root = rootRef.current;
@@ -1427,6 +1427,7 @@ export function PageView({
     previewGaps,
     insufficientEvidence,
     conclusionScope,
+    headerImpactPairs,
     bodyBlocks,
     presentBlockKeys,
   } = useMemo(() => {
@@ -1542,13 +1543,20 @@ export function PageView({
     const previewGaps = header.verdict === 'inconclusive' && gapPreview.length > 0;
 
     // The header already names the affected object; a card that only repeats it is dropped.
+    // On non-investigation reports, fold 1–2 impact KV pairs straight into the header summary.
+    const foldNonInvImpact = !investigation && showHeader && !preview && impactBlock && impactPairs.length > 0 && impactPairs.length <= 2;
+    const headerImpactPairs = foldNonInvImpact
+      ? impactPairs.filter(pair => !(header.verdict && objFromImpact && pair === objectPair))
+      : [];
     const body = header.verdict && showHeader && !preview && impactBlock && objFromImpact
       ? filtered.flatMap(block => {
           if (block !== impactBlock) return [block];
-          if (impactPairs.length === 1) return [];
+          if (impactPairs.length === 1 || foldNonInvImpact) return [];
           return investigation ? [{ ...block, data: { pairs: impactPairs.filter(pair => pair !== objectPair) } }] : [block];
         })
-      : filtered;
+      : foldNonInvImpact
+        ? filtered.filter(block => block !== impactBlock)
+        : filtered;
 
     const keys = new Set(body.map(b => b.key));
     const mergedRefs = [...new Set([...(header.refs ?? []), ...extraRefs])];
@@ -1560,6 +1568,7 @@ export function PageView({
       headerGapCount: gaps ? Math.max(openGaps.length, gapCount ?? 0) : gapCount,
       insufficientEvidence,
       conclusionScope,
+      headerImpactPairs,
       keyEvidenceRows: !detail && headerPoints.length === 0 && header.verdict ? evRows : [],
       previewGaps,
       keyCheckItems: !investigation && !detail && headerPoints.length === 0 && header.verdict && evRows.length === 0
@@ -1625,31 +1634,50 @@ export function PageView({
     return { prefaceBlocks: preface, topStats: extracted, restBlocks: remainder, seriesColorMap: colorMap, seriesPointsMap: pointsMap };
   }, [bodyBlocks, staticMode]);
 
-  const emptyBlockKeys = useMemo(() => {
+  const { emptyBlockKeys, groupedEmptyItems } = useMemo(() => {
     const keys = new Set<string>();
+    const items: { key: string; title: string; notice: string }[] = [];
     for (const block of restBlocks) {
-      if (!block.fold && getEmptyBlockNotice(block, t, tInv)) {
-        keys.add(block.key);
+      if (block.fold) continue;
+      const notice = getEmptyBlockNotice(block, t, tInv);
+      if (!notice) continue;
+      keys.add(block.key);
+      const rank = block.type === 'ranking' ? block.data as RankingBlockData | undefined : undefined;
+      const verdictNote = rank ? rcaVerdictNote(rank) : null;
+      const showScope = investigation && !staticMode && rank && (rank.blind_spots?.length || rank.affected?.length);
+      if (!preview && !showScope && !verdictNote && !(block.refs?.length)) {
+        items.push({
+          key: block.key,
+          title: block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }),
+          notice,
+        });
       }
     }
-    return keys;
-  }, [restBlocks, t, tInv]);
+    return { emptyBlockKeys: keys, groupedEmptyItems: items.length >= 2 ? items : [] };
+  }, [restBlocks, t, tInv, investigation, staticMode, preview]);
+  const groupedEmptyKeySet = useMemo(() => new Set(groupedEmptyItems.map(item => item.key)), [groupedEmptyItems]);
+  const visibleRestBlocks = useMemo(
+    () => (groupedEmptyKeySet.size > 0 ? restBlocks.filter(b => !groupedEmptyKeySet.has(b.key)) : restBlocks),
+    [restBlocks, groupedEmptyKeySet],
+  );
 
   // Investigation snapshots keep the same reading order when a chart loads or evidence expands.
-  const dash = useDashMetrics(rootRef, !investigation && !preview && !staticMode, restBlocks);
+  const dash = useDashMetrics(rootRef, !investigation && !preview && !staticMode, visibleRestBlocks);
   const packedBlocks = useMemo(() => {
-    if (!investigation) return packDashboardBlocks(restBlocks, emptyBlockKeys, dash.metrics);
-    const metrics = restBlocks.filter(b => b.type === 'chart' && !b.fold && !emptyBlockKeys.has(b.key));
+    if (!investigation) return packDashboardBlocks(visibleRestBlocks, emptyBlockKeys, dash.metrics);
+    const metrics = visibleRestBlocks.filter(b => b.type === 'chart' && !b.fold && !emptyBlockKeys.has(b.key));
+    const fullCharts = metrics.filter(b => !isChartBlockDegraded(b));
+    const pairedChartKeys = new Set(fullCharts.slice(fullCharts.length % 2).map(b => b.key));
     const order = new Map([...metrics.map(b => b.key), 'timeline', 'impact', 'evidence', 'candidates', 'verification', 'gaps', 'actions']
       .map((key, index) => [key, index]));
-    // Keep the lead chart full width when the count is odd, then pair the remaining signals.
-    return [...restBlocks]
+    // Keep the lead full chart (and any degraded compact chart) full width, then pair the remaining full charts.
+    return [...visibleRestBlocks]
       .sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size))
       .map((block, index) => ({
-        block, span: index >= metrics.length % 2 && index < metrics.length ? 6 : 12,
+        block, span: pairedChartKeys.has(block.key) ? 6 : 12,
         stretch: false, row: index + 1, col: 1, rowSpan: 1,
       }));
-  }, [investigation, restBlocks, emptyBlockKeys, dash.metrics]);
+  }, [investigation, visibleRestBlocks, emptyBlockKeys, dash.metrics]);
   const packedSignature = packedBlocks.map(p => `${p.block.key}:${p.span}`).join(' ');
   const observeDash = dash.observe;
   useEffect(() => observeDash(), [observeDash, packedSignature]);
@@ -1684,6 +1712,7 @@ export function PageView({
         keyCheckItems.length > 0 ||
         header.verdict ||
         (header.badges?.length ?? 0) > 0 ||
+        headerImpactPairs.length > 0 ||
         (!hideTitle && conclusionRefs.length > 0),
     );
 
@@ -1949,9 +1978,9 @@ export function PageView({
                 )}
               </div>
 
-              {header.badges && header.badges.length > 0 && (
+              {((header.badges && header.badges.length > 0) || headerImpactPairs.length > 0) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-[12px]">
-                  {header.badges.slice(0, 4).map((badge, idx) => (
+                  {(header.badges ?? []).slice(0, 4).map((badge, idx) => (
                     <span
                       key={`${badge.ref}-${badge.pick}-${idx}`}
                       className="inline-flex items-baseline gap-1.5"
@@ -1962,6 +1991,18 @@ export function PageView({
                       </span>
                     </span>
                   ))}
+                  {headerImpactPairs.map((pair, idx) => {
+                    const pairLabel = pair.label_key ? resolveLabel(pair.label_key) : pair.key;
+                    const pairValue = pair.text ?? (pair.field
+                      ? (pair.field.state === 'missing' || pair.field.value == null ? '—' : formatMetricValue(pair.field.value, pair.field.unit))
+                      : '—');
+                    return (
+                      <span key={`${pairLabel ?? 'impact'}-${idx}`} className="inline-flex items-baseline gap-1.5">
+                        {pairLabel && <span className="text-dim">{pairLabel}</span>}
+                        <span className="font-semibold tabular-nums lining-nums text-fg">{pairValue}</span>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </header>
@@ -2158,6 +2199,16 @@ export function PageView({
           </div>
         )}
 
+        {groupedEmptyItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2.5 text-xs text-muted">
+            {groupedEmptyItems.map(item => (
+              <span key={item.key} data-block-key={item.key} className="inline-flex items-baseline gap-1.5">
+                <span className="font-medium text-fg/80">{item.title}</span>
+                <span className="text-dim">{item.notice}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {!preview && warnings && warnings.length > 0 && <WarningsChip warnings={warnings} staticMode={staticMode} />}
       </div>
     </PageRenderContext.Provider>

@@ -759,3 +759,29 @@ func TestPartialAnswersAreNotAbsence(t *testing.T) {
 		}
 	})
 }
+
+func TestIndexAlertGroupsFiltersPicusReceiversAndMergesByFingerprint(t *testing.T) {
+	routing := &alertmanager.Routing{PicusReceivers: map[string]struct{}{"picus-main": {}}}
+	groups := []alertmanager.Group{
+		{
+			Receiver: "non-picus",
+			Alerts: []alertmanager.GroupAlert{
+				{Fingerprint: "fp-1", State: "suppressed", SilencedBy: []string{"s-ignored"}},
+			},
+		},
+		{
+			Receiver: "picus-main",
+			Alerts: []alertmanager.GroupAlert{
+				{Fingerprint: "fp-1", State: "active", MutedBy: []string{"night"}},
+				{Fingerprint: "fp-2", State: "suppressed", SilencedBy: []string{"s-1"}},
+			},
+		},
+	}
+	byFP := indexAlertGroups(groups, routing)
+	if !byFP["fp-1"].present || !byFP["fp-1"].active || len(byFP["fp-1"].silencedBy) != 0 || len(byFP["fp-1"].mutedBy) != 1 {
+		t.Fatalf("fp-1 = %+v", byFP["fp-1"])
+	}
+	if !byFP["fp-2"].suppressed || len(byFP["fp-2"].silencedBy) != 1 {
+		t.Fatalf("fp-2 = %+v", byFP["fp-2"])
+	}
+}

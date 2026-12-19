@@ -48,11 +48,15 @@ func (e *Engine) insertRun(ctx context.Context, req Request, started time.Time) 
 	if req.User.ID != 0 {
 		userID = &req.User.ID
 	}
+	var modelID *int64
+	if req.ModelID > 0 {
+		modelID = &req.ModelID
+	}
 	var id int64
 	err := e.pool.QueryRow(ctx,
-		`INSERT INTO agent_runs (kind, user_id, username, model_name, status, started_at)
-		 VALUES ($1, $2, $3, $4, 'running', $5) RETURNING id`,
-		req.Kind, userID, clean(req.User.Username), clean(req.ModelName), started).Scan(&id)
+		`INSERT INTO agent_runs (kind, user_id, username, model_name, model_id, status, started_at)
+		 VALUES ($1, $2, $3, $4, $5, 'running', $6) RETURNING id`,
+		req.Kind, userID, clean(req.User.Username), clean(req.ModelName), modelID, started).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("create agent run: %w", err)
 	}
@@ -124,14 +128,15 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	}
 	args := append([]any{s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS,
 		clean(s.FullResult), reasoningText, reasoningState}, append(usageParams(s.Usage),
-		s.Retries, s.Concluded, s.Approval, s.Redacted, s.Origin, s.Observation, spanStart, spanEnd, targets, s.Presentation)...)
+		s.Retries, s.Concluded, s.Approval, s.Redacted, s.Origin, s.Observation, spanStart, spanEnd, targets, s.Presentation, clean(s.ErrorCode))...)
 	_, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
 		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
 		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
 		        cache_write_tokens = $18, thinking_tokens = $19, context_parts = $20::jsonb, tool_calls = $21,
 		        retries = $22, concluded = $23, approval = $24, redacted = $25, origin = $26, observation = $27,
-		        span_start = $28, span_end = $29, targets = $30::jsonb, presentation = $31::jsonb
+		        span_start = $28, span_end = $29, targets = $30::jsonb, presentation = $31::jsonb,
+		        error_code = NULLIF($32, '')
 		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
@@ -148,7 +153,7 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 	}
 	const reason = "服务重启时这次运行还没有结束，已中断。已取得的步骤保留。"
 	if _, err := e.pool.Exec(ctx,
-		`UPDATE agent_steps SET status = 'error', error = $1
+		`UPDATE agent_steps SET status = 'error', error = $1, error_code = 'interrupted'
 		  WHERE status = 'running' AND run_id IN (SELECT id FROM agent_runs WHERE status = 'running')`, reason); err != nil {
 		return fmt.Errorf("close interrupted agent steps: %w", err)
 	}

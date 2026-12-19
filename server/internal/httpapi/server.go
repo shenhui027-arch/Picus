@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +11,14 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+
+	"golang.org/x/sync/singleflight"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -37,11 +42,44 @@ type Server struct {
 	pingDatabase    func(context.Context) error
 	probeClient     *http.Client
 	componentSource ComponentSource
+	trustedProxies  []netip.Prefix
+
+	compMu     sync.Mutex
+	compCached []ComponentStatus
+	compAt     time.Time
+	compFlight singleflight.Group
+}
+
+func parseTrustedProxies(raw []string) []netip.Prefix {
+	var prefixes []netip.Prefix
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			prefixes = append(prefixes, p)
+		} else if a, err := netip.ParseAddr(item); err == nil {
+			a = a.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	return prefixes
 }
 
 // New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
-	s := &Server{auth: authService, cfg: cfg, version: version, console: console, log: log, pingDatabase: pingDatabase, probeClient: &http.Client{CheckRedirect: NoRedirect}}
+	s := &Server{
+		auth:           authService,
+		cfg:            cfg,
+		version:        version,
+		console:        console,
+		log:            log,
+		pingDatabase:   pingDatabase,
+		probeClient:    NewSafeClient(0),
+		trustedProxies: parseTrustedProxies(cfg.Server.TrustedProxies),
+	}
+	s.consoleGzip.initIndex(s.console)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -66,8 +104,10 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
 	})
 	mux.HandleFunc("/", s.serveConsole)
-	return securityHeaders(s.apiTokenAccess(router))
+	return gzipMiddleware(securityHeaders(sameOriginFetchMiddleware(s.apiTokenAccess(router))))
 }
+
+const consoleCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 
 // securityHeaders sets the headers every response carries. Nothing embeds the console in a frame,
 // so framing is refused. API answers are per user and live, so they are not stored unless a handler
@@ -78,8 +118,25 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		h.Set("Content-Security-Policy", consoleCSP)
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sameOriginFetchMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				if site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); site != "" && !strings.EqualFold(site, "same-origin") {
+					WriteErrorCode(w, http.StatusForbidden, "request.cross_site", "禁止跨站发起变更请求")
+					return
+				}
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -125,7 +182,7 @@ func (s *Server) requireSession(next func(http.ResponseWriter, *http.Request, au
 			s.fail(w, r, err)
 			return
 		}
-		ctx := context.WithValue(withSource(r), userKey{}, user)
+		ctx := context.WithValue(s.withSource(r), userKey{}, user)
 		next(w, r.WithContext(ctx), user)
 	})
 }
@@ -147,7 +204,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		WriteErrorCode(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码不正确")
 		return
 	}
-	source, _, _ := net.SplitHostPort(r.RemoteAddr)
+	source := s.clientIP(r)
 	token, user, err := s.auth.Login(r.Context(), body.Username, body.Password, source)
 	if errors.Is(err, auth.ErrTooManyAttempts) {
 		s.audit(r, body.Username, "login.failed")
@@ -273,16 +330,35 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-cache")
-		if lang := s.cfg.Server.DefaultLanguage; (lang == "en" || lang == "zh-TW") && !strings.HasSuffix(r.URL.Path, "/index.html") {
-			data, err := fs.ReadFile(s.console, name)
-			if err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			index := strings.Replace(string(data), `<html lang="zh-CN">`, `<html lang="`+lang+`">`, 1)
-			http.ServeContent(w, r, name, time.Time{}, strings.NewReader(index))
+		lang := ""
+		if cfgLang := s.cfg.Server.DefaultLanguage; (cfgLang == "en" || cfgLang == "zh-TW") && !strings.HasSuffix(r.URL.Path, "/index.html") {
+			lang = cfgLang
+		}
+		entry, err := s.consoleGzip.getIndex(s.console, lang)
+		if err != nil {
+			s.fail(w, r, err)
 			return
 		}
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("ETag", entry.etag)
+		addVaryAcceptEncoding(h)
+		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if len(entry.gz) > 0 &&
+			r.Header.Get("Range") == "" &&
+			r.Header.Get("If-Match") == "" &&
+			r.Header.Get("If-Unmodified-Since") == "" &&
+			acceptsGzip(r.Header.Values("Accept-Encoding")) {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("Content-Length", strconv.Itoa(len(entry.gz)))
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(entry.gz))
+			return
+		}
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(entry.raw))
+		return
 	} else if strings.HasPrefix(name, "assets/") {
 		// Vite puts a content hash in every asset name, so they can be cached for good.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -293,9 +369,59 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.console, name)
 }
 
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range s.trustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	peerAddr, addrErr := netip.ParseAddr(host)
+	if addrErr == nil {
+		peerAddr = peerAddr.Unmap()
+		host = peerAddr.String()
+	}
+	if addrErr != nil || !s.isTrustedProxy(peerAddr) {
+		return host
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate, parseErr := netip.ParseAddr(strings.TrimSpace(parts[i]))
+			if parseErr != nil {
+				break
+			}
+			candidate = candidate.Unmap()
+			if !s.isTrustedProxy(candidate) {
+				return candidate.String()
+			}
+		}
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		if addr, parseErr := netip.ParseAddr(realIP); parseErr == nil {
+			addr = addr.Unmap()
+			if !s.isTrustedProxy(addr) {
+				return addr.String()
+			}
+		}
+	}
+	return host
+}
+
 // withSource returns the request context carrying the caller's host, which audit rows record.
-func withSource(r *http.Request) context.Context {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+func (s *Server) withSource(r *http.Request) context.Context {
+	if host := s.clientIP(r); host != "" {
 		return auth.WithSource(r.Context(), host)
 	}
 	return r.Context()
@@ -303,7 +429,7 @@ func withSource(r *http.Request) context.Context {
 
 // audit records an event of a caller who may not be signed in; the address goes in as the source, not the target.
 func (s *Server) audit(r *http.Request, actor, action string) {
-	if err := s.auth.Audit(withSource(r), actor, action, ""); err != nil {
+	if err := s.auth.Audit(s.withSource(r), actor, action, ""); err != nil {
 		s.log.Error("write audit log", "action", action, "error", err)
 	}
 }

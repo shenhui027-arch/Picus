@@ -53,8 +53,8 @@ export function CapabilitiesPanel() {
         <div key={data.probed_at} className="page-enter flex flex-col gap-3 p-4">
           {data.error && <p role="alert" className="text-[13px] text-bad-text">{errorText(data.error_code, data.error_params, data.error)}</p>}
           {data.devices_error_code && <p className="text-[13px] text-warn">{errorText(data.devices_error_code, null, data.devices_error_code)}</p>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            {data.objects.map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
+          <div className="grid items-start gap-3 sm:grid-cols-2">
+            {[...data.objects].sort((a, b) => Number(b.status === 'available') - Number(a.status === 'available')).map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
           </div>
         </div>
       )}
@@ -81,12 +81,18 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
       {byIp.length > 0 && <span className="block">{t('caps.matchedByIp', { names: byIp.slice(0, namedDevices).map(host => host.device).join(t('caps.separator')) })}{byIp.length > namedDevices ? t('caps.more', { count: byIp.length - namedDevices }) : ''}</span>}
     </span>
   ) : null;
+  const emptyClean = present.length === 0 && !(object.reason_code && !caps.error);
   return (
-    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-panel-2 bg-bg/40 ${present.length ? panelHeightClass('xs', 'sm') : ''}`}>
-      <header className="flex shrink-0 items-center gap-2 border-b border-panel-2/60 px-3 py-2.5">
+    <section className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-panel-2 bg-bg/40 ${present.length ? panelHeightClass('xs', 'max') : ''}`}>
+      <header className={`flex shrink-0 items-center gap-2 px-3 ${emptyClean ? 'min-h-[42px] py-2' : 'border-b border-panel-2/60 py-2.5'}`}>
         <span className="font-semibold">{t(`caps.object.${object.object}`)}</span>
         <StatusPill tone={statusTone[object.status]}>{t(`caps.status.${object.status}`)}</StatusPill>
         {object.schema && <span className="truncate font-mono text-xs text-dim">{object.schema}</span>}
+        {emptyClean && missing.length > 0 && (
+          <Tooltip content={<ul className="flex flex-col gap-0.5">{missing.map(series => <li key={series.name}><span className="font-mono">{series.name}</span> {seriesMeaning(series, tTelemetry)}</li>)}</ul>}>
+            <span tabIndex={0} className="ml-auto shrink-0 whitespace-nowrap text-xs text-dim">{t('caps.checked', { count: missing.length })}</span>
+          </Tooltip>
+        )}
         {object.object === 'host' && object.status === 'available' && caps.hosts.length > 0 && (
           <Tooltip content={<>{notBound.length ? `${names}${more > 0 ? t('caps.more', { count: more }) : ''}` : t('caps.allBound')}{matched}</>}>
             <span tabIndex={0} className="ml-auto inline-flex">
@@ -115,7 +121,7 @@ function ObjectCard({ object, caps }: { object: ObjectCaps; caps: Capabilities }
           )}
         </ScrollFade>
       )}
-      {missing.length > 0 && (
+      {!emptyClean && missing.length > 0 && (
         <div className="shrink-0 border-t border-panel-2/60 px-3 py-1.5">
           <Tooltip content={<ul className="flex flex-col gap-0.5">{missing.map(series => <li key={series.name}><span className="font-mono">{series.name}</span> {seriesMeaning(series, tTelemetry)}</li>)}</ul>}>
             <span tabIndex={0} className="w-fit text-xs text-dim">{t(present.length ? 'caps.missing' : 'caps.checked', { count: missing.length })}</span>

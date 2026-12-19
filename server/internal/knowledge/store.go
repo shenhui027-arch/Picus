@@ -396,20 +396,35 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 	if from != nil {
 		first = *from
 	}
+	rows, err := tx.Query(ctx, `SELECT ordinal, heading, content FROM knowledge_chunks WHERE `+filter+` AND ordinal >= $5 ORDER BY ordinal ASC`, append(args, first)...)
+	if err != nil {
+		return out, fmt.Errorf("read section chunks: %w", err)
+	}
 	var content strings.Builder
-	for at, start := first, true; ; start = false {
+	found := false
+	full := false
+	for rows.Next() {
 		var c Section
-		if err := tx.QueryRow(ctx, `SELECT ordinal, heading, content FROM knowledge_chunks WHERE `+filter+` AND ordinal = $5`, append(args, at)...).
-			Scan(&c.Ordinal, &c.Heading, &c.Content); errors.Is(err, pgx.ErrNoRows) {
-			return out, errInvalidFrom
-		} else if err != nil {
+		if err := rows.Scan(&c.Ordinal, &c.Heading, &c.Content); err != nil {
+			rows.Close()
 			return out, fmt.Errorf("read section chunk: %w", err)
 		}
-		if start {
-			if offset > len(c.Content) || offset < len(c.Content) && !utf8.RuneStart(c.Content[offset]) {
+		if !found {
+			if c.Ordinal != first {
+				rows.Close()
 				return out, errInvalidFrom
 			}
+			if offset > len(c.Content) || offset < len(c.Content) && !utf8.RuneStart(c.Content[offset]) {
+				rows.Close()
+				return out, errInvalidFrom
+			}
+			found = true
 			out.Heading = c.Heading
+		}
+		if full {
+			zero := 0
+			out.NextFrom, out.NextOffset = &c.Ordinal, &zero
+			break
 		}
 		if offset == 0 && c.Ordinal != sectionFirst {
 			_, size := utf8.DecodeRuneInString(c.Content)
@@ -429,19 +444,18 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 			out.NextFrom, out.NextOffset = &c.Ordinal, &cut
 			break
 		}
-		var next *int
-		if err := tx.QueryRow(ctx, `SELECT min(ordinal) FROM knowledge_chunks WHERE `+filter+` AND ordinal > $5`, append(args, at)...).Scan(&next); err != nil {
-			return out, fmt.Errorf("find next section chunk: %w", err)
-		}
-		if next == nil {
-			break
-		}
+		offset = 0
 		if content.Len() >= maxBytes {
-			zero := 0
-			out.NextFrom, out.NextOffset = next, &zero
-			break
+			full = true
 		}
-		at, offset = *next, 0
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return out, fmt.Errorf("read section chunks: %w", err)
+	}
+	if !found {
+		return out, errInvalidFrom
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, fmt.Errorf("commit section read: %w", err)
@@ -614,7 +628,9 @@ type docHit struct {
 }
 
 // rankedPage preserves SQL order and counts matches in the search scope.
-// A nil ranking limit returns all candidates for fusion.
+// A nil ranking limit is capped at maxRankLimit to avoid unbounded full-table sorts.
+const maxRankLimit = 500
+
 type rankedPage struct {
 	hits     []docHit // this page, in order
 	total    int      // documents passing the type filter
@@ -632,6 +648,10 @@ type rankedPage struct {
 // comes first: an error message found whole in one function beats a file whose short chunks each
 // hold a few of its words and score higher on their own. The score shown is unchanged.
 func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, scope sourceScope, limit *int, offset int) (rankedPage, error) {
+	effectiveLimit := maxRankLimit
+	if limit != nil {
+		effectiveLimit = max(*limit, 0)
+	}
 	mask := `1`
 	if len(km.phrases) > 1 || km.fuzzy {
 		mask = `coalesce(bit_or((SELECT sum(1 << (h.k - 1))::int
@@ -675,7 +695,7 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
 		  FROM page`, append(append([]any{km.atoms, km.atomKeyword, km.need, km.any}, scope.args()...),
-		len(km.phrases), docType, limit, offset, km.all)...,
+		len(km.phrases), docType, effectiveLimit, offset, km.all)...,
 	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
@@ -874,22 +894,79 @@ func (s *store) firstBodyChunks(ctx context.Context, documentIDs []int64) (map[i
 	return out, rows.Err()
 }
 
+type dailyPoint struct {
+	Date           string `json:"date"`
+	Documents      int    `json:"documents"`
+	Chunks         int    `json:"chunks"`
+	EmbeddedChunks int    `json:"embedded_chunks"`
+	Repos          int    `json:"repos"`
+}
+
+type statsCounts struct {
+	Documents      int `json:"documents"`
+	Chunks         int `json:"chunks"`
+	EmbeddedChunks int `json:"embedded_chunks"`
+	Repos          int `json:"repos"`
+}
+
+type sourceCounts struct {
+	Manual int `json:"manual"`
+	Case   int `json:"case"`
+	Repo   int `json:"repo"`
+}
+
 type stats struct {
 	documents, addedSince, needsReview, chunks, unresolvedLinks int
 	byType                                                      map[string]int
+	bySource                                                    sourceCounts
+	baseline                                                    statsCounts
+	daily                                                       []dailyPoint
 	lastImportedAt                                              *time.Time
 }
 
+// buildDayBuckets returns contiguous local calendar day boundaries ending on the day of now.
+// Passing explicit timestamptz boundaries avoids passing Go's "Local" zone name to Postgres.
+func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	localNow := now.In(loc)
+	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	idx = make([]int32, days)
+	starts = make([]time.Time, days)
+	ends = make([]time.Time, days)
+	labels = make([]string, days)
+	for i := range days {
+		start := todayStart.AddDate(0, 0, -(days-1)+i)
+		end := start.AddDate(0, 0, 1)
+		idx[i] = int32(i)
+		starts[i] = start
+		ends[i] = end
+		labels[i] = start.Format("2006-01-02")
+	}
+	return idx, starts, ends, labels
+}
+
 // stats counts documents; addedSince counts imports from weekStart, needsReview documents
-// updated before staleBefore.
-func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (stats, error) {
+// updated before staleBefore, and daily buckets cover the trailing days ending at now.
+func (s *store) stats(ctx context.Context, weekStart, staleBefore, now time.Time, loc *time.Location, days int) (stats, error) {
 	st := stats{byType: map[string]int{}}
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2), max(imported_at),
+		SELECT count(*),
+		       count(*) FILTER (WHERE imported_at >= $1),
+		       count(*) FILTER (WHERE updated_at < $2),
+		       max(imported_at),
+		       count(*) FILTER (WHERE incident_id IS NOT NULL),
+		       count(*) FILTER (WHERE repo_id IS NOT NULL AND incident_id IS NULL),
+		       count(*) FILTER (WHERE incident_id IS NULL AND repo_id IS NULL),
 		       (SELECT count(*) FROM knowledge_chunks),
 		       (SELECT count(*) FROM knowledge_links WHERE target_id IS NULL AND NOT external)
 		  FROM knowledge_documents`, weekStart, staleBefore,
-	).Scan(&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt, &st.chunks, &st.unresolvedLinks)
+	).Scan(
+		&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt,
+		&st.bySource.Case, &st.bySource.Repo, &st.bySource.Manual,
+		&st.chunks, &st.unresolvedLinks,
+	)
 	if err != nil {
 		return stats{}, fmt.Errorf("count documents: %w", err)
 	}
@@ -906,5 +983,59 @@ func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (st
 		}
 		st.byType[docType] = n
 	}
-	return st, rows.Err()
+	if err := rows.Err(); err != nil {
+		return stats{}, err
+	}
+
+	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
+	windowStart := starts[0]
+	err = s.pool.QueryRow(ctx, `
+		SELECT
+		  (SELECT count(*) FROM knowledge_documents WHERE imported_at < $1),
+		  (SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id WHERE d.imported_at < $1),
+		  (SELECT count(DISTINCT c.id)
+		     FROM knowledge_chunks c
+		     JOIN knowledge_embeddings e ON e.embed_key = c.embed_key
+		     JOIN knowledge_embedding_spaces sp ON sp.id = e.space_id AND sp.state = 'active'
+		    WHERE e.created_at < $1),
+		  (SELECT count(*) FROM knowledge_repos WHERE created_at < $1)`,
+		windowStart,
+	).Scan(&st.baseline.Documents, &st.baseline.Chunks, &st.baseline.EmbeddedChunks, &st.baseline.Repos)
+	if err != nil {
+		return stats{}, fmt.Errorf("count knowledge baseline: %w", err)
+	}
+
+	dailyRows, err := s.pool.Query(ctx, `
+		WITH days(i, s, e) AS (
+		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		)
+		SELECT
+		  d.i,
+		  (SELECT count(*) FROM knowledge_documents doc WHERE doc.imported_at >= d.s AND doc.imported_at < d.e),
+		  (SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents doc ON doc.id = c.document_id WHERE doc.imported_at >= d.s AND doc.imported_at < d.e),
+		  (SELECT count(DISTINCT c.id)
+		     FROM knowledge_chunks c
+		     JOIN knowledge_embeddings e ON e.embed_key = c.embed_key
+		     JOIN knowledge_embedding_spaces sp ON sp.id = e.space_id AND sp.state = 'active'
+		    WHERE e.created_at >= d.s AND e.created_at < d.e),
+		  (SELECT count(*) FROM knowledge_repos r WHERE r.created_at >= d.s AND r.created_at < d.e)
+		FROM days d
+		ORDER BY d.i ASC`,
+		idx, starts, ends,
+	)
+	if err != nil {
+		return stats{}, fmt.Errorf("count daily knowledge stats: %w", err)
+	}
+	defer dailyRows.Close()
+	st.daily = make([]dailyPoint, 0, len(labels))
+	for dailyRows.Next() {
+		var i int
+		var pt dailyPoint
+		if err := dailyRows.Scan(&i, &pt.Documents, &pt.Chunks, &pt.EmbeddedChunks, &pt.Repos); err != nil {
+			return stats{}, fmt.Errorf("scan daily knowledge stats: %w", err)
+		}
+		pt.Date = labels[i]
+		st.daily = append(st.daily, pt)
+	}
+	return st, dailyRows.Err()
 }

@@ -5,7 +5,7 @@ import { CheckList, FactList } from '../../../packages/ui/src/detail.js';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { dayKey, formatClock, formatDateTime, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, Button, Tooltip, useArrivals, type Tone } from '../../ui';
+import { Badge, BlockError, Button, ScrollFade, Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { Missing } from '../devices/blocks';
 import { HomePanel, Quiet, SkeletonRows } from '../home/parts';
@@ -71,7 +71,7 @@ export function coverageLines({ missing, forms }: Pick<Coverage, 'missing' | 'fo
   return { lines, checks: [...checks] };
 }
 
-function CollectionDetails({ coverage, singleHost, empty, to }: { coverage: Coverage; singleHost: boolean; empty: boolean; to: string }) {
+function CollectionDetails({ coverage, singleHost, to }: { coverage: Coverage; singleHost: boolean; to: string }) {
   const { t, i18n } = useTranslation('restarts');
   const timezone = useTimezone();
   if (!coverage.forms.length) return <Missing>{t('coverage.unknown')}</Missing>;
@@ -88,7 +88,7 @@ function CollectionDetails({ coverage, singleHost, empty, to }: { coverage: Cove
     : coverage.state === 'observed' && through && Date.parse(through) < Date.parse(to)
     ? t('coverage.syncing', { time: formatRecent(through, timezone) }) : t(`coverage.${coverage.state}`);
   return (
-    <details open={empty && gaps.length > 0} className="border-b border-panel-2 px-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+    <details className="border-b border-panel-2 px-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
       <summary className={cx('motion-fast cursor-pointer py-2 font-medium transition-colors hover:text-accent-fg pointer-coarse:min-h-11', gaps.length > 0 && 'text-warn')}>{heading}</summary>
       <div className="divide-y divide-panel-2 pb-2">
         <CheckList aria-label={heading} items={coverageRows(coverage.forms).map(({ info, types }) => {
@@ -212,16 +212,18 @@ export function RestartsPanel({ scope, className }: { scope: RestartScope; class
   return (
     <HomePanel title={t('title')} hint={t(singleHost ? 'hostHint' : 'hint', { count: restartDays })} action={summary} className={className}>
       {data && query.isError && <Missing>{t('stale')}</Missing>}
-      {data && <CollectionDetails coverage={data.coverage} singleHost={singleHost} empty={!items.length} to={data.to} />}
+      {data && <CollectionDetails coverage={data.coverage} singleHost={singleHost} to={data.to} />}
       {data ? (
         items.length === 0 ? (
           complete && !query.isError ? <Quiet>{t('none', { count: restartDays })}</Quiet>
             : data.coverage.forms.some(f => f.intervals.length) ? <Missing>{t('noRecords')}</Missing> : null
         ) : (
           <div className="flex flex-col pb-1.5 pt-1">
-            <ol aria-label={t('title')}>
-              {shown.map((record, index) => <Row key={record.id} record={record} arrived={arrived(record.id) || index >= previewRows} timezone={timezone} />)}
-            </ol>
+            <ScrollFade className="max-h-[320px]">
+              <ol aria-label={t('title')}>
+                {shown.map((record, index) => <Row key={record.id} record={record} arrived={arrived(record.id) || index >= previewRows} timezone={timezone} />)}
+              </ol>
+            </ScrollFade>
             {data.total > items.length && <p className="px-4 pt-1 text-xs text-dim">{t('capped', { count: items.length, total: data.total })}</p>}
             {items.length > previewRows && (
               <Button size="sm" className="mx-4 mt-1 w-fit" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

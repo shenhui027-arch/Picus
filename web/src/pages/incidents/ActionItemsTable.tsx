@@ -2,7 +2,7 @@ import { CalendarRange, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, Popover, PopoverContent, PopoverTrigger, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, EmptyState, FilterSelect, IconButton, Input, LegendItem, Popover, PopoverContent, PopoverTrigger, SkeletonRows, StackBar, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { postmortemPath, type ActionRow, type ActionSummary, type useActionItems } from '../postmortem/api';
 import { ActionFacts, PastReviews } from '../postmortem/FollowUp';
 import { useTimezone } from '../../lib/session';
@@ -168,6 +168,7 @@ export function ActionFilters({ status, owner, exactOwner, ownerKind, ownerUserI
 
 function ReviewSummary({ summary, status }: { summary: ActionSummary; status: string }) {
   const { t } = useTranslation('postmortem');
+  const { t: tInc } = useTranslation('incidents');
   const apply = useActionFilter();
   const metric = (key: Exclude<keyof ActionSummary, 'total'>) => (
     <button type="button" aria-pressed={status === key}
@@ -177,16 +178,51 @@ function ReviewSummary({ summary, status }: { summary: ActionSummary; status: st
       <strong className={key === 'review_overdue' && summary[key] > 0 ? 'text-bad-text' : undefined}>{summary[key]}</strong>
     </button>
   );
+  const reviewSegments = [
+    { label: t(actionStatuses.review_due), value: summary.review_due, tone: 'warn' as const },
+    { label: t(actionStatuses.review_overdue), value: summary.review_overdue, tone: 'bad' as const },
+    { label: t(actionStatuses.recurring), value: summary.recurring, tone: 'info' as const },
+    { label: t(actionStatuses.unavailable), value: summary.unavailable, tone: 'neutral' as const },
+  ];
+  const outcomeSegments = [
+    { label: t(actionStatuses.effective), value: summary.effective, tone: 'ok' as const },
+    { label: t(actionStatuses.ineffective), value: summary.ineffective, tone: 'bad' as const },
+    { label: t(actionStatuses.inconclusive), value: summary.inconclusive, tone: 'warn' as const },
+  ];
+  const hasReviewBar = reviewSegments.some(s => s.value > 0);
+  const hasOutcomeBar = outcomeSegments.some(s => s.value > 0);
   return (
-    <section aria-label={t('followUps.analysis')} className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-b border-line px-2 py-2 text-[13px] tabular-nums">
-      <div className="flex flex-wrap items-center">
-        <span className="px-2 text-muted">{t('followUps.allStatuses', { count: summary.total })}</span>
-        {metric('review_due')}{metric('review_overdue')}{metric('recurring')}{metric('unavailable')}
+    <section aria-label={t('followUps.analysis')} className="space-y-2 border-b border-line px-3 py-2 text-[13px] tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
+        <div className="flex flex-wrap items-center">
+          <span className="px-2 text-muted">{t('followUps.allStatuses', { count: summary.total })}</span>
+          {metric('review_due')}{metric('review_overdue')}{metric('recurring')}{metric('unavailable')}
+        </div>
+        <div className="flex flex-wrap items-center">
+          <span className="px-2 text-muted">{t('effect.review')}</span>
+          {metric('effective')}{metric('ineffective')}{metric('inconclusive')}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center">
-        <span className="px-2 text-muted">{t('effect.review')}</span>
-        {metric('effective')}{metric('ineffective')}{metric('inconclusive')}
-      </div>
+      {(hasReviewBar || hasOutcomeBar) && (
+        <div className={hasReviewBar && hasOutcomeBar ? 'grid gap-3 px-2 @[720px]:grid-cols-2' : 'grid gap-3 px-2'}>
+          {hasReviewBar && (
+            <div className="space-y-1">
+              <StackBar subject={tInc('charts.actionReview')} segments={reviewSegments} />
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                {reviewSegments.filter(s => s.value > 0).map(seg => <LegendItem key={seg.label} segment={seg} />)}
+              </div>
+            </div>
+          )}
+          {hasOutcomeBar && (
+            <div className="space-y-1">
+              <StackBar subject={tInc('charts.actionOutcome')} segments={outcomeSegments} />
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                {outcomeSegments.filter(s => s.value > 0).map(seg => <LegendItem key={seg.label} segment={seg} />)}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
