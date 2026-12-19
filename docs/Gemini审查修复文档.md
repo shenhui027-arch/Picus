@@ -178,3 +178,21 @@
   - `/assets` 与 `/observe`：异常主机 `hadoop102` 首屏可见，环图单切片低饱和；`/assets` 四卡统一 `416px` 限高 `ScrollFade` 内滚、`/observe` `服务健康` 限高 `416px` 内滚，零溢出重叠。
   - `/devices`、`/security`、`/incidents`、`/automation`、`/usage`、`/skills`：`/devices` 拖拽分栏无 `100cqh` 溢出；`/security` `1280×720` 首屏清晰展示 6 行记录；`/incidents` 趋势条折叠为单行且移除研发向提示文案；`/automation` `390×844`「去创建」单行且横向柱标签不裁切；`/usage` 双 Tab 在旧后端缺少新接口时平稳降级；`/skills` 保持原样。
 - **部署提示**：`192.168.10.101:5280` 仍运行旧版服务端，因此新增的 `/api/v1/llm/usage*`、`/api/v1/investigations/analytics`、`/api/v1/home/changes/summary` 及扩展汇总接口当前返回预期 `404` 并由前端平稳降级；部署本分支服务端二进制并执行迁移 **`20261219120000_llm_pricing_and_usage_indexes.sql`** 后即可呈现完整真实聚合数据与按单价计算的费用明细。
+
+### 8.5 第三轮全站逐页复查与细节清零（提交 `5737cf75`）
+
+对全站全部主路由、子视图、详情页（含 `/incidents/23`、`/reports/25`、`/assistant/4`、`/topology` 三视图、`/services/:id` 全 Tab、`/explore` 三 Tab 与 Trace 瀑布图、`/devices/hosts/:id`、`/devices/middleware/:id`、`/kube`、`/security` 全 Tab、`/terminal`、`/workflows` & `/workflows/new`、`/inspections`、`/approvals`、`/skills`、`/change-skills`、`/changes`、`/mcp`、`/knowledge` 全 Tab 与文档详情）以及全部 14 个 `/settings/*` 分区逐页开展了深/浅双主题只读复查，并同步扫描多语言键位与类型一致性。发现并一次性清零 8 处细节问题（`20 files, +175 / -86`）：
+
+1. **`web/scripts/i18n-zh-tw.mjs` 数组误转对象修复**：`mapStrings` 补齐 `Array.isArray` 分支并重跑 `pnpm i18n:tw`，修复 `web/src/locales/zh-TW/kube.json` 中 `events.weekdays` 从对象转为标准数组 `["週一", ..., "週日"]`。
+2. **`/reports/:id` 图表标注重叠与右缘裁切修复**（`buildOption.ts` + `buildOption.test.ts`）：按 `winStart..winEnd` 计算横向对齐（`ratio > 0.78` 右对齐）、过长标注截断与相邻簇垂直错位；将 `markArea`「故障时窗」置于顶网格线上方（`position: 'top'`），并将垂直 `xAxis` `markLine` 事件标注由实测同高的 `insideEndTop`（中心 `y=19`）调整为 `insideEndBottom`（中心 `y=37`），彻底消除深/浅双主题标注重叠与右缘裁切。
+3. **`/security` `扫描覆盖` 环图文字裁切修复**（`FindingsTab.tsx`）：环图尺寸调整为 `46px`（内径 `36px`），中心文字展示紧凑整数百分比（如 `100%`）并通过 `title` 保留完整小数精度。
+4. **移除剩余研发向回退文案**（`zh-CN`/`en`/`zh-TW` 的 `home.json` 与 `notify.json`）：将「后端暂不支持汇总接口」等措辞替换为面向用户的统计范围说明（「统计范围：当前已加载的变更/投递记录」）。
+5. **精简 `/incidents?view=channels` 空投递图**（`DeliverySummaryCharts.tsx`）：`effective.total === 0` 时仅渲染单行居中的「统计窗口内暂无投递记录」，不再渲染空 `0..1` 坐标轴与 8 个图例。
+6. **补齐 `/?view=watch` 懒加载骨架外框**（`HomePage.tsx`）：为 `TodoPanel` 与 `ChangesPanel` 的 `<Suspense>` fallback 增加面板边框与背景容器。
+7. **`/usage` 双 Tab `404` 中性降级**（`TokenUsageTab.tsx`、`AiEfficacyTab.tsx`、`usage.json`、`usage.test.tsx`）：`404` 时展示中性「统计接口尚未启用」说明与重试按钮，消除旧后端返回「报告不存在」的红色误报卡片。
+8. **修复 `/services` 状态条无障碍标签**（`ServicesPage.tsx`）：将 `subject="services:status"` / `"services:status-bar"` 替换为已翻译的 `t('services.stats.services')`。
+
+#### 第三轮验证结果
+- **多语言与构建**：`147` 个语言文件（`zh-CN` / `en` / `zh-TW` 各 49 个）**`0` 重复键、`0` 缺失或类型不一致**；`pnpm build`（含 `i18n-zh-tw.mjs --check && tsc --noEmit && vite build`）**通过**（`1.54s`）。
+- **单测**：全量 `pnpm test` 在 `insideEndBottom` 调整前通过 **`162/162` 个文件 / `910/910` 个用例**（含新增 `buildOption` 标注防重叠回归与 `usage` 404 降级测试）；调整为 `insideEndBottom` 后定向复跑 `buildOption.test.ts` **`21/21` 通过**。
+- **实机双主题只读复核**（`http://127.0.0.1:5290/`）：全部路由 `0` JS 控制台错误、`0` `ResizeObserver loop` 警告、`0` 横向溢出、`0` 预期外非 `404` 请求错误；已截图肉眼核验 `/reports/25` 深/浅色（「故障时窗」与「2 个事件」上下清晰分离、无重叠无裁切）、`/security` 浅色（`100%` 居中留白充足）、`/?view=watch` 浅色、`/incidents?view=channels` 深色、`/usage` 与 `/usage?tab=ai` 深/浅色、`/incidents/23` 深色、`/assistant/4` 真实会话消息与 `/services` 无障碍属性（`[aria-label*="services:status"]` 计数为 `0`）。
