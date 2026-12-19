@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ScrollText } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,8 +25,8 @@ export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
   const config = useTelemetryConfig();
   const query = hostLogQuery(host, config.data?.loki_service_label);
   // The same keys as the logs page, so following the link there finds these answers already in hand.
-  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !!config.data, staleTime: 30_000, retry: false });
-  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !!config.data, staleTime: 30_000, retry: false });
+  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), enabled: !!config.data, placeholderData: keepPreviousData, staleTime: 30_000, retry: false });
+  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), enabled: !!config.data, placeholderData: keepPreviousData, staleTime: 30_000, retry: false });
   const lines = (logs.data?.items ?? []).slice(0, shown);
   const total = volume.data?.count;
 
@@ -34,8 +34,10 @@ export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
     if (!volume.data || volume.data.count <= 0 || !volume.data.items?.length) return null;
     const buckets = toLogBuckets(volume.data, range);
     const stepMs = Math.max(1, volume.data.step) * 1000;
-    const fmtMode = range.end - range.start >= 86400 ? 'date' : 'minute';
-    const dates = buckets.map(b => formatTime(b.time, timeZone, fmtMode));
+    const baseMode = range.end - range.start >= 86400 ? 'date' : 'minute';
+    const rawDates = buckets.map(b => formatTime(b.time, timeZone, baseMode));
+    const hasDup = new Set(rawDates).size !== rawDates.length;
+    const dates = hasDup ? buckets.map(b => formatTime(b.time, timeZone, range.end - range.start >= 86400 ? 'date' : 'time')) : rawDates;
     const series: TrendSeries[] = [
       { name: t('telemetry:logs.volume.levels.error'), data: buckets.map(b => b.error), type: 'bar', stack: 'logs', tone: 'bad' },
       { name: t('telemetry:logs.volume.levels.warn'), data: buckets.map(b => b.warn), type: 'bar', stack: 'logs', tone: 'warn' },

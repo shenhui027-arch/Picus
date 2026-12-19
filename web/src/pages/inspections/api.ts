@@ -171,7 +171,7 @@ export function useRuns(taskID: number | null, page: number, poll: boolean) {
     queryKey: ['inspections', 'runs', taskID, page],
     queryFn: () => api<{ items: Run[]; total: number }>(`/inspections/tasks/${taskID}/runs?page=${page}&page_size=${runsPageSize}`),
     enabled: taskID !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[2] === taskID ? data : undefined),
     refetchInterval: poll ? 2000 : false,
   });
 }
@@ -182,7 +182,7 @@ export function useRun(runID: number | null) {
     queryKey: ['inspections', 'run', runID],
     queryFn: () => api<RunDetail>(`/inspections/runs/${runID}`),
     enabled: runID !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => (previous?.queryKey[2] === runID ? data : undefined),
     retry: false,
     refetchInterval: query => (active(query.state.data?.run) ? 2000 : false),
   });
@@ -190,7 +190,15 @@ export function useRun(runID: number | null) {
 
 function useInspectionMutation<Input, Output>(request: (input: Input) => Promise<Output>) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: request, onSuccess: () => client.invalidateQueries({ queryKey: ['inspections'] }) });
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: tasksKey });
+      void client.invalidateQueries({ queryKey: ['inspections', 'runs'] });
+      void client.invalidateQueries({ queryKey: ['inspections', 'run'] });
+      void client.invalidateQueries({ queryKey: ['inspections', 'stats'] });
+    },
+  });
 }
 
 export const useCreateTask = () => useInspectionMutation((input: TaskInput) => api<Task>('/inspections/tasks', { method: 'POST', body: input }));

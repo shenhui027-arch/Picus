@@ -10,6 +10,26 @@ import {
 import { cx } from '../../ui/cx';
 import './settings.css';
 
+const sectionPreloaders: Record<string, () => Promise<unknown>> = {
+  account: () => import('../account/AccountSection'),
+  models: () => import('../llm/ModelsSection'),
+  investigation: () => import('../investigate/AutoSection'),
+  redaction: () => import('../redaction/RedactionSection'),
+  'site-notes': () => import('../investigate/SiteNotesSection'),
+  datasources: () => import('./DataSourcesSection'),
+  edge: () => import('../devices/EdgeSection'),
+  kubernetes: () => import('../kube/ClustersSection'),
+  discovery: () => import('../topology/DiscoverySection'),
+  users: () => import('./UsersSection'),
+  'api-tokens': () => import('./APITokensSection'),
+  imbot: () => import('../imbot/BotsSection'),
+  audit: () => import('./AuditSection'),
+  about: () => import('./AboutSection'),
+};
+const preloadSection = (path: string) => {
+  void sectionPreloaders[path]?.();
+};
+
 /** A grouped list on desktop and a menu on small screens, both linking to the same sections. */
 export function SettingsPage() {
   const { t } = useTranslation('settings');
@@ -63,6 +83,9 @@ export function SettingsPage() {
               )}
               <NavLink
                 to={`/settings/${section.path}`}
+                onMouseEnter={() => preloadSection(section.path)}
+                onPointerDown={() => preloadSection(section.path)}
+                onFocus={() => preloadSection(section.path)}
                 className={({ isActive }) => cx(
                   'motion-fast flex min-h-9 shrink-0 items-center rounded-lg border px-2.5 py-1 text-sm transition-colors',
                   isActive ? 'border-line bg-panel font-semibold text-fg shadow-xs' : 'border-transparent text-muted hover:bg-panel hover:text-fg',

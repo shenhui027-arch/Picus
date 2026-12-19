@@ -301,7 +301,15 @@ function useWorkflowMutation<Input, Output>(request: (input: Input) => Promise<O
     mutationFn: request,
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
-      return client.invalidateQueries({ queryKey: ['workflows'] });
+      return Promise.all([
+        client.invalidateQueries({ queryKey: listKey }),
+        client.invalidateQueries({ queryKey: ['workflows', 'one'] }),
+        client.invalidateQueries({ queryKey: ['workflows', 'versions'] }),
+        client.invalidateQueries({ queryKey: ['workflows', 'runs'] }),
+        client.invalidateQueries({ queryKey: ['workflows', 'run'] }),
+        client.invalidateQueries({ queryKey: ['workflows', 'run-ref'] }),
+        client.invalidateQueries({ queryKey: ['workflows', 'stats'] }),
+      ]);
     },
   });
 }

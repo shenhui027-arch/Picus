@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import i18n from '../../i18n';
 import { ApiError } from '../../lib/api';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { BlockError, InteractiveChartFrame, StatusDot, Tooltip, TrendComboChart, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone, type TrendSeries } from '../../ui';
+import { BlockError, ChartSkeleton, InteractiveChartFrame, StatusDot, Tooltip, TrendComboChart, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
@@ -77,10 +77,14 @@ const statusTone: Record<string, Tone> = { failed: 'bad', unknown: 'warn', inter
 function When({ at, timezone }: { at: string; timezone: string | undefined }) {
   const today = dayKey(new Date(), timezone);
   const day = dayKey(at, timezone);
-  const days = Math.round((Date.parse(today) - Date.parse(day)) / 86_400_000);
-  const text = days === 0
-    ? formatDateTime(at, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    : new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto', style: 'short' }).format(-days, 'day');
+  const todayMs = Date.parse(today);
+  const dayMs = Date.parse(day);
+  const days = Number.isFinite(todayMs) && Number.isFinite(dayMs) ? Math.round((todayMs - dayMs) / 86_400_000) : NaN;
+  const text = !Number.isFinite(days)
+    ? formatDateTime(at, timezone) || '—'
+    : days === 0
+      ? formatDateTime(at, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      : new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto', style: 'short' }).format(-days, 'day');
   return (
     <Tooltip content={formatDateTime(at, timezone)}>
       <time dateTime={at} tabIndex={0} className={cx('relative z-10 shrink-0 rounded-sm pt-px text-right text-xs tabular-nums text-dim outline-offset-2', i18n.language.startsWith('en') ? 'min-w-[62px]' : 'min-w-[52px]')}>{text}</time>
@@ -265,11 +269,13 @@ function ChangesTrend({ data, timezone }: { data: HomeChanges | undefined; timez
     ];
   }, [daily, t]);
 
-  if (summary.isPending || (summary.isError && !missingApi)) return null;
+  if (summary.isError && !missingApi && !summary.data) return null;
   return (
     <div className="border-b border-line px-4 py-2.5">
       <InteractiveChartFrame title={t('charts.changesTrend')} collapsible showTableToggle={false}>
-        {missingApi && !fallback ? (
+        {summary.isPending && !summary.data ? (
+          <ChartSkeleton variant="bar" height={165} />
+        ) : missingApi && !fallback ? (
           <p className="m-0 py-1 text-xs text-muted">{t('charts.changesUnavailable')}</p>
         ) : daily ? (
           <>

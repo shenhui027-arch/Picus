@@ -594,7 +594,7 @@
     "collapse": "Hide trends",
     "funnel": {
       "title": "Alert deduplication funnel",
-      "generations": "Alert generations",
+      "generations": "Alert firings",
       "cycles": "Alert cycles",
       "incidents": "Incidents",
       "faultGroups": "Fault groups",

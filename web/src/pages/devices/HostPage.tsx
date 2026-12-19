@@ -13,7 +13,7 @@ import { SilenceButton } from '../silences/SilenceButton';
 import { defaultRangeSeconds, fixedRange, formatTime, maxRangeSeconds, parseRangeSeconds, rangeToIso, TimeRangePicker, useTimeRange, type TimeRange } from '../telemetry/common';
 import { coverageQuery, refreshCapabilities, type Coverage } from '../telemetry/metricsApi';
 import { RequestTerminal } from '../terminal/RequestDialog';
-import { useHostChanges, type Device } from './api';
+import { useHostChanges, type Device, type DeviceList } from './api';
 import { AssetHeader, Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { MachineConflictReview } from './EdgeAgentsSection';
@@ -39,12 +39,20 @@ interface HostSnapshot {
 export function HostPage() {
   const { t } = useTranslation('devices');
   const id = Number(useParams().id);
+  const client = useQueryClient();
   const valid = Number.isSafeInteger(id) && id > 0;
   const devices = useQuery({
     queryKey: ['devices', id],
     queryFn: () => api<HostSnapshot>(`/devices/${id}`),
     enabled: valid,
-    refetchInterval: 10_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    placeholderData: () => {
+      const list = client.getQueryData<DeviceList>(['devices']);
+      const matched = list?.items.find(d => d.id === id);
+      if (!matched) return undefined;
+      return { device: matched, now: list?.now ?? new Date().toISOString() };
+    },
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
   const missing = !valid || (devices.error instanceof ApiError && devices.error.status === 404);

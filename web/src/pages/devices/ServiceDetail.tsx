@@ -14,6 +14,8 @@ import { RestartsPanel } from '../restarts/RestartsPanel';
 import { SilenceButton } from '../silences/SilenceButton';
 import {
   fetchApmCoverage,
+  fetchApmEndpoints,
+  fetchApmLatency,
   fetchApmProfiles,
   hasEbpfInstrumentation,
   useApmCapabilities,
@@ -254,6 +256,22 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
     retry: false,
   });
 
+  const sharedLatencyQuery = useQuery({
+    queryKey: ['telemetry', 'apm', 'latency', 'grid', selector.service, selector.namespace ?? '', selector.environment ?? '', '', '', range.start, range.end],
+    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: false, baseline: true }),
+    placeholderData: keepPreviousData,
+    staleTime: 20_000,
+    retry: false,
+  });
+
+  const sharedEndpointsQuery = useQuery({
+    queryKey: ['telemetry', 'apm', 'endpoints', 'full', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
+    queryFn: () => fetchApmEndpoints(selector, range, 'requests', 100),
+    placeholderData: keepPreviousData,
+    staleTime: 20_000,
+    retry: false,
+  });
+
   const profilesQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'profiles', selector.service, selector.namespace ?? '', selector.environment ?? '', profilingProvider, profileType, range.start, range.end],
     queryFn: () => fetchApmProfiles(selector, range, { profileType, limit: 25 }),
@@ -345,7 +363,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} />
+      <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} latencyQuery={sharedLatencyQuery} />
 
       <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList className="sticky top-0 z-10 bg-bg">
@@ -363,11 +381,12 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
         <TabsContent value="overview" className="space-y-4">
           <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
-          <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
+          <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} latencyQuery={sharedLatencyQuery} />
 
           <TopEndpointsPair
             selector={selector}
             range={range}
+            endpointsQuery={sharedEndpointsQuery}
             onSelectEndpoint={ep => {
               setPendingEndpoint(ep);
               setTab('endpoints');
@@ -397,6 +416,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             selector={selector}
             range={range}
             onZoom={setZoomRange}
+            endpointsQuery={sharedEndpointsQuery}
             initialEndpoint={pendingEndpoint}
             onClearInitialEndpoint={() => setPendingEndpoint(null)}
             onOpenTemplates={ep => {

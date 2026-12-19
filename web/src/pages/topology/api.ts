@@ -356,10 +356,11 @@ export function useImpact(id: number | null) {
 }
 
 /** Discovery state; polled every 2 seconds while a scan runs (or `watch` says one was just started). */
-export function useDiscovery(watch = false) {
+export function useDiscovery(watch = false, enabled = true) {
   return useQuery({
     queryKey: discoveryKey,
     queryFn: () => api<Discovery>('/topology/discovery'),
+    enabled,
     refetchInterval: query => (watch || query.state.data?.running ? 2_000 : 30_000),
   });
 }
@@ -520,19 +521,26 @@ export interface PresenceChange {
  * Watches the presence timeline after cursor: when a discovery round changed what is seen, the
  * graph and what derives from it are read again at once instead of at the next 30-second refresh.
  */
-export function usePresenceWatch(cursor: number | undefined) {
+export function usePresenceWatch(cursor: number | undefined, selectedId: number | null = null) {
   const client = useQueryClient();
   const query = useQuery({
     // Outside topologyKey: refreshing the topology must not ask again after a cursor about to be replaced.
     queryKey: ['topology-presence-watch', cursor],
     queryFn: () => api<{ changes: PresenceChange[] | null; cursor: number }>(`/topology/presence/changes?after=${cursor}&limit=1`),
     enabled: cursor !== undefined,
-    refetchInterval: 5_000,
+    refetchInterval: 12_000,
   });
   const latest = query.data?.cursor;
   useEffect(() => {
-    if (cursor !== undefined && latest !== undefined && latest > cursor) void client.invalidateQueries({ queryKey: topologyKey });
-  }, [cursor, latest, client]);
+    if (cursor === undefined || latest === undefined || latest <= cursor) return;
+    void client.invalidateQueries({ queryKey: [...topologyKey, 'map'] });
+    void client.invalidateQueries({ queryKey: graphKey });
+    if (selectedId !== null) {
+      void client.invalidateQueries({ queryKey: [...topologyKey, 'node', selectedId] });
+      void client.invalidateQueries({ queryKey: [...topologyKey, 'impact', selectedId] });
+      void client.invalidateQueries({ queryKey: [...topologyKey, 'presence-timeline', selectedId] });
+    }
+  }, [cursor, latest, selectedId, client]);
 }
 
 /** A node's presence timeline: its own changes and its relations', newest last. */

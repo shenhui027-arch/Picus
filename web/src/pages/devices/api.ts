@@ -154,7 +154,7 @@ export interface Device {
   metrics: DeviceMetrics | null;
 }
 
-interface DeviceList {
+export interface DeviceList {
   items: Device[];
   total: number;
   /** The server's clock; relative times are measured against it, not the browser's. */
@@ -165,8 +165,8 @@ interface DeviceList {
 
 const devicesKey = ['devices'];
 
-/** All devices, refreshed every 10 seconds so online status stays current. */
-export function useDevices() {
+/** All devices, refreshed every 30 seconds so online status stays current. */
+export function useDevices(enabled = true) {
   const client = useQueryClient();
   return useQuery({
     queryKey: devicesKey,
@@ -175,7 +175,9 @@ export function useDevices() {
       recordHostSnapshot(client, list);
       return list;
     },
-    refetchInterval: 10_000,
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 }
 

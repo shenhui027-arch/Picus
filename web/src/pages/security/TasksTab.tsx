@@ -177,7 +177,7 @@ function RunRow({ run, selected, onOpen }: { run: Run; selected: boolean; onOpen
         <span className="inline-flex items-center gap-2">
           <StatusDot
             size="xs"
-            tone={active ? 'info' : run.status === 'failed' ? 'bad' : run.failed_devices > 0 ? 'warn' : 'ok'}
+            tone={active ? 'info' : run.status === 'failed' ? 'bad' : run.failed_devices > 0 ? 'warn' : run.device_total === 0 ? 'neutral' : 'ok'}
             pulse={active}
           />
           <Ago at={run.started_at ?? run.created_at} timezone={timezone} />

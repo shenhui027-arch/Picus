@@ -130,9 +130,29 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
     const label = [t('services.sparkline.label', { name: service.name, count: samples.length }), peakLabel, coverage].filter(Boolean).join(' · ');
     return { label, peakLabel, coverage };
   }, [t, samples.length, peak, step, gaps, service.name]);
-  if (!samples.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
-  const last = samples.length - 1;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
+  const last = Math.max(0, samples.length - 1);
   const cursor = hover ?? focus;
+  useLayoutEffect(() => {
+    if (compact || !samples.length || cursor === null) {
+      setAnchor(null);
+      return;
+    }
+    const update = () => {
+      const rect = hostRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom });
+    };
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [compact, samples.length, cursor]);
+  if (!samples.length) return <span role="img" aria-label={label} className="text-dim">—</span>;
   const sample = cursor === null ? undefined : samples[Math.min(cursor, last)];
   const selected = sample && trendPoint(chart, sample);
   const describe = ([ms, value]: [number, number]) => `${formatTime(ms, timeZone, 'date')} · ${formatPercent(value)}`;
@@ -163,27 +183,6 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
     />
   );
   if (compact) return <span className="relative inline-flex cursor-crosshair select-none">{plot}{selection}</span>;
-
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
-  useLayoutEffect(() => {
-    if (cursor === null) {
-      setAnchor(null);
-      return;
-    }
-    const update = () => {
-      const rect = hostRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setAnchor({ left: rect.left + rect.width / 2, top: rect.top, bottom: rect.bottom });
-    };
-    update();
-    window.addEventListener('scroll', update, true);
-    window.addEventListener('resize', update);
-    return () => {
-      window.removeEventListener('scroll', update, true);
-      window.removeEventListener('resize', update);
-    };
-  }, [cursor]);
 
   const tipNode = cursor !== null && anchor && typeof document !== 'undefined' ? createPortal(
     <div

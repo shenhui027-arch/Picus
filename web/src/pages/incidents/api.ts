@@ -205,6 +205,7 @@ export function useInvestigationStatuses(incidentIds: number[]) {
     queryKey: ['investigate', 'incident', 'status', ids],
     queryFn: () => api<{ statuses: Partial<Record<number, ReportStatus>>; reasons?: Partial<Record<number, string>> }>(`/investigations/status?incident_ids=${ids.join(',')}`),
     enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
     refetchInterval: refreshMs,
     retry: false,
   });
@@ -337,6 +338,7 @@ export function useIncidentSummary(days: SummaryDays, enabled = true) {
     queryKey: ['incidents', 'summary', days],
     queryFn: () => api<IncidentSummary>(`/incidents/summary?days=${days}`),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 60_000,
     refetchInterval: 60_000,
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
@@ -357,7 +359,12 @@ export function useIncident(id: string) {
   const client = useQueryClient();
   const detail = useQuery({
     ...incidentDetailQuery(id),
-    refetchInterval: refreshMs,
+    refetchInterval: query => {
+      const status = query.state.data?.incident.status;
+      if (status === 'closed') return false;
+      if (status === 'resolved') return 60_000;
+      return refreshMs;
+    },
   });
   const previous = useRef<IncidentDetail | undefined>(undefined);
   useEffect(() => {

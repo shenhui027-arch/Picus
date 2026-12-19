@@ -1,5 +1,5 @@
 import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useNavigationType } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { ExploreLink, useExploreParams } from './exploreNavigation';
 import { ChevronDown, ChevronRight, GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
@@ -47,8 +47,9 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
   const timeZone = useTimezone();
   const [stackMode, setStackMode] = useState<'stacked' | 'percent'>('stacked');
   const volume = useQuery({
-    queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq],
+    queryKey: runSeq ? ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq] : ['telemetry', 'logs', 'volume', query, range.start, range.end],
     queryFn: () => fetchVolume(query, range),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -184,6 +185,7 @@ function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickSer
     queryKey: ['telemetry', 'logs', 'stats', query, range.start, range.end, runSeq],
     queryFn: () => fetchLogStats(query, range),
     enabled: open,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -300,6 +302,7 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: 
   const facets = useQuery({
     queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end, runSeq],
     queryFn: () => fetchFacets(query, range),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
@@ -605,7 +608,6 @@ export function LogsPage() {
   const [params, setParams] = useExploreParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const navigationType = useNavigationType();
   const depth = historyDepth(location.state);
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? 'service_name';
@@ -639,17 +641,6 @@ export function LogsPage() {
 
   // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);
-
-  // Going back (this page's button or the browser's) lands on an earlier query: run it again rather than show a stale result.
-  // Adjusted while rendering, not in an effect, so the stale range is never fetched first.
-  const [seenKey, setSeenKey] = useState(location.key);
-  if (location.key !== seenKey) {
-    setSeenKey(location.key);
-    if (navigationType === 'POP') {
-      refresh();
-      setRunSeq(n => n + 1);
-    }
-  }
 
   // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
   // A new query is a step the back button can undo; re-running the same one replaces the entry and keeps its depth.
@@ -708,12 +699,14 @@ export function LogsPage() {
   const [pageSize, setPageSize] = useState(logLimit);
   // A new query, window or page size starts from the newest lines again.
   const pages = useCursorPages(JSON.stringify([applied, range.start, range.end, runSeq, pageSize]));
+  const defaultFirstPage = !runSeq && pageSize === logLimit && !pages.cursor;
   const logs = useQuery({
-    queryKey: ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
+    queryKey: defaultFirstPage
+      ? ['telemetry', 'logs', 'query', applied, range.start, range.end]
+      : ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
     queryFn: () => fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
     enabled: queryReady,
-    // Turning a page keeps the current one on screen, dimmed, until the next arrives.
-    placeholderData: pages.page > 0 || pages.cursor ? keepPreviousData : undefined,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });

@@ -1,5 +1,5 @@
 import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useAssetFocus, type AssetOrigin } from './assetOrigin';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -44,7 +44,7 @@ function Dependents({ items, traced }: { items: AssetNode[]; traced: boolean }) 
   );
 }
 
-function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; timezone: string | undefined }) {
+const Row = memo(function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; timezone: string | undefined }) {
   const { t } = useTranslation(['devices', 'topology']);
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
@@ -103,7 +103,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
       </Td>
     </Tr>
   );
-}
+});
 
 /** The server searches all visible instances. A single page cannot provide global counts or filters. */
 export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
@@ -285,8 +285,8 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
         </section>
       )}
       <section aria-label={t('middleware.regionLabel')} className={`ui-list @container flex flex-col overflow-hidden md:min-h-0 ${hasPager ? 'md:flex-1' : 'md:flex-1'}`}>
-        <div className="ui-list-scroll relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto">
-          {list.isPending || list.isPlaceholderData ? (
+        <div className={`ui-list-scroll relative overflow-x-auto transition-opacity md:min-h-0 md:flex-1 md:overflow-auto ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+          {list.isPending && !data ? (
             <SkeletonRows rows={4} />
           ) : list.isError && !data ? (
             <EmptyState tone="bad" title={t('middleware.loadFailed', { reason: list.error.message })} action={<Button size="sm" onClick={() => void list.refetch()}>{t('list.retry')}</Button>} />

@@ -771,7 +771,7 @@ html.report-print-active body {
 }
 
 .report-doc tbody tr:nth-child(even) {
-  background: rgba(248, 250, 252, 0.75);
+  background: var(--rpt-table-zebra);
 }
 
 .report-doc tbody tr:last-child {
@@ -970,7 +970,7 @@ html.report-print-active body {
   background: var(--rpt-surface-white);
   color: var(--rpt-ink);
   border: 1px solid var(--rpt-border);
-  box-shadow: 0 8px 32px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 32px color-mix(in srgb, var(--rpt-ink) 8%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;

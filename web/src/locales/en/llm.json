@@ -323,61 +323,15 @@
     "malformed_rerank": "The reply is not a valid rerank result"
   },
   "usage": {
-    "title": "Usage & Performance",
     "summaryTitle": "14-day model usage summary",
     "openDashboard": "Open full dashboard",
-    "rangeLabel": "Time range",
-    "days": "{{count}}d",
-    "collapse": "Collapse usage and performance",
-    "expand": "Expand usage and performance",
     "loading": "Loading usage statistics",
     "failed": "Couldn't load usage statistics",
-    "empty": "No model calls recorded in this period",
-    "trendTitle": "Daily token breakdown & performance",
-    "breakdownTitle": "Breakdown",
-    "overlayLabel": "Overlay metric",
-    "breakdownLabel": "Breakdown dimension",
     "kpi": {
       "tokens": "Total tokens",
       "cacheHit": "Cache hit rate",
       "calls": "Model calls",
-      "errorsRetries": "Errors / Retries",
-      "limitHits": "Limit hits",
-      "latency": "Latency P50 / P95"
-    },
-    "tokens": {
-      "input": "Uncached input",
-      "cacheRead": "Cache read",
-      "cacheWrite": "Cache write",
-      "output": "Output",
-      "thinking": "Thinking"
-    },
-    "metrics": {
-      "cacheHit": "Cache hit rate",
-      "p95": "P95 latency",
-      "errors": "Errors",
-      "retries": "Retries",
-      "limitHits": "Limit hits",
-      "countAxis": "Count"
-    },
-    "overlay": {
-      "cacheHit": "Cache hit",
-      "p95": "P95",
-      "errors": "Errors/Retries"
-    },
-    "tabs": {
-      "model": "By model",
-      "kind": "By kind",
-      "users": "Top users"
-    },
-    "kinds": {
-      "chat": "Chat",
-      "investigation": "Investigation",
-      "workflow": "Workflow",
-      "compaction": "Compaction"
-    },
-    "modelDetail": "Calls {{calls}} · Errors {{errors}} · Cache {{cache}} · P95 {{p95}}",
-    "kindDetail": "Runs {{runs}} · Calls {{calls}} · Limits {{limits}}",
-    "userDetail": "Runs {{runs}} · Tokens {{tokens}}"
+      "errorsRetries": "Errors / Retries"
+    }
   }
 }

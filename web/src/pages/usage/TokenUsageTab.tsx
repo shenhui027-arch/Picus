@@ -7,7 +7,7 @@ import { formatNumber } from '../../lib/format';
 import {
   Badge, buttonClass, Button, ChartSkeleton, EmptyState, HorizontalBarChart, HScrollStrip,
   KpiSparkCard, MatrixHeatmapChart, Pagination, Panel, QuadrantScatterChart, SankeyFlowChart,
-  Segmented, Table, TableScroll, TBody, Td, Th, THead, Tr, TrendComboChart,
+  Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, TrendComboChart,
   type BubblePoint, type HorizontalBarItem, type HorizontalBarSeries, type MatrixHeatmapCell,
   type SankeyLink, type SankeyNode, type TrendAxisOption, type TrendSeries,
 } from '../../ui';
@@ -54,6 +54,12 @@ export function TokenUsageTab({
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('tokens');
   const [leaderSort, setLeaderSort] = useState<LeaderSort>('tokens');
   const [runsOffset, setRunsOffset] = useState(0);
+  const runsResetKey = `${params.days}|${params.tz}|${params.kind}|${params.model}|${params.user}|${params.includeSystem}|${selectedDate}|${sort}`;
+  const [prevRunsResetKey, setPrevRunsResetKey] = useState(runsResetKey);
+  if (prevRunsResetKey !== runsResetKey) {
+    setPrevRunsResetKey(runsResetKey);
+    if (runsOffset !== 0) setRunsOffset(0);
+  }
 
   const dashboard = useUsageDashboard(params);
   const heatmap = useUsageHeatmap(params);
@@ -86,6 +92,7 @@ export function TokenUsageTab({
   const hasCacheWrite = useMemo(() => (data?.daily ?? []).some(p => p.cache_write > 0), [data]);
   const hasThinking = useMemo(() => (data?.daily ?? []).some(p => p.thinking > 0), [data]);
   const hasPricedCost = (data?.costs_by_currency.length ?? 0) > 0;
+  const zeroUsage = totals !== undefined && (totals.total_tokens ?? 0) === 0;
   const costSummary = formatCurrencyList(data?.costs_by_currency);
   const savingsSummary = formatSavingsList(data?.costs_by_currency);
 
@@ -333,7 +340,7 @@ export function TokenUsageTab({
       <KpiSparkCard
         loading={dashboard.isPending}
         label={t('kpi.estimatedCost')}
-        value={hasPricedCost && costSummary ? costSummary : t('kpi.unpriced')}
+        value={hasPricedCost && costSummary ? costSummary : zeroUsage ? '—' : t('kpi.unpriced')}
         footnote={hasPricedCost ? (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             {savingsSummary ? <span>{t('kpi.cacheSavings', { value: savingsSummary })}</span> : null}
@@ -341,7 +348,7 @@ export function TokenUsageTab({
               <span>{t('kpi.coverage', { pct: formatPct(data.pricing_coverage.priced_ratio, 0) })}</span>
             )}
           </span>
-        ) : (
+        ) : zeroUsage ? undefined : (
           <Link to="/settings/models" className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline">
             <Settings2 size={12} aria-hidden />
             <span>{t('kpi.configurePrice')}</span>
@@ -401,14 +408,9 @@ export function TokenUsageTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="lg:hidden">
-        <HScrollStrip aria-label={t('kpi.stripLabel')} className="pb-1">
-          {kpiCards}
-        </HScrollStrip>
-      </div>
-      <div className="hidden gap-3 lg:grid lg:grid-cols-3 xl:grid-cols-6">
+      <HScrollStrip aria-label={t('kpi.stripLabel')} className="pb-1 lg:grid lg:grid-cols-3 lg:gap-3 lg:overflow-visible lg:pb-0 xl:grid-cols-6">
         {kpiCards}
-      </div>
+      </HScrollStrip>
 
       {/* Main full-width trend */}
       <Panel
@@ -430,6 +432,8 @@ export function TokenUsageTab({
         <div className="px-[var(--panel-gutter)] py-4">
           {dashboard.isPending ? (
             <ChartSkeleton variant="bar" height={270} />
+          ) : metric === 'cost' && !hasPricedCost && zeroUsage ? (
+            <EmptyState compact title={t('empty')} />
           ) : metric === 'cost' && !hasPricedCost ? (
             <EmptyState
               compact
@@ -706,7 +710,7 @@ export function TokenUsageTab({
         >
           <div className="max-h-[480px] overflow-auto">
             {runs.isPending ? (
-              <div className="px-[var(--panel-gutter)] py-4"><ChartSkeleton variant="bar" height={240} /></div>
+              <div className="px-[var(--panel-gutter)] py-4"><SkeletonRows rows={6} /></div>
             ) : runs.isError && !runs.data ? (
               <EmptyState compact tone="bad" title={t('runs.failed')}>{runs.error.message}</EmptyState>
             ) : (runs.data?.items.length ?? 0) === 0 ? (

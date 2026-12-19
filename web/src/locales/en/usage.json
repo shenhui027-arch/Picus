@@ -157,7 +157,7 @@
     "colKind": "Kind",
     "colModel": "Model"
   },
-  "scopeFootnote": "Scope (timezone {{tz}}): covers assistant chats, investigations, workflow agent steps, and context compactions. Excludes unlogged calls such as embeddings, rerank, and postmortem drafts. Costs are estimated from current model prices and kept separate by currency; legacy rows without model_id match only on unique name/ID. Errors without structured error_code are excluded from rate-limit counts.",
+  "scopeFootnote": "Scope (timezone {{tz}}): covers assistant chats, investigations, workflow agent steps, and context compactions. Excludes unrecorded calls such as embeddings, rerank, and postmortem drafts. Costs are estimated from current model prices and kept separate by currency; legacy records not linked to a model match only by unique name. Historical errors without a recorded error type are excluded from rate-limit counts.",
   "ai": {
     "failed": "Couldn't load AI investigation analytics",
     "empty": "No investigation data in this period",

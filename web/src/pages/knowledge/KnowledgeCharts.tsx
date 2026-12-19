@@ -269,19 +269,19 @@ export function KnowledgeFlowSankey({
       else if (outcomeKey === 'out:indexed') ensureNode(outcomeKey, t('list.status.indexed'), 'ok');
       else ensureNode(outcomeKey, doc.service, 'info');
 
-      const stKey = `${srcKey}->${typeKey}`;
+      const stKey = `${srcKey}\0${typeKey}`;
       srcToType.set(stKey, (srcToType.get(stKey) ?? 0) + 1);
-      const toKey = `${typeKey}->${outcomeKey}`;
+      const toKey = `${typeKey}\0${outcomeKey}`;
       typeToOutcome.set(toKey, (typeToOutcome.get(toKey) ?? 0) + 1);
     }
 
     const outLinks: SankeyLink[] = [];
     for (const [edge, value] of srcToType) {
-      const [source, target] = edge.split('->');
+      const [source, target] = edge.split('\0');
       outLinks.push({ source, target, value });
     }
     for (const [edge, value] of typeToOutcome) {
-      const [source, target] = edge.split('->');
+      const [source, target] = edge.split('\0');
       outLinks.push({ source, target, value });
     }
     return { nodes: [...nodeMap.values()], links: outLinks };

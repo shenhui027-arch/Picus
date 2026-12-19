@@ -367,10 +367,10 @@ export function GroupOverviewPage({ group }: { group: OverviewGroup }) {
                 />
               ))}
         </nav>
-        {!loading && group === 'observe' && <ObserveDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'assets' && <AssetsDashboard countItems={countItems} changes={changesQuery.data?.items} />}
-        {!loading && group === 'automation' && (
-          <AutomationDashboard countItems={countItems} changes={changesQuery.data?.items} canConfigure={canConfigure} />
+        {group === 'observe' && <ObserveDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} />}
+        {group === 'assets' && <AssetsDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} />}
+        {group === 'automation' && (
+          <AutomationDashboard countItems={countItems} countsPending={loading} changes={changesQuery.data?.items} canConfigure={canConfigure} />
         )}
       </div>
     </PinnedPage>

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
@@ -10,6 +10,33 @@ import {
 import { cx } from '../../ui/cx';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
 import { AuditCharts } from './AuditCharts';
+
+const AuditLogRow = memo(function AuditLogRow({
+  row,
+  selected,
+  timezone,
+  onSelect,
+}: {
+  row: AuditRow;
+  selected: boolean;
+  timezone: string | undefined;
+  onSelect: (row: AuditRow) => void;
+}) {
+  return (
+    <Tr
+      selected={selected}
+      onClick={() => onSelect(row)}
+      data-quiet-focus
+      className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+    >
+      <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
+      <Td className="max-w-0 truncate">{row.actor || null}</Td>
+      <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
+      <Td className="max-w-0 truncate"><AuditTarget target={row.target} /></Td>
+      <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || null}</Td>
+    </Tr>
+  );
+});
 
 /** Settings → audit log: who changed what, from where. Read only. */
 export function AuditSection() {
@@ -33,9 +60,10 @@ export function AuditSection() {
     if (!stale && page > last) setPage(last);
   }, [stale, total, page]);
 
-  const clear = () => { setActor(''); setAction(''); setRange('all'); setPage(1); setCleared(count => count + 1); };
-  const applyActor = (value: string) => { setActor(value); setPage(1); setCleared(count => count + 1); };
-  const applyAction = (value: string) => { setAction(value); setPage(1); setCleared(count => count + 1); };
+  const clear = useCallback(() => { setActor(''); setAction(''); setRange('all'); setPage(1); setCleared(count => count + 1); }, []);
+  const applyActor = useCallback((value: string) => { setActor(value); setPage(1); setCleared(count => count + 1); }, []);
+  const applyAction = useCallback((value: string) => { setAction(value); setPage(1); setCleared(count => count + 1); }, []);
+  const handleSelectRow = useCallback((row: AuditRow) => setOpen(row), []);
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
@@ -80,16 +108,13 @@ export function AuditSection() {
                 </THead>
                 <TBody>
                   {log.data.items.map(row => (
-                    <Tr
-                      key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)}
-                      data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
-                    >
-                      <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
-                      <Td className="max-w-0 truncate">{row.actor || null}</Td>
-                      <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
-                      <Td className="max-w-0 truncate"><AuditTarget target={row.target} /></Td>
-                      <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || null}</Td>
-                    </Tr>
+                    <AuditLogRow
+                      key={row.id}
+                      row={row}
+                      selected={open?.id === row.id}
+                      timezone={timezone}
+                      onSelect={handleSelectRow}
+                    />
                   ))}
                 </TBody>
               </Table>

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,10 +7,10 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, HorizontalBarChart, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
+import { Ago, Badge, ChartSkeleton, gridRow, HorizontalBarChart, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
-import { useApprovalStats, type ActionRequest } from '../actions/api';
+import { useApprovals, useApprovalStats, type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
 import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
@@ -284,7 +284,11 @@ function AutomationActivityPanel({
     ].filter((g): g is { key: string; label: string; value: number | null } => g !== null);
   }, [apprStats.data, hasApprovals, hasInspections, hasWorkflows, inspStats.data, t, wfStats.data]);
 
-  if (dates.length === 0 || series.length === 0) return null;
+  const activityPending = (hasWorkflows && wfStats.isPending && !wfStats.data)
+    || (hasInspections && inspStats.isPending && !inspStats.data)
+    || (hasApprovals && apprStats.isPending && !apprStats.data);
+
+  if (!activityPending && (dates.length === 0 || series.length === 0)) return null;
 
   return (
     <OverviewPanel
@@ -292,7 +296,17 @@ function AutomationActivityPanel({
       className="col-span-full"
       scrollHeight={false}
     >
-      <div className="flex flex-col gap-3 px-4 py-3">
+      {activityPending && dates.length === 0 ? (
+        <div className="flex flex-col gap-3 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-around gap-4 border-b border-panel-2 pb-3">
+            {[hasWorkflows, hasInspections, hasApprovals].filter(Boolean).map((_, idx) => (
+              <span key={idx} className="ui-skeleton size-[96px] rounded-full" />
+            ))}
+          </div>
+          <ChartSkeleton variant="bar" height={185} />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 px-4 py-3">
         {gauges.length > 0 && (
           <div className="flex flex-wrap items-center justify-around gap-4 border-b border-panel-2 pb-3">
             {gauges.map(g => (
@@ -315,15 +329,16 @@ function AutomationActivityPanel({
             ))}
           </div>
         )}
-        <TrendComboChart
-          sourceKey="automation-activity-14d"
-          dates={dates}
-          series={series}
-          yAxis={[{ minInterval: 1 }]}
-          height={185}
-          ariaLabel={t('workflows:charts.trend14d')}
-        />
-      </div>
+          <TrendComboChart
+            sourceKey="automation-activity-14d"
+            dates={dates}
+            series={series}
+            yAxis={[{ minInterval: 1 }]}
+            height={185}
+            ariaLabel={t('workflows:charts.trend14d')}
+          />
+        </div>
+      )}
     </OverviewPanel>
   );
 }
@@ -497,10 +512,12 @@ export function inspectionRunTone(run: NonNullable<InspectionTask['last_run']>):
 
 export function AutomationDashboard({
   countItems,
+  countsPending = false,
   changes,
   canConfigure,
 }: {
   countItems: Record<string, NavCountEntry>;
+  countsPending?: boolean;
   changes: Change[] | null | undefined;
   canConfigure: boolean;
 }) {
@@ -509,19 +526,13 @@ export function AutomationDashboard({
   const actionName = useActionName();
   const auditActionName = useAuditActionName();
 
-  const canCheckApprovals = canConfigure && countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0;
-  const hasApprovals = countItems.approvals?.state === 'ok';
-  const hasWorkflows = countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0;
-  const hasInspections = countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0;
-  const showSkills = countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0;
+  const canCheckApprovals = canConfigure && (countsPending || (countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0));
+  const hasApprovals = countsPending || countItems.approvals?.state === 'ok';
+  const hasWorkflows = countsPending || (countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0);
+  const hasInspections = countsPending || (countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0);
+  const showSkills = countsPending || (countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0);
 
-  const approvalsQuery = useQuery({
-    queryKey: ['actions', 'approvals', 'todo', 1],
-    queryFn: () => api<{ items: ActionRequest[]; total: number; todo_count: number }>('/approvals?scope=todo&page=1&page_size=20'),
-    enabled: canCheckApprovals,
-    placeholderData: keepPreviousData,
-    refetchInterval: 15_000,
-  });
+  const approvalsQuery = useApprovals('todo', 1, 'all', canCheckApprovals);
 
   const { workflowsQuery, inspectionsQuery } = useAutomationLists(hasWorkflows, hasInspections);
 

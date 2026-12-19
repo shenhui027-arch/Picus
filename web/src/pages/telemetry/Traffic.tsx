@@ -31,10 +31,10 @@ export type MetricMarkPoint = {
 function useSeries(query: string, range: TimeRange) {
   const result = useQuery({
     ...rangeQuery(query, range), enabled: !!query, gcTime: 60_000,
-    // Only keep a completed frame during a rolling refresh of the same scope.
+    // Keep the previous completed frame for the same metric query across range changes and rolling refreshes.
     placeholderData: (data, previous) => {
       const key = previous?.queryKey;
-      if (key && key[3] === query && Number(key[5]) - Number(key[4]) === range.end - range.start) return data;
+      if (key && key[3] === query) return data;
     },
   });
   const points = useMemo(() => {

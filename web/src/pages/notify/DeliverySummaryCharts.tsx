@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/api';
 import { dayKey } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
+  ChartSkeleton,
   HorizontalBarChart,
   InteractiveChartFrame,
   LegendItem,
@@ -175,7 +176,7 @@ export function DeliverySummaryCharts({
       }));
   }, [effective?.by_event, t]);
 
-  if (summary.isPending || (summary.isError && !missingApi)) return null;
+  if (summary.isError && !missingApi && !summary.data) return null;
 
   return (
     <div className="border-b border-line px-4 py-3">
@@ -192,7 +193,9 @@ export function DeliverySummaryCharts({
           />
         }
       >
-        {missingApi && !fallback ? (
+        {summary.isPending && !summary.data ? (
+          <ChartSkeleton variant="bar" height={210} />
+        ) : missingApi && !fallback ? (
           <p className="m-0 py-2 text-xs text-muted">{t('summary.unavailable')}</p>
         ) : effective ? (
           effective.total === 0 ? (

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useRef } from 'react';
 import { api, ApiError } from '../../lib/api';
@@ -275,6 +275,7 @@ export function useLlmUsage(days: LlmUsageDays, enabled = true) {
     queryKey: [...llmKey, 'usage', days],
     queryFn: () => api<LlmUsageReport>(`/llm/usage?days=${days}`),
     enabled,
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });
@@ -303,7 +304,11 @@ export function useDiscover(providerId: number, enabled: boolean) {
 }
 
 function invalidateLlm(client: QueryClient, withKnowledge = false) {
-  void client.invalidateQueries({ queryKey: llmKey });
+  void client.invalidateQueries({ queryKey: providersKey });
+  void client.invalidateQueries({ queryKey: [...llmKey, 'models'] });
+  void client.invalidateQueries({ queryKey: [...llmKey, 'usage'] });
+  void client.invalidateQueries({ queryKey: [...llmKey, 'embedding'] });
+  void client.invalidateQueries({ queryKey: [...llmKey, 'rerank'] });
   void client.invalidateQueries({ queryKey: ['assistant', 'models'] });
   if (withKnowledge) void client.invalidateQueries({ queryKey: ['knowledge'] });
 }

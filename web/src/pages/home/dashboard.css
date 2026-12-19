@@ -12,13 +12,13 @@
     gap: var(--dash-gap);
     font-variant-numeric: tabular-nums;
   }
-  .dashboard-header, .dashboard-tools, .home-switch, .home-more, .dashboard-label, .dashboard-meta,
-  .dashboard-counts, .dashboard-foot { display: flex; align-items: center; }
+  .dashboard-header, .dashboard-tools, .home-switch, .home-more, .dashboard-meta,
+  .dashboard-foot { display: flex; align-items: center; }
   .dashboard-header, .dashboard-tools { flex-wrap: wrap; gap: 8px 12px; }
   .dashboard-header { justify-content: space-between; }
   .dashboard-header h1 { font-size: 25px; font-weight: 680; line-height: 32px; letter-spacing: -.024em; }
   .home-switch, .home-more, .dashboard-incident, .dashboard-group, .dashboard-foot,
-  .dashboard-table tr, a.dashboard-stat { transition: color var(--motion-fast), background-color var(--motion-fast); }
+  .dashboard-table tr { transition: color var(--motion-fast), background-color var(--motion-fast); }
   .home-switch, .home-more { color: var(--color-muted); gap: 5px; font-size: 12.5px; }
   .home-switch { min-height: 28px; padding-inline: 9px; border: 1px solid var(--color-line); border-radius: 6px; }
   .home-switch b { color: var(--color-accent-fg); }
@@ -31,12 +31,6 @@
     background: var(--color-panel);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-panel);
-  }
-  .dashboard-kpi-strip {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(200px, 1.05fr);
-    gap: var(--dash-gap);
-    align-items: stretch;
   }
   .dashboard-capsules {
     display: flex;
@@ -111,8 +105,8 @@
   .dashboard-group { flex: 1; min-height: min-content; }
   .dashboard-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
   .dashboard-foot { min-height: clamp(40px, 5.45vh, 52px); padding-inline: var(--dash-pad); gap: 8px; font-size: 13px; }
-  :is(.dashboard-incident, .dashboard-foot, .dashboard-group, a.dashboard-stat) { outline-offset: -2px; }
-  :is(.dashboard-incident, .dashboard-table tbody tr, .dashboard-foot, .dashboard-group, a.dashboard-stat, .home-switch):hover { background: var(--color-panel-2); }
+  :is(.dashboard-incident, .dashboard-foot, .dashboard-group) { outline-offset: -2px; }
+  :is(.dashboard-incident, .dashboard-table tbody tr, .dashboard-foot, .dashboard-group, .home-switch):hover { background: var(--color-panel-2); }
 
   /* A site notice and a password banner both reduce the available height. */
   @media (max-height: 810px) {
@@ -173,15 +167,23 @@
 .dashboard-group > span[aria-hidden] { height: 7px; gap: 2px; }
 .dashboard-group span[aria-hidden].size-2 { width: 7px; height: 7px; border-radius: 50%; }
 /* Keep unlayered so display toggling beats HScrollStrip's @layer utilities `flex` class. */
-.dashboard-kpi-scroll { display: none; }
+.dashboard-kpi-strip {
+  display: grid;
+  overflow: visible;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(200px, 1.05fr);
+  gap: var(--dash-gap);
+  align-items: stretch;
+}
+@container dashboard (width < 1160px) {
+  .dashboard-kpi-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @container dashboard (width < 830px) {
-  .dashboard-kpi-strip { display: none; }
-  .dashboard-kpi-scroll { display: flex; padding-bottom: 2px; }
-  .dashboard-kpi-scroll > .dashboard-kpi {
+  .dashboard-kpi-strip { display: flex; overflow-x: auto; padding-bottom: 2px; }
+  .dashboard-kpi-strip > .dashboard-kpi {
     flex: 0 0 min(210px, 72cqi);
     scroll-snap-align: start;
   }
-  .dashboard-kpi-scroll > .dashboard-capsules {
+  .dashboard-kpi-strip > .dashboard-capsules {
     flex: 0 0 min(230px, 78cqi);
     scroll-snap-align: start;
     display: flex;

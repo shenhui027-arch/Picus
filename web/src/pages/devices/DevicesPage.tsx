@@ -233,10 +233,12 @@ function HostList({ origin }: { origin: AssetOrigin }) {
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onUp);
+      handle.removeEventListener('lostpointercapture', onUp);
     };
     handle.addEventListener('pointermove', onMove);
     handle.addEventListener('pointerup', onUp);
     handle.addEventListener('pointercancel', onUp);
+    handle.addEventListener('lostpointercapture', onUp);
   };
 
   const nudgeResize = (event: React.KeyboardEvent<HTMLDivElement>) => {

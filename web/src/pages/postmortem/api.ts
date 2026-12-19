@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 
 export type PostmortemStatus = 'draft' | 'confirmed';
@@ -320,6 +320,7 @@ export function usePostmortemStatuses(incidentIds: number[]) {
       return new Map(result.items.map(item => [item.incident_id, item]));
     },
     enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
     refetchInterval: 15_000,
     retry: false,

@@ -10,11 +10,12 @@ import devices from '../../locales/en/devices.json';
 import home from '../../locales/en/home.json';
 import { TooltipProvider } from '../../ui';
 import { serviceEntriesQuery } from '../devices/api';
-import { identityKey } from '../telemetry/servicesApi';
+import { identityKey, servicePageQuery } from '../telemetry/servicesApi';
 import type { HomeIncidents } from '../home/api';
 import type { Run } from '../inspections/api';
 import { inspectionRunTone } from './AutomationDashboard';
 import { GroupOverviewPage } from './GroupOverviewPage';
+import { observeServiceFilters } from './ObserveDashboard';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 
@@ -107,7 +108,7 @@ it('ranks all services before resolving the visible links, including a low-traff
     }));
     const visible = [items[30], ...items.slice(0, 29)];
     const html = render('observe', { services: { state: 'ok', counts: { total: 31 } } }, 'viewer', client => {
-      client.setQueryData(['telemetry', 'services', 'overview', end - 3600, end], { items, total: items.length, warnings: [] });
+      client.setQueryData(servicePageQuery({ start: end - 3600, end }, observeServiceFilters).queryKey, { items, total: items.length, warnings: [] });
       client.setQueryData(serviceEntriesQuery(visible.map(identityKey)).queryKey, { items: [{ ...items[30], id: 701 }] });
     });
     expect(html).toContain('href="/services/701"');

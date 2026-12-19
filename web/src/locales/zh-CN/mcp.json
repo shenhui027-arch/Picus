@@ -218,7 +218,7 @@
   },
   "stats": {
     "title": "工具调用统计",
-    "prefixHint": "按工具名前缀 {{prefix}}* 匹配统计",
+    "prefixHint": "包含以 {{prefix}} 开头的工具调用",
     "rangeLabel": "统计周期",
     "days": "{{count}} 天",
     "collapse": "收起调用统计",

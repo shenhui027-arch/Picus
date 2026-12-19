@@ -87,6 +87,19 @@ function scopeMapByApp(raw: MapView | undefined, app: number | null): MapView | 
   return { ...raw, systems, components, links, orphans };
 }
 
+function TopologyCanvasSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="absolute inset-0 flex flex-col gap-3 rounded-xl border border-line bg-panel p-4">
+      <div className="flex items-center gap-2 border-b border-line pb-3">
+        <span className="ui-skeleton h-7 w-28 rounded-lg" />
+        <span className="ui-skeleton h-7 w-24 rounded-lg" />
+        <span className="ui-skeleton ml-auto h-7 w-20 rounded-lg" />
+      </div>
+      <div className="ui-skeleton min-h-0 flex-1 rounded-lg" />
+    </div>
+  );
+}
+
 function ArchViewPane({
   selectedId,
   mapQuery,
@@ -113,7 +126,7 @@ function ArchViewPane({
         </div>
       )}
       <div className="relative flex-1 min-h-[420px] lg:min-h-0">
-        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('arch.loading')} />}
+        {mapQuery.isPending && <TopologyCanvasSkeleton label={t('arch.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('arch.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -182,7 +195,7 @@ function FlowViewPane({
         </div>
       )}
       <div className="relative min-h-[420px] flex-1 lg:min-h-0">
-        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('state.loading')} />}
+        {mapQuery.isPending && <TopologyCanvasSkeleton label={t('state.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -254,7 +267,7 @@ function DeployViewPane({
         </div>
       )}
       <div className="relative min-h-[420px] flex-1 lg:min-h-0">
-        {mapQuery.isPending && <EmptyState icon={<Spinner size={20} />} title={t('state.loading')} />}
+        {mapQuery.isPending && <TopologyCanvasSkeleton label={t('state.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
             {mapQuery.error.message}
@@ -377,7 +390,9 @@ export function TopologyPage() {
   const impact = useImpact(selectedId);
   const data = mapQuery.data?.summary;
   useMiddlewareSnapshot(mapQuery.isSuccess && !mapQuery.isPlaceholderData ? data : undefined);
-  usePresenceWatch(data?.presence_cursor);
+  usePresenceWatch(data?.presence_cursor, selectedId);
+
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
 
   const [offlineOpen, setOfflineOpen] = useState(false);
   const waiting = data ? data.offline.nodes + data.offline.edges : 0;
@@ -437,7 +452,7 @@ export function TopologyPage() {
   const run = useRunDiscovery();
   const invalidate = useInvalidateTopology();
   const [watchSince, setWatchSince] = useState<number | null>(null);
-  const discovery = useDiscovery(watchSince !== null);
+  const discovery = useDiscovery(watchSince !== null, watchSince !== null || data?.discovery.running === true || discoveryOpen);
   const wasRunning = useRef(false);
   useEffect(() => {
     const state = discovery.data;
@@ -496,11 +511,24 @@ export function TopologyPage() {
   }, [update, keepView]);
 
   const initialized = useKept(ready || null);
-  if (!initialized) return <p role="status" className="route-wait px-(--page-gutter) py-5 text-[13px] text-muted">{t('common:loading')}</p>;
+  if (!initialized) {
+    return (
+      <div role="status" aria-label={t('common:loading')} className="flex min-h-full flex-col lg:h-full lg:min-h-[640px]">
+        <div className="flex items-center gap-3 px-(--page-gutter) py-4">
+          <span className="ui-skeleton h-7 w-28 rounded-lg" />
+          <span className="ui-skeleton h-8 w-44 rounded-lg" />
+          <span className="ui-skeleton ml-auto h-8 w-36 rounded-lg" />
+        </div>
+        <div className="relative mx-(--page-gutter) mb-4 flex-1">
+          <TopologyCanvasSkeleton label={t('common:loading')} />
+        </div>
+      </div>
+    );
+  }
 
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
-      <Popover>
+      <Popover open={discoveryOpen} onOpenChange={setDiscoveryOpen}>
         <Tooltip content={data.discovery.last_finished_at ? siteTime(data.discovery.last_finished_at, timezone) : ''} disabled={!data.discovery.last_finished_at}>
           <PopoverTrigger asChild>
             <button type="button" className="motion-fast rounded-md px-1 py-0.5 transition-colors hover:bg-panel-2 hover:text-fg">

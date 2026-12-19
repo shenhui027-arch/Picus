@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -201,6 +201,7 @@ export function useAuditSummary(params: { actor: string; action: string; range: 
       if (params.action) query.set('action', params.action);
       return api<AuditSummary>(`/audit/summary?${query}`);
     },
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });
@@ -224,7 +225,7 @@ export function AuditCharts({
   onSelectAction: (value: string) => void;
 }) {
   const { t } = useTranslation('audit');
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const effectiveRange: AuditSummaryRange = range === 'all' ? '30d' : range;
   const query = useAuditSummary({ actor, action, range });
   const isNotFound = query.error instanceof ApiError && query.error.status === 404;

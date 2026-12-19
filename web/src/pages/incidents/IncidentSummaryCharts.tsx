@@ -250,8 +250,10 @@ export function IncidentTrendsStrip({
     ];
   }, [summary.data?.funnel, t]);
 
-  // Silent when initial request is pending with no data yet, or on non-404 errors (list stays primary).
-  if (summary.isPending || (summary.isError && !missingApi)) return null;
+  if (summary.isPending && !summary.data) {
+    return <div role="status" aria-label={t('charts.incidentsTitle')} className="ui-skeleton h-[44px] rounded-[var(--radius-panel)] border border-line" />;
+  }
+  if (summary.isError && !missingApi && !summary.data) return null;
   // Hide empty fallback notice when the list is paginated on an older backend without summary data.
   if (missingApi && !fallback) return null;
 
@@ -460,7 +462,10 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
     [summary.data?.shadow_rules, t],
   );
 
-  if (summary.isPending || summary.isError || missingApi || !summary.data) return null;
+  if (summary.isPending && !summary.data) {
+    return <div role="status" aria-label={t('charts.alertsTitle')} className="ui-skeleton h-[44px] rounded-[var(--radius-panel)] border border-line" />;
+  }
+  if (summary.isError || missingApi || !summary.data) return null;
 
   const hasExtraAnalytics = heatmapCells.length > 0 || flappingPoints.length > 0 || shadowItems.length > 0;
 

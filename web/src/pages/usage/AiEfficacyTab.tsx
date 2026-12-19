@@ -8,7 +8,7 @@ import {
   Button, ChartSkeleton, Donut, EmptyState, HorizontalBarChart, HScrollStrip,
   KpiSparkCard, LegendItem, Panel, QuadrantScatterChart, Table, TableScroll,
   TBody, Td, Th, THead, Tr, TrendComboChart,
-  type BubblePoint, type ChartSegment, type HorizontalBarItem, type Tone, type TrendSeries,
+  type BubblePoint, type ChartSegment, type HorizontalBarItem, type Tone, type TrendAxisOption, type TrendSeries,
 } from '../../ui';
 import {
   formatBytes, formatCompactTokens, formatMs, formatPct, medianOf, shortDateLabel,
@@ -41,17 +41,23 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
 
   const scatter = useMemo(() => {
     const raw = data?.scatter_runs ?? [];
-    const points: BubblePoint[] = raw.map(r => ({
-      key: r.drill_url,
-      label: `#${r.report_id} · ${r.model_name || '—'}`,
-      x: r.steps,
-      y: Math.round(r.duration_ms / 100) / 10,
-      size: Math.max(1, r.total_tokens),
-      tone: RUN_STATUS_TONE[r.status] ?? 'neutral',
-      detail: `${formatCompactTokens(r.total_tokens)} · ${r.tool_calls} ${t('ai.toolsUnit')} · ${t(`ai.rca.${r.rca_agreement || 'uncompared'}`)}`,
-    }));
+    const drillByKey = new Map<string, string>();
+    const points: BubblePoint[] = raw.map(r => {
+      const key = String(r.report_id);
+      if (r.drill_url) drillByKey.set(key, r.drill_url);
+      return {
+        key,
+        label: `#${r.report_id} · ${r.model_name || '—'}`,
+        x: r.steps,
+        y: Math.round(r.duration_ms / 100) / 10,
+        size: Math.max(1, r.total_tokens),
+        tone: RUN_STATUS_TONE[r.status] ?? 'neutral',
+        detail: `${formatCompactTokens(r.total_tokens)} · ${r.tool_calls} ${t('ai.toolsUnit')} · ${t(`ai.rca.${r.rca_agreement || 'uncompared'}`)}`,
+      };
+    });
     return {
       points,
+      drillByKey,
       xThreshold: points.length > 0 ? medianOf(points.map(p => p.x)) : 5,
       yThreshold: points.length > 0 ? medianOf(points.map(p => p.y)) : 30,
     };
@@ -89,6 +95,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   ), [data, t]);
 
   const feedbackDates = useMemo(() => (data?.feedback_daily ?? []).map(p => shortDateLabel(p.date)), [data]);
+  const contextYAxis = useMemo<[TrendAxisOption]>(() => [{ name: 'Bytes', minInterval: 1, formatLabel: formatBytes }], []);
+  const feedbackYAxis = useMemo<[TrendAxisOption]>(() => [{ name: t('metrics.countAxis'), minInterval: 1 }], [t]);
   const feedbackSeries = useMemo<TrendSeries[]>(() => {
     const rows = data?.feedback_daily ?? [];
     return [
@@ -131,7 +139,11 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
         value={totals?.limit_or_fail_rate != null ? totals.limit_or_fail_rate * 100 : null}
         unit="%"
         formatValue={v => v.toFixed(1).replace(/\.0$/, '')}
-        visual={{ kind: 'bar', ratio: totals?.limit_or_fail_rate != null ? totals.limit_or_fail_rate * 100 : null, tone: (totals?.limit_or_fail_rate ?? 0) > 0.15 ? 'bad' : 'warn' }}
+        visual={{
+          kind: 'bar',
+          ratio: totals?.limit_or_fail_rate ?? null,
+          tone: (totals?.limit_or_fail_rate ?? 0) === 0 ? 'ok' : (totals?.limit_or_fail_rate ?? 0) > 0.15 ? 'bad' : 'warn',
+        }}
         footnote={totals ? `${t('ai.kpi.failedCount', { count: totals.failed })} · ${t('ai.kpi.limitCount', { count: totals.limit_hits })}` : undefined}
         className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
@@ -182,14 +194,9 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
         <p className="m-0 text-xs text-muted">{t('ai.clampedNotice')}</p>
       )}
 
-      <div className="lg:hidden">
-        <HScrollStrip aria-label={t('ai.kpi.stripLabel')} className="pb-1">
-          {kpiCards}
-        </HScrollStrip>
-      </div>
-      <div className="hidden gap-3 lg:grid lg:grid-cols-3 xl:grid-cols-6">
+      <HScrollStrip aria-label={t('ai.kpi.stripLabel')} className="pb-1 lg:grid lg:grid-cols-3 lg:gap-3 lg:overflow-visible lg:pb-0 xl:grid-cols-6">
         {kpiCards}
-      </div>
+      </HScrollStrip>
 
       {/* Scatter + Context Parts */}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -217,7 +224,10 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
                 height={280}
                 ariaLabel={t('ai.scatter.title')}
                 emptyText={t('ai.empty')}
-                onPointClick={drillUrl => { if (drillUrl) void navigate(drillUrl); }}
+                onPointClick={key => {
+                  const drillUrl = scatter.drillByKey.get(key);
+                  if (drillUrl) void navigate(drillUrl);
+                }}
               />
             )}
           </div>
@@ -232,7 +242,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
                 sourceKey={`ai-context-${days}`}
                 dates={contextDates}
                 series={contextSeries}
-                yAxis={[{ name: 'Bytes', minInterval: 1, formatLabel: formatBytes }]}
+                yAxis={contextYAxis}
                 height={280}
                 ariaLabel={t('ai.context.title')}
                 emptyText={t('ai.empty')}
@@ -338,7 +348,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
                 sourceKey={`ai-feedback-${days}`}
                 dates={feedbackDates}
                 series={feedbackSeries}
-                yAxis={[{ name: t('metrics.countAxis'), minInterval: 1 }]}
+                yAxis={feedbackYAxis}
                 height={220}
                 ariaLabel={t('ai.feedback.title')}
                 emptyText={t('ai.empty')}

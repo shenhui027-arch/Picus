@@ -218,7 +218,7 @@
   },
   "stats": {
     "title": "工具呼叫統計",
-    "prefixHint": "按工具名字首 {{prefix}}* 匹配統計",
+    "prefixHint": "包含以 {{prefix}} 開頭的工具呼叫",
     "rangeLabel": "統計週期",
     "days": "{{count}} 天",
     "collapse": "收起呼叫統計",

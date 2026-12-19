@@ -223,7 +223,7 @@
   },
   "stats": {
     "title": "Tool call analytics",
-    "prefixHint": "Matched by tool name prefix {{prefix}}*",
+    "prefixHint": "Includes tool calls starting with {{prefix}}",
     "rangeLabel": "Time range",
     "days": "{{count}}d",
     "collapse": "Collapse tool analytics",

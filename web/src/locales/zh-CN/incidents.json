@@ -591,7 +591,7 @@
     "collapse": "收起趋势",
     "funnel": {
       "title": "告警降噪漏斗",
-      "generations": "原始告警世代",
+      "generations": "原始告警触发",
       "cycles": "告警周期",
       "incidents": "独立事件",
       "faultGroups": "故障组",

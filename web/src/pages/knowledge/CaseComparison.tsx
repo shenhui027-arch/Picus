@@ -4,6 +4,7 @@ import { usePageDetail } from '../reports/api';
 import { investigationVerdictKey, useEvidenceFinding, usePageLabels } from '../reports/labels';
 import { ReportVersionSelect } from '../reports/ReportVersionSelect';
 import type { EvidenceBlockData, PageSummary } from '../reports/types';
+import { SkeletonRows } from '../../ui';
 import { actionLink } from './common';
 
 /** A case and its source can evolve independently. Never infer a page revision from a document version. */
@@ -35,7 +36,7 @@ export function CaseComparison({ report, version, onChange, returnState }: {
         <ReportVersionSelect latest={report.current_version} value={version} label={tr('detail.versionLabel')}
           onChange={onChange} className="h-8 w-auto max-w-full text-xs" />
       </div>
-      {query.isPending ? <p role="status">{t('common:loading')}</p> : !page || !header ? (
+      {query.isPending ? <SkeletonRows rows={3} label={t('common:loading')} /> : !page || !header ? (
         <p role="status" className="text-muted">
           {t('document.sourceUnavailable')}{' '}
           {query.isError && <button className={actionLink} type="button" onClick={() => void query.refetch()}>{t('retry')}</button>}

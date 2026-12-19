@@ -21,7 +21,15 @@ const kindResource: Record<WorkloadKind, string> = {
 export function OverviewTab({ cluster }: { cluster: Cluster }) {
   const { t } = useTranslation('kube');
   const overview = useOverview(cluster.id);
-  if (overview.isPending) return <OverviewSkeleton />;
+  const namespaceHealth = <NamespacePodHealth cluster={cluster.id} />;
+  if (overview.isPending) {
+    return (
+      <div className="flex flex-col gap-4" aria-label={t('tabs.overview')}>
+        <OverviewSkeleton />
+        {namespaceHealth}
+      </div>
+    );
+  }
   if (overview.isError && !overview.data) {
     return <div className="rounded-[10px] border border-line bg-panel"><ViewError error={overview.error} onRetry={() => void overview.refetch()} /></div>;
   }
@@ -33,7 +41,7 @@ export function OverviewTab({ cluster }: { cluster: Cluster }) {
         <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="xl" />
         <UnhealthyWorkloads data={overview.data} scrollHeight="md" scrollAt="xl" />
       </div>
-      <NamespacePodHealth cluster={cluster.id} />
+      {namespaceHealth}
       <div className="grid gap-4 xl:grid-cols-2">
         <RestartingPods data={overview.data} scrollHeight="lg" scrollAt="xl" />
         <Warnings cluster={cluster.id} data={overview.data} scrollHeight="lg" scrollAt="xl" />

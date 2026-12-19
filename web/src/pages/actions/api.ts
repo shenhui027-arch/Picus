@@ -250,10 +250,11 @@ export function useApprovalStats(days: 14 | 30 = 14, enabled = true) {
 }
 
 /** One page of approvals; every 2 s while a listed request is running, every 15 s otherwise. The previous page stays while the next loads. */
-export function useApprovals(scope: Scope, page: number, type: ApprovalType) {
+export function useApprovals(scope: Scope, page: number, type: ApprovalType, enabled = true) {
   return useQuery({
     queryKey: ['actions', 'approvals', scope, page, type],
     queryFn: () => api<ApprovalList>(`/approvals?scope=${scope}&page=${page}&page_size=${pageSize}${type === 'all' ? '' : `&type=${type}`}`),
+    enabled,
     placeholderData: keepPreviousData,
     refetchInterval: query => (query.state.data?.items.some(fastPoll) ? 2000 : 15_000),
   });

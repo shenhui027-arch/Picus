@@ -529,7 +529,13 @@ function ServiceDirectory({ initial }: { initial: string }) {
           label={t('services.search.label')} placeholder={t('services.search.placeholder')} />
       </div>
       {nodes.isError && <StaleStrip message={t('common.assetLookupFailed')} onRetry={() => void nodes.refetch()} />}
-      {nodes.isPending && <div className="grid place-items-center p-6"><Spinner /></div>}
+      {nodes.isPending && (
+        <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-2.5 p-4">
+          {Array.from({ length: 6 }, (_, idx) => (
+            <span key={idx} className="ui-skeleton h-9 w-full rounded-md" />
+          ))}
+        </div>
+      )}
       {nodes.data && !matched.length && <EmptyState title={t('services.directoryEmpty')} />}
       {matched.slice(offset, offset + size).map(item => (
         <Link key={item.id} to={{ pathname: '/services/' + item.id, search: context.toString() }}
@@ -807,7 +813,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             </>
           }
         />
-          {ready && data && (
+          {(ready || services.isPending) && (
             <>
                 <div className="flex flex-wrap items-center gap-2">
                   <SearchBox
@@ -817,35 +823,45 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
                     onChange={q => update({ q })}
                     className="min-w-0 flex-[1_1_186px] max-w-80"
                   />
-                  <div className="sm:hidden">
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button variant="secondary" size="sm" className="gap-1.5">
-                          <SlidersHorizontal size={13} aria-hidden />
-                          <span>{t('services.filterButton')}</span>
-                          {activeFilterCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-accent-fg" />}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent align="end" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3">
+                  {ready && data ? (
+                    <>
+                      <div className="sm:hidden">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button variant="secondary" size="sm" className="gap-1.5">
+                              <SlidersHorizontal size={13} aria-hidden />
+                              <span>{t('services.filterButton')}</span>
+                              {activeFilterCount > 0 && <span aria-hidden className="size-1.5 rounded-full bg-accent-fg" />}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent align="end" className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3">
+                            {statusChips}
+                            {namespaceFilter}
+                            <div className="border-t border-line pt-2">
+                              <ServiceDrawerButton instrumentation />
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                      <div className="hidden sm:contents">
                         {statusChips}
                         {namespaceFilter}
-                        <div className="border-t border-line pt-2">
-                          <ServiceDrawerButton instrumentation />
-                        </div>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                  <div className="hidden sm:contents">
-                    {statusChips}
-                    {namespaceFilter}
-                  </div>
-                  {snapshot && !services.isError && (
-                    <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
-                      <Pause size={12} aria-hidden />
-                      {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
-                    </span>
+                      </div>
+                      {snapshot && !services.isError && (
+                        <span role="status" className="inline-flex items-center gap-1.5 text-xs tabular-nums text-muted">
+                          <Pause size={12} aria-hidden />
+                          {snapshot === 'create' ? t('services.freezing') : t('services.frozen', { time: formatTime(range.end * 1000, timeZone) })}
+                        </span>
+                      )}
+                      <span className="ml-auto hidden sm:inline-flex"><ServiceDrawerButton instrumentation /></span>
+                    </>
+                  ) : (
+                    <div aria-hidden className="hidden items-center gap-2 sm:flex">
+                      <span className="ui-skeleton h-7 w-20 rounded-full" />
+                      <span className="ui-skeleton h-7 w-24 rounded-full" />
+                      <span className="ui-skeleton h-7 w-28 rounded-md" />
+                    </div>
                   )}
-                  <span className="ml-auto hidden sm:inline-flex"><ServiceDrawerButton instrumentation /></span>
                 </div>
             </>
           )}
@@ -859,9 +875,22 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           <SourceErrorState error={services.error} onRetry={manualRefresh} />
         </Panel>
       ) : services.isPending || !data ? (
-        <Panel>
-          <div className="p-4"><Skeleton height={160} /></div>
-        </Panel>
+        <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3">
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <span className="ui-skeleton h-[116px] rounded-[var(--radius-panel)]" />
+            <span className="ui-skeleton h-[116px] rounded-[var(--radius-panel)]" />
+          </div>
+          <Panel className="px-4 py-3">
+            <Skeleton height={230} />
+          </Panel>
+          <Panel className="p-4">
+            <div className="flex flex-col gap-2.5">
+              {Array.from({ length: 8 }, (_, idx) => (
+                <span key={idx} className="ui-skeleton h-10 w-full rounded-md" />
+              ))}
+            </div>
+          </Panel>
+        </div>
       ) : (
         <>
           {services.isError && <StaleStrip onRetry={manualRefresh} />}

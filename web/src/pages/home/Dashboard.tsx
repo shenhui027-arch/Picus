@@ -176,12 +176,9 @@ function Metrics({
   );
 
   return (
-    <>
-      <div className="dashboard-kpi-strip">{cards}</div>
-      <HScrollStrip aria-label={t('dashboard.loopTitle')} className="dashboard-kpi-scroll">
-        {cards}
-      </HScrollStrip>
-    </>
+    <HScrollStrip aria-label={t('dashboard.loopTitle')} className="dashboard-kpi-strip">
+      {cards}
+    </HScrollStrip>
   );
 }
 
@@ -432,7 +429,6 @@ export function Dashboard() {
   const incidents = useHomeIncidents();
   const incidentSummary = useIncidentSummary(7);
   const changes = useHomeChanges();
-  const changesSummary = useHomeChangesSummary(7, timezone, true);
   const restarts = useRestartSummary(24);
   const securityOverview = useSecurityOverview();
   const components = useComponents();
@@ -444,6 +440,7 @@ export function Dashboard() {
   const page = services.data;
   const config = useTelemetryConfig();
   const traceMetrics = page?.trace_metrics ?? config.data?.trace_metrics;
+  const changesSummary = useHomeChangesSummary(7, timezone, Boolean(timezone) && !traceMetrics && !config.isPending);
   const traffic = useTraffic(range, traceMetrics);
   const ok = components.data?.filter(item => item.status === 'ok').length;
   const total = components.data?.length;
@@ -452,9 +449,10 @@ export function Dashboard() {
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const reload = () => {
     refresh();
-    for (const query of [assets, incidents, incidentSummary, changes, changesSummary, restarts, securityOverview, components, ingest]) {
+    for (const query of [assets, incidents, incidentSummary, changes, restarts, securityOverview, components, ingest]) {
       void query.refetch();
     }
+    if (Boolean(timezone) && !traceMetrics && !config.isPending) void changesSummary.refetch();
     if (config.isError) void config.refetch();
   };
 
@@ -472,7 +470,10 @@ export function Dashboard() {
   const approvalsSource = todo.data?.sources?.find(s => s.name === 'approvals');
   const approvalsCount = approvalsSource?.state === 'ok' ? approvalsSource.total : null;
 
-  const abnormalRestarts = (restarts.data?.objects ?? []).filter(obj => obj.abnormal > 0);
+  const abnormalRestarts = useMemo(
+    () => (restarts.data?.objects ?? []).filter(obj => obj.abnormal > 0),
+    [restarts.data?.objects],
+  );
   const restartsCount = restarts.data ? abnormalRestarts.length : null;
   const firstRestart = abnormalRestarts[0];
   const restartsHref = firstRestart?.last?.incident_id

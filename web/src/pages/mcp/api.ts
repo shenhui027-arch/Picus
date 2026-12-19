@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 export type Transport = 'http' | 'stdio';
@@ -127,6 +127,7 @@ export function useMcpStats(days: McpStatsDays, enabled: boolean) {
     queryKey: ['mcp', 'stats', days],
     queryFn: () => api<McpStats>(`/mcp/stats?days=${days}`),
     enabled,
+    placeholderData: keepPreviousData,
     retry: false,
     staleTime: 30_000,
   });

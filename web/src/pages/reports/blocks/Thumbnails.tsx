@@ -1273,12 +1273,12 @@ function MosaicCellContent({
   if (block.type === 'scorecard') {
     const sc = block.data as ScorecardBlockData;
     const score = sc.score === null || sc.score === undefined ? 0 : Math.round(sc.score);
-    const dims = (sc.dimensions ?? []).slice(0, 3);
+    const dims = (sc.dimensions ?? []).filter(d => d.score !== null && d.score !== undefined && Number.isFinite(d.score)).slice(0, 3);
     return (
       <MosaicRing
         segments={dims.map((d, idx) => ({
           label: t(`scorecard.dimensions.${d.key}`, { defaultValue: d.key }),
-          value: Math.max(1, Math.round(d.score ?? 0)),
+          value: Math.max(0, Math.round(d.score!)),
           color: CAT_COLORS[idx % CAT_COLORS.length],
         }))}
         centerText={sc.score === null || sc.score === undefined ? '—' : String(score)}
@@ -1845,22 +1845,27 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
           <span className="text-[11px] text-dim">{t('scorecard.outOf100')}</span>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-[7px]">
-          {dims.map(dim => (
+          {dims.map(dim => {
+            const hasScore = dim.score !== null && dim.score !== undefined && Number.isFinite(dim.score);
+            return (
             <div key={dim.key} className="flex items-center gap-2 text-[11px] leading-[14px]">
               <span className="w-14 shrink-0 truncate text-dim">
                 {t(`scorecard.dimensions.${dim.key}`, { defaultValue: dim.key })}
               </span>
               <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-line">
-                <span
-                  className="block h-full rounded-full"
-                  style={{
-                    width: `${Math.max(4, Math.min(100, Math.round(dim.score ?? 0)))}%`,
-                    background: CAT_COLORS[0],
-                  }}
-                />
+                {hasScore && (
+                  <span
+                    className="block h-full rounded-full"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Math.round(dim.score!)))}%`,
+                      background: CAT_COLORS[0],
+                    }}
+                  />
+                )}
               </span>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );

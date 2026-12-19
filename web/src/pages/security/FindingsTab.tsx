@@ -1,5 +1,5 @@
 import { BarChart3, ChevronDown, ChevronUp, Siren, SlidersHorizontal } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock, formatNumber, formatPercent } from '../../lib/format';
@@ -20,16 +20,16 @@ const pageSize = 50;
 const searchDebounceMs = 300;
 export const validStatuses: (FindingStatus | 'all')[] = ['open', 'accepted', 'ignored', 'fixed', 'all'];
 
-function FindingRow({
+const FindingRow = memo(function FindingRow({
   finding,
   selected,
   showIncidentColumn,
-  onOpen,
+  onOpenFinding,
 }: {
   finding: Finding;
   selected: boolean;
   showIncidentColumn: boolean;
-  onOpen: () => void;
+  onOpenFinding: (id: number) => void;
 }) {
   const { t } = useTranslation('security');
   const ruleText = useRuleText();
@@ -42,7 +42,7 @@ function FindingRow({
     <Tr
       selected={selected}
       aria-selected={selected}
-      onClick={onOpen}
+      onClick={() => onOpenFinding(finding.id)}
       className={cx('motion-fast transition-colors', finding.status !== 'open' && 'opacity-60')}
     >
       <Td className="w-[1%] whitespace-nowrap">
@@ -93,6 +93,37 @@ function FindingRow({
       )}
     </Tr>
   );
+});
+
+function FindingsSearchInput({
+  q,
+  resetTick,
+  onCommit,
+  label,
+}: {
+  q: string;
+  resetTick: number;
+  onCommit: (trimmed: string) => void;
+  label: string;
+}) {
+  const [draft, setDraft] = useState(q);
+  useEffect(() => {
+    setDraft(q);
+  }, [q, resetTick]);
+  useEffect(() => {
+    if (draft.trim() === q) return;
+    const timer = window.setTimeout(() => onCommit(draft.trim()), searchDebounceMs);
+    return () => window.clearTimeout(timer);
+  }, [draft, q, onCommit]);
+  return (
+    <SearchBox
+      value={draft}
+      onChange={setDraft}
+      label={label}
+      placeholder={label}
+      className="min-w-[170px] flex-1 sm:max-w-[240px] [&_input]:bg-panel"
+    />
+  );
 }
 
 const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
@@ -130,19 +161,17 @@ export function FindingsTab({
   const ruleText = useRuleText();
   const rules = useRules();
 
-  const [draft, setDraft] = useState(q);
+  const [searchResetTick, setSearchResetTick] = useState(0);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightView, setInsightView] = useState<'matrix' | 'trends'>('matrix');
   const [days, setDays] = useState<14 | 30>(14);
   const stats = useHostSecStats(days);
-  useEffect(() => setDraft(q), [q]);
-  useEffect(() => {
-    if (draft.trim() === q) return;
-    const timer = window.setTimeout(() => {
-      onUpdateParams({ q: draft.trim() || null, page: null }, true);
-    }, searchDebounceMs);
-    return () => window.clearTimeout(timer);
-  }, [draft, q, onUpdateParams]);
+  const commitSearch = useCallback((trimmed: string) => {
+    onUpdateParams({ q: trimmed || null, page: null }, true);
+  }, [onUpdateParams]);
+  const handleOpenFinding = useCallback((id: number) => {
+    onUpdateParams({ finding: String(id) }, true);
+  }, [onUpdateParams]);
 
   const findings = useFindings({
     deviceId: deviceId ?? undefined,
@@ -177,7 +206,7 @@ export function FindingsTab({
   const ruleKnown = !rule || ruleItems.some(item => item.id === rule);
 
   const clearFilters = () => {
-    setDraft('');
+    setSearchResetTick(n => n + 1);
     onUpdateParams({
       status: null,
       category: null,
@@ -260,6 +289,10 @@ export function FindingsTab({
   );
 
   const trendDates = useMemo(() => (stats.data?.daily ?? []).map(p => shortDay(p.date)), [stats.data]);
+  const trendYAxis = useMemo<[{ minInterval: number }, { name: string; minInterval: number }]>(
+    () => [{ minInterval: 1 }, { name: t('charts.openSeries'), minInterval: 1 }],
+    [t],
+  );
   const trendSeries = useMemo<TrendSeries[]>(() => {
     const daily = stats.data?.daily ?? [];
     if (!daily.length) return [];
@@ -510,7 +543,7 @@ export function FindingsTab({
                     ariaLabel={t('charts.dailyTrend')}
                     dates={trendDates}
                     series={trendSeries}
-                    yAxis={[{ minInterval: 1 }, { name: t('charts.openSeries'), minInterval: 1 }]}
+                    yAxis={trendYAxis}
                     height={190}
                   />
                   <HorizontalBarChart
@@ -534,6 +567,8 @@ export function FindingsTab({
         </div>
       )}
     </section>
+  ) : stats.isPending && !stats.data ? (
+    <div role="status" aria-label={t('charts.insights')} className="ui-skeleton h-[46px] shrink-0 rounded-[10px] border border-line" />
   ) : null;
 
   const selectControls = (compact: boolean) => (
@@ -640,12 +675,11 @@ export function FindingsTab({
         onChange={([next]) => onUpdateParams({ status: next, page: null })}
       />
 
-      <SearchBox
-        value={draft}
-        onChange={setDraft}
+      <FindingsSearchInput
+        q={q}
+        resetTick={searchResetTick}
+        onCommit={commitSearch}
         label={t('filters.search')}
-        placeholder={t('filters.search')}
-        className="min-w-[170px] flex-1 sm:max-w-[240px] [&_input]:bg-panel"
       />
 
       <div className="sm:hidden">
@@ -729,7 +763,7 @@ export function FindingsTab({
                         finding={item}
                         selected={item.id === findingId}
                         showIncidentColumn={hasIncidentLinks}
-                        onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
+                        onOpenFinding={handleOpenFinding}
                       />
                     ))}
                   </TBody>

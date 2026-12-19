@@ -154,7 +154,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
   function update(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
-      if (value === '' || value === '1' || (key === 'status' && value === defaultStatus) || (key === 'view' && value === 'incidents')) next.delete(key);
+      if (value === '' || (key === 'page' && value === '1') || (key === 'status' && value === defaultStatus) || (key === 'view' && value === 'incidents')) next.delete(key);
       else next.set(key, value);
     }
     if ('view' in changes && changes.view !== 'rules') next.delete('rule');
@@ -503,7 +503,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
           </>
         )}
       >
-        <TabsContent value="incidents" className="@container page-enter !pt-0">
+        <TabsContent value="incidents" className="@container !pt-0">
           <div className="flex flex-col gap-3">
             <IncidentTrendsStrip
               groups={listed?.items}
@@ -567,7 +567,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             )}
           </div>
         </TabsContent>
-        <TabsContent value="alerts" className="@container page-enter !pt-0">
+        <TabsContent value="alerts" className="@container !pt-0">
           <div className="flex flex-col gap-3">
             <AlertStormStrip />
             <section className="ui-list overflow-x-auto">
@@ -604,7 +604,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             )}
           </div>
         </TabsContent>
-        <TabsContent value="actions" className="@container page-enter !pt-0">
+        <TabsContent value="actions" className="@container !pt-0">
           {isActions && (mine && !username
             ? <EmptyState title={tReview('followUps.noIdentity')} action={
               <Button size="sm" onClick={resetActions}>{t('list.reset')}</Button>
@@ -612,28 +612,28 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
             : <ActionItemsTable query={actions} status={actionStatus} filtered={!!(actionStatus || owner || service || dateFrom || dateTo)}
               returnRow={returnRow} reset={resetActions} />)}
         </TabsContent>
-        <TabsContent value="rules" className="page-enter !pt-0">
+        <TabsContent value="rules" className="!pt-0">
           {view === 'rules' && <AlertRulesSection embedded />}
         </TabsContent>
-        <TabsContent value="silences" className="page-enter !pt-0">
+        <TabsContent value="silences" className="!pt-0">
           {view === 'silences' && <SilencesView />}
         </TabsContent>
-        <TabsContent value="policies" className="page-enter !pt-0">
+        <TabsContent value="policies" className="!pt-0">
           {view === 'policies' && <PoliciesView />}
         </TabsContent>
-        <TabsContent value="channels" className="page-enter !pt-0">
+        <TabsContent value="channels" className="!pt-0">
           {view === 'channels' && <ChannelsSection />}
         </TabsContent>
-        <TabsContent value="inhibits" className="page-enter !pt-0">
+        <TabsContent value="inhibits" className="!pt-0">
           {view === 'inhibits' && <InhibitsView />}
         </TabsContent>
-        <TabsContent value="intervals" className="page-enter !pt-0">
+        <TabsContent value="intervals" className="!pt-0">
           {view === 'intervals' && <IntervalsView />}
         </TabsContent>
-        <TabsContent value="fusion" className="page-enter !pt-0">
+        <TabsContent value="fusion" className="!pt-0">
           {view === 'fusion' && <FusionView />}
         </TabsContent>
-        <TabsContent value="investigation" className="page-enter !pt-0">
+        <TabsContent value="investigation" className="!pt-0">
           {view === 'investigation' && <ToolsetsView />}
         </TabsContent>
       </PinnedPage>

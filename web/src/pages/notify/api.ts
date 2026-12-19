@@ -134,6 +134,7 @@ export function useDeliverySummary(days: DeliverySummaryDays, enabled = true) {
     queryKey: ['notify', 'deliveries', 'summary', days],
     queryFn: () => api<DeliverySummary>(`/notify/deliveries/summary?days=${days}`),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 60_000,
     refetchInterval: 60_000,
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,

@@ -12,7 +12,7 @@ import { Ago, Badge, Button, Donut, gridRow, HorizontalBarChart, LegendItem, Met
 import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
-import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
+import { endpointText, useDevices, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
 import { buildHostResourceBuckets, groupHostPlatforms } from '../devices/resourceBuckets';
 import { currentMetrics, DeviceStatus } from '../devices/status';
@@ -597,23 +597,20 @@ function HostResourcesPanel({ items }: { items: Device[] }) {
 
 export function AssetsDashboard({
   countItems,
+  countsPending = false,
   changes,
 }: {
   countItems: Record<string, NavCountEntry>;
+  countsPending?: boolean;
   changes: Change[] | null | undefined;
 }) {
   // Every namespace the panels below use loads here, in one wait: a panel suspending on its own words can freeze a cold load.
   useTranslation(['common', 'home', 'topology', 'security', 'devices', ...allRuleNamespaces]);
-  const hasHosts = countItems.devices?.state === 'ok' && (countItems.devices.counts?.hosts ?? 0) > 0;
-  const hasMiddleware = countItems.devices?.state === 'ok' && (countItems.devices.counts?.middleware ?? 0) > 0;
-  const hasSecurity = countItems.security?.state === 'ok' && (countItems.security.counts?.total ?? 0) > 0;
+  const hasHosts = countsPending || (countItems.devices?.state === 'ok' && (countItems.devices.counts?.hosts ?? 0) > 0);
+  const hasMiddleware = countsPending || (countItems.devices?.state === 'ok' && (countItems.devices.counts?.middleware ?? 0) > 0);
+  const hasSecurity = countsPending || (countItems.security?.state === 'ok' && (countItems.security.counts?.total ?? 0) > 0);
 
-  const devicesQuery = useQuery({
-    queryKey: ['devices'],
-    queryFn: () => api<{ items: Device[]; total: number }>('/devices'),
-    enabled: hasHosts,
-    refetchInterval: 10_000,
-  });
+  const devicesQuery = useDevices(hasHosts);
   const middlewareQuery = useQuery({
     queryKey: ['assets', 'middleware', 'list', '', 1],
     queryFn: () => api<{ items: MiddlewareInstance[] | null; total: number }>('/assets/middleware?page=1&page_size=50'),
