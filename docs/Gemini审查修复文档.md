@@ -271,3 +271,42 @@
 - `pnpm build`（含 `i18n-zh-tw.mjs --check`、`tsc --noEmit`、`vite build`）：**通过**（`1.83s`，**0 条分包警告**）。
 - `pnpm test`：**`162 passed (162)` 个测试文件 / `915 passed (915)` 个用例全部通过**。
 - 随后打包升级 `192.168.10.101:5280` 至 `0.1.4-rc.39.7` 并进行实景双主题视觉核验。
+
+---
+
+## 11. 全站下滑排版与卡片信息密度深度整改（`0.1.4-rc.39.8`）
+
+基于 6 路蜂群只读审计与实机 `1440×900` 滚动截图测量，派发 5 路文件零重叠的并行蜂群完成全站 123 个文件的下滑排版整改（`+4212 / -3187` 行，零冲突合入 `fix/gemini-audit-polish`，未触碰 `AGENTS.md`、`SkillListPage.tsx`、`exportTheme.ts`、`vite.config.ts` 及共享 locale 文件）。
+
+### 11.1 五大系统性根因与分域修复提交
+
+1. **服务详情、可观测与拓扑域（`1fc1ede6`，18 文件）**
+   - `/services/:id`：移除底部独立 `RunsOn` 孤立卡，将「运行位置」（`0` 静音提示 / `1–2` 可点状态芯片 / `3+` 优先异常与 `+{N}` Popover 搜索列表）与「所属应用」并入顶部 `AssetHeader.metadata`；精简 `ServiceMetadata` 去重并重排双列为 `items-start`（左列 `RelatedIncidents` + `Changes(scrollHeight="md" scrollAt="max")`，右列 `ServiceMetadata` + `RestartsPanel`）；`ResourceTrends` 移至 `ServiceLatencyGrid` 之后，按 `1024` 幂次缩放内存 Y 轴消除 `29/57/86 MB` 怪刻度并在无采集时收敛为单行静音提示。
+   - 依赖与 APM：`ServiceDependenciesTab` 双卡改 `scrollAt="max"` + `items-start`；`ServiceLatencyGrid` 改容器查询 `@[760px]:grid-cols-2 items-start`；`endpoints`/`instances` 表格限高 `560px` + sticky 表头；`FlamegraphPanel` 移除嵌套 `<Panel>` 并限高；`TimeSeriesChart` 移除未悬停空行占位。
+   - 可观测、探索与拓扑：`/observe` 无活跃事件但有变更时收为单行提示，无流量 `FleetTrafficPanel` 收为单行条，散点 `<3` 点默认折叠；`/services` 摘要网格 `items-start`、`ServiceComponents` 改 `gap-px bg-line`、表头 sticky；`/explore` 日志展开分析区限高并放开外层滚动避免裁切 `LogTable` 与 `Pager`，追踪 `failures` 上移至顶部并加 sticky 工具栏/标尺、取消短 Trace 强制拉伸、Span 属性与日志限高；指标网格 `items-start`、`DialectsView` sticky 侧栏限高；拓扑 `NodePanel` 跳转链接上移为快捷栏、`Relations` 限高 `320px`，`<lg` 检查器 `65vh`、`DeployView` 取消绝对定位锁高。
+
+2. **自动化、工作流、巡检、审批、变更技能、MCP 与终端域（`3222fc93`，19 文件）**
+   - `/automation`：`AutomationActivityPanel` 与 `SkillsShowcasePanel` 移出 `.overview-grid`（仪表与趋势并排、去除重复分类条图），仅待审批与时间线参与双列并传 `scrollHeight="md"`，消除奇偶错位造成的 `44%×1100px` 右侧空洞。
+   - `/mcp`、`/workflows`、`/inspections`、`/approvals`：无服务或 `0` 调用隐藏 `McpStatsPanel`，有数据时默认折叠并在标题栏呈 KPI 摘要，表格补 `overflow-x-auto`；工作流与巡检/审批统计默认折叠、按有效图数动态设 1/2 列、去除重复指标与 `0` 样本空徽标；`ReportDrawer` 稀疏样本隐藏热力图/趋势图。
+   - `/change-skills`、`/changes/:id`、`/terminal`：运行列表空态取消强制 `fill`，统计区移出滚卡外并默认折叠；详情元信息与 `archive_note`/`record.note` 合并入页头，`PlanTab` 合并为紧凑概览卡，`EvidenceCompareTab` 双列独立滚动与 sticky 联动条；`/changes/:id` 单窗口收进页头、多窗口左栏 sticky；`/change-skills/runs/:id` `precheck_failed` 时预检前置；`ReplayPage` 单终端无传输无变更默认收起 320px 侧栏；`SessionsPage` 无传输单列并移除底部冗余汇总条。
+
+3. **共享 `OverviewPanel`/`RestartsPanel`、资产、主机、中间件、K8s 与安全域（`da9e2aad`，25 文件）**
+   - 共享基础：`OverviewPanel` 新增可选 `scrollAt` 并默认映射为 `max`（取消固定 `lg:h-[416px]` 下限）；`overview.css` 移除 `.overview-automation > section` 对 `max-height` 的覆盖并适配 `.overview-observe-services` `620px` 滚窗；`RestartsPanel` 列表外包 `<ScrollFade className="max-h-[320px]">` 并取消 0 重启自动 `open`。
+   - `/assets`、主机与中间件：将底部 1 行 `HostResourcesPanel` 合并入 `HostsOverviewPanel` 副栏；`/devices/hosts/:id` 概览无容器时不再渲染底部全宽孤卡，有容器默认折叠图表且表限高 `420px`，`activity` Tab 改 `5fr:7fr` 且 `ChangesPanel` 限高，`DisksSection` 默认 6 行折叠；`MiddlewareDetail` 上移元信息入页头、去双重 `<Panel>` 包裹、`Dependents` 限高/收敛。
+   - K8s 与安全：`kube/OverviewTab` 4 卡改 `scrollAt="max"`、去重复柱图并将 `RestartingPods + Warnings` 上移；`kube/EventsTab` 统计默认折叠；`kube/NetworkTab` 增加 `Segmented` 切换；`KubeDrawer` 双列 `DetailGrid`、`Events` 前置、`PodRows` 10 行限高；`/security` 合规分与趋势开关并入顶栏去重，主表 `md:min-h-[320px]` 防止被折叠/展开区压至 `0px`，抽屉证据与基线限高 `280px`。
+
+4. **用量与效能、知识中心、AI 助手与全部设置 14 子页（`89e6e3e8`，40 文件）**
+   - `/usage`：`QuadrantScatterChart` 增加窄带保护（`< 22%` 隐藏上方挤压象限角标并将阈值线标签翻至 `insideEndBottom`）与单点 X 轴对称留白，消除单模型 `90.8%` 角标与虚线碰撞；左排行卡改卡片头 `Segmented`「图表/明细」切换，与右象限卡天然等高；`Top Runs` 去除 `max-h-[440px]` 嵌套滚动；全零态收敛为单张空态卡。
+   - `/knowledge`：去除 RAG 卡 `justify-between`（消除 `125px` 中部空洞）并加 `lg:items-start`，`recentCount` 收敛至 `6`；删除桑基图/树图重复标题，`links.length < 2` 桑基图退化为单行摘要；列表剥离 1 行统计条边框、`VectorIndexPanel` ready 态默认折叠；`DocumentLinks` 并入正文卡底部；`CaseComparison` sticky；仓库表补非管理员信息并收拢管理员操作；`SymbolsPane` 无图谱时隐藏。
+   - `/assistant` 与全部 14 设置子页：`MarkdownBlocks`/`PageCard` 改容器查询 `@min-[30rem]`/`@min-[34rem]`；设置页全部 7 项 P0（`CapabilitiesPanel` `max`+`items-start`、`AuditSection`/`AuditCharts` 开关移入标题栏与 `Segmented` 热力图、`ModelsSection` 合并默认/检索并压单行用量条去 `min-h-[480px]`、`BotsSection` 改单卡顶部 3-Tab 去 `min-h-[480px]`、`DiscoverySection` 发现状态前置且厂商表 `scrollHeight="md"`、`EdgeSection` 移除底部 1 行机器数孤卡、`AccountSection` 语言合并入账号卡）及 6 项 P1（`About`/`APITokens`/`Auto`/`SiteNotes`/`Redaction`/`Clusters`）全部收口。
+
+5. **首页、监控模式、事件详情、复盘、告警规则与报告域（`0dcf98d7`，21 文件）**
+   - 首页与监控：`Dashboard` 锁定第 3/4 行高度上界切断 `fr` 级联放大，`PulseFallbackChart` 自适应高度；`Watch` 改自然流式下滑、窄列 `ChangesPanel` 默认折叠趋势、`ComponentsStrip` 改紧凑芯片条。
+   - 事件与复盘：无影响面时 `GroupImpact` 收为单行弱提示，`HistoryDisclosure` 仅在有历史时渲染，右栏去除嵌套 `max-h` 双滚动并收紧空告警与摘要/标签；复盘空处置隐藏，右栏 `lg:sticky lg:top-4`；事件/告警摘要图与行动项按可见数动态设列。
+   - 规则与报告：`ReportPanel` 未调查/`skipped` 收为单行横幅、次级非降级图双列；`RuleDetail` 隐藏空段合并元信息；`dashLayout.ts` 图表流与行平衡校验接入 `metrics.measured` 防止 `48px` 降级图与常规图同行拉伸；`ReportDiffPage` 纯增/删改单列全宽；`gallery.css` 收窄预览列并在全无图页收起该列。
+
+### 11.2 验证记录
+- `pnpm build`（含 `i18n-zh-tw.mjs --check`、`tsc --noEmit`、`vite build`）：**通过**（`1.77s`，**0 条动态导入警告**，`index-q5jPB4-t.js` 保持 `289.50 kB`，`Empty ECharts chunks: 0`）。
+- `pnpm test`：**`162 passed (162)` 个测试文件 / `916 passed (916)` 个用例全部通过**（`31.83s`）。
+- 新增行色彩扫描：全 5 路提交无硬编码 `#hex` / `rgb()` / `hsl()`。
+- 下一步：打包升级 `192.168.10.101:5280` 至 `0.1.4-rc.39.8` 并完成真机浏览器下滑截图复验。
