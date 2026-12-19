@@ -127,6 +127,7 @@ function HostsOverviewPanel({
 
   return (
     <OverviewPanel
+      scrollHeight="lg"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -234,6 +235,7 @@ function SecurityFindingsPanel({
 
   return (
     <OverviewPanel
+      scrollHeight="lg"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -332,6 +334,7 @@ function MiddlewareOverviewPanel({
 
   return (
     <OverviewPanel
+      scrollHeight="lg"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -407,7 +410,7 @@ function AssetChangesPanel({
   const role = useMe().data?.role;
 
   return (
-    <OverviewPanel title={t('common:overview.dashboard.recentAssetChanges')}>
+    <OverviewPanel scrollHeight="lg" title={t('common:overview.dashboard.recentAssetChanges')}>
       <ul className="py-1.5">
         {changes.map(change => {
           const to = changeTarget(change, role);

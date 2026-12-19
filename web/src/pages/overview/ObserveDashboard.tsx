@@ -183,6 +183,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
       )}
       <OverviewPanel
         className="overview-observe-services"
+        scrollHeight="lg"
         loading={services.isPending}
         error={services.isError}
         empty={!sorted.length}
