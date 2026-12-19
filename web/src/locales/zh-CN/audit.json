@@ -298,5 +298,20 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能"
+  },
+  "summary": {
+    "title": "操作分布与趋势",
+    "collapse": "收起审计统计",
+    "expand": "展开审计统计",
+    "histogramTitle": "按模块操作频率",
+    "topActors": "高频操作者",
+    "topActions": "高频动作",
+    "topSources": "高频来源地址",
+    "clickToFilter": "点击筛选",
+    "otherModule": "其他模块",
+    "empty": "当前范围内暂无审计记录",
+    "allUses30d": "图表窗口：最近 30 天",
+    "localFallback": "基于当前已加载全部记录本地汇总",
+    "truncated": "共 {{total}} 条，图表仅统计最近 50,000 条"
   }
 }

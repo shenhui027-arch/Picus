@@ -220,5 +220,34 @@
     "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
     "server_disabled": "This server is disabled. Enable it before connecting.",
     "unauthorized": "Missing or invalid access token"
+  },
+  "stats": {
+    "title": "Tool call analytics",
+    "prefixHint": "Matched by tool name prefix {{prefix}}*",
+    "rangeLabel": "Time range",
+    "days": "{{count}}d",
+    "collapse": "Collapse tool analytics",
+    "expand": "Expand tool analytics",
+    "loading": "Loading tool statistics",
+    "failed": "Couldn't load tool statistics",
+    "empty": "No tool calls matching {{prefix}}* in this period",
+    "trendTitle": "Daily call outcomes",
+    "topToolsTitle": "Top 10 tools",
+    "metricLabel": "Metric",
+    "noLatency": "No completed call latency data yet",
+    "kpi": {
+      "calls": "Total calls",
+      "tools": "Distinct tools"
+    },
+    "status": {
+      "ok": "OK",
+      "error": "Error",
+      "denied": "Denied"
+    },
+    "metric": {
+      "calls": "Calls",
+      "p95": "P95 latency"
+    },
+    "toolDetail": "Calls {{calls}} · Errors {{errors}} · Avg {{avg}} · P95 {{p95}}"
   }
 }

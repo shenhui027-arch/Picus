@@ -298,5 +298,20 @@
     "llm_model": "Model",
     "skill": "Skill",
     "skills": "Skill"
+  },
+  "summary": {
+    "title": "Activity & distribution",
+    "collapse": "Collapse audit summary",
+    "expand": "Expand audit summary",
+    "histogramTitle": "Actions by module",
+    "topActors": "Top actors",
+    "topActions": "Top actions",
+    "topSources": "Top sources",
+    "clickToFilter": "Click to filter",
+    "otherModule": "Other",
+    "empty": "No audit entries in this window",
+    "allUses30d": "Chart window: last 30 days",
+    "localFallback": "Aggregated locally from all loaded rows",
+    "truncated": "{{total}} total; chart summarizes latest 50,000 entries"
   }
 }

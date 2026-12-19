@@ -85,6 +85,53 @@ export function useServers(enabled: boolean) {
   return useQuery({ queryKey: ['mcp', 'servers'], queryFn: () => api<McpServerList>('/mcp/servers'), enabled, retry: false });
 }
 
+export type McpStatsDays = 7 | 14 | 30;
+export const mcpStatsDaysOptions: McpStatsDays[] = [7, 14, 30];
+
+export interface McpStatsTotals {
+  calls: number;
+  ok: number;
+  error: number;
+  denied: number;
+  distinct_tools: number;
+}
+
+export interface McpStatsDaily {
+  date: string;
+  ok: number;
+  error: number;
+  denied: number;
+  total: number;
+}
+
+export interface McpTopTool {
+  name: string;
+  calls: number;
+  errors: number;
+  denied: number;
+  avg_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface McpStats {
+  days: number;
+  matched_by: 'name_prefix';
+  prefix: string;
+  totals: McpStatsTotals;
+  daily: McpStatsDaily[];
+  top_tools: McpTopTool[];
+}
+
+export function useMcpStats(days: McpStatsDays, enabled: boolean) {
+  return useQuery({
+    queryKey: ['mcp', 'stats', days],
+    queryFn: () => api<McpStats>(`/mcp/stats?days=${days}`),
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
 export function useServerTools(serverID: number | null) {
   return useQuery({
     queryKey: ['mcp', 'tools', serverID],

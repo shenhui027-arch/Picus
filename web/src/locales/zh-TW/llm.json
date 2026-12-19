@@ -300,5 +300,61 @@
     "rejected": "請求被拒絕（{{status}}）",
     "malformed": "返回的內容不是向量",
     "malformed_rerank": "返回的重排結果格式不正確"
+  },
+  "usage": {
+    "title": "用量與效能",
+    "rangeLabel": "統計週期",
+    "days": "{{count}} 天",
+    "collapse": "收起用量與效能",
+    "expand": "展開用量與效能",
+    "loading": "正在讀取用量統計",
+    "failed": "用量統計讀取失敗",
+    "empty": "當前週期內暫無模型呼叫記錄",
+    "trendTitle": "每日 Token 構成與效能",
+    "breakdownTitle": "用量分佈",
+    "overlayLabel": "疊加指標",
+    "breakdownLabel": "分佈維度",
+    "kpi": {
+      "tokens": "總 Token",
+      "cacheHit": "快取命中率",
+      "calls": "模型呼叫",
+      "errorsRetries": "錯誤 / 重試",
+      "limitHits": "觸達上限",
+      "latency": "延遲 P50 / P95"
+    },
+    "tokens": {
+      "input": "未快取輸入",
+      "cacheRead": "快取讀取",
+      "cacheWrite": "快取寫入",
+      "output": "輸出",
+      "thinking": "思考"
+    },
+    "metrics": {
+      "cacheHit": "快取命中率",
+      "p95": "P95 延遲",
+      "errors": "錯誤",
+      "retries": "重試",
+      "limitHits": "觸達上限",
+      "countAxis": "次數"
+    },
+    "overlay": {
+      "cacheHit": "命中率",
+      "p95": "P95",
+      "errors": "錯誤/重試"
+    },
+    "tabs": {
+      "model": "按模型",
+      "kind": "按類型",
+      "users": "按使用者"
+    },
+    "kinds": {
+      "chat": "對話",
+      "investigation": "事件調查",
+      "workflow": "工作流",
+      "compaction": "上下文壓縮"
+    },
+    "modelDetail": "呼叫 {{calls}} · 錯誤 {{errors}} · 快取 {{cache}} · P95 {{p95}}",
+    "kindDetail": "執行 {{runs}} · 呼叫 {{calls}} · 上限 {{limits}}",
+    "userDetail": "執行 {{runs}} · Token {{tokens}}"
   }
 }

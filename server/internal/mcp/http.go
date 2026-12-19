@@ -79,6 +79,7 @@ var (
 // Register adds the admin routes and the public MCP endpoint.
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/mcp/servers", "admin", m.listServers)
+	r.Handle("GET /api/v1/mcp/stats", "admin", m.statsHandler)
 	r.Handle("POST /api/v1/mcp/servers", "admin", m.createServer)
 	r.Handle("PUT /api/v1/mcp/servers/{id}", "admin", m.updateServer)
 	r.Handle("DELETE /api/v1/mcp/servers/{id}", "admin", m.deleteServer)

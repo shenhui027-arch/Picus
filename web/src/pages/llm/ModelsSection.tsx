@@ -10,6 +10,7 @@ import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provid
 import { AddProviderDialog } from './dialogs';
 import { ProviderDetail } from './ProviderDetail';
 import { RetrievalBar } from './RetrievalBar';
+import { UsagePanel } from './UsagePanel';
 import { statusOf, type ProviderStatus } from './parts';
 
 const providerDotTone: Record<ProviderStatus, Tone> = {
@@ -57,6 +58,7 @@ function ProvidersView() {
     <div className="@container flex max-w-[1120px] flex-col gap-4">
       <DefaultsBar items={items} defaults={defaults} />
       <RetrievalBar items={items} />
+      <UsagePanel isAdmin />
       {selected ? (
         <div className="grid overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:min-h-[480px] @2xl:max-h-[max(480px,68dvh)] @2xl:grid-cols-[232px_minmax(0,1fr)]">
           <ProviderList items={items} selectedId={selected.id} onSelect={select} onAdd={() => setAdding(true)} />
@@ -272,6 +274,7 @@ function ReadOnlyView() {
           </ul>
         )}
       </Panel>
+      <UsagePanel isAdmin={false} />
     </div>
   );
 }

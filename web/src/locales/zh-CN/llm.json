@@ -300,5 +300,61 @@
     "rejected": "请求被拒绝（{{status}}）",
     "malformed": "返回的内容不是向量",
     "malformed_rerank": "返回的重排结果格式不正确"
+  },
+  "usage": {
+    "title": "用量与性能",
+    "rangeLabel": "统计周期",
+    "days": "{{count}} 天",
+    "collapse": "收起用量与性能",
+    "expand": "展开用量与性能",
+    "loading": "正在读取用量统计",
+    "failed": "用量统计读取失败",
+    "empty": "当前周期内暂无模型调用记录",
+    "trendTitle": "每日 Token 构成与性能",
+    "breakdownTitle": "用量分布",
+    "overlayLabel": "叠加指标",
+    "breakdownLabel": "分布维度",
+    "kpi": {
+      "tokens": "总 Token",
+      "cacheHit": "缓存命中率",
+      "calls": "模型调用",
+      "errorsRetries": "错误 / 重试",
+      "limitHits": "触达上限",
+      "latency": "延迟 P50 / P95"
+    },
+    "tokens": {
+      "input": "未缓存输入",
+      "cacheRead": "缓存读取",
+      "cacheWrite": "缓存写入",
+      "output": "输出",
+      "thinking": "思考"
+    },
+    "metrics": {
+      "cacheHit": "缓存命中率",
+      "p95": "P95 延迟",
+      "errors": "错误",
+      "retries": "重试",
+      "limitHits": "触达上限",
+      "countAxis": "次数"
+    },
+    "overlay": {
+      "cacheHit": "命中率",
+      "p95": "P95",
+      "errors": "错误/重试"
+    },
+    "tabs": {
+      "model": "按模型",
+      "kind": "按类型",
+      "users": "按用户"
+    },
+    "kinds": {
+      "chat": "对话",
+      "investigation": "事件调查",
+      "workflow": "工作流",
+      "compaction": "上下文压缩"
+    },
+    "modelDetail": "调用 {{calls}} · 错误 {{errors}} · 缓存 {{cache}} · P95 {{p95}}",
+    "kindDetail": "运行 {{runs}} · 调用 {{calls}} · 上限 {{limits}}",
+    "userDetail": "运行 {{runs}} · Token {{tokens}}"
   }
 }

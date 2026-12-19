@@ -9,6 +9,7 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
+import { AuditCharts } from './AuditCharts';
 
 /** Settings → audit log: who changed what, from where. Read only. */
 export function AuditSection() {
@@ -33,9 +34,20 @@ export function AuditSection() {
   }, [stale, total, page]);
 
   const clear = () => { setActor(''); setAction(''); setRange('all'); setPage(1); setCleared(count => count + 1); };
+  const applyActor = (value: string) => { setActor(value); setPage(1); setCleared(count => count + 1); };
+  const applyAction = (value: string) => { setAction(value); setPage(1); setCleared(count => count + 1); };
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
+      <AuditCharts
+        actor={actor}
+        action={action}
+        range={range}
+        rows={log.data?.items ?? []}
+        total={total}
+        onSelectActor={applyActor}
+        onSelectAction={applyAction}
+      />
       <Panel title={<>{t('title')}{log.data && <Count value={total} className="ml-2 font-normal text-dim" />}</>}>
         <div className="grid grid-cols-2 items-center gap-2 border-b border-line px-[var(--panel-gutter)] py-3 sm:flex sm:flex-wrap">
           <PrefixInput key={`actor-${cleared}`} label={t('filter.actor')} value={actor} onCommit={value => { setActor(value); setPage(1); }} />

@@ -165,6 +165,107 @@ export function useChatModels() {
   return useQuery({ queryKey: [...llmKey, 'models'], queryFn: () => api<ChatModelList>('/llm/models'), retry: false });
 }
 
+export type LlmUsageDays = 7 | 14 | 30;
+export const llmUsageDaysOptions: LlmUsageDays[] = [7, 14, 30];
+
+export interface LlmUsageTotals {
+  runs: number;
+  calls: number;
+  errors: number;
+  retries: number;
+  limit_hits: number;
+  compactions: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  thinking: number;
+  total_input: number;
+  total_output: number;
+  cache_hit_ratio: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface LlmUsageDaily {
+  date: string;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  thinking: number;
+  total_input: number;
+  total_output: number;
+  cache_hit_ratio: number | null;
+  calls: number;
+  errors: number;
+  retries: number;
+  limit_hits: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface LlmUsageByKind {
+  kind: string;
+  runs: number;
+  calls: number;
+  errors: number;
+  limit_hits: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  thinking: number;
+  total_tokens: number;
+}
+
+export interface LlmUsageByModel {
+  model: string;
+  runs: number;
+  calls: number;
+  errors: number;
+  retries: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  thinking: number;
+  total_tokens: number;
+  cache_hit_ratio: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface LlmUsageTopUser {
+  username: string;
+  runs: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+  thinking: number;
+  total_tokens: number;
+}
+
+export interface LlmUsageReport {
+  days: number;
+  totals: LlmUsageTotals;
+  daily: LlmUsageDaily[];
+  by_kind: LlmUsageByKind[];
+  by_model: LlmUsageByModel[];
+  top_users: LlmUsageTopUser[];
+}
+
+export function useLlmUsage(days: LlmUsageDays, enabled = true) {
+  return useQuery({
+    queryKey: [...llmKey, 'usage', days],
+    queryFn: () => api<LlmUsageReport>(`/llm/usage?days=${days}`),
+    enabled,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
 export function usePresets() {
   return useQuery({ queryKey: [...llmKey, 'presets'], queryFn: async () => (await api<{ items: Preset[]; total: number }>('/llm/presets')).items, staleTime: Infinity });
 }

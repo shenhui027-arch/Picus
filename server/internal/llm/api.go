@@ -28,6 +28,7 @@ const (
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/llm/presets", "viewer", s.listPresets)
 	r.Handle("GET /api/v1/llm/models", "viewer", s.listChoices)
+	r.Handle("GET /api/v1/llm/usage", "viewer", s.getUsageHandler)
 	r.Handle("GET /api/v1/llm/providers", "admin", s.listProviders)
 	r.Handle("GET /api/v1/llm/known-model", "admin", s.knownModel)
 	r.Handle("POST /api/v1/llm/providers", "admin", s.createProviderHandler)

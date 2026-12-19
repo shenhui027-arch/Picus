@@ -298,5 +298,20 @@
     "llm_model": "模型",
     "skill": "技能",
     "skills": "技能"
+  },
+  "summary": {
+    "title": "操作分佈與趨勢",
+    "collapse": "收起審計統計",
+    "expand": "展開審計統計",
+    "histogramTitle": "按模組操作頻率",
+    "topActors": "高頻操作者",
+    "topActions": "高頻動作",
+    "topSources": "高頻來源地址",
+    "clickToFilter": "點選篩選",
+    "otherModule": "其他模組",
+    "empty": "當前範圍內暫無審計記錄",
+    "allUses30d": "圖表視窗：最近 30 天",
+    "localFallback": "基於當前已載入全部記錄本地彙總",
+    "truncated": "共 {{total}} 條，圖表僅統計最近 50,000 條"
   }
 }
