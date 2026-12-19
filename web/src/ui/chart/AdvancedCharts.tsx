@@ -9,6 +9,7 @@ import { EChart } from './EChart';
 import {
   baseTooltipOption,
   buildTooltipHtml,
+  contrastInk,
   formatStatValue,
   hexWithAlpha,
   resolveCategoryColor,
@@ -87,6 +88,7 @@ export function FunnelChart({
       const origIdx = stages.indexOf(stage);
       const prev = origIdx > 0 ? stages[origIdx - 1]?.value ?? null : null;
       const rate = origIdx > 0 ? formatStageDelta(prev, stage.value, mode) : null;
+      const stageColor = resolveCategoryColor(theme, stage.tone, stage.color, idx);
       return {
         name: stage.label,
         value: stage.value ?? 0,
@@ -94,10 +96,11 @@ export function FunnelChart({
         _origIdx: origIdx,
         _rate: rate,
         itemStyle: {
-          color: resolveCategoryColor(theme, stage.tone, stage.color, idx),
+          color: stageColor,
           borderColor: theme.panel,
           borderWidth: 2,
         },
+        ...(narrow ? { label: { color: contrastInk(stageColor, theme) } } : {}),
       };
     });
 
@@ -175,7 +178,7 @@ export function FunnelChart({
     };
   }, [ariaLabel, mode, narrow, stages, t, theme, topVal, unit, usableStages]);
 
-  const table = stages.length > 0 ? (
+  const renderTable = stages.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
       <Table aria-label={ariaLabel} className="text-xs">
         <THead>
@@ -224,7 +227,7 @@ export function FunnelChart({
         hint={hint ?? ((onStageClick || pick.enabled) ? t('chart.pickHint') : undefined)}
         extra={extra}
         showTableToggle={showTableToggle}
-        table={table}
+        renderTable={renderTable}
       >
         <EChart
           option={option}
@@ -398,7 +401,7 @@ export function RadarCompareChart({
     };
   }, [ariaLabel, dimensions, narrow, series, showLegend, t, theme]);
 
-  const table = dimensions.length > 0 && series.length > 0 ? (
+  const renderTable = dimensions.length > 0 && series.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
       <Table aria-label={ariaLabel} className="text-xs">
         <THead>
@@ -440,7 +443,7 @@ export function RadarCompareChart({
     return (
       <div ref={hostRef} className="min-w-0">
         <InteractiveChartFrame title={title} hint={t('chart.insufficientDims')} extra={extra} showTableToggle={false}>
-          {table}
+          {renderTable?.()}
         </InteractiveChartFrame>
       </div>
     );
@@ -453,7 +456,7 @@ export function RadarCompareChart({
         hint={hint ?? ((onSeriesClick || pick.enabled) ? t('chart.pickHint') : undefined)}
         extra={extra}
         showTableToggle={showTableToggle}
-        table={table}
+        renderTable={renderTable}
       >
         <EChart
           option={option}
@@ -564,6 +567,17 @@ export function HierarchyTreemapChart({
   const crumbs = useMemo(() => findNodePath(nodes, focusKeys), [focusKeys, nodes]);
   const activeNodes = crumbs.length > 0 ? crumbs[crumbs.length - 1].children ?? [crumbs[crumbs.length - 1]] : nodes;
   const activeTotal = useMemo(() => activeNodes.reduce((sum, n) => sum + nodeTotal(n), 0), [activeNodes]);
+  const nodeByKey = useMemo(() => {
+    const map = new Map<string, HierarchyNode>();
+    const visit = (list: HierarchyNode[]) => {
+      for (const node of list) {
+        map.set(node.key, node);
+        if (node.children?.length) visit(node.children);
+      }
+    };
+    visit(nodes);
+    return map;
+  }, [nodes]);
 
   const option = useMemo<EChartsCoreOption>(() => {
     const decorate = (list: HierarchyNode[], depth: number, parentColor?: string): Record<string, unknown>[] =>
@@ -571,16 +585,18 @@ export function HierarchyTreemapChart({
         const baseColor = depth === 0
           ? resolveCategoryColor(theme, node.tone, node.color, idx)
           : (node.color ?? (node.tone ? resolveCategoryColor(theme, node.tone, undefined, idx) : parentColor));
+        const fillColor = baseColor ? hexWithAlpha(baseColor, Math.max(0.55, 1 - depth * 0.14)) : undefined;
         const val = nodeTotal(node);
         return {
           name: node.name,
           value: val,
           _key: node.key,
           itemStyle: {
-            color: baseColor ? hexWithAlpha(baseColor, Math.max(0.55, 1 - depth * 0.14)) : undefined,
+            color: fillColor,
             borderColor: theme.panel,
             borderWidth: depth === 0 ? 2 : 1,
           },
+          label: { color: fillColor ? contrastInk(fillColor, theme) : theme.text },
           ...(node.children?.length ? { children: decorate(node.children, depth + 1, baseColor) } : {}),
         };
       });
@@ -642,7 +658,7 @@ export function HierarchyTreemapChart({
 
   const flatRows = useMemo(() => flattenNodes(activeNodes), [activeNodes]);
 
-  const table = flatRows.length > 0 ? (
+  const renderTable = flatRows.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
       <Table aria-label={ariaLabel} className="text-xs">
         <THead>
@@ -695,7 +711,7 @@ export function HierarchyTreemapChart({
         hint={hint ?? t('chart.pickHint')}
         extra={(extra || toggleExtra) ? <div className="flex items-center gap-1.5">{toggleExtra}{extra}</div> : undefined}
         showTableToggle={showTableToggle}
-        table={table}
+        renderTable={renderTable}
       >
         {crumbs.length > 0 && (
           <nav aria-label={ariaLabel} className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
@@ -727,8 +743,9 @@ export function HierarchyTreemapChart({
           syncGroup={syncGroup}
           skeletonVariant={view === 'sunburst' ? 'donut' : 'treemap'}
           className="cursor-pointer"
-          onMark={(_s, dataIndex, _dt, shift) => {
-            const candidate = activeNodes[dataIndex];
+          onMark={(_s, _dataIndex, _dt, shift, data) => {
+            const key = (data as { _key?: string } | undefined)?._key;
+            const candidate = key ? nodeByKey.get(key) : undefined;
             if (!candidate) return;
             if (!shift && candidate.children?.length && !crumbs.includes(candidate)) {
               setFocusKeys(prev => [...prev, candidate.key]);

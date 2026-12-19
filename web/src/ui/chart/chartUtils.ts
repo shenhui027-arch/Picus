@@ -45,6 +45,62 @@ export function resolveToneSoft(theme: ChartTheme, tone: Tone | undefined): stri
   }
 }
 
+function parseRgbAlpha(color: string): [number, number, number, number] | null {
+  const trimmed = color.trim();
+  const hex3 = /^#([\da-f])([\da-f])([\da-f])$/i.exec(trimmed);
+  if (hex3) {
+    return [parseInt(hex3[1] + hex3[1], 16), parseInt(hex3[2] + hex3[2], 16), parseInt(hex3[3] + hex3[3], 16), 1];
+  }
+  const hex6 = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(trimmed);
+  if (hex6) {
+    return [parseInt(hex6[1], 16), parseInt(hex6[2], 16), parseInt(hex6[3], 16), 1];
+  }
+  const hex8 = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(trimmed);
+  if (hex8) {
+    return [parseInt(hex8[1], 16), parseInt(hex8[2], 16), parseInt(hex8[3], 16), parseInt(hex8[4], 16) / 255];
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(trimmed);
+  if (rgb) {
+    const a = rgb[4] !== undefined ? Math.max(0, Math.min(1, Number(rgb[4]))) : 1;
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), a];
+  }
+  return null;
+}
+
+function channelLuminance(c: number): number {
+  const s = Math.max(0, Math.min(1, c / 255));
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+  return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
+}
+
+function contrastRatio(l1: number, l2: number): number {
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/** Pick whichever theme ink (dark or light) yields the higher WCAG contrast against `bgColor`. */
+export function contrastInk(bgColor: string, theme: ChartTheme): string {
+  const parsed = parseRgbAlpha(bgColor);
+  if (!parsed) return theme.text;
+  let [r, g, b, a] = parsed;
+  if (a < 1) {
+    const backdrop = parseRgbAlpha(theme.panel) ?? (theme.scheme === 'light' ? [253, 253, 254, 1] : [27, 29, 31, 1]);
+    r = r * a + backdrop[0] * (1 - a);
+    g = g * a + backdrop[1] * (1 - a);
+    b = b * a + backdrop[2] * (1 - a);
+  }
+  const bgLum = relativeLuminance([r, g, b]);
+  const darkInk = theme.scheme === 'light' ? theme.text : theme.bg;
+  const lightInk = theme.scheme === 'dark' ? theme.text : theme.panel;
+  const darkParsed = parseRgbAlpha(darkInk) ?? [20, 20, 25, 1];
+  const lightParsed = parseRgbAlpha(lightInk) ?? [243, 244, 243, 1];
+  const darkRatio = contrastRatio(bgLum, relativeLuminance([darkParsed[0], darkParsed[1], darkParsed[2]]));
+  const lightRatio = contrastRatio(bgLum, relativeLuminance([lightParsed[0], lightParsed[1], lightParsed[2]]));
+  return lightRatio >= darkRatio ? lightInk : darkInk;
+}
+
 export function hexWithAlpha(color: string, alpha: number): string {
   const clamped = Math.max(0, Math.min(1, alpha));
   const trimmed = color.trim();
@@ -180,34 +236,42 @@ function themeSignature(theme: ChartTheme): string {
   ].join('|');
 }
 
-/** Binds theme reads to the actual chart DOM node (safe for nested .report-theme-light) and tracks container width. */
+const WIDTH_BUCKET_PX = 64;
+
+function quantizeWidth(width: number): number {
+  if (width <= 0) return 0;
+  return Math.max(WIDTH_BUCKET_PX, Math.round(width / WIDTH_BUCKET_PX) * WIDTH_BUCKET_PX);
+}
+
+/** Binds theme reads to the actual chart DOM node (safe for nested .report-theme-light) and tracks bucketed container width. */
 export function useChartHost(paletteKey: string | number) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme(null));
+  const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme(null, paletteKey));
   const [containerWidth, setContainerWidth] = useState(0);
 
   useLayoutEffect(() => {
     const node = hostRef.current;
     if (!node) return;
-    const next = readChartTheme(node);
+    const next = readChartTheme(node, paletteKey);
     setTheme(prev => (themeSignature(prev) === themeSignature(next) ? prev : next));
   }, [paletteKey]);
 
   useLayoutEffect(() => {
     const node = hostRef.current;
     if (!node) return;
-    const initialWidth = Math.round(node.getBoundingClientRect().width);
+    const initialWidth = quantizeWidth(Math.round(node.clientWidth));
     if (initialWidth > 0) setContainerWidth(prev => (prev === initialWidth ? prev : initialWidth));
     if (typeof ResizeObserver !== 'function') return;
     let raf = 0;
     const observer = new ResizeObserver(entries => {
-      const rect = entries[0]?.contentRect ?? node.getBoundingClientRect();
-      const width = Math.round(rect.width);
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      const width = quantizeWidth(Math.round(rect.width));
       if (width <= 0) return;
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         raf = 0;
-        setContainerWidth(prev => (Math.abs(prev - width) < 2 ? prev : width));
+        setContainerWidth(prev => (prev === width ? prev : width));
       });
     });
     observer.observe(node);

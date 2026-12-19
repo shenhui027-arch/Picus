@@ -1,12 +1,14 @@
 import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import ui from '../../locales/en/ui.json';
 import uiZh from '../../locales/zh-CN/ui.json';
 import { TooltipProvider } from '../Tooltip';
+import * as EChartMod from './EChart';
 import { renderChartToSvgString, visualMapFlags } from './echartsCore';
-import { resolveToneColor } from './chartUtils';
+import { contrastInk, resolveToneColor } from './chartUtils';
+import { getExportChartTheme } from './exportTheme';
 import { readChartTheme } from './theme';
 import {
   aggregateTrendRange,
@@ -337,4 +339,185 @@ it('renders new ECharts 6 series types cleanly via SSR SVG', async () => {
   // Real 0 cell receives the lowest sequential ramp color while missing '-' cell stays transparent.
   expect(heatmapSvg.toLowerCase()).toContain('rgb(22,32,51)');
   expect(heatmapSvg.toLowerCase()).toContain('fill="none"');
+});
+
+function wcagContrast(a: string, b: string): number {
+  const rgb = (hex: string): [number, number, number] => {
+    const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex.trim());
+    if (!m) throw new Error(`Expected 6-digit hex, got ${hex}`);
+    return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+  };
+  const lum = ([r, g, bl]: [number, number, number]) => {
+    const ch = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(bl);
+  };
+  const l1 = lum(rgb(a));
+  const l2 = lum(rgb(b));
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+it('selects WCAG-compliant contrastInk across light and dark chart palettes', () => {
+  for (const mode of ['light', 'dark'] as const) {
+    const theme = getExportChartTheme(mode);
+    const swatches = [...theme.sequential, theme.ok, theme.warn, theme.danger, theme.accent];
+    for (const bg of swatches) {
+      const ink = contrastInk(bg, theme);
+      expect(wcagContrast(bg, ink), `${mode} ink ${ink} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  const dark = getExportChartTheme('dark');
+  expect(contrastInk('rgba(220, 233, 255, 0.9)', dark)).toBe(dark.bg);
+});
+
+it('looks up HierarchyTreemapChart click targets by _key instead of dataIndex', async () => {
+  let captured: EChartMod.EChartProps | undefined;
+  const spy = vi.spyOn(EChartMod, 'EChart').mockImplementation(props => {
+    captured = props;
+    return <div data-mock-echart="" />;
+  });
+  try {
+    const onNodeClick = vi.fn();
+    const targetChild = { key: 'child-a2', name: 'child-a2', value: 18 };
+    await withUi(
+      <HierarchyTreemapChart
+        sourceKey="tree-key"
+        nodes={[
+          { key: 'parent-a', name: 'parent-a', children: [{ key: 'child-a1', name: 'child-a1', value: 12 }, targetChild] },
+          { key: 'parent-b', name: 'parent-b', value: 20 },
+        ]}
+        onNodeClick={onNodeClick}
+        ariaLabel="Hierarchy"
+      />,
+    );
+    expect(captured?.onMark).toBeTypeOf('function');
+    // Misleading dataIndex 0 would have resolved parent-a before the _key fix.
+    captured!.onMark!(0, 0, undefined, false, { _key: 'child-a2' });
+    expect(onNodeClick).toHaveBeenCalledTimes(1);
+    expect(onNodeClick).toHaveBeenCalledWith('child-a2', targetChild);
+    const series = (captured!.option.series as { data: { label?: { color?: string } }[] }[])[0];
+    expect(series.data[0].label?.color).toBeTruthy();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('preserves KpiSparkCard skeleton heights across delta, visuals, and footnote without animate-pulse', async () => {
+  const sparkHtml = await withUi(
+    <KpiSparkCard
+      label="Errors"
+      value={12}
+      delta={{ ratio: 0.1, label: 'vs 7d' }}
+      visual={{ kind: 'spark', data: [1, 2, 3], height: 34 }}
+      footnote="Last 24h"
+      loading
+    />,
+  );
+  expect(sparkHtml).not.toContain('animate-pulse');
+  expect((sparkHtml.match(/ui-skeleton/g) ?? []).length).toBeGreaterThanOrEqual(4);
+  expect(sparkHtml).toContain('height:34px');
+
+  const gaugeHtml = await withUi(
+    <KpiSparkCard
+      label="SLA"
+      value={0.99}
+      visual={{ kind: 'gauge', ratio: 0.99 }}
+      loading
+    />,
+  );
+  expect(gaugeHtml).not.toContain('animate-pulse');
+  expect((gaugeHtml.match(/ui-skeleton/g) ?? []).length).toBeGreaterThanOrEqual(2);
+
+  const barHtml = await withUi(
+    <KpiSparkCard
+      label="Quota"
+      value={42}
+      visual={{ kind: 'bar', ratio: 0.42, label: 'Used' }}
+      loading
+    />,
+  );
+  expect(barHtml).not.toContain('animate-pulse');
+  expect((barHtml.match(/ui-skeleton/g) ?? []).length).toBeGreaterThanOrEqual(4);
+});
+
+it('deduplicates SankeyFlowChart nodes, aggregates duplicate edges, and filters invalid values', async () => {
+  let captured: EChartMod.EChartProps | undefined;
+  const spy = vi.spyOn(EChartMod, 'EChart').mockImplementation(props => {
+    captured = props;
+    return <div data-mock-echart="" />;
+  });
+  try {
+    await withUi(
+      <SankeyFlowChart
+        sourceKey="sk-clean"
+        nodes={[
+          { key: 'a', name: 'Gateway' },
+          { key: 'a', name: 'Gateway dup' },
+          { key: 'b', name: 'API' },
+          { key: 'c', name: 'DB' },
+        ]}
+        links={[
+          { source: 'a', target: 'b', value: 10 },
+          { source: 'a', target: 'b', value: 25 },
+          { source: 'a', target: 'b', value: Number.NaN },
+          { source: 'a', target: 'b', value: Number.POSITIVE_INFINITY },
+          { source: 'a', target: 'b', value: -5 },
+          { source: 'a', target: 'a', value: 9 },
+          { source: 'a', target: 'ghost', value: 4 },
+          { source: 'b', target: 'c', value: 0 },
+          { source: 'b', target: 'c', value: 0, placeholder: true },
+        ]}
+        ariaLabel="Clean flow"
+      />,
+    );
+    const series = (captured!.option.series as { data: { name: string }[]; links: { source: string; target: string; value: number }[] }[])[0];
+    expect(series.data.map(n => n.name)).toEqual(['a', 'b', 'c']);
+    expect(series.links).toHaveLength(2);
+    expect(series.links[0]).toMatchObject({ source: 'a', target: 'b', value: 35 });
+    expect(series.links[1]).toMatchObject({ source: 'b', target: 'c' });
+    expect(Number.isFinite(series.links[1].value)).toBe(true);
+    expect(series.links[1].value).toBeGreaterThan(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('guards MetricGauge bands and TimelineWaterfallChart rows against NaN values', async () => {
+  const gaugeHtml = await withUi(
+    <MetricGauge
+      value={50}
+      bands={[
+        { from: Number.NaN, to: 40, tone: 'bad' },
+        { from: 40, to: Number.POSITIVE_INFINITY, tone: 'ok' },
+        { from: 0, to: 100, tone: 'ok' },
+      ]}
+    />,
+  );
+  expect(gaugeHtml).not.toContain('NaN');
+
+  let captured: EChartMod.EChartProps | undefined;
+  const spy = vi.spyOn(EChartMod, 'EChart').mockImplementation(props => {
+    captured = props;
+    return <div data-mock-echart="" />;
+  });
+  try {
+    await withUi(
+      <TimelineWaterfallChart
+        sourceKey="wf-nan"
+        originMs={0}
+        rows={[
+          { key: 'bad', label: 'bad', startMs: Number.NaN, endMs: 100 },
+          { key: 'ok', label: 'ok', startMs: 10, endMs: 2500 },
+        ]}
+        ariaLabel="Safe waterfall"
+      />,
+    );
+    const xAxis = captured!.option.xAxis as { max: number };
+    expect(Number.isFinite(xAxis.max)).toBe(true);
+    expect(xAxis.max).toBe(2500);
+  } finally {
+    spy.mockRestore();
+  }
 });

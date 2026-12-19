@@ -16,6 +16,23 @@ export function visualMapFlags(option: EChartsCoreOption) {
   return { hasPiecewise, hasContinuous };
 }
 
+let basePreload: Promise<void> | null = null;
+
+/** Preloads the shared interactive ECharts renderer, tooltip, trend, and bar chunks in parallel. */
+export function preloadEChartsBase(): Promise<void> {
+  if (!basePreload) {
+    basePreload = Promise.all([
+      import('./echartsRenderer'),
+      import('./echartsTooltip'),
+      import('./echartsTrend'),
+      import('./echartsBar'),
+    ]).then(() => undefined, () => {
+      basePreload = null;
+    });
+  }
+  return basePreload;
+}
+
 // Load in parallel, from the compiled series: a sparse line can be scatter and a gauge is a bar.
 // The same renderer is used for interactive charts and the SVGs in exported reports.
 export async function loadECharts(option: EChartsCoreOption) {

@@ -49,6 +49,11 @@ export interface MetricGaugeProps {
   className?: string;
 }
 
+function gaugeHeight(size: number, strokeWidth: number): number {
+  const r = (size - strokeWidth - 6) / 2;
+  return Math.round(size / 2 + r * Math.sin((20 * Math.PI) / 180) + strokeWidth + 6);
+}
+
 /** Crisp 220° SVG arc gauge with threshold color bands and optional target tick; zero ECharts weight. */
 export function MetricGauge({
   value,
@@ -64,21 +69,23 @@ export function MetricGauge({
   strokeWidth = 9,
   className = '',
 }: MetricGaugeProps) {
-  const safeSpan = max > min ? max - min : 1;
+  const safeMin = Number.isFinite(min) ? min : 0;
+  const safeMax = Number.isFinite(max) && max > safeMin ? max : safeMin + 1;
+  const safeSpan = safeMax - safeMin;
   const hasValue = typeof value === 'number' && Number.isFinite(value);
-  const ratio = hasValue ? Math.max(0, Math.min(1, (value - min) / safeSpan)) : 0;
-  const toRatio = (v: number) => Math.max(0, Math.min(1, (v - min) / safeSpan));
+  const ratio = hasValue ? Math.max(0, Math.min(1, (value - safeMin) / safeSpan)) : 0;
+  const toRatio = (v: number) => Math.max(0, Math.min(1, (v - safeMin) / safeSpan));
 
   let activeTone: Tone = tone ?? 'accent';
   if (!tone && hasValue && bands?.length) {
-    const matched = bands.find(b => value >= b.from && value <= b.to);
+    const matched = bands.find(b => Number.isFinite(b.from) && Number.isFinite(b.to) && value >= b.from && value <= b.to);
     if (matched?.tone) activeTone = matched.tone;
   }
 
   const r = (size - strokeWidth - 6) / 2;
   const cx = size / 2;
   const cy = size / 2;
-  const vbHeight = Math.round(cy + r * Math.sin((20 * Math.PI) / 180) + strokeWidth + 6);
+  const vbHeight = gaugeHeight(size, strokeWidth);
   const trackPath = describeArc(cx, cy, r, START_DEG, START_DEG + SWEEP_DEG);
   const arcLength = (2 * Math.PI * r * SWEEP_DEG) / 360;
   const filledLength = hasValue ? arcLength * ratio : 0;
@@ -114,9 +121,10 @@ export function MetricGauge({
           strokeLinecap="round"
         />
         {bands?.map((band, idx) => {
+          if (!Number.isFinite(band.from) || !Number.isFinite(band.to)) return null;
           const fromR = toRatio(band.from);
           const toR = toRatio(band.to);
-          if (toR <= fromR) return null;
+          if (!Number.isFinite(fromR) || !Number.isFinite(toR) || toR <= fromR) return null;
           const bStart = START_DEG + fromR * SWEEP_DEG;
           const bEnd = START_DEG + toR * SWEEP_DEG;
           return (
@@ -323,7 +331,7 @@ export function KpiSparkCard({
           <div className="truncate text-xs font-medium text-muted">{label}</div>
           <div className="mt-1.5 flex min-w-0 items-baseline gap-1.5">
             {loading ? (
-              <span className="h-6 w-20 rounded-sm bg-panel-2 animate-pulse motion-reduce:animate-none" />
+              <span aria-hidden className="ui-skeleton inline-block h-7 w-20 rounded-sm" />
             ) : (
               <>
                 <span className={`truncate text-[22px] font-semibold leading-7 tracking-tight tabular-nums ${missing ? 'text-dim' : 'text-fg'}`}>
@@ -335,6 +343,11 @@ export function KpiSparkCard({
               </>
             )}
           </div>
+          {loading && delta && (
+            <div className="mt-1 flex h-4 items-center">
+              <span aria-hidden className="ui-skeleton h-3 w-16 rounded-sm" />
+            </div>
+          )}
           {!loading && hasDelta && (
             <div className="mt-1 flex items-center gap-1 text-[11px] leading-4 tabular-nums">
               <span className={`inline-flex items-center gap-0.5 font-medium ${deltaToneClass}`}>
@@ -351,6 +364,13 @@ export function KpiSparkCard({
             </div>
           )}
         </div>
+        {loading && visual?.kind === 'gauge' && (
+          <span
+            aria-hidden
+            className="ui-skeleton shrink-0 rounded-full"
+            style={{ width: 56, height: gaugeHeight(56, 6) }}
+          />
+        )}
         {!loading && visual?.kind === 'gauge' && (
           <MetricGauge
             value={visual.ratio}
@@ -366,6 +386,11 @@ export function KpiSparkCard({
         )}
       </div>
 
+      {loading && visual?.kind === 'spark' && (
+        <div className="mt-2.5">
+          <div aria-hidden className="ui-skeleton w-full rounded-sm" style={{ height: visual.height ?? 30 }} />
+        </div>
+      )}
       {!loading && visual?.kind === 'spark' && (
         <div className="mt-2.5">
           <Sparkline
@@ -378,6 +403,17 @@ export function KpiSparkCard({
         </div>
       )}
 
+      {loading && visual?.kind === 'bar' && (
+        <div className="mt-2.5 flex flex-col gap-1">
+          {visual.label && (
+            <div className="flex h-[11px] items-center justify-between">
+              <span aria-hidden className="ui-skeleton h-2.5 w-16 rounded-sm" />
+              <span aria-hidden className="ui-skeleton h-2.5 w-7 rounded-sm" />
+            </div>
+          )}
+          <div aria-hidden className="ui-skeleton h-1.5 w-full rounded-full" />
+        </div>
+      )}
       {!loading && visual?.kind === 'bar' && (() => {
         const hasBar = typeof visual.ratio === 'number' && Number.isFinite(visual.ratio);
         const pct = hasBar ? Math.max(0, Math.min(100, visual.ratio! * 100)) : 0;
@@ -401,6 +437,11 @@ export function KpiSparkCard({
         );
       })()}
 
+      {loading && footnote && (
+        <div className="mt-2 flex h-4 items-center">
+          <span aria-hidden className="ui-skeleton h-3 w-28 rounded-sm" />
+        </div>
+      )}
       {!loading && footnote && (
         <div className="mt-2 truncate text-[11px] leading-4 text-dim">{footnote}</div>
       )}

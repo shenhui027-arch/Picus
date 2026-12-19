@@ -23,7 +23,7 @@ export function chartPalettes() {
     return {
       scheme: dark ? 'dark' : 'light',
       topology: Object.fromEntries([...values.keys()].filter(key => key.startsWith('topo-')).map(key => [key.slice(5), resolve(key)])),
-      warnSoft: resolve('warn-soft'), badSoft: resolve('bad-soft'), badText: resolve('bad-text'), info: resolve('info'),
+      okSoft: resolve('ok-soft'), warnSoft: resolve('warn-soft'), badSoft: resolve('bad-soft'), badText: resolve('bad-text'), info: resolve('info'),
       bg: resolve('bg'), panel: resolve('panel'), panel2: resolve('panel-2'),
       gridLine: resolve('chart-grid'), line: resolve('line'), lineStrong: resolve('line-strong'),
       text: resolve('fg'), muted: resolve('muted'), dim: resolve('dim'),
