@@ -1,9 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
-type SignalApiInit = { method?: string; body?: unknown; signal?: AbortSignal };
-const getWithSignal = <T>(path: string, signal?: AbortSignal) => api<T>(path, { signal } as SignalApiInit);
-
 export type UsageDays = 7 | 14 | 30 | 90;
 export const usageDaysOptions: UsageDays[] = [7, 14, 30, 90];
 export type AiAnalyticsDays = 7 | 14 | 30;
@@ -375,7 +372,7 @@ export function useUsageDashboard(params: UsageQueryParams, enabled = true) {
   const sp = buildFilterSearchParams(params).toString();
   return useQuery({
     queryKey: ['usage', 'dashboard', sp],
-    queryFn: ({ signal }) => getWithSignal<UsageDashboardReport>(`/llm/usage/dashboard?${sp}`, signal),
+    queryFn: ({ signal }) => api<UsageDashboardReport>(`/llm/usage/dashboard?${sp}`, { signal }),
     enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -387,7 +384,7 @@ export function useUsageHeatmap(params: UsageQueryParams, enabled = true) {
   const sp = buildFilterSearchParams(params).toString();
   return useQuery({
     queryKey: ['usage', 'heatmap', sp],
-    queryFn: ({ signal }) => getWithSignal<UsageHeatmapResponse>(`/llm/usage/heatmap?${sp}`, signal),
+    queryFn: ({ signal }) => api<UsageHeatmapResponse>(`/llm/usage/heatmap?${sp}`, { signal }),
     enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -407,7 +404,7 @@ export function useUsageRuns(
   const qs = sp.toString();
   return useQuery({
     queryKey: ['usage', 'runs', qs],
-    queryFn: ({ signal }) => getWithSignal<UsageRunsResponse>(`/llm/usage/runs?${qs}`, signal),
+    queryFn: ({ signal }) => api<UsageRunsResponse>(`/llm/usage/runs?${qs}`, { signal }),
     enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,
@@ -420,7 +417,7 @@ export function useInvestigationAnalytics(days: AiAnalyticsDays, tz: string, ena
   const qs = sp.toString();
   return useQuery({
     queryKey: ['investigations', 'analytics', qs],
-    queryFn: ({ signal }) => getWithSignal<InvestigationAnalyticsReport>(`/investigations/analytics?${qs}`, signal),
+    queryFn: ({ signal }) => api<InvestigationAnalyticsReport>(`/investigations/analytics?${qs}`, { signal }),
     enabled,
     staleTime: 30_000,
     placeholderData: keepPreviousData,

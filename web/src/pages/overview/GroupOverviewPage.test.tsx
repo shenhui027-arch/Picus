@@ -99,7 +99,7 @@ it('does not report an inspection without samples as healthy', () => {
 });
 
 it('ranks all services before resolving the visible links, including a low-traffic failure outside the first 30', () => {
-  const end = 1790003600;
+  const end = 1790003580;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(end * 1000);
   try {
     const items = Array.from({ length: 31 }, (_, index) => ({
