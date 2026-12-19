@@ -226,8 +226,8 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 				count(*) FILTER (WHERE resolved_at IS NOT NULL AND resolved_at >= started_at),
 				AVG(EXTRACT(EPOCH FROM (resolved_at - started_at))) FILTER (WHERE resolved_at IS NOT NULL AND resolved_at >= started_at)
 			FROM incidents
-			WHERE started_at >= $1`,
-			windowStart,
+			WHERE started_at >= $1 AND started_at < $2`,
+			windowStart, windowEnd,
 		).Scan(&out.Total, &out.ResolvedTotal, &out.AvgMTTRSeconds); err != nil {
 			return fmt.Errorf("query incident summary totals: %w", err)
 		}
@@ -235,22 +235,68 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 		dailyRows, err := tx.Query(ctx, `
 			WITH days(i, s, e) AS (
 				SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			),
+			inc_started_agg AS (
+				SELECT d.i,
+				       count(*) FILTER (WHERE i.severity = 'P1')::int AS p1,
+				       count(*) FILTER (WHERE i.severity = 'P2')::int AS p2,
+				       count(*) FILTER (WHERE i.severity = 'P3')::int AS p3,
+				       count(*) FILTER (WHERE i.severity = 'P4')::int AS p4
+				FROM incidents i
+				JOIN days d ON i.started_at >= d.s AND i.started_at < d.e
+				WHERE i.started_at >= $4 AND i.started_at < $5
+				GROUP BY d.i
+			),
+			inc_resolved_agg AS (
+				SELECT d.i,
+				       AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.started_at))) AS avg_mttr
+				FROM incidents i
+				JOIN days d ON i.resolved_at >= d.s AND i.resolved_at < d.e
+				WHERE i.resolved_at IS NOT NULL
+				  AND i.resolved_at >= $4 AND i.resolved_at < $5
+				  AND i.resolved_at >= i.started_at
+				GROUP BY d.i
+			),
+			gen_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alert_generations g
+				JOIN days d ON g.received_at >= d.s AND g.received_at < d.e
+				WHERE g.received_at >= $4 AND g.received_at < $5
+				GROUP BY d.i
+			),
+			sup_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alerts a
+				JOIN days d ON a.suppressed_at >= d.s AND a.suppressed_at < d.e
+				WHERE a.suppressed_at IS NOT NULL
+				  AND a.suppressed_at >= $4 AND a.suppressed_at < $5
+				GROUP BY d.i
+			),
+			cyc_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alert_cycles c
+				JOIN days d ON c.opened_at >= d.s AND c.opened_at < d.e
+				WHERE c.opened_at >= $4 AND c.opened_at < $5
+				GROUP BY d.i
 			)
 			SELECT
 				d.i,
-				(SELECT count(*) FROM incidents i WHERE i.started_at >= d.s AND i.started_at < d.e AND i.severity = 'P1'),
-				(SELECT count(*) FROM incidents i WHERE i.started_at >= d.s AND i.started_at < d.e AND i.severity = 'P2'),
-				(SELECT count(*) FROM incidents i WHERE i.started_at >= d.s AND i.started_at < d.e AND i.severity = 'P3'),
-				(SELECT count(*) FROM incidents i WHERE i.started_at >= d.s AND i.started_at < d.e AND i.severity = 'P4'),
-				(SELECT AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.started_at)))
-				   FROM incidents i
-				  WHERE i.resolved_at >= d.s AND i.resolved_at < d.e AND i.resolved_at >= i.started_at),
-				(SELECT count(*) FROM incident_alert_generations g WHERE g.received_at >= d.s AND g.received_at < d.e),
-				(SELECT count(*) FROM incident_alerts a WHERE a.suppressed_at IS NOT NULL AND a.suppressed_at >= d.s AND a.suppressed_at < d.e),
-				(SELECT count(*) FROM incident_alert_cycles c WHERE c.opened_at >= d.s AND c.opened_at < d.e)
+				COALESCE(sa.p1, 0),
+				COALESCE(sa.p2, 0),
+				COALESCE(sa.p3, 0),
+				COALESCE(sa.p4, 0),
+				ra.avg_mttr,
+				COALESCE(ga.cnt, 0),
+				COALESCE(sua.cnt, 0),
+				COALESCE(ca.cnt, 0)
 			FROM days d
+			LEFT JOIN inc_started_agg sa ON sa.i = d.i
+			LEFT JOIN inc_resolved_agg ra ON ra.i = d.i
+			LEFT JOIN gen_agg ga ON ga.i = d.i
+			LEFT JOIN sup_agg sua ON sua.i = d.i
+			LEFT JOIN cyc_agg ca ON ca.i = d.i
 			ORDER BY d.i ASC`,
-			idx, starts, ends,
+			idx, starts, ends, windowStart, windowEnd,
 		)
 		if err != nil {
 			return fmt.Errorf("query incident daily summary: %w", err)
@@ -276,8 +322,8 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 		statusRows, err := tx.Query(ctx, `
 			SELECT status, count(*)
 			FROM incidents
-			WHERE started_at >= $1
-			GROUP BY status`, windowStart)
+			WHERE started_at >= $1 AND started_at < $2
+			GROUP BY status`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query incident status breakdown: %w", err)
 		}
@@ -303,8 +349,8 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 				ORDER BY ir.id DESC
 				LIMIT 1
 			) r ON true
-			WHERE i.started_at >= $1
-			GROUP BY COALESCE(r.status, 'none')`, windowStart)
+			WHERE i.started_at >= $1 AND i.started_at < $2
+			GROUP BY COALESCE(r.status, 'none')`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query incident investigation breakdown: %w", err)
 		}
@@ -330,10 +376,10 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 				count(*) FILTER (WHERE severity = 'P3'),
 				count(*) FILTER (WHERE severity = 'P4')
 			FROM incidents
-			WHERE started_at >= $1 AND service <> ''
+			WHERE started_at >= $1 AND started_at < $2 AND service <> ''
 			GROUP BY service
 			ORDER BY count(*) DESC, service ASC
-			LIMIT 8`, windowStart)
+			LIMIT 8`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query top incident services: %w", err)
 		}
@@ -359,11 +405,11 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 				COALESCE(sum(s.cnt), 0)::int
 			FROM incidents i
 			LEFT JOIN suppressed s ON s.incident_id = i.id
-			WHERE i.started_at >= $1
+			WHERE i.started_at >= $1 AND i.started_at < $2
 			  AND COALESCE(NULLIF(i.rule, ''), NULLIF(i.labels->>'alertname', ''), '') <> ''
 			GROUP BY rule_name
 			ORDER BY COALESCE(sum(i.alert_count), 0) DESC, count(*) DESC, rule_name ASC
-			LIMIT 10`, windowStart)
+			LIMIT 10`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query top noisy alert rules: %w", err)
 		}
@@ -457,11 +503,11 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 			FROM incidents i
 			LEFT JOIN cycles c ON c.incident_id = i.id
 			LEFT JOIN alerts a ON a.incident_id = i.id
-			WHERE i.started_at >= $1
+			WHERE i.started_at >= $1 AND i.started_at < $2
 			  AND COALESCE(NULLIF(i.rule, ''), NULLIF(i.labels->>'alertname', ''), '') <> ''
 			GROUP BY rule_name
 			ORDER BY COALESCE(AVG(COALESCE(c.triggers, i.alert_count)), 0) DESC, count(*) DESC, rule_name ASC
-			LIMIT 20`, windowStart)
+			LIMIT 20`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query flapping rules: %w", err)
 		}
@@ -480,10 +526,10 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 				(percentile_cont(0.5) WITHIN GROUP (ORDER BY GREATEST(EXTRACT(EPOCH FROM (ends_at - starts_at)), 0))
 					FILTER (WHERE ends_at IS NOT NULL AND ends_at >= starts_at))::float8
 			FROM anomaly_shadow_firings
-			WHERE starts_at >= $1 AND rule <> ''
+			WHERE starts_at >= $1 AND starts_at < $2 AND rule <> ''
 			GROUP BY rule
 			ORDER BY count(*) DESC, rule ASC
-			LIMIT 15`, windowStart)
+			LIMIT 15`, windowStart, windowEnd)
 		if err != nil {
 			return fmt.Errorf("query shadow rules: %w", err)
 		}

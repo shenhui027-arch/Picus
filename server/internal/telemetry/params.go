@@ -27,7 +27,7 @@ func (m *Module) parseRange(r *http.Request) (timeRange, error) {
 		return timeRange{}, err
 	}
 	if end.IsZero() {
-		end = m.now()
+		end = m.now().Truncate(10 * time.Second)
 	}
 	start, err := parseUnix(r.URL.Query().Get("start"), "start")
 	if err != nil {

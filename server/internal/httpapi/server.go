@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,8 +14,11 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+
+	"golang.org/x/sync/singleflight"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -39,6 +43,11 @@ type Server struct {
 	probeClient     *http.Client
 	componentSource ComponentSource
 	trustedProxies  []netip.Prefix
+
+	compMu     sync.Mutex
+	compCached []ComponentStatus
+	compAt     time.Time
+	compFlight singleflight.Group
 }
 
 func parseTrustedProxies(raw []string) []netip.Prefix {
@@ -70,6 +79,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 		probeClient:    NewSafeClient(0),
 		trustedProxies: parseTrustedProxies(cfg.Server.TrustedProxies),
 	}
+	s.consoleGzip.initIndex(s.console)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -94,7 +104,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
 	})
 	mux.HandleFunc("/", s.serveConsole)
-	return securityHeaders(sameOriginFetchMiddleware(s.apiTokenAccess(router)))
+	return gzipMiddleware(securityHeaders(sameOriginFetchMiddleware(s.apiTokenAccess(router))))
 }
 
 const consoleCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
@@ -320,16 +330,35 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-cache")
-		if lang := s.cfg.Server.DefaultLanguage; (lang == "en" || lang == "zh-TW") && !strings.HasSuffix(r.URL.Path, "/index.html") {
-			data, err := fs.ReadFile(s.console, name)
-			if err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			index := strings.Replace(string(data), `lang="zh-CN"`, `lang="`+lang+`"`, 1)
-			http.ServeContent(w, r, name, time.Time{}, strings.NewReader(index))
+		lang := ""
+		if cfgLang := s.cfg.Server.DefaultLanguage; (cfgLang == "en" || cfgLang == "zh-TW") && !strings.HasSuffix(r.URL.Path, "/index.html") {
+			lang = cfgLang
+		}
+		entry, err := s.consoleGzip.getIndex(s.console, lang)
+		if err != nil {
+			s.fail(w, r, err)
 			return
 		}
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("ETag", entry.etag)
+		addVaryAcceptEncoding(h)
+		if etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if len(entry.gz) > 0 &&
+			r.Header.Get("Range") == "" &&
+			r.Header.Get("If-Match") == "" &&
+			r.Header.Get("If-Unmodified-Since") == "" &&
+			acceptsGzip(r.Header.Values("Accept-Encoding")) {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("Content-Length", strconv.Itoa(len(entry.gz)))
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(entry.gz))
+			return
+		}
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(entry.raw))
+		return
 	} else if strings.HasPrefix(name, "assets/") {
 		// Vite puts a content hash in every asset name, so they can be cached for good.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

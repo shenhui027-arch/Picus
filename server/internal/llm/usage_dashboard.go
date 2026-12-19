@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
@@ -42,15 +44,37 @@ func (p *ModelPrice) hasAnyRate() bool {
 // ModelCostResult holds estimated billed cost and cache savings in a single currency.
 // Fields remain nil when the corresponding unit price is not configured.
 type ModelCostResult struct {
-	Currency       string
-	TotalCost      *float64
-	InputCost      *float64
-	CacheReadCost  *float64
-	CacheWriteCost *float64
-	OutputCost     *float64
-	ThinkingCost   *float64
-	CacheSavings   *float64
-	Priced         bool
+	Currency        string
+	TotalCost       *float64
+	InputCost       *float64
+	CacheReadCost   *float64
+	CacheWriteCost  *float64
+	OutputCost      *float64
+	ThinkingCost    *float64
+	CacheSavings    *float64
+	Priced          bool
+	Partial         bool
+	MissingBaseRate bool
+}
+
+func splitCostTokens(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking int64, price *ModelPrice) (priced, unpriced int64) {
+	if !price.hasAnyRate() {
+		return 0, max(0, uncachedIn) + max(0, cacheRead) + max(0, cacheWrite) + max(0, nonThinkOut) + max(0, thinking)
+	}
+	add := func(tokens int64, rate *float64) {
+		tokens = max(0, tokens)
+		if rate != nil {
+			priced += tokens
+		} else {
+			unpriced += tokens
+		}
+	}
+	add(uncachedIn, price.InputPerM)
+	add(cacheRead, price.CacheReadPerM)
+	add(cacheWrite, price.CacheWritePerM)
+	add(nonThinkOut, price.OutputPerM)
+	add(thinking, price.OutputPerM)
+	return priced, unpriced
 }
 
 // computeModelCost computes estimated token cost from disjoint token segments and a model's unit rates.
@@ -65,6 +89,9 @@ func computeModelCost(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking i
 	hasTotal := false
 	add := func(dst **float64, tokens int64, rate *float64) {
 		if rate == nil {
+			if tokens > 0 {
+				res.Partial = true
+			}
 			return
 		}
 		v := (float64(max(0, tokens)) / 1_000_000.0) * (*rate)
@@ -77,6 +104,8 @@ func computeModelCost(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking i
 	add(&res.CacheWriteCost, cacheWrite, price.CacheWritePerM)
 	add(&res.OutputCost, nonThinkOut, price.OutputPerM)
 	add(&res.ThinkingCost, thinking, price.OutputPerM)
+	res.MissingBaseRate = (uncachedIn > 0 && price.InputPerM == nil) ||
+		((nonThinkOut > 0 || thinking > 0) && price.OutputPerM == nil)
 	if hasTotal {
 		res.TotalCost = &total
 	}
@@ -437,7 +466,7 @@ func (f usageFilter) buildCompactionWhere(args *[]any) string {
 		if f.user != "" {
 			*args = append(*args, f.user)
 			p := len(*args)
-			conds = append(conds, fmt.Sprintf(`(COALESCE(NULLIF(u.username, ''), 'system') = $%d OR CASE WHEN ac.user_id IS NOT NULL THEN 'human' ELSE 'system' END = $%d)`, p, p))
+			conds = append(conds, fmt.Sprintf(`(CASE WHEN ac.user_id IS NOT NULL THEN COALESCE(NULLIF(u.username, ''), 'user:' || ac.user_id::text) ELSE 'system' END = $%d OR CASE WHEN ac.user_id IS NOT NULL THEN 'human' ELSE 'system' END = $%d)`, p, p))
 		}
 	}
 	if f.model != "" {
@@ -556,6 +585,7 @@ type dashboardByModel struct {
 	P50MS              *float64            `json:"p50_ms"`
 	P95MS              *float64            `json:"p95_ms"`
 	Cost               *dashboardModelCost `json:"cost"`
+	CostsByCurrency    []CurrencyCost      `json:"costs_by_currency,omitempty"`
 }
 
 type dashboardByUser struct {
@@ -739,11 +769,6 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 	prevStart := windowStart.AddDate(0, 0, -f.days)
 
-	priceIdx, err := s.loadModelPriceIndex(ctx)
-	if err != nil {
-		return dashboardReport{}, err
-	}
-
 	report := dashboardReport{
 		Days:            f.days,
 		TZ:              f.tz,
@@ -767,127 +792,490 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 		report.Daily[i] = dashboardDailyPoint{Date: lbl, CostsByCurrency: []CurrencyCost{}}
 	}
 
-	report.Totals, err = s.queryWindowTotals(ctx, windowStart, windowEnd, f)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard totals: %w", err)
+	type costSliceRow struct {
+		dayIdx                                                   int
+		kind, userKey, modelName                                 string
+		modelID                                                  *int64
+		uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking int64
 	}
-	report.PrevTotals, err = s.queryWindowTotals(ctx, prevStart, windowStart, f)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard prev totals: %w", err)
+	type kindRowData struct {
+		row                              dashboardByKind
+		compRead, compIn, repRead, repIn int64
+	}
+	type modelRowData struct {
+		row                                      dashboardByModel
+		compRead, compIn, repRead, repIn, stepIn int64
+	}
+	type userRowData struct {
+		row                              dashboardByUser
+		compRead, compIn, repRead, repIn int64
 	}
 
-	// Daily step/run/compaction metrics (excluding costs, computed below from exact per-day model slices).
-	dailyArgs := []any{idx, starts, ends}
-	runWhereDaily := shiftFilterWhere(f, &dailyArgs, func(fl usageFilter, a *[]any) string { return fl.buildRunWhere(a) })
-	cmpWhereDaily := shiftFilterWhere(f, &dailyArgs, func(fl usageFilter, a *[]any) string { return fl.buildCompactionWhere(a) })
-	dailyRows, err := s.pool.Query(ctx, `
-		WITH days(i, s, e) AS (
-		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
-		),
-		step_agg AS (
-		  SELECT d.i,
-		         count(*) AS calls,
-		         count(*) FILTER (WHERE st.status = 'error') AS errors,
-		         COALESCE(sum(st.retries), 0)::bigint AS retries,
-		         count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-		         COALESCE(sum(COALESCE(st.input_tokens, 0)), 0)::bigint AS total_in,
-		         COALESCE(sum(COALESCE(st.output_tokens, 0)), 0)::bigint AS total_out,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.input_tokens > 0), 0)::bigint AS step_input,
-		         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
-		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
-		    FROM days d
-		    JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
-		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE `+runWhereDaily+`
-		   GROUP BY d.i
-		),
-		run_agg AS (
-		  SELECT d.i,
-		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
-		    FROM days d
-		    JOIN agent_runs ar ON ar.started_at >= d.s AND ar.started_at < d.e
-		   WHERE `+runWhereDaily+`
-		   GROUP BY d.i
-		),
-		cmp_agg AS (
-		  SELECT d.i,
-		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
-		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
-		    FROM days d
-		    JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
-		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
-		    LEFT JOIN users u ON u.id = ac.user_id
-		   WHERE `+cmpWhereDaily+`
-		   GROUP BY d.i
-		)
-		SELECT d.i,
-		       COALESCE(sa.uncached_in, 0) + COALESCE(ca.input_tokens, 0),
-		       COALESCE(sa.cache_read, 0),
-		       COALESCE(sa.cache_write, 0),
-		       COALESCE(sa.non_think_out, 0) + COALESCE(ca.output_tokens, 0),
-		       COALESCE(sa.thinking, 0),
-		       COALESCE(sa.total_in, 0) + COALESCE(ca.input_tokens, 0),
-		       COALESCE(sa.total_out, 0) + COALESCE(ca.output_tokens, 0),
-		       COALESCE(sa.complete_cache_read, 0),
-		       COALESCE(sa.complete_input, 0),
-		       COALESCE(sa.reported_cache_read, 0),
-		       COALESCE(sa.reported_input, 0),
-		       COALESCE(sa.step_input, 0),
-		       COALESCE(sa.calls, 0),
-		       COALESCE(sa.errors, 0),
-		       COALESCE(sa.retries, 0),
-		       COALESCE(ra.limit_hits, 0),
-		       COALESCE(sa.rate_limited, 0),
-		       sa.p50_ms,
-		       sa.p95_ms
-		  FROM days d
-		  LEFT JOIN step_agg sa ON sa.i = d.i
-		  LEFT JOIN run_agg ra ON ra.i = d.i
-		  LEFT JOIN cmp_agg ca ON ca.i = d.i
-		 ORDER BY d.i ASC`,
-		dailyArgs...,
+	var (
+		priceIdx      *modelPriceIndex
+		totals        dashboardTotals
+		prevTotals    dashboardTotals
+		dailyPoints   = make([]dashboardDailyPoint, len(labels))
+		costSlices    []costSliceRow
+		kindRowsData  []kindRowData
+		modelRowsData []modelRowData
+		userRowsData  []userRowData
 	)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard daily: %w", err)
+	for i, lbl := range labels {
+		dailyPoints[i] = dashboardDailyPoint{Date: lbl, CostsByCurrency: []CurrencyCost{}}
 	}
-	defer dailyRows.Close()
-	for dailyRows.Next() {
-		var i int
-		var pt dashboardDailyPoint
-		var compRead, compIn, repRead, repIn, stepIn int64
-		if err := dailyRows.Scan(
-			&i, &pt.Input, &pt.CacheRead, &pt.CacheWrite, &pt.Output, &pt.Thinking,
-			&pt.TotalInput, &pt.TotalOutput,
-			&compRead, &compIn, &repRead, &repIn, &stepIn,
-			&pt.Calls, &pt.Errors, &pt.Retries, &pt.LimitHits, &pt.RateLimited,
-			&pt.P50MS, &pt.P95MS,
-		); err != nil {
-			return dashboardReport{}, fmt.Errorf("scan dashboard daily: %w", err)
+
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		var err error
+		priceIdx, err = s.loadModelPriceIndex(gctx)
+		return err
+	})
+	eg.Go(func() error {
+		var err error
+		totals, err = s.queryWindowTotals(gctx, windowStart, windowEnd, f)
+		if err != nil {
+			return fmt.Errorf("query dashboard totals: %w", err)
 		}
-		pt.Date = labels[i]
-		pt.TotalTokens = pt.Input + pt.CacheRead + pt.CacheWrite + pt.Output + pt.Thinking
-		pt.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
-		pt.CacheReportedRatio = ratioPtr(repIn, stepIn)
-		pt.CostsByCurrency = []CurrencyCost{}
-		report.Daily[i] = pt
+		return nil
+	})
+	eg.Go(func() error {
+		var err error
+		prevTotals, err = s.queryWindowTotals(gctx, prevStart, windowStart, f)
+		if err != nil {
+			return fmt.Errorf("query dashboard prev totals: %w", err)
+		}
+		return nil
+	})
+	eg.Go(func() error {
+		// Daily step/run/compaction metrics (excluding costs, computed below from exact per-day model slices).
+		dailyArgs := []any{idx, starts, ends}
+		runWhereDaily := shiftFilterWhere(f, &dailyArgs, func(fl usageFilter, a *[]any) string { return fl.buildRunWhere(a) })
+		cmpWhereDaily := shiftFilterWhere(f, &dailyArgs, func(fl usageFilter, a *[]any) string { return fl.buildCompactionWhere(a) })
+		dailyRows, err := s.pool.Query(gctx, `
+			WITH days(i, s, e) AS (
+			  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			),
+			step_agg AS (
+			  SELECT d.i,
+			         count(*) AS calls,
+			         count(*) FILTER (WHERE st.status = 'error') AS errors,
+			         COALESCE(sum(st.retries), 0)::bigint AS retries,
+			         count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+			         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+			         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+			         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+			         COALESCE(sum(COALESCE(st.input_tokens, 0)), 0)::bigint AS total_in,
+			         COALESCE(sum(COALESCE(st.output_tokens, 0)), 0)::bigint AS total_out,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.input_tokens > 0), 0)::bigint AS step_input,
+			         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
+			         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
+			    FROM days d
+			    JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
+			    JOIN agent_runs ar ON ar.id = st.run_id
+			   WHERE `+runWhereDaily+`
+			   GROUP BY d.i
+			),
+			run_agg AS (
+			  SELECT d.i,
+			         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
+			    FROM days d
+			    JOIN agent_runs ar ON ar.started_at >= d.s AND ar.started_at < d.e
+			   WHERE `+runWhereDaily+`
+			   GROUP BY d.i
+			),
+			cmp_agg AS (
+			  SELECT d.i,
+			         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+			         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+			    FROM days d
+			    JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
+			    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+			    LEFT JOIN users u ON u.id = ac.user_id
+			   WHERE `+cmpWhereDaily+`
+			   GROUP BY d.i
+			)
+			SELECT d.i,
+			       COALESCE(sa.uncached_in, 0) + COALESCE(ca.input_tokens, 0),
+			       COALESCE(sa.cache_read, 0),
+			       COALESCE(sa.cache_write, 0),
+			       COALESCE(sa.non_think_out, 0) + COALESCE(ca.output_tokens, 0),
+			       COALESCE(sa.thinking, 0),
+			       COALESCE(sa.total_in, 0) + COALESCE(ca.input_tokens, 0),
+			       COALESCE(sa.total_out, 0) + COALESCE(ca.output_tokens, 0),
+			       COALESCE(sa.complete_cache_read, 0),
+			       COALESCE(sa.complete_input, 0),
+			       COALESCE(sa.reported_cache_read, 0),
+			       COALESCE(sa.reported_input, 0),
+			       COALESCE(sa.step_input, 0),
+			       COALESCE(sa.calls, 0),
+			       COALESCE(sa.errors, 0),
+			       COALESCE(sa.retries, 0),
+			       COALESCE(ra.limit_hits, 0),
+			       COALESCE(sa.rate_limited, 0),
+			       sa.p50_ms,
+			       sa.p95_ms
+			  FROM days d
+			  LEFT JOIN step_agg sa ON sa.i = d.i
+			  LEFT JOIN run_agg ra ON ra.i = d.i
+			  LEFT JOIN cmp_agg ca ON ca.i = d.i
+			 ORDER BY d.i ASC`,
+			dailyArgs...,
+		)
+		if err != nil {
+			return fmt.Errorf("query dashboard daily: %w", err)
+		}
+		defer dailyRows.Close()
+		for dailyRows.Next() {
+			var i int
+			var pt dashboardDailyPoint
+			var compRead, compIn, repRead, repIn, stepIn int64
+			if err := dailyRows.Scan(
+				&i, &pt.Input, &pt.CacheRead, &pt.CacheWrite, &pt.Output, &pt.Thinking,
+				&pt.TotalInput, &pt.TotalOutput,
+				&compRead, &compIn, &repRead, &repIn, &stepIn,
+				&pt.Calls, &pt.Errors, &pt.Retries, &pt.LimitHits, &pt.RateLimited,
+				&pt.P50MS, &pt.P95MS,
+			); err != nil {
+				return fmt.Errorf("scan dashboard daily: %w", err)
+			}
+			pt.Date = labels[i]
+			pt.TotalTokens = pt.Input + pt.CacheRead + pt.CacheWrite + pt.Output + pt.Thinking
+			pt.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
+			pt.CacheReportedRatio = ratioPtr(repIn, stepIn)
+			pt.CostsByCurrency = []CurrencyCost{}
+			dailyPoints[i] = pt
+		}
+		return dailyRows.Err()
+	})
+	eg.Go(func() error {
+		// Daily x model cost slices (exact, never averages rates across days or models).
+		costArgs := []any{idx, starts, ends}
+		costRunWhere := shiftFilterWhere(f, &costArgs, func(fl usageFilter, a *[]any) string { return fl.buildRunWhere(a) })
+		costCmpWhere := shiftFilterWhere(f, &costArgs, func(fl usageFilter, a *[]any) string { return fl.buildCompactionWhere(a) })
+		costRows, err := s.pool.Query(gctx, `
+			WITH days(i, s, e) AS (
+			  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			)
+			SELECT d.i, ar.kind,
+			       CASE
+			         WHEN ar.user_id IS NOT NULL THEN COALESCE(NULLIF(ar.username, ''), 'user:' || ar.user_id::text)
+			         WHEN ar.kind = 'investigation' THEN 'system_investigation'
+			         WHEN ar.kind = 'workflow' THEN 'system_workflow'
+			         ELSE 'system'
+			       END AS user_key,
+			       ar.model_id,
+			       COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model_name,
+			       COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint,
+			       COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint,
+			       COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint,
+			       COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint,
+			       COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint
+			  FROM days d
+			  JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
+			  JOIN agent_runs ar ON ar.id = st.run_id
+			 WHERE `+costRunWhere+`
+			 GROUP BY 1, 2, 3, 4, 5
+			UNION ALL
+			SELECT d.i, 'compaction',
+			       CASE
+			         WHEN ac.user_id IS NOT NULL THEN COALESCE(NULLIF(u.username, ''), 'user:' || ac.user_id::text)
+			         ELSE 'system'
+			       END AS user_key,
+			       c.model_id,
+			       COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model_name,
+			       COALESCE(sum(c.input_tokens), 0)::bigint,
+			       0::bigint, 0::bigint,
+			       COALESCE(sum(c.output_tokens), 0)::bigint,
+			       0::bigint
+			  FROM days d
+			  JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
+			  JOIN assistant_conversations ac ON ac.id = c.conversation_id
+			  LEFT JOIN users u ON u.id = ac.user_id
+			 WHERE `+costCmpWhere+`
+			 GROUP BY 1, 2, 3, 4, 5`,
+			costArgs...,
+		)
+		if err != nil {
+			return fmt.Errorf("query dashboard cost slices: %w", err)
+		}
+		defer costRows.Close()
+		for costRows.Next() {
+			var cs costSliceRow
+			if err := costRows.Scan(&cs.dayIdx, &cs.kind, &cs.userKey, &cs.modelID, &cs.modelName, &cs.uncachedIn, &cs.cacheRead, &cs.cacheWrite, &cs.nonThinkOut, &cs.thinking); err != nil {
+				return fmt.Errorf("scan dashboard cost slice: %w", err)
+			}
+			costSlices = append(costSlices, cs)
+		}
+		return costRows.Err()
+	})
+	eg.Go(func() error {
+		kindArgs := []any{windowStart, windowEnd}
+		kindRunWhere := f.buildRunWhere(&kindArgs)
+		kindCmpWhere := f.buildCompactionWhere(&kindArgs)
+		kindRows, err := s.pool.Query(gctx, `
+			WITH step_kind AS (
+			  SELECT ar.kind,
+			         count(*) AS calls,
+			         count(*) FILTER (WHERE st.status = 'error') AS errors,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+			         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+			         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+			         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
+			    FROM agent_steps st
+			    JOIN agent_runs ar ON ar.id = st.run_id
+			   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND `+kindRunWhere+`
+			   GROUP BY ar.kind
+			),
+			run_kind AS (
+			  SELECT ar.kind,
+			         count(*) AS runs,
+			         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
+			    FROM agent_runs ar
+			   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+kindRunWhere+`
+			   GROUP BY ar.kind
+			)
+			SELECT COALESCE(k.kind, s.kind), COALESCE(k.runs, 0), COALESCE(s.calls, 0), COALESCE(s.errors, 0), COALESCE(k.limit_hits, 0),
+			       COALESCE(s.uncached_in, 0), COALESCE(s.cache_read, 0), COALESCE(s.cache_write, 0),
+			       COALESCE(s.non_think_out, 0), COALESCE(s.thinking, 0),
+			       COALESCE(s.complete_cache_read, 0), COALESCE(s.complete_input, 0),
+			       COALESCE(s.reported_cache_read, 0), COALESCE(s.reported_input, 0)
+			  FROM run_kind k
+			  FULL OUTER JOIN step_kind s ON s.kind = k.kind
+			UNION ALL
+			SELECT 'compaction', count(*), 0::bigint, 0::bigint, 0::bigint,
+			       COALESCE(sum(c.input_tokens), 0)::bigint, 0::bigint, 0::bigint,
+			       COALESCE(sum(c.output_tokens), 0)::bigint, 0::bigint,
+			       0::bigint, 0::bigint, 0::bigint, 0::bigint
+			  FROM assistant_compactions c
+			  JOIN assistant_conversations ac ON ac.id = c.conversation_id
+			  LEFT JOIN users u ON u.id = ac.user_id
+			 WHERE c.created_at >= $1 AND c.created_at < $2 AND `+kindCmpWhere+`
+			HAVING count(*) > 0`,
+			kindArgs...,
+		)
+		if err != nil {
+			return fmt.Errorf("query dashboard by kind: %w", err)
+		}
+		defer kindRows.Close()
+		for kindRows.Next() {
+			var kd kindRowData
+			if err := kindRows.Scan(
+				&kd.row.Kind, &kd.row.Runs, &kd.row.Calls, &kd.row.Errors, &kd.row.LimitHits,
+				&kd.row.Input, &kd.row.CacheRead, &kd.row.CacheWrite, &kd.row.Output, &kd.row.Thinking,
+				&kd.compRead, &kd.compIn, &kd.repRead, &kd.repIn,
+			); err != nil {
+				return fmt.Errorf("scan dashboard by kind: %w", err)
+			}
+			kindRowsData = append(kindRowsData, kd)
+		}
+		return kindRows.Err()
+	})
+	eg.Go(func() error {
+		modelArgs := []any{windowStart, windowEnd}
+		modelRunWhere := f.buildRunWhere(&modelArgs)
+		modelCmpWhere := f.buildCompactionWhere(&modelArgs)
+		modelArgs = append(modelArgs, maxDashboardModels)
+		limitParam := len(modelArgs)
+		modelRows, err := s.pool.Query(gctx, fmt.Sprintf(`
+			WITH step_model AS (
+			  SELECT COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model,
+			         count(DISTINCT st.run_id) AS runs,
+			         count(*) AS calls,
+			         count(*) FILTER (WHERE st.status = 'error') AS errors,
+			         COALESCE(sum(st.retries), 0)::bigint AS retries,
+			         count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+			         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+			         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+			         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+			         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
+			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
+			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.input_tokens > 0), 0)::bigint AS step_input,
+			         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
+			         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
+			    FROM agent_steps st
+			    JOIN agent_runs ar ON ar.id = st.run_id
+			   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND %s
+			   GROUP BY 1
+			),
+			cmp_model AS (
+			  SELECT COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model,
+			         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+			         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+			    FROM assistant_compactions c
+			    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+			    LEFT JOIN users u ON u.id = ac.user_id
+			   WHERE c.created_at >= $1 AND c.created_at < $2 AND %s
+			   GROUP BY 1
+			),
+			combined AS (
+			  SELECT COALESCE(s.model, c.model) AS model,
+			         COALESCE(s.runs, 0)::bigint AS runs,
+			         COALESCE(s.calls, 0)::bigint AS calls,
+			         COALESCE(s.errors, 0)::bigint AS errors,
+			         COALESCE(s.retries, 0)::bigint AS retries,
+			         COALESCE(s.rate_limited, 0)::bigint AS rate_limited,
+			         COALESCE(s.uncached_in, 0) + COALESCE(c.input_tokens, 0) AS uncached_in,
+			         COALESCE(s.cache_read, 0)::bigint AS cache_read,
+			         COALESCE(s.cache_write, 0)::bigint AS cache_write,
+			         COALESCE(s.non_think_out, 0) + COALESCE(c.output_tokens, 0) AS non_think_out,
+			         COALESCE(s.thinking, 0)::bigint AS thinking,
+			         COALESCE(s.complete_cache_read, 0)::bigint AS complete_cache_read,
+			         COALESCE(s.complete_input, 0)::bigint AS complete_input,
+			         COALESCE(s.reported_cache_read, 0)::bigint AS reported_cache_read,
+			         COALESCE(s.reported_input, 0)::bigint AS reported_input,
+			         COALESCE(s.step_input, 0)::bigint AS step_input,
+			         s.p50_ms,
+			         s.p95_ms
+			    FROM step_model s
+			    FULL OUTER JOIN cmp_model c ON c.model = s.model
+			)
+			SELECT model, runs, calls, errors, retries, rate_limited,
+			       uncached_in, cache_read, cache_write, non_think_out, thinking,
+			       uncached_in + cache_read + cache_write + non_think_out + thinking AS total_tokens,
+			       complete_cache_read, complete_input, reported_cache_read, reported_input, step_input, p50_ms, p95_ms
+			  FROM combined
+			 ORDER BY total_tokens DESC, calls DESC, model ASC
+			 LIMIT $%d`, modelRunWhere, modelCmpWhere, limitParam),
+			modelArgs...,
+		)
+		if err != nil {
+			return fmt.Errorf("query dashboard by model: %w", err)
+		}
+		defer modelRows.Close()
+		for modelRows.Next() {
+			var md modelRowData
+			if err := modelRows.Scan(
+				&md.row.Model, &md.row.Runs, &md.row.Calls, &md.row.Errors, &md.row.Retries, &md.row.RateLimited,
+				&md.row.Input, &md.row.CacheRead, &md.row.CacheWrite, &md.row.Output, &md.row.Thinking,
+				&md.row.TotalTokens, &md.compRead, &md.compIn, &md.repRead, &md.repIn, &md.stepIn, &md.row.P50MS, &md.row.P95MS,
+			); err != nil {
+				return fmt.Errorf("scan dashboard by model: %w", err)
+			}
+			modelRowsData = append(modelRowsData, md)
+		}
+		return modelRows.Err()
+	})
+	if f.scope == "all" {
+		eg.Go(func() error {
+			userArgs := []any{windowStart, windowEnd}
+			userRunWhere := f.buildRunWhere(&userArgs)
+			userCmpWhere := f.buildCompactionWhere(&userArgs)
+			userArgs = append(userArgs, maxDashboardUsers)
+			uLimit := len(userArgs)
+			userRows, err := s.pool.Query(gctx, fmt.Sprintf(`
+				WITH step_user AS (
+				  SELECT CASE
+				           WHEN ar.user_id IS NOT NULL THEN COALESCE(NULLIF(ar.username, ''), 'user:' || ar.user_id::text)
+				           WHEN ar.kind = 'investigation' THEN 'system_investigation'
+				           WHEN ar.kind = 'workflow' THEN 'system_workflow'
+				           ELSE 'system'
+				         END AS user_key,
+				         CASE
+				           WHEN ar.user_id IS NOT NULL THEN 'human'
+				           WHEN ar.kind = 'investigation' THEN 'system_investigation'
+				           WHEN ar.kind = 'workflow' THEN 'system_workflow'
+				           ELSE 'system'
+				         END AS actor_type,
+				         count(DISTINCT st.run_id) AS runs,
+				         count(*) AS calls,
+				         count(*) FILTER (WHERE st.status = 'error') AS errors,
+				         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+				         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+				         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+				         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+				         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+				         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
+				         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
+				         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+				         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
+				    FROM agent_steps st
+				    JOIN agent_runs ar ON ar.id = st.run_id
+				   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND %s
+				   GROUP BY 1, 2
+				),
+				cmp_user AS (
+				  SELECT CASE
+				           WHEN ac.user_id IS NOT NULL THEN COALESCE(NULLIF(u.username, ''), 'user:' || ac.user_id::text)
+				           ELSE 'system'
+				         END AS user_key,
+				         CASE WHEN ac.user_id IS NOT NULL THEN 'human' ELSE 'system' END AS actor_type,
+				         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+				         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+				    FROM assistant_compactions c
+				    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+				    LEFT JOIN users u ON u.id = ac.user_id
+				   WHERE c.created_at >= $1 AND c.created_at < $2 AND %s
+				   GROUP BY 1, 2
+				),
+				combined AS (
+				  SELECT COALESCE(s.user_key, c.user_key) AS user_key,
+				         COALESCE(s.actor_type, c.actor_type) AS actor_type,
+				         COALESCE(s.runs, 0)::bigint AS runs,
+				         COALESCE(s.calls, 0)::bigint AS calls,
+				         COALESCE(s.errors, 0)::bigint AS errors,
+				         COALESCE(s.uncached_in, 0) + COALESCE(c.input_tokens, 0) AS uncached_in,
+				         COALESCE(s.cache_read, 0)::bigint AS cache_read,
+				         COALESCE(s.cache_write, 0)::bigint AS cache_write,
+				         COALESCE(s.non_think_out, 0) + COALESCE(c.output_tokens, 0) AS non_think_out,
+				         COALESCE(s.thinking, 0)::bigint AS thinking,
+				         COALESCE(s.complete_cache_read, 0)::bigint AS complete_cache_read,
+				         COALESCE(s.complete_input, 0)::bigint AS complete_input,
+				         COALESCE(s.reported_cache_read, 0)::bigint AS reported_cache_read,
+				         COALESCE(s.reported_input, 0)::bigint AS reported_input
+				    FROM step_user s
+				    FULL OUTER JOIN cmp_user c ON c.user_key = s.user_key AND c.actor_type = s.actor_type
+				)
+				SELECT user_key, actor_type, runs, calls, errors,
+				       uncached_in, cache_read, cache_write, non_think_out, thinking,
+				       uncached_in + cache_read + cache_write + non_think_out + thinking AS total_tokens,
+				       complete_cache_read, complete_input, reported_cache_read, reported_input
+				  FROM combined
+				 ORDER BY total_tokens DESC, runs DESC, user_key ASC
+				 LIMIT $%d`, userRunWhere, userCmpWhere, uLimit),
+				userArgs...,
+			)
+			if err != nil {
+				return fmt.Errorf("query dashboard by user: %w", err)
+			}
+			defer userRows.Close()
+			for userRows.Next() {
+				var ud userRowData
+				if err := userRows.Scan(
+					&ud.row.Key, &ud.row.ActorType, &ud.row.Runs, &ud.row.Calls, &ud.row.Errors,
+					&ud.row.Input, &ud.row.CacheRead, &ud.row.CacheWrite, &ud.row.Output, &ud.row.Thinking,
+					&ud.row.TotalTokens, &ud.compRead, &ud.compIn, &ud.repRead, &ud.repIn,
+				); err != nil {
+					return fmt.Errorf("scan dashboard by user: %w", err)
+				}
+				userRowsData = append(userRowsData, ud)
+			}
+			return userRows.Err()
+		})
 	}
-	if err := dailyRows.Err(); err != nil {
+	if err := eg.Wait(); err != nil {
 		return dashboardReport{}, err
 	}
 
-	// Daily x model cost slices (exact, never averages rates across days or models).
-	costArgs := []any{idx, starts, ends}
-	costRunWhere := shiftFilterWhere(f, &costArgs, func(fl usageFilter, a *[]any) string { return fl.buildRunWhere(a) })
-	costCmpWhere := shiftFilterWhere(f, &costArgs, func(fl usageFilter, a *[]any) string { return fl.buildCompactionWhere(a) })
+	report.Totals = totals
+	report.PrevTotals = prevTotals
+	report.Daily = dailyPoints
+
 	dailyCostAcc := make([]map[string]*currencyCostBucket, len(labels))
 	for i := range dailyCostAcc {
 		dailyCostAcc[i] = map[string]*currencyCostBucket{}
@@ -896,47 +1284,7 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 	kindCostAcc := map[string]map[string]*currencyCostBucket{}
 	userCostAcc := map[string]map[string]*currencyCostBucket{}
 
-	costRows, err := s.pool.Query(ctx, `
-		WITH days(i, s, e) AS (
-		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
-		)
-		SELECT d.i, ar.kind,
-		       COALESCE(NULLIF(ar.username, ''), CASE WHEN ar.kind = 'investigation' THEN 'system_investigation' WHEN ar.kind = 'workflow' THEN 'system_workflow' ELSE 'system' END) AS user_key,
-		       ar.model_id,
-		       COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model_name,
-		       COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint,
-		       COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint,
-		       COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint,
-		       COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint,
-		       COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint
-		  FROM days d
-		  JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
-		  JOIN agent_runs ar ON ar.id = st.run_id
-		 WHERE `+costRunWhere+`
-		 GROUP BY 1, 2, 3, 4, 5
-		UNION ALL
-		SELECT d.i, 'compaction',
-		       COALESCE(NULLIF(u.username, ''), 'system') AS user_key,
-		       c.model_id,
-		       COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model_name,
-		       COALESCE(sum(c.input_tokens), 0)::bigint,
-		       0::bigint, 0::bigint,
-		       COALESCE(sum(c.output_tokens), 0)::bigint,
-		       0::bigint
-		  FROM days d
-		  JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
-		  JOIN assistant_conversations ac ON ac.id = c.conversation_id
-		  LEFT JOIN users u ON u.id = ac.user_id
-		 WHERE `+costCmpWhere+`
-		 GROUP BY 1, 2, 3, 4, 5`,
-		costArgs...,
-	)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard cost slices: %w", err)
-	}
-	defer costRows.Close()
-
-	// Also build Sankey kind->model and model->token flows from this exact slice!
+	// Build Sankey kind->model and model->token flows from exact daily x model slices.
 	sankeyKindModel := map[string]int64{}
 	sankeyModelTok := map[string]int64{}
 	modelCostAcc := map[string]*modelCostRollup{}
@@ -945,76 +1293,77 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 	ambiguousSet := map[string]bool{}
 	var cov dashboardPricingCoverage
 
-	for costRows.Next() {
-		var dayIdx int
-		var kind, userKey, modelName string
-		var modelID *int64
-		var uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking int64
-		if err := costRows.Scan(&dayIdx, &kind, &userKey, &modelID, &modelName, &uncachedIn, &cacheRead, &cacheWrite, &nonThinkOut, &thinking); err != nil {
-			return dashboardReport{}, fmt.Errorf("scan dashboard cost slice: %w", err)
-		}
-		tokTotal := uncachedIn + cacheRead + cacheWrite + nonThinkOut + thinking
+	for _, cs := range costSlices {
+		tokTotal := cs.uncachedIn + cs.cacheRead + cs.cacheWrite + cs.nonThinkOut + cs.thinking
 		if tokTotal > 0 {
-			sankeyKindModel[kind+"\x00"+modelName] += tokTotal
-			if uncachedIn > 0 {
-				sankeyModelTok[modelName+"\x00uncached_input"] += uncachedIn
+			sankeyKindModel[cs.kind+"\x00"+cs.modelName] += tokTotal
+			if cs.uncachedIn > 0 {
+				sankeyModelTok[cs.modelName+"\x00uncached_input"] += cs.uncachedIn
 			}
-			if cacheRead > 0 {
-				sankeyModelTok[modelName+"\x00cache_read"] += cacheRead
+			if cs.cacheRead > 0 {
+				sankeyModelTok[cs.modelName+"\x00cache_read"] += cs.cacheRead
 			}
-			if cacheWrite > 0 {
-				sankeyModelTok[modelName+"\x00cache_write"] += cacheWrite
+			if cs.cacheWrite > 0 {
+				sankeyModelTok[cs.modelName+"\x00cache_write"] += cs.cacheWrite
 			}
-			if nonThinkOut > 0 {
-				sankeyModelTok[modelName+"\x00output"] += nonThinkOut
+			if cs.nonThinkOut > 0 {
+				sankeyModelTok[cs.modelName+"\x00output"] += cs.nonThinkOut
 			}
-			if thinking > 0 {
-				sankeyModelTok[modelName+"\x00thinking"] += thinking
+			if cs.thinking > 0 {
+				sankeyModelTok[cs.modelName+"\x00thinking"] += cs.thinking
 			}
 		}
 		cov.TotalTokens += tokTotal
-		status, matched := priceIdx.match(modelID, modelName)
-		mr := modelCostAcc[modelName]
+		status, matched := priceIdx.match(cs.modelID, cs.modelName)
+		var res ModelCostResult
+		var pricedTok, unpricedTok int64
+		if status == "priced" {
+			res = computeModelCost(cs.uncachedIn, cs.cacheRead, cs.cacheWrite, cs.nonThinkOut, cs.thinking, matched.price)
+			pricedTok, unpricedTok = splitCostTokens(cs.uncachedIn, cs.cacheRead, cs.cacheWrite, cs.nonThinkOut, cs.thinking, matched.price)
+			if res.MissingBaseRate {
+				// Never present single-sided pricing (e.g. input only with output > 0) as complete "priced".
+				status = "unpriced"
+			}
+		}
+		mr := modelCostAcc[cs.modelName]
 		if mr == nil {
 			mr = &modelCostRollup{status: status}
-			modelCostAcc[modelName] = mr
-		} else if mr.status != "priced" && status == "priced" {
+			modelCostAcc[cs.modelName] = mr
+		} else if mr.status == "priced" && status != "priced" {
 			mr.status = status
-		} else if mr.status == "unpriced" && (status == "unmatched" || status == "ambiguous") {
-			// keep most informative status if mixed
 		}
 		switch status {
 		case "priced":
-			cov.PricedTokens += tokTotal
-			res := computeModelCost(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking, matched.price)
+			cov.PricedTokens += pricedTok
+			cov.UnpricedTokens += unpricedTok
+			if unpricedTok > 0 {
+				unpricedSet[cs.modelName] = true
+			}
 			addCurrencyCost(totalCostAcc, res)
-			addCurrencyCost(dailyCostAcc[dayIdx], res)
-			if kindCostAcc[kind] == nil {
-				kindCostAcc[kind] = map[string]*currencyCostBucket{}
+			addCurrencyCost(dailyCostAcc[cs.dayIdx], res)
+			if kindCostAcc[cs.kind] == nil {
+				kindCostAcc[cs.kind] = map[string]*currencyCostBucket{}
 			}
-			addCurrencyCost(kindCostAcc[kind], res)
-			if userCostAcc[userKey] == nil {
-				userCostAcc[userKey] = map[string]*currencyCostBucket{}
+			addCurrencyCost(kindCostAcc[cs.kind], res)
+			if userCostAcc[cs.userKey] == nil {
+				userCostAcc[cs.userKey] = map[string]*currencyCostBucket{}
 			}
-			addCurrencyCost(userCostAcc[userKey], res)
+			addCurrencyCost(userCostAcc[cs.userKey], res)
 			mr.matched = matched
 			mr.add(res)
 		case "unpriced":
 			cov.UnpricedTokens += tokTotal
-			unpricedSet[modelName] = true
+			unpricedSet[cs.modelName] = true
 			if matched != nil {
 				mr.matched = matched
 			}
 		case "ambiguous":
 			cov.AmbiguousTokens += tokTotal
-			ambiguousSet[modelName] = true
+			ambiguousSet[cs.modelName] = true
 		default:
 			cov.UnmatchedTokens += tokTotal
-			unmatchedSet[modelName] = true
+			unmatchedSet[cs.modelName] = true
 		}
-	}
-	if err := costRows.Err(); err != nil {
-		return dashboardReport{}, err
 	}
 
 	cov.PricedRatio = ratioPtr(cov.PricedTokens, cov.TotalTokens)
@@ -1027,167 +1376,18 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 		report.Daily[i].CostsByCurrency = sortedCurrencyCosts(dailyCostAcc[i])
 	}
 
-	// By kind
-	kindArgs := []any{windowStart, windowEnd}
-	kindRunWhere := f.buildRunWhere(&kindArgs)
-	kindCmpWhere := f.buildCompactionWhere(&kindArgs)
-	kindRows, err := s.pool.Query(ctx, `
-		WITH step_kind AS (
-		  SELECT ar.kind,
-		         count(*) AS calls,
-		         count(*) FILTER (WHERE st.status = 'error') AS errors,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
-		    FROM agent_steps st
-		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND `+kindRunWhere+`
-		   GROUP BY ar.kind
-		),
-		run_kind AS (
-		  SELECT ar.kind,
-		         count(*) AS runs,
-		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
-		    FROM agent_runs ar
-		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+kindRunWhere+`
-		   GROUP BY ar.kind
-		)
-		SELECT k.kind, k.runs, COALESCE(s.calls, 0), COALESCE(s.errors, 0), k.limit_hits,
-		       COALESCE(s.uncached_in, 0), COALESCE(s.cache_read, 0), COALESCE(s.cache_write, 0),
-		       COALESCE(s.non_think_out, 0), COALESCE(s.thinking, 0),
-		       COALESCE(s.complete_cache_read, 0), COALESCE(s.complete_input, 0),
-		       COALESCE(s.reported_cache_read, 0), COALESCE(s.reported_input, 0)
-		  FROM run_kind k
-		  LEFT JOIN step_kind s ON s.kind = k.kind
-		UNION ALL
-		SELECT 'compaction', count(*), 0::bigint, 0::bigint, 0::bigint,
-		       COALESCE(sum(c.input_tokens), 0)::bigint, 0::bigint, 0::bigint,
-		       COALESCE(sum(c.output_tokens), 0)::bigint, 0::bigint,
-		       0::bigint, 0::bigint, 0::bigint, 0::bigint
-		  FROM assistant_compactions c
-		  JOIN assistant_conversations ac ON ac.id = c.conversation_id
-		  LEFT JOIN users u ON u.id = ac.user_id
-		 WHERE c.created_at >= $1 AND c.created_at < $2 AND `+kindCmpWhere+`
-		HAVING count(*) > 0`,
-		kindArgs...,
-	)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard by kind: %w", err)
-	}
-	defer kindRows.Close()
-	for kindRows.Next() {
-		var row dashboardByKind
-		var compRead, compIn, repRead, repIn int64
-		if err := kindRows.Scan(
-			&row.Kind, &row.Runs, &row.Calls, &row.Errors, &row.LimitHits,
-			&row.Input, &row.CacheRead, &row.CacheWrite, &row.Output, &row.Thinking,
-			&compRead, &compIn, &repRead, &repIn,
-		); err != nil {
-			return dashboardReport{}, fmt.Errorf("scan dashboard by kind: %w", err)
-		}
+	for _, kd := range kindRowsData {
+		row := kd.row
 		row.TotalTokens = row.Input + row.CacheRead + row.CacheWrite + row.Output + row.Thinking
-		row.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
+		row.CacheHitRatio = cacheHitRatioPreferred(kd.compRead, kd.compIn, kd.repRead, kd.repIn)
 		row.CostsByCurrency = sortedCurrencyCosts(kindCostAcc[row.Kind])
 		report.ByKind = append(report.ByKind, row)
 	}
-	if err := kindRows.Err(); err != nil {
-		return dashboardReport{}, err
-	}
 
-	// By model
-	modelArgs := []any{windowStart, windowEnd}
-	modelRunWhere := f.buildRunWhere(&modelArgs)
-	modelCmpWhere := f.buildCompactionWhere(&modelArgs)
-	modelArgs = append(modelArgs, maxDashboardModels)
-	limitParam := len(modelArgs)
-	modelRows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		WITH step_model AS (
-		  SELECT COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model,
-		         count(DISTINCT st.run_id) AS runs,
-		         count(*) AS calls,
-		         count(*) FILTER (WHERE st.status = 'error') AS errors,
-		         COALESCE(sum(st.retries), 0)::bigint AS retries,
-		         count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.input_tokens > 0), 0)::bigint AS step_input,
-		         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
-		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
-		    FROM agent_steps st
-		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND %s
-		   GROUP BY 1
-		),
-		cmp_model AS (
-		  SELECT COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model,
-		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
-		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
-		    FROM assistant_compactions c
-		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
-		    LEFT JOIN users u ON u.id = ac.user_id
-		   WHERE c.created_at >= $1 AND c.created_at < $2 AND %s
-		   GROUP BY 1
-		),
-		combined AS (
-		  SELECT COALESCE(s.model, c.model) AS model,
-		         COALESCE(s.runs, 0)::bigint AS runs,
-		         COALESCE(s.calls, 0)::bigint AS calls,
-		         COALESCE(s.errors, 0)::bigint AS errors,
-		         COALESCE(s.retries, 0)::bigint AS retries,
-		         COALESCE(s.rate_limited, 0)::bigint AS rate_limited,
-		         COALESCE(s.uncached_in, 0) + COALESCE(c.input_tokens, 0) AS uncached_in,
-		         COALESCE(s.cache_read, 0)::bigint AS cache_read,
-		         COALESCE(s.cache_write, 0)::bigint AS cache_write,
-		         COALESCE(s.non_think_out, 0) + COALESCE(c.output_tokens, 0) AS non_think_out,
-		         COALESCE(s.thinking, 0)::bigint AS thinking,
-		         COALESCE(s.complete_cache_read, 0)::bigint AS complete_cache_read,
-		         COALESCE(s.complete_input, 0)::bigint AS complete_input,
-		         COALESCE(s.reported_cache_read, 0)::bigint AS reported_cache_read,
-		         COALESCE(s.reported_input, 0)::bigint AS reported_input,
-		         COALESCE(s.step_input, 0)::bigint AS step_input,
-		         s.p50_ms,
-		         s.p95_ms
-		    FROM step_model s
-		    FULL OUTER JOIN cmp_model c ON c.model = s.model
-		)
-		SELECT model, runs, calls, errors, retries, rate_limited,
-		       uncached_in, cache_read, cache_write, non_think_out, thinking,
-		       uncached_in + cache_read + cache_write + non_think_out + thinking AS total_tokens,
-		       complete_cache_read, complete_input, reported_cache_read, reported_input, step_input, p50_ms, p95_ms
-		  FROM combined
-		 ORDER BY total_tokens DESC, calls DESC, model ASC
-		 LIMIT $%d`, modelRunWhere, modelCmpWhere, limitParam),
-		modelArgs...,
-	)
-	if err != nil {
-		return dashboardReport{}, fmt.Errorf("query dashboard by model: %w", err)
-	}
-	defer modelRows.Close()
-	for modelRows.Next() {
-		var row dashboardByModel
-		var compRead, compIn, repRead, repIn, stepIn int64
-		if err := modelRows.Scan(
-			&row.Model, &row.Runs, &row.Calls, &row.Errors, &row.Retries, &row.RateLimited,
-			&row.Input, &row.CacheRead, &row.CacheWrite, &row.Output, &row.Thinking,
-			&row.TotalTokens, &compRead, &compIn, &repRead, &repIn, &stepIn, &row.P50MS, &row.P95MS,
-		); err != nil {
-			return dashboardReport{}, fmt.Errorf("scan dashboard by model: %w", err)
-		}
-		row.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
-		row.CacheReportedRatio = ratioPtr(repIn, stepIn)
+	for _, md := range modelRowsData {
+		row := md.row
+		row.CacheHitRatio = cacheHitRatioPreferred(md.compRead, md.compIn, md.repRead, md.repIn)
+		row.CacheReportedRatio = ratioPtr(md.repIn, md.stepIn)
 		row.AvgTokensPerRun = avgPtr(row.TotalTokens, row.Runs)
 		if mr := modelCostAcc[row.Model]; mr != nil {
 			row.PricingStatus = mr.status
@@ -1201,14 +1401,16 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 					row.OutputPricePerM = mr.matched.price.OutputPerM
 				}
 			}
-			if mr.hasCost {
-				tot := mr.totalCost
-				var sav *float64
-				if mr.hasSavings {
-					sv := mr.totalSavings
-					sav = &sv
-				}
-				row.Cost = &dashboardModelCost{Currency: mr.currency, TotalCost: &tot, CacheSavings: sav}
+			costs := sortedCurrencyCosts(mr.costs)
+			if len(costs) > 0 {
+				row.CostsByCurrency = costs
+			}
+			if len(costs) == 1 && mr.status == "priced" {
+				tot := costs[0].TotalCost
+				row.Cost = &dashboardModelCost{Currency: costs[0].Currency, TotalCost: &tot, CacheSavings: costs[0].CacheSavings}
+			} else if len(costs) > 1 {
+				// Avoid picking a single currency header when multiple currencies exist on one model row.
+				row.Currency = nil
 			}
 		} else {
 			status, matched := priceIdx.match(nil, row.Model)
@@ -1232,120 +1434,25 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 			})
 		}
 	}
-	if err := modelRows.Err(); err != nil {
-		return dashboardReport{}, err
-	}
 
-	// By user (admin sees all human + distinct system actor types; non-admin gets empty so UI shows model breakdown).
-	if f.scope == "all" {
-		userArgs := []any{windowStart, windowEnd}
-		userRunWhere := f.buildRunWhere(&userArgs)
-		userCmpWhere := f.buildCompactionWhere(&userArgs)
-		userArgs = append(userArgs, maxDashboardUsers)
-		uLimit := len(userArgs)
-		userRows, err := s.pool.Query(ctx, fmt.Sprintf(`
-			WITH step_user AS (
-			  SELECT CASE
-			           WHEN ar.user_id IS NOT NULL THEN COALESCE(NULLIF(ar.username, ''), 'user:' || ar.user_id::text)
-			           WHEN ar.kind = 'investigation' THEN 'system_investigation'
-			           WHEN ar.kind = 'workflow' THEN 'system_workflow'
-			           ELSE 'system'
-			         END AS user_key,
-			         CASE
-			           WHEN ar.user_id IS NOT NULL THEN 'human'
-			           WHEN ar.kind = 'investigation' THEN 'system_investigation'
-			           WHEN ar.kind = 'workflow' THEN 'system_workflow'
-			           ELSE 'system'
-			         END AS actor_type,
-			         count(DISTINCT st.run_id) AS runs,
-			         count(*) AS calls,
-			         count(*) FILTER (WHERE st.status = 'error') AS errors,
-			         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-			         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-			         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-			         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-			         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
-			         COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
-			         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-			         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
-			    FROM agent_steps st
-			    JOIN agent_runs ar ON ar.id = st.run_id
-			   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND %s
-			   GROUP BY 1, 2
-			),
-			cmp_user AS (
-			  SELECT COALESCE(NULLIF(u.username, ''), 'system') AS user_key,
-			         CASE WHEN ac.user_id IS NOT NULL THEN 'human' ELSE 'system' END AS actor_type,
-			         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
-			         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
-			    FROM assistant_compactions c
-			    JOIN assistant_conversations ac ON ac.id = c.conversation_id
-			    LEFT JOIN users u ON u.id = ac.user_id
-			   WHERE c.created_at >= $1 AND c.created_at < $2 AND %s
-			   GROUP BY 1, 2
-			),
-			combined AS (
-			  SELECT COALESCE(s.user_key, c.user_key) AS user_key,
-			         COALESCE(s.actor_type, c.actor_type) AS actor_type,
-			         COALESCE(s.runs, 0)::bigint AS runs,
-			         COALESCE(s.calls, 0)::bigint AS calls,
-			         COALESCE(s.errors, 0)::bigint AS errors,
-			         COALESCE(s.uncached_in, 0) + COALESCE(c.input_tokens, 0) AS uncached_in,
-			         COALESCE(s.cache_read, 0)::bigint AS cache_read,
-			         COALESCE(s.cache_write, 0)::bigint AS cache_write,
-			         COALESCE(s.non_think_out, 0) + COALESCE(c.output_tokens, 0) AS non_think_out,
-			         COALESCE(s.thinking, 0)::bigint AS thinking,
-			         COALESCE(s.complete_cache_read, 0)::bigint AS complete_cache_read,
-			         COALESCE(s.complete_input, 0)::bigint AS complete_input,
-			         COALESCE(s.reported_cache_read, 0)::bigint AS reported_cache_read,
-			         COALESCE(s.reported_input, 0)::bigint AS reported_input
-			    FROM step_user s
-			    FULL OUTER JOIN cmp_user c ON c.user_key = s.user_key AND c.actor_type = s.actor_type
-			)
-			SELECT user_key, actor_type, runs, calls, errors,
-			       uncached_in, cache_read, cache_write, non_think_out, thinking,
-			       uncached_in + cache_read + cache_write + non_think_out + thinking AS total_tokens,
-			       complete_cache_read, complete_input, reported_cache_read, reported_input
-			  FROM combined
-			 ORDER BY total_tokens DESC, runs DESC, user_key ASC
-			 LIMIT $%d`, userRunWhere, userCmpWhere, uLimit),
-			userArgs...,
-		)
-		if err != nil {
-			return dashboardReport{}, fmt.Errorf("query dashboard by user: %w", err)
-		}
-		defer userRows.Close()
-		for userRows.Next() {
-			var row dashboardByUser
-			var compRead, compIn, repRead, repIn int64
-			if err := userRows.Scan(
-				&row.Key, &row.ActorType, &row.Runs, &row.Calls, &row.Errors,
-				&row.Input, &row.CacheRead, &row.CacheWrite, &row.Output, &row.Thinking,
-				&row.TotalTokens, &compRead, &compIn, &repRead, &repIn,
-			); err != nil {
-				return dashboardReport{}, fmt.Errorf("scan dashboard by user: %w", err)
-			}
-			row.Username = row.Key
-			row.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
-			row.AvgTokensPerRun = avgPtr(row.TotalTokens, row.Runs)
-			row.CostsByCurrency = sortedCurrencyCosts(userCostAcc[row.Key])
-			report.ByUser = append(report.ByUser, row)
-			if row.Runs > 0 && row.TotalTokens > 0 {
-				report.ScatterUsers = append(report.ScatterUsers, dashboardScatterUser{
-					Key:             row.Key,
-					Label:           row.Username,
-					ActorType:       row.ActorType,
-					AvgTokensPerRun: float64(row.TotalTokens) / float64(row.Runs),
-					CacheHitRatio:   row.CacheHitRatio,
-					TotalTokens:     row.TotalTokens,
-					Runs:            row.Runs,
-					Calls:           row.Calls,
-				})
-			}
-		}
-		if err := userRows.Err(); err != nil {
-			return dashboardReport{}, err
+	for _, ud := range userRowsData {
+		row := ud.row
+		row.Username = row.Key
+		row.CacheHitRatio = cacheHitRatioPreferred(ud.compRead, ud.compIn, ud.repRead, ud.repIn)
+		row.AvgTokensPerRun = avgPtr(row.TotalTokens, row.Runs)
+		row.CostsByCurrency = sortedCurrencyCosts(userCostAcc[row.Key])
+		report.ByUser = append(report.ByUser, row)
+		if row.Runs > 0 && row.TotalTokens > 0 {
+			report.ScatterUsers = append(report.ScatterUsers, dashboardScatterUser{
+				Key:             row.Key,
+				Label:           row.Username,
+				ActorType:       row.ActorType,
+				AvgTokensPerRun: float64(row.TotalTokens) / float64(row.Runs),
+				CacheHitRatio:   row.CacheHitRatio,
+				TotalTokens:     row.TotalTokens,
+				Runs:            row.Runs,
+				Calls:           row.Calls,
+			})
 		}
 	}
 
@@ -1354,29 +1461,19 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 }
 
 type modelCostRollup struct {
-	status       string
-	matched      *indexedModel
-	currency     string
-	totalCost    float64
-	totalSavings float64
-	hasCost      bool
-	hasSavings   bool
+	status  string
+	matched *indexedModel
+	costs   map[string]*currencyCostBucket
 }
 
 func (r *modelCostRollup) add(res ModelCostResult) {
-	if !res.Priced || res.TotalCost == nil {
+	if !res.Priced || res.TotalCost == nil || res.Currency == "" {
 		return
 	}
-	if r.currency != "" && r.currency != res.Currency {
-		return // never mix different currencies on one row
+	if r.costs == nil {
+		r.costs = map[string]*currencyCostBucket{}
 	}
-	r.currency = res.Currency
-	r.totalCost += *res.TotalCost
-	r.hasCost = true
-	if res.CacheSavings != nil {
-		r.totalSavings += *res.CacheSavings
-		r.hasSavings = true
-	}
+	addCurrencyCost(r.costs, res)
 }
 
 func shiftFilterWhere(f usageFilter, args *[]any, build func(usageFilter, *[]any) string) string {
@@ -1471,28 +1568,31 @@ type heatmapResponse struct {
 	Cells []heatmapCell `json:"cells"`
 }
 
-// buildHourBuckets precomputes contiguous local hour intervals so Postgres never interprets 'Local'.
+// buildHourBuckets walks real [start, end) local hour boundaries so DST 23h/25h days
+// never spill into adjacent days or lose the repeated hour.
 func buildHourBuckets(now time.Time, loc *time.Location, days int) (dows, hours []int32, starts, ends []time.Time) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	localNow := now.In(loc)
-	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	_, dayStarts, dayEnds, _ := buildDayBuckets(now, loc, days)
 	total := days * 24
 	dows = make([]int32, 0, total)
 	hours = make([]int32, 0, total)
 	starts = make([]time.Time, 0, total)
 	ends = make([]time.Time, 0, total)
-	for d := range days {
-		dayStart := todayStart.AddDate(0, 0, -(days-1)+d)
-		for h := range 24 {
-			st := dayStart.Add(time.Duration(h) * time.Hour)
-			en := st.Add(time.Hour)
-			dow := (int(st.Weekday()) + 6) % 7 // Monday = 0 .. Sunday = 6
+	for i := range dayStarts {
+		for cur := dayStarts[i]; cur.Before(dayEnds[i]); {
+			next := cur.Add(time.Hour)
+			if next.After(dayEnds[i]) {
+				next = dayEnds[i]
+			}
+			local := cur.In(loc)
+			dow := (int(local.Weekday()) + 6) % 7 // Monday = 0 .. Sunday = 6
 			dows = append(dows, int32(dow))
-			hours = append(hours, int32(h))
-			starts = append(starts, st)
-			ends = append(ends, en)
+			hours = append(hours, int32(local.Hour()))
+			starts = append(starts, cur)
+			ends = append(ends, next)
+			cur = next
 		}
 	}
 	return dows, hours, starts, ends
@@ -1642,7 +1742,7 @@ func (s *Service) getUsageRunsHandler(w http.ResponseWriter, r *http.Request, us
 		}
 		offset = v
 	}
-	resp, err := s.usageRuns(r.Context(), time.Now(), f, sortBy, limit, offset)
+	resp, err := s.usageRuns(r.Context(), time.Now(), f, user.ID, sortBy, limit, offset)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -1650,7 +1750,7 @@ func (s *Service) getUsageRunsHandler(w http.ResponseWriter, r *http.Request, us
 	httpapi.WriteJSON(w, http.StatusOK, resp)
 }
 
-func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, sortBy string, limit, offset int) (usageRunsResponse, error) {
+func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, viewerUserID int64, sortBy string, limit, offset int) (usageRunsResponse, error) {
 	_, starts, ends, _ := buildDayBuckets(now, f.loc, f.days)
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 	if f.date != "" {
@@ -1659,18 +1759,6 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, s
 			windowStart = dayStart
 			windowEnd = dayStart.AddDate(0, 0, 1)
 		}
-	}
-
-	priceIdx, err := s.loadModelPriceIndex(ctx)
-	if err != nil {
-		return usageRunsResponse{}, err
-	}
-
-	countArgs := []any{windowStart, windowEnd}
-	countWhere := f.buildRunWhere(&countArgs)
-	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs ar WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+countWhere, countArgs...).Scan(&total); err != nil {
-		return usageRunsResponse{}, fmt.Errorf("count usage runs: %w", err)
 	}
 
 	orderExpr := "total_tokens DESC, ar.id DESC"
@@ -1691,125 +1779,162 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, s
 		queryOffset = 0
 	}
 
-	args := []any{windowStart, windowEnd}
-	runWhere := f.buildRunWhere(&args)
-	args = append(args, queryLimit, queryOffset)
-	limP := len(args) - 1
-	offP := len(args)
-
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		WITH base AS (
-		  SELECT ar.id, ar.kind, ar.status, ar.stop_reason,
-		         COALESCE(NULLIF(ar.username, ''), '') AS username,
-		         CASE
-		           WHEN ar.user_id IS NOT NULL THEN 'human'
-		           WHEN ar.kind = 'investigation' THEN 'system_investigation'
-		           WHEN ar.kind = 'workflow' THEN 'system_workflow'
-		           ELSE 'system'
-		         END AS actor_type,
-		         COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model_name,
-		         ar.model_id,
-		         ar.started_at,
-		         CASE WHEN ar.ended_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (ar.ended_at - ar.started_at)) * 1000)::bigint) ELSE 0::bigint END AS duration_ms,
-		         ar.steps, ar.tool_calls,
-		         COALESCE(sa.uncached_in, GREATEST(0, ar.input_tokens - COALESCE(ar.cache_read_tokens, 0)))::bigint AS uncached_in,
-		         COALESCE(sa.cache_read, COALESCE(ar.cache_read_tokens, 0))::bigint AS cache_read,
-		         COALESCE(sa.cache_write, 0)::bigint AS cache_write,
-		         COALESCE(sa.non_think_out, ar.output_tokens)::bigint AS non_think_out,
-		         COALESCE(sa.thinking, 0)::bigint AS thinking,
-		         (ar.input_tokens + ar.output_tokens)::bigint AS total_tokens,
-		         COALESCE(sa.complete_cache_read, 0)::bigint AS complete_cache_read,
-		         COALESCE(sa.complete_input, 0)::bigint AS complete_input,
-		         COALESCE(sa.reported_cache_read, 0)::bigint AS reported_cache_read,
-		         COALESCE(sa.reported_input, 0)::bigint AS reported_input,
-		         CASE
-		           WHEN COALESCE(sa.complete_input, 0) > 0 THEN sa.complete_cache_read::float8 / sa.complete_input::float8
-		           WHEN COALESCE(sa.reported_input, 0) > 0 THEN sa.reported_cache_read::float8 / sa.reported_input::float8
-		           ELSE NULL
-		         END AS cache_hit_sort,
-		         COALESCE(sa.errors, 0)::bigint AS errors,
-		         COALESCE(sa.retries, 0)::bigint AS retries,
-		         COALESCE(sa.rate_limited, 0)::bigint AS rate_limited
-		    FROM agent_runs ar
-		    LEFT JOIN LATERAL (
-		      SELECT count(*) FILTER (WHERE st.status = 'error') AS errors,
-		             COALESCE(sum(st.retries), 0)::bigint AS retries,
-		             count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
-		             COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		             COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		             COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		             COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		             COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-		             COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
-		             COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
-		             COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-		             COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
-		        FROM agent_steps st
-		       WHERE st.run_id = ar.id AND st.kind = 'model'
-		    ) sa ON TRUE
-		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND %s
-		   ORDER BY %s
-		   LIMIT $%d OFFSET $%d
-		)
-		SELECT b.id, b.kind, b.status, b.stop_reason, b.username, b.actor_type,
-		       b.model_name, b.model_id, b.started_at, b.duration_ms, b.steps, b.tool_calls,
-		       b.uncached_in, b.cache_read, b.cache_write, b.non_think_out, b.thinking, b.total_tokens,
-		       b.complete_cache_read, b.complete_input, b.reported_cache_read, b.reported_input,
-		       b.errors, b.retries, b.rate_limited,
-		       am.conversation_id, ac.title,
-		       ir.incident_id, inc.title,
-		       wf.workflow_id, wf.workflow_run_id, wf.workflow_name
-		  FROM base b
-		  LEFT JOIN LATERAL (
-		    SELECT m.conversation_id FROM assistant_messages m WHERE m.run_id = b.id ORDER BY m.id LIMIT 1
-		  ) am ON b.kind = 'chat'
-		  LEFT JOIN assistant_conversations ac ON ac.id = am.conversation_id
-		  LEFT JOIN LATERAL (
-		    SELECT r.incident_id FROM investigation_reports r WHERE r.run_id = b.id ORDER BY r.id DESC LIMIT 1
-		  ) ir ON b.kind = 'investigation'
-		  LEFT JOIN incidents inc ON inc.id = ir.incident_id
-		  LEFT JOIN LATERAL (
-		    SELECT wr.workflow_id, wr.id AS workflow_run_id, w.name AS workflow_name
-		      FROM workflow_run_steps wrs
-		      JOIN workflow_runs wr ON wr.id = wrs.run_id
-		      JOIN workflows w ON w.id = wr.workflow_id
-		     WHERE wrs.output ? 'agent_run_id'
-		       AND (wrs.output->>'agent_run_id') ~ '^[0-9]+$'
-		       AND (wrs.output->>'agent_run_id')::bigint = b.id
-		     LIMIT 1
-		  ) wf ON b.kind = 'workflow'`, runWhere, orderExpr, limP, offP),
-		args...,
-	)
-	if err != nil {
-		return usageRunsResponse{}, fmt.Errorf("query usage runs: %w", err)
+	type rawRunRow struct {
+		it                               usageRunItem
+		compRead, compIn, repRead, repIn int64
+		convID, incID, wfID, wfRunID     *int64
+		convTitle, incTitle, wfName      *string
 	}
-	defer rows.Close()
-
-	items := make([]usageRunItem, 0, limit)
-	for rows.Next() {
-		var it usageRunItem
-		var compRead, compIn, repRead, repIn int64
-		var convID, incID, wfID, wfRunID *int64
-		var convTitle, incTitle, wfName *string
-		if err := rows.Scan(
-			&it.ID, &it.Kind, &it.Status, &it.StopReason, &it.Username, &it.ActorType,
-			&it.ModelName, &it.ModelID, &it.StartedAt, &it.DurationMS, &it.Steps, &it.ToolCalls,
-			&it.InputTokens, &it.CacheReadTokens, &it.CacheWriteTokens, &it.OutputTokens, &it.ThinkingTokens, &it.TotalTokens,
-			&compRead, &compIn, &repRead, &repIn,
-			&it.Errors, &it.Retries, &it.RateLimited,
-			&convID, &convTitle, &incID, &incTitle, &wfID, &wfRunID, &wfName,
-		); err != nil {
-			return usageRunsResponse{}, fmt.Errorf("scan usage run: %w", err)
+	var (
+		priceIdx *modelPriceIndex
+		total    int64
+		rawRows  []rawRunRow
+	)
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		var err error
+		priceIdx, err = s.loadModelPriceIndex(gctx)
+		return err
+	})
+	eg.Go(func() error {
+		countArgs := []any{windowStart, windowEnd}
+		countWhere := f.buildRunWhere(&countArgs)
+		if err := s.pool.QueryRow(gctx, `SELECT count(*) FROM agent_runs ar WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+countWhere, countArgs...).Scan(&total); err != nil {
+			return fmt.Errorf("count usage runs: %w", err)
 		}
+		return nil
+	})
+	eg.Go(func() error {
+		args := []any{windowStart, windowEnd}
+		runWhere := f.buildRunWhere(&args)
+		args = append(args, queryLimit, queryOffset, viewerUserID)
+		limP := len(args) - 2
+		offP := len(args) - 1
+		viewerP := len(args)
+
+		rows, err := s.pool.Query(gctx, fmt.Sprintf(`
+			WITH base AS (
+			  SELECT ar.id, ar.kind, ar.status, ar.stop_reason,
+			         COALESCE(NULLIF(ar.username, ''), '') AS username,
+			         CASE
+			           WHEN ar.user_id IS NOT NULL THEN 'human'
+			           WHEN ar.kind = 'investigation' THEN 'system_investigation'
+			           WHEN ar.kind = 'workflow' THEN 'system_workflow'
+			           ELSE 'system'
+			         END AS actor_type,
+			         COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model_name,
+			         ar.model_id,
+			         ar.started_at,
+			         CASE WHEN ar.ended_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (ar.ended_at - ar.started_at)) * 1000)::bigint) ELSE 0::bigint END AS duration_ms,
+			         ar.steps, ar.tool_calls,
+			         COALESCE(sa.uncached_in, GREATEST(0, ar.input_tokens - COALESCE(ar.cache_read_tokens, 0)))::bigint AS uncached_in,
+			         COALESCE(sa.cache_read, COALESCE(ar.cache_read_tokens, 0))::bigint AS cache_read,
+			         COALESCE(sa.cache_write, 0)::bigint AS cache_write,
+			         COALESCE(sa.non_think_out, ar.output_tokens)::bigint AS non_think_out,
+			         COALESCE(sa.thinking, 0)::bigint AS thinking,
+			         (ar.input_tokens + ar.output_tokens)::bigint AS total_tokens,
+			         COALESCE(sa.complete_cache_read, 0)::bigint AS complete_cache_read,
+			         COALESCE(sa.complete_input, 0)::bigint AS complete_input,
+			         COALESCE(sa.reported_cache_read, 0)::bigint AS reported_cache_read,
+			         COALESCE(sa.reported_input, 0)::bigint AS reported_input,
+			         CASE
+			           WHEN COALESCE(sa.complete_input, 0) > 0 THEN sa.complete_cache_read::float8 / sa.complete_input::float8
+			           WHEN COALESCE(sa.reported_input, 0) > 0 THEN sa.reported_cache_read::float8 / sa.reported_input::float8
+			           ELSE NULL
+			         END AS cache_hit_sort,
+			         COALESCE(sa.errors, 0)::bigint AS errors,
+			         COALESCE(sa.retries, 0)::bigint AS retries,
+			         COALESCE(sa.rate_limited, 0)::bigint AS rate_limited
+			    FROM agent_runs ar
+			    LEFT JOIN LATERAL (
+			      SELECT count(*) FILTER (WHERE st.status = 'error') AS errors,
+			             COALESCE(sum(st.retries), 0)::bigint AS retries,
+			             count(*) FILTER (WHERE st.status = 'error' AND st.error_code IN ('http_429', 'rate_limited')) AS rate_limited,
+			             COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+			             COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+			             COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+			             COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+			             COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+			             COALESCE(sum(st.cache_read_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_cache_read,
+			             COALESCE(sum(st.input_tokens) FILTER (WHERE (st.context_parts->'cache_read_complete') = 'true'::jsonb AND st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS complete_input,
+			             COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+			             COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input
+			        FROM agent_steps st
+			       WHERE st.run_id = ar.id AND st.kind = 'model'
+			      HAVING count(*) > 0
+			    ) sa ON TRUE
+			   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND %s
+			   ORDER BY %s
+			   LIMIT $%d OFFSET $%d
+			)
+			SELECT b.id, b.kind, b.status, b.stop_reason, b.username, b.actor_type,
+			       b.model_name, b.model_id, b.started_at, b.duration_ms, b.steps, b.tool_calls,
+			       b.uncached_in, b.cache_read, b.cache_write, b.non_think_out, b.thinking, b.total_tokens,
+			       b.complete_cache_read, b.complete_input, b.reported_cache_read, b.reported_input,
+			       b.errors, b.retries, b.rate_limited,
+			       CASE WHEN $%d > 0 AND ac.user_id = $%d THEN am.conversation_id END,
+			       CASE WHEN $%d > 0 AND ac.user_id = $%d THEN ac.title END,
+			       ir.incident_id, inc.title,
+			       wf.workflow_id, wf.workflow_run_id, wf.workflow_name
+			  FROM base b
+			  LEFT JOIN LATERAL (
+			    SELECT m.conversation_id FROM assistant_messages m WHERE m.run_id = b.id ORDER BY m.id LIMIT 1
+			  ) am ON b.kind = 'chat'
+			  LEFT JOIN assistant_conversations ac ON ac.id = am.conversation_id
+			  LEFT JOIN LATERAL (
+			    SELECT r.incident_id FROM investigation_reports r WHERE r.run_id = b.id ORDER BY r.id DESC LIMIT 1
+			  ) ir ON b.kind = 'investigation'
+			  LEFT JOIN incidents inc ON inc.id = ir.incident_id
+			  LEFT JOIN LATERAL (
+			    SELECT wr.workflow_id, wr.id AS workflow_run_id, w.name AS workflow_name
+			      FROM workflow_run_steps wrs
+			      JOIN workflow_runs wr ON wr.id = wrs.run_id
+			      JOIN workflows w ON w.id = wr.workflow_id
+			     WHERE wrs.output ? 'agent_run_id'
+			       AND (wrs.output->>'agent_run_id') ~ '^[0-9]{1,18}$'
+			       AND (wrs.output->>'agent_run_id')::bigint = b.id
+			     LIMIT 1
+			  ) wf ON b.kind = 'workflow'`, runWhere, orderExpr, limP, offP, viewerP, viewerP, viewerP, viewerP),
+			args...,
+		)
+		if err != nil {
+			return fmt.Errorf("query usage runs: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rr rawRunRow
+			if err := rows.Scan(
+				&rr.it.ID, &rr.it.Kind, &rr.it.Status, &rr.it.StopReason, &rr.it.Username, &rr.it.ActorType,
+				&rr.it.ModelName, &rr.it.ModelID, &rr.it.StartedAt, &rr.it.DurationMS, &rr.it.Steps, &rr.it.ToolCalls,
+				&rr.it.InputTokens, &rr.it.CacheReadTokens, &rr.it.CacheWriteTokens, &rr.it.OutputTokens, &rr.it.ThinkingTokens, &rr.it.TotalTokens,
+				&rr.compRead, &rr.compIn, &rr.repRead, &rr.repIn,
+				&rr.it.Errors, &rr.it.Retries, &rr.it.RateLimited,
+				&rr.convID, &rr.convTitle, &rr.incID, &rr.incTitle, &rr.wfID, &rr.wfRunID, &rr.wfName,
+			); err != nil {
+				return fmt.Errorf("scan usage run: %w", err)
+			}
+			rawRows = append(rawRows, rr)
+		}
+		return rows.Err()
+	})
+	if err := eg.Wait(); err != nil {
+		return usageRunsResponse{}, err
+	}
+
+	items := make([]usageRunItem, 0, len(rawRows))
+	for _, rr := range rawRows {
+		it := rr.it
 		if it.Username == "" && it.ActorType != "human" {
 			it.Username = it.ActorType
 		}
-		it.CacheHitRatio = cacheHitRatioPreferred(compRead, compIn, repRead, repIn)
+		it.CacheHitRatio = cacheHitRatioPreferred(rr.compRead, rr.compIn, rr.repRead, rr.repIn)
 		status, matched := priceIdx.match(it.ModelID, it.ModelName)
 		it.PricingStatus = status
 		if status == "priced" && matched != nil {
 			res := computeModelCost(it.InputTokens, it.CacheReadTokens, it.CacheWriteTokens, it.OutputTokens, it.ThinkingTokens, matched.price)
-			if res.Priced && res.TotalCost != nil && !math.IsNaN(*res.TotalCost) {
+			if res.MissingBaseRate {
+				it.PricingStatus = "unpriced"
+			} else if res.Priced && res.TotalCost != nil && !math.IsNaN(*res.TotalCost) {
 				v := *res.TotalCost
 				cur := res.Currency
 				it.Cost = &v
@@ -1817,29 +1942,26 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, s
 			}
 		}
 		switch {
-		case convID != nil:
-			u := fmt.Sprintf("/assistant/%d", *convID)
+		case rr.convID != nil:
+			u := fmt.Sprintf("/assistant/%d", *rr.convID)
 			it.DrillURL = &u
-			if convTitle != nil {
-				it.Title = *convTitle
+			if rr.convTitle != nil {
+				it.Title = *rr.convTitle
 			}
-		case incID != nil:
-			u := fmt.Sprintf("/incidents/%d", *incID)
+		case rr.incID != nil:
+			u := fmt.Sprintf("/incidents/%d", *rr.incID)
 			it.DrillURL = &u
-			if incTitle != nil {
-				it.Title = *incTitle
+			if rr.incTitle != nil {
+				it.Title = *rr.incTitle
 			}
-		case wfID != nil && wfRunID != nil:
-			u := fmt.Sprintf("/workflows/%d/runs/%d", *wfID, *wfRunID)
+		case rr.wfID != nil && rr.wfRunID != nil:
+			u := fmt.Sprintf("/workflows/%d/runs/%d", *rr.wfID, *rr.wfRunID)
 			it.DrillURL = &u
-			if wfName != nil {
-				it.Title = *wfName
+			if rr.wfName != nil {
+				it.Title = *rr.wfName
 			}
 		}
 		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		return usageRunsResponse{}, err
 	}
 
 	if sortBy == "cost" {

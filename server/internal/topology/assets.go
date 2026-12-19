@@ -2,13 +2,17 @@ package topology
 
 import (
 	"context"
+	"crypto/sha256"
+	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
+	"picus/internal/devices"
 	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
@@ -212,6 +216,60 @@ type assetSnapshot struct {
 	snapshot
 	middlewareCount   func() int
 	serviceIdentities func() []ServiceIdentity
+
+	offlineMu  sync.Mutex
+	offlineKey string
+	offline    map[string]int
+}
+
+func deviceStatusDigest(devs map[int64]devices.Device) string {
+	ids := make([]int64, 0, len(devs))
+	for id := range devs {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	h := sha256.New()
+	for _, id := range ids {
+		h.Write([]byte(strconv.FormatInt(id, 10)))
+		h.Write([]byte{':'})
+		h.Write([]byte(devs[id].Status))
+		h.Write([]byte{';'})
+	}
+	return string(h.Sum(nil))
+}
+
+func (s *assetSnapshot) offlineCounts(devs map[int64]devices.Device, compute func() map[string]int) map[string]int {
+	key := deviceStatusDigest(devs)
+	s.offlineMu.Lock()
+	if s.offline != nil && s.offlineKey == key {
+		out := maps.Clone(s.offline)
+		s.offlineMu.Unlock()
+		return out
+	}
+	s.offlineMu.Unlock()
+
+	counts := compute()
+	s.offlineMu.Lock()
+	s.offlineKey, s.offline = key, maps.Clone(counts)
+	s.offlineMu.Unlock()
+	return counts
+}
+
+func (c *assetsCache) invalidate() {
+	c.mu.Lock()
+	c.stored = nil
+	c.storedAt = time.Time{}
+	c.entry = nil
+	c.mu.Unlock()
+}
+
+func (c *assetsCache) matchSnapshot(snap snapshot) *assetSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stored != nil && c.stored.now.Equal(snap.now) && c.stored.cursor == snap.cursor {
+		return c.stored
+	}
+	return nil
 }
 
 type assetsEntry struct {

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
 	"picus/internal/devices"
@@ -182,13 +183,44 @@ func (m *Module) statusFor(ctx context.Context, snap *snapshot) (statusData, []*
 	return data, warnings
 }
 
-// loadGraph reads the graph and judges its statuses.
+// loadGraph reads the cached graph snapshot, device statuses, and telemetry verdicts concurrently.
 func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, snapshot, []*reason, statusData, error) {
-	snap, err := m.store.load(ctx)
-	if err != nil {
+	var (
+		snap     snapshot
+		devs     map[int64]devices.Device
+		services []telemetry.ServiceState
+		devErr   error
+		telErr   error
+	)
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		reading, err := m.assets.readSnapshot(gctx, m.store.load, m.staleAfterFor)
+		if err != nil {
+			return err
+		}
+		snap = reading.snapshot
+		return nil
+	})
+	eg.Go(func() error {
+		devs, devErr = m.deviceStatuses(gctx)
+		return nil
+	})
+	eg.Go(func() error {
+		services, telErr = m.telemetry.Services(gctx)
+		return nil
+	})
+	if err := eg.Wait(); err != nil {
 		return nil, snap, nil, statusData{}, err
 	}
-	data, warnings := m.statusFor(ctx, &snap)
+	data := statusData{devices: devs, services: services, tracesOK: telErr == nil}
+	warnings := []*reason{}
+	if devErr != nil {
+		m.log.Warn("list devices for topology status", "error", devErr)
+		warnings = append(warnings, because("status_source_unavailable", map[string]any{"source": "devices", "detail": devErr.Error()}))
+	}
+	if telErr != nil {
+		warnings = append(warnings, because("status_source_unavailable", map[string]any{"source": "prometheus", "detail": telErr.Error()}))
+	}
 	return m.presentGraph(snap, data, fold, containers), snap, warnings, data, nil
 }
 
@@ -355,16 +387,26 @@ func (m *Module) graphSummary(g *graph, snap snapshot, data statusData) map[stri
 		}
 	}
 	// Count everything offlineHandler lists, including folded containers and interfaces.
-	raw := g
-	if len(g.folded) != 0 {
-		raw = build(snap, m.staleAfterFor, false, true)
-		raw.present(snap, m.health(snap, data.devices))
+	var offline map[string]int
+	if len(g.folded) == 0 {
+		offline = offlineCounts(g)
+	} else {
+		compute := func() map[string]int {
+			raw := build(snap, m.staleAfterFor, false, true)
+			raw.present(snap, m.health(snap, data.devices))
+			return offlineCounts(raw)
+		}
+		if cached := m.assets.matchSnapshot(snap); cached != nil {
+			offline = cached.offlineCounts(data.devices, compute)
+		} else {
+			offline = compute()
+		}
 	}
 	return map[string]any{
 		"middleware_total": len(g.middlewareIDs),
 		"discovery":        map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged},
 		"now":              g.now,
-		"offline":          offlineCounts(raw),
+		"offline":          offline,
 		"presence_cursor":  snap.cursor,
 	}
 }
@@ -766,6 +808,7 @@ func (m *Module) createNodeHandler(w http.ResponseWriter, r *http.Request, user 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.assets.invalidate()
 	n := &gnode{row: &nodeRow{ID: id, Kind: body.Kind, Name: name, Attrs: attrs, Manual: true},
 		sources: []string{string(discover.SourceManual)}, status: statusUnknown}
 	httpapi.WriteJSON(w, http.StatusCreated, presentNode(n))
@@ -784,6 +827,7 @@ func (m *Module) deleteNodeHandler(w http.ResponseWriter, r *http.Request, user 
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 	default:
+		m.assets.invalidate()
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -823,6 +867,7 @@ func (m *Module) createEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.assets.invalidate()
 	httpapi.WriteJSON(w, http.StatusCreated, presentEdge(&gedge{
 		ID: "e" + strconv.FormatInt(e.ID, 10), IDs: []int64{e.ID}, From: e.From, To: e.To, Relation: e.Relation, Manual: true,
 		ManualIDs: []int64{e.ID}, Sources: []edgeSource{{Source: e.Source, Via: "manual"}},
@@ -844,6 +889,7 @@ func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.assets.invalidate()
 	w.WriteHeader(http.StatusNoContent)
 }
 

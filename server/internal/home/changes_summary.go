@@ -122,34 +122,63 @@ func (m *Module) queryChangesSummary(ctx context.Context, user auth.User, now ti
 		Daily:    make([]ChangeDailyPoint, 0, days),
 	}
 
+	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 	err := pgx.BeginTxFunc(ctx, m.deps.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH days(i, s, e) AS (
 				SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			),
+			approval_agg AS (
+				SELECT d.i,
+				       count(*) AS action_cnt,
+				       count(*) FILTER (WHERE ev.is_failed) AS failed_cnt
+				FROM (
+					SELECT a.decided_at AS ts, (a.status = 'rejected') AS is_failed
+					FROM approval_requests a
+					WHERE a.source = 'managed' AND a.decided_at >= $5 AND a.decided_at < $6
+					UNION ALL
+					SELECT a.finished_at AS ts, (a.status = 'failed') AS is_failed
+					FROM approval_requests a
+					WHERE a.source <> 'managed'
+					  AND a.status IN ('succeeded', 'failed', 'unknown')
+					  AND a.action <> 'terminal.open'
+					  AND a.finished_at >= $5 AND a.finished_at < $6
+				) ev
+				JOIN days d ON ev.ts >= d.s AND ev.ts < d.e
+				GROUP BY d.i
+			),
+			workflow_agg AS (
+				SELECT d.i,
+				       count(*) AS wf_cnt,
+				       count(*) FILTER (WHERE r.status = 'failed') AS failed_cnt
+				FROM workflow_runs r
+				JOIN days d ON COALESCE(r.started_at, r.created_at) >= d.s AND COALESCE(r.started_at, r.created_at) < d.e
+				WHERE r.status NOT IN ('queued', 'skipped')
+				  AND COALESCE(r.started_at, r.created_at) >= $5
+				  AND COALESCE(r.started_at, r.created_at) < $6
+				GROUP BY d.i
+			),
+			config_agg AS (
+				SELECT d.i, count(*) AS cfg_cnt
+				FROM audit_log l
+				JOIN days d ON l.at >= d.s AND l.at < d.e
+				WHERE cardinality($4::text[]) > 0
+				  AND l.action = ANY($4::text[])
+				  AND l.at >= $5 AND l.at < $6
+				GROUP BY d.i
 			)
 			SELECT
 				d.i,
-				(SELECT count(*) FROM approval_requests a
-				  WHERE ((a.source = 'managed' AND a.decided_at >= d.s AND a.decided_at < d.e)
-				      OR (a.source <> 'managed' AND a.status IN ('succeeded', 'failed', 'unknown') AND a.action <> 'terminal.open' AND a.finished_at >= d.s AND a.finished_at < d.e))),
-				(SELECT count(*) FROM workflow_runs r
-				  WHERE r.status NOT IN ('queued', 'skipped')
-				    AND COALESCE(r.started_at, r.created_at) >= d.s
-				    AND COALESCE(r.started_at, r.created_at) < d.e),
-				(SELECT count(*) FROM audit_log l
-				  WHERE cardinality($4::text[]) > 0
-				    AND l.action = ANY($4::text[])
-				    AND l.at >= d.s AND l.at < d.e),
-				(SELECT count(*) FROM approval_requests a
-				  WHERE ((a.source = 'managed' AND a.status = 'rejected' AND a.decided_at >= d.s AND a.decided_at < d.e)
-				      OR (a.source <> 'managed' AND a.status = 'failed' AND a.action <> 'terminal.open' AND a.finished_at >= d.s AND a.finished_at < d.e)))
-				+ (SELECT count(*) FROM workflow_runs r
-				  WHERE r.status = 'failed'
-				    AND COALESCE(r.started_at, r.created_at) >= d.s
-				    AND COALESCE(r.started_at, r.created_at) < d.e)
+				COALESCE(aa.action_cnt, 0),
+				COALESCE(wa.wf_cnt, 0),
+				COALESCE(ca.cfg_cnt, 0),
+				COALESCE(aa.failed_cnt, 0) + COALESCE(wa.failed_cnt, 0)
 			FROM days d
+			LEFT JOIN approval_agg aa ON aa.i = d.i
+			LEFT JOIN workflow_agg wa ON wa.i = d.i
+			LEFT JOIN config_agg ca ON ca.i = d.i
 			ORDER BY d.i ASC`,
-			idx, starts, ends, allowed,
+			idx, starts, ends, allowed, windowStart, windowEnd,
 		)
 		if err != nil {
 			return fmt.Errorf("query changes daily summary: %w", err)

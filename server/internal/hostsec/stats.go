@@ -255,47 +255,83 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		deviceNames[d.ID] = d.Name
 	}
 
+	windowStart, windowEnd := starts[0], ends[len(ends)-1]
+	var baseOpen int
+	if err := m.pool.QueryRow(ctx, `
+		SELECT count(*)::int
+		FROM host_security_findings
+		WHERE device_id = ANY($1::bigint[])
+		  AND first_seen_at < $2
+		  AND (status = 'open' OR closed_at >= $2)`, deviceIDs, windowStart).Scan(&baseOpen); err != nil {
+		return statsResponse{}, fmt.Errorf("query host security base open count: %w", err)
+	}
+
 	rows, err := m.pool.Query(ctx, `
 		WITH days(i, s, e) AS (
 			SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		),
+		new_agg AS (
+			SELECT d.i,
+			       count(*)::int AS new_cnt,
+			       count(*) FILTER (WHERE f.status = 'open' OR (f.closed_at IS NOT NULL AND f.closed_at >= f.first_seen_at))::int AS born_open_cnt
+			FROM host_security_findings f
+			JOIN days d ON f.first_seen_at >= d.s AND f.first_seen_at < d.e
+			WHERE f.device_id = ANY($4::bigint[])
+			  AND f.first_seen_at >= $5 AND f.first_seen_at < $6
+			GROUP BY d.i
+		),
+		closed_agg AS (
+			SELECT d.i,
+			       count(*)::int AS closed_cnt,
+			       count(*) FILTER (WHERE f.status <> 'open' AND f.first_seen_at < d.e)::int AS close_open_cnt
+			FROM host_security_findings f
+			JOIN days d ON f.closed_at >= d.s AND f.closed_at < d.e
+			WHERE f.device_id = ANY($4::bigint[])
+			  AND f.closed_at IS NOT NULL
+			  AND f.closed_at >= $5 AND f.closed_at < $6
+			GROUP BY d.i
 		)
 		SELECT d.i,
-			(SELECT count(*) FROM host_security_findings f
-				WHERE f.device_id = ANY($4::bigint[])
-				  AND f.first_seen_at >= d.s AND f.first_seen_at < d.e),
-			(SELECT count(*) FROM host_security_findings f
-				WHERE f.device_id = ANY($4::bigint[])
-				  AND f.closed_at >= d.s AND f.closed_at < d.e),
-			(SELECT count(*) FROM host_security_findings f
-				WHERE f.device_id = ANY($4::bigint[])
-				  AND f.first_seen_at < d.e
-				  AND (f.status = 'open' OR f.closed_at >= d.e))
+		       COALESCE(na.new_cnt, 0),
+		       COALESCE(ca.closed_cnt, 0),
+		       COALESCE(na.born_open_cnt, 0),
+		       COALESCE(ca.close_open_cnt, 0)
 		FROM days d
-		ORDER BY d.i`, idx, starts, ends, deviceIDs)
+		LEFT JOIN new_agg na ON na.i = d.i
+		LEFT JOIN closed_agg ca ON ca.i = d.i
+		ORDER BY d.i`, idx, starts, ends, deviceIDs, windowStart, windowEnd)
 	if err != nil {
 		return statsResponse{}, fmt.Errorf("query host security daily stats: %w", err)
 	}
 	defer rows.Close()
+	bornOpen := make([]int, days)
+	closeOpen := make([]int, days)
 	for rows.Next() {
-		var i, newCnt, closedCnt, openCnt int
-		if err := rows.Scan(&i, &newCnt, &closedCnt, &openCnt); err != nil {
+		var i, newCnt, closedCnt, bornCnt, closeCnt int
+		if err := rows.Scan(&i, &newCnt, &closedCnt, &bornCnt, &closeCnt); err != nil {
 			return statsResponse{}, fmt.Errorf("scan host security daily stats: %w", err)
 		}
 		if i >= 0 && i < len(out.Daily) {
 			out.Daily[i].NewCount = newCnt
 			out.Daily[i].ClosedCount = closedCnt
-			out.Daily[i].OpenSnapshot = openCnt
+			bornOpen[i] = bornCnt
+			closeOpen[i] = closeCnt
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return statsResponse{}, fmt.Errorf("iterate host security daily stats: %w", err)
 	}
+	runningOpen := baseOpen
+	for i := range out.Daily {
+		runningOpen += bornOpen[i] - closeOpen[i]
+		out.Daily[i].OpenSnapshot = runningOpen
+	}
 
 	catRows, err := m.pool.Query(ctx, `
-		SELECT device_id, rule_id, level, count(*)::int
+		SELECT device_id, rule_id, level, status, count(*)::int
 		FROM host_security_findings
-		WHERE status = 'open' AND device_id = ANY($1::bigint[])
-		GROUP BY device_id, rule_id, level`, deviceIDs)
+		WHERE device_id = ANY($1::bigint[])
+		GROUP BY device_id, rule_id, level, status`, deviceIDs)
 	if err != nil {
 		return statsResponse{}, fmt.Errorf("query host security category stats: %w", err)
 	}
@@ -304,37 +340,35 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 	var devCounts []deviceRuleLevelCount
 	for catRows.Next() {
 		var item deviceRuleLevelCount
-		if err := catRows.Scan(&item.deviceID, &item.ruleID, &item.level, &item.count); err != nil {
+		var status string
+		if err := catRows.Scan(&item.deviceID, &item.ruleID, &item.level, &status, &item.count); err != nil {
 			return statsResponse{}, fmt.Errorf("scan host security category stats: %w", err)
 		}
-		devCounts = append(devCounts, item)
-		counts = append(counts, ruleLevelCount{ruleID: item.ruleID, level: item.level, count: item.count})
+		switch status {
+		case "open":
+			devCounts = append(devCounts, item)
+			counts = append(counts, ruleLevelCount{ruleID: item.ruleID, level: item.level, count: item.count})
+			switch item.level {
+			case hostrules.Critical:
+				out.Compliance.CriticalOpen += item.count
+			case hostrules.High:
+				out.Compliance.HighOpen += item.count
+			case hostrules.Medium:
+				out.Compliance.MediumOpen += item.count
+			case hostrules.Low:
+				out.Compliance.LowOpen += item.count
+			}
+		case "accepted":
+			out.Compliance.AcceptedCount += item.count
+		case "ignored":
+			out.Compliance.IgnoredCount += item.count
+		}
 	}
 	if err := catRows.Err(); err != nil {
 		return statsResponse{}, fmt.Errorf("iterate host security category stats: %w", err)
 	}
 	out.ByCategory = aggregateCategoryCounts(counts)
 	out.HostCategoryMatrix = aggregateHostCategoryMatrix(devCounts, deviceNames)
-
-	if err := m.pool.QueryRow(ctx, `
-		SELECT
-			count(*) FILTER (WHERE status = 'open' AND level = 'critical')::int,
-			count(*) FILTER (WHERE status = 'open' AND level = 'high')::int,
-			count(*) FILTER (WHERE status = 'open' AND level = 'medium')::int,
-			count(*) FILTER (WHERE status = 'open' AND level = 'low')::int,
-			count(*) FILTER (WHERE status = 'accepted')::int,
-			count(*) FILTER (WHERE status = 'ignored')::int
-		FROM host_security_findings
-		WHERE device_id = ANY($1::bigint[])`, deviceIDs).Scan(
-		&out.Compliance.CriticalOpen,
-		&out.Compliance.HighOpen,
-		&out.Compliance.MediumOpen,
-		&out.Compliance.LowOpen,
-		&out.Compliance.AcceptedCount,
-		&out.Compliance.IgnoredCount,
-	); err != nil {
-		return statsResponse{}, fmt.Errorf("query host security compliance counts: %w", err)
-	}
 	if err := m.pool.QueryRow(ctx, `
 		SELECT count(*)::int
 		FROM host_security_devices

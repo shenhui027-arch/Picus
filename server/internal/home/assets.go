@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"picus/internal/auth"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
@@ -69,23 +71,51 @@ const maxIssues = 3
 const servicesTTL = 15 * time.Second
 
 type serviceCache struct {
-	mu    sync.Mutex
-	items []telemetry.ServiceState
-	at    time.Time
+	mu     sync.Mutex
+	items  []telemetry.ServiceState
+	at     time.Time
+	flight singleflight.Group
 }
 
 func (m *Module) services(ctx context.Context) ([]telemetry.ServiceState, error) {
 	c := &m.servicesCache
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if time.Since(c.at) < servicesTTL {
-		return c.items, nil
+	if !c.at.IsZero() && time.Since(c.at) < servicesTTL {
+		items := c.items
+		c.mu.Unlock()
+		return items, nil
 	}
-	items, err := m.deps.Telemetry.Services(ctx)
-	if err == nil {
+	c.mu.Unlock()
+
+	ch := c.flight.DoChan("services", func() (any, error) {
+		c.mu.Lock()
+		if !c.at.IsZero() && time.Since(c.at) < servicesTTL {
+			items := c.items
+			c.mu.Unlock()
+			return items, nil
+		}
+		c.mu.Unlock()
+
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceTimeout)
+		defer cancel()
+		items, err := m.deps.Telemetry.Services(loadCtx)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
 		c.items, c.at = items, time.Now()
+		c.mu.Unlock()
+		return items, nil
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.([]telemetry.ServiceState), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return items, err
 }
 
 type assetsResponse struct {

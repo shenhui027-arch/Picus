@@ -131,6 +131,7 @@ type Module struct {
 	deps          Deps
 	log           *slog.Logger
 	servicesCache serviceCache
+	navCache      navCountsCache
 }
 
 func New(deps Deps, log *slog.Logger) *Module {

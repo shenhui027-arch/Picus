@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"picus/internal/config"
@@ -75,5 +76,27 @@ func TestProbeReportsWhatTheComponentActuallyAnswers(t *testing.T) {
 		if got.Detail == "" {
 			t.Errorf("%s: detail is empty", tc.name)
 		}
+	}
+}
+
+func TestComponentsCacheHitsWithinTTL(t *testing.T) {
+	var pings atomic.Int32
+	s := Server{
+		probeClient: http.DefaultClient,
+		pingDatabase: func(context.Context) error {
+			pings.Add(1)
+			return nil
+		},
+	}
+	first, err := s.cachedComponentStatuses(t.Context())
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first call = %+v, err=%v", first, err)
+	}
+	second, err := s.cachedComponentStatuses(t.Context())
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second call = %+v, err=%v", second, err)
+	}
+	if n := pings.Load(); n != 1 {
+		t.Fatalf("expected 1 database ping within TTL, got %d", n)
 	}
 }

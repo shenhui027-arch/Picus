@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"picus/internal/llm"
 )
@@ -470,39 +471,70 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	info := semanticStatus(status)
 	rerank, rerankReason := m.rerankConfig(ctx)
 	info.RerankReason = rerankReason
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
-	var vectors, vectorFacets []vectorHit
-	if semantic {
-		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, status, &info)
-	} else {
+	if !semantic {
 		info.Reason = "disabled_by_request"
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
+		return result, info, err
 	}
-	cancel()
-	if !info.Used {
+	if status.State == "off" || status.State == "unavailable" {
 		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
 		return result, info, err
 	}
 
-	km, err := m.keywordMatch(ctx, q, docType, scope)
-	if err != nil {
-		return SearchResult{}, info, err
-	}
 	candLimit := max(offset+limit, hybridCandidateLimit)
-	page, err := m.store.rankDocuments(ctx, km, docType, scope, &candLimit, 0)
-	if err != nil {
-		return SearchResult{}, info, err
+	var (
+		vectors, vectorFacets []vectorHit
+		semInfo               = info
+		km                    keywordMatch
+		page                  rankedPage
+		allTypes              rankedPage
+		kwErr                 error
+	)
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		waitCtx, cancel := context.WithTimeout(gctx, time.Duration(waitMS)*time.Millisecond)
+		defer cancel()
+		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, status, &semInfo)
+		return nil
+	})
+	eg.Go(func() error {
+		var err error
+		km, err = m.keywordMatch(gctx, q, docType, scope)
+		if err != nil {
+			kwErr = err
+			return nil
+		}
+		page, err = m.store.rankDocuments(gctx, km, docType, scope, &candLimit, 0)
+		if err != nil {
+			kwErr = err
+			return nil
+		}
+		if docType != "" {
+			allMatch, err := m.keywordMatch(gctx, q, "", scope)
+			if err != nil {
+				kwErr = err
+				return nil
+			}
+			allTypes, err = m.store.rankDocuments(gctx, allMatch, "", scope, &candLimit, 0)
+			if err != nil {
+				kwErr = err
+				return nil
+			}
+		}
+		return nil
+	})
+	_ = eg.Wait()
+	info = semInfo
+	if !info.Used {
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
+		return result, info, err
+	}
+	if kwErr != nil {
+		return SearchResult{}, info, kwErr
 	}
 	fused := fuse(page.hits, vectors, m.vectorOnlyMinSimilarity)
 	facetHits := fused
 	if docType != "" {
-		allMatch, err := m.keywordMatch(ctx, q, "", scope)
-		if err != nil {
-			return SearchResult{}, info, err
-		}
-		allTypes, err := m.store.rankDocuments(ctx, allMatch, "", scope, &candLimit, 0)
-		if err != nil {
-			return SearchResult{}, info, err
-		}
 		facetHits = fuse(allTypes.hits, vectorFacets, m.vectorOnlyMinSimilarity)
 	}
 	total, facets := fusedCounts(fused, facetHits)

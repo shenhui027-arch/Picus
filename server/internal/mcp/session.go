@@ -499,8 +499,9 @@ type cmdPipeCloser struct {
 func (c *cmdPipeCloser) Write(p []byte) (int, error) { return c.stdin.Write(p) }
 
 func (c *cmdPipeCloser) Close() error {
+	var stdinErr error
 	if err := c.stdin.Close(); err != nil {
-		return fmt.Errorf("closing stdin: %w", err)
+		stdinErr = fmt.Errorf("closing stdin: %w", err)
 	}
 	resChan := make(chan error, 1)
 	go func() {
@@ -515,20 +516,22 @@ func (c *cmdPipeCloser) Close() error {
 		}
 	}
 	if err, ok := wait(); ok {
-		return err
+		return errors.Join(stdinErr, err)
 	}
-	if err := c.cmd.Process.Signal(syscall.SIGTERM); err == nil {
-		if err, ok := wait(); ok {
-			return err
+	if c.cmd.Process != nil {
+		if err := c.cmd.Process.Signal(syscall.SIGTERM); err == nil {
+			if err, ok := wait(); ok {
+				return errors.Join(stdinErr, err)
+			}
+		}
+		if err := c.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return errors.Join(stdinErr, err)
 		}
 	}
-	if err := c.cmd.Process.Kill(); err != nil {
-		return err
-	}
 	if err, ok := wait(); ok {
-		return err
+		return errors.Join(stdinErr, err)
 	}
-	return errors.New("unresponsive subprocess")
+	return errors.Join(stdinErr, errors.New("unresponsive subprocess"))
 }
 
 // describe gives the reason in plain words followed by the shortened raw text, with secrets removed.

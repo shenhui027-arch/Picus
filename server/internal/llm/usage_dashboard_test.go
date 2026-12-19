@@ -2,9 +2,12 @@ package llm
 
 import (
 	"math"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/auth"
 )
 
 func f64(v float64) *float64 { return &v }
@@ -137,5 +140,102 @@ func TestParseDashboardParamsAndHelpers(t *testing.T) {
 	}
 	if len(sankey.Links) != 3 {
 		t.Fatalf("expected 3 sankey links, got %d", len(sankey.Links))
+	}
+}
+
+func TestBuildHourBucketsDST(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("timezone data unavailable: %v", err)
+	}
+	// 2026-03-08 is US spring forward (23 hours: 02:00 does not exist).
+	springNow := time.Date(2026, 3, 8, 12, 0, 0, 0, loc)
+	_, hours, starts, ends := buildHourBuckets(springNow, loc, 1)
+	if len(hours) != 23 {
+		t.Fatalf("spring-forward day slots = %d, want 23", len(hours))
+	}
+	for i := range hours {
+		if starts[i].In(loc).Hour() != int(hours[i]) {
+			t.Fatalf("spring slot %d hour mismatch: got %d, start=%s", i, hours[i], starts[i].In(loc))
+		}
+		if hours[i] == 2 {
+			t.Fatalf("spring-forward day must not emit nonexistent hour 2")
+		}
+		if i > 0 && !starts[i].Equal(ends[i-1]) {
+			t.Fatalf("spring slot %d not contiguous: prev end=%s, start=%s", i, ends[i-1], starts[i])
+		}
+	}
+
+	// 2026-11-01 is US fall back (25 hours: 01:00 repeats twice).
+	fallNow := time.Date(2026, 11, 1, 12, 0, 0, 0, loc)
+	_, hours, starts, ends = buildHourBuckets(fallNow, loc, 1)
+	if len(hours) != 25 {
+		t.Fatalf("fall-back day slots = %d, want 25", len(hours))
+	}
+	ones := 0
+	for i := range hours {
+		if starts[i].In(loc).Hour() != int(hours[i]) {
+			t.Fatalf("fall slot %d hour mismatch: got %d, start=%s", i, hours[i], starts[i].In(loc))
+		}
+		if hours[i] == 1 {
+			ones++
+		}
+		if i > 0 && !starts[i].Equal(ends[i-1]) {
+			t.Fatalf("fall slot %d not contiguous: prev end=%s, start=%s", i, ends[i-1], starts[i])
+		}
+	}
+	if ones != 2 {
+		t.Fatalf("fall-back day hour=1 count = %d, want 2", ones)
+	}
+}
+
+func TestSingleSidedPricingAndMultiCurrencyRollup(t *testing.T) {
+	// Single-sided price (input only) with output tokens present must flag MissingBaseRate & Partial.
+	inputOnly := &ModelPrice{InputPerM: f64(2.0), Currency: "USD"}
+	res := computeModelCost(1_000_000, 0, 0, 500_000, 0, inputOnly)
+	if !res.Partial || !res.MissingBaseRate {
+		t.Fatalf("expected Partial and MissingBaseRate for input-only pricing with output tokens, got %+v", res)
+	}
+	priced, unpriced := splitCostTokens(1_000_000, 0, 0, 500_000, 0, inputOnly)
+	if priced != 1_000_000 || unpriced != 500_000 {
+		t.Fatalf("splitCostTokens = (%d, %d), want (1000000, 500000)", priced, unpriced)
+	}
+
+	// Cache-read unpriced with both base rates set: Partial is true, MissingBaseRate is false.
+	baseOnly := &ModelPrice{InputPerM: f64(1.0), OutputPerM: f64(2.0), Currency: "USD"}
+	bRes := computeModelCost(500_000, 1_000_000, 0, 500_000, 0, baseOnly)
+	if !bRes.Partial || bRes.MissingBaseRate {
+		t.Fatalf("expected Partial=true MissingBaseRate=false, got %+v", bRes)
+	}
+
+	// Multi-currency rollup must keep every currency rather than dropping the second.
+	var rollup modelCostRollup
+	rollup.add(computeModelCost(1_000_000, 0, 0, 0, 0, &ModelPrice{InputPerM: f64(1.0), OutputPerM: f64(2.0), Currency: "CNY"}))
+	rollup.add(computeModelCost(1_000_000, 0, 0, 0, 0, &ModelPrice{InputPerM: f64(3.0), OutputPerM: f64(4.0), Currency: "USD"}))
+	costs := sortedCurrencyCosts(rollup.costs)
+	if len(costs) != 2 || costs[0].Currency != "CNY" || costs[0].TotalCost != 1 || costs[1].Currency != "USD" || costs[1].TotalCost != 3 {
+		t.Fatalf("rollup dropped currency: %+v", costs)
+	}
+}
+
+func TestNonAdminUsageFilterIsolation(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/v1/llm/usage/dashboard?days=7&user=admin&include_system=true", nil)
+	nonAdmin := auth.User{ID: 42, Username: "viewer1", Role: "viewer"}
+	f, errCode, _ := parseUsageFilter(req, nonAdmin, false)
+	if errCode != "" {
+		t.Fatalf("unexpected error code: %s", errCode)
+	}
+	if f.scope != "self" || f.selfUserID != 42 || f.includeSystem || f.user != "" {
+		t.Fatalf("non-admin filter leaked scope: %+v", f)
+	}
+	runArgs := []any{time.Unix(0, 0), time.Unix(60, 0)}
+	runWhere := f.buildRunWhere(&runArgs)
+	if !strings.Contains(runWhere, "ar.user_id = $3") || len(runArgs) != 3 || runArgs[2] != int64(42) {
+		t.Fatalf("runWhere did not isolate user_id: %q args=%v", runWhere, runArgs)
+	}
+	cmpArgs := []any{time.Unix(0, 0), time.Unix(60, 0)}
+	cmpWhere := f.buildCompactionWhere(&cmpArgs)
+	if !strings.Contains(cmpWhere, "ac.user_id = $3") || len(cmpArgs) != 3 || cmpArgs[2] != int64(42) {
+		t.Fatalf("cmpWhere did not isolate user_id: %q args=%v", cmpWhere, cmpArgs)
 	}
 }

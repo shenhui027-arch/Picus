@@ -396,20 +396,35 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 	if from != nil {
 		first = *from
 	}
+	rows, err := tx.Query(ctx, `SELECT ordinal, heading, content FROM knowledge_chunks WHERE `+filter+` AND ordinal >= $5 ORDER BY ordinal ASC`, append(args, first)...)
+	if err != nil {
+		return out, fmt.Errorf("read section chunks: %w", err)
+	}
 	var content strings.Builder
-	for at, start := first, true; ; start = false {
+	found := false
+	full := false
+	for rows.Next() {
 		var c Section
-		if err := tx.QueryRow(ctx, `SELECT ordinal, heading, content FROM knowledge_chunks WHERE `+filter+` AND ordinal = $5`, append(args, at)...).
-			Scan(&c.Ordinal, &c.Heading, &c.Content); errors.Is(err, pgx.ErrNoRows) {
-			return out, errInvalidFrom
-		} else if err != nil {
+		if err := rows.Scan(&c.Ordinal, &c.Heading, &c.Content); err != nil {
+			rows.Close()
 			return out, fmt.Errorf("read section chunk: %w", err)
 		}
-		if start {
-			if offset > len(c.Content) || offset < len(c.Content) && !utf8.RuneStart(c.Content[offset]) {
+		if !found {
+			if c.Ordinal != first {
+				rows.Close()
 				return out, errInvalidFrom
 			}
+			if offset > len(c.Content) || offset < len(c.Content) && !utf8.RuneStart(c.Content[offset]) {
+				rows.Close()
+				return out, errInvalidFrom
+			}
+			found = true
 			out.Heading = c.Heading
+		}
+		if full {
+			zero := 0
+			out.NextFrom, out.NextOffset = &c.Ordinal, &zero
+			break
 		}
 		if offset == 0 && c.Ordinal != sectionFirst {
 			_, size := utf8.DecodeRuneInString(c.Content)
@@ -429,19 +444,18 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 			out.NextFrom, out.NextOffset = &c.Ordinal, &cut
 			break
 		}
-		var next *int
-		if err := tx.QueryRow(ctx, `SELECT min(ordinal) FROM knowledge_chunks WHERE `+filter+` AND ordinal > $5`, append(args, at)...).Scan(&next); err != nil {
-			return out, fmt.Errorf("find next section chunk: %w", err)
-		}
-		if next == nil {
-			break
-		}
+		offset = 0
 		if content.Len() >= maxBytes {
-			zero := 0
-			out.NextFrom, out.NextOffset = next, &zero
-			break
+			full = true
 		}
-		at, offset = *next, 0
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return out, fmt.Errorf("read section chunks: %w", err)
+	}
+	if !found {
+		return out, errInvalidFrom
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, fmt.Errorf("commit section read: %w", err)

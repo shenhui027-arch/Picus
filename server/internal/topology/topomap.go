@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/topology/catalog"
@@ -142,13 +144,24 @@ type MapHost struct {
 }
 
 func (m *Module) mapHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	g, snap, _, data, err := m.loadGraph(r.Context(), true, false)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	overrides, err := m.store.overrides(r.Context())
-	if err != nil {
+	var (
+		g         *graph
+		snap      snapshot
+		data      statusData
+		overrides []mapOverride
+	)
+	eg, gctx := errgroup.WithContext(r.Context())
+	eg.Go(func() error {
+		var err error
+		g, snap, _, data, err = m.loadGraph(gctx, true, false)
+		return err
+	})
+	eg.Go(func() error {
+		var err error
+		overrides, err = m.store.overrides(gctx)
+		return err
+	})
+	if err := eg.Wait(); err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}

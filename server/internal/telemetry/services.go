@@ -276,10 +276,8 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, user auth.User
 			httpapi.WriteErrorCode(w, http.StatusGone, "telemetry.snapshot_expired", "固定数据已失效，请刷新服务列表")
 			return
 		}
-	} else if params.enabled || params.includeNames {
-		read, err = m.cachedServiceSnapshot(ctx, prom, base, tr, !params.enabled)
 	} else {
-		read, _, err = m.loadServiceSnapshot(ctx, prom, base, tr, true)
+		read, err = m.cachedServiceSnapshot(ctx, prom, base, tr, !params.enabled)
 	}
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)

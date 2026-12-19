@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
@@ -223,290 +225,287 @@ func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Locatio
 		resp.FeedbackDaily[i] = analyticsFeedbackDay{Date: lbl}
 	}
 
-	// Totals & rates
-	err := m.pool.QueryRow(ctx, `
-		WITH rep AS (
-		  SELECT ir.status, ir.duration_ms, ir.tool_calls, ir.rca_agreement,
-		         ar.status AS run_status, ar.steps, ar.input_tokens, ar.output_tokens
-		    FROM investigation_reports ir
-		    LEFT JOIN agent_runs ar ON ar.id = ir.run_id
-		   WHERE ir.created_at >= $1 AND ir.created_at < $2
-		),
-		fb AS (
-		  SELECT count(*) FILTER (WHERE useful) AS useful,
-		         count(*) FILTER (WHERE NOT useful) AS not_useful
-		    FROM ai_feedback
-		   WHERE created_at >= $1 AND created_at < $2
-		),
-		notes AS (
-		  SELECT count(*) AS pending FROM site_note_candidates WHERE status = 'pending'
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.Go(func() error {
+		// Totals & rates
+		err := m.pool.QueryRow(gctx, `
+			WITH rep AS (
+			  SELECT ir.status, ir.duration_ms, ir.tool_calls, ir.rca_agreement,
+			         ar.status AS run_status, ar.steps, ar.input_tokens, ar.output_tokens
+			    FROM investigation_reports ir
+			    LEFT JOIN agent_runs ar ON ar.id = ir.run_id
+			   WHERE ir.created_at >= $1 AND ir.created_at < $2
+			),
+			fb AS (
+			  SELECT count(*) FILTER (WHERE useful) AS useful,
+			         count(*) FILTER (WHERE NOT useful) AS not_useful
+			    FROM ai_feedback
+			   WHERE created_at >= $1 AND created_at < $2
+			),
+			notes AS (
+			  SELECT count(*) AS pending FROM site_note_candidates WHERE status = 'pending'
+			)
+			SELECT count(*)::bigint,
+			       count(*) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::bigint,
+			       count(*) FILTER (WHERE status = 'awaiting_review')::bigint,
+			       count(*) FILTER (WHERE status = 'confirmed')::bigint,
+			       count(*) FILTER (WHERE status = 'rejected')::bigint,
+			       count(*) FILTER (WHERE status = 'inconclusive')::bigint,
+			       count(*) FILTER (WHERE status = 'failed')::bigint,
+			       count(*) FILTER (WHERE status = 'skipped')::bigint,
+			       count(*) FILTER (WHERE run_status = 'limit')::bigint,
+			       count(*) FILTER (WHERE rca_agreement <> '')::bigint,
+			       count(*) FILTER (WHERE rca_agreement = 'top')::bigint,
+			       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
+			       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
+			       avg(steps) FILTER (WHERE steps IS NOT NULL AND steps > 0)::float8,
+			       avg(tool_calls) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::float8,
+			       COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint,
+			       (SELECT useful FROM fb),
+			       (SELECT not_useful FROM fb),
+			       (SELECT pending FROM notes)
+			  FROM rep`,
+			windowStart, windowEnd,
+		).Scan(
+			&resp.Totals.TotalReports, &resp.Totals.FinishedReports, &resp.Totals.AwaitingReview,
+			&resp.Totals.Confirmed, &resp.Totals.Rejected, &resp.Totals.Inconclusive,
+			&resp.Totals.Failed, &resp.Totals.Skipped, &resp.Totals.LimitHits,
+			&resp.Totals.RCACompared, &resp.Totals.RCATopCount,
+			&resp.Totals.P50DurationMS, &resp.Totals.P95DurationMS,
+			&resp.Totals.AvgSteps, &resp.Totals.AvgToolCalls, &resp.Totals.TotalTokens,
+			&resp.Totals.FeedbackUseful, &resp.Totals.FeedbackNotUseful, &resp.Totals.PendingSiteNotes,
 		)
-		SELECT count(*)::bigint,
-		       count(*) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::bigint,
-		       count(*) FILTER (WHERE status = 'awaiting_review')::bigint,
-		       count(*) FILTER (WHERE status = 'confirmed')::bigint,
-		       count(*) FILTER (WHERE status = 'rejected')::bigint,
-		       count(*) FILTER (WHERE status = 'inconclusive')::bigint,
-		       count(*) FILTER (WHERE status = 'failed')::bigint,
-		       count(*) FILTER (WHERE status = 'skipped')::bigint,
-		       count(*) FILTER (WHERE run_status = 'limit')::bigint,
-		       count(*) FILTER (WHERE rca_agreement <> '')::bigint,
-		       count(*) FILTER (WHERE rca_agreement = 'top')::bigint,
-		       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
-		       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
-		       avg(steps) FILTER (WHERE steps IS NOT NULL AND steps > 0)::float8,
-		       avg(tool_calls) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::float8,
-		       COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint,
-		       (SELECT useful FROM fb),
-		       (SELECT not_useful FROM fb),
-		       (SELECT pending FROM notes)
-		  FROM rep`,
-		windowStart, windowEnd,
-	).Scan(
-		&resp.Totals.TotalReports, &resp.Totals.FinishedReports, &resp.Totals.AwaitingReview,
-		&resp.Totals.Confirmed, &resp.Totals.Rejected, &resp.Totals.Inconclusive,
-		&resp.Totals.Failed, &resp.Totals.Skipped, &resp.Totals.LimitHits,
-		&resp.Totals.RCACompared, &resp.Totals.RCATopCount,
-		&resp.Totals.P50DurationMS, &resp.Totals.P95DurationMS,
-		&resp.Totals.AvgSteps, &resp.Totals.AvgToolCalls, &resp.Totals.TotalTokens,
-		&resp.Totals.FeedbackUseful, &resp.Totals.FeedbackNotUseful, &resp.Totals.PendingSiteNotes,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation analytics totals: %w", err)
-	}
-	resp.Totals.ConfirmRate = ratioOpt(resp.Totals.Confirmed, resp.Totals.Confirmed+resp.Totals.Rejected)
-	resp.Totals.LimitOrFailRate = ratioOpt(resp.Totals.Failed+resp.Totals.LimitHits, resp.Totals.TotalReports)
-	resp.Totals.RCATopRate = ratioOpt(resp.Totals.RCATopCount, resp.Totals.RCACompared)
-	resp.Totals.FeedbackUsefulRate = ratioOpt(resp.Totals.FeedbackUseful, resp.Totals.FeedbackUseful+resp.Totals.FeedbackNotUseful)
-
-	// Status breakdown
-	statusRows, err := m.pool.Query(ctx, `
-		SELECT status, count(*)::bigint
-		  FROM investigation_reports
-		 WHERE created_at >= $1 AND created_at < $2
-		 GROUP BY status
-		 ORDER BY count(*) DESC, status ASC`,
-		windowStart, windowEnd,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation statuses: %w", err)
-	}
-	defer statusRows.Close()
-	for statusRows.Next() {
-		var row analyticsStatusCount
-		if err := statusRows.Scan(&row.Status, &row.Count); err != nil {
-			return analyticsResponse{}, err
+		if err != nil {
+			return fmt.Errorf("query investigation analytics totals: %w", err)
 		}
-		resp.ByStatus = append(resp.ByStatus, row)
-	}
-	if err := statusRows.Err(); err != nil {
-		return analyticsResponse{}, err
-	}
-
-	// RCA agreement distribution (Picus moat metric)
-	rcaRows, err := m.pool.Query(ctx, `
-		SELECT CASE WHEN rca_agreement = '' THEN 'uncompared' ELSE rca_agreement END AS agreement,
-		       count(*)::bigint
-		  FROM investigation_reports
-		 WHERE created_at >= $1 AND created_at < $2
-		   AND status NOT IN ('queued', 'investigating', 'skipped')
-		 GROUP BY 1
-		 ORDER BY count(*) DESC, 1 ASC`,
-		windowStart, windowEnd,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation rca agreement: %w", err)
-	}
-	defer rcaRows.Close()
-	for rcaRows.Next() {
-		var row analyticsRCACount
-		if err := rcaRows.Scan(&row.Agreement, &row.Count); err != nil {
-			return analyticsResponse{}, err
-		}
-		resp.RCAAgreement = append(resp.RCAAgreement, row)
-	}
-	if err := rcaRows.Err(); err != nil {
-		return analyticsResponse{}, err
-	}
-
-	// MTTR observational comparison: resolved incidents with vs without an executed AI investigation.
-	err = m.pool.QueryRow(ctx, `
-		WITH inc AS (
-		  SELECT (EXTRACT(EPOCH FROM (i.resolved_at - i.started_at)) * 1000)::float8 AS mttr_ms,
-		         EXISTS (
-		           SELECT 1 FROM investigation_reports ir
-		            WHERE ir.incident_id = i.id
-		              AND ir.status NOT IN ('queued', 'skipped')
-		         ) AS has_ai
-		    FROM incidents i
-		   WHERE i.started_at >= $1 AND i.started_at < $2
-		     AND i.resolved_at IS NOT NULL
-		     AND i.resolved_at >= i.started_at
+		resp.Totals.ConfirmRate = ratioOpt(resp.Totals.Confirmed, resp.Totals.Confirmed+resp.Totals.Rejected)
+		resp.Totals.LimitOrFailRate = ratioOpt(resp.Totals.Failed+resp.Totals.LimitHits, resp.Totals.TotalReports)
+		resp.Totals.RCATopRate = ratioOpt(resp.Totals.RCATopCount, resp.Totals.RCACompared)
+		resp.Totals.FeedbackUsefulRate = ratioOpt(resp.Totals.FeedbackUseful, resp.Totals.FeedbackUseful+resp.Totals.FeedbackNotUseful)
+		return nil
+	})
+	eg.Go(func() error {
+		statusRows, err := m.pool.Query(gctx, `
+			SELECT status, count(*)::bigint
+			  FROM investigation_reports
+			 WHERE created_at >= $1 AND created_at < $2
+			 GROUP BY status
+			 ORDER BY count(*) DESC, status ASC`,
+			windowStart, windowEnd,
 		)
-		SELECT count(*) FILTER (WHERE has_ai)::bigint,
-		       percentile_cont(0.5) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE has_ai),
-		       percentile_cont(0.95) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE has_ai),
-		       avg(mttr_ms) FILTER (WHERE has_ai),
-		       count(*) FILTER (WHERE NOT has_ai)::bigint,
-		       percentile_cont(0.5) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE NOT has_ai),
-		       percentile_cont(0.95) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE NOT has_ai),
-		       avg(mttr_ms) FILTER (WHERE NOT has_ai)
-		  FROM inc`,
-		windowStart, windowEnd,
-	).Scan(
-		&resp.MTTRComparison.WithAICount, &resp.MTTRComparison.WithAIP50MS,
-		&resp.MTTRComparison.WithAIP95MS, &resp.MTTRComparison.WithAIAvgMS,
-		&resp.MTTRComparison.WithoutAICount, &resp.MTTRComparison.WithoutAIP50MS,
-		&resp.MTTRComparison.WithoutAIP95MS, &resp.MTTRComparison.WithoutAIAvgMS,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation mttr comparison: %w", err)
-	}
-
-	// Scatter runs (steps x duration_ms, bubble size = total_tokens)
-	scRows, err := m.pool.Query(ctx, `
-		SELECT ir.id, ir.incident_id, ar.id, ir.status, ar.steps,
-		       CASE
-		         WHEN ir.duration_ms > 0 THEN ir.duration_ms
-		         WHEN ar.ended_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (ar.ended_at - ar.started_at)) * 1000)::bigint)
-		         ELSE 0::bigint
-		       END AS duration_ms,
-		       (ar.input_tokens + ar.output_tokens)::bigint AS total_tokens,
-		       ir.tool_calls, ir.rca_agreement, COALESCE(NULLIF(ir.model_name, ''), ar.model_name), ir.created_at
-		  FROM investigation_reports ir
-		  JOIN agent_runs ar ON ar.id = ir.run_id
-		 WHERE ir.created_at >= $1 AND ir.created_at < $2
-		   AND ir.status NOT IN ('queued', 'skipped')
-		   AND ar.steps > 0
-		 ORDER BY ir.created_at DESC
-		 LIMIT $3`,
-		windowStart, windowEnd, maxAnalyticsScatter,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation scatter runs: %w", err)
-	}
-	defer scRows.Close()
-	for scRows.Next() {
-		var row analyticsScatterRun
-		if err := scRows.Scan(
-			&row.ReportID, &row.IncidentID, &row.RunID, &row.Status, &row.Steps,
-			&row.DurationMS, &row.TotalTokens, &row.ToolCalls, &row.RCAAgreement,
-			&row.ModelName, &row.StartedAt,
-		); err != nil {
-			return analyticsResponse{}, err
+		if err != nil {
+			return fmt.Errorf("query investigation statuses: %w", err)
 		}
-		row.DrillURL = fmt.Sprintf("/incidents/%d", row.IncidentID)
-		resp.ScatterRuns = append(resp.ScatterRuns, row)
-	}
-	if err := scRows.Err(); err != nil {
-		return analyticsResponse{}, err
-	}
-
-	// Context parts daily average bytes per finished investigation run
-	cpRows, err := m.pool.Query(ctx, `
-		WITH days(i, s, e) AS (
-		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		defer statusRows.Close()
+		for statusRows.Next() {
+			var row analyticsStatusCount
+			if err := statusRows.Scan(&row.Status, &row.Count); err != nil {
+				return err
+			}
+			resp.ByStatus = append(resp.ByStatus, row)
+		}
+		return statusRows.Err()
+	})
+	eg.Go(func() error {
+		rcaRows, err := m.pool.Query(gctx, `
+			SELECT CASE WHEN rca_agreement = '' THEN 'uncompared' ELSE rca_agreement END AS agreement,
+			       count(*)::bigint
+			  FROM investigation_reports
+			 WHERE created_at >= $1 AND created_at < $2
+			   AND status NOT IN ('queued', 'investigating', 'skipped')
+			 GROUP BY 1
+			 ORDER BY count(*) DESC, 1 ASC`,
+			windowStart, windowEnd,
 		)
-		SELECT d.i,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'system')::bigint, 0))), 0)::bigint,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'tools')::bigint, 0))), 0)::bigint,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'prefetch')::bigint, 0))), 0)::bigint,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'history')::bigint, 0))), 0)::bigint,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'tool_results')::bigint, 0))), 0)::bigint,
-		       COALESCE(round(avg(COALESCE((ar.context_parts->>'thinking')::bigint, 0))), 0)::bigint,
-		       count(ar.id)::bigint
-		  FROM days d
-		  LEFT JOIN agent_runs ar
-		    ON ar.kind = 'investigation'
-		   AND ar.started_at >= d.s AND ar.started_at < d.e
-		   AND ar.context_tokens > 0
-		 GROUP BY d.i
-		 ORDER BY d.i ASC`,
-		idx, starts, ends,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation context parts daily: %w", err)
-	}
-	defer cpRows.Close()
-	for cpRows.Next() {
-		var i int
-		var row analyticsContextPartDay
-		if err := cpRows.Scan(&i, &row.System, &row.Tools, &row.Prefetch, &row.History, &row.ToolResults, &row.Thinking, &row.SampleRuns); err != nil {
-			return analyticsResponse{}, err
+		if err != nil {
+			return fmt.Errorf("query investigation rca agreement: %w", err)
 		}
-		row.Date = labels[i]
-		resp.ContextPartsDaily[i] = row
-	}
-	if err := cpRows.Err(); err != nil {
-		return analyticsResponse{}, err
-	}
-
-	// Top tools for investigation runs
-	toolRows, err := m.pool.Query(ctx, `
-		SELECT COALESCE(NULLIF(st.name, ''), 'unknown') AS tool,
-		       count(*)::bigint AS calls,
-		       count(*) FILTER (WHERE st.status = 'ok')::bigint AS ok,
-		       count(*) FILTER (WHERE st.status = 'error')::bigint AS errors,
-		       count(*) FILTER (WHERE st.status = 'denied')::bigint AS denied,
-		       count(*) FILTER (WHERE st.truncated)::bigint AS truncated,
-		       percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running'),
-		       percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running')
-		  FROM agent_steps st
-		  JOIN agent_runs ar ON ar.id = st.run_id
-		 WHERE st.kind = 'tool'
-		   AND ar.kind = 'investigation'
-		   AND st.started_at >= $1 AND st.started_at < $2
-		 GROUP BY 1
-		 ORDER BY calls DESC, tool ASC
-		 LIMIT $3`,
-		windowStart, windowEnd, maxAnalyticsTools,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query investigation top tools: %w", err)
-	}
-	defer toolRows.Close()
-	for toolRows.Next() {
-		var row analyticsTopTool
-		if err := toolRows.Scan(&row.Tool, &row.Calls, &row.OK, &row.Errors, &row.Denied, &row.Truncated, &row.P50MS, &row.P95MS); err != nil {
-			return analyticsResponse{}, err
+		defer rcaRows.Close()
+		for rcaRows.Next() {
+			var row analyticsRCACount
+			if err := rcaRows.Scan(&row.Agreement, &row.Count); err != nil {
+				return err
+			}
+			resp.RCAAgreement = append(resp.RCAAgreement, row)
 		}
-		row.ErrorRate = ratioOpt(row.Errors, row.Calls)
-		row.DeniedRate = ratioOpt(row.Denied, row.Calls)
-		row.TruncatedRate = ratioOpt(row.Truncated, row.Calls)
-		resp.TopTools = append(resp.TopTools, row)
-	}
-	if err := toolRows.Err(); err != nil {
-		return analyticsResponse{}, err
-	}
-
-	// Daily AI feedback trend
-	fbRows, err := m.pool.Query(ctx, `
-		WITH days(i, s, e) AS (
-		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		return rcaRows.Err()
+	})
+	eg.Go(func() error {
+		err := m.pool.QueryRow(gctx, `
+			WITH inc AS (
+			  SELECT (EXTRACT(EPOCH FROM (i.resolved_at - i.started_at)) * 1000)::float8 AS mttr_ms,
+			         EXISTS (
+			           SELECT 1 FROM investigation_reports ir
+			            WHERE ir.incident_id = i.id
+			              AND ir.status NOT IN ('queued', 'skipped')
+			         ) AS has_ai
+			    FROM incidents i
+			   WHERE i.started_at >= $1 AND i.started_at < $2
+			     AND i.resolved_at IS NOT NULL
+			     AND i.resolved_at >= i.started_at
+			)
+			SELECT count(*) FILTER (WHERE has_ai)::bigint,
+			       percentile_cont(0.5) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE has_ai),
+			       percentile_cont(0.95) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE has_ai),
+			       avg(mttr_ms) FILTER (WHERE has_ai),
+			       count(*) FILTER (WHERE NOT has_ai)::bigint,
+			       percentile_cont(0.5) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE NOT has_ai),
+			       percentile_cont(0.95) WITHIN GROUP (ORDER BY mttr_ms) FILTER (WHERE NOT has_ai),
+			       avg(mttr_ms) FILTER (WHERE NOT has_ai)
+			  FROM inc`,
+			windowStart, windowEnd,
+		).Scan(
+			&resp.MTTRComparison.WithAICount, &resp.MTTRComparison.WithAIP50MS,
+			&resp.MTTRComparison.WithAIP95MS, &resp.MTTRComparison.WithAIAvgMS,
+			&resp.MTTRComparison.WithoutAICount, &resp.MTTRComparison.WithoutAIP50MS,
+			&resp.MTTRComparison.WithoutAIP95MS, &resp.MTTRComparison.WithoutAIAvgMS,
 		)
-		SELECT d.i,
-		       count(f.id) FILTER (WHERE f.useful)::bigint,
-		       count(f.id) FILTER (WHERE NOT f.useful)::bigint
-		  FROM days d
-		  LEFT JOIN ai_feedback f ON f.created_at >= d.s AND f.created_at < d.e
-		 GROUP BY d.i
-		 ORDER BY d.i ASC`,
-		idx, starts, ends,
-	)
-	if err != nil {
-		return analyticsResponse{}, fmt.Errorf("query ai feedback daily: %w", err)
-	}
-	defer fbRows.Close()
-	for fbRows.Next() {
-		var i int
-		var row analyticsFeedbackDay
-		if err := fbRows.Scan(&i, &row.Useful, &row.NotUseful); err != nil {
-			return analyticsResponse{}, err
+		if err != nil {
+			return fmt.Errorf("query investigation mttr comparison: %w", err)
 		}
-		row.Date = labels[i]
-		resp.FeedbackDaily[i] = row
-	}
-	if err := fbRows.Err(); err != nil {
+		return nil
+	})
+	eg.Go(func() error {
+		scRows, err := m.pool.Query(gctx, `
+			SELECT ir.id, ir.incident_id, ar.id, ir.status, ar.steps,
+			       CASE
+			         WHEN ir.duration_ms > 0 THEN ir.duration_ms
+			         WHEN ar.ended_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (ar.ended_at - ar.started_at)) * 1000)::bigint)
+			         ELSE 0::bigint
+			       END AS duration_ms,
+			       (ar.input_tokens + ar.output_tokens)::bigint AS total_tokens,
+			       ir.tool_calls, ir.rca_agreement, COALESCE(NULLIF(ir.model_name, ''), ar.model_name), ir.created_at
+			  FROM investigation_reports ir
+			  JOIN agent_runs ar ON ar.id = ir.run_id
+			 WHERE ir.created_at >= $1 AND ir.created_at < $2
+			   AND ir.status NOT IN ('queued', 'skipped')
+			   AND ar.steps > 0
+			 ORDER BY ir.created_at DESC
+			 LIMIT $3`,
+			windowStart, windowEnd, maxAnalyticsScatter,
+		)
+		if err != nil {
+			return fmt.Errorf("query investigation scatter runs: %w", err)
+		}
+		defer scRows.Close()
+		for scRows.Next() {
+			var row analyticsScatterRun
+			if err := scRows.Scan(
+				&row.ReportID, &row.IncidentID, &row.RunID, &row.Status, &row.Steps,
+				&row.DurationMS, &row.TotalTokens, &row.ToolCalls, &row.RCAAgreement,
+				&row.ModelName, &row.StartedAt,
+			); err != nil {
+				return err
+			}
+			row.DrillURL = fmt.Sprintf("/incidents/%d", row.IncidentID)
+			resp.ScatterRuns = append(resp.ScatterRuns, row)
+		}
+		return scRows.Err()
+	})
+	eg.Go(func() error {
+		// Context parts daily average bytes per finished investigation run
+		cpRows, err := m.pool.Query(gctx, `
+			WITH days(i, s, e) AS (
+			  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			)
+			SELECT d.i,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'system') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'system')::bigint ELSE 0 END)), 0)::bigint,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'tools') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'tools')::bigint ELSE 0 END)), 0)::bigint,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'prefetch') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'prefetch')::bigint ELSE 0 END)), 0)::bigint,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'history') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'history')::bigint ELSE 0 END)), 0)::bigint,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'tool_results') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'tool_results')::bigint ELSE 0 END)), 0)::bigint,
+			       COALESCE(round(avg(CASE WHEN (ar.context_parts->>'thinking') ~ '^[0-9]{1,18}$' THEN (ar.context_parts->>'thinking')::bigint ELSE 0 END)), 0)::bigint,
+			       count(ar.id)::bigint
+			  FROM days d
+			  LEFT JOIN agent_runs ar
+			    ON ar.kind = 'investigation'
+			   AND ar.started_at >= d.s AND ar.started_at < d.e
+			   AND ar.context_tokens > 0
+			 GROUP BY d.i
+			 ORDER BY d.i ASC`,
+			idx, starts, ends,
+		)
+		if err != nil {
+			return fmt.Errorf("query investigation context parts daily: %w", err)
+		}
+		defer cpRows.Close()
+		for cpRows.Next() {
+			var i int
+			var row analyticsContextPartDay
+			if err := cpRows.Scan(&i, &row.System, &row.Tools, &row.Prefetch, &row.History, &row.ToolResults, &row.Thinking, &row.SampleRuns); err != nil {
+				return err
+			}
+			row.Date = labels[i]
+			resp.ContextPartsDaily[i] = row
+		}
+		return cpRows.Err()
+	})
+	eg.Go(func() error {
+		toolRows, err := m.pool.Query(gctx, `
+			SELECT COALESCE(NULLIF(st.name, ''), 'unknown') AS tool,
+			       count(*)::bigint AS calls,
+			       count(*) FILTER (WHERE st.status = 'ok')::bigint AS ok,
+			       count(*) FILTER (WHERE st.status = 'error')::bigint AS errors,
+			       count(*) FILTER (WHERE st.status = 'denied')::bigint AS denied,
+			       count(*) FILTER (WHERE st.truncated)::bigint AS truncated,
+			       percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running'),
+			       percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running')
+			  FROM agent_steps st
+			  JOIN agent_runs ar ON ar.id = st.run_id
+			 WHERE st.kind = 'tool'
+			   AND ar.kind = 'investigation'
+			   AND st.started_at >= $1 AND st.started_at < $2
+			 GROUP BY 1
+			 ORDER BY calls DESC, tool ASC
+			 LIMIT $3`,
+			windowStart, windowEnd, maxAnalyticsTools,
+		)
+		if err != nil {
+			return fmt.Errorf("query investigation top tools: %w", err)
+		}
+		defer toolRows.Close()
+		for toolRows.Next() {
+			var row analyticsTopTool
+			if err := toolRows.Scan(&row.Tool, &row.Calls, &row.OK, &row.Errors, &row.Denied, &row.Truncated, &row.P50MS, &row.P95MS); err != nil {
+				return err
+			}
+			row.ErrorRate = ratioOpt(row.Errors, row.Calls)
+			row.DeniedRate = ratioOpt(row.Denied, row.Calls)
+			row.TruncatedRate = ratioOpt(row.Truncated, row.Calls)
+			resp.TopTools = append(resp.TopTools, row)
+		}
+		return toolRows.Err()
+	})
+	eg.Go(func() error {
+		fbRows, err := m.pool.Query(gctx, `
+			WITH days(i, s, e) AS (
+			  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			)
+			SELECT d.i,
+			       count(f.id) FILTER (WHERE f.useful)::bigint,
+			       count(f.id) FILTER (WHERE NOT f.useful)::bigint
+			  FROM days d
+			  LEFT JOIN ai_feedback f ON f.created_at >= d.s AND f.created_at < d.e
+			 GROUP BY d.i
+			 ORDER BY d.i ASC`,
+			idx, starts, ends,
+		)
+		if err != nil {
+			return fmt.Errorf("query ai feedback daily: %w", err)
+		}
+		defer fbRows.Close()
+		for fbRows.Next() {
+			var i int
+			var row analyticsFeedbackDay
+			if err := fbRows.Scan(&i, &row.Useful, &row.NotUseful); err != nil {
+				return err
+			}
+			row.Date = labels[i]
+			resp.FeedbackDaily[i] = row
+		}
+		return fbRows.Err()
+	})
+	if err := eg.Wait(); err != nil {
 		return analyticsResponse{}, err
 	}
 

@@ -170,7 +170,7 @@ func (s *Service) getUsageHandler(w http.ResponseWriter, r *http.Request, user a
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.invalid_days", "days 参数必须是 7、14 或 30")
 		return
 	}
-	report, err := s.usage(r.Context(), time.Now(), time.Local, days, user.Can("admin"))
+	report, err := s.usage(r.Context(), time.Now(), time.Local, days, user)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -178,9 +178,10 @@ func (s *Service) getUsageHandler(w http.ResponseWriter, r *http.Request, user a
 	httpapi.WriteJSON(w, http.StatusOK, report)
 }
 
-func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, days int, includeUsers bool) (usageReport, error) {
+func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, days int, user auth.User) (usageReport, error) {
 	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
+	isAdmin := user.Can("admin")
 
 	report := usageReport{
 		Days:     days,
@@ -188,6 +189,24 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		ByKind:   []usageByKind{},
 		ByModel:  []usageByModel{},
 		TopUsers: []usageTopUser{},
+	}
+
+	dailyArgs := []any{idx, starts, ends}
+	dailyRunFilter := "TRUE"
+	dailyCmpFilter := "TRUE"
+	winArgs := []any{windowStart, windowEnd}
+	winRunFilter := "TRUE"
+	winCmpFilter := "TRUE"
+	if !isAdmin {
+		dailyArgs = append(dailyArgs, user.ID)
+		p := len(dailyArgs)
+		dailyRunFilter = fmt.Sprintf("ar.user_id IS NOT NULL AND ar.user_id = $%d", p)
+		dailyCmpFilter = fmt.Sprintf("ac.user_id IS NOT NULL AND ac.user_id = $%d", p)
+
+		winArgs = append(winArgs, user.ID)
+		wp := len(winArgs)
+		winRunFilter = fmt.Sprintf("ar.user_id IS NOT NULL AND ar.user_id = $%d", wp)
+		winCmpFilter = fmt.Sprintf("ac.user_id IS NOT NULL AND ac.user_id = $%d", wp)
 	}
 
 	dailyRows, err := s.pool.Query(ctx, `
@@ -212,6 +231,8 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
 		    FROM days d
 		    JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
+		    JOIN agent_runs ar ON ar.id = st.run_id
+		   WHERE `+dailyRunFilter+`
 		   GROUP BY d.i
 		),
 		run_agg AS (
@@ -219,6 +240,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
 		    FROM days d
 		    JOIN agent_runs ar ON ar.started_at >= d.s AND ar.started_at < d.e
+		   WHERE `+dailyRunFilter+`
 		   GROUP BY d.i
 		),
 		cmp_agg AS (
@@ -227,6 +249,8 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
 		    FROM days d
 		    JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
+		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+		   WHERE `+dailyCmpFilter+`
 		   GROUP BY d.i
 		)
 		SELECT d.i,
@@ -250,7 +274,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		  LEFT JOIN run_agg ra ON ra.i = d.i
 		  LEFT JOIN cmp_agg ca ON ca.i = d.i
 		 ORDER BY d.i ASC`,
-		idx, starts, ends,
+		dailyArgs...,
 	)
 	if err != nil {
 		return usageReport{}, fmt.Errorf("query daily llm usage: %w", err)
@@ -279,34 +303,36 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 	err = s.pool.QueryRow(ctx, `
 		WITH step_tot AS (
 		  SELECT count(*) AS calls,
-		         count(*) FILTER (WHERE status = 'error') AS errors,
-		         COALESCE(sum(retries), 0)::bigint AS retries,
-		         COALESCE(sum(GREATEST(0, COALESCE(input_tokens, 0) - COALESCE(cache_read_tokens, 0) - COALESCE(cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		         COALESCE(sum(COALESCE(cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		         COALESCE(sum(COALESCE(cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		         COALESCE(sum(GREATEST(0, COALESCE(output_tokens, 0) - COALESCE(thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		         COALESCE(sum(COALESCE(thinking_tokens, 0)), 0)::bigint AS thinking,
-		         COALESCE(sum(COALESCE(input_tokens, 0)), 0)::bigint AS total_in,
-		         COALESCE(sum(COALESCE(output_tokens, 0)), 0)::bigint AS total_out,
-		         COALESCE(sum(cache_read_tokens) FILTER (WHERE cache_read_tokens IS NOT NULL AND input_tokens > 0), 0)::bigint AS reported_cache_read,
-		         COALESCE(sum(input_tokens) FILTER (WHERE cache_read_tokens IS NOT NULL AND input_tokens > 0), 0)::bigint AS reported_input,
-		         percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status <> 'running') AS p50_ms,
-		         percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE status <> 'running') AS p95_ms
-		    FROM agent_steps
-		   WHERE kind = 'model' AND started_at >= $1 AND started_at < $2
+		         count(*) FILTER (WHERE st.status = 'error') AS errors,
+		         COALESCE(sum(st.retries), 0)::bigint AS retries,
+		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+		         COALESCE(sum(COALESCE(st.input_tokens, 0)), 0)::bigint AS total_in,
+		         COALESCE(sum(COALESCE(st.output_tokens, 0)), 0)::bigint AS total_out,
+		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
+		         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
+		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
+		    FROM agent_steps st
+		    JOIN agent_runs ar ON ar.id = st.run_id
+		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND `+winRunFilter+`
 		),
 		run_tot AS (
 		  SELECT count(*) AS runs,
-		         count(*) FILTER (WHERE status = 'limit') AS limit_hits
-		    FROM agent_runs
-		   WHERE started_at >= $1 AND started_at < $2
+		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
+		    FROM agent_runs ar
+		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+winRunFilter+`
 		),
 		cmp_tot AS (
 		  SELECT count(*) AS compactions,
-		         COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
-		         COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
-		    FROM assistant_compactions
-		   WHERE created_at >= $1 AND created_at < $2
+		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+		    FROM assistant_compactions c
+		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+		   WHERE c.created_at >= $1 AND c.created_at < $2 AND `+winCmpFilter+`
 		)
 		SELECT rt.runs, st.calls, st.errors, st.retries, rt.limit_hits, ct.compactions,
 		       st.uncached_in + ct.input_tokens,
@@ -321,7 +347,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		       st.p50_ms,
 		       st.p95_ms
 		  FROM step_tot st, run_tot rt, cmp_tot ct`,
-		windowStart, windowEnd,
+		winArgs...,
 	).Scan(
 		&report.Totals.Runs, &report.Totals.Calls, &report.Totals.Errors, &report.Totals.Retries,
 		&report.Totals.LimitHits, &report.Totals.Compactions,
@@ -347,30 +373,31 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking
 		    FROM agent_steps st
 		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2
+		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND `+winRunFilter+`
 		   GROUP BY ar.kind
 		),
 		run_kind AS (
-		  SELECT kind,
+		  SELECT ar.kind,
 		         count(*) AS runs,
-		         count(*) FILTER (WHERE status = 'limit') AS limit_hits
-		    FROM agent_runs
-		   WHERE started_at >= $1 AND started_at < $2
-		   GROUP BY kind
+		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
+		    FROM agent_runs ar
+		   WHERE ar.started_at >= $1 AND ar.started_at < $2 AND `+winRunFilter+`
+		   GROUP BY ar.kind
 		)
-		SELECT k.kind, k.runs, COALESCE(s.calls, 0), COALESCE(s.errors, 0), k.limit_hits,
+		SELECT COALESCE(k.kind, s.kind), COALESCE(k.runs, 0), COALESCE(s.calls, 0), COALESCE(s.errors, 0), COALESCE(k.limit_hits, 0),
 		       COALESCE(s.uncached_in, 0), COALESCE(s.cache_read, 0), COALESCE(s.cache_write, 0),
 		       COALESCE(s.non_think_out, 0), COALESCE(s.thinking, 0)
 		  FROM run_kind k
-		  LEFT JOIN step_kind s ON s.kind = k.kind
+		  FULL OUTER JOIN step_kind s ON s.kind = k.kind
 		UNION ALL
 		SELECT 'compaction', count(*), 0::bigint, 0::bigint, 0::bigint,
-		       COALESCE(sum(input_tokens), 0)::bigint, 0::bigint, 0::bigint,
-		       COALESCE(sum(output_tokens), 0)::bigint, 0::bigint
-		  FROM assistant_compactions
-		 WHERE created_at >= $1 AND created_at < $2
+		       COALESCE(sum(c.input_tokens), 0)::bigint, 0::bigint, 0::bigint,
+		       COALESCE(sum(c.output_tokens), 0)::bigint, 0::bigint
+		  FROM assistant_compactions c
+		  JOIN assistant_conversations ac ON ac.id = c.conversation_id
+		 WHERE c.created_at >= $1 AND c.created_at < $2 AND `+winCmpFilter+`
 		HAVING count(*) > 0`,
-		windowStart, windowEnd,
+		winArgs...,
 	)
 	if err != nil {
 		return usageReport{}, fmt.Errorf("query llm usage by kind: %w", err)
@@ -391,7 +418,9 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		return usageReport{}, err
 	}
 
-	modelRows, err := s.pool.Query(ctx, `
+	modelArgs := append(append([]any{}, winArgs...), maxByModels)
+	modelLimitParam := len(modelArgs)
+	modelRows, err := s.pool.Query(ctx, fmt.Sprintf(`
 		WITH step_model AS (
 		  SELECT COALESCE(NULLIF(ar.model_name, ''), 'unknown') AS model,
 		         count(DISTINCT st.run_id) AS runs,
@@ -409,15 +438,16 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
 		    FROM agent_steps st
 		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2
+		   WHERE st.kind = 'model' AND st.started_at >= $1 AND st.started_at < $2 AND %s
 		   GROUP BY 1
 		),
 		cmp_model AS (
-		  SELECT COALESCE(NULLIF(model_name, ''), 'unknown') AS model,
-		         COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
-		         COALESCE(sum(output_tokens), 0)::bigint AS output_tokens
-		    FROM assistant_compactions
-		   WHERE created_at >= $1 AND created_at < $2
+		  SELECT COALESCE(NULLIF(c.model_name, ''), 'unknown') AS model,
+		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+		    FROM assistant_compactions c
+		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+		   WHERE c.created_at >= $1 AND c.created_at < $2 AND %s
 		   GROUP BY 1
 		),
 		combined AS (
@@ -444,8 +474,8 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		       reported_cache_read, reported_input, p50_ms, p95_ms
 		  FROM combined
 		 ORDER BY total_tokens DESC, calls DESC, model ASC
-		 LIMIT $3`,
-		windowStart, windowEnd, maxByModels,
+		 LIMIT $%d`, winRunFilter, winCmpFilter, modelLimitParam),
+		modelArgs...,
 	)
 	if err != nil {
 		return usageReport{}, fmt.Errorf("query llm usage by model: %w", err)
@@ -468,7 +498,7 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		return usageReport{}, err
 	}
 
-	if includeUsers {
+	if isAdmin {
 		userRows, err := s.pool.Query(ctx, `
 			WITH step_user AS (
 			  SELECT COALESCE(NULLIF(ar.username, ''), 'system') AS username,
