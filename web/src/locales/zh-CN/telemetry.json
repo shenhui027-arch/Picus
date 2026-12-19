@@ -245,7 +245,12 @@
       "errorRate": "观测错误率",
       "p99": "最高 P99 延迟",
       "most": "最多：{{name}}",
-      "highest": "最高：{{name}} {{value}}"
+      "highest": "最高：{{name}} {{value}}",
+      "scatterTitle": "服务 P99 与错误率分布",
+      "scatterP99": "P99 (ms)",
+      "scatterError": "错误率 (%)",
+      "fleetTraffic": "全局服务流量",
+      "incidentSeverity": "活跃故障级别分布"
     },
     "check": {
       "label": "检查 {{name}} 的状态",
@@ -348,7 +353,11 @@
       },
       "onlyLevel": "只看{{level}}日志",
       "window": "第 {{from, number}}–{{to, number}} 条",
-      "about": "共约 {{count, number}} 条"
+      "about": "共约 {{count, number}} 条",
+      "zoomRange": "缩放至此时间段",
+      "topServices": "Top 服务日志分布",
+      "topServicesEmpty": "当前时段暂无按服务的日志统计",
+      "topServicesHint": "点击柱条按服务筛选"
     },
     "facets": {
       "label": "字段",

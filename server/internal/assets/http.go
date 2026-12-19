@@ -249,11 +249,61 @@ func (m *Module) hostChanges(w http.ResponseWriter, r *http.Request, user auth.U
 	httpapi.WriteJSON(w, http.StatusOK, m.changes.DeviceChanges(r.Context(), user, id))
 }
 
+type middlewareSubtypeCount struct {
+	Subtype string `json:"subtype"`
+	Count   int    `json:"count"`
+}
+
+type middlewareSummary struct {
+	Liveness map[string]int           `json:"liveness"`
+	Subtypes []middlewareSubtypeCount `json:"subtypes"`
+	Stale    int                      `json:"stale"`
+}
+
 type middlewareListResponse struct {
 	Items           []topology.MiddlewareInstance `json:"items"` // one page
 	Total           int                           `json:"total"` // matching q
 	MiddlewareTotal int                           `json:"middleware_total"`
 	Now             time.Time                     `json:"now"`
+	Summary         *middlewareSummary            `json:"summary,omitempty"`
+}
+
+func summarizeMiddleware(all []topology.MiddlewareInstance) *middlewareSummary {
+	liveness := map[string]int{
+		topology.LivenessUp:      0,
+		topology.LivenessDown:    0,
+		topology.LivenessUnknown: 0,
+	}
+	subtypesMap := map[string]int{}
+	stale := 0
+	for _, instance := range all {
+		switch instance.Liveness {
+		case topology.LivenessUp, topology.LivenessDown, topology.LivenessUnknown:
+			liveness[instance.Liveness]++
+		default:
+			liveness[topology.LivenessUnknown]++
+		}
+		if instance.Stale {
+			stale++
+		}
+		sub := strings.ToLower(strings.TrimSpace(instance.Subtype))
+		subtypesMap[sub]++
+	}
+	subtypes := make([]middlewareSubtypeCount, 0, len(subtypesMap))
+	for subtype, count := range subtypesMap {
+		subtypes = append(subtypes, middlewareSubtypeCount{Subtype: subtype, Count: count})
+	}
+	sort.Slice(subtypes, func(i, j int) bool {
+		if subtypes[i].Count != subtypes[j].Count {
+			return subtypes[i].Count > subtypes[j].Count
+		}
+		return subtypes[i].Subtype < subtypes[j].Subtype
+	})
+	return &middlewareSummary{
+		Liveness: liveness,
+		Subtypes: subtypes,
+		Stale:    stale,
+	}
 }
 
 // middlewareList answers GET /api/v1/assets/middleware?q=&page=&page_size=. q matches, ignoring
@@ -285,9 +335,10 @@ func (m *Module) middlewareList(w http.ResponseWriter, r *http.Request, _ auth.U
 	if pageSize > maxPageSize {
 		pageSize = maxPageSize
 	}
+	all := graph.Middleware()
 	q := strings.ToLower(query.Get("q"))
 	items := []topology.MiddlewareInstance{}
-	for _, instance := range graph.Middleware() {
+	for _, instance := range all {
 		matches := strings.Contains(strings.ToLower(instance.Name), q) ||
 			strings.Contains(strings.ToLower(instance.Subtype), q) ||
 			strings.Contains(strings.ToLower(instance.Address), q) ||
@@ -302,7 +353,11 @@ func (m *Module) middlewareList(w http.ResponseWriter, r *http.Request, _ auth.U
 	}
 	end := min(start+pageSize, len(items))
 	httpapi.WriteJSON(w, http.StatusOK, middlewareListResponse{
-		Items: items[start:end], Total: len(items), MiddlewareTotal: graph.MiddlewareCount(), Now: graph.Now(),
+		Items:           items[start:end],
+		Total:           len(items),
+		MiddlewareTotal: graph.MiddlewareCount(),
+		Now:             graph.Now(),
+		Summary:         summarizeMiddleware(all),
 	})
 }
 

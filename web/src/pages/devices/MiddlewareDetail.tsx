@@ -1,14 +1,23 @@
+import { useQuery } from '@tanstack/react-query';
 import { ChartLine, Database, GitBranch, ScrollText, TriangleAlert, Waypoints } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useParams } from 'react-router';
 import { DetailGrid, FactList, type DetailField } from '../../../packages/ui/src/detail.js';
 import { ApiError } from '../../lib/api';
-import { usePageSubject } from '../../lib/assistantDock';
+import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { AskAssistant, Badge, Button, buttonClass, EmptyState, gridRow, Page, Panel, StaleStrip } from '../../ui';
-import { HomePanel } from '../home/parts';
-import { useTelemetryConfig } from '../telemetry/common';
+import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
+import { HomePanel, panelLink } from '../home/parts';
+import { defaultRangeSeconds, formatUnit, TimeRangePicker, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { instanceCallsQuery, metricsHref, scopedLogsHref, tracesHref } from '../telemetry/links';
+import { rangeQuery } from '../telemetry/metricsApi';
+import { MetricPlot } from '../telemetry/Traffic';
+import { TrendScope } from '../telemetry/TrendScope';
+import { useNodeDetail } from '../topology/api';
+import { ComponentPack } from '../topology/ComponentPack';
 import { nodeDisplayName, reasonText } from '../topology/format';
+import { ResourceTrends } from '../topology/ResourceTrends';
 import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
 import { AssetHeader, Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, ObservedTime, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
@@ -160,6 +169,108 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
   );
 }
 
+function middlewareTargets(instance: MiddlewareInstance) {
+  const joined = instance.joined ?? [];
+  return (joined.length > 0 ? joined : [instance]).map(item => ({
+    name: item.name,
+    environment: item.environment,
+    system: item.subtype === 'database' || item.subtype === 'messaging' ? '' : item.subtype,
+  }));
+}
+
+/** Traced call-rate trend built from `instanceCallsQuery`, summing callers without turning nulls into zeros. */
+function InstanceCallsPanel({ instance, range, picker }: { instance: MiddlewareInstance; range: TimeRange; picker: React.ReactNode }) {
+  const { t } = useTranslation('devices');
+  const config = useTelemetryConfig();
+  const traceMetrics = config.data?.trace_metrics;
+  const targets = useMemo(() => middlewareTargets(instance), [instance]);
+  const callsQuery = useMemo(
+    () => (traceMetrics ? instanceCallsQuery(traceMetrics, targets) : ''),
+    [traceMetrics, targets],
+  );
+  const result = useQuery({
+    ...rangeQuery(callsQuery, range),
+    enabled: Boolean(callsQuery),
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
+  });
+
+  const points = useMemo(() => {
+    const items = result.data?.items ?? [];
+    if (items.length === 0) return [] as [number, number | null][];
+    const byTime = new Map<number, { sum: number; count: number }>();
+    for (const series of items) {
+      for (const [ts, value] of series.points) {
+        const cur = byTime.get(ts) ?? { sum: 0, count: 0 };
+        if (value !== null && Number.isFinite(value)) {
+          cur.sum += value;
+          cur.count += 1;
+        }
+        byTime.set(ts, cur);
+      }
+    }
+    return Array.from(byTime.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([ts, { sum, count }]): [number, number | null] => [ts, count > 0 ? sum : null]);
+  }, [result.data]);
+
+  const hasPoints = points.some(([, v]) => v !== null);
+  const formatRps = (v: number) => formatUnit(v, 'rps');
+  const missingCalls = config.isError || (result.isError && result.error instanceof ApiError && result.error.status === 404) || (!config.isPending && !traceMetrics);
+
+  return (
+    <HomePanel
+      title={t('middleware.charts.callsTitle')}
+      action={
+        <span className="flex flex-wrap items-center gap-2">
+          {picker}
+          {callsQuery && (
+            <Link to={metricsHref(callsQuery, undefined, { from: range.start, to: range.end })} className={panelLink}>
+              {t('middleware.jump.metrics')}
+            </Link>
+          )}
+        </span>
+      }
+    >
+      <div className="p-4">
+        {missingCalls ? (
+          <Missing>{t('middleware.charts.callsUnavailable')}</Missing>
+        ) : result.isPending || config.isPending ? (
+          <div role="status" aria-label={t('common:loading')} className="ui-skeleton h-[180px] rounded-md" />
+        ) : result.isError ? (
+          <Missing>{t('middleware.charts.callsEmpty')}</Missing>
+        ) : !hasPoints ? (
+          <Missing>{t('middleware.charts.callsEmpty')}</Missing>
+        ) : (
+          <div className="h-[190px]">
+            <MetricPlot
+              metric={`middleware-calls:${instance.id}`}
+              name={t('middleware.charts.callsTitle')}
+              points={points}
+              formatValue={formatRps}
+            />
+          </div>
+        )}
+      </div>
+    </HomePanel>
+  );
+}
+
+function MiddlewareMetricsPack({ instance, range, subject }: { instance: MiddlewareInstance; range: TimeRange; subject: PageSubject }) {
+  const nodeDetail = useNodeDetail(instance.subtype ? instance.id : null);
+  if (!instance.subtype) return null;
+  return (
+    <div className="min-w-0 empty:hidden">
+      <ComponentPack
+        range={range}
+        subtype={instance.subtype}
+        labels={nodeDetail.data?.links?.metric_labels}
+        ambiguous={nodeDetail.data?.links?.metric_labels_ambiguous}
+        subject={subject}
+      />
+    </div>
+  );
+}
+
 /** Metrics (traced instances only), the host's logs, the topology: each disabled with its reason when there is nothing behind it. */
 function Jumps({ instance }: { instance: MiddlewareInstance }) {
   const { t } = useTranslation('devices');
@@ -170,14 +281,9 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   // Logs carry the hostname the machine reports, which only its device record knows; a host without an Edge goes by its node name.
   const device = instance.host?.device_id ? devices.data?.items.find(item => item.id === instance.host?.device_id) : undefined;
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
-  // The service graph knows the instance by its traced name (in its callers' environment when the series carry it); a joined one by the names of the traced nodes it stands for.
-  const joined = instance.joined ?? [];
   const unavailable = !traced ? t('middleware.jump.metricsNone')
     : config.isPending ? t('common:loading') : t('middleware.jump.metricsUnavailable');
-  // Several kinds of peer can share a name (one address in front of a database and a cache): the kind tells their calls apart.
-  const targets = (joined.length > 0 ? joined : [instance]).map(item => ({
-    name: item.name, environment: item.environment, system: item.subtype === 'database' || item.subtype === 'messaging' ? '' : item.subtype,
-  }));
+  const targets = middlewareTargets(instance);
   return (
     <>
       <Link to={`/topology?node=${instance.id}`} className={buttonClass({ variant: 'primary' })}>
@@ -196,6 +302,9 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
 function Instance({ instance, now, crumbs, stale, onRetry }: { instance: MiddlewareInstance; now: string; crumbs: { label: string; to?: string }[]; stale: boolean; onRetry: () => void }) {
   // The topology namespace words the type chip and statuses below.
   const { t } = useTranslation(['devices', 'topology']);
+  const { range, seconds, setSeconds } = useTimeRange(defaultRangeSeconds);
+  const picker = <TimeRangePicker seconds={seconds} onChange={setSeconds} />;
+  const traced = (instance.sources ?? []).includes('traces');
   // A missing host is already explicit in the overview. Keep the reason on the listening badge.
   const hostMissing = !instance.host && instance.liveness_reason === 'no_host';
   const subject = { kind: 'middleware' as const, id: String(instance.id), name: instance.name };
@@ -238,11 +347,24 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Overview instance={instance} />
+          <ChartWorkspace scope={`middleware:${instance.id}`}>
+            <TrendScope nodeId={instance.id} title={nodeDisplayName(instance)}>
+              <div className="flex flex-col gap-4">
+                <Panel>
+                  <div className="p-4">
+                    <ResourceTrends nodeId={instance.id} />
+                  </div>
+                </Panel>
+                {traced && <InstanceCallsPanel instance={instance} range={range} picker={picker} />}
+              </div>
+            </TrendScope>
+          </ChartWorkspace>
           <Dependents instance={instance} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <RelatedIncidents path={`middleware/${instance.id}`} scope="middleware" />
           <RestartsPanel scope={{ nodeIds: [instance.id] }} />
+          <MiddlewareMetricsPack instance={instance} range={range} subject={subject} />
         </div>
       </div>
     </Page>

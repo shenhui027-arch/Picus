@@ -5,10 +5,10 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { ApiError, errorText } from '../../lib/api';
-import { Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, Drawer, EmptyState, FilterSelect, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { AskAssistant, Badge, BubbleScatterChart, Button, Donut, Drawer, EmptyState, FilterSelect, InfoTip, InteractiveChartFrame, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StackBar, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
@@ -238,18 +238,57 @@ function StatCell({ label, value, sub, tone }: { label: string; value: ReactNode
 }
 
 /** The traced services at a glance: how many and how they are, total traffic, overall error rate, the slowest. */
-const ServiceStats = memo(function ServiceStats({ data }: { data: ServicePage }) {
+const statusKeyTone: Record<ServiceStatusKey, Tone> = {
+  down: 'bad',
+  degraded: 'warn',
+  ok: 'ok',
+  idle: 'neutral',
+  trafficUnknown: 'neutral',
+  unknown: 'neutral',
+};
+
+const ServiceStats = memo(function ServiceStats({ data, onPickStatus }: { data: ServicePage; onPickStatus?: (status: ServiceStatusKey) => void }) {
   const { t } = useTranslation('telemetry');
   const { count, rps, error_rate: errorRate, busiest, worst, worst_error_rate: worstRate, slowest, p99_seconds: p99 } = data.stats;
   const { down = 0, degraded = 0 } = data.status_counts;
+  const statusEntries = serviceStatusKeys
+    .map(key => ({ key, value: data.status_counts[key] ?? 0 }))
+    .filter(entry => entry.value > 0);
+  const segments: ChartSegment[] = statusEntries.map(entry => ({
+    value: entry.value,
+    tone: statusKeyTone[entry.key],
+    label: t(`services.status.${entry.key}`),
+  }));
   return (
     <section aria-label={t('services.stats.label')} className="grid grid-cols-2 divide-line overflow-hidden rounded-[10px] border border-line bg-panel sm:grid-cols-4 sm:divide-x">
-      <StatCell
-        label={t('services.stats.services')}
-        value={formatNumber(count)}
-        tone={down > 0 ? 'bad' : degraded > 0 ? 'warn' : undefined}
-        sub={down + degraded > 0 ? `${t('services.status.down')} ${down} · ${t('services.status.degraded')} ${degraded}` : undefined}
-      />
+      <div className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
+        <span className="truncate text-xs text-muted">{t('services.stats.services')}</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className={`block text-base font-semibold leading-6 tabular-nums [overflow-wrap:anywhere] sm:text-xl sm:leading-7 ${down > 0 ? 'text-bad-text' : degraded > 0 ? 'text-warn' : 'text-fg'}`}>
+              {formatNumber(count)}
+            </span>
+            {down + degraded > 0 && (
+              <span className="hidden truncate text-xs leading-4 text-muted sm:block">
+                {`${t('services.status.down')} ${down} · ${t('services.status.degraded')} ${degraded}`}
+              </span>
+            )}
+          </div>
+          {segments.length > 0 && (
+            <Donut
+              subject="services:status"
+              size={42}
+              thickness={5}
+              segments={segments}
+              onSegment={onPickStatus ? idx => {
+                const hit = statusEntries[idx];
+                if (hit) onPickStatus(hit.key);
+              } : undefined}
+            />
+          )}
+        </div>
+        {segments.length > 0 && <StackBar subject="services:status-bar" segments={segments} />}
+      </div>
       <StatCell
         label={t('services.stats.requests')}
         value={rps === null ? '—' : <>{rateNumber(rps)}<span className="ml-1 inline-block whitespace-nowrap text-xs font-medium text-muted">{t('services.rateUnit')}</span></>}
@@ -512,6 +551,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const config = telemetry?.grafana_url && telemetry.explore.prometheus ? telemetry : undefined;
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const fixed = fixedRange(params.get('from'), params.get('to'));
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed, useContext(ServiceRangeEnd));
@@ -644,6 +684,32 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
     : groups === 2 ? 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]';
 
   const ready = !!data && (data.service_count > 0 || data.components.length > 0);
+  const toggleStatus = (status: ServiceStatusKey) => {
+    setStatuses(statuses.length === 1 && statuses[0] === status ? [] : [status]);
+  };
+  const scatterPoints: BubblePoint[] = useMemo(() => rows
+    .filter(s => s.p99_seconds !== null && s.error_rate !== null)
+    .map(s => {
+      const p99Ms = s.p99_seconds! * 1000;
+      const errPct = s.error_rate! * 100;
+      const rpsText = s.rps !== null ? `${rateNumber(s.rps)} ${t('services.rateUnit')}` : '—';
+      return {
+        key: identityKey(s),
+        label: s.name,
+        x: Number(p99Ms.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: s.rps ?? undefined,
+        tone: statusTones[s.status],
+        detail: `P99 ${formatDuration(p99Ms)} · ${formatPercent(s.error_rate)} · ${rpsText}`,
+      };
+    }), [rows, t]);
+  const scatterLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
   const statusChips = data ? (
     <ToggleChips
       aria-label={t('services.statusFilter')}
@@ -767,11 +833,45 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
           {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
           {ready && <div className={`grid gap-3 ${summaryColumns}`}>
-            <ServiceStats data={data} />
+            <ServiceStats data={data} onPickStatus={toggleStatus} />
             {showComponents && (
               <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} />
             )}
           </div>}
+
+          {ready && scatterPoints.length > 0 && (
+            <Panel className="px-4 py-3">
+              <InteractiveChartFrame
+                collapsible
+                showTableToggle={false}
+                title={t('services.stats.scatterTitle')}
+              >
+                <BubbleScatterChart
+                  sourceKey="services-page-scatter"
+                  ariaLabel={t('services.stats.scatterTitle')}
+                  points={scatterPoints}
+                  xName={t('services.stats.scatterP99')}
+                  yName={t('services.stats.scatterError')}
+                  xLog={scatterLogX}
+                  yThresholds={[
+                    { value: 1, label: '1%', tone: 'warn' },
+                    { value: 5, label: '5%', tone: 'bad' },
+                  ]}
+                  height={220}
+                  onPointClick={key => {
+                    const target = rows.find(item => identityKey(item) === key);
+                    if (!target) return;
+                    if (target.node_id) {
+                      const ctx = serviceContext(new URLSearchParams(params));
+                      void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
+                    } else {
+                      update({ q: target.name });
+                    }
+                  }}
+                />
+              </InteractiveChartFrame>
+            </Panel>
+          )}
 
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn [overflow-wrap:anywhere]">

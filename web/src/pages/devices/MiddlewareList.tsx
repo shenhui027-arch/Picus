@@ -1,14 +1,16 @@
+import { useMemo } from 'react';
 import { useAssetFocus, type AssetOrigin } from './assetOrigin';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { formatAgo } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, EmptyState, Pagination, PinnedPage, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, Donut, EmptyState, HorizontalBarChart, LegendItem, Pagination, PinnedPage, SkeletonRows, StackBar, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment } from '../../ui';
 import { nodeDisplayName, siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
 import { LivenessBadge, sourceText } from './blocks';
+import { deriveMiddlewareSummary } from './resourceBuckets';
 import { ResourcesHeader } from './ResourcesHeader';
 
 // Keep identity, listening state and stale evidence together, even in a narrow split view.
@@ -105,7 +107,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
 /** The server searches all visible instances. A single page cannot provide global counts or filters. */
 export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
   const { t } = useTranslation(['devices', 'topology']);
-  const { query, page, goTo, clearFilters } = useAssetPage();
+  const { setParams, query, page, goTo, clearFilters } = useAssetPage();
   const timezone = useTimezone();
   const list = useMiddlewareList(query, page);
   // Previous results belong to another page or query. Never let a click open one as a new match.
@@ -115,6 +117,48 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
   const isEmpty = data?.total === 0 && !query;
   const showSearch = !isEmpty && (!list.isError || Boolean(data || query));
   const hasPager = items.length > 0 && data && data.total > middlewarePageSize;
+
+  const summary = useMemo(() => {
+    if (!data) return undefined;
+    if (data.summary) return data.summary;
+    // Client-side fallback only when the entire result set is present.
+    if (data.total <= (data.items?.length ?? 0) && (data.items?.length ?? 0) > 0) {
+      return deriveMiddlewareSummary(data.items ?? []);
+    }
+    return undefined;
+  }, [data]);
+
+  const livenessSegments: ChartSegment[] = useMemo(() => {
+    if (!summary) return [];
+    return [
+      { value: summary.liveness.up ?? 0, tone: 'ok', label: t('middleware.liveness.up') },
+      { value: summary.liveness.down ?? 0, tone: 'bad', label: t('middleware.liveness.down') },
+      { value: summary.liveness.unknown ?? 0, tone: 'neutral', label: t('middleware.liveness.unknown') },
+    ];
+  }, [summary, t]);
+  const summaryTotal = livenessSegments.reduce((sum, seg) => sum + seg.value, 0);
+
+  const subtypeBars = useMemo(() => {
+    if (!summary) return [];
+    return summary.subtypes.slice(0, 8).map(entry => ({
+      key: entry.subtype,
+      label: entry.subtype ? typeName('middleware', entry.subtype) : t('middleware.summary.otherSubtype'),
+      value: entry.count,
+      tone: (query && entry.subtype && query.toLowerCase() === entry.subtype.toLowerCase() ? 'accent' : 'info') as 'accent' | 'info',
+    }));
+  }, [summary, query, t]);
+
+  const filterSubtype = (subtype: string) => {
+    if (!subtype) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      const current = next.get('q') ?? '';
+      if (current.toLowerCase() === subtype.toLowerCase()) next.delete('q');
+      else next.set('q', subtype);
+      next.delete('page');
+      return next;
+    }, { replace: true });
+  };
 
   return (
     <PinnedPage
@@ -144,6 +188,47 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
         <EmptyState title={t('middleware.empty')} action={<Link to="/topology?type=mw" className={buttonClass()}>{t('middleware.openTopology')}</Link>} />
       ) : data && (
         <section aria-label={t('middleware.regionLabel')} className="@container">
+          {summary && summaryTotal > 0 && (
+            <div className="grid gap-4 border-b border-line bg-bg/40 px-4 py-3 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:items-center">
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted">{t('middleware.summary.liveness')}</span>
+                  {summary.stale > 0 && (
+                    <Badge tone="warn">{t('middleware.summary.staleCount', { count: summary.stale })}</Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <Donut
+                    subject="middleware:liveness"
+                    size={54}
+                    thickness={6}
+                    segments={livenessSegments}
+                    center={summaryTotal}
+                  />
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    <StackBar subject="middleware:liveness-bar" segments={livenessSegments} />
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      {livenessSegments.map(seg => (
+                        <LegendItem key={seg.label} segment={seg} />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              {subtypeBars.length > 0 && (
+                <div className="min-w-0 border-t border-panel-2 pt-3 md:border-l md:border-t-0 md:pl-4 md:pt-0">
+                  <HorizontalBarChart
+                    sourceKey="middleware-subtypes"
+                    title={t('middleware.summary.subtypes')}
+                    ariaLabel={t('middleware.summary.subtypes')}
+                    items={subtypeBars}
+                    height={Math.max(120, Math.min(200, subtypeBars.length * 24 + 28))}
+                    onItemClick={key => filterSubtype(key)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           {items.length === 0 && data.total > 0 ? (
             <EmptyState title={t('middleware.pastEnd')} action={<Button onClick={() => goTo(1)}>{t('middleware.firstPage')}</Button>} />
           ) : items.length === 0 ? (

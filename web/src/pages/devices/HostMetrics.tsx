@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { useAssetJump } from './AssetReturn';
 import { TrendLine } from '../../../packages/ui/src/history.js';
 import { FactList } from '../../../packages/ui/src/detail.js';
-import { errorText } from '../../lib/api';
+import { ApiError, errorText } from '../../lib/api';
 import { useIsAdmin, useTimezone } from '../../lib/session';
 import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, formatTime, formatUnit, type TimeRange } from '../telemetry/common';
@@ -117,19 +117,27 @@ function HostTrend({ subject, panel, sel, range, mount }: { subject: string; pan
   );
 }
 
-function HostHistory({ device, range }: { device: Device; range: TimeRange }) {
+export function HostHistory({ device, range, compact = false }: { device: Device; range: TimeRange; compact?: boolean }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const coverage = useQuery(coverageQuery);
   const target = coverage.data && deviceSelector(coverage.data, device.id, 'host');
   const bound = target && 'sel' in target ? target : undefined;
   const panels = useQuery({ ...panelsQuery('host', bound?.schema), enabled: !!bound && !coverage.data?.error && !coverage.isError });
+  if (coverage.isError && coverage.error instanceof ApiError && coverage.error.status === 404) {
+    return <p className="text-xs text-muted">{t('metrics.unshown.absent', { object: t('metrics.object.host') })}</p>;
+  }
   if (coverage.isError || coverage.data?.error) return <BlockError className="p-0!" message={coverage.data?.error
     ? errorText(coverage.data.error_code, coverage.data.error_params, coverage.data.error) : errorMessage(coverage.error)} onRetry={() => void coverage.refetch()} />;
   if (target && 'unshown' in target) return <p className="text-xs text-muted">{t(`metrics.unshown.${target.unshown}`, { object: t('metrics.object.host') })}</p>;
-  if (panels.isError) return <BlockError className="p-0!" message={errorMessage(panels.error)} onRetry={() => void panels.refetch()} />;
-  if (!bound || !panels.data) return <div role="status" aria-label={t('common:loading')} className="ui-skeleton h-16 rounded-md" />;
+  if (panels.isError) return compact
+    ? <p className="text-xs text-muted">{errorMessage(panels.error)}</p>
+    : <BlockError className="p-0!" message={errorMessage(panels.error)} onRetry={() => void panels.refetch()} />;
+  if (!bound || !panels.data) return <div role="status" aria-label={t('common:loading')} className={compact ? 'ui-skeleton h-12 rounded-md' : 'ui-skeleton h-16 rounded-md'} />;
   return (
-    <div className="grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6">
+    <div className={compact
+      ? 'grid min-w-0 items-start gap-2.5 @[460px]:grid-cols-3 @[460px]:gap-4'
+      : 'grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6'}
+    >
       {hostPanels.slice(0, 3).map(id => {
         const panel = panels.data.items?.find(item => item.id === id && item.unit === 'percent');
         return panel ? <HostTrend subject={device.name} key={id} panel={panel} range={range} sel={bound.sel}

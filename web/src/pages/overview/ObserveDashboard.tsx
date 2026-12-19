@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, gridRow, LegendItem, StatusDot, StatusPill, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
+import { Ago, BubbleScatterChart, gridRow, LegendItem, StackBar, StatusDot, StatusPill, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { serviceEntriesQuery } from '../devices/api';
@@ -15,9 +15,10 @@ import { useHomeIncidents, type ActiveIncident, type Change, type HomeIncidents 
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
 import { incidentDuration, incidentTitle, SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import { defaultRangeSeconds, formatDuration as formatLatency, useTimeRange } from '../telemetry/common';
+import { defaultRangeSeconds, formatDuration as formatLatency, formatUnit, useTelemetryConfig, useTimeRange } from '../telemetry/common';
 import { fetchServices, identityKey, serviceStatusKey, type ServiceStatus } from '../telemetry/servicesApi';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
+import { TrafficChart, TrafficSpark, useTraffic } from '../telemetry/Traffic';
 import { type GraphQuery, type Layer, type NodeStatus, type TopoEdge, type TopoNode } from '../topology/api';
 import { goneState, layerOrder, severity as topoSeverity } from '../topology/labels';
 import { layerTierTone, tierTokens } from '../topology/map/visual';
@@ -43,8 +44,43 @@ const maxNodesPerLayer = 3;
 const emptyGraphQuery: GraphQuery = {};
 const observeChangePrefixes = ['topology.', 'datasource.', 'alertrule.'];
 
+const FleetTrafficPanel = memo(function FleetTrafficPanel() {
+  const { t } = useTranslation(['telemetry']);
+  const { range } = useTimeRange(defaultRangeSeconds);
+  const config = useTelemetryConfig();
+  const traceMetrics = config.data?.trace_metrics;
+  const traffic = useTraffic(range, traceMetrics);
+  if (!traceMetrics) return null;
+  const sparkMeta = [
+    { key: 'rps' as const, label: t('telemetry:traffic.rps'), value: traffic.rps == null ? '—' : formatUnit(traffic.rps, 'rps') },
+    { key: 'errorRate' as const, label: t('telemetry:traffic.errorRate'), value: traffic.errorRate == null ? '—' : formatUnit(traffic.errorRate, 'ratio') },
+    { key: 'p99' as const, label: t('telemetry:traffic.p99'), value: traffic.p99 == null ? '—' : formatUnit(traffic.p99, 'ms') },
+  ];
+  return (
+    <section className="ui-panel flex min-h-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel">
+      <div className="h-[220px] min-h-0">
+        <TrafficChart traffic={traffic} title={t('telemetry:services.stats.fleetTraffic')} />
+      </div>
+      <div className="grid grid-cols-3 divide-x divide-panel-2 border-t border-panel-2 bg-bg/35">
+        {sparkMeta.map(item => (
+          <div key={item.key} className="flex min-w-0 items-center gap-2 px-3 py-2">
+            <div className="min-w-0 shrink-0">
+              <span className="block truncate text-[11px] text-dim">{item.label}</span>
+              <span className="block whitespace-nowrap text-xs font-semibold tabular-nums text-fg">{item.value}</span>
+            </div>
+            <div className="h-7 min-w-0 flex-1">
+              <TrafficSpark traffic={traffic} metric={item.key} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+});
+
 const ServicesHealthPanel = memo(function ServicesHealthPanel() {
   const { t } = useTranslation(['common', 'telemetry']);
+  const navigate = useNavigate();
   const { range } = useTimeRange(defaultRangeSeconds);
   const services = useQuery({
     queryKey: ['telemetry', 'services', 'overview', range.start, range.end],
@@ -70,6 +106,41 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
   const okCount = sorted.filter(item => item.status === 'ok').length;
   const shownAbnormal = sorted.filter(item => item.status === 'down' || item.status === 'degraded').length;
   const otherCount = Math.max(0, sorted.length - okCount - shownAbnormal);
+  const serviceByKey = useMemo(() => new Map(sorted.map((s, idx) => [keys[idx], s])), [sorted, keys]);
+  const scatterPoints: BubblePoint[] = useMemo(() => sorted
+    .filter(s => s.p99_seconds !== null && s.error_rate !== null)
+    .map(s => {
+      const k = identityKey(s);
+      const p99Ms = s.p99_seconds! * 1000;
+      const errPct = s.error_rate! * 100;
+      const rpsText = s.rps !== null ? `${s.rps.toFixed(s.rps < 1 ? 2 : 1)} req/s` : '—';
+      return {
+        key: k,
+        label: s.name,
+        x: Number(p99Ms.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: s.rps ?? undefined,
+        tone: serviceStatusTone[s.status],
+        detail: `P99 ${formatLatency(p99Ms)} · ${formatPercent(s.error_rate)} · ${rpsText}`,
+      };
+    }), [sorted]);
+  const useLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
+  const resolveServiceLink = (key: string) => {
+    const nodeId = pageByIdentity.get(key);
+    if (nodeId) return `/services/${nodeId}`;
+    const service = serviceByKey.get(key);
+    if (!service) return '/services';
+    const fallback = new URLSearchParams({ q: service.name });
+    if (service.namespace) fallback.set('namespace', service.namespace);
+    if (service.status === 'down' || service.status === 'degraded') fallback.set('status', 'abnormal');
+    return `/services?${fallback}`;
+  };
 
   return (
     <OverviewPanel
@@ -96,6 +167,25 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
         </span>
       }
     >
+      {scatterPoints.length > 0 && (
+        <div className="border-b border-panel-2 px-4 py-3">
+          <BubbleScatterChart
+            sourceKey="observe-services-scatter"
+            title={t('telemetry:services.stats.scatterTitle')}
+            ariaLabel={t('telemetry:services.stats.scatterTitle')}
+            points={scatterPoints}
+            xName={t('telemetry:services.stats.scatterP99')}
+            yName={t('telemetry:services.stats.scatterError')}
+            xLog={useLogX}
+            yThresholds={[
+              { value: 1, label: '1%', tone: 'warn' },
+              { value: 5, label: '5%', tone: 'bad' },
+            ]}
+            height={210}
+            onPointClick={key => void navigate(resolveServiceLink(key))}
+          />
+        </div>
+      )}
       <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
         <li aria-hidden className={cx(gridRow, 'overview-table-head hidden border-b border-line py-2 text-xs font-medium text-muted @[520px]:grid')}>
           <span>{t('common:overview.dashboard.serviceCol')}</span>
@@ -575,13 +665,16 @@ function ObserveActivityPanel({
       <div className="flex flex-col">
         {activeIncidents.length > 0 ? (
           <div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5">
-              {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
-              {total > activeIncidents.length && (
-                <span className="ml-auto text-xs tabular-nums text-muted">
-                  {t('common:overview.dashboard.listTruncated', { shown: activeIncidents.length, total })}
-                </span>
-              )}
+            <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-2.5">
+              <StackBar subject="observe:incident-severity" segments={severitySegments} />
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {severitySegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
+                {total > activeIncidents.length && (
+                  <span className="ml-auto text-xs tabular-nums text-muted">
+                    {t('common:overview.dashboard.listTruncated', { shown: activeIncidents.length, total })}
+                  </span>
+                )}
+              </div>
             </div>
             <ul className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] content-start gap-x-2.5 @[480px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
               {activeIncidents.map(incident => {
@@ -681,6 +774,7 @@ export function ObserveDashboard({
 
   return (
     <div className="overview-grid overview-observe">
+      {hasServices && <FleetTrafficPanel />}
       {hasServices && <ServicesHealthPanel />}
       <ObserveActivityPanel
         activeIncidents={activeIncidents}

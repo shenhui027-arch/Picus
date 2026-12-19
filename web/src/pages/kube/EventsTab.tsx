@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { Segmented, StatusDot, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { HorizontalBarChart, Segmented, StatusDot, Table, TBody, Td, Th, THead, Tr, TrendComboChart, type TrendSeries } from '../../ui';
+import { formatTime } from '../telemetry/common';
 import { useEvents } from './api';
+import { summarizeClientEvents } from './eventSummary';
 import { Age, DebouncedSearch, ListFrame } from './parts';
 import { subjectOf, useDrawer, useFilters } from './url';
 
@@ -11,11 +14,42 @@ type TypeFilter = (typeof types)[number];
 
 export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode }) {
   const { t } = useTranslation('kube');
+  const timeZone = useTimezone();
   const filters = useFilters();
   const drawer = useDrawer();
   const type = types.find(value => value === filters.get('type')) ?? '';
   const q = filters.get('q');
   const events = useEvents(cluster, { namespace: filters.namespace, type, q, page: filters.page });
+
+  const summary = useMemo(() => {
+    const data = events.data;
+    if (!data) return undefined;
+    if (data.summary) return data.summary;
+    const all = data.items ?? [];
+    // Client-side fallback only when the entire result set is present.
+    if (data.total <= all.length && all.length > 0) return summarizeClientEvents(all);
+    return undefined;
+  }, [events.data]);
+
+  const trendData = useMemo(() => {
+    if (!summary || !summary.buckets.length) return null;
+    const dates = summary.buckets.map(b => formatTime(Date.parse(b.time), timeZone, 'minute'));
+    const series: TrendSeries[] = [
+      { name: t('eventType.Normal'), type: 'bar', stack: 'events', tone: 'info', data: summary.buckets.map(b => b.normal) },
+      { name: t('eventType.Warning'), type: 'bar', stack: 'events', tone: 'warn', data: summary.buckets.map(b => b.warning) },
+    ];
+    return { dates, series };
+  }, [summary, timeZone, t]);
+
+  const reasonItems = useMemo(
+    () => (summary?.reasons ?? []).map(item => ({
+      key: item.reason,
+      label: item.reason,
+      value: item.count,
+      tone: (q && q.toLowerCase() === item.reason.toLowerCase() ? 'accent' : 'warn') as 'accent' | 'warn',
+    })),
+    [summary, q],
+  );
 
   return (
     <ListFrame
@@ -43,7 +77,33 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
       onClearFilters={type || q ? () => filters.set({ type: '', q: '' }) : undefined}
     >
       {items => (
-        <Table className="min-w-[980px] table-fixed">
+        <>
+          {(trendData || reasonItems.length > 0) && (
+            <div className="grid gap-4 border-b border-line bg-bg/40 px-4 py-3 lg:grid-cols-2">
+              {trendData && (
+                <TrendComboChart
+                  sourceKey={`kube-events:${cluster}`}
+                  title={t('events.trendTitle')}
+                  ariaLabel={t('events.trendTitle')}
+                  dates={trendData.dates}
+                  series={trendData.series}
+                  height={170}
+                />
+              )}
+              {reasonItems.length > 0 && (
+                <HorizontalBarChart
+                  sourceKey={`kube-event-reasons:${cluster}`}
+                  title={t('events.reasonsTitle')}
+                  hint={t('events.reasonsHint')}
+                  ariaLabel={t('events.reasonsTitle')}
+                  items={reasonItems}
+                  height={170}
+                  onItemClick={reason => filters.set({ q: q.toLowerCase() === reason.toLowerCase() ? '' : reason })}
+                />
+              )}
+            </div>
+          )}
+          <Table className="min-w-[980px] table-fixed">
           <THead>
             <Tr>
               <Th className="w-[104px]">{t('columns.type')}</Th>
@@ -81,6 +141,7 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
             })}
           </TBody>
         </Table>
+        </>
       )}
     </ListFrame>
   );

@@ -420,11 +420,18 @@ export interface PeerEndpoint {
 /** "address:port", as the traces named it. */
 export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address);
 
+export interface MiddlewareSummary {
+  liveness: Record<string, number>;
+  subtypes: { subtype: string; count: number }[];
+  stale: number;
+}
+
 interface MiddlewareList {
   items: MiddlewareInstance[] | null;
   total: number;
   middleware_total?: number;
   now: string;
+  summary?: MiddlewareSummary;
 }
 
 // No placeholder from the previous key: these are read by id, and another asset's answer must never stand in for this one.

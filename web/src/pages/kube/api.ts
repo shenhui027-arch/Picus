@@ -365,7 +365,27 @@ export const useWorkloads = (cluster: number, params: ListParams) => useView<Pag
 export const usePods = (cluster: number, params: ListParams) => useView<Page<Pod>>(cluster, ['pods', params], `/pods${listQuery(params)}`);
 export const useServices = (cluster: number, params: ListParams) => useView<Page<Service>>(cluster, ['services', params], `/services${listQuery(params)}`);
 export const useIngresses = (cluster: number, params: ListParams) => useView<Page<Ingress>>(cluster, ['ingresses', params], `/ingresses${listQuery(params)}`);
-export const useEvents = (cluster: number, params: ListParams) => useView<Page<KubeEvent>>(cluster, ['events', params], `/events${listQuery(params)}`);
+export interface EventBucket {
+  time: string;
+  normal: number;
+  warning: number;
+}
+
+export interface EventReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface EventSummary {
+  buckets: EventBucket[];
+  reasons: EventReasonCount[];
+}
+
+export interface EventPage extends Page<KubeEvent> {
+  summary?: EventSummary;
+}
+
+export const useEvents = (cluster: number, params: ListParams) => useView<EventPage>(cluster, ['events', params], `/events${listQuery(params)}`);
 
 export const useNode = (cluster: number, name: string | null) =>
   useView<NodeDetail>(cluster, ['node', name], `/nodes/${seg(name ?? '')}`, !!name);

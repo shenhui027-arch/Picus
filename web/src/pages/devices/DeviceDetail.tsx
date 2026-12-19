@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { Ref } from 'react';
+import { useMemo, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
@@ -10,6 +10,7 @@ import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
 import { ContainersPanel } from './ContainersPanel';
 import { MachineConflictReview } from './EdgeAgentsSection';
+import { HostHistory } from './HostMetrics';
 import { DisksSection, EdgeGrantsSection, HostFactsSection, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { DeviceStatus } from './status';
 
@@ -38,7 +39,18 @@ export function DeviceDetail({
   const canOperate = useCanOperate();
   const subject = { kind: 'device' as const, id: String(device.id), name: device.name };
   usePageSubject(subject);
+  const historyRange = useMemo(() => {
+    const parsed = Date.parse(now);
+    const end = Math.floor((Number.isFinite(parsed) ? parsed : Date.now()) / 1000);
+    return { start: end - 3600, end };
+  }, [now]);
   const sideMode = layout === 'side';
+  const usageHistory = (
+    <div className="flex flex-col gap-2 border-t border-panel-2 pt-3">
+      <h3 className="text-[13px] font-semibold leading-5 text-muted">{t('history.title')}</h3>
+      <HostHistory device={device} range={historyRange} compact />
+    </div>
+  );
   return (
     <aside
       ref={ref}
@@ -83,6 +95,7 @@ export function DeviceDetail({
       {sideMode ? (
         <div className="flex flex-col gap-3.5">
           <UsageSection device={device} timezone={timezone} />
+          {usageHistory}
           <HostFactsSection device={device} timezone={timezone} />
           <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
           <InterfacesSection device={device} />
@@ -94,6 +107,7 @@ export function DeviceDetail({
           <div className="grid grid-cols-1 items-start gap-x-6 gap-y-3.5 @[720px]:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3.5">
               <UsageSection device={device} timezone={timezone} />
+              {usageHistory}
               <HostFactsSection device={device} timezone={timezone} />
               <DisksSection device={device} />
             </div>

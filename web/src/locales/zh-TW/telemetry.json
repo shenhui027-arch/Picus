@@ -245,7 +245,12 @@
       "errorRate": "觀測錯誤率",
       "p99": "最高 P99 延遲",
       "most": "最多：{{name}}",
-      "highest": "最高：{{name}} {{value}}"
+      "highest": "最高：{{name}} {{value}}",
+      "scatterTitle": "服務 P99 與錯誤率分佈",
+      "scatterP99": "P99 (ms)",
+      "scatterError": "錯誤率 (%)",
+      "fleetTraffic": "全域性服務流量",
+      "incidentSeverity": "活躍故障級別分佈"
     },
     "check": {
       "label": "檢查 {{name}} 的狀態",
@@ -348,7 +353,11 @@
       },
       "onlyLevel": "只看{{level}}日誌",
       "window": "第 {{from, number}}–{{to, number}} 條",
-      "about": "共約 {{count, number}} 條"
+      "about": "共約 {{count, number}} 條",
+      "zoomRange": "縮放至此時間段",
+      "topServices": "Top 服務日誌分佈",
+      "topServicesEmpty": "當前時段暫無按服務的日誌統計",
+      "topServicesHint": "點選柱條按服務篩選"
     },
     "facets": {
       "label": "欄位",

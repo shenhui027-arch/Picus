@@ -7,13 +7,14 @@ import { MissingValue } from '../../../packages/ui/src/data.js';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatAgo, formatNumber, formatPercent } from '../../lib/format';
 import { useIsAdmin, useTimezone } from '../../lib/session';
-import { Button, EmptyState, Pagination, PinnedPage, Panel, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
+import { Button, EmptyState, HorizontalBarChart, Pagination, PinnedPage, Panel, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
 import { multiAgentSegments } from './edgeAgents';
 import { MachineConflictBanner, MultiEdgePill } from './EdgeAgentsSection';
 import { formatAt } from './format';
 import { MiddlewareList } from './MiddlewareList';
+import { buildHostResourceBuckets } from './resourceBuckets';
 import { ResourcesHeader } from './ResourcesHeader';
 import { currentMetrics, DeviceStatus } from './status';
 
@@ -140,6 +141,30 @@ function HostList({ origin }: { origin: AssetOrigin }) {
       },
     };
   }, [items]);
+  const resourceDist = useMemo(() => buildHostResourceBuckets(items ?? []), [items]);
+  const resourceStackedSeries = useMemo(() => [
+    { name: t('overview.buckets.lt50'), tone: 'ok' as const },
+    { name: t('overview.buckets.mid'), tone: 'info' as const },
+    { name: t('overview.buckets.warn'), tone: 'warn' as const },
+    { name: t('overview.buckets.high'), tone: 'bad' as const },
+  ], [t]);
+  const resourceBarItems = useMemo(() => [
+    {
+      key: 'cpu',
+      label: t('columns.cpu'),
+      values: [resourceDist.cpu.lt50, resourceDist.cpu.mid, resourceDist.cpu.warn, resourceDist.cpu.high],
+    },
+    {
+      key: 'memory',
+      label: t('columns.memory'),
+      values: [resourceDist.memory.lt50, resourceDist.memory.mid, resourceDist.memory.warn, resourceDist.memory.high],
+    },
+    {
+      key: 'disk',
+      label: t('columns.disk'),
+      values: [resourceDist.disk.lt50, resourceDist.disk.mid, resourceDist.disk.warn, resourceDist.disk.high],
+    },
+  ], [resourceDist, t]);
   const { filtered, abnormal } = useMemo(() => {
     const text = query.toLowerCase();
     const found = text ? items?.filter(device => matches(device, text)) ?? [] : items ?? [];
@@ -271,6 +296,19 @@ function HostList({ origin }: { origin: AssetOrigin }) {
             <span className="tabular-nums">{t('overview.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
             <span className="ml-auto tabular-nums">{t('overview.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
           </section>
+          {resourceDist.hasAny && (
+            <section aria-label={t('overview.resourceDist')} className="rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2.5">
+              <HorizontalBarChart
+                sourceKey="devices-resource-buckets"
+                title={t('overview.resourceDist')}
+                ariaLabel={t('overview.resourceDist')}
+                items={resourceBarItems}
+                stackedSeries={resourceStackedSeries}
+                height={138}
+                onItemClick={() => setOnlyAbnormal(!onlyAbnormal)}
+              />
+            </section>
+          )}
           <div className={stackedDetail ? 'flex flex-col gap-4' : 'flex flex-wrap items-start gap-4'}>
             <section ref={listRef} aria-label={t('list.regionLabel')} className={stackedDetail ? 'ui-list ui-list-scroll @container min-w-0 w-full' : 'ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]'}>
               {filtered.length === 0 ? (

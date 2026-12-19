@@ -127,7 +127,10 @@
     "empty": "没有 Pod"
   },
   "events": {
-    "none": "没有事件"
+    "none": "没有事件",
+    "trendTitle": "事件趋势",
+    "reasonsTitle": "高频警告原因",
+    "reasonsHint": "点击柱条筛选"
   },
   "network": {
     "services": "Service",
@@ -160,7 +163,13 @@
     "noRestarting": "没有重启过的 Pod",
     "warnings": "最近的警告事件",
     "noWarnings": "最近没有警告事件",
-    "allEvents": "全部事件"
+    "allEvents": "全部事件",
+    "podPending": "等待中",
+    "podSucceeded": "已完成",
+    "podFailed": "失败",
+    "healthyCount": "健康",
+    "unhealthyCount": "异常",
+    "restartsUnit": "次"
   },
   "drawer": {
     "back": "返回上一个对象",

@@ -20,7 +20,7 @@ import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
 import { formatNumber, formatPercent } from '../../lib/format';
-import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SearchBox, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { Badge, BlockError, BubbleScatterChart, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type Tone, type TrendSeries } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -579,6 +579,30 @@ export function ServiceEndpointsTab({
   }, [query.data, search, sortKey, desc]);
 
   const maxReqs = useMemo(() => Math.max(...(query.data?.items ?? []).map(r => r.requests ?? 0), 1), [query.data]);
+  const scatterPoints: BubblePoint[] = useMemo(() => rows
+    .filter(r => r.p95_ms !== null && r.error_rate !== null && Boolean(r.labels.span_name))
+    .map(r => {
+      const ep = r.labels.span_name!;
+      const errPct = r.error_rate! * 100;
+      const tone: Tone = errPct >= 5 ? 'bad' : errPct >= 1 ? 'warn' : 'ok';
+      const rpsText = r.rps !== null ? `${r.rps.toFixed(r.rps < 1 ? 2 : 1)}/s` : '—';
+      return {
+        key: ep,
+        label: ep,
+        x: Number(r.p95_ms!.toFixed(2)),
+        y: Number(errPct.toFixed(2)),
+        size: r.rps ?? undefined,
+        tone,
+        detail: `P95 ${formatDuration(r.p95_ms!)} · ${formatPercent(r.error_rate)} · ${rpsText}`,
+      };
+    }), [rows]);
+  const scatterLogX = useMemo(() => {
+    if (scatterPoints.length < 2) return false;
+    const xs = scatterPoints.map(p => p.x);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    return minX > 0 && maxX / minX >= 20;
+  }, [scatterPoints]);
 
   const toggleSort = (col: EndpointCol) => {
     if (sortKey === col) setDesc(d => !d);
@@ -621,6 +645,26 @@ export function ServiceEndpointsTab({
           </span>
         )}
       </div>
+
+      {scatterPoints.length > 0 && (
+        <Panel className="px-4 py-3">
+          <BubbleScatterChart
+            sourceKey={`svc-endpoints:${selector.service}`}
+            title={t('service.apm.endpointScatter')}
+            ariaLabel={t('service.apm.endpointScatter')}
+            points={scatterPoints}
+            xName="P95 (ms)"
+            yName="Error %"
+            xLog={scatterLogX}
+            yThresholds={[
+              { value: 1, label: '1%', tone: 'warn' },
+              { value: 5, label: '5%', tone: 'bad' },
+            ]}
+            height={220}
+            onPointClick={ep => setSelectedEndpoint(ep)}
+          />
+        </Panel>
+      )}
 
       <Panel className="overflow-x-auto">
         {query.isPending && !query.data ? (
@@ -747,6 +791,7 @@ export function ServiceInstancesTab({
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<InstanceFilter>('all');
+  const [chartMetric, setChartMetric] = useState<'p99_ms' | 'error_rate' | 'rps'>('p99_ms');
   const [sort, setSort] = useState<{ metric: InstanceMetric; direction: SortDirection }>();
   const { rows, medianP99 } = useMemo(() => {
     const items = query.data?.items ?? [];
@@ -796,6 +841,54 @@ export function ServiceInstancesTab({
     instance: id, ...interval,
   });
 
+  const chartRows = shown.filter(r => Boolean(r.labels.service_instance_id)).slice(0, 20);
+  const chartDates = chartRows.map(r => {
+    const id = r.labels.service_instance_id;
+    return id.length > 18 ? `…${id.slice(-16)}` : id;
+  });
+  const chartSeries: TrendSeries[] = [];
+  if (chartRows.length > 0) {
+    if (chartMetric === 'p99_ms') {
+      chartSeries.push({
+        name: 'P99 (ms)',
+        type: 'bar',
+        tone: 'accent',
+        data: chartRows.map(r => (r.p99_ms === null ? null : Number(r.p99_ms.toFixed(2)))),
+        ...(medianP99 > 0
+          ? { markLineValue: Number(medianP99.toFixed(2)), markLineLabel: t('service.apm.medianLabel', { value: formatDuration(medianP99) }) }
+          : {}),
+      });
+      if (medianP99 > 0) {
+        chartSeries.push({
+          name: t('service.apm.slowThresholdLabel'),
+          type: 'line',
+          tone: 'bad',
+          dashed: true,
+          showSymbol: false,
+          lineWidth: 1.5,
+          data: chartRows.map(() => Number((medianP99 * 1.6).toFixed(2))),
+        });
+      }
+    } else if (chartMetric === 'error_rate') {
+      chartSeries.push({
+        name: `${t('service.figures.errorRate')} (%)`,
+        type: 'bar',
+        tone: 'bad',
+        data: chartRows.map(r => (r.error_rate === null ? null : Number((r.error_rate * 100).toFixed(2)))),
+        markLineValue: 1,
+        markLineLabel: t('service.apm.errorThresholdLabel'),
+      });
+    } else {
+      chartSeries.push({
+        name: t('service.apm.cols.rps'),
+        type: 'bar',
+        tone: 'info',
+        data: chartRows.map(r => (r.rps === null ? null : Number(r.rps.toFixed(2)))),
+      });
+    }
+  }
+  const hasChartData = chartSeries.some(s => s.type === 'bar' && s.data.some(v => v !== null));
+
   return (
     <>
       <Panel title={t('service.apm.tabs.instances')} actions={rows.length > 0 && <span className="text-xs text-muted tabular-nums">{query.data?.truncated ? t('service.apm.showingCount', { shown: rows.length, total: query.data.matched }) : rows.length}</span>}>
@@ -817,6 +910,34 @@ export function ServiceInstancesTab({
               <SearchBox label={t('history.searchInstance')} placeholder={t('history.searchInstance')}
                 value={search} onChange={setSearch} className="ml-auto min-w-0 max-w-xs flex-[1_1_12rem]" />
             </FilterBar>
+            {hasChartData && (
+              <div className="border-b border-line px-4 py-3">
+                <TrendComboChart
+                  sourceKey={`svc-instances:${selector.service}:${chartMetric}`}
+                  title={t('service.apm.instanceChart')}
+                  ariaLabel={t('service.apm.instanceChart')}
+                  dates={chartDates}
+                  series={chartSeries}
+                  height={210}
+                  extra={
+                    <Segmented<'p99_ms' | 'error_rate' | 'rps'>
+                      label={t('service.apm.instanceChart')}
+                      value={chartMetric}
+                      onChange={setChartMetric}
+                      options={[
+                        { value: 'p99_ms', label: 'P99' },
+                        { value: 'error_rate', label: t('service.figures.errorRate') },
+                        { value: 'rps', label: 'RPS' },
+                      ]}
+                    />
+                  }
+                  onPointClick={(_date, index) => {
+                    const row = chartRows[index];
+                    if (row?.labels.service_instance_id) setSelected(row.labels.service_instance_id);
+                  }}
+                />
+              </div>
+            )}
             {!!query.data?.warnings?.length && <p className="px-4 pt-2 text-xs text-warn">{t('history.partial')}</p>}
             {!shown.length ? <Missing>{t('history.noMatch')}</Missing> : (
               <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
@@ -883,6 +1004,7 @@ export function ServiceInstancesTab({
 /** Dependencies tab merging topology relations with live service-graph edge RED telemetry. */
 export function ServiceDependenciesTab({ service, range }: { service: Service; range: TimeRange }) {
   const { t } = useTranslation('devices');
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const downstreamEdges = useQuery({
     queryKey: ['telemetry', 'apm', 'edges', 'out', service.name, range.start, range.end],
@@ -956,10 +1078,89 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
     </HomePanel>
   );
 
+  const sankey = useMemo(() => {
+    const upstream = service.upstream ?? [];
+    const downstream = service.downstream ?? [];
+    if (upstream.length === 0 && downstream.length === 0) return null;
+    const nodeByLabel = new Map<string, AssetRelation['node']>();
+    const nodeTone = (status: AssetRelation['node']['status']): Tone =>
+      status === 'bad' || status === 'offline' ? 'bad' : status === 'warn' ? 'warn' : status === 'ok' ? 'ok' : 'neutral';
+    const centerName = service.name;
+    const nodes: { name: string; tone?: Tone }[] = [{ name: centerName, tone: nodeTone(service.status) }];
+    const links: { source: string; target: string; value: number; tone?: Tone; detail?: string }[] = [];
+    const seenNames = new Set<string>([centerName]);
+    const allocate = (base: string, prefix: string, node: AssetRelation['node']) => {
+      let label = seenNames.has(base) ? `${prefix} ${base}` : base;
+      let idx = 2;
+      while (seenNames.has(label)) {
+        label = `${prefix} ${base} #${idx++}`;
+      }
+      seenNames.add(label);
+      nodeByLabel.set(label, node);
+      nodes.push({ name: label, tone: nodeTone(node.status) });
+      return label;
+    };
+    const metricDetail = (metric: ApmRedRow | undefined) => {
+      if (!metric) return t('values.noData');
+      const parts = [
+        metric.rps != null ? `${metric.rps.toFixed(metric.rps < 1 ? 2 : 1)}/s` : '—',
+        metric.error_rate != null ? formatPercent(metric.error_rate) : null,
+        metric.p95_ms != null ? `P95 ${formatDuration(metric.p95_ms)}` : null,
+      ].filter(Boolean);
+      return parts.join(' · ') || t('values.noData');
+    };
+    const linkTone = (metric: ApmRedRow | undefined, node: AssetRelation['node']): Tone | undefined => {
+      if ((metric?.error_rate ?? 0) >= 0.05 || node.status === 'bad') return 'bad';
+      if ((metric?.error_rate ?? 0) >= 0.01 || node.status === 'warn') return 'warn';
+      return undefined;
+    };
+    for (const rel of upstream) {
+      const label = allocate(rel.node.name, '←', rel.node);
+      const metric = inMap.get(rel.node.name);
+      links.push({
+        source: label,
+        target: centerName,
+        value: metric?.rps && metric.rps > 0 ? Number(metric.rps.toFixed(3)) : 0.1,
+        tone: linkTone(metric, rel.node),
+        detail: metricDetail(metric),
+      });
+    }
+    for (const rel of downstream) {
+      const label = allocate(rel.node.name, '→', rel.node);
+      const metric = outMap.get(rel.node.name);
+      links.push({
+        source: centerName,
+        target: label,
+        value: metric?.rps && metric.rps > 0 ? Number(metric.rps.toFixed(3)) : 0.1,
+        tone: linkTone(metric, rel.node),
+        detail: metricDetail(metric),
+      });
+    }
+    return { nodes, links, nodeByLabel };
+  }, [service, inMap, outMap, t]);
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
-      {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
+    <div className="space-y-4">
+      {sankey && (
+        <Panel className="px-4 py-3">
+          <SankeyFlowChart
+            sourceKey={`svc-deps:${service.id}`}
+            title={t('service.apm.dependencyFlow')}
+            ariaLabel={t('service.apm.dependencyFlow')}
+            nodes={sankey.nodes}
+            links={sankey.links}
+            height={Math.max(200, Math.min(340, Math.max(service.upstream?.length ?? 0, service.downstream?.length ?? 0) * 34 + 60))}
+            onNodeClick={name => {
+              const target = sankey.nodeByLabel.get(name);
+              if (target) void navigate(nodeHref(target, params));
+            }}
+          />
+        </Panel>
+      )}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
+        {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
+      </div>
     </div>
   );
 }

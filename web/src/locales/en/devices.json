@@ -116,6 +116,9 @@
     "wasRunning": "Running then {{count}}",
     "exited": "Exited {{count}}",
     "other": "Other {{count}}",
+    "topResources": "Top 8 containers",
+    "cpuCores": "CPU (cores)",
+    "memoryBytes": "Memory",
     "unconfirmed": "Current collection status unknown",
     "noneRecorded": "No containers in the last report",
     "previouslyRunning": "Was running",
@@ -139,7 +142,16 @@
     "avgCpu": "Avg CPU",
     "avgMemory": "Avg memory",
     "avgDisk": "Avg disk",
-    "edgeOnline": "Edges {{online}} / {{total}} online"
+    "edgeOnline": "Edges {{online}} / {{total}} online",
+    "resourceDist": "Resource distribution",
+    "platformDist": "Platform & runtime mix",
+    "platformOther": "Other",
+    "buckets": {
+      "lt50": "< 50%",
+      "mid": "50–79%",
+      "warn": "80–89%",
+      "high": "≥ 90%"
+    }
   },
   "filters": {
     "searchLabel": "Search hosts",
@@ -567,7 +579,18 @@
     "peerFromTraces": "From traces",
     "tracedAs": "Trace name",
     "joinedBy": "Matched by {{endpoint}}",
-    "unknownPort": "Port unknown"
+    "unknownPort": "Port unknown",
+    "summary": {
+      "liveness": "Listener status",
+      "subtypes": "By subtype",
+      "staleCount": "{{count}} stale",
+      "otherSubtype": "Uncategorized"
+    },
+    "charts": {
+      "callsTitle": "Call rate",
+      "callsEmpty": "No call metrics in this window",
+      "callsUnavailable": "Call metrics are unavailable"
+    }
   },
   "grants": {
     "title": "Edge",
@@ -702,7 +725,13 @@
       "errorCheck": "Flag error rates of 1.00% or more and highlight those of 5.00% or more.",
       "latencyCheck": "The median positive P99 in this list is {{median}}. Values above 1.6 times this median are marked slow.",
       "noMedian": "No positive P99 samples are available for comparison.",
-      "window": "Observation window"
+      "window": "Observation window",
+      "endpointScatter": "Endpoint P95 vs error rate",
+      "instanceChart": "Instance comparison",
+      "medianLabel": "Median {{value}}",
+      "slowThresholdLabel": "1.6× median",
+      "errorThresholdLabel": "1%",
+      "dependencyFlow": "Dependency flow"
     },
     "overview": "Service overview",
     "namespace": "Namespace",

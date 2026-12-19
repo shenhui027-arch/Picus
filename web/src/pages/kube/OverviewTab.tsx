@@ -1,9 +1,9 @@
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { StatusDot, Swap, type PanelHeight, type PanelHeightBreak } from '../../ui';
+import { Donut, HorizontalBarChart, LegendItem, StatusDot, Swap, type ChartSegment, type PanelHeight, type PanelHeightBreak } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
 import { HomePanel } from '../home/parts';
@@ -105,7 +105,25 @@ function Stats({ data }: { data: Overview }) {
           ? <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
           : podsCut ? partial : <span className="inline-flex items-center gap-1.5"><StatusDot tone="ok" />{t('overview.podsFine')}</span>)}
       >
-        {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}${podsCut ? '+' : ''}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
+        {pods ? (() => {
+          const podSegments: ChartSegment[] = [
+            { value: pods.running, tone: 'ok', label: t('overview.running') },
+            { value: pods.pending, tone: 'warn', label: t('overview.podPending') },
+            { value: pods.succeeded, tone: 'info', label: t('overview.podSucceeded') },
+            { value: pods.failed, tone: 'bad', label: t('overview.podFailed') },
+          ];
+          return (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}${podsCut ? '+' : ''}`} unit={t('overview.running')} />
+                <Donut subject="kube:pods-status" size={48} thickness={5} segments={podSegments} center={pods.total} />
+              </div>
+              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+                {podSegments.filter(seg => seg.value > 0).map(seg => <LegendItem key={seg.label} segment={seg} />)}
+              </div>
+            </div>
+          );
+        })() : <Missing text={missing('pods')} />}
       </Stat>
       <Stat
         label={t('overview.capacity')}
@@ -121,8 +139,24 @@ function Stats({ data }: { data: Overview }) {
 
 function WorkloadHealth({ cluster, data, scrollHeight, scrollAt }: { cluster: number; data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
+  const navigate = useNavigate();
   const missing = useMissing(data);
   const partial = cutOf(data, ...Object.values(kindResource));
+  const barItems = workloadKinds.flatMap(kind => {
+    const tally = data.workloads?.[kind];
+    if (!tally) return [];
+    const unhealthy = Math.max(0, tally.total - tally.healthy);
+    return [{
+      key: kind,
+      label: kind,
+      values: [tally.healthy, unhealthy],
+      detail: `${t('overview.healthyCount')} ${tally.healthy} · ${t('overview.unhealthyCount')} ${unhealthy}`,
+    }];
+  });
+  const stackedSeries = [
+    { name: t('overview.healthyCount'), tone: 'ok' as const },
+    { name: t('overview.unhealthyCount'), tone: 'warn' as const },
+  ];
   return (
     <HomePanel
       title={t('overview.workloadHealth')}
@@ -130,6 +164,18 @@ function WorkloadHealth({ cluster, data, scrollHeight, scrollAt }: { cluster: nu
       scrollAt={scrollAt}
       footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
     >
+      {barItems.length > 0 && (
+        <div className="border-b border-panel-2 px-4 py-2.5">
+          <HorizontalBarChart
+            sourceKey={`kube-workloads:${cluster}`}
+            ariaLabel={t('overview.workloadHealth')}
+            items={barItems}
+            stackedSeries={stackedSeries}
+            height={Math.max(150, barItems.length * 28 + 42)}
+            onItemClick={kind => void navigate(`/kube/${cluster}/workloads?kind=${kind}`)}
+          />
+        </div>
+      )}
       <ul className="flex flex-col py-1">
         {workloadKinds.map(kind => {
           const tally = data.workloads?.[kind];
@@ -219,6 +265,14 @@ function RestartingPods({ data, scrollHeight, scrollAt }: { data: Overview; scro
   const drawer = useDrawer();
   const list = data.restarting;
   const partial = cutOf(data, 'pods');
+  const chartPods = (list ?? []).filter(pod => pod.restarts > 0).slice(0, 10);
+  const restartItems = chartPods.map((pod, idx) => ({
+    key: String(idx),
+    label: pod.name,
+    value: pod.restarts,
+    tone: (pod.health === 'error' ? 'bad' : 'warn') as 'bad' | 'warn',
+    detail: `${pod.namespace}/${pod.name} · ${pod.restarts} ${t('overview.restartsUnit')}`,
+  }));
   return (
     <HomePanel
       title={t('overview.restarting')}
@@ -230,16 +284,33 @@ function RestartingPods({ data, scrollHeight, scrollAt }: { data: Overview; scro
       {list === null ? <div className="px-4 py-4"><Missing text={missing('pods')} /></div>
         : list.length === 0 ? !partial && <Quiet>{t('overview.noRestarting')}</Quiet>
         : (
-          <Rows>
-            {list.map(pod => (
-              <RowButton key={`${pod.namespace}/${pod.name}`} onClick={() => drawer.open({ type: 'pod', namespace: pod.namespace, name: pod.name })}>
-                <PodStatus pod={pod} />
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{pod.name}</span>
-                <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{pod.namespace}</span>
-                <span className="w-12 text-right"><Restarts value={pod.restarts} /></span>
-              </RowButton>
-            ))}
-          </Rows>
+          <>
+            {restartItems.length > 0 && (
+              <div className="border-b border-panel-2 px-4 py-2.5">
+                <HorizontalBarChart
+                  sourceKey="kube-restarting-pods"
+                  ariaLabel={t('overview.restarting')}
+                  items={restartItems}
+                  unit={t('overview.restartsUnit')}
+                  height={Math.max(140, Math.min(240, restartItems.length * 24 + 24))}
+                  onItemClick={(_key, index) => {
+                    const pod = chartPods[index];
+                    if (pod) drawer.open({ type: 'pod', namespace: pod.namespace, name: pod.name });
+                  }}
+                />
+              </div>
+            )}
+            <Rows>
+              {list.map(pod => (
+                <RowButton key={`${pod.namespace}/${pod.name}`} onClick={() => drawer.open({ type: 'pod', namespace: pod.namespace, name: pod.name })}>
+                  <PodStatus pod={pod} />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{pod.name}</span>
+                  <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{pod.namespace}</span>
+                  <span className="w-12 text-right"><Restarts value={pod.restarts} /></span>
+                </RowButton>
+              ))}
+            </Rows>
+          </>
         )}
     </HomePanel>
   );

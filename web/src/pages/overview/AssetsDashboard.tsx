@@ -7,11 +7,12 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatPercent } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Badge, Donut, gridRow, HorizontalBarChart, LegendItem, Meter, StackBar, StatusDot, TagCell, Tooltip, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { endpointText, type Device, type Liveness, type MiddlewareInstance } from '../devices/api';
 import { LivenessBadge } from '../devices/blocks';
+import { buildHostResourceBuckets, groupHostPlatforms } from '../devices/resourceBuckets';
 import { currentMetrics, DeviceStatus } from '../devices/status';
 import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
@@ -103,6 +104,29 @@ function HostsOverviewPanel({
   const avgCpu = averagePercent(hostMetrics.map(m => m?.cpu_percent));
   const avgMem = averagePercent(hostMetrics.map(m => m?.memory_percent));
   const avgDisk = averagePercent(hostMetrics.map(m => m?.disk_percent));
+  const resourceDist = buildHostResourceBuckets(items);
+  const resourceStackedSeries = [
+    { name: t('devices:overview.buckets.lt50'), tone: 'ok' as const },
+    { name: t('devices:overview.buckets.mid'), tone: 'info' as const },
+    { name: t('devices:overview.buckets.warn'), tone: 'warn' as const },
+    { name: t('devices:overview.buckets.high'), tone: 'bad' as const },
+  ];
+  const resourceBarItems = [
+    { key: 'cpu', label: t('devices:columns.cpu'), values: [resourceDist.cpu.lt50, resourceDist.cpu.mid, resourceDist.cpu.warn, resourceDist.cpu.high] },
+    { key: 'memory', label: t('devices:columns.memory'), values: [resourceDist.memory.lt50, resourceDist.memory.mid, resourceDist.memory.warn, resourceDist.memory.high] },
+    { key: 'disk', label: t('devices:columns.disk'), values: [resourceDist.disk.lt50, resourceDist.disk.mid, resourceDist.disk.warn, resourceDist.disk.high] },
+  ];
+  const platformPalette = ['var(--color-accent)', 'var(--color-series-1)', 'var(--color-series-2)', 'var(--color-series-3)', 'var(--color-line-strong)'];
+  const platformSlices = groupHostPlatforms(
+    items,
+    t('devices:overview.platformOther'),
+    rt => t(`devices:edgeRuntime.${rt}`, { defaultValue: rt }),
+  );
+  const platformSegments: ChartSegment[] = platformSlices.map((slice, idx) => ({
+    value: slice.count,
+    color: platformPalette[idx % platformPalette.length],
+    label: slice.label,
+  }));
 
   return (
     <OverviewPanel
@@ -127,6 +151,32 @@ function HostsOverviewPanel({
         </span>
       }
     >
+      {items.length > 0 && (
+        <div className={cx(
+          'grid gap-3 border-b border-panel-2 px-4 py-3',
+          resourceDist.hasAny && '@[560px]:grid-cols-[minmax(0,1fr)_minmax(0,210px)] @[560px]:items-center',
+        )}>
+          {resourceDist.hasAny && (
+            <HorizontalBarChart
+              sourceKey="assets-host-resources"
+              title={t('devices:overview.resourceDist')}
+              ariaLabel={t('devices:overview.resourceDist')}
+              items={resourceBarItems}
+              stackedSeries={resourceStackedSeries}
+              height={132}
+            />
+          )}
+          <div className={cx('flex flex-col gap-2', resourceDist.hasAny && '@[560px]:border-l @[560px]:border-panel-2 @[560px]:pl-3')}>
+            <span className="text-xs font-medium text-muted">{t('devices:overview.platformDist')}</span>
+            <div className="flex items-center gap-3">
+              <Donut subject="assets:host-platforms" size={52} thickness={6} segments={platformSegments} center={items.length} />
+              <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+                {platformSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);

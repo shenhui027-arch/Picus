@@ -115,6 +115,9 @@
     "wasRunning": "当时运行 {{count}}",
     "exited": "已退出 {{count}}",
     "other": "其他 {{count}}",
+    "topResources": "容器资源 Top 8",
+    "cpuCores": "CPU (核)",
+    "memoryBytes": "内存",
     "unconfirmed": "当前采集状态未知",
     "noneRecorded": "上次未记录到容器",
     "previouslyRunning": "当时运行",
@@ -138,7 +141,16 @@
     "avgCpu": "平均 CPU",
     "avgMemory": "平均内存",
     "avgDisk": "平均磁盘",
-    "edgeOnline": "Edge 在线 {{online}} / {{total}}"
+    "edgeOnline": "Edge 在线 {{online}} / {{total}}",
+    "resourceDist": "资源使用分布",
+    "platformDist": "系统与运行环境分布",
+    "platformOther": "其他",
+    "buckets": {
+      "lt50": "< 50%",
+      "mid": "50–79%",
+      "warn": "80–89%",
+      "high": "≥ 90%"
+    }
   },
   "filters": {
     "searchLabel": "搜索主机",
@@ -564,7 +576,18 @@
     "peerFromTraces": "来自调用链",
     "tracedAs": "调用链名称",
     "joinedBy": "匹配地址 {{endpoint}}",
-    "unknownPort": "端口未知"
+    "unknownPort": "端口未知",
+    "summary": {
+      "liveness": "监听分布",
+      "subtypes": "类型分布",
+      "staleCount": "{{count}} 已过期",
+      "otherSubtype": "未分类"
+    },
+    "charts": {
+      "callsTitle": "调用速率",
+      "callsEmpty": "当前时段暂无调用指标",
+      "callsUnavailable": "当前环境未提供调用指标"
+    }
   },
   "grants": {
     "title": "Edge",
@@ -699,7 +722,13 @@
       "errorCheck": "错误率达到 1.00% 时标记异常，达到 5.00% 时突出显示。",
       "latencyCheck": "列表中有效 P99 的中位数为 {{median}}，超过其 1.6 倍时标记偏慢。",
       "noMedian": "缺少有效的 P99 样本，无法比较。",
-      "window": "观测时段"
+      "window": "观测时段",
+      "endpointScatter": "端点 P95 与错误率分布",
+      "instanceChart": "实例指标对比",
+      "medianLabel": "中位数 {{value}}",
+      "slowThresholdLabel": "1.6× 中位数",
+      "errorThresholdLabel": "1%",
+      "dependencyFlow": "依赖调用流向"
     },
     "overview": "服务概况",
     "namespace": "命名空间",

@@ -127,7 +127,10 @@
     "empty": "沒有 Pod"
   },
   "events": {
-    "none": "沒有事件"
+    "none": "沒有事件",
+    "trendTitle": "事件趨勢",
+    "reasonsTitle": "高頻警告原因",
+    "reasonsHint": "點選柱條篩選"
   },
   "network": {
     "services": "Service",
@@ -160,7 +163,13 @@
     "noRestarting": "沒有重啟過的 Pod",
     "warnings": "最近的警告事件",
     "noWarnings": "最近沒有警告事件",
-    "allEvents": "全部事件"
+    "allEvents": "全部事件",
+    "podPending": "等待中",
+    "podSucceeded": "已完成",
+    "podFailed": "失敗",
+    "healthyCount": "健康",
+    "unhealthyCount": "異常",
+    "restartsUnit": "次"
   },
   "drawer": {
     "back": "返回上一個物件",

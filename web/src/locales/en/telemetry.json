@@ -246,7 +246,12 @@
       "errorRate": "Observed errors",
       "p99": "Highest P99",
       "most": "Most: {{name}}",
-      "highest": "Highest: {{name}} {{value}}"
+      "highest": "Highest: {{name}} {{value}}",
+      "scatterTitle": "Service P99 vs error rate",
+      "scatterP99": "P99 (ms)",
+      "scatterError": "Error rate (%)",
+      "fleetTraffic": "Fleet traffic",
+      "incidentSeverity": "Active incidents by severity"
     },
     "check": {
       "label": "Check the status of {{name}}",
@@ -349,7 +354,11 @@
       },
       "onlyLevel": "Show only {{level}}",
       "window": "Lines {{from, number}}–{{to, number}}",
-      "about": "about {{count, number}} in all"
+      "about": "about {{count, number}} in all",
+      "zoomRange": "Zoom to range",
+      "topServices": "Top services volume",
+      "topServicesEmpty": "No per-service log counts in this window",
+      "topServicesHint": "Click a bar to filter by service"
     },
     "facets": {
       "label": "Fields",
