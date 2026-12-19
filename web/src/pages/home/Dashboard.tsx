@@ -1,10 +1,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Activity, ArrowUpRight, Boxes, ChevronRight, CircleHelp, LoaderCircle, Radio, Server, Timer, TriangleAlert } from 'lucide-react';
+import { Activity, ArrowUpRight, Box, Boxes, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, Radio, Server, ShipWheel, Timer, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock, formatDuration, formatNumber, formatPercent } from '../../lib/format';
 import { useComponents, useMe, useTimezone } from '../../lib/session';
-import { Segmented, Tooltip } from '../../ui';
+import { Segmented, StackBar, Tooltip, type ChartSegment } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useIngestStatus, type Severity } from '../incidents/api';
 import { incidentDuration, incidentTitle } from '../incidents/parts';
@@ -14,8 +14,7 @@ import { tracesHref } from '../telemetry/links';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { identityKey, serviceFilters, servicePageQuery, serviceStatusKey, type ServicePage } from '../telemetry/servicesApi';
 import { TrafficChart, TrafficSpark, useTraffic } from '../telemetry/Traffic';
-import { useHomeAssets, useHomeIncidents, useHomeTodo, type ActiveIncident, type Asset } from './api';
-import { HealthDistribution } from './AssetsPanel';
+import { assetKinds, idleSplit, useHomeAssets, useHomeIncidents, useHomeTodo, type ActiveIncident, type Asset, type AssetKind } from './api';
 import { HomePanel, SkeletonRows } from './parts';
 import { byPriority, situation, type Situation } from './situation';
 import './dashboard.css';
@@ -171,13 +170,48 @@ function ServiceTable({ page, range }: { page: ServicePage; range: TimeRange }) 
   );
 }
 
-function AssetGroup({ kind, asset }: { kind: 'hosts' | 'services'; asset?: Asset }) {
+const assetIcons: Record<AssetKind, typeof Server> = {
+  hosts: Server,
+  clusters: ShipWheel,
+  nodes: Cpu,
+  pods: Box,
+  network: Network,
+  services: Boxes,
+};
+
+function assetHref(kind: AssetKind, asset?: Asset): string {
+  const cluster = asset?.focus && asset.focus > 0 ? `/kube/${asset.focus}` : '';
+  switch (kind) {
+    case 'hosts': return '/devices';
+    case 'clusters': return cluster || '/kube';
+    case 'nodes': return cluster ? `${cluster}/nodes` : '/kube';
+    case 'pods': return cluster ? `${cluster}/pods` : '/kube';
+    case 'network': return '/topology?type=net';
+    case 'services': return '/services';
+  }
+}
+
+function AssetGroup({ kind, asset }: { kind: AssetKind; asset?: Asset }) {
   const { t } = useTranslation('home');
+  const Icon = assetIcons[kind];
   const hosts = kind === 'hosts';
-  const Icon = hosts ? Server : Boxes;
   const readable = asset?.state === 'ok';
+  const segments: ChartSegment[] = readable && asset.total > 0
+    ? (() => {
+        const { idle, trafficUnknown } = idleSplit(asset);
+        const list: ChartSegment[] = [
+          { value: asset.ok, tone: 'ok', label: `${t('assets.healthyPrefix')} ${formatNumber(asset.ok)}` },
+          { value: asset.warn, tone: 'warn', label: t('assets.health.warn', { count: asset.warn }) },
+          { value: asset.bad, tone: 'bad', label: t('assets.health.bad', { count: asset.bad }) },
+          { value: asset.unknown, color: 'var(--color-dim)', label: t('assets.health.unknown', { count: asset.unknown }) },
+          { value: idle, color: 'var(--color-line-strong)', label: t('assets.idleCount', { count: idle }) },
+          { value: trafficUnknown, color: 'color-mix(in srgb, var(--color-traffic-unknown) 60%, transparent)', label: t('assets.trafficUnknownCount', { count: trafficUnknown }) },
+        ];
+        return list.filter(seg => seg.value > 0);
+      })()
+    : [];
   return (
-    <Link className="dashboard-group" to={hosts ? '/devices' : '/services'}>
+    <Link className="dashboard-group" to={assetHref(kind, asset)}>
       <span className="flex flex-wrap items-center gap-2 text-[13px]">
         <Icon size={16} className="text-muted" aria-hidden /><strong>{t(`assets.kinds.${kind}`)}</strong>
         {(asset?.stale || asset?.partial) && <span className="text-xs text-warn">{t(asset.stale ? 'notes.previous' : 'notes.partial')}</span>}
@@ -188,7 +222,19 @@ function AssetGroup({ kind, asset }: { kind: 'hosts' | 'services'; asset?: Asset
           </> : asset?.state === 'absent' ? t('assets.absent') : t('loadFailed')}
         </span>
       </span>
-      {readable && asset.total > 0 && <HealthDistribution asset={asset} />}
+      {segments.length > 0 && (
+        <>
+          <StackBar segments={segments} />
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
+            {segments.map(seg => (
+              <span key={seg.label} className="inline-flex items-center gap-1.5">
+                <span aria-hidden className="size-1.5 rounded-full" style={{ background: seg.color ?? `var(--color-${seg.tone})` }} />
+                {seg.label}
+              </span>
+            ))}
+          </span>
+        </>
+      )}
     </Link>
   );
 }
@@ -258,9 +304,17 @@ export function Dashboard() {
           <HomePanel title={t('assets.title')} className="dashboard-panel" warning={assets.isError && assets.data ? t('stale') : undefined}
             action={<More to="/assets" label={t('dashboard.assets')} />}>
             <div className="dashboard-health ui-scroll">
-              {assets.isPending ? <SkeletonRows rows={2} lead /> : (['hosts', 'services'] as const).map(kind => (
-                <AssetGroup key={kind} kind={kind} asset={assets.data?.items.find(item => item.kind === kind)} />
-              ))}
+              {assets.isPending ? <SkeletonRows rows={2} lead /> : (() => {
+                const byKind = new Map((assets.data?.items ?? []).map(item => [item.kind, item]));
+                const nonEmpty = assetKinds.filter(kind => {
+                  const a = byKind.get(kind);
+                  return a && a.state === 'ok' && a.total > 0;
+                });
+                const displayed: AssetKind[] = nonEmpty.length > 0 ? nonEmpty : ['hosts', 'services'];
+                return displayed.map(kind => (
+                  <AssetGroup key={kind} kind={kind} asset={byKind.get(kind)} />
+                ));
+              })()}
             </div>
             <Link to="/?view=watch#home-components" className="dashboard-foot">
               <i className={cx('dashboard-dot', components.isError || !total ? 'text-dim' : total === ok ? 'text-ok' : 'text-warn')} />

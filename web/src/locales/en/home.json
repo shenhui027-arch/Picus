@@ -397,5 +397,20 @@
     "unconfirmed": "Alertmanager is not configured. External alert coverage is unknown.",
     "affected": "{{kind}} affected · {{count}}",
     "assets": "Asset issues detected. No active incident records."
+  },
+  "charts": {
+    "changesTrend": "7-day change trend",
+    "changesFallback": "Derived from all loaded changes (summary API unavailable)",
+    "changesUnavailable": "Change summary API unavailable; loaded entries may be incomplete",
+    "series": {
+      "action": "Actions",
+      "workflow": "Workflows",
+      "config": "Config",
+      "failed": "Failed"
+    },
+    "severityMix": "Severity mix",
+    "todoMix": "Todo breakdown",
+    "assetHealth": "Asset health",
+    "durationBar": "Duration {{duration}}"
   }
 }

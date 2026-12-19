@@ -1,7 +1,8 @@
 import { Bell } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
-import { Panel, ScrollFade, StatusPill } from '../../ui';
+import { InteractiveChartFrame, Panel, ScrollFade, StatusPill, TimelineWaterfallChart, type WaterfallRow } from '../../ui';
 import { alertNote } from './annotations';
 import type { Incident, IncidentAlert } from './api';
 import { formatTime } from './time';
@@ -11,6 +12,25 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
   const { t } = useTranslation('incidents');
   const timezone = useTimezone();
   const unavailable = alerts.length === 0 && (incident.alert_count > 0 || incident.firing_count > 0);
+  const swimlane = useMemo(() => {
+    const nowMs = Date.now();
+    const rows: WaterfallRow[] = alerts.flatMap(alert => {
+      const startMs = Date.parse(alert.starts_at);
+      if (!Number.isFinite(startMs)) return [];
+      const parsedEnd = alert.ends_at ? Date.parse(alert.ends_at) : NaN;
+      const endMs = Number.isFinite(parsedEnd) ? Math.max(startMs + 1, parsedEnd) : Math.max(startMs + 1, nowMs);
+      return [{
+        key: alert.fingerprint,
+        label: alert.name || t('detail.alertList.unnamed'),
+        startMs,
+        endMs,
+        tone: alert.status === 'firing' ? ('bad' as const) : ('ok' as const),
+        detail: `${t(`detail.alertList.status.${alert.status}`)} · ${formatTime(alert.starts_at, timezone)}`,
+      }];
+    });
+    if (rows.length === 0) return null;
+    return { rows, originMs: Math.min(...rows.map(r => r.startMs)) };
+  }, [alerts, t, timezone]);
   return (
     <Panel actions={<Bell size={15} aria-hidden className="text-muted" />} title={<>{t('detail.alertList.title')} {!unavailable && <span className="incident-count">{alerts.length}</span>}</>}>
       {alerts.length === 0 && (
@@ -18,6 +38,18 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
       )}
       {alerts.length > 0 && incident.alert_count > alerts.length && (
         <p className="px-[var(--panel-gutter,16px)] pt-3 text-xs leading-5 text-muted">{t('detail.alertList.scope')}</p>
+      )}
+      {swimlane && (
+        <div className="border-b border-line px-[var(--panel-gutter,16px)] py-2">
+          <InteractiveChartFrame title={t('charts.alertSwimlane')} collapsible defaultCollapsed={swimlane.rows.length <= 1} showTableToggle={false}>
+            <TimelineWaterfallChart
+              sourceKey={`incident-alerts-${incident.id}`}
+              ariaLabel={t('charts.alertSwimlane')}
+              rows={swimlane.rows}
+              originMs={swimlane.originMs}
+            />
+          </InteractiveChartFrame>
+        </div>
       )}
       <ScrollFade className="incident-scroll">
         <ul className="incident-alerts">

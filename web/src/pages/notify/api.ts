@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot' | 'email';
 /** `held`: an email the recipient's hourly cap held back; `digested`: it went out in a summary email; `muted`: waiting out a policy's mute or outside its active time window. */
@@ -38,7 +38,7 @@ export interface Channel {
   email?: EmailSettings;
 }
 
-interface Delivery {
+export interface Delivery {
   id: number;
   channel_id: number;
   channel_name: string;
@@ -92,6 +92,51 @@ export function useDeliveries(page: number) {
     refetchInterval: refreshMs,
     placeholderData: keepPreviousData,
     retry: false,
+  });
+}
+
+export interface DeliveryDailyPoint {
+  date: string;
+  sent: number;
+  failed: number;
+  retrying: number;
+  pending: number;
+  held: number;
+  digested: number;
+  muted: number;
+  skipped: number;
+  avg_latency_ms: number | null;
+}
+
+export interface ChannelDeliverySummary {
+  channel_id: number;
+  channel_name: string;
+  kind: string;
+  total: number;
+  sent: number;
+  failed: number;
+  success_rate: number | null;
+}
+
+export interface DeliverySummary {
+  days: number;
+  timezone: string;
+  total: number;
+  daily: DeliveryDailyPoint[];
+  by_channel: ChannelDeliverySummary[];
+  by_event: Record<string, number>;
+}
+
+export type DeliverySummaryDays = 7 | 14 | 30;
+
+export function useDeliverySummary(days: DeliverySummaryDays, enabled = true) {
+  return useQuery({
+    queryKey: ['notify', 'deliveries', 'summary', days],
+    queryFn: () => api<DeliverySummary>(`/notify/deliveries/summary?days=${days}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
   });
 }
 

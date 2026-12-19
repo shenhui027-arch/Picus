@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { incidentDetailQuery } from './detailQueries';
 import type { Coded } from '../../lib/coded';
 import type { ReportStatus } from '../investigate/api';
@@ -247,6 +247,66 @@ export function useGroupAction(id: number) {
       refreshIncidentContext(client, id);
       void client.invalidateQueries({ queryKey: ['nav', 'counts'] });
     },
+  });
+}
+
+export interface IncidentDailyPoint {
+  date: string;
+  p1: number;
+  p2: number;
+  p3: number;
+  p4: number;
+  avg_mttr_seconds: number | null;
+}
+
+export interface ServiceSummaryRow {
+  service: string;
+  total: number;
+  p1: number;
+  p2: number;
+  p3: number;
+  p4: number;
+}
+
+export interface AlertStormPoint {
+  date: string;
+  triggered: number;
+  suppressed: number;
+  cycles: number;
+}
+
+export interface NoisyRuleRow {
+  rule: string;
+  incidents: number;
+  triggers: number;
+  suppressed: number;
+}
+
+export interface IncidentSummary {
+  days: number;
+  timezone: string;
+  window_start: string;
+  total: number;
+  resolved_total: number;
+  avg_mttr_seconds: number | null;
+  daily: IncidentDailyPoint[];
+  by_status: Record<string, number>;
+  by_investigation_status: Record<string, number>;
+  top_services: ServiceSummaryRow[];
+  alerts_daily: AlertStormPoint[];
+  top_rules: NoisyRuleRow[];
+}
+
+export type SummaryDays = 7 | 14 | 30;
+
+export function useIncidentSummary(days: SummaryDays, enabled = true) {
+  return useQuery({
+    queryKey: ['incidents', 'summary', days],
+    queryFn: () => api<IncidentSummary>(`/incidents/summary?days=${days}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
   });
 }
 

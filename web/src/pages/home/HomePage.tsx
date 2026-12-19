@@ -189,7 +189,7 @@ function Watch({ anchor }: { anchor: string }) {
           )}
           <AssetsPanel query={assets} admin={admin} />
           <Suspense fallback={<SkeletonRows rows={2} />}>
-            <ChangesPanel query={changes} scrollHeight="fill" />
+            <ChangesPanel query={changes} scrollHeight="fill" showTrend />
             {status.active && <RecentResolved />}
           </Suspense>
           <ComponentsStrip id="home-components" query={components} admin={admin} />

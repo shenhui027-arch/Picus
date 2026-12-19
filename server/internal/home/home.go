@@ -141,6 +141,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/home/assets", "viewer", m.assets)
 	r.Handle("GET /api/v1/home/incidents", "viewer", m.incidents)
 	r.Handle("GET /api/v1/home/changes", "viewer", m.changes)
+	r.Handle("GET /api/v1/home/changes/summary", "viewer", m.changesSummary)
 	r.Handle("GET /api/v1/home/todo", "viewer", m.todo)
 	r.Handle("GET /api/v1/nav/counts", "viewer", m.navCounts)
 	r.Handle("GET /api/v1/nav/search", "viewer", m.navSearch)

@@ -6,6 +6,7 @@ import { Button } from '../../../packages/ui/src/controls.js';
 import { MissingValue, SkeletonRows } from '../../../packages/ui/src/data.js';
 import { ComparisonTable, Disclosure, PropagationGraph, Timeline, TimelineItem } from '../../../packages/ui/src/detail.js';
 import { Segmented } from '../../ui/Segmented';
+import { TrendComboChart, type TrendMarkArea } from '../../ui';
 import { formatDateTime, formatNumber, formatPercent } from '../../lib/format';
 import { fetchApmLatency, type ApmLatencyResult } from '../telemetry/apmApi';
 import { formatDuration, formatUnit } from '../telemetry/common';
@@ -254,9 +255,35 @@ function RecoveryTrend({ entry, end, baseline, initial, first }: {
   const samples = [first, ...queries.map((q, i) => q.data && redSample(q.data, cutoffs[i + 1]))];
   const levels = samples.map(sample => sample && screenImpact(baseline, sample).grade);
   const relapse = relapseAt(screenImpact(baseline, initial).grade, levels);
+  const chartDates = [t('group.red.before'), t('group.red.after'), ...recoveryMinutes.map(m => `+${m}m`)];
+  const chartSamples: (Sample | undefined)[] = [baseline, initial, ...samples];
+  const errorSeries = chartSamples.map(s => (s?.errors == null ? null : Number((s.errors * 100).toFixed(2))));
+  const latencySeries = chartSamples.map(s => (s?.latency == null ? null : Number(s.latency.toFixed(1))));
+  const hasTrendPoint = errorSeries.some(v => v !== null) || latencySeries.some(v => v !== null);
   return (
     <section className="incident-impact-recovery mt-2 text-xs" data-relapse={relapse >= 0 || undefined}>
       <h4 className="m-0 font-semibold">{t('group.red.trend')}</h4>
+      {hasTrendPoint && (
+        <div className="my-2">
+          <TrendComboChart
+            sourceKey={`incident-recovery-${entry.node_id ?? entry.path.at(-1)}-${end}`}
+            ariaLabel={t('charts.recoveryTrend')}
+            title={t('charts.recoveryTrend')}
+            dates={chartDates}
+            height={185}
+            enableBrush={false}
+            markAreas={[{ fromIndex: 1, toIndex: 1, label: t('charts.incidentWindow'), tone: 'bad' }]}
+            yAxis={[
+              { name: '%', minInterval: 0.1 },
+              { name: 'ms', minInterval: 1 },
+            ]}
+            series={[
+              { name: t('charts.errorPct'), type: 'line', yAxisIndex: 0, tone: 'bad', data: errorSeries, showSymbol: true },
+              { name: t('charts.p95Ms'), type: 'line', yAxisIndex: 1, tone: 'info', data: latencySeries, dashed: true, showSymbol: true },
+            ]}
+          />
+        </div>
+      )}
       <ol className="m-0 list-none divide-y divide-line p-0 tabular-nums">
         {cutoffs.map((to, i) => {
           const query = queries[i - 1];
@@ -332,6 +359,45 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
     };
   };
   const rows = [row('rps', value => formatUnit(value, 'rps')), row('errors', formatPercent), row('latency', formatDuration)];
+  const mergedPoints = (() => {
+    const byTs = new Map<number, { err: number | null; p95: number | null }>();
+    const absorb = (data: ApmLatencyResult | undefined) => {
+      if (!data) return;
+      for (const [ts, val] of data.series.error_rate ?? []) {
+        const entryPt = byTs.get(ts) ?? { err: null, p95: null };
+        entryPt.err = val != null && Number.isFinite(val) ? Number((val * 100).toFixed(2)) : null;
+        byTs.set(ts, entryPt);
+      }
+      for (const [ts, val] of data.series.p95_ms ?? []) {
+        const entryPt = byTs.get(ts) ?? { err: null, p95: null };
+        entryPt.p95 = val != null && Number.isFinite(val) ? Number(val.toFixed(1)) : null;
+        byTs.set(ts, entryPt);
+      }
+    };
+    absorb(base.data);
+    if (compareEnd) absorb(later.data);
+    const ordered = [...byTs.entries()].sort((a, b) => a[0] - b[0]);
+    if (ordered.length < 2) return null;
+    const winStartMs = start * 1000;
+    const winEndMs = (end ?? start + step) * 1000;
+    const fromIndex = ordered.findIndex(([ts]) => ts >= winStartMs);
+    let toIndex = -1;
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      if (ordered[i][0] <= winEndMs) {
+        toIndex = i;
+        break;
+      }
+    }
+    const markAreas: TrendMarkArea[] = fromIndex >= 0 && toIndex >= fromIndex
+      ? [{ fromIndex, toIndex, label: t('charts.incidentWindow'), tone: 'bad' }]
+      : [];
+    return {
+      dates: ordered.map(([ts]) => formatDateTime(ts, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })),
+      errors: ordered.map(([, v]) => v.err),
+      p95: ordered.map(([, v]) => v.p95),
+      markAreas,
+    };
+  })();
   return (
     <Disclosure title={t('group.red.title')} open={open} onOpenChange={setOpen}>
       {end != null && (
@@ -342,6 +408,26 @@ function EntryMetrics({ entry, start, end, timezone }: { entry: ImpactEntry; sta
         <button type="button" className="block text-accent-fg hover:underline" onClick={() => void failed.refetch()}>{t('group.red.retry')}</button>
       ) : !before || !after ? <p className="my-1" role="status">{t('group.red.loading')}</p> : (
         <>
+          {mergedPoints && (mergedPoints.errors.some(v => v !== null) || mergedPoints.p95.some(v => v !== null)) && (
+            <div className="my-2">
+              <TrendComboChart
+                sourceKey={`incident-impact-${entry.node_id ?? service}-${start}-${compareEnd ? 'end' : 'start'}`}
+                ariaLabel={t('group.red.title')}
+                dates={mergedPoints.dates}
+                height={180}
+                enableBrush={false}
+                markAreas={mergedPoints.markAreas}
+                yAxis={[
+                  { name: '%', minInterval: 0.1 },
+                  { name: 'ms', minInterval: 1 },
+                ]}
+                series={[
+                  { name: t('charts.errorPct'), type: 'line', yAxisIndex: 0, tone: 'bad', data: mergedPoints.errors, showSymbol: true },
+                  { name: t('charts.p95Ms'), type: 'line', yAxisIndex: 1, tone: 'info', data: mergedPoints.p95, dashed: true, showSymbol: true },
+                ]}
+              />
+            </div>
+          )}
           <ComparisonTable aria-label={t('group.red.title')} metric={t('group.red.metric')}
             before={source(t('group.red.before'), start - step)}
             after={source(t(compareEnd ? 'group.red.ended' : 'group.red.after'), anchor)}

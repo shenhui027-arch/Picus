@@ -1,18 +1,19 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import i18n from '../../i18n';
+import { ApiError } from '../../lib/api';
 import { dayKey, formatDateTime } from '../../lib/format';
-import { BlockError, StatusDot, Tooltip, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
+import { BlockError, InteractiveChartFrame, StatusDot, Tooltip, TrendComboChart, useArrivals, type PanelHeight, type PanelHeightBreak, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { canVisitPath } from '../../app/nav';
 import { settingsSections } from '../../app/settings';
 import { useMe, useTimezone, type User } from '../../lib/session';
 import { isManagedAction, useActionName } from '../actions/parts';
 import { postmortemPath } from '../postmortem/api';
-import type { Change, HomeChanges } from './api';
+import { useHomeChangesSummary, type Change, type ChangeDailyPoint, type HomeChanges } from './api';
 import { HomePanel, PanelFooter, panelLink, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
@@ -217,8 +218,81 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
   );
 }
 
+const maxFeedItems = 30;
+
+function deriveChangesDaily(
+  data: HomeChanges | undefined,
+  timezone: string | undefined,
+  days = 7,
+  now = new Date(),
+): ChangeDailyPoint[] | null {
+  if (!data?.items) return null;
+  if ((data.sources ?? []).some(s => s.state === 'error')) return null;
+  if (data.items.length >= maxFeedItems) return null;
+  const dates: string[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    dates.push(dayKey(new Date(now.getTime() - i * 86_400_000), timezone));
+  }
+  const byDate = new Map(dates.map(date => [date, { date, action: 0, workflow: 0, config: 0, failed: 0 }]));
+  for (const item of data.items) {
+    const pt = byDate.get(dayKey(item.at, timezone));
+    if (!pt) continue;
+    if (item.kind === 'action') pt.action += 1;
+    else if (item.kind === 'workflow') pt.workflow += 1;
+    else if (item.kind === 'config') pt.config += 1;
+    if (item.status === 'failed' || item.status === 'rejected') pt.failed += 1;
+  }
+  return dates.map(d => byDate.get(d)!);
+}
+
+function ChangesTrend({ data, timezone }: { data: HomeChanges | undefined; timezone: string | undefined }) {
+  const { t } = useTranslation('home');
+  const summary = useHomeChangesSummary(7, timezone, true);
+  const missingApi = summary.error instanceof ApiError && summary.error.status === 404;
+  const fallback = useMemo(
+    () => (missingApi ? deriveChangesDaily(data, timezone, 7) : null),
+    [data, missingApi, timezone],
+  );
+  const daily = summary.data?.daily ?? fallback;
+  const dates = useMemo(() => daily?.map(p => (p.date.length >= 10 ? p.date.slice(5) : p.date)) ?? [], [daily]);
+  const series = useMemo<TrendSeries[]>(() => {
+    if (!daily) return [];
+    return [
+      { name: t('charts.series.action'), type: 'bar', stack: 'chg', tone: 'accent', data: daily.map(p => p.action) },
+      { name: t('charts.series.workflow'), type: 'bar', stack: 'chg', tone: 'info', data: daily.map(p => p.workflow) },
+      { name: t('charts.series.config'), type: 'bar', stack: 'chg', tone: 'neutral', data: daily.map(p => p.config) },
+      { name: t('charts.series.failed'), type: 'line', tone: 'bad', data: daily.map(p => p.failed), showSymbol: true },
+    ];
+  }, [daily, t]);
+
+  if (summary.isPending || (summary.isError && !missingApi)) return null;
+  return (
+    <div className="border-b border-line px-4 py-2.5">
+      <InteractiveChartFrame title={t('charts.changesTrend')} collapsible showTableToggle={false}>
+        {missingApi && !fallback ? (
+          <p className="m-0 py-1 text-xs text-muted">{t('charts.changesUnavailable')}</p>
+        ) : daily ? (
+          <>
+            {missingApi && fallback && (
+              <p className="mb-1.5 text-xs text-muted">{t('charts.changesFallback')}</p>
+            )}
+            <TrendComboChart
+              sourceKey="home-changes-7d"
+              ariaLabel={t('charts.changesTrend')}
+              dates={dates}
+              series={series}
+              height={165}
+              yAxis={[{ minInterval: 1 }]}
+            />
+          </>
+        ) : null}
+      </InteractiveChartFrame>
+    </div>
+  );
+}
+
 /** The change feed: the site's on the home page, one machine's on its page (`here` is that page, `hint` what the feed covers). */
-export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, here, limit = folded }: {
+export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, here, limit = folded, showTrend = false }: {
   query: UseQueryResult<HomeChanges>;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
@@ -226,6 +300,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
   hint?: string;
   here?: string;
   limit?: number;
+  showTrend?: boolean;
 }) {
   const { t } = useTranslation('home');
   const timezone = useTimezone();
@@ -251,6 +326,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
       ) : undefined}
       className={className}
     >
+      {showTrend && <ChangesTrend data={data} timezone={timezone} />}
       {items ? (
         rows.length === 0 ? (
           failed.length > 0 || query.isError ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <p role="status" className="px-4 py-4 text-[13px] text-muted">{t('changes.none')}</p>

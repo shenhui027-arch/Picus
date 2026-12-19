@@ -566,5 +566,33 @@
       "fail": "未通過",
       "warn": "告警"
     }
+  },
+  "charts": {
+    "incidentsTitle": "事件趨勢與分佈",
+    "alertsTitle": "告警風暴與噪聲規則",
+    "days": "{{count}} 天",
+    "mttr": "平均恢復 (分鐘)",
+    "triggered": "觸發次數",
+    "suppressed": "已抑制",
+    "cycles": "告警週期",
+    "byStatus": "事件狀態",
+    "byInvestigation": "AI 調查狀態",
+    "invNone": "未調查",
+    "topServices": "受影響服務 Top 8",
+    "topRules": "噪聲規則 Top 10",
+    "triggersUnit": "次",
+    "incidentsUnit": "起",
+    "fallback": "後端暫不支援彙總介面，當前基於已載入的全部記錄統計",
+    "unavailable": "後端暫不支援彙總介面，且當前僅載入部分記錄，暫不展示彙總圖",
+    "empty": "統計視窗內暫無資料",
+    "alertSwimlane": "告警時間泳道",
+    "groupSwimlane": "成員時間泳道",
+    "recoveryTrend": "恢復指標趨勢",
+    "incidentWindow": "事件視窗",
+    "errorPct": "錯誤率 (%)",
+    "p95Ms": "P95 延遲 (ms)",
+    "endpointDelta": "失敗增量對比",
+    "actionReview": "複查分佈",
+    "actionOutcome": "複核結論"
   }
 }

@@ -397,5 +397,20 @@
     "unconfirmed": "未配置 Alertmanager，外部告警覆盖未知",
     "affected": "{{kind}}异常 {{count}}",
     "assets": "资产存在异常，暂无活动事件记录"
+  },
+  "charts": {
+    "changesTrend": "近 7 天变更趋势",
+    "changesFallback": "基于当前已加载的全部变更统计（后端暂不支持汇总接口）",
+    "changesUnavailable": "后端暂不支持变更趋势汇总，且已加载记录可能不完整",
+    "series": {
+      "action": "操作",
+      "workflow": "工作流",
+      "config": "配置",
+      "failed": "失败"
+    },
+    "severityMix": "级别分布",
+    "todoMix": "待办构成",
+    "assetHealth": "资产健康分布",
+    "durationBar": "持续时长 {{duration}}"
   }
 }

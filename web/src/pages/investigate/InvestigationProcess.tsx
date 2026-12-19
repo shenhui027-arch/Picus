@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatPercent } from '../../lib/format';
 import { formatTokens } from '../../lib/tokens';
-import { BlockError, Dialog, DialogContent, SkeletonRows } from '../../ui';
+import { BlockError, Dialog, DialogContent, InteractiveChartFrame, SkeletonRows, TimelineWaterfallChart, type WaterfallRow } from '../../ui';
 import { failedStep } from '../assistant/activity';
 import { ModelCalls } from '../assistant/ModelCalls';
 import { retryParams } from '../assistant/retry';
@@ -106,6 +106,43 @@ function Usage({ report, pages, cacheRate }: { report: Report; pages: Pages; cac
   );
 }
 
+function StepWaterfall({ reportId, steps }: { reportId: number; steps: Step[] }) {
+  const { t } = useTranslation('investigate');
+  const toolDisplay = useToolDisplayName();
+  const parsed = steps
+    .map(step => {
+      const startMs = Date.parse(step.started_at);
+      if (!Number.isFinite(startMs)) return null;
+      const dur = typeof step.duration_ms === 'number' && Number.isFinite(step.duration_ms) ? Math.max(1, step.duration_ms) : 1;
+      const tone = failedStep(step) ? ('bad' as const) : step.status === 'running' ? ('info' as const) : step.kind === 'model' ? ('accent' as const) : ('ok' as const);
+      const label = step.kind === 'model'
+        ? `#${step.seq} ${step.name || 'model'}`
+        : `#${step.seq} ${toolDisplay(step.name, step.kind === 'delegate') || step.kind}`;
+      const row: WaterfallRow = {
+        key: String(step.id),
+        label,
+        startMs,
+        endMs: startMs + dur,
+        tone,
+        detail: `${step.status} · ${formatSpan(dur)}`,
+      };
+      return row;
+    })
+    .filter((row): row is WaterfallRow => row !== null);
+  if (parsed.length === 0) return null;
+  const originMs = Math.min(...parsed.map(r => r.startMs));
+  return (
+    <InteractiveChartFrame title={t('processWaterfall')} collapsible defaultCollapsed={parsed.length > 16} showTableToggle={false} className="mb-2">
+      <TimelineWaterfallChart
+        sourceKey={`investigate-steps-${reportId}`}
+        ariaLabel={t('processWaterfall')}
+        rows={parsed}
+        originMs={originMs}
+      />
+    </InteractiveChartFrame>
+  );
+}
+
 function Timeline({ report, pages, live }: { report: Report; pages: Pages; live: boolean }) {
   const { t } = useTranslation('investigate');
   const steps = pages.data?.steps;
@@ -135,11 +172,14 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
         </p>
       )}
       {steps && steps.length > 0 && (
-        <Suspense fallback={loading}>
-          <ProcessTurns steps={steps} active={live} retrying={!!report.retry}
-            loadStep={id => fetchReportStep(report.id, id)}
-            loadThinking={live ? undefined : id => fetchReportThinking(report.id, id)} />
-        </Suspense>
+        <>
+          <StepWaterfall reportId={report.id} steps={steps} />
+          <Suspense fallback={loading}>
+            <ProcessTurns steps={steps} active={live} retrying={!!report.retry}
+              loadStep={id => fetchReportStep(report.id, id)}
+              loadThinking={live ? undefined : id => fetchReportThinking(report.id, id)} />
+          </Suspense>
+        </>
       )}
     </div>
   );

@@ -569,5 +569,33 @@
       "fail": "failed",
       "warn": "warning"
     }
+  },
+  "charts": {
+    "incidentsTitle": "Incident trends & breakdown",
+    "alertsTitle": "Alert storm & noisy rules",
+    "days": "{{count}}d",
+    "mttr": "Avg MTTR (min)",
+    "triggered": "Triggered",
+    "suppressed": "Suppressed",
+    "cycles": "Alert cycles",
+    "byStatus": "Incident status",
+    "byInvestigation": "Investigation status",
+    "invNone": "Uninvestigated",
+    "topServices": "Top 8 services",
+    "topRules": "Top 10 noisy rules",
+    "triggersUnit": "triggers",
+    "incidentsUnit": "incidents",
+    "fallback": "Summary API unavailable; derived from all loaded records",
+    "unavailable": "Summary API unavailable and list is paginated; summary chart withheld",
+    "empty": "No data in this window",
+    "alertSwimlane": "Alert swimlane",
+    "groupSwimlane": "Member swimlane",
+    "recoveryTrend": "Recovery trend",
+    "incidentWindow": "Incident window",
+    "errorPct": "Error rate (%)",
+    "p95Ms": "P95 latency (ms)",
+    "endpointDelta": "Failure delta",
+    "actionReview": "Review distribution",
+    "actionOutcome": "Review outcome"
   }
 }

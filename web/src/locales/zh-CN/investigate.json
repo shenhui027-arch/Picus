@@ -609,5 +609,6 @@
   "compare": {
     "title": "对比证据",
     "source": "证据来源 {{n}}"
-  }
+  },
+  "processWaterfall": "步骤耗时瀑布"
 }

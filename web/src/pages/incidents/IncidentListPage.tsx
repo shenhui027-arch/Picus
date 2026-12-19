@@ -18,6 +18,7 @@ import { impactEntries } from './Impact';
 import { useIncidentOrigin } from './origin';
 import { assigneeName, IncidentStatusPill, IncidentSuppressionPill, incidentTitle, SeverityBadge } from './parts';
 import { formatTime } from './time';
+import { IncidentTrendsStrip, AlertStormStrip } from './IncidentSummaryCharts';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import './incidents.css';
 
@@ -502,6 +503,12 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
       >
         <TabsContent value="incidents" className="@container page-enter !pt-0">
           <>
+            <IncidentTrendsStrip
+              groups={listed?.items}
+              total={listed?.total ?? 0}
+              activeSeverity={severity}
+              onSeveritySelect={value => update({ severity: value, page: '' })}
+            />
             {(groups.isPending || (groups.isPlaceholderData && !groups.data?.total)) && <SkeletonRows rows={3} label={t('list.loading')} />}
             {groups.isError && !groups.data && (
               <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void groups.refetch()}>{t('list.retry')}</Button>}>{groups.error.message}</EmptyState>
@@ -555,6 +562,7 @@ export function IncidentListPage({ returnRow, open, setOpen }: {
         </TabsContent>
         <TabsContent value="alerts" className="@container page-enter !pt-0">
           <>
+            <AlertStormStrip />
             {(alerts.isPending || (alerts.isPlaceholderData && !alerts.data?.total)) && <SkeletonRows rows={3} label={t('alerts.loading')} />}
             {alerts.isError && !alerts.data && (
               <EmptyState tone="bad" title={t('alerts.failed')} action={<Button size="sm" onClick={() => void alerts.refetch()}>{t('list.retry')}</Button>}>{alerts.error.message}</EmptyState>

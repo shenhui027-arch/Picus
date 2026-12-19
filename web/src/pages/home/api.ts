@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import type { ActiveAlert, AlertCycle, Incident, IncidentTitle, RelatedFault, Severity } from '../incidents/api';
 
 /** How one source or asset class fared: `absent` means nothing of the kind is connected. */
@@ -182,8 +182,37 @@ export function useHomeIncidents(enabled = true) {
   });
 }
 
+export interface ChangeDailyPoint {
+  date: string;
+  action: number;
+  workflow: number;
+  config: number;
+  failed: number;
+}
+
+export interface ChangesSummary {
+  days: number;
+  timezone: string;
+  total: number;
+  daily: ChangeDailyPoint[];
+}
+
 export function useHomeChanges() {
   return useQuery({ queryKey: ['home', 'changes'], queryFn: () => api<HomeChanges>('/home/changes'), refetchInterval: 15_000, ...poll });
+}
+
+export function useHomeChangesSummary(days = 7, tz?: string, enabled = true) {
+  const validTz = tz && tz !== 'Local' ? tz : '';
+  const params = new URLSearchParams({ days: String(days) });
+  if (validTz) params.set('tz', validTz);
+  return useQuery({
+    queryKey: ['home', 'changes', 'summary', days, validTz],
+    queryFn: () => api<ChangesSummary>(`/home/changes/summary?${params}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
+  });
 }
 
 export function useHomeTodo(enabled: boolean) {

@@ -566,5 +566,33 @@
       "fail": "未通过",
       "warn": "告警"
     }
+  },
+  "charts": {
+    "incidentsTitle": "事件趋势与分布",
+    "alertsTitle": "告警风暴与噪声规则",
+    "days": "{{count}} 天",
+    "mttr": "平均恢复 (分钟)",
+    "triggered": "触发次数",
+    "suppressed": "已抑制",
+    "cycles": "告警周期",
+    "byStatus": "事件状态",
+    "byInvestigation": "AI 调查状态",
+    "invNone": "未调查",
+    "topServices": "受影响服务 Top 8",
+    "topRules": "噪声规则 Top 10",
+    "triggersUnit": "次",
+    "incidentsUnit": "起",
+    "fallback": "后端暂不支持汇总接口，当前基于已加载的全部记录统计",
+    "unavailable": "后端暂不支持汇总接口，且当前仅加载部分记录，暂不展示汇总图",
+    "empty": "统计窗口内暂无数据",
+    "alertSwimlane": "告警时间泳道",
+    "groupSwimlane": "成员时间泳道",
+    "recoveryTrend": "恢复指标趋势",
+    "incidentWindow": "事件窗口",
+    "errorPct": "错误率 (%)",
+    "p95Ms": "P95 延迟 (ms)",
+    "endpointDelta": "失败增量对比",
+    "actionReview": "复查分布",
+    "actionOutcome": "复核结论"
   }
 }
