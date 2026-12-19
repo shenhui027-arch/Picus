@@ -1,4 +1,4 @@
-import { BarChart3, ChevronDown, ChevronUp, Table2 } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, HelpCircle, Table2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Tone } from '../Badge';
@@ -7,39 +7,46 @@ import { Table, TBody, Td, Th, THead, Tr } from '../Table';
 import { Tooltip } from '../Tooltip';
 import { usePaletteKey } from '../useColorMode';
 import { EChart } from './EChart';
+import {
+  areaLinearGradient,
+  axisCrossPointer,
+  baseTooltipOption,
+  buildTooltipHtml,
+  estimateMaxLabelWidth,
+  formatOffsetMs,
+  formatStatValue,
+  resolveCategoryColor,
+  resolveToneColor,
+  resolveToneSoft,
+  useChartHost,
+} from './chartUtils';
 import type { EChartsCoreOption } from './echartsCore';
-import { readChartTheme, seriesColor, type ChartTheme } from './theme';
 import { useChartPick } from './useChartPick';
 
-function resolveToneColor(theme: ChartTheme, tone: Tone | undefined, fallbackIndex = 0): string {
-  switch (tone) {
-    case 'ok':
-      return theme.ok;
-    case 'warn':
-      return theme.warn;
-    case 'bad':
-      return theme.danger;
-    case 'info':
-      return seriesColor(theme, 1);
-    case 'neutral':
-      return theme.dim;
-    case 'accent':
-      return theme.accent;
-    default:
-      return fallbackIndex === 0 ? theme.accent : seriesColor(theme, fallbackIndex);
-  }
-}
+export { ChartSkeleton, type ChartSkeletonVariant } from './ChartSkeleton';
+export {
+  KpiSparkCard,
+  MetricGauge,
+  type GaugeBand,
+  type KpiDelta,
+  type KpiSparkCardProps,
+  type KpiVisualSlot,
+  type MetricGaugeProps,
+} from './KpiSparkCard';
+export {
+  FunnelChart,
+  HierarchyTreemapChart,
+  RadarCompareChart,
+  type FunnelChartProps,
+  type FunnelStage,
+  type HierarchyNode,
+  type HierarchyTreemapChartProps,
+  type RadarCompareChartProps,
+  type RadarDimension,
+  type RadarSeries,
+} from './AdvancedCharts';
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function formatStatValue(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2).replace(/\.?0+$/, '');
-}
-
-/** Shared wrapper adding Chart <-> Data Table switching and optional collapse to any chart. */
+/** Shared wrapper adding Chart <-> Data Table switching, hint popover icon, and optional collapse. */
 export function InteractiveChartFrame({
   title,
   hint,
@@ -64,18 +71,29 @@ export function InteractiveChartFrame({
   const { t } = useTranslation('ui');
   const [view, setView] = useState<'chart' | 'table'>('chart');
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  const hasToolbar = Boolean(title || extra || (showTableToggle && table) || collapsible);
+  const hasToolbar = Boolean(title || hint || extra || (showTableToggle && table) || collapsible);
+  const hintLabel = typeof hint === 'string' ? hint : t('chart.interactionHint');
 
   return (
     <div className={`min-w-0 ${className}`}>
       {hasToolbar && (
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {title && <span className="truncate text-xs font-medium text-muted">{title}</span>}
-            {!collapsed && hint && <span className="hidden truncate text-[11px] text-dim sm:inline">{hint}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {!collapsed && extra}
+            {!collapsed && hint && (
+              <Tooltip content={hint}>
+                <button
+                  type="button"
+                  aria-label={hintLabel}
+                  className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-dim transition-colors hover:text-fg"
+                >
+                  <HelpCircle size={13} aria-hidden />
+                </button>
+              </Tooltip>
+            )}
             {showTableToggle && table && !collapsed && (
               <Tooltip content={t(view === 'chart' ? 'chart.tableView' : 'chart.chartView')}>
                 <IconButton
@@ -106,6 +124,8 @@ export function InteractiveChartFrame({
   );
 }
 
+export type TrendAggregate = 'sum' | 'avg' | 'last' | 'none';
+
 export interface TrendSeries {
   name: string;
   data: (number | null)[];
@@ -124,6 +144,18 @@ export interface TrendSeries {
   z?: number;
   markLineValue?: number;
   markLineLabel?: string;
+  /** How brush range summaries aggregate this series; defaults to 'avg' for secondary-axis lines and 'sum' otherwise. */
+  aggregate?: TrendAggregate;
+}
+
+export interface TrendRibbon {
+  name: string;
+  lower: (number | null)[];
+  upper: (number | null)[];
+  tone?: Tone;
+  color?: string;
+  opacity?: number;
+  yAxisIndex?: 0 | 1;
 }
 
 export interface TrendAxisOption {
@@ -140,13 +172,66 @@ export interface TrendMarkArea {
   tone?: Tone;
 }
 
-/** Interactive multi-series line/bar combo chart with drag-to-brush Ask Picus, click drilldown, and table toggle. */
+export interface TrendMarkLine {
+  value?: number;
+  xIndex?: number;
+  label?: string;
+  tone?: Tone;
+  color?: string;
+  dashed?: boolean;
+  yAxisIndex?: 0 | 1;
+}
+
+export function resolveTrendAggregate(series: Pick<TrendSeries, 'type' | 'yAxisIndex' | 'aggregate'>): TrendAggregate {
+  if (series.aggregate) return series.aggregate;
+  if (series.type === 'line' && series.yAxisIndex === 1) return 'avg';
+  return 'sum';
+}
+
+export function aggregateTrendRange(
+  series: Pick<TrendSeries, 'type' | 'yAxisIndex' | 'data' | 'aggregate'>,
+  lo: number,
+  hi: number,
+): { mode: TrendAggregate; value: number | null } {
+  const mode = resolveTrendAggregate(series);
+  if (mode === 'none') return { mode, value: null };
+  let sum = 0;
+  let count = 0;
+  let last: number | null = null;
+  for (let i = lo; i <= hi; i++) {
+    const v = series.data[i];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      sum += v;
+      count += 1;
+      last = v;
+    }
+  }
+  if (count === 0) return { mode, value: null };
+  if (mode === 'avg') return { mode, value: sum / count };
+  if (mode === 'last') return { mode, value: last };
+  return { mode, value: sum };
+}
+
+function hasFiniteData(values: (number | null | undefined)[]): boolean {
+  return values.some(v => typeof v === 'number' && Number.isFinite(v));
+}
+
+function effectiveStackKey(s: TrendSeries, stackMode: 'none' | 'stacked' | 'percent'): string | undefined {
+  if (s.stack) return s.stack;
+  if (stackMode === 'none') return undefined;
+  if ((s.yAxisIndex ?? 0) === 1) return undefined;
+  return `__auto_${s.type}_${s.yAxisIndex ?? 0}`;
+}
+
+/** Interactive multi-series line/bar combo chart with gradients, 100% stacking, quantile ribbons, syncGroup, and Ask Picus brushing. */
 export function TrendComboChart({
   sourceKey,
   dates,
   series,
+  ribbons,
   yAxis,
   markAreas,
+  markLines,
   height = 240,
   ariaLabel,
   title,
@@ -154,8 +239,11 @@ export function TrendComboChart({
   extra,
   legend = true,
   boundaryGap,
+  areaGradient = true,
+  stackMode = 'none',
   showTableToggle = true,
   enableBrush = true,
+  syncGroup,
   rangeActionLabel,
   onRangeSelect,
   onPointClick,
@@ -164,8 +252,10 @@ export function TrendComboChart({
   sourceKey: string;
   dates: string[];
   series: TrendSeries[];
+  ribbons?: TrendRibbon[];
   yAxis?: [TrendAxisOption] | [TrendAxisOption, TrendAxisOption];
   markAreas?: TrendMarkArea[];
+  markLines?: TrendMarkLine[];
   height?: number;
   ariaLabel: string;
   title?: ReactNode;
@@ -173,8 +263,11 @@ export function TrendComboChart({
   extra?: ReactNode;
   legend?: boolean;
   boundaryGap?: boolean;
+  areaGradient?: boolean;
+  stackMode?: 'none' | 'stacked' | 'percent';
   showTableToggle?: boolean;
   enableBrush?: boolean;
+  syncGroup?: string;
   rangeActionLabel?: string;
   onRangeSelect?: (fromDate: string, toDate: string) => void;
   onPointClick?: (date: string, index: number, seriesIndex: number) => void;
@@ -182,10 +275,36 @@ export function TrendComboChart({
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme } = useChartHost(paletteKey);
   const pick = useChartPick(`trend:${sourceKey}`);
-  const hasSecondAxis = useMemo(() => series.some(s => s.yAxisIndex === 1) || (yAxis?.length ?? 0) > 1, [series, yAxis]);
+
+  const hasSecondAxis = useMemo(() => {
+    const seriesHas = series.some(s => s.yAxisIndex === 1 && hasFiniteData(s.data));
+    const ribbonHas = Boolean(ribbons?.some(r => r.yAxisIndex === 1 && (hasFiniteData(r.lower) || hasFiniteData(r.upper))));
+    return seriesHas || ribbonHas;
+  }, [ribbons, series]);
+
   const hasBars = useMemo(() => series.some(s => s.type === 'bar'), [series]);
   const categories = useMemo(() => dates.map((_, i) => i), [dates]);
+
+  const stackedPercentTotals = useMemo(() => {
+    if (stackMode !== 'percent') return null;
+    const totals = new Map<string, number[]>();
+    series.forEach(s => {
+      const key = effectiveStackKey(s, stackMode);
+      if (!key) return;
+      let bucket = totals.get(key);
+      if (!bucket) {
+        bucket = Array.from({ length: dates.length }, () => 0);
+        totals.set(key, bucket);
+      }
+      for (let i = 0; i < dates.length; i++) {
+        const v = s.data[i];
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) bucket[i] += v;
+      }
+    });
+    return totals;
+  }, [dates.length, series, stackMode]);
 
   const timeSelection = useMemo(() => {
     if (!enableBrush || !pick.enabled || dates.length === 0) return undefined;
@@ -206,17 +325,12 @@ export function TrendComboChart({
         const toLabel = dates[hi];
         const summary = series
           .map(s => {
-            let sum = 0;
-            let count = 0;
-            for (let i = lo; i <= hi; i++) {
-              const v = s.data[i];
-              if (typeof v === 'number' && Number.isFinite(v)) {
-                sum += v;
-                count += 1;
-              }
-            }
-            return `${s.name}: ${count > 0 ? formatStatValue(sum) : '—'}`;
+            const agg = aggregateTrendRange(s, lo, hi);
+            if (agg.mode === 'none') return null;
+            const suffix = agg.mode === 'avg' ? ` (${t('chart.avg')})` : agg.mode === 'last' ? ` (${t('chart.last')})` : '';
+            return `${s.name}: ${agg.value !== null ? formatStatValue(agg.value) : '—'}${suffix}`;
           })
+          .filter((part): part is string => Boolean(part))
           .join(' · ');
         const action =
           onRangeSelect && rangeActionLabel
@@ -234,23 +348,131 @@ export function TrendComboChart({
         );
       },
     };
-  }, [ariaLabel, categories, dates, enableBrush, onRangeSelect, pick, rangeActionLabel, series]);
+  }, [ariaLabel, categories, dates, enableBrush, onRangeSelect, pick, rangeActionLabel, series, t]);
 
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
     const axisOpt = (idx: 0 | 1): TrendAxisOption => (yAxis && yAxis[idx]) || {};
     const useBoundaryGap = boundaryGap ?? hasBars;
+    const gridColor = theme.gridLine ?? theme.line;
 
-    const ecSeries = series.map((s, idx) => {
+    // Identify the topmost visible positive bar in each stack per X index so only the cap rounds.
+    const topBarIndexByStack = new Map<string, number[]>();
+    series.forEach((s, sIdx) => {
+      if (s.type !== 'bar') return;
+      const stackKey = effectiveStackKey(s, stackMode);
+      if (!stackKey) return;
+      let tops = topBarIndexByStack.get(stackKey);
+      if (!tops) {
+        tops = Array.from({ length: dates.length }, () => -1);
+        topBarIndexByStack.set(stackKey, tops);
+      }
+      for (let i = 0; i < dates.length; i++) {
+        const v = s.data[i];
+        if (typeof v === 'number' && Number.isFinite(v) && v > 0) tops[i] = sIdx;
+      }
+    });
+
+    const ecSeries: Record<string, unknown>[] = [];
+    const ribbonMeta = new Map<string, TrendRibbon>();
+
+    // Render quantile ribbons behind primary lines using base + band stacking.
+    ribbons?.forEach((ribbon, rIdx) => {
+      const color = ribbon.color ?? resolveToneColor(theme, ribbon.tone ?? 'info', rIdx);
+      const stackId = `__ribbon_${rIdx}`;
+      const baseData: (number | null)[] = [];
+      const bandData: (number | null)[] = [];
+      for (let i = 0; i < dates.length; i++) {
+        const lo = ribbon.lower[i];
+        const hi = ribbon.upper[i];
+        if (
+          typeof lo !== 'number' ||
+          typeof hi !== 'number' ||
+          !Number.isFinite(lo) ||
+          !Number.isFinite(hi) ||
+          hi < lo
+        ) {
+          // Null both base and band together so gaps disconnect cleanly.
+          baseData.push(null);
+          bandData.push(null);
+        } else {
+          baseData.push(lo);
+          bandData.push(hi - lo);
+        }
+      }
+      const baseName = `${stackId}_base`;
+      ribbonMeta.set(ribbon.name, ribbon);
+      ecSeries.push(
+        {
+          name: baseName,
+          type: 'line',
+          yAxisIndex: ribbon.yAxisIndex === 1 && hasSecondAxis ? 1 : 0,
+          stack: stackId,
+          data: baseData,
+          showSymbol: false,
+          silent: true,
+          connectNulls: false,
+          lineStyle: { opacity: 0 },
+          areaStyle: { opacity: 0 },
+          tooltip: { show: false },
+          legendHoverLink: false,
+          z: 1,
+        },
+        {
+          name: ribbon.name,
+          type: 'line',
+          yAxisIndex: ribbon.yAxisIndex === 1 && hasSecondAxis ? 1 : 0,
+          stack: stackId,
+          data: bandData,
+          showSymbol: false,
+          connectNulls: false,
+          smooth: 0.22,
+          itemStyle: { color },
+          lineStyle: { color, width: 1, opacity: 0.32 },
+          areaStyle: { color, opacity: ribbon.opacity ?? 0.16 },
+          z: 1,
+        },
+      );
+    });
+
+    const primarySeriesLookup = new Map<string, { series: TrendSeries; color: string; isPercent: boolean }>();
+
+    series.forEach((s, idx) => {
       const color = s.color ?? resolveToneColor(theme, s.tone, idx);
+      const stackKey = effectiveStackKey(s, stackMode);
+      const isPercent = Boolean(stackMode === 'percent' && stackKey && stackedPercentTotals?.has(stackKey));
+      const yIdx: 0 | 1 = s.yAxisIndex === 1 && hasSecondAxis ? 1 : 0;
+
+      const resolvedData = s.data.map((v, i) => {
+        if (v === null || v === undefined || !Number.isFinite(v)) return null;
+        if (isPercent) {
+          const total = stackedPercentTotals?.get(stackKey!)?.[i] ?? 0;
+          if (total <= 0) return 0;
+          return Number(((v / total) * 100).toFixed(2));
+        }
+        return v;
+      });
+
+      primarySeriesLookup.set(s.name, { series: s, color, isPercent });
+
       const base: Record<string, unknown> = {
         name: s.name,
         type: s.type,
-        yAxisIndex: s.yAxisIndex ?? 0,
-        data: s.data,
-        itemStyle: s.type === 'bar' ? { color, borderRadius: s.stack ? 0 : [3, 3, 0, 0] } : { color },
+        yAxisIndex: yIdx,
+        itemStyle: s.type === 'bar' ? { color, borderRadius: stackKey ? 0 : [3, 3, 0, 0] } : { color },
       };
-      if (s.stack) base.stack = s.stack;
+
+      if (s.type === 'bar' && stackKey) {
+        const tops = topBarIndexByStack.get(stackKey);
+        base.data = resolvedData.map((val, i) => {
+          if (val === null) return null;
+          const isTop = tops?.[i] === idx;
+          return isTop ? { value: val, itemStyle: { color, borderRadius: [3, 3, 0, 0] } } : val;
+        });
+      } else {
+        base.data = resolvedData;
+      }
+
+      if (stackKey) base.stack = stackKey;
       if (s.z !== undefined) base.z = s.z;
       if (s.type === 'line') {
         base.smooth = s.smooth ?? 0.22;
@@ -262,19 +484,47 @@ export function TrendComboChart({
           color,
           ...(s.dashed ? { type: [5, 4] } : {}),
         };
-        if (s.area) base.areaStyle = { color, opacity: 0.13 };
+        const wantArea = Boolean(s.area || (stackMode !== 'none' && stackKey));
+        if (wantArea) {
+          base.areaStyle = areaGradient
+            ? { color: areaLinearGradient(color, stackMode !== 'none' ? 0.28 : 0.22, stackMode !== 'none' ? 0.06 : 0.02) }
+            : { color, opacity: 0.13 };
+        }
       } else {
         base.barMaxWidth = s.barMaxWidth ?? 18;
       }
+
+      const lineEntries: Record<string, unknown>[] = [];
       if (s.markLineValue !== undefined) {
-        base.markLine = {
-          silent: true,
-          symbol: 'none',
+        lineEntries.push({
+          yAxis: s.markLineValue,
           lineStyle: { color: theme.warn, type: 'dashed', width: 1.2 },
           label: { show: Boolean(s.markLineLabel), formatter: s.markLineLabel ?? '', color: theme.warn, fontSize: 10, position: 'insideEndTop' },
-          data: [{ yAxis: s.markLineValue }],
-        };
+        });
       }
+      if (idx === 0 && markLines?.length) {
+        for (const ml of markLines) {
+          const mlColor = ml.color ?? resolveToneColor(theme, ml.tone ?? 'warn');
+          if (ml.xIndex !== undefined) {
+            const xVal = dates[Math.max(0, Math.min(dates.length - 1, ml.xIndex))];
+            lineEntries.push({
+              xAxis: xVal,
+              lineStyle: { color: mlColor, type: ml.dashed === false ? 'solid' : 'dashed', width: 1.2 },
+              label: { show: Boolean(ml.label), formatter: ml.label ?? '', color: mlColor, fontSize: 10, position: 'insideEndTop' },
+            });
+          } else if (ml.value !== undefined) {
+            lineEntries.push({
+              yAxis: ml.value,
+              lineStyle: { color: mlColor, type: ml.dashed === false ? 'solid' : 'dashed', width: 1.2 },
+              label: { show: Boolean(ml.label), formatter: ml.label ?? '', color: mlColor, fontSize: 10, position: 'insideEndTop' },
+            });
+          }
+        }
+      }
+      if (lineEntries.length > 0) {
+        base.markLine = { silent: true, symbol: 'none', data: lineEntries };
+      }
+
       if (idx === 0 && markAreas?.length) {
         base.markArea = {
           silent: true,
@@ -289,7 +539,7 @@ export function TrendComboChart({
           ]),
         };
       }
-      return base;
+      ecSeries.push(base);
     });
 
     const leftAxis = axisOpt(0);
@@ -297,23 +547,28 @@ export function TrendComboChart({
     const yAxes: Record<string, unknown>[] = [
       {
         type: 'value',
-        name: leftAxis.name,
-        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'left', padding: [0, 0, 2, -6] },
-        minInterval: leftAxis.minInterval ?? 1,
-        max: leftAxis.max,
+        name: stackMode === 'percent' ? leftAxis.name ?? '%' : leftAxis.name,
+        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'left', padding: [0, 0, 2, -4] },
+        min: stackMode === 'percent' ? 0 : undefined,
+        max: stackMode === 'percent' ? 100 : leftAxis.max,
+        ...(leftAxis.minInterval !== undefined ? { minInterval: leftAxis.minInterval } : {}),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.dim, fontSize: 11, formatter: leftAxis.formatLabel },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
+        axisLabel: {
+          color: theme.dim,
+          fontSize: 11,
+          formatter: stackMode === 'percent' ? (v: number) => `${Math.round(v)}%` : leftAxis.formatLabel,
+        },
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
       },
     ];
     if (hasSecondAxis) {
       yAxes.push({
         type: 'value',
         name: rightAxis.name,
-        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'right', padding: [0, -6, 2, 0] },
-        minInterval: rightAxis.minInterval ?? 1,
+        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'right', padding: [0, -4, 2, 0] },
         max: rightAxis.max,
+        ...(rightAxis.minInterval !== undefined ? { minInterval: rightAxis.minInterval } : {}),
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: theme.dim, fontSize: 11, formatter: rightAxis.formatLabel },
@@ -321,24 +576,71 @@ export function TrendComboChart({
       });
     }
 
+    const legendNames = [
+      ...(ribbons?.map(r => r.name) ?? []),
+      ...series.map(s => s.name),
+    ];
+
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         trigger: 'axis',
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
-        axisPointer: {
-          type: hasBars ? 'shadow' : 'line',
-          lineStyle: { color: theme.lineStrong, type: 'dashed' },
-          shadowStyle: { color: theme.panel2, opacity: 0.35 },
+        axisPointer: axisCrossPointer(theme),
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const first = list[0] as { dataIndex?: number; axisValueLabel?: string } | undefined;
+          const idx = first?.dataIndex ?? -1;
+          const heading = first?.axisValueLabel ?? dates[idx] ?? '';
+          const rows: { color?: string; label: string; value: string; muted?: boolean }[] = [];
+
+          for (const entry of list) {
+            const item = entry as { seriesName?: string; color?: string };
+            const name = item.seriesName ?? '';
+            if (name.startsWith('__ribbon_') && name.endsWith('_base')) continue;
+            const ribbon = ribbonMeta.get(name);
+            if (ribbon) {
+              const lo = ribbon.lower[idx];
+              const hi = ribbon.upper[idx];
+              const ok = typeof lo === 'number' && typeof hi === 'number' && Number.isFinite(lo) && Number.isFinite(hi);
+              rows.push({
+                color: ribbon.color ?? resolveToneColor(theme, ribbon.tone ?? 'info'),
+                label: name,
+                value: ok ? `${formatStatValue(lo)} – ${formatStatValue(hi)}` : t('chart.missing'),
+                muted: !ok,
+              });
+              continue;
+            }
+            const meta = primarySeriesLookup.get(name);
+            if (!meta) continue;
+            const raw = meta.series.data[idx];
+            if (raw === null || raw === undefined || !Number.isFinite(raw)) {
+              rows.push({ color: meta.color, label: name, value: t('chart.missing'), muted: true });
+            } else if (meta.isPercent) {
+              const stackKey = effectiveStackKey(meta.series, stackMode);
+              const total = stackKey ? stackedPercentTotals?.get(stackKey)?.[idx] ?? 0 : 0;
+              const pct = total > 0 ? (raw / total) * 100 : 0;
+              rows.push({
+                color: meta.color,
+                label: name,
+                value: `${pct.toFixed(1).replace(/\.0$/, '')}% (${formatStatValue(raw)})`,
+              });
+            } else {
+              const axisFormatter = meta.series.yAxisIndex === 1 ? rightAxis.formatLabel : leftAxis.formatLabel;
+              rows.push({
+                color: meta.color,
+                label: name,
+                value: axisFormatter ? axisFormatter(raw) : formatStatValue(raw),
+              });
+            }
+          }
+          return buildTooltipHtml(theme, heading, rows);
         },
-      },
+      }),
       ...(legend
         ? {
             legend: {
               bottom: 0,
+              data: legendNames,
               itemWidth: 12,
               itemHeight: 8,
               itemGap: 14,
@@ -347,25 +649,25 @@ export function TrendComboChart({
           }
         : {}),
       grid: {
-        top: leftAxis.name || rightAxis.name ? 28 : 14,
-        left: 42,
-        right: hasSecondAxis ? 44 : 14,
-        bottom: legend ? 46 : 24,
-        containLabel: false,
+        top: leftAxis.name || (hasSecondAxis && rightAxis.name) ? 28 : 14,
+        left: 10,
+        right: hasSecondAxis ? 10 : 14,
+        bottom: legend ? 34 : 14,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
       xAxis: {
         type: 'category',
         data: dates,
         boundaryGap: useBoundaryGap,
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: gridColor } },
         axisTick: { show: false },
         axisLabel: { color: theme.dim, fontSize: 11, hideOverlap: true },
       },
       yAxis: yAxes,
       series: ecSeries,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, paletteKey, series, yAxis]);
+  }, [areaGradient, boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, markLines, ribbons, series, stackMode, stackedPercentTotals, t, theme, yAxis]);
 
   const table = dates.length > 0 ? (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -376,15 +678,35 @@ export function TrendComboChart({
             {series.map(s => (
               <Th key={s.name} align="right">{s.name}</Th>
             ))}
+            {ribbons?.map(r => (
+              <Th key={r.name} align="right">{r.name}</Th>
+            ))}
           </tr>
         </THead>
         <TBody>
           {dates.map((date, rowIdx) => (
             <Tr key={`${date}-${rowIdx}`}>
               <Td className="whitespace-nowrap font-mono text-muted">{date}</Td>
-              {series.map(s => (
-                <Td key={s.name} align="right" className="tabular-nums">{formatStatValue(s.data[rowIdx])}</Td>
-              ))}
+              {series.map(s => {
+                const raw = s.data[rowIdx];
+                const stackKey = effectiveStackKey(s, stackMode);
+                if (stackMode === 'percent' && stackKey && stackedPercentTotals?.has(stackKey) && typeof raw === 'number' && Number.isFinite(raw)) {
+                  const total = stackedPercentTotals.get(stackKey)![rowIdx] ?? 0;
+                  const pct = total > 0 ? (raw / total) * 100 : 0;
+                  return <Td key={s.name} align="right" className="tabular-nums">{pct.toFixed(1).replace(/\.0$/, '')}%</Td>;
+                }
+                return <Td key={s.name} align="right" className="tabular-nums">{formatStatValue(raw)}</Td>;
+              })}
+              {ribbons?.map(r => {
+                const lo = r.lower[rowIdx];
+                const hi = r.upper[rowIdx];
+                const ok = typeof lo === 'number' && typeof hi === 'number' && Number.isFinite(lo) && Number.isFinite(hi);
+                return (
+                  <Td key={r.name} align="right" className="tabular-nums text-muted">
+                    {ok ? `${formatStatValue(lo)} – ${formatStatValue(hi)}` : '—'}
+                  </Td>
+                );
+              })}
             </Tr>
           ))}
         </TBody>
@@ -394,39 +716,45 @@ export function TrendComboChart({
 
   if (dates.length === 0) {
     return (
-      <div className="flex items-center justify-center text-xs text-dim" style={{ height }}>
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height }}>
         {emptyText ?? t('chart.noData')}
       </div>
     );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (enableBrush && pick.enabled ? t('chart.brushHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={height}
-        ariaLabel={ariaLabel}
-        timeSelection={timeSelection}
-        onMark={(seriesIndex, dataIndex, _dataType, shift) => {
-          const date = dates[dataIndex];
-          if (date === undefined) return;
-          if (!shift && onPointClick) {
-            onPointClick(date, dataIndex, seriesIndex);
-            return;
-          }
-          if (pick.enabled) {
-            const detail = series.map(s => `${s.name}: ${formatStatValue(s.data[dataIndex])}`).join(' · ');
-            pick.select({ key: `pt:${dataIndex}`, label: `${ariaLabel} · ${date}`, detail, range: [dataIndex, dataIndex] }, shift);
-          }
-        }}
-      />
-    </InteractiveChartFrame>
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (enableBrush && pick.enabled ? t('chart.brushHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={height}
+          ariaLabel={ariaLabel}
+          syncGroup={syncGroup}
+          skeletonVariant="line"
+          timeSelection={timeSelection}
+          onMark={(seriesIndex, dataIndex, _dataType, shift) => {
+            const date = dates[dataIndex];
+            if (date === undefined) return;
+            const ribbonCount = (ribbons?.length ?? 0) * 2;
+            const logicalSeriesIdx = Math.max(0, seriesIndex - ribbonCount);
+            if (!shift && onPointClick) {
+              onPointClick(date, dataIndex, logicalSeriesIdx);
+              return;
+            }
+            if (pick.enabled) {
+              const detail = series.map(s => `${s.name}: ${formatStatValue(s.data[dataIndex])}`).join(' · ');
+              pick.select({ key: `pt:${dataIndex}`, label: `${ariaLabel} · ${date}`, detail, range: [dataIndex, dataIndex] }, shift);
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
   );
 }
 
@@ -446,7 +774,7 @@ export interface HorizontalBarItem {
   detail?: string;
 }
 
-/** Interactive horizontal bar / stacked horizontal bar chart with click drilldown, Ask Picus, and table toggle. */
+/** Interactive horizontal bar / stacked horizontal bar chart with narrow-viewport label protection and Ask Picus. */
 export function HorizontalBarChart({
   sourceKey,
   items,
@@ -458,6 +786,7 @@ export function HorizontalBarChart({
   hint,
   extra,
   showTableToggle = true,
+  syncGroup,
   emptyText,
   onItemClick,
 }: {
@@ -471,27 +800,57 @@ export function HorizontalBarChart({
   hint?: ReactNode;
   extra?: ReactNode;
   showTableToggle?: boolean;
+  syncGroup?: string;
   emptyText?: string;
   onItemClick?: (key: string, index: number) => void;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
   const pick = useChartPick(`bar:${sourceKey}`);
   const computedHeight = height ?? Math.max(150, Math.min(340, items.length * 28 + (stackedSeries ? 48 : 24)));
 
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
     const reversed = [...items].reverse();
     const isStacked = Boolean(stackedSeries?.length);
+    const gridColor = theme.gridLine ?? theme.line;
+    const isNarrow = containerWidth > 0 && containerWidth < 460;
+
+    const labelWidth = isNarrow
+      ? Math.max(64, Math.min(96, Math.floor(containerWidth * 0.28)))
+      : estimateMaxLabelWidth(items.map(i => i.label), 72, 136);
+
+    const rightLabelSamples = isStacked
+      ? []
+      : items.map(i => `${formatStatValue(i.value ?? 0)}${unit ? ` ${unit}` : ''}`);
+    const rightPad = isStacked ? 14 : estimateMaxLabelWidth(rightLabelSamples, 36, isNarrow ? 64 : 92);
+
+    const hasDecimals = isStacked
+      ? items.some(item => item.values?.some(v => typeof v === 'number' && !Number.isInteger(v)))
+      : items.some(item => typeof item.value === 'number' && !Number.isInteger(item.value));
+
+    // Round only the rightmost non-zero segment per item in stacked horizontal bars.
+    const rightmostByRow = reversed.map(item => {
+      if (!isStacked) return -1;
+      for (let s = stackedSeries!.length - 1; s >= 0; s--) {
+        if ((item.values?.[s] ?? 0) > 0) return s;
+      }
+      return -1;
+    });
+
     const ecSeries = isStacked
       ? stackedSeries!.map((seg, segIdx) => {
-          const color = seg.color ?? resolveToneColor(theme, seg.tone, segIdx);
+          const color = resolveCategoryColor(theme, seg.tone, seg.color, segIdx);
           return {
             name: seg.name,
             type: 'bar',
             stack: 'total',
             barMaxWidth: 16,
-            data: reversed.map(item => item.values?.[segIdx] ?? 0),
+            data: reversed.map((item, rowIdx) => {
+              const val = item.values?.[segIdx] ?? 0;
+              const isEnd = rightmostByRow[rowIdx] === segIdx;
+              return isEnd ? { value: val, itemStyle: { color, borderRadius: [0, 3, 3, 0] } } : val;
+            }),
             itemStyle: { color },
           };
         })
@@ -512,6 +871,7 @@ export function HorizontalBarChart({
               position: 'right',
               color: theme.text,
               fontSize: 11,
+              fontFamily: theme.fontMono,
               formatter: (params: { value?: unknown }) =>
                 `${formatStatValue(typeof params.value === 'number' ? params.value : Number(params.value))}${unit ? ` ${unit}` : ''}`,
             },
@@ -520,14 +880,34 @@ export function HorizontalBarChart({
 
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         trigger: 'axis',
         axisPointer: { type: 'shadow', shadowStyle: { color: theme.panel2, opacity: 0.35 } },
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
-      },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const first = list[0] as { dataIndex?: number } | undefined;
+          const item = reversed[first?.dataIndex ?? -1];
+          if (!item) return '';
+          if (isStacked) {
+            return buildTooltipHtml(
+              theme,
+              item.label,
+              stackedSeries!.map((seg, segIdx) => ({
+                color: resolveCategoryColor(theme, seg.tone, seg.color, segIdx),
+                label: seg.name,
+                value: formatStatValue(item.values?.[segIdx] ?? 0),
+              })),
+            );
+          }
+          return buildTooltipHtml(theme, item.label, [
+            {
+              color: item.color ?? (item.tone ? resolveToneColor(theme, item.tone) : theme.accent),
+              label: unit || ariaLabel,
+              value: `${formatStatValue(item.value ?? 0)}${unit ? ` ${unit}` : ''}`,
+            },
+          ]);
+        },
+      }),
       ...(isStacked
         ? {
             legend: {
@@ -539,26 +919,32 @@ export function HorizontalBarChart({
             },
           }
         : {}),
-      grid: { top: 6, left: 112, right: isStacked ? 16 : 48, bottom: isStacked ? 36 : 8, containLabel: false },
+      grid: {
+        top: 6,
+        left: 8,
+        right: rightPad,
+        bottom: isStacked ? 32 : 8,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
+      },
       xAxis: {
         type: 'value',
-        minInterval: 1,
+        ...(hasDecimals ? {} : { minInterval: 1 }),
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { show: isStacked, color: theme.dim, fontSize: 10 },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
       },
       yAxis: {
         type: 'category',
         data: reversed.map(item => item.label),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11, width: 98, overflow: 'truncate' },
+        axisLabel: { color: theme.muted, fontSize: 11, width: labelWidth, overflow: 'truncate' },
       },
       series: ecSeries,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ariaLabel, items, paletteKey, stackedSeries, unit]);
+  }, [ariaLabel, containerWidth, items, stackedSeries, theme, unit]);
 
   const table = items.length > 0 ? (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -593,42 +979,46 @@ export function HorizontalBarChart({
 
   if (items.length === 0) {
     return (
-      <div className="flex min-h-[140px] items-center justify-center px-3 text-center text-xs text-dim">
+      <div ref={hostRef} className="flex min-h-[140px] items-center justify-center px-3 text-center text-xs text-dim">
         {emptyText ?? t('chart.noData')}
       </div>
     );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (onItemClick && pick.enabled ? t('chart.pickHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={computedHeight}
-        className={onItemClick || pick.enabled ? 'cursor-pointer' : undefined}
-        ariaLabel={ariaLabel}
-        onMark={(_seriesIdx, revIndex, _dataType, shift) => {
-          const origIdx = items.length - 1 - revIndex;
-          const item = items[origIdx];
-          if (!item) return;
-          if (!shift && onItemClick) {
-            onItemClick(item.key, origIdx);
-            return;
-          }
-          if (pick.enabled) {
-            const detail = item.detail ?? (stackedSeries?.length
-              ? stackedSeries.map((seg, i) => `${seg.name}: ${item.values?.[i] ?? 0}`).join(' · ')
-              : `${formatStatValue(item.value)}${unit ? ` ${unit}` : ''}`);
-            pick.select({ key: item.key, label: `${ariaLabel} · ${item.label}`, detail }, shift);
-          }
-        }}
-      />
-    </InteractiveChartFrame>
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (onItemClick && pick.enabled ? t('chart.pickHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={computedHeight}
+          syncGroup={syncGroup}
+          skeletonVariant="bar"
+          className={onItemClick || pick.enabled ? 'cursor-pointer' : undefined}
+          ariaLabel={ariaLabel}
+          onMark={(_seriesIdx, revIndex, _dataType, shift) => {
+            const origIdx = items.length - 1 - revIndex;
+            const item = items[origIdx];
+            if (!item) return;
+            if (!shift && onItemClick) {
+              onItemClick(item.key, origIdx);
+              return;
+            }
+            if (pick.enabled) {
+              const detail = item.detail ?? (stackedSeries?.length
+                ? stackedSeries.map((seg, i) => `${seg.name}: ${item.values?.[i] ?? 0}`).join(' · ')
+                : `${formatStatValue(item.value)}${unit ? ` ${unit}` : ''}`);
+              pick.select({ key: item.key, label: `${ariaLabel} · ${item.label}`, detail }, shift);
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
   );
 }
 
@@ -642,6 +1032,33 @@ export interface BubblePoint {
   detail?: string;
 }
 
+export interface ScatterThreshold {
+  value: number;
+  label: string;
+  tone?: Tone;
+}
+
+export interface QuadrantLabels {
+  topLeft?: string;
+  topRight?: string;
+  bottomLeft?: string;
+  bottomRight?: string;
+}
+
+export interface QuadrantTones {
+  topLeft?: Tone;
+  topRight?: Tone;
+  bottomLeft?: Tone;
+  bottomRight?: Tone;
+}
+
+interface QuadrantConfig {
+  xThreshold: number;
+  yThreshold: number;
+  labels?: QuadrantLabels;
+  tones?: QuadrantTones;
+}
+
 /** Interactive 2D bubble/scatter plot with drag-box selection for Ask Picus, thresholds, and table toggle. */
 export function BubbleScatterChart({
   sourceKey,
@@ -649,33 +1066,44 @@ export function BubbleScatterChart({
   xName,
   yName,
   xLog = false,
+  xThresholds,
   yThresholds,
+  xFormat,
+  yFormat,
   height = 240,
   ariaLabel,
   title,
   hint,
   extra,
   showTableToggle = true,
+  syncGroup,
   emptyText,
   onPointClick,
+  quadrant,
 }: {
   sourceKey: string;
   points: BubblePoint[];
   xName: string;
   yName: string;
   xLog?: boolean;
-  yThresholds?: { value: number; label: string; tone?: Tone }[];
+  xThresholds?: ScatterThreshold[];
+  yThresholds?: ScatterThreshold[];
+  xFormat?: (value: number) => string;
+  yFormat?: (value: number) => string;
   height?: number;
   ariaLabel: string;
   title?: ReactNode;
   hint?: ReactNode;
   extra?: ReactNode;
   showTableToggle?: boolean;
+  syncGroup?: string;
   emptyText?: string;
   onPointClick?: (key: string) => void;
+  quadrant?: QuadrantConfig;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme } = useChartHost(paletteKey);
   const pick = useChartPick(`scatter:${sourceKey}`);
   const validPoints = useMemo(
     () => points.filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && (!xLog || p.x > 0)),
@@ -695,7 +1123,9 @@ export function BubbleScatterChart({
         const picked = rows.map(r => validPoints[r]).filter(Boolean);
         if (picked.length === 1) {
           const p = picked[0];
-          pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${formatStatValue(p.x)} · ${yName} ${formatStatValue(p.y)}` }, append);
+          const fx = xFormat ? xFormat(p.x) : formatStatValue(p.x);
+          const fy = yFormat ? yFormat(p.y) : formatStatValue(p.y);
+          pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${fx} · ${yName} ${fy}` }, append);
         } else {
           const names = picked.slice(0, 6).map(p => p.label).join(', ');
           pick.select(
@@ -709,45 +1139,137 @@ export function BubbleScatterChart({
         }
       },
     };
-  }, [ariaLabel, pick, validPoints, xName, yName]);
+  }, [ariaLabel, pick, validPoints, xFormat, xName, yFormat, yName]);
+
+  const quadrantName = (p: BubblePoint): string => {
+    if (!quadrant) return '';
+    const right = p.x >= quadrant.xThreshold;
+    const top = p.y >= quadrant.yThreshold;
+    if (top && right) return quadrant.labels?.topRight ?? '';
+    if (top && !right) return quadrant.labels?.topLeft ?? '';
+    if (!top && right) return quadrant.labels?.bottomRight ?? '';
+    return quadrant.labels?.bottomLeft ?? '';
+  };
 
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
+    const gridColor = theme.gridLine ?? theme.line;
+    const markLineData: Record<string, unknown>[] = [];
+    for (const th of yThresholds ?? []) {
+      markLineData.push({
+        yAxis: th.value,
+        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop' },
+      });
+    }
+    for (const th of xThresholds ?? []) {
+      markLineData.push({
+        xAxis: th.value,
+        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop' },
+      });
+    }
+
+    let axisBounds: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
+    let markAreaData: Record<string, unknown>[][] | null = null;
+    if (quadrant && validPoints.length > 0) {
+      const xs = validPoints.map(p => p.x).concat(quadrant.xThreshold);
+      const ys = validPoints.map(p => p.y).concat(quadrant.yThreshold);
+      const rawMinX = Math.min(...xs);
+      const rawMaxX = Math.max(...xs);
+      const rawMinY = Math.min(...ys);
+      const rawMaxY = Math.max(...ys);
+      const padX = Math.max((rawMaxX - rawMinX) * 0.12, Math.abs(quadrant.xThreshold) * 0.15, 1);
+      const padY = Math.max((rawMaxY - rawMinY) * 0.14, Math.abs(quadrant.yThreshold) * 0.15, 1);
+      const minX = xLog ? Math.max(1e-6, rawMinX * 0.8) : Math.min(0, rawMinX - padX * 0.25);
+      const maxX = xLog ? rawMaxX * 1.25 : rawMaxX + padX;
+      const minY = rawMinY >= 0 ? 0 : rawMinY - padY * 0.5;
+      const maxY = rawMaxY + padY;
+      axisBounds = { minX, maxX, minY, maxY };
+
+      const qArea = (
+        x0: number,
+        x1: number,
+        y0: number,
+        y1: number,
+        label: string | undefined,
+        tone: Tone | undefined,
+        position: string,
+      ) => [
+        {
+          name: label ?? '',
+          xAxis: x0,
+          yAxis: y0,
+          itemStyle: { color: resolveToneSoft(theme, tone ?? 'neutral'), opacity: 0.45 },
+          label: {
+            show: Boolean(label),
+            position,
+            color: theme.muted,
+            fontSize: 10,
+            padding: [4, 6],
+          },
+        },
+        { xAxis: x1, yAxis: y1 },
+      ];
+
+      markAreaData = [
+        qArea(minX, quadrant.xThreshold, quadrant.yThreshold, maxY, quadrant.labels?.topLeft, quadrant.tones?.topLeft ?? 'warn', 'insideTopLeft'),
+        qArea(quadrant.xThreshold, maxX, quadrant.yThreshold, maxY, quadrant.labels?.topRight, quadrant.tones?.topRight ?? 'bad', 'insideTopRight'),
+        qArea(minX, quadrant.xThreshold, minY, quadrant.yThreshold, quadrant.labels?.bottomLeft, quadrant.tones?.bottomLeft ?? 'ok', 'insideBottomLeft'),
+        qArea(quadrant.xThreshold, maxX, minY, quadrant.yThreshold, quadrant.labels?.bottomRight, quadrant.tones?.bottomRight ?? 'info', 'insideBottomRight'),
+      ];
+    }
+
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         trigger: 'item',
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
+        axisPointer: axisCrossPointer(theme),
         formatter: (params: { dataIndex?: number }) => {
           const p = validPoints[params.dataIndex ?? -1];
           if (!p) return '';
-          const body = p.detail ?? `${escapeHtml(xName)}: ${formatStatValue(p.x)} · ${escapeHtml(yName)}: ${formatStatValue(p.y)}`;
-          return `<strong>${escapeHtml(p.label)}</strong><br/>${escapeHtml(body)}`;
+          const fx = xFormat ? xFormat(p.x) : formatStatValue(p.x);
+          const fy = yFormat ? yFormat(p.y) : formatStatValue(p.y);
+          const rows: { color?: string; label: string; value: string; muted?: boolean }[] = [
+            { label: xName, value: fx, color: resolveToneColor(theme, p.tone ?? 'accent') },
+            { label: yName, value: fy },
+          ];
+          const q = quadrantName(p);
+          if (q) rows.push({ label: t('chart.quadrant'), value: q });
+          if (p.detail) rows.push({ label: '', value: p.detail, muted: true });
+          return buildTooltipHtml(theme, p.label, rows);
         },
+      }),
+      grid: {
+        top: 26,
+        left: 10,
+        right: 18,
+        bottom: 24,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
-      grid: { top: 26, left: 48, right: 20, bottom: 34, containLabel: false },
       xAxis: {
         type: xLog ? 'log' : 'value',
         name: xName,
         nameLocation: 'middle',
         nameGap: 22,
+        min: axisBounds?.minX,
+        max: axisBounds?.maxX,
         nameTextStyle: { color: theme.dim, fontSize: 11 },
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: gridColor } },
         axisTick: { show: false },
-        axisLabel: { color: theme.dim, fontSize: 11 },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
+        axisLabel: { color: theme.dim, fontSize: 11, formatter: xFormat },
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
       },
       yAxis: {
         type: 'value',
         name: yName,
-        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'left', padding: [0, 0, 2, -6] },
+        min: axisBounds?.minY,
+        max: axisBounds?.maxY,
+        nameTextStyle: { color: theme.dim, fontSize: 11, align: 'left', padding: [0, 0, 2, -4] },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.dim, fontSize: 11 },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
+        axisLabel: { color: theme.dim, fontSize: 11, formatter: yFormat },
+        splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
       },
       series: [
         {
@@ -756,26 +1278,20 @@ export function BubbleScatterChart({
           data: validPoints.map(p => ({
             value: [p.x, p.y],
             symbolSize: p.size !== undefined ? Math.max(8, Math.min(28, 8 + Math.sqrt(Math.max(0, p.size) / maxSize) * 20)) : 10,
-            itemStyle: { color: resolveToneColor(theme, p.tone ?? 'accent'), opacity: 0.85 },
+            itemStyle: {
+              color: resolveToneColor(theme, p.tone ?? 'accent'),
+              opacity: 0.85,
+              borderColor: theme.panel,
+              borderWidth: 1,
+            },
           })),
-          ...(yThresholds?.length
-            ? {
-                markLine: {
-                  silent: true,
-                  symbol: 'none',
-                  data: yThresholds.map(th => ({
-                    yAxis: th.value,
-                    lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
-                    label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop' },
-                  })),
-                },
-              }
-            : {}),
+          ...(markLineData.length ? { markLine: { silent: true, symbol: 'none', data: markLineData } } : {}),
+          ...(markAreaData ? { markArea: { silent: true, data: markAreaData } } : {}),
         },
       ],
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maxSize, paletteKey, validPoints, xLog, xName, yName, yThresholds]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maxSize, quadrant, t, theme, validPoints, xFormat, xLog, xName, xThresholds, yFormat, yName, yThresholds]);
 
   const table = validPoints.length > 0 ? (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -785,14 +1301,16 @@ export function BubbleScatterChart({
             <Th>{ariaLabel}</Th>
             <Th align="right">{xName}</Th>
             <Th align="right">{yName}</Th>
+            {quadrant && <Th>{t('chart.quadrant')}</Th>}
           </tr>
         </THead>
         <TBody>
           {validPoints.map(p => (
             <Tr key={p.key} onClick={onPointClick ? () => onPointClick(p.key) : undefined}>
               <Td className="max-w-[200px] truncate">{p.label}</Td>
-              <Td align="right" className="tabular-nums">{formatStatValue(p.x)}</Td>
-              <Td align="right" className="tabular-nums">{formatStatValue(p.y)}</Td>
+              <Td align="right" className="tabular-nums">{xFormat ? xFormat(p.x) : formatStatValue(p.x)}</Td>
+              <Td align="right" className="tabular-nums">{yFormat ? yFormat(p.y) : formatStatValue(p.y)}</Td>
+              {quadrant && <Td className="text-muted">{quadrantName(p) || '—'}</Td>}
             </Tr>
           ))}
         </TBody>
@@ -802,38 +1320,89 @@ export function BubbleScatterChart({
 
   if (validPoints.length === 0) {
     return (
-      <div className="flex items-center justify-center text-xs text-dim" style={{ height }}>
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height }}>
         {emptyText ?? t('chart.noData')}
       </div>
     );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (pick.enabled ? t('chart.brushHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={height}
-        ariaLabel={ariaLabel}
-        scatterSelection={scatterSelection}
-        onMark={(_s, dataIndex, _dt, shift) => {
-          const p = validPoints[dataIndex];
-          if (!p) return;
-          if (!shift && onPointClick) {
-            onPointClick(p.key);
-            return;
-          }
-          if (pick.enabled) {
-            pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${formatStatValue(p.x)} · ${yName} ${formatStatValue(p.y)}` }, shift);
-          }
-        }}
-      />
-    </InteractiveChartFrame>
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (pick.enabled ? t('chart.brushHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={height}
+          ariaLabel={ariaLabel}
+          syncGroup={syncGroup}
+          skeletonVariant="line"
+          scatterSelection={scatterSelection}
+          onMark={(_s, dataIndex, _dt, shift) => {
+            const p = validPoints[dataIndex];
+            if (!p) return;
+            if (!shift && onPointClick) {
+              onPointClick(p.key);
+              return;
+            }
+            if (pick.enabled) {
+              const fx = xFormat ? xFormat(p.x) : formatStatValue(p.x);
+              const fy = yFormat ? yFormat(p.y) : formatStatValue(p.y);
+              pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${fx} · ${yName} ${fy}` }, shift);
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
+  );
+}
+
+export interface QuadrantScatterChartProps {
+  sourceKey: string;
+  points: BubblePoint[];
+  xName: string;
+  yName: string;
+  xThreshold: number;
+  yThreshold: number;
+  xThresholdLabel?: string;
+  yThresholdLabel?: string;
+  quadrantLabels?: QuadrantLabels;
+  quadrantTones?: QuadrantTones;
+  xLog?: boolean;
+  xFormat?: (value: number) => string;
+  yFormat?: (value: number) => string;
+  height?: number;
+  ariaLabel: string;
+  title?: ReactNode;
+  hint?: ReactNode;
+  extra?: ReactNode;
+  showTableToggle?: boolean;
+  syncGroup?: string;
+  emptyText?: string;
+  onPointClick?: (key: string) => void;
+}
+
+/** Four-quadrant scatter plot with corner tinted markAreas, threshold lines, brush selection, and drilldown. */
+export function QuadrantScatterChart({
+  xThreshold,
+  yThreshold,
+  xThresholdLabel,
+  yThresholdLabel,
+  quadrantLabels,
+  quadrantTones,
+  ...rest
+}: QuadrantScatterChartProps) {
+  return (
+    <BubbleScatterChart
+      {...rest}
+      xThresholds={[{ value: xThreshold, label: xThresholdLabel ?? formatStatValue(xThreshold), tone: 'neutral' }]}
+      yThresholds={[{ value: yThreshold, label: yThresholdLabel ?? formatStatValue(yThreshold), tone: 'neutral' }]}
+      quadrant={{ xThreshold, yThreshold, labels: quadrantLabels, tones: quadrantTones }}
+    />
   );
 }
 
@@ -845,7 +1414,7 @@ export interface HeatmapCell {
   detail?: string;
 }
 
-/** Interactive status matrix heatmap (e.g. Device x Check) with click filter, Ask Picus, and table toggle. */
+/** Interactive discrete status matrix heatmap (e.g. Device x Check); does not bundle continuous visualMap. */
 export function StatusHeatmapChart({
   sourceKey,
   xLabels,
@@ -857,6 +1426,7 @@ export function StatusHeatmapChart({
   hint,
   extra,
   showTableToggle = true,
+  syncGroup,
   onCellClick,
 }: {
   sourceKey: string;
@@ -869,37 +1439,44 @@ export function StatusHeatmapChart({
   hint?: ReactNode;
   extra?: ReactNode;
   showTableToggle?: boolean;
+  syncGroup?: string;
   onCellClick?: (x: number, y: number) => void;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
   const pick = useChartPick(`heat:${sourceKey}`);
   const computedHeight = height ?? Math.max(160, Math.min(360, yLabels.length * 26 + 64));
 
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
     const colorOf = (status: HeatmapCell['status']) => resolveToneColor(theme, status);
+    const isNarrow = containerWidth > 0 && containerWidth < 460;
+    const yLabelWidth = isNarrow ? Math.max(58, Math.min(86, Math.floor(containerWidth * 0.25))) : 96;
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         position: 'top',
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
         formatter: (params: { dataIndex?: number }) => {
           const cell = cells[params.dataIndex ?? -1];
           if (!cell) return '';
-          const titleLine = `${escapeHtml(yLabels[cell.y] ?? '')} × ${escapeHtml(xLabels[cell.x] ?? '')}`;
-          const info = cell.detail ?? cell.label ?? cell.status;
-          return `<strong>${titleLine}</strong><br/>${escapeHtml(info)}`;
+          const titleLine = `${yLabels[cell.y] ?? ''} × ${xLabels[cell.x] ?? ''}`;
+          return buildTooltipHtml(theme, titleLine, [
+            { color: colorOf(cell.status), label: ariaLabel, value: cell.detail ?? cell.label ?? cell.status },
+          ]);
         },
+      }),
+      grid: {
+        top: 10,
+        left: 8,
+        right: 12,
+        bottom: 12,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
-      grid: { top: 10, left: 108, right: 12, bottom: 52, containLabel: false },
       xAxis: {
         type: 'category',
         data: xLabels,
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: theme.gridLine ?? theme.line } },
         axisTick: { show: false },
         axisLabel: { color: theme.dim, fontSize: 10, rotate: xLabels.length > 6 ? 25 : 0, width: 72, overflow: 'truncate' },
       },
@@ -908,7 +1485,7 @@ export function StatusHeatmapChart({
         data: yLabels,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11, width: 96, overflow: 'truncate' },
+        axisLabel: { color: theme.muted, fontSize: 11, width: yLabelWidth, overflow: 'truncate' },
       },
       series: [
         {
@@ -916,13 +1493,12 @@ export function StatusHeatmapChart({
           type: 'heatmap',
           data: cells.map(cell => ({
             value: [cell.x, cell.y, 1],
-            itemStyle: { color: colorOf(cell.status), borderColor: theme.panel, borderWidth: 2 },
+            itemStyle: { color: colorOf(cell.status), borderColor: theme.panel, borderWidth: 2, borderRadius: 2 },
           })),
         },
       ],
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ariaLabel, cells, paletteKey, xLabels, yLabels]);
+  }, [ariaLabel, cells, containerWidth, theme, xLabels, yLabels]);
 
   const cellMap = useMemo(() => {
     const map = new Map<string, HeatmapCell>();
@@ -955,42 +1531,350 @@ export function StatusHeatmapChart({
   ) : undefined;
 
   if (!cells.length || !xLabels.length || !yLabels.length) {
-    return <div className="flex items-center justify-center text-xs text-dim" style={{ height: 120 }}>{t('chart.noData')}</div>;
+    return (
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height: 120 }}>
+        {t('chart.noData')}
+      </div>
+    );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (onCellClick && pick.enabled ? t('chart.pickHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={computedHeight}
-        className={onCellClick || pick.enabled ? 'cursor-pointer' : undefined}
-        ariaLabel={ariaLabel}
-        onMark={(_s, dataIndex, _dt, shift) => {
-          const cell = cells[dataIndex];
-          if (!cell) return;
-          if (!shift && onCellClick) {
-            onCellClick(cell.x, cell.y);
-            return;
-          }
-          if (pick.enabled) {
-            pick.select(
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (onCellClick && pick.enabled ? t('chart.pickHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={computedHeight}
+          syncGroup={syncGroup}
+          skeletonVariant="heatmap"
+          className={onCellClick || pick.enabled ? 'cursor-pointer' : undefined}
+          ariaLabel={ariaLabel}
+          onMark={(_s, dataIndex, _dt, shift) => {
+            const cell = cells[dataIndex];
+            if (!cell) return;
+            if (!shift && onCellClick) {
+              onCellClick(cell.x, cell.y);
+              return;
+            }
+            if (pick.enabled) {
+              pick.select(
+                {
+                  key: `${cell.x}:${cell.y}`,
+                  label: `${yLabels[cell.y] ?? ''} · ${xLabels[cell.x] ?? ''}`,
+                  detail: cell.detail ?? cell.label ?? cell.status,
+                },
+                shift,
+              );
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
+  );
+}
+
+export interface MatrixHeatmapCell {
+  x: number;
+  y: number;
+  /** Numeric value in continuous mode; null explicitly denotes missing data distinct from real 0. */
+  value?: number | null;
+  status?: 'ok' | 'warn' | 'bad' | 'info' | 'neutral';
+  label?: string;
+  detail?: string;
+}
+
+export interface MatrixHeatmapChartProps {
+  sourceKey: string;
+  xLabels: string[];
+  yLabels: string[];
+  cells: MatrixHeatmapCell[];
+  mode?: 'discrete' | 'continuous';
+  min?: number;
+  max?: number;
+  valueUnit?: string;
+  formatValue?: (value: number) => string;
+  colorRange?: string[];
+  showValues?: boolean;
+  showVisualMap?: boolean;
+  height?: number;
+  ariaLabel: string;
+  title?: ReactNode;
+  hint?: ReactNode;
+  extra?: ReactNode;
+  showTableToggle?: boolean;
+  syncGroup?: string;
+  emptyText?: string;
+  onCellClick?: (x: number, y: number, cell?: MatrixHeatmapCell) => void;
+}
+
+/** Interactive discrete or continuous numeric matrix heatmap (e.g. 7x24 activity) with honest null gaps. */
+export function MatrixHeatmapChart({
+  sourceKey,
+  xLabels,
+  yLabels,
+  cells,
+  mode = 'continuous',
+  min,
+  max,
+  valueUnit = '',
+  formatValue = formatStatValue,
+  colorRange,
+  showValues = false,
+  showVisualMap = true,
+  height,
+  ariaLabel,
+  title,
+  hint,
+  extra,
+  showTableToggle = true,
+  syncGroup,
+  emptyText,
+  onCellClick,
+}: MatrixHeatmapChartProps) {
+  const { t } = useTranslation('ui');
+  const paletteKey = usePaletteKey();
+  const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
+  const pick = useChartPick(`matrix:${sourceKey}`);
+  const computedHeight = height ?? Math.max(180, Math.min(380, yLabels.length * 26 + (mode === 'continuous' && showVisualMap ? 88 : 56)));
+
+  const cellMap = useMemo(() => {
+    const map = new Map<string, MatrixHeatmapCell>();
+    for (const c of cells) map.set(`${c.x}:${c.y}`, c);
+    return map;
+  }, [cells]);
+
+  const numericExtent = useMemo(() => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    let count = 0;
+    for (const c of cells) {
+      if (typeof c.value === 'number' && Number.isFinite(c.value)) {
+        lo = Math.min(lo, c.value);
+        hi = Math.max(hi, c.value);
+        count += 1;
+      }
+    }
+    if (count === 0) return { min: min ?? 0, max: max ?? 1, hasNumeric: false };
+    const resolvedMin = min ?? lo;
+    const resolvedMax = max ?? (hi === resolvedMin ? resolvedMin + 1 : hi);
+    return { min: resolvedMin, max: Math.max(resolvedMin + 1e-6, resolvedMax), hasNumeric: true };
+  }, [cells, max, min]);
+
+  const option = useMemo<EChartsCoreOption>(() => {
+    const isNarrow = containerWidth > 0 && containerWidth < 460;
+    const yLabelWidth = isNarrow ? Math.max(52, Math.min(82, Math.floor(containerWidth * 0.24))) : 96;
+    const isContinuous = mode === 'continuous';
+    const seq = colorRange?.length ? colorRange : (theme.sequential?.length ? theme.sequential : [theme.panel2, theme.accent]);
+    const showLegendBar = isContinuous && showVisualMap && numericExtent.hasNumeric;
+
+    const seriesData = cells.map(cell => {
+      if (isContinuous) {
+        const isMissing = cell.value === null || cell.value === undefined || !Number.isFinite(cell.value);
+        if (isMissing) {
+          // '-' keeps the missing cell out of visualMap interpolation so null stays distinct from real 0.
+          return {
+            value: [cell.x, cell.y, '-'],
+            itemStyle: {
+              color: 'transparent',
+              borderColor: theme.line,
+              borderWidth: 1,
+              borderType: 'dashed',
+              borderRadius: 2,
+            },
+          };
+        }
+        return {
+          value: [cell.x, cell.y, cell.value],
+          itemStyle: { borderColor: theme.panel, borderWidth: 1.5, borderRadius: 2 },
+        };
+      }
+      return {
+        value: [cell.x, cell.y, 1],
+        itemStyle: { color: resolveToneColor(theme, cell.status ?? 'neutral'), borderColor: theme.panel, borderWidth: 1.5, borderRadius: 2 },
+      };
+    });
+
+    return {
+      textStyle: { fontFamily: theme.fontSans, color: theme.muted },
+      tooltip: baseTooltipOption(theme, {
+        position: 'top',
+        formatter: (params: { dataIndex?: number }) => {
+          const cell = cells[params.dataIndex ?? -1];
+          if (!cell) return '';
+          const titleLine = `${yLabels[cell.y] ?? ''} × ${xLabels[cell.x] ?? ''}`;
+          if (isContinuous) {
+            const isMissing = cell.value === null || cell.value === undefined || !Number.isFinite(cell.value);
+            return buildTooltipHtml(theme, titleLine, [
               {
-                key: `${cell.x}:${cell.y}`,
-                label: `${yLabels[cell.y] ?? ''} · ${xLabels[cell.x] ?? ''}`,
-                detail: cell.detail ?? cell.label ?? cell.status,
+                label: ariaLabel,
+                value: isMissing ? t('chart.missing') : `${formatValue(cell.value!)}${valueUnit ? ` ${valueUnit}` : ''}`,
+                muted: isMissing,
               },
-              shift,
-            );
+              ...(cell.detail ? [{ label: '', value: cell.detail, muted: true }] : []),
+            ]);
           }
-        }}
-      />
-    </InteractiveChartFrame>
+          return buildTooltipHtml(theme, titleLine, [
+            { color: resolveToneColor(theme, cell.status ?? 'neutral'), label: ariaLabel, value: cell.detail ?? cell.label ?? cell.status ?? '—' },
+          ]);
+        },
+      }),
+      grid: {
+        top: 10,
+        left: 8,
+        right: 12,
+        bottom: showLegendBar ? 42 : 12,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
+      },
+      xAxis: {
+        type: 'category',
+        data: xLabels,
+        axisLine: { lineStyle: { color: theme.gridLine ?? theme.line } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: theme.dim,
+          fontSize: 10,
+          interval: xLabels.length > 16 ? (isNarrow ? 3 : 1) : 0,
+          hideOverlap: true,
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: yLabels,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: theme.muted, fontSize: 11, width: yLabelWidth, overflow: 'truncate' },
+      },
+      ...(showLegendBar
+        ? {
+            visualMap: {
+              type: 'continuous',
+              min: numericExtent.min,
+              max: numericExtent.max,
+              orient: 'horizontal',
+              left: 'center',
+              bottom: 0,
+              itemWidth: 10,
+              itemHeight: isNarrow ? 96 : 140,
+              text: [
+                `${formatValue(numericExtent.max)}${valueUnit ? ` ${valueUnit}` : ''}`,
+                `${formatValue(numericExtent.min)}${valueUnit ? ` ${valueUnit}` : ''}`,
+              ],
+              textStyle: { color: theme.dim, fontSize: 10, fontFamily: theme.fontMono },
+              inRange: { color: seq },
+            },
+          }
+        : {}),
+      series: [
+        {
+          name: ariaLabel,
+          type: 'heatmap',
+          data: seriesData,
+          label: showValues
+            ? {
+                show: true,
+                fontSize: 10,
+                fontFamily: theme.fontMono,
+                color: theme.text,
+                formatter: (params: { dataIndex?: number }) => {
+                  const cell = cells[params.dataIndex ?? -1];
+                  if (!cell) return '';
+                  if (isContinuous) {
+                    return typeof cell.value === 'number' && Number.isFinite(cell.value) ? formatValue(cell.value) : '';
+                  }
+                  return cell.label ?? '';
+                },
+              }
+            : { show: false },
+        },
+      ],
+    };
+  }, [ariaLabel, cells, colorRange, containerWidth, formatValue, mode, numericExtent, showValues, showVisualMap, t, theme, valueUnit, xLabels, yLabels]);
+
+  const table = xLabels.length > 0 && yLabels.length > 0 ? (
+    <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
+      <Table aria-label={ariaLabel} className="text-xs">
+        <THead>
+          <tr>
+            <Th>{ariaLabel}</Th>
+            {xLabels.map((xl, xi) => <Th key={`${xl}-${xi}`} align="right">{xl}</Th>)}
+          </tr>
+        </THead>
+        <TBody>
+          {yLabels.map((yl, yi) => (
+            <Tr key={`${yl}-${yi}`}>
+              <Td className="max-w-[140px] truncate font-medium">{yl}</Td>
+              {xLabels.map((_xl, xi) => {
+                const cell = cellMap.get(`${xi}:${yi}`);
+                if (!cell) return <Td key={xi} align="right" className="text-dim">—</Td>;
+                if (mode === 'continuous') {
+                  const isMissing = cell.value === null || cell.value === undefined || !Number.isFinite(cell.value);
+                  return (
+                    <Td key={xi} align="right" className={`tabular-nums ${isMissing ? 'text-dim' : 'text-fg'}`}>
+                      {isMissing ? '—' : `${formatValue(cell.value!)}${valueUnit ? ` ${valueUnit}` : ''}`}
+                    </Td>
+                  );
+                }
+                return <Td key={xi} align="right" className="text-muted">{cell.label ?? cell.status ?? '—'}</Td>;
+              })}
+            </Tr>
+          ))}
+        </TBody>
+      </Table>
+    </div>
+  ) : undefined;
+
+  if (!cells.length || !xLabels.length || !yLabels.length) {
+    return (
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height: 140 }}>
+        {emptyText ?? t('chart.noData')}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? ((onCellClick || pick.enabled) ? t('chart.pickHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={computedHeight}
+          syncGroup={syncGroup}
+          skeletonVariant="heatmap"
+          className={onCellClick || pick.enabled ? 'cursor-pointer' : undefined}
+          ariaLabel={ariaLabel}
+          onMark={(_s, dataIndex, _dt, shift) => {
+            const cell = cells[dataIndex];
+            if (!cell) return;
+            if (!shift && onCellClick) {
+              onCellClick(cell.x, cell.y, cell);
+              return;
+            }
+            if (pick.enabled) {
+              const detail = mode === 'continuous'
+                ? (typeof cell.value === 'number' && Number.isFinite(cell.value)
+                    ? `${formatValue(cell.value)}${valueUnit ? ` ${valueUnit}` : ''}`
+                    : t('chart.missing'))
+                : (cell.detail ?? cell.label ?? cell.status ?? '—');
+              pick.select(
+                { key: `${cell.x}:${cell.y}`, label: `${yLabels[cell.y] ?? ''} · ${xLabels[cell.x] ?? ''}`, detail },
+                shift,
+              );
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
   );
 }
 
@@ -1003,15 +1887,7 @@ export interface WaterfallRow {
   detail?: string;
 }
 
-function formatOffsetMs(ms: number): string {
-  if (!Number.isFinite(ms)) return '—';
-  const abs = Math.abs(ms);
-  if (abs < 1000) return `${Math.round(ms)}ms`;
-  if (abs < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${(ms / 60_000).toFixed(1)}m`;
-}
-
-/** Interactive Gantt / step execution waterfall chart with click focus, Ask Picus, and table toggle. */
+/** Interactive Gantt / step execution waterfall chart with localized headers, click focus, and table toggle. */
 export function TimelineWaterfallChart({
   sourceKey,
   rows,
@@ -1022,6 +1898,7 @@ export function TimelineWaterfallChart({
   hint,
   extra,
   showTableToggle = true,
+  syncGroup,
   onRowClick,
 }: {
   sourceKey: string;
@@ -1033,15 +1910,16 @@ export function TimelineWaterfallChart({
   hint?: ReactNode;
   extra?: ReactNode;
   showTableToggle?: boolean;
+  syncGroup?: string;
   onRowClick?: (key: string) => void;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
   const pick = useChartPick(`waterfall:${sourceKey}`);
   const computedHeight = height ?? Math.max(150, Math.min(360, rows.length * 26 + 44));
 
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
     const reversed = [...rows].reverse();
     const offsets = reversed.map(r => Math.max(0, r.startMs - originMs));
     const durations = reversed.map(r => ({
@@ -1049,16 +1927,14 @@ export function TimelineWaterfallChart({
       itemStyle: { color: resolveToneColor(theme, r.tone ?? 'accent'), borderRadius: 2 },
     }));
     const maxEnd = Math.max(1000, ...reversed.map(r => Math.max(0, r.endMs - originMs)));
+    const isNarrow = containerWidth > 0 && containerWidth < 460;
+    const labelWidth = isNarrow ? Math.max(66, Math.min(96, Math.floor(containerWidth * 0.28))) : 108;
 
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         trigger: 'axis',
         axisPointer: { type: 'shadow', shadowStyle: { color: theme.panel2, opacity: 0.35 } },
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
         formatter: (params: unknown) => {
           const first = Array.isArray(params) ? params[0] : params;
           const revIdx = (first as { dataIndex?: number })?.dataIndex ?? -1;
@@ -1066,25 +1942,36 @@ export function TimelineWaterfallChart({
           if (!row) return '';
           const dur = Math.max(0, row.endMs - row.startMs);
           const off = Math.max(0, row.startMs - originMs);
-          const extraText = row.detail ? `<br/>${escapeHtml(row.detail)}` : '';
-          return `<strong>${escapeHtml(row.label)}</strong><br/>+${formatOffsetMs(off)} · ${formatOffsetMs(dur)}${extraText}`;
+          const rowsHtml: { color?: string; label: string; value: string; muted?: boolean }[] = [
+            { label: t('chart.offset'), value: `+${formatOffsetMs(off)}`, color: resolveToneColor(theme, row.tone ?? 'accent') },
+            { label: t('chart.duration'), value: formatOffsetMs(dur) },
+          ];
+          if (row.detail) rowsHtml.push({ label: '', value: row.detail, muted: true });
+          return buildTooltipHtml(theme, row.label, rowsHtml);
         },
+      }),
+      grid: {
+        top: 8,
+        left: 8,
+        right: 14,
+        bottom: 10,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
-      grid: { top: 8, left: 118, right: 16, bottom: 26, containLabel: false },
       xAxis: {
         type: 'value',
         max: maxEnd,
-        axisLine: { lineStyle: { color: theme.line } },
+        axisLine: { lineStyle: { color: theme.gridLine ?? theme.line } },
         axisTick: { show: false },
         axisLabel: { color: theme.dim, fontSize: 10, formatter: (val: number) => `+${formatOffsetMs(val)}` },
-        splitLine: { lineStyle: { color: theme.line, type: 'dashed' } },
+        splitLine: { lineStyle: { color: theme.gridLine ?? theme.line, type: 'dashed' } },
       },
       yAxis: {
         type: 'category',
         data: reversed.map(r => r.label),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11, width: 106, overflow: 'truncate' },
+        axisLabel: { color: theme.muted, fontSize: 11, width: labelWidth, overflow: 'truncate' },
       },
       series: [
         {
@@ -1105,8 +1992,7 @@ export function TimelineWaterfallChart({
         },
       ],
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ariaLabel, originMs, paletteKey, rows]);
+  }, [ariaLabel, containerWidth, originMs, rows, t, theme]);
 
   const table = rows.length > 0 ? (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -1114,8 +2000,8 @@ export function TimelineWaterfallChart({
         <THead>
           <tr>
             <Th>{ariaLabel}</Th>
-            <Th align="right">Offset</Th>
-            <Th align="right">Duration</Th>
+            <Th align="right">{t('chart.offset')}</Th>
+            <Th align="right">{t('chart.duration')}</Th>
           </tr>
         </THead>
         <TBody>
@@ -1132,40 +2018,65 @@ export function TimelineWaterfallChart({
   ) : undefined;
 
   if (rows.length === 0) {
-    return <div className="flex items-center justify-center text-xs text-dim" style={{ height: 120 }}>{t('chart.noData')}</div>;
+    return (
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height: 120 }}>
+        {t('chart.noData')}
+      </div>
+    );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (onRowClick && pick.enabled ? t('chart.pickHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={computedHeight}
-        className={onRowClick || pick.enabled ? 'cursor-pointer' : undefined}
-        ariaLabel={ariaLabel}
-        onMark={(_s, revIdx, _dt, shift) => {
-          const row = rows[rows.length - 1 - revIdx];
-          if (!row) return;
-          if (!shift && onRowClick) {
-            onRowClick(row.key);
-            return;
-          }
-          if (pick.enabled) {
-            const dur = Math.max(0, row.endMs - row.startMs);
-            pick.select({ key: row.key, label: row.label, detail: row.detail ?? formatOffsetMs(dur) }, shift);
-          }
-        }}
-      />
-    </InteractiveChartFrame>
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (onRowClick && pick.enabled ? t('chart.pickHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={computedHeight}
+          syncGroup={syncGroup}
+          skeletonVariant="bar"
+          className={onRowClick || pick.enabled ? 'cursor-pointer' : undefined}
+          ariaLabel={ariaLabel}
+          onMark={(_s, revIdx, _dt, shift) => {
+            const row = rows[rows.length - 1 - revIdx];
+            if (!row) return;
+            if (!shift && onRowClick) {
+              onRowClick(row.key);
+              return;
+            }
+            if (pick.enabled) {
+              const dur = Math.max(0, row.endMs - row.startMs);
+              pick.select({ key: row.key, label: row.label, detail: row.detail ?? formatOffsetMs(dur) }, shift);
+            }
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
   );
 }
 
-/** Interactive Sankey flow chart (e.g. upstream -> service -> downstream) with hover focus and table toggle. */
+export interface SankeyNode {
+  key?: string;
+  name: string;
+  tone?: Tone;
+  color?: string;
+  value?: number;
+}
+
+export interface SankeyLink {
+  source: string;
+  target: string;
+  value: number;
+  tone?: Tone;
+  detail?: string;
+  placeholder?: boolean;
+}
+
+/** Interactive Sankey flow chart with stable node keys, node flow value labels, and weak dashed zero-flow links. */
 export function SankeyFlowChart({
   sourceKey,
   nodes,
@@ -1176,125 +2087,211 @@ export function SankeyFlowChart({
   hint,
   extra,
   showTableToggle = true,
+  syncGroup,
   onNodeClick,
 }: {
   sourceKey: string;
-  nodes: { name: string; tone?: Tone }[];
-  links: { source: string; target: string; value: number; tone?: Tone; detail?: string }[];
+  nodes: SankeyNode[];
+  links: SankeyLink[];
   height?: number;
   ariaLabel: string;
   title?: ReactNode;
   hint?: ReactNode;
   extra?: ReactNode;
   showTableToggle?: boolean;
-  onNodeClick?: (name: string) => void;
+  syncGroup?: string;
+  onNodeClick?: (key: string, node?: SankeyNode) => void;
 }) {
   const { t } = useTranslation('ui');
   const paletteKey = usePaletteKey();
+  const { hostRef, theme, containerWidth } = useChartHost(paletteKey);
   const pick = useChartPick(`sankey:${sourceKey}`);
 
+  const nodeMeta = useMemo(() => {
+    const byId = new Map<string, SankeyNode & { id: string }>();
+    const byName = new Map<string, SankeyNode & { id: string }>();
+    const normalized = nodes.map(n => {
+      const id = n.key ?? n.name;
+      const entry = { ...n, id };
+      byId.set(id, entry);
+      if (!byName.has(n.name)) byName.set(n.name, entry);
+      return entry;
+    });
+    const resolveId = (ref: string) => byId.get(ref)?.id ?? byName.get(ref)?.id ?? ref;
+    const totals = new Map<string, { incoming: number; outgoing: number }>();
+    for (const l of links) {
+      if (!(l.value > 0) || l.placeholder) continue;
+      const src = resolveId(l.source);
+      const tgt = resolveId(l.target);
+      const srcSum = totals.get(src) ?? { incoming: 0, outgoing: 0 };
+      srcSum.outgoing += l.value;
+      totals.set(src, srcSum);
+      const tgtSum = totals.get(tgt) ?? { incoming: 0, outgoing: 0 };
+      tgtSum.incoming += l.value;
+      totals.set(tgt, tgtSum);
+    }
+    const flowOf = (id: string, explicit?: number) => {
+      if (typeof explicit === 'number' && Number.isFinite(explicit)) return explicit;
+      const sums = totals.get(id);
+      return sums ? Math.max(sums.incoming, sums.outgoing) : 0;
+    };
+    return { normalized, byId, resolveId, flowOf };
+  }, [links, nodes]);
+
   const option = useMemo<EChartsCoreOption>(() => {
-    const theme = readChartTheme();
+    const isNarrow = containerWidth > 0 && containerWidth < 460;
+    const maxLink = Math.max(1, ...links.map(l => (l.value > 0 ? l.value : 0)));
+
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.text },
-      tooltip: {
+      tooltip: baseTooltipOption(theme, {
         trigger: 'item',
-        backgroundColor: theme.panel,
-        borderColor: theme.lineStrong,
-        borderWidth: 1,
-        textStyle: { color: theme.text, fontSize: 12 },
         formatter: (params: { dataType?: string; dataIndex?: number; name?: string }) => {
           if (params.dataType === 'edge') {
             const l = links[params.dataIndex ?? -1];
             if (!l) return '';
-            return `<strong>${escapeHtml(l.source)} → ${escapeHtml(l.target)}</strong><br/>${escapeHtml(l.detail ?? formatStatValue(l.value))}`;
+            const srcNode = nodeMeta.byId.get(nodeMeta.resolveId(l.source));
+            const tgtNode = nodeMeta.byId.get(nodeMeta.resolveId(l.target));
+            const heading = `${srcNode?.name ?? l.source} → ${tgtNode?.name ?? l.target}`;
+            return buildTooltipHtml(theme, heading, [
+              {
+                label: t('chart.flow'),
+                value: l.detail ?? formatStatValue(l.value),
+                muted: l.placeholder || l.value <= 0,
+              },
+            ]);
           }
-          return escapeHtml(params.name ?? '');
+          const node = nodeMeta.byId.get(params.name ?? '');
+          const total = node ? nodeMeta.flowOf(node.id, node.value) : 0;
+          return buildTooltipHtml(theme, node?.name ?? params.name ?? '', [
+            { label: t('chart.flow'), value: formatStatValue(total) },
+          ]);
         },
-      },
+      }),
       series: [
         {
           type: 'sankey',
-          left: 12,
-          right: 110,
+          left: 10,
+          right: isNarrow ? 76 : 124,
           top: 10,
           bottom: 10,
           emphasis: { focus: 'adjacency' },
-          lineStyle: { color: 'source', curveness: 0.45, opacity: 0.35 },
-          label: { color: theme.text, fontSize: 11 },
-          data: nodes.map((n, idx) => ({
-            name: n.name,
-            itemStyle: { color: resolveToneColor(theme, n.tone, idx), borderWidth: 0 },
+          lineStyle: { color: 'source', curveness: 0.45, opacity: 0.34 },
+          label: {
+            color: theme.text,
+            fontSize: 11,
+            formatter: (params: { name?: string }) => {
+              const node = nodeMeta.byId.get(params.name ?? '');
+              if (!node) return params.name ?? '';
+              const total = nodeMeta.flowOf(node.id, node.value);
+              return total > 0 ? `${node.name}  ${formatStatValue(total)}` : node.name;
+            },
+          },
+          data: nodeMeta.normalized.map((n, idx) => ({
+            name: n.id,
+            itemStyle: { color: resolveCategoryColor(theme, n.tone, n.color, idx), borderWidth: 0 },
           })),
-          links: links.map(l => ({
-            source: l.source,
-            target: l.target,
-            value: Math.max(0.001, l.value),
-            ...(l.tone ? { lineStyle: { color: resolveToneColor(theme, l.tone), opacity: 0.45 } } : {}),
-          })),
+          links: links.map(l => {
+            const isPlaceholder = Boolean(l.placeholder || l.value <= 0);
+            return {
+              source: nodeMeta.resolveId(l.source),
+              target: nodeMeta.resolveId(l.target),
+              value: isPlaceholder ? Math.max(0.001, maxLink * 0.005) : l.value,
+              lineStyle: isPlaceholder
+                ? { color: theme.dim, opacity: 0.28, type: 'dashed', width: 1 }
+                : l.tone
+                  ? { color: resolveToneColor(theme, l.tone), opacity: 0.45 }
+                  : undefined,
+            };
+          }),
         },
       ],
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [links, nodes, paletteKey]);
+  }, [containerWidth, links, nodeMeta, t, theme]);
 
   const table = links.length > 0 ? (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
       <Table aria-label={ariaLabel} className="text-xs">
         <THead>
           <tr>
-            <Th>Source</Th>
-            <Th>Target</Th>
-            <Th align="right">Flow</Th>
+            <Th>{t('chart.source')}</Th>
+            <Th>{t('chart.target')}</Th>
+            <Th align="right">{t('chart.flow')}</Th>
           </tr>
         </THead>
         <TBody>
-          {links.map((l, i) => (
-            <Tr key={`${l.source}-${l.target}-${i}`} onClick={onNodeClick ? () => onNodeClick(l.target) : undefined}>
-              <Td>{l.source}</Td>
-              <Td>{l.target}</Td>
-              <Td align="right" className="tabular-nums">{l.detail ?? formatStatValue(l.value)}</Td>
-            </Tr>
-          ))}
+          {links.map((l, i) => {
+            const srcNode = nodeMeta.byId.get(nodeMeta.resolveId(l.source));
+            const tgtNode = nodeMeta.byId.get(nodeMeta.resolveId(l.target));
+            return (
+              <Tr
+                key={`${l.source}-${l.target}-${i}`}
+                onClick={onNodeClick ? () => onNodeClick(tgtNode?.id ?? l.target, tgtNode) : undefined}
+              >
+                <Td>{srcNode?.name ?? l.source}</Td>
+                <Td>{tgtNode?.name ?? l.target}</Td>
+                <Td align="right" className="tabular-nums">{l.detail ?? formatStatValue(l.value)}</Td>
+              </Tr>
+            );
+          })}
         </TBody>
       </Table>
     </div>
   ) : undefined;
 
   if (!nodes.length || !links.length) {
-    return <div className="flex items-center justify-center text-xs text-dim" style={{ height: 140 }}>{t('chart.noData')}</div>;
+    return (
+      <div ref={hostRef} className="flex items-center justify-center text-xs text-dim" style={{ height: 140 }}>
+        {t('chart.noData')}
+      </div>
+    );
   }
 
   return (
-    <InteractiveChartFrame
-      title={title}
-      hint={hint ?? (onNodeClick && pick.enabled ? t('chart.pickHint') : undefined)}
-      extra={extra}
-      showTableToggle={showTableToggle}
-      table={table}
-    >
-      <EChart
-        option={option}
-        height={height}
-        className={onNodeClick || pick.enabled ? 'cursor-pointer' : undefined}
-        ariaLabel={ariaLabel}
-        onMark={(_s, dataIndex, dataType, shift) => {
-          if (dataType === 'node') {
-            const node = nodes[dataIndex];
-            if (!node) return;
-            if (!shift && onNodeClick) {
-              onNodeClick(node.name);
-              return;
+    <div ref={hostRef} className="min-w-0">
+      <InteractiveChartFrame
+        title={title}
+        hint={hint ?? (onNodeClick && pick.enabled ? t('chart.pickHint') : undefined)}
+        extra={extra}
+        showTableToggle={showTableToggle}
+        table={table}
+      >
+        <EChart
+          option={option}
+          height={height}
+          syncGroup={syncGroup}
+          skeletonVariant="line"
+          className={onNodeClick || pick.enabled ? 'cursor-pointer' : undefined}
+          ariaLabel={ariaLabel}
+          onMark={(_s, dataIndex, dataType, shift) => {
+            if (dataType === 'node') {
+              const node = nodeMeta.normalized[dataIndex];
+              if (!node) return;
+              if (!shift && onNodeClick) {
+                onNodeClick(node.id, node);
+                return;
+              }
+              if (pick.enabled) {
+                pick.select({ key: `node:${node.id}`, label: node.name, detail: ariaLabel }, shift);
+              }
+            } else if (dataType === 'edge') {
+              const l = links[dataIndex];
+              if (l && pick.enabled) {
+                const srcNode = nodeMeta.byId.get(nodeMeta.resolveId(l.source));
+                const tgtNode = nodeMeta.byId.get(nodeMeta.resolveId(l.target));
+                pick.select(
+                  {
+                    key: `edge:${l.source}->${l.target}`,
+                    label: `${srcNode?.name ?? l.source} → ${tgtNode?.name ?? l.target}`,
+                    detail: l.detail ?? formatStatValue(l.value),
+                  },
+                  shift,
+                );
+              }
             }
-            if (pick.enabled) pick.select({ key: `node:${node.name}`, label: node.name, detail: ariaLabel }, shift);
-          } else if (dataType === 'edge') {
-            const l = links[dataIndex];
-            if (l && pick.enabled) {
-              pick.select({ key: `edge:${l.source}->${l.target}`, label: `${l.source} → ${l.target}`, detail: l.detail ?? formatStatValue(l.value) }, shift);
-            }
-          }
-        }}
-      />
-    </InteractiveChartFrame>
+          }}
+        />
+      </InteractiveChartFrame>
+    </div>
   );
 }

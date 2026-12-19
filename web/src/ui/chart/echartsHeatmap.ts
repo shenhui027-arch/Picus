@@ -1,5 +1,5 @@
 import { use } from 'echarts/core';
 import { HeatmapChart } from 'echarts/charts';
-import { GridComponent, VisualMapContinuousComponent } from 'echarts/components';
+import { GridComponent } from 'echarts/components';
 
-use([HeatmapChart, GridComponent, VisualMapContinuousComponent]);
+use([HeatmapChart, GridComponent]);

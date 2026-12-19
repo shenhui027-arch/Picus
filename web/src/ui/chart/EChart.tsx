@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { bindRangeGesture } from '../rangeGesture';
 import { Button } from '../Button';
-import { ChartSkeleton } from '../ChartSkeleton';
-import { loadECharts, type EChartsCoreOption, type EChartsType } from './echartsCore';
+import { ChartSkeleton, type ChartSkeletonVariant } from './ChartSkeleton';
+import { loadECharts, visualMapFlags, type EChartsCoreOption, type EChartsType } from './echartsCore';
 import { prefersReducedMotion } from './theme';
 import { scatterBox } from './scatterBox';
 
@@ -11,8 +11,10 @@ type ScatterPoint = { x: string | number; y: string | number; series?: string };
 
 function pointerPosition(host: HTMLElement, event: PointerEvent) {
   const rect = host.getBoundingClientRect();
-  return [(event.clientX - rect.left) * host.clientWidth / rect.width,
-    (event.clientY - rect.top) * host.clientHeight / rect.height];
+  return [
+    ((event.clientX - rect.left) * host.clientWidth) / rect.width,
+    ((event.clientY - rect.top) * host.clientHeight) / rect.height,
+  ];
 }
 
 export interface EChartProps {
@@ -20,6 +22,9 @@ export interface EChartProps {
   height?: number;
   className?: string;
   ariaLabel?: string;
+  /** Connects crosshair/tooltip highlight across charts sharing the same group id. */
+  syncGroup?: string;
+  skeletonVariant?: ChartSkeletonVariant;
   onMark?: (series: number, index: number, type: string | undefined, shift: boolean) => void;
   scatterSelection?: {
     points: ScatterPoint[];
@@ -41,12 +46,17 @@ function optionModuleKey(option: EChartsCoreOption): string {
   for (const s of series) {
     if (!s) continue;
     if (s.type === 'line' || s.type === 'scatter') mods.add('trend');
+    else if (s.type === 'treemap' || s.type === 'sunburst') mods.add('hierarchy');
+    else if (s.type === 'radar') mods.add('radar');
+    else if (s.type === 'funnel') mods.add('funnel');
     else if (typeof s.type === 'string') mods.add(s.type);
     if (s.markLine || s.markArea || s.markPoint) mods.add('marks');
   }
   if (option.tooltip) mods.add('tooltip');
   if (option.legend) mods.add('legend');
-  if (option.visualMap && series.some(s => s?.type === 'line')) mods.add('threshold');
+  const { hasPiecewise, hasContinuous } = visualMapFlags(option);
+  if (hasPiecewise) mods.add('threshold');
+  if (hasContinuous) mods.add('visualMapContinuous');
   return [...mods].sort().join(',');
 }
 
@@ -55,6 +65,8 @@ export function EChart({
   height = 220,
   className,
   ariaLabel,
+  syncGroup,
+  skeletonVariant,
   onMark,
   scatterSelection,
   timeSelection,
@@ -63,6 +75,7 @@ export function EChart({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<EChartsType | null>(null);
   const loadedModsRef = useRef<Set<string>>(new Set());
+  const lastSizeRef = useRef<[number, number]>([0, 0]);
   const bandRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const marksRef = useRef<HTMLDivElement>(null);
@@ -75,15 +88,37 @@ export function EChart({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    let raf = 0;
     const observer = typeof ResizeObserver === 'function'
-      ? new ResizeObserver(() => instanceRef.current?.resize())
+      ? new ResizeObserver(entries => {
+          const rect = entries[0]?.contentRect ?? host.getBoundingClientRect();
+          const width = Math.round(rect.width);
+          const nextHeight = Math.round(rect.height);
+          if (width <= 0 || nextHeight <= 0) return;
+          if (lastSizeRef.current[0] === width && lastSizeRef.current[1] === nextHeight) return;
+          if (raf) cancelAnimationFrame(raf);
+          raf = requestAnimationFrame(() => {
+            raf = 0;
+            const chart = instanceRef.current;
+            if (!chart || chart.isDisposed()) return;
+            const liveRect = host.getBoundingClientRect();
+            const w = Math.round(liveRect.width);
+            const h = Math.round(liveRect.height);
+            if (w <= 0 || h <= 0) return;
+            if (lastSizeRef.current[0] === w && lastSizeRef.current[1] === h) return;
+            lastSizeRef.current = [w, h];
+            chart.resize();
+          });
+        })
       : null;
     observer?.observe(host);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       observer?.disconnect();
       instanceRef.current?.dispose();
       instanceRef.current = null;
       loadedModsRef.current = new Set();
+      lastSizeRef.current = [0, 0];
     };
   }, []);
 
@@ -101,6 +136,8 @@ export function EChart({
       }
       const first = !instanceRef.current;
       if (first) {
+        const rect = hostRef.current.getBoundingClientRect();
+        lastSizeRef.current = [Math.round(rect.width), Math.round(rect.height)];
         instanceRef.current = init(hostRef.current, undefined, { renderer: 'svg' });
         loadedModsRef.current = new Set(requiredMods);
       }
@@ -126,12 +163,29 @@ export function EChart({
       instanceRef.current?.dispose();
       instanceRef.current = null;
       loadedModsRef.current = new Set();
+      lastSizeRef.current = [0, 0];
       setStatus('failed');
     });
     return () => {
       cancelled = true;
     };
   }, [option, retry, brushing]);
+
+  useEffect(() => {
+    const chart = instanceRef.current;
+    if (status !== 'ready' || !chart || !syncGroup) return;
+    let cancelled = false;
+    let detach: (() => void) | undefined;
+    void import('./echartsSync').then(({ connectChartGroup, disconnectChartGroup }) => {
+      if (cancelled || chart.isDisposed()) return;
+      connectChartGroup(syncGroup, chart);
+      detach = () => disconnectChartGroup(syncGroup, chart);
+    });
+    return () => {
+      cancelled = true;
+      detach?.();
+    };
+  }, [status, chartGen, syncGroup]);
 
   useEffect(() => {
     const chart = instanceRef.current;
@@ -287,7 +341,7 @@ export function EChart({
         timeSelection.onClear();
       }}
     >
-      {status === 'loading' && <ChartSkeleton height={height} className="absolute inset-0" />}
+      {status === 'loading' && <ChartSkeleton height={height} variant={skeletonVariant} className="absolute inset-0" />}
       {status === 'failed' && (
         <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-muted">
           {t('overview.states.error')}
@@ -296,7 +350,13 @@ export function EChart({
           </Button>
         </div>
       )}
-      <div ref={hostRef} className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'} role="img" aria-label={ariaLabel} aria-hidden={status !== 'ready'} />
+      <div
+        ref={hostRef}
+        className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'}
+        role="img"
+        aria-label={ariaLabel}
+        aria-hidden={status !== 'ready'}
+      />
       {scatterSelection && <div data-export-hide="" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden" aria-hidden>
         <div ref={boxRef} hidden className="absolute border border-accent-fg bg-accent-fg/15" />
         <div ref={marksRef}>
