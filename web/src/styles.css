@@ -5,6 +5,9 @@
 @import '../packages/ui/src/data.css' layer(components);
 @import '../packages/ui/src/detail.css' layer(components);
 @source not '../packages/ui/demo';
+@source not '**/*.test.*';
+@source not '../packages/ui/dist';
+@source not '../scripts';
 
 /* Register the component library's palette with Tailwind and the canvas renderers. */
 @theme static {
@@ -152,15 +155,6 @@
   :root { --page-gutter: 24px; }
 }
 
-html.theme-switching,
-html.theme-switching *,
-html.theme-switching *::before,
-html.theme-switching *::after {
-  transition-property: background-color, color, border-color, fill, stroke !important;
-  transition-duration: 180ms !important;
-  transition-timing-function: ease !important;
-}
-
 /* With "reduce motion" on, nothing travels or fades: every transition and animation lands at once. */
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -171,12 +165,6 @@ html.theme-switching *::after {
   *,
   ::before,
   ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; transition-delay: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
-  html.theme-switching,
-  html.theme-switching *,
-  html.theme-switching *::before,
-  html.theme-switching *::after {
-    transition-duration: 0ms !important;
-  }
   ::view-transition-group(picus-page),
   ::view-transition-old(picus-page),
   ::view-transition-new(picus-page) {
@@ -565,7 +553,7 @@ body {
 @keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
 @keyframes ui-skeleton { 50% { opacity: 0.45; } }
-.ui-skeleton { background: var(--color-panel-2); }
+.ui-skeleton { background: color-mix(in srgb, var(--color-line) 72%, var(--color-panel-2)); }
 .page-enter { overflow-x: clip; }
 
 .app-page-stage { view-transition-name: picus-page; }
@@ -584,15 +572,14 @@ body {
 ::view-transition-new(picus-page) {
   animation: picus-vt-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-:root:active-view-transition .page-enter,
-:root:active-view-transition .cascade > :nth-child(-n+5) {
-  animation: none !important;
+[data-vt-nav] .cascade > :nth-child(-n+5) {
+  animation: none;
 }
 
 /* Entrances fill backwards only: held after the end, their identity transform would keep the
    element a containing block, and fixed-position anchors inside (pointer menus) land off the pointer. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-enter { animation: page-enter 260ms var(--ease-smooth) backwards; }
+  .page-enter { animation: page-enter 150ms var(--ease-smooth) backwards; }
   .cascade > :nth-child(1) { animation: ui-cascade-in 200ms var(--ease-smooth) 0ms backwards; }
   .cascade > :nth-child(2) { animation: ui-cascade-in 200ms var(--ease-smooth) 20ms backwards; }
   .cascade > :nth-child(3) { animation: ui-cascade-in 200ms var(--ease-smooth) 40ms backwards; }
@@ -602,30 +589,16 @@ body {
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-shimmer calc(var(--motion-slow) * 5) linear infinite; }
+  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
 }
 
 /* The route fades once. Data and controls are available together, without a delay per row.
-   Charts keep their local drawing sequence, and skeletons shimmer in sync. */
+   Charts keep their local drawing sequence, and skeletons breathe on opacity alone. */
 @keyframes chart-wipe { from { clip-path: inset(0 100% 0 0); } }
 @keyframes scatter-in { from { opacity: 0; } }
-@keyframes ui-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-.cascade tbody > tr:nth-child(2) { --ri: 1; }
-.cascade tbody > tr:nth-child(3) { --ri: 2; }
-.cascade tbody > tr:nth-child(4) { --ri: 3; }
-.cascade tbody > tr:nth-child(5) { --ri: 4; }
-.cascade tbody > tr:nth-child(6) { --ri: 5; }
-.cascade tbody > tr:nth-child(7) { --ri: 6; }
-.cascade tbody > tr:nth-child(8) { --ri: 7; }
-.cascade tbody > tr:nth-child(9) { --ri: 8; }
-.cascade tbody > tr:nth-child(n + 10) { --ri: 9; }
 @media (prefers-reduced-motion: no-preference) {
-  .chart-wipe { animation: chart-wipe calc(var(--motion-slow) * 2) var(--ease-smooth) backwards; }
+  .chart-wipe { animation: chart-wipe 260ms var(--ease-smooth) backwards; }
   .scatter-in { animation: scatter-in var(--motion-slow) var(--ease-smooth) backwards; animation-delay: var(--d, 0ms); }
-  .ui-skeleton {
-    background: linear-gradient(100deg, var(--color-panel-2) 40%, color-mix(in srgb, var(--color-line-strong) 45%, var(--color-panel-2)) 50%, var(--color-panel-2) 60%) var(--color-panel-2);
-    background-size: 200% 100%;
-  }
 }
 
 /* A chart still loading: its frame and a line breathing where the data will be. */
@@ -680,9 +653,7 @@ body {
 .sc-bad-line { fill: none; stroke: var(--color-bad); stroke-width: 1.5; }
 .sc-tick { fill: none; stroke: var(--color-ok); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .sc-pill-bad { fill: var(--color-bad-soft); }
-.sc-pill-bad-text { font: 600 12.5px var(--font-sans); fill: var(--color-bad-text); }
 .sc-pill-warn { fill: var(--color-warn-soft); }
-.sc-pill-warn-text { font: 600 12.5px var(--font-sans); fill: var(--color-warn); }
 .sc-net { fill: none; stroke: var(--sc-net); stroke-width: 1.25; stroke-dasharray: 3 4; }
 .sc-net.sc-solid { stroke-dasharray: none; }
 .sc-call { fill: none; stroke: var(--sc-call); stroke-width: 1.25; }

@@ -1,6 +1,6 @@
 import i18n from './i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { lazy, StrictMode, Suspense, useLayoutEffect, useRef, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from 'react-router';
@@ -10,7 +10,10 @@ import { canVisitPath } from './app/nav';
 import { ApiError, isPasswordChangeRequired } from './lib/api';
 import { followPasswordChangeRequired, followSessionExpired, usePasswordPromptSkipped, useMe } from './lib/session';
 import { pages, PagePreload, warmInitialPage } from './app/pages';
-import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
+import { EmptyState } from './ui';
+import { Button } from './ui/Button';
+import { Toaster } from './ui/Toast';
+import { TooltipProvider } from './ui/Tooltip';
 import './styles.css';
 
 // When a new build is deployed while a tab is open, old lazy-chunk hashes are gone; reload once to pick up the new index.
@@ -27,12 +30,17 @@ window.addEventListener('vite:preloadError', event => {
   window.location.reload();
 });
 
-// Auth refusals (401/403, including forced password change) will not succeed on retry; everything else keeps React Query's three retries.
+// Client errors (except 408/429 timeouts/rate-limits) and 501 will not succeed on retry; transient failures retry twice.
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      staleTime: 15_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
       retry: (failures, error) =>
-        !isPasswordChangeRequired(error) && !(error instanceof ApiError && (error.status === 401 || error.status === 403)) && failures < 3,
+        !isPasswordChangeRequired(error)
+        && !(error instanceof ApiError && ((error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) || error.status === 501))
+        && failures < 2,
     },
   },
 });
@@ -60,7 +68,6 @@ function App() {
   const { t, ready } = useTranslation(undefined, { useSuspense: false });
   const me = useMe();
   const [promptSkipped, skipPrompt] = usePasswordPromptSkipped();
-  useEffect(warmInitialPage, []);
   if (!ready) return <div role="status" className="h-full" />;
   if (me.isPending) return <p role="status" className="grid h-full place-items-center text-[13px] text-muted">{t('loading')}</p>;
   if (me.isError && me.data === undefined) {
@@ -129,6 +136,8 @@ const router = createBrowserRouter([{
     </Suspense>
   ),
 }]);
+
+warmInitialPage();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -73,7 +73,8 @@ export function useActiveIndicator(container: RefObject<HTMLElement | null>, sel
     const el = container.current;
     if (!el) return;
     let first = true;
-    let frame = 0;
+    let carryFrame = 0;
+    let measureFrame = 0;
     const measure = () => {
       const active = el.querySelector<HTMLElement>(selector);
       const next = active
@@ -85,8 +86,8 @@ export function useActiveIndicator(container: RefObject<HTMLElement | null>, sel
         if (before && next && performance.now() - before.at < CARRY_OVER_MS && !sameBox(before.box, next)) {
           current.current = before.box;
           setBox(before.box);
-          frame = requestAnimationFrame(() => {
-            frame = requestAnimationFrame(() => {
+          carryFrame = requestAnimationFrame(() => {
+            carryFrame = requestAnimationFrame(() => {
               placed.current = true;
               current.current = next;
               setBox(next);
@@ -98,17 +99,25 @@ export function useActiveIndicator(container: RefObject<HTMLElement | null>, sel
       current.current = next;
       setBox(prev => (prev && next && sameBox(prev, next) ? prev : next));
     };
+    const scheduleMeasure = () => {
+      if (measureFrame) return;
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+      });
+    };
     measure();
-    const mutations = new MutationObserver(measure);
+    const mutations = new MutationObserver(scheduleMeasure);
     mutations.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'aria-checked'] });
-    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure);
     sizes?.observe(el);
     for (const child of Array.from(el.children)) sizes?.observe(child);
     let live = true;
-    void document.fonts?.ready.then(() => { if (live) measure(); });
+    void document.fonts?.ready.then(() => { if (live) scheduleMeasure(); });
     return () => {
       live = false;
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(carryFrame);
+      cancelAnimationFrame(measureFrame);
       mutations.disconnect();
       sizes?.disconnect();
       if (name && current.current) lastPlaces.set(name, { box: current.current, at: performance.now() });

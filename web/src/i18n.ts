@@ -61,7 +61,7 @@ i18n
     fallbackLng: fallback,
     // "zh-CN" must not also pull in a bare "zh".
     load: 'currentOnly',
-    ns: ['common', 'errors'],
+    ns: ['common', 'errors', 'ui'],
     defaultNS: 'common',
     detection: {
       order: ['localStorage', 'navigator'],

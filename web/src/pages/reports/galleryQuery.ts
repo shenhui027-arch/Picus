@@ -19,7 +19,8 @@ export const validTabs: GalleryTab[] = [
 function computeFromIso(win: TimeWindow): string | undefined {
   if (win === 'all') return undefined;
   const hours = win === '24h' ? 24 : win === '7d' ? 24 * 7 : 24 * 30;
-  return new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const bucketNow = Math.floor(Date.now() / 60_000) * 60_000;
+  return new Date(bucketNow - hours * 3600 * 1000).toISOString();
 }
 
 // Start the data requests alongside the gallery chunk. The template counts are visible on every tab.

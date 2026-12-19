@@ -2,6 +2,7 @@
   "name": "picus-web",
   "private": true,
   "type": "module",
+  "sideEffects": ["**/*.css"],
   "scripts": {
     "dev": "vite",
     "ui:dev": "vite packages/ui/demo",

@@ -43,6 +43,7 @@ export function formatDateTime(value: string | number | Date, timeZone: string |
 
 /** "3 分钟", "2 小时 14 分", "1 天 3 小时": how long something has been going on, to the precision a person cares about. */
 export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return '—';
   const minutes = Math.max(0, Math.floor(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   if (minutes < 1) return i18n.t('duration.underMinute');
@@ -55,7 +56,10 @@ const agoUnits: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86_400], ['ho
 
 /** "3 分钟前", "2 小时前": how long ago something happened. Pass the server's clock as `now` when the page has it. */
 export function formatAgo(value: string | number | Date, now: string | number | Date = Date.now()): string {
-  const seconds = Math.max(0, Math.floor((new Date(now).getTime() - new Date(value).getTime()) / 1000));
+  const nowMs = new Date(now).getTime();
+  const valueMs = new Date(value).getTime();
+  if (!Number.isFinite(nowMs) || !Number.isFinite(valueMs)) return '—';
+  const seconds = Math.max(0, Math.floor((nowMs - valueMs) / 1000));
   const [unit, size] = agoUnits.find(([, size]) => seconds >= size) ?? agoUnits[3];
   return relativeFormat(i18n.language).format(-Math.floor(seconds / size), unit);
 }

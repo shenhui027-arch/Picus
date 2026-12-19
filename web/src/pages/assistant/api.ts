@@ -5,18 +5,9 @@ import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
 import type { Conversation, Message, PageReceipt, PageReceiptWarning, Reasoning, Step, Usage } from './types';
 
-export const conversationsKey = ['assistant', 'conversations'] as const;
+import { conversationsKey } from './conversationsQuery';
+export { conversationsKey, useConversations } from './conversationsQuery';
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
-
-interface ConversationList {
-  items: Conversation[];
-  total: number;
-}
-
-/** The signed-in user's conversations, most recently updated first. */
-export function useConversations(limit: number, enabled = true) {
-  return useQuery({ queryKey: [...conversationsKey, limit], queryFn: () => api<ConversationList>(`/assistant/conversations?limit=${limit}`), enabled, retry: 1 });
-}
 
 /** Older turns the model wrote a summary of; the messages themselves are all still there. */
 export interface Compaction {

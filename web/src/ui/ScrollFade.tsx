@@ -77,30 +77,36 @@ export function ScrollFade({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const rangeRef = useRef(0);
+  const needsMeasureRef = useRef(true);
   const rafRef = useRef<number | null>(null);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
-  const checkOverflow = useCallback(() => {
+  const checkOverflow = useCallback((measureLayout: boolean) => {
     const el = scrollerRef.current;
     if (!el) return;
-    const range = el.scrollHeight - el.clientHeight;
+    if (measureLayout) rangeRef.current = el.scrollHeight - el.clientHeight;
+    const range = rangeRef.current;
     const nextOverflows = range > 0;
     const nextHasMore = range - el.scrollTop > 4;
     setOverflows(prev => (prev === nextOverflows ? prev : nextOverflows));
     setHasMoreBelow(prev => (prev === nextHasMore ? prev : nextHasMore));
   }, []);
 
-  const scheduleCheck = useCallback(() => {
+  const scheduleCheck = useCallback((measureLayout: boolean) => {
+    if (measureLayout) needsMeasureRef.current = true;
     if (rafRef.current !== null) return;
     rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = null;
-      checkOverflow();
+      const shouldMeasure = needsMeasureRef.current;
+      needsMeasureRef.current = false;
+      checkOverflow(shouldMeasure);
     });
   }, [checkOverflow]);
 
   useEffect(() => {
-    scheduleCheck();
+    scheduleCheck(true);
   }, [children, scheduleCheck]);
 
   useEffect(() => {
@@ -114,7 +120,7 @@ export function ScrollFade({
         }
       };
     }
-    const observer = new ResizeObserver(scheduleCheck);
+    const observer = new ResizeObserver(() => scheduleCheck(true));
     observer.observe(scroller);
     if (content) observer.observe(content);
     return () => {
@@ -130,7 +136,7 @@ export function ScrollFade({
     <div className={cx('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
       <div
         ref={scrollerRef}
-        onScroll={scheduleCheck}
+        onScroll={() => scheduleCheck(false)}
         className={cx('ui-scroll flex min-h-0 flex-1 flex-col overflow-y-auto', surface === 'panel' && overflows && 'overscroll-y-contain')}
       >
         <div ref={contentRef} className={cx('flex min-h-full flex-col', contentClassName)}>

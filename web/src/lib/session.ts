@@ -145,8 +145,8 @@ export interface ComponentStatus {
 }
 
 /** Live state of the database and the observability components, re-checked every 15 seconds. */
-export function useComponents() {
-  return useQuery({ queryKey: ['system-components'], queryFn: () => api<ComponentStatus[]>('/system/components'), refetchInterval: 15_000 });
+export function useComponents(enabled = true) {
+  return useQuery({ queryKey: ['system-components'], queryFn: () => api<ComponentStatus[]>('/system/components'), enabled, staleTime: 10_000, refetchInterval: 15_000 });
 }
 
 export function useSystemInfo() {

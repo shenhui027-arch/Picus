@@ -2,13 +2,26 @@ import { Sparkles } from 'lucide-react';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
+import i18n from '../i18n';
 import { assistantDock, useAssistantDock } from '../lib/assistantDock';
-import { Tooltip } from '../ui';
+import { Tooltip } from '../ui/Tooltip';
 import { isMac } from './sidebarFold';
 import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 
-// The conversation view loads with the first opening, not with the shell.
-const DockPanel = lazyRetry<{ open: boolean; onClose: () => void }>(() => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel })));
+// The conversation view loads with the first opening (or on entry hover/focus/pointerdown), not with the shell.
+const loadDockPanel = () => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel }));
+let dockPreloaded = false;
+
+export function preloadAssistantDrawer() {
+  if (dockPreloaded) return;
+  dockPreloaded = true;
+  void i18n.loadNamespaces?.('assistant')?.catch(() => {});
+  void loadDockPanel().catch(() => {
+    dockPreloaded = false;
+  });
+}
+
+const DockPanel = lazyRetry<{ open: boolean; onClose: () => void }>(loadDockPanel);
 
 const shortcut = isMac ? 'Meta+I' : 'Control+I';
 
@@ -35,6 +48,9 @@ export function AssistantEntry({ folded = false }: { folded?: boolean }) {
         aria-label={folded ? t('assistantDock.entry') : undefined}
         aria-expanded={onPage ? undefined : open}
         aria-keyshortcuts={shortcut}
+        onMouseEnter={preloadAssistantDrawer}
+        onFocus={preloadAssistantDrawer}
+        onPointerDown={preloadAssistantDrawer}
         onClick={() => {
           if (onPage) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
           else assistantDock.toggle();

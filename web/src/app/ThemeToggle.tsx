@@ -1,9 +1,8 @@
 import { Moon, Sun } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { DropdownMenuItem, Tooltip } from '../ui';
+import { DropdownMenuItem } from '../ui/DropdownMenu';
+import { Tooltip } from '../ui/Tooltip';
 import { useColorMode } from '../ui/useColorMode';
-
-let themeSwitchTimer: number | undefined;
 
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation('common');
@@ -12,17 +11,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const action = t(light ? 'userMenu.toDark' : 'userMenu.toLight');
   const toggle = () => {
     const theme = light ? 'dark' : 'light';
-    const root = document.documentElement;
-    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!reduceMotion) {
-      root.classList.add('theme-switching');
-      if (themeSwitchTimer !== undefined) window.clearTimeout(themeSwitchTimer);
-      themeSwitchTimer = window.setTimeout(() => {
-        root.classList.remove('theme-switching');
-        themeSwitchTimer = undefined;
-      }, 220);
-    }
-    root.dataset.theme = theme;
+    document.documentElement.dataset.theme = theme;
     try {
       localStorage.setItem('picus.theme', theme);
     } catch (error) {
