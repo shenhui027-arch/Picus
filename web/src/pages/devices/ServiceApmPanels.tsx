@@ -177,20 +177,22 @@ export function HeroSummaryStrip({
         aria-label={t('service.apm.tabs.overview')}
         className="gap-px border-y border-line bg-line @[840px]:grid @[840px]:grid-cols-6 @[840px]:overflow-visible"
       >
-        {cards.map(card => (
-          <div key={card.label} className="flex w-[148px] shrink-0 snap-start flex-col bg-bg px-3 py-2 @[560px]:px-4 @[840px]:w-auto @[840px]:min-w-0 @[840px]:shrink">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
-                <span className="[overflow-wrap:anywhere]">{card.label}</span>
-              </span>
-              {card.delta}
+        <dl className="contents">
+          {cards.map(card => (
+            <div key={card.label} className="flex w-[148px] shrink-0 snap-start flex-col bg-bg px-3 py-2 @[560px]:px-4 @[840px]:w-auto @[840px]:min-w-0 @[840px]:shrink">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
+                  <span className="[overflow-wrap:anywhere]">{card.label}</span>
+                </dt>
+                {card.delta}
+              </div>
+              <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
+                {card.value}
+              </dd>
+              {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
             </div>
-            <span className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
-              {card.value}
-            </span>
-            {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
-          </div>
-        ))}
+          ))}
+        </dl>
       </HScrollStrip>
       {latencyQuery.isError && <BlockError message={summary ? t('stale') : errorMessage(latencyQuery.error)} onRetry={() => void latencyQuery.refetch()} />}
       {summary?.warnings.includes('baseline_unavailable') && (
