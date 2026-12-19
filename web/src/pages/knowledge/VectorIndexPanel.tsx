@@ -91,6 +91,7 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
   const embedding = useEmbedding(admin);
   const [confirming, setConfirming] = useState<{ action: IndexAction; space?: IndexSpace } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   // The dialog keeps its words while it fades out.
   const [shown, setShown] = useState<{ action: IndexAction; host: string }>({ action: 'rebuild', host: '' });
 
@@ -154,9 +155,43 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
     </DropdownMenu>
   );
 
+  const hasPaused = Boolean(main?.paused_until && new Date(main.paused_until).getTime() > Date.now());
+  const hasMismatch = data.spaces.some(space => space.fingerprint_mismatch_at && !space.abandoned_at);
+  const hasExtensionWarn = !data.extension.available && Boolean(data.extension.command || data.extension.package_too_old);
+  const healthyReady =
+    data.state === 'ready' &&
+    !side &&
+    !abandoned &&
+    !retired &&
+    !data.unconfirmed_host &&
+    !data.pending &&
+    data.errors.length === 0 &&
+    !hasExtensionWarn &&
+    !hasMismatch &&
+    !main?.unreachable_since &&
+    !main?.last_check?.incomplete &&
+    !(main?.last_error && main.last_error_code !== 'fingerprint_mismatch') &&
+    !hasPaused;
+  const showBody = !healthyReady || expanded;
+
   return (
     <Panel
-      title={t('index.title')}
+      title={healthyReady ? (
+        <button
+          type="button"
+          aria-expanded={showBody}
+          onClick={() => setExpanded(v => !v)}
+          className="motion-fast -ml-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-panel-2"
+        >
+          <ChevronRight size={14} aria-hidden className={`motion-fast shrink-0 text-dim transition-transform ${showBody ? 'rotate-90' : ''}`} />
+          <span className="truncate">{t('index.title')}</span>
+          {main && !showBody && (
+            <span className="ml-1 hidden truncate font-mono text-xs font-normal text-dim sm:inline">
+              {main.model} · {percent(main.coverage)}
+            </span>
+          )}
+        </button>
+      ) : t('index.title')}
       actions={
         <>
           <StateLabel data={data} main={main} reasonText={reasonText} />
@@ -164,6 +199,8 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
         </>
       }
     >
+      {showBody && (
+      <>
       <div className="flex flex-col gap-4 px-4 py-4">
         <>
           {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
@@ -238,6 +275,8 @@ export function VectorIndexPanel({ hideOff = false }: { hideOff?: boolean } = {}
           </button>
           {showErrors && <ErrorList errors={data.errors.slice(0, 20)} timezone={timezone} />}
         </div>
+      )}
+      </>
       )}
 
       <ConfirmDialog

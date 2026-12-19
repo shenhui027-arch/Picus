@@ -56,11 +56,12 @@ function ProvidersView() {
 
   return (
     <div className="@container flex max-w-[1120px] flex-col gap-4">
-      <DefaultsBar items={items} defaults={defaults} />
-      <RetrievalBar items={items} />
-      <UsagePanel isAdmin />
+      <div className="flex flex-col divide-y divide-line rounded-[var(--radius-panel)] border border-line bg-panel">
+        <DefaultsBar items={items} defaults={defaults} />
+        <RetrievalBar items={items} />
+      </div>
       {selected ? (
-        <div className="grid overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:min-h-[480px] @2xl:max-h-[max(480px,68dvh)] @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <div className="grid overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:max-h-[max(480px,68dvh)] @2xl:grid-cols-[232px_minmax(0,1fr)]">
           <ProviderList items={items} selectedId={selected.id} onSelect={select} onAdd={() => setAdding(true)} />
           <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={() => select(nextAfterDelete)} />
         </div>
@@ -72,6 +73,7 @@ function ProvidersView() {
           />
         </Panel>
       )}
+      <UsagePanel isAdmin />
       <AddProviderDialog open={adding} onOpenChange={setAdding} onCreated={select} />
     </div>
   );
@@ -95,7 +97,7 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
   }, [selectedId]);
   return (
     <nav aria-label={t('providers.label')} className="flex min-h-0 min-w-0 flex-col border-b border-line @2xl:border-b-0 @2xl:border-r">
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 @max-2xl:max-h-[220px]">
+      <div ref={scroller} className="min-h-0 overflow-y-auto overscroll-contain p-2 @max-2xl:max-h-[220px]">
         <ul className="relative flex flex-col" style={{ gap: GAP }}>
           {index >= 0 && (
             <span
@@ -152,7 +154,7 @@ function DefaultsBar({ items, defaults }: { items: Provider[]; defaults: Default
     .map(p => ({ provider: p, models: p.models.filter(m => m.enabled && m.capability === 'chat') }))
     .filter(g => g.models.length > 0);
   return (
-    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
       <span className="flex items-center gap-0.5 text-[13px] font-semibold">
         {t('defaults.label')}
         <InfoTip>{t('defaults.tip')}</InfoTip>
@@ -217,14 +219,17 @@ function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups
 function Skeleton() {
   return (
     <div role="status" className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
-        <span className="ui-skeleton h-3.5 w-20 rounded" />
-        <span className="ui-skeleton h-8 w-[260px] max-w-full rounded-lg" />
-        <span className="ui-skeleton h-8 w-[280px] max-w-full rounded-lg" />
+      <div className="flex flex-col divide-y divide-line rounded-[var(--radius-panel)] border border-line bg-panel">
+        {[0, 1, 2].map(i => (
+          <div key={i} className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
+            <span className="ui-skeleton h-3.5 w-20 rounded" />
+            <span className="ui-skeleton h-8 w-[260px] max-w-full rounded-lg" />
+          </div>
+        ))}
       </div>
-      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
-          {[70, 55, 80, 60, 45].map((w, i) => (
+          {[70, 55, 80].map((w, i) => (
             <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
               <span className="ui-skeleton size-6 rounded-md" />
               <span className="ui-skeleton h-3 rounded" style={{ width: `${w}%` }} />
@@ -235,8 +240,12 @@ function Skeleton() {
           <div className="flex items-center gap-3"><span className="ui-skeleton size-9 rounded-lg" /><span className="ui-skeleton h-4 w-40 rounded" /></div>
           <span className="ui-skeleton h-8 w-full rounded-lg" />
           <span className="ui-skeleton h-8 w-2/3 rounded-lg" />
-          <span className="ui-skeleton mt-4 h-32 w-full rounded-lg" />
+          <span className="ui-skeleton mt-4 h-24 w-full rounded-lg" />
         </div>
+      </div>
+      <div className="flex h-11 items-center gap-6 rounded-[var(--radius-panel)] border border-line bg-panel px-[var(--panel-gutter)]">
+        <span className="ui-skeleton h-3.5 w-24 rounded" />
+        <span className="ui-skeleton h-3.5 w-48 rounded" />
       </div>
     </div>
   );

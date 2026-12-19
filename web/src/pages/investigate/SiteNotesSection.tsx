@@ -52,7 +52,7 @@ function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean
         save.mutate(content);
       }}
     >
-      <label htmlFor={id} className="text-[13px] font-medium">{t('label')}</label>
+      <label htmlFor={id} className="sr-only">{t('label')}</label>
       <Textarea
         id={id}
         editor
@@ -64,17 +64,19 @@ function NotesForm({ saved, admin, onDirty }: { saved: SiteNotes; admin: boolean
         placeholder={t('placeholder')}
         onChange={event => { setDone(false); setContent(event.target.value); }}
       />
-      <div className="flex flex-wrap items-center gap-3 text-[13px]">
-        <span id={id + '-size'} className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size: formatNumber(size), max: formatNumber(base.max_bytes) })}</span>
-        {base.updated_at && <span className="text-dim">{t('updated', { who: base.updated_by, at: formatClock(base.updated_at, timezone, true) })}</span>}
-      </div>
-      {admin && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" variant="primary" disabled={save.isPending || over || !changed}>{t('save')}</Button>
-          {done && <span role="status" className="ui-reveal text-[13px] text-ok">{t('saved')}</span>}
-          {save.isError && <span role="alert" className="ui-reveal text-[13px] text-bad">{save.error.message}</span>}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span id={id + '-size'} className={`tabular-nums ${over ? 'text-bad' : 'text-muted'}`}>{t('size', { size: formatNumber(size), max: formatNumber(base.max_bytes) })}</span>
+          {base.updated_at && <span className="text-dim">{t('updated', { who: base.updated_by, at: formatClock(base.updated_at, timezone, true) })}</span>}
         </div>
-      )}
+        {admin && (
+          <div className="flex flex-wrap items-center gap-3">
+            {done && <span role="status" className="ui-reveal text-[13px] text-ok">{t('saved')}</span>}
+            {save.isError && <span role="alert" className="ui-reveal text-[13px] text-bad">{save.error.message}</span>}
+            <Button type="submit" variant="primary" disabled={save.isPending || over || !changed}>{t('save')}</Button>
+          </div>
+        )}
+      </div>
     </form>
   );
 }
@@ -114,7 +116,7 @@ function Candidates({ dirty }: { dirty: boolean }) {
   const items = list.data?.items ?? [];
   if (items.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2 border-t border-line px-4 py-4">
+    <div className="flex flex-col gap-2 border-t border-line px-[var(--panel-gutter)] py-4">
       <h3 className="m-0 text-[13px] font-medium">{t('candidates', { count: list.data?.total ?? items.length })}</h3>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {items.map(item => (
@@ -144,9 +146,8 @@ export function SiteNotesSection() {
 
   return (
     <div className="flex max-w-[720px] flex-col gap-4">
-      <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
-      <Panel>
+      <Panel title={t('title')}>
         {notes.isPending && <SkeletonRows rows={3} label={t('loading')} />}
         {notes.isError && (
           <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void notes.refetch()}>{t('retry')}</Button>}>

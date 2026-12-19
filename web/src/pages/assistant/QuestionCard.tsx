@@ -60,9 +60,17 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
   }
 
   return (
-    <section ref={cardRef} tabIndex={-1} data-quiet-focus aria-label={t('question.label')} className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel outline-none">
+    <section
+      ref={cardRef}
+      tabIndex={-1}
+      data-quiet-focus
+      aria-label={t('question.label')}
+      className={open
+        ? 'ui-reveal overflow-hidden rounded-xl border border-line bg-panel outline-none'
+        : 'ui-reveal outline-none'}
+    >
       {/* The line says what became of the question; a reader hears it change. */}
-      <div aria-live="polite" aria-atomic="true" className="flex items-start gap-2.5 px-3 py-2">
+      <div aria-live="polite" aria-atomic="true" className={open ? 'flex items-start gap-2.5 px-3 py-2' : 'flex items-center gap-2 px-1 py-0.5'}>
         <span className="grid h-5 w-4 shrink-0 place-items-center">{icon}</span>
         {line}
       </div>

@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +10,7 @@ import {
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
-import { AuditCharts } from './AuditCharts';
+import { AuditCharts, useAuditSummaryAvailable } from './AuditCharts';
 
 const AuditLogRow = memo(function AuditLogRow({
   row,
@@ -47,12 +48,14 @@ export function AuditSection() {
   const [range, setRange] = useState<AuditRange>('7d');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<AuditRow | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
   // Bumped by "clear", so the filter fields start over with what they show.
   const [cleared, setCleared] = useState(0);
   const log = useAuditLog({ actor, action, range, page });
   const filtered = actor !== '' || action !== '' || range !== 'all';
 
   const total = log.data?.total ?? 0;
+  const statsAvailable = useAuditSummaryAvailable({ actor, action, range, rows: log.data?.items ?? [], total });
   const stale = log.isPlaceholderData;
   // A page past the end (the window moved on) has nothing to show: go to the last page.
   useEffect(() => {
@@ -67,16 +70,20 @@ export function AuditSection() {
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
-      <AuditCharts
-        actor={actor}
-        action={action}
-        range={range}
-        rows={log.data?.items ?? []}
-        total={total}
-        onSelectActor={applyActor}
-        onSelectAction={applyAction}
-      />
-      <Panel title={<>{t('title')}{log.data && <Count value={total} className="ml-2 font-normal text-dim" />}</>}>
+      <Panel
+        title={<>{t('title')}{log.data && <Count value={total} className="ml-2 font-normal text-dim" />}</>}
+        actions={statsAvailable ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={statsOpen}
+            onClick={() => setStatsOpen(v => !v)}
+          >
+            {t(statsOpen ? 'summary.collapse' : 'summary.expand')}
+            {statsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          </Button>
+        ) : undefined}
+      >
         <div className="grid grid-cols-2 items-center gap-2 border-b border-line px-[var(--panel-gutter)] py-3 sm:flex sm:flex-wrap">
           <PrefixInput key={`actor-${cleared}`} label={t('filter.actor')} value={actor} onCommit={value => { setActor(value); setPage(1); }} />
           <PrefixInput key={`action-${cleared}`} label={t('filter.action')} value={action} onCommit={value => { setAction(value); setPage(1); }} mono />
@@ -85,6 +92,17 @@ export function AuditSection() {
             <SelectContent>{auditRanges.map(value => <SelectItem key={value} value={value}>{t(`range.${value}`)}</SelectItem>)}</SelectContent>
           </Select>
         </div>
+        {statsOpen && (
+          <AuditCharts
+            actor={actor}
+            action={action}
+            range={range}
+            rows={log.data?.items ?? []}
+            total={total}
+            onSelectActor={applyActor}
+            onSelectAction={applyAction}
+          />
+        )}
 
         {log.isPending && <SkeletonRows rows={8} label={t('loading')} />}
         {log.isError && !log.data && (

@@ -288,12 +288,24 @@ export function KnowledgeFlowSankey({
   }, [docs, t]);
 
   if (links.length === 0) return null;
+  if (links.length < 2) {
+    const first = links[0];
+    const nameOf = (key: string) => nodes.find(n => n.key === key)?.name ?? key;
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+        <span>{nameOf(first.source)} → {nameOf(first.target)}</span>
+        <span className="font-medium tabular-nums text-fg">{first.value}</span>
+        {totalDocs > docs.length && (
+          <span className="ml-auto text-[11px] text-dim">{t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs })}</span>
+        )}
+      </p>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1.5">
       <SankeyFlowChart
         sourceKey="knowledge-reuse-flow"
-        title={t('overview.reuseFlowTitle')}
         ariaLabel={t('overview.reuseFlowTitle')}
         nodes={nodes}
         links={links}
@@ -335,7 +347,6 @@ export function RepoLanguageTreemap({ repos }: { repos: (Repo | RepoSummary)[] }
   return (
     <HierarchyTreemapChart
       sourceKey="knowledge-repo-languages"
-      title={t('overview.languageDist')}
       ariaLabel={t('overview.languageDist')}
       nodes={nodes}
       height={240}

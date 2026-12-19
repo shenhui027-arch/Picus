@@ -48,11 +48,12 @@ export function TokenUsageTab({
   onSelectKind: (kind: UsageKind) => void;
   onChangeSort: (sort: UsageSort) => void;
 }) {
-  const { t } = useTranslation('usage');
+  const { t } = useTranslation(['usage', 'ui']);
   const [overlay, setOverlay] = useState<OverlayMetric>('cacheHit');
   const [scatterMode, setScatterMode] = useState<ScatterMode>('models');
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('tokens');
   const [leaderSort, setLeaderSort] = useState<LeaderSort>('tokens');
+  const [leaderView, setLeaderView] = useState<'chart' | 'table'>('chart');
   const [runsOffset, setRunsOffset] = useState(0);
   const runsResetKey = `${params.days}|${params.tz}|${params.kind}|${params.model}|${params.user}|${params.includeSystem}|${selectedDate}|${sort}`;
   const [prevRunsResetKey, setPrevRunsResetKey] = useState(runsResetKey);
@@ -246,8 +247,8 @@ export function TokenUsageTab({
             tone: m.errors > 0 ? 'warn' : 'ok',
             detail: `${formatCompactTokens(m.total_tokens)} · P95 ${formatMs(m.p95_ms)}`,
           }));
-    const xThreshold = pts.length > 0 ? medianOf(pts.map(p => p.x)) : 0;
-    const yThreshold = pts.length > 0 ? medianOf(pts.map(p => p.y)) : 50;
+    const xThreshold = pts.length >= 2 ? medianOf(pts.map(p => p.x)) : pts.length === 1 ? Math.round(pts[0].x * 1.2) : 0;
+    const yThreshold = pts.length >= 2 ? medianOf(pts.map(p => p.y)) : 60;
     return { pts, xThreshold, yThreshold };
   }, [data, effectiveScatterMode, t]);
 
@@ -406,6 +407,14 @@ export function TokenUsageTab({
     </>
   );
 
+  if (!dashboard.isPending && zeroUsage && (data?.by_model.length ?? 0) === 0 && (data?.by_user.length ?? 0) === 0) {
+    return (
+      <Panel>
+        <EmptyState title={t('empty')} />
+      </Panel>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <HScrollStrip aria-label={t('kpi.stripLabel')} className="pb-1 lg:grid lg:grid-cols-3 lg:gap-3 lg:overflow-visible lg:pb-0 xl:grid-cols-6">
@@ -475,86 +484,101 @@ export function TokenUsageTab({
           className="flex flex-col"
           title={showUsersView ? t('users.title') : t('models.title')}
           actions={(
-            <Segmented
-              size="sm"
-              label={t('users.sortLabel')}
-              value={leaderSort}
-              onChange={v => setLeaderSort(v as LeaderSort)}
-              options={[
-                { value: 'tokens', label: t('sort.tokens') },
-                { value: 'runs', label: t('sort.runs') },
-                { value: 'cacheHit', label: t('sort.cacheHit') },
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                size="sm"
+                label={t('ui:chart.toggleView')}
+                value={leaderView}
+                onChange={v => setLeaderView(v as 'chart' | 'table')}
+                options={[
+                  { value: 'chart', label: t('ui:chart.chartView') },
+                  { value: 'table', label: t('ui:chart.tableView') },
+                ]}
+              />
+              <Segmented
+                size="sm"
+                label={t('users.sortLabel')}
+                value={leaderSort}
+                onChange={v => setLeaderSort(v as LeaderSort)}
+                options={[
+                  { value: 'tokens', label: t('sort.tokens') },
+                  { value: 'runs', label: t('sort.runs') },
+                  { value: 'cacheHit', label: t('sort.cacheHit') },
+                ]}
+              />
+            </div>
           )}
         >
           <div className="flex flex-1 flex-col gap-3 px-[var(--panel-gutter)] py-4">
             {dashboard.isPending ? (
-              <ChartSkeleton variant="bar" height={240} />
+              <ChartSkeleton variant="bar" height={280} />
+            ) : leaderView === 'chart' ? (
+              <HorizontalBarChart
+                sourceKey={`usage-leader-${showUsersView ? 'user' : 'model'}-${params.days}-${leaderSort}`}
+                items={leaderBarItems}
+                stackedSeries={stackedSeries}
+                height={280}
+                showTableToggle={false}
+                ariaLabel={showUsersView ? t('users.title') : t('models.title')}
+                emptyText={t('empty')}
+                onItemClick={key => {
+                  setRunsOffset(0);
+                  if (showUsersView) onSelectUser(params.user === key ? '' : key);
+                  else onSelectModel(params.model === key ? '' : key);
+                }}
+              />
+            ) : (showUsersView ? sortedLeaders.length === 0 : sortedModels.length === 0) ? (
+              <div className="flex min-h-[280px] items-center justify-center">
+                <EmptyState compact title={t('empty')} />
+              </div>
             ) : (
-              <>
-                <HorizontalBarChart
-                  sourceKey={`usage-leader-${showUsersView ? 'user' : 'model'}-${params.days}-${leaderSort}`}
-                  items={leaderBarItems}
-                  stackedSeries={stackedSeries}
-                  ariaLabel={showUsersView ? t('users.title') : t('models.title')}
-                  emptyText={t('empty')}
-                  onItemClick={key => {
-                    setRunsOffset(0);
-                    if (showUsersView) onSelectUser(params.user === key ? '' : key);
-                    else onSelectModel(params.model === key ? '' : key);
-                  }}
-                />
-                {(showUsersView ? sortedLeaders.length > 0 : sortedModels.length > 0) && (
-                  <div className="max-h-[200px] overflow-auto">
-                    <Table aria-label={showUsersView ? t('users.tableLabel') : t('models.tableLabel')} className="text-xs">
-                      <THead>
-                        <tr>
-                          <Th>{showUsersView ? t('users.colName') : t('models.colName')}</Th>
-                          <Th align="right">{t('sort.runs')}</Th>
-                          <Th align="right">{t('sort.tokens')}</Th>
-                          <Th align="right">{t('metrics.cacheHit')}</Th>
-                          <Th align="right">{t('kpi.estimatedCost')}</Th>
-                        </tr>
-                      </THead>
-                      <TBody>
-                        {showUsersView ? sortedLeaders.map(u => (
-                          <Tr
-                            key={u.key}
-                            onClick={() => { setRunsOffset(0); onSelectUser(params.user === u.key ? '' : u.key); }}
-                            className="cursor-pointer"
-                          >
-                            <Td className="max-w-[180px] truncate">
-                              <span className="inline-flex items-center gap-1.5">
-                                <span>{actorLabel(u.actor_type, u.username)}</span>
-                                {u.actor_type !== 'human' && <Badge tone="info">{t('actors.systemBadge')}</Badge>}
-                              </span>
-                            </Td>
-                            <Td align="right" className="tabular-nums">{formatNumber(u.runs)}</Td>
-                            <Td align="right" className="tabular-nums">{formatCompactTokens(u.total_tokens)}</Td>
-                            <Td align="right" className="tabular-nums">{formatPct(u.cache_hit_ratio)}</Td>
-                            <Td align="right" className="tabular-nums">{formatCurrencyList(u.costs_by_currency) ?? '—'}</Td>
-                          </Tr>
-                        )) : sortedModels.map(m => (
-                          <Tr
-                            key={m.model}
-                            onClick={() => { setRunsOffset(0); onSelectModel(params.model === m.model ? '' : m.model); }}
-                            className="cursor-pointer"
-                          >
-                            <Td className="max-w-[180px] truncate font-mono">{m.model}</Td>
-                            <Td align="right" className="tabular-nums">{formatNumber(m.runs)}</Td>
-                            <Td align="right" className="tabular-nums">{formatCompactTokens(m.total_tokens)}</Td>
-                            <Td align="right" className="tabular-nums">{formatPct(m.cache_hit_ratio)}</Td>
-                            <Td align="right" className="tabular-nums">
-                              {m.cost?.total_cost != null ? formatCurrencyCost(m.cost.total_cost, m.cost.currency) : t(`pricingStatus.${m.pricing_status}`)}
-                            </Td>
-                          </Tr>
-                        ))}
-                      </TBody>
-                    </Table>
-                  </div>
-                )}
-              </>
+              <div className="max-h-[280px] overflow-auto">
+                <Table aria-label={showUsersView ? t('users.tableLabel') : t('models.tableLabel')} className="text-xs">
+                  <THead className="sticky top-0 z-10 bg-panel">
+                    <tr>
+                      <Th>{showUsersView ? t('users.colName') : t('models.colName')}</Th>
+                      <Th align="right">{t('sort.runs')}</Th>
+                      <Th align="right">{t('sort.tokens')}</Th>
+                      <Th align="right">{t('metrics.cacheHit')}</Th>
+                      <Th align="right">{t('kpi.estimatedCost')}</Th>
+                    </tr>
+                  </THead>
+                  <TBody>
+                    {showUsersView ? sortedLeaders.map(u => (
+                      <Tr
+                        key={u.key}
+                        onClick={() => { setRunsOffset(0); onSelectUser(params.user === u.key ? '' : u.key); }}
+                        className="cursor-pointer"
+                      >
+                        <Td className="max-w-[180px] truncate">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{actorLabel(u.actor_type, u.username)}</span>
+                            {u.actor_type !== 'human' && <Badge tone="info">{t('actors.systemBadge')}</Badge>}
+                          </span>
+                        </Td>
+                        <Td align="right" className="tabular-nums">{formatNumber(u.runs)}</Td>
+                        <Td align="right" className="tabular-nums">{formatCompactTokens(u.total_tokens)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(u.cache_hit_ratio)}</Td>
+                        <Td align="right" className="tabular-nums">{formatCurrencyList(u.costs_by_currency) ?? '—'}</Td>
+                      </Tr>
+                    )) : sortedModels.map(m => (
+                      <Tr
+                        key={m.model}
+                        onClick={() => { setRunsOffset(0); onSelectModel(params.model === m.model ? '' : m.model); }}
+                        className="cursor-pointer"
+                      >
+                        <Td className="max-w-[180px] truncate font-mono">{m.model}</Td>
+                        <Td align="right" className="tabular-nums">{formatNumber(m.runs)}</Td>
+                        <Td align="right" className="tabular-nums">{formatCompactTokens(m.total_tokens)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(m.cache_hit_ratio)}</Td>
+                        <Td align="right" className="tabular-nums">
+                          {m.cost?.total_cost != null ? formatCurrencyCost(m.cost.total_cost, m.cost.currency) : t(`pricingStatus.${m.pricing_status}`)}
+                        </Td>
+                      </Tr>
+                    ))}
+                  </TBody>
+                </Table>
+              </div>
             )}
           </div>
         </Panel>
@@ -616,7 +640,9 @@ export function TokenUsageTab({
             {dashboard.isPending ? (
               <ChartSkeleton variant="treemap" height={260} />
             ) : sankeyData.nodes.length === 0 ? (
-              <EmptyState compact title={t('empty')} />
+              <div className="flex min-h-[260px] items-center justify-center">
+                <EmptyState compact title={t('empty')} />
+              </div>
             ) : (
               <SankeyFlowChart
                 sourceKey={`usage-sankey-${params.days}-${params.kind}-${params.model}-${params.user}`}
@@ -712,7 +738,7 @@ export function TokenUsageTab({
           </div>
         ) : undefined}
       >
-        <div className="max-h-[440px] overflow-auto">
+        <div>
           {runs.isPending ? (
             <div className="px-[var(--panel-gutter)] py-4"><SkeletonRows rows={6} /></div>
           ) : runs.isError && !runs.data ? (
@@ -722,7 +748,7 @@ export function TokenUsageTab({
           ) : (
             <TableScroll>
               <Table aria-label={t('runs.title')} className="text-xs">
-                <THead className="sticky top-0 z-10 bg-panel">
+                <THead>
                   <tr>
                     <Th>{t('runs.colTarget')}</Th>
                     <Th>{t('runs.colKind')}</Th>

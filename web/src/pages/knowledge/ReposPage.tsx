@@ -1,11 +1,11 @@
-import { GitBranch, History, Info, Tag } from 'lucide-react';
+import { GitBranch, History, Info, MoreHorizontal, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, EmptyState, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
+import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, IconButton, PageHeader, PinnedPage, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { codeLink, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoSummary } from './api';
 import { RepoReason, repoTone, RowsSkeleton, useKnowledgeAccess } from './common';
 import { KnowledgeTabs } from './KnowledgeTabs';
@@ -174,8 +174,8 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
       <Td className={`${td} whitespace-nowrap text-right`}>{repo.last_synced_at ? <Ago at={repo.last_synced_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
       <Td className={`${td} font-mono text-xs`}><IndexedAt repo={repo} /></Td>
       {canManage && (
-        <Td className={td}>
-          <span className="flex flex-wrap gap-1.5">
+        <Td className={`${td} w-px whitespace-nowrap`}>
+          <span className="flex items-center gap-1">
             <Button
               size="sm"
               disabled={syncing || sync.isPending}
@@ -183,8 +183,18 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
             >
               {t('repos.syncNow')}
             </Button>
-            <Button size="sm" onClick={onEdit}>{t('repos.edit')}</Button>
-            <Button size="sm" variant="danger" onClick={onDelete}>{t('repos.delete.action')}</Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton tooltip={false} label={t('list.columns.actions')}>
+                  <MoreHorizontal size={15} aria-hidden />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={onEdit}>{t('repos.edit')}</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem tone="danger" onSelect={onDelete}>{t('repos.delete.action')}</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </span>
         </Td>
       )}
@@ -192,13 +202,14 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
   );
 }
 
-/** A non-admin sees only a source's name and status. */
+/** A non-admin sees a source's name, indexed version, status and a link to browse code. */
 function SummaryRow({ repo }: { repo: RepoSummary }) {
   const { t } = useTranslation('knowledge');
   return (
     <Tr>
       <Td className="py-2.5 font-semibold"><Link to={codeLink(repo.id, '', '')} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{repo.name}</Link></Td>
-      <Td className="w-[1%] whitespace-nowrap py-2.5 text-right">
+      <Td className="py-2.5 font-mono text-xs text-muted">{repo.indexed_version || <span className="font-sans text-dim">—</span>}</Td>
+      <Td className="w-[1%] whitespace-nowrap py-2.5">
         <Swap token={repo.status}>
           <StatusPill tone={repoTone[repo.status]}>
             <span className="inline-flex items-center gap-1">
@@ -207,6 +218,11 @@ function SummaryRow({ repo }: { repo: RepoSummary }) {
             </span>
           </StatusPill>
         </Swap>
+      </Td>
+      <Td className="w-[1%] whitespace-nowrap py-2.5 text-right">
+        <Link to={codeLink(repo.id, '', '')} className="motion-fast text-xs font-medium text-accent-fg no-underline transition-colors hover:underline">
+          {t('code.browse')}
+        </Link>
       </Td>
     </Tr>
   );
@@ -250,15 +266,15 @@ export function ReposPage() {
         ) : data.items.length === 0 ? (
           <EmptyState title={canManageRepos ? t('repos.empty') : t('repos.emptyNoAccess')} action={canManageRepos ? <Button variant="primary" onClick={add}>{t('repos.add')}</Button> : undefined} />
         ) : (
-          <Table className={full ? 'min-w-[900px]' : undefined}>
+          <Table>
             <THead>
               <Tr>
                 <Th className="text-left">{t('repos.columns.name')}</Th>
-                {full && <Th>{t('repos.columns.address')}</Th>}
-                <Th className={full ? undefined : 'w-[1%] whitespace-nowrap text-right'}>{t('repos.columns.status')}</Th>
+                {full ? <Th>{t('repos.columns.address')}</Th> : <Th>{t('repos.columns.commit')}</Th>}
+                <Th className={full ? undefined : 'w-[1%] whitespace-nowrap'}>{t('repos.columns.status')}</Th>
                 {full && <Th className="text-right">{t('repos.columns.lastSynced')}</Th>}
                 {full && <Th>{t('repos.columns.commit')}</Th>}
-                {full && <Th>{t('list.columns.actions')}</Th>}
+                {full ? <Th className="w-px whitespace-nowrap">{t('list.columns.actions')}</Th> : <Th className="w-[1%] whitespace-nowrap text-right"><span className="sr-only">{t('code.browse')}</span></Th>}
               </Tr>
             </THead>
             <TBody>

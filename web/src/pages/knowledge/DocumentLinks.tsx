@@ -2,7 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Panel, StatusPill } from '../../ui';
+import { StatusPill } from '../../ui';
 import type { Backlink, DocumentDetail, OutgoingLink } from './api';
 
 /** Longer lists start folded to this many entries. */
@@ -30,8 +30,9 @@ export function DocumentLinks({ doc }: { doc: DocumentDetail }) {
   const { links, backlinks } = doc;
   if (links.length === 0 && backlinks.length === 0) return null;
   return (
-    <Panel title={t('links.title')}>
-      <div className={`grid gap-x-8 gap-y-5 px-5 py-4 ${links.length > 0 && backlinks.length > 0 ? 'md:grid-cols-2' : ''}`}>
+    <section aria-label={t('links.title')} className="mt-6 border-t border-line pt-4">
+      <h2 className="mb-2.5 text-xs font-semibold text-muted">{t('links.title')}</h2>
+      <div className={`grid gap-x-8 gap-y-4 ${links.length > 0 && backlinks.length > 0 ? 'md:grid-cols-2' : ''}`}>
         {links.length > 0 && (
           <LinkList title={t('links.outgoing')} items={links.map((link, index) => <OutgoingItem key={index} link={link} />)} />
         )}
@@ -39,7 +40,7 @@ export function DocumentLinks({ doc }: { doc: DocumentDetail }) {
           <LinkList title={t('links.incoming')} items={backlinks.map(link => <BacklinkItem key={link.document.id} link={link} />)} />
         )}
       </div>
-    </Panel>
+    </section>
   );
 }
 

@@ -1,11 +1,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
-  HorizontalBarChart, IconButton, MatrixHeatmapChart, Panel, TrendComboChart,
+  HorizontalBarChart, MatrixHeatmapChart, Segmented, TrendComboChart,
   type HorizontalBarItem, type MatrixHeatmapCell, type Tone, type TrendSeries,
 } from '../../ui';
 import type { AuditRange, AuditRow } from './api';
@@ -207,6 +206,30 @@ export function useAuditSummary(params: { actor: string; action: string; range: 
   });
 }
 
+export function useAuditSummaryAvailable({
+  actor,
+  action,
+  range,
+  rows,
+  total,
+}: {
+  actor: string;
+  action: string;
+  range: AuditRange;
+  rows: AuditRow[];
+  total: number;
+}): boolean {
+  const effectiveRange: AuditSummaryRange = range === 'all' ? '30d' : range;
+  const query = useAuditSummary({ actor, action, range });
+  const isNotFound = query.error instanceof ApiError && query.error.status === 404;
+  const fallback = useMemo(
+    () => (isNotFound ? deriveAuditSummaryFromRows(rows, total, effectiveRange) : null),
+    [effectiveRange, isNotFound, rows, total],
+  );
+  const summary = query.data ?? fallback;
+  return Boolean(summary && summary.buckets.some(b => b.total > 0));
+}
+
 export function AuditCharts({
   actor,
   action,
@@ -225,7 +248,7 @@ export function AuditCharts({
   onSelectAction: (value: string) => void;
 }) {
   const { t } = useTranslation('audit');
-  const [open, setOpen] = useState(false);
+  const [heatView, setHeatView] = useState<'activity' | 'matrix'>('activity');
   const effectiveRange: AuditSummaryRange = range === 'all' ? '30d' : range;
   const query = useAuditSummary({ actor, action, range });
   const isNotFound = query.error instanceof ApiError && query.error.status === 404;
@@ -265,13 +288,13 @@ export function AuditCharts({
   }, [summary, t]);
 
   const actorItems = useMemo<HorizontalBarItem[]>(
-    () => (summary?.actors ?? []).map(item => ({ key: item.key, label: item.key, value: item.count, tone: 'accent' })),
+    () => (summary?.actors ?? []).slice(0, 6).map(item => ({ key: item.key, label: item.key, value: item.count, tone: 'accent' })),
     [summary],
   );
 
   const actionItems = useMemo<HorizontalBarItem[]>(
     () =>
-      (summary?.actions ?? []).map(item => ({
+      (summary?.actions ?? []).slice(0, 6).map(item => ({
         key: item.key,
         label: t(`actions.${item.key.replaceAll('.', '_')}`, { defaultValue: item.key }),
         value: item.count,
@@ -282,7 +305,7 @@ export function AuditCharts({
   );
 
   const sourceItems = useMemo<HorizontalBarItem[]>(
-    () => (summary?.sources ?? []).map(item => ({ key: item.key, label: item.key, value: item.count, tone: 'neutral' })),
+    () => (summary?.sources ?? []).slice(0, 6).map(item => ({ key: item.key, label: item.key, value: item.count, tone: 'neutral' })),
     [summary],
   );
 
@@ -327,103 +350,103 @@ export function AuditCharts({
   if (isNotFound && fallback) captionParts.push(t('summary.localFallback'));
   if (summary.truncated) captionParts.push(t('summary.truncated', { total: formatNumber(summary.total) }));
 
+  const maxBarRows = Math.max(actorItems.length, actionItems.length, sourceItems.length, 1);
+  const barHeight = Math.max(120, maxBarRows * 26 + 24);
+  const hasActivity = activityCells.length > 0;
+  const hasMatrix = Boolean(actorModuleMatrix);
+  const activeHeat: 'activity' | 'matrix' =
+    heatView === 'matrix' && hasMatrix ? 'matrix' : hasActivity ? 'activity' : 'matrix';
+
   return (
-    <Panel
-      title={(
-        <span className="flex flex-wrap items-center gap-2">
-          <span>{t('summary.title')}</span>
-          {captionParts.length > 0 && (
-            <span className="text-[11px] font-normal text-dim">{captionParts.join(' · ')}</span>
-          )}
-        </span>
+    <div className="@container flex flex-col gap-4 border-b border-line px-[var(--panel-gutter)] py-4">
+      {captionParts.length > 0 && (
+        <p className="m-0 text-[11px] text-dim">{captionParts.join(' · ')}</p>
       )}
-      actions={(
-        <IconButton
-          size="sm"
-          label={t(open ? 'summary.collapse' : 'summary.expand')}
-          aria-expanded={open}
-          onClick={() => setOpen(v => !v)}
-        >
-          {open ? <ChevronUp size={15} aria-hidden /> : <ChevronDown size={15} aria-hidden />}
-        </IconButton>
-      )}
-    >
-      {open && (
-        <div className="@container flex flex-col gap-4 px-[var(--panel-gutter)] py-4">
-          <TrendComboChart
-            sourceKey={`audit-trend-${effectiveRange}-${actor}-${action}`}
-            dates={dates}
-            series={series}
-            height={190}
-            ariaLabel={t('summary.histogramTitle')}
-            title={t('summary.histogramTitle')}
-            emptyText={t('summary.empty')}
-          />
-          <div className={`grid gap-4 ${sourceItems.length > 0 ? '@3xl:grid-cols-3 @lg:grid-cols-2' : '@lg:grid-cols-2'}`}>
+      <TrendComboChart
+        sourceKey={`audit-trend-${effectiveRange}-${actor}-${action}`}
+        dates={dates}
+        series={series}
+        height={180}
+        ariaLabel={t('summary.histogramTitle')}
+        title={t('summary.histogramTitle')}
+        emptyText={t('summary.empty')}
+      />
+      <div className={`grid gap-4 ${sourceItems.length > 0 ? '@lg:grid-cols-2 @3xl:grid-cols-3' : '@lg:grid-cols-2'}`}>
+        <HorizontalBarChart
+          sourceKey={`audit-actors-${effectiveRange}-${actor}-${action}`}
+          items={actorItems}
+          height={barHeight}
+          ariaLabel={t('summary.topActors')}
+          title={t('summary.topActors')}
+          hint={t('summary.clickToFilter')}
+          onItemClick={onSelectActor}
+        />
+        <HorizontalBarChart
+          sourceKey={`audit-actions-${effectiveRange}-${actor}-${action}`}
+          items={actionItems}
+          height={barHeight}
+          ariaLabel={t('summary.topActions')}
+          title={t('summary.topActions')}
+          hint={t('summary.clickToFilter')}
+          onItemClick={onSelectAction}
+        />
+        {sourceItems.length > 0 && (
+          <div className="@lg:col-span-2 @3xl:col-span-1">
             <HorizontalBarChart
-              sourceKey={`audit-actors-${effectiveRange}-${actor}-${action}`}
-              items={actorItems}
-              ariaLabel={t('summary.topActors')}
-              title={t('summary.topActors')}
-              hint={t('summary.clickToFilter')}
-              onItemClick={onSelectActor}
+              sourceKey={`audit-sources-${effectiveRange}-${actor}-${action}`}
+              items={sourceItems}
+              height={barHeight}
+              ariaLabel={t('summary.topSources')}
+              title={t('summary.topSources')}
             />
-            <HorizontalBarChart
-              sourceKey={`audit-actions-${effectiveRange}-${actor}-${action}`}
-              items={actionItems}
-              ariaLabel={t('summary.topActions')}
-              title={t('summary.topActions')}
-              hint={t('summary.clickToFilter')}
-              onItemClick={onSelectAction}
-            />
-            {sourceItems.length > 0 && (
-              <HorizontalBarChart
-                sourceKey={`audit-sources-${effectiveRange}-${actor}-${action}`}
-                items={sourceItems}
-                ariaLabel={t('summary.topSources')}
-                title={t('summary.topSources')}
-              />
-            )}
           </div>
-          {(activityCells.length > 0 || actorModuleMatrix) && (
-            <div className="grid gap-4 border-t border-panel-2 pt-3 @3xl:grid-cols-2">
-              {activityCells.length > 0 && (
-                <div className={!actorModuleMatrix ? '@3xl:col-span-2' : ''}>
-                  <MatrixHeatmapChart
-                    sourceKey={`audit-activity-heat-${effectiveRange}-${actor}-${action}`}
-                    title={t('summary.activityHeatmap')}
-                    ariaLabel={t('summary.activityHeatmap')}
-                    xLabels={hourLabels}
-                    yLabels={dayLabels}
-                    cells={activityCells}
-                    mode="continuous"
-                    height={240}
-                  />
-                </div>
-              )}
-              {actorModuleMatrix && (
-                <div className={activityCells.length === 0 ? '@3xl:col-span-2' : ''}>
-                  <MatrixHeatmapChart
-                    sourceKey={`audit-actor-module-${effectiveRange}-${actor}-${action}`}
-                    title={t('summary.actorModuleMatrix')}
-                    ariaLabel={t('summary.actorModuleMatrix')}
-                    xLabels={actorModuleMatrix.xLabels}
-                    yLabels={actorModuleMatrix.yLabels}
-                    cells={actorModuleMatrix.cells}
-                    mode="continuous"
-                    showValues
-                    height={Math.max(200, actorModuleMatrix.yLabels.length * 28 + 84)}
-                    onCellClick={(_x, y) => {
-                      const pickedActor = actorModuleMatrix.yLabels[y];
-                      if (pickedActor) onSelectActor(pickedActor);
-                    }}
-                  />
-                </div>
-              )}
-            </div>
+        )}
+      </div>
+      {(hasActivity || hasMatrix) && (
+        <div className="flex flex-col gap-2.5 border-t border-panel-2 pt-3">
+          {hasActivity && hasMatrix && (
+            <Segmented
+              size="sm"
+              label={t('summary.title')}
+              value={activeHeat}
+              onChange={v => setHeatView(v as 'activity' | 'matrix')}
+              options={[
+                { value: 'activity', label: t('summary.activityHeatmap') },
+                { value: 'matrix', label: t('summary.actorModuleMatrix') },
+              ]}
+            />
+          )}
+          {activeHeat === 'activity' && hasActivity && (
+            <MatrixHeatmapChart
+              sourceKey={`audit-activity-heat-${effectiveRange}-${actor}-${action}`}
+              title={hasMatrix ? undefined : t('summary.activityHeatmap')}
+              ariaLabel={t('summary.activityHeatmap')}
+              xLabels={hourLabels}
+              yLabels={dayLabels}
+              cells={activityCells}
+              mode="continuous"
+              height={220}
+            />
+          )}
+          {activeHeat === 'matrix' && actorModuleMatrix && (
+            <MatrixHeatmapChart
+              sourceKey={`audit-actor-module-${effectiveRange}-${actor}-${action}`}
+              title={hasActivity ? undefined : t('summary.actorModuleMatrix')}
+              ariaLabel={t('summary.actorModuleMatrix')}
+              xLabels={actorModuleMatrix.xLabels}
+              yLabels={actorModuleMatrix.yLabels}
+              cells={actorModuleMatrix.cells}
+              mode="continuous"
+              showValues
+              height={Math.min(240, Math.max(116, actorModuleMatrix.yLabels.length * 32 + 72))}
+              onCellClick={(_x, y) => {
+                const pickedActor = actorModuleMatrix.yLabels[y];
+                if (pickedActor) onSelectActor(pickedActor);
+              }}
+            />
           )}
         </div>
       )}
-    </Panel>
+    </div>
   );
 }

@@ -190,15 +190,17 @@ export function PageArtifactCard({ receipt }: { receipt: PageReceipt }) {
 export function PageArtifactList({ pages }: { pages: PageReceipt[] }) {
   if (pages.length === 0) return null;
   return (
-    <div
-      className={cx(
-        'grid gap-3',
-        pages.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 max-w-[560px]',
-      )}
-    >
-      {pages.map(receipt => (
-        <PageArtifactCard key={`${receipt.page_id}-${receipt.version}`} receipt={receipt} />
-      ))}
+    <div className="@container">
+      <div
+        className={cx(
+          'grid gap-3',
+          pages.length > 1 ? 'grid-cols-1 items-start @min-[34rem]:grid-cols-2' : 'grid-cols-1 max-w-[560px]',
+        )}
+      >
+        {pages.map(receipt => (
+          <PageArtifactCard key={`${receipt.page_id}-${receipt.version}`} receipt={receipt} />
+        ))}
+      </div>
     </div>
   );
 }

@@ -149,48 +149,47 @@ export function DocumentPage() {
           </div>
         )}
         {/* Document metadata: facts about this file, not explanation. */}
-        <p className="mb-3 break-words border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
-          {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="break-all font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
+        <p className="mb-3 break-words border-b border-panel-2 pb-2.5 text-xs leading-5 text-muted">
+          {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="break-all font-mono">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
         </p>
         <div className={comparing && report && pinned ? 'grid gap-5 @min-[820px]/case:grid-cols-[minmax(0,1fr)_minmax(18rem,38%)]' : undefined}>
           {comparing && report && pinned && data.incident_id != null && (
             <CaseComparison report={report} version={pinned} onChange={compare}
               returnState={{ ...state, caseDocument: data.id, caseSearch: search }} />
           )}
-          <div className="min-w-0"><DocumentBody doc={data} target={stale ? undefined : target} /></div>
+          <div className={`min-w-0 ${comparing && report && pinned ? '' : 'max-w-[68rem]'}`}><DocumentBody doc={data} target={stale ? undefined : target} /></div>
         </div>
+        <DocumentLinks key={data.id} doc={data} />
       </Panel>
-      <DocumentLinks key={data.id} doc={data} />
       {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}
       {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate(list)} />}
     </Page>
   );
 }
 
-/** The document's attributes in one line; an unset one is a faint dash. */
+/** The document's set attributes in one compact line (unset fields are omitted). */
 function Attributes({ doc, onEdit }: { doc: KnowledgeDocument; onEdit?: () => void }) {
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
-  const none = <span className="text-dim">—</span>;
   const items = [
-    { key: 'service', value: doc.service || none },
-    { key: 'environment', value: doc.environment || none },
+    ...(doc.service ? [{ key: 'service', value: doc.service }] : []),
+    ...(doc.environment ? [{ key: 'environment', value: doc.environment }] : []),
     { key: 'type', value: t(`type.${doc.type}`) },
-    { key: 'owner', value: doc.owner || none },
-    {
+    ...(doc.owner ? [{ key: 'owner', value: doc.owner }] : []),
+    ...(doc.verified_at ? [{
       key: 'verified_at',
-      value: doc.verified_at ? (
+      value: (
         <span className="inline-flex items-center gap-1.5">
           {date.calendarDay(doc.verified_at)}
           {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
         </span>
-      ) : none,
-    },
+      ),
+    }] : []),
   ];
   return (
     // The button keeps the top right corner however the attributes wrap.
-    <div className="mb-2 flex items-start justify-between gap-3">
-      <dl className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] leading-5">
+    <div className="mb-1.5 flex items-center justify-between gap-3">
+      <dl className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5">
         {items.map(item => (
           <div key={item.key} className="flex items-center gap-1.5">
             <dt className="text-dim">{t(`attrs.${item.key}`)}</dt>

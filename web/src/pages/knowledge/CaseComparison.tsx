@@ -30,7 +30,7 @@ export function CaseComparison({ report, version, onChange, returnState }: {
   const path = `/reports/${report.id}/v/${version}`;
   return (
     <aside aria-label={t('document.compareSource')}
-      className="ui-reveal min-w-0 space-y-3 self-start border-b border-line pb-4 text-[13px] leading-5 @min-[820px]/case:col-start-2 @min-[820px]/case:row-start-1 @min-[820px]/case:border-b-0 @min-[820px]/case:border-s @min-[820px]/case:ps-5">
+      className="ui-reveal min-w-0 space-y-3 self-start border-b border-line pb-4 text-[13px] leading-5 @min-[820px]/case:sticky @min-[820px]/case:top-4 @min-[820px]/case:col-start-2 @min-[820px]/case:row-start-1 @min-[820px]/case:border-b-0 @min-[820px]/case:border-s @min-[820px]/case:ps-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-sm font-semibold">{t('document.sourceSnapshot')}</h2>
         <ReportVersionSelect latest={report.current_version} value={version} label={tr('detail.versionLabel')}

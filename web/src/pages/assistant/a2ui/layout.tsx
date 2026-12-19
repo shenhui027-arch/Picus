@@ -40,7 +40,7 @@ export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: 
   } as CSSProperties;
   return (
     <div className="@container">
-      <div className="picus-a2ui-grid grid gap-3 [grid-template-columns:var(--picus-cols)] @max-[30rem]:grid-cols-1" style={style}>
+      <div className={`picus-a2ui-grid grid gap-3 [grid-template-columns:var(--picus-cols)] @max-[30rem]:grid-cols-1 ${mode === 'compact' ? '' : 'items-start'}`} style={style}>
         {kids}
       </div>
     </div>

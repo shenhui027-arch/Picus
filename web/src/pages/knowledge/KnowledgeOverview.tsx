@@ -54,7 +54,7 @@ const typeShade: Record<DocType, string> = {
   case: 'color-mix(in srgb, var(--color-accent) 44%, var(--color-panel))',
   manual: 'color-mix(in srgb, var(--color-accent) 24%, var(--color-panel))',
 };
-const recentCount = 8;
+const recentCount = 6;
 
 type ChartMode = 'cumulative' | 'daily';
 type WindowDays = 14 | 30 | 90;
@@ -205,18 +205,19 @@ export function KnowledgeOverview() {
         title={t('hubTitle')}
         actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
       />
-      <KnowledgeTabs activeTab="overview" />
-
-      <form onSubmit={search} role="search" className="group relative">
-        <Search size={17} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-dim transition-colors group-focus-within:text-accent-text" />
-        <input
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder={t('overview.searchPlaceholder')}
-          aria-label={t('tabs.search')}
-          className="motion-fast h-11 w-full rounded-[var(--radius-panel)] border border-line bg-panel pl-11 pr-4 text-sm text-fg transition-[border-color,box-shadow] placeholder:text-dim focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20"
-        />
-      </form>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <KnowledgeTabs activeTab="overview" />
+        <form onSubmit={search} role="search" className="group relative ml-auto w-full sm:w-[280px]">
+          <Search size={15} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim transition-colors group-focus-within:text-accent-text" />
+          <input
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder={t('overview.searchPlaceholder')}
+            aria-label={t('tabs.search')}
+            className="motion-fast h-8 w-full rounded-[var(--picus-radius)] border border-line bg-panel pl-9 pr-3 text-[13px] text-fg transition-[border-color,box-shadow] placeholder:text-dim focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20"
+          />
+        </form>
+      </div>
 
       <div className="overview-page">
         <div className="overview-modules" data-count="4">
@@ -302,7 +303,23 @@ export function KnowledgeOverview() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {!stats.isPending && !repos.isPending && !stats.isError && !repos.isError && docs === 0 && repoItems.length === 0 ? (
+        <Panel>
+          <EmptyState
+            title={t('overview.docsEmpty')}
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {canImport && <Button variant="primary" size="sm" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
+                <Link to="/knowledge?tab=repos" className="inline-flex h-8 items-center rounded-[var(--picus-radius)] border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-panel-2">
+                  {t('overview.connectRepo')}
+                </Link>
+              </div>
+            }
+          />
+        </Panel>
+      ) : (
+      <>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
         <Panel
           className="lg:col-span-2"
           title={t('overview.trendTitle')}
@@ -357,8 +374,8 @@ export function KnowledgeOverview() {
           </div>
         </Panel>
 
-        <Panel title={t('overview.indexHealth')} className="flex flex-col">
-          <div className="flex flex-1 flex-col justify-between gap-4 p-3.5">
+        <Panel title={t('overview.indexHealth')}>
+          <div className="flex flex-col gap-4 p-3.5">
             <div className="flex flex-col gap-3">
               {index.isPending ? (
                 <SkeletonRows rows={2} />
@@ -429,7 +446,7 @@ export function KnowledgeOverview() {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
         <Panel
           className="lg:col-span-7"
           title={t('overview.recent')}
@@ -619,30 +636,37 @@ export function KnowledgeOverview() {
         </Panel>
       </div>
 
-      {(recent.data?.items.length ?? 0) > 0 || repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.keys(r.graph.stats.languages).length > 0) ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {(recent.data?.items.length ?? 0) > 0 && (
-            <Panel
-              title={t('overview.reuseFlowTitle')}
-              className={repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0)) ? '' : 'lg:col-span-2'}
-            >
-              <div className="p-3">
-                <KnowledgeFlowSankey docs={recent.data!.items} totalDocs={recent.data!.total} />
-              </div>
-            </Panel>
-          )}
-          {repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0)) && (
-            <Panel
-              title={t('overview.languageDist')}
-              className={(recent.data?.items.length ?? 0) > 0 ? '' : 'lg:col-span-2'}
-            >
-              <div className="p-3">
-                <RepoLanguageTreemap repos={repoItems} />
-              </div>
-            </Panel>
-          )}
-        </div>
-      ) : null}
+      {(() => {
+        const hasRecent = (recent.data?.items.length ?? 0) > 0;
+        const hasLangSymbols = repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0));
+        if (!hasRecent && !hasLangSymbols) return null;
+        return (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+            {hasRecent && (
+              <Panel
+                title={t('overview.reuseFlowTitle')}
+                className={hasLangSymbols ? '' : 'lg:col-span-2'}
+              >
+                <div className="p-3">
+                  <KnowledgeFlowSankey docs={recent.data!.items} totalDocs={recent.data!.total} />
+                </div>
+              </Panel>
+            )}
+            {hasLangSymbols && (
+              <Panel
+                title={t('overview.languageDist')}
+                className={hasRecent ? '' : 'lg:col-span-2'}
+              >
+                <div className="p-3">
+                  <RepoLanguageTreemap repos={repoItems} />
+                </div>
+              </Panel>
+            )}
+          </div>
+        );
+      })()}
+      </>
+      )}
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
     </Page>

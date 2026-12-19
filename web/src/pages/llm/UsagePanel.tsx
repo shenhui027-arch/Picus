@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { buttonClass, EmptyState, Panel, SkeletonRows } from '../../ui';
+import { buttonClass } from '../../ui';
 import { useLlmUsage } from './api';
 
 function formatCompactTokens(value: number): string {
@@ -31,32 +31,28 @@ export function UsagePanel({ isAdmin: _isAdmin }: { isAdmin: boolean }) {
   const totalTokens = totals ? totals.input + totals.cache_read + totals.cache_write + totals.output + totals.thinking : null;
 
   return (
-    <Panel
-      title={t('usage.summaryTitle')}
-      actions={(
-        <Link to="/usage" className={buttonClass({ size: 'sm', variant: 'secondary' })}>
-          <span>{t('usage.openDashboard')}</span>
-          <ArrowRight size={14} aria-hidden />
-        </Link>
-      )}
+    <section
+      aria-label={t('usage.summaryTitle')}
+      className="flex min-h-[44px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[var(--radius-panel)] border border-line bg-panel px-[var(--panel-gutter)] py-2"
     >
-      <div className="px-[var(--panel-gutter)] py-3">
-        {usage.isPending && <SkeletonRows rows={1} label={t('usage.loading')} />}
-        {usage.isError && !data && (
-          <EmptyState compact title={t('usage.failed')}>
-            {usage.error.message}
-          </EmptyState>
-        )}
-        {data && (
-          <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-            <SummaryStat label={t('usage.kpi.tokens')} value={totalTokens === null ? '—' : formatCompactTokens(totalTokens)} />
-            <SummaryStat label={t('usage.kpi.cacheHit')} value={formatPct(data.totals.cache_hit_ratio)} />
-            <SummaryStat label={t('usage.kpi.calls')} value={formatNumber(data.totals.calls)} />
-            <SummaryStat label={t('usage.kpi.errorsRetries')} value={`${formatNumber(data.totals.errors)} / ${formatNumber(data.totals.retries)}`} />
-          </div>
-        )}
-      </div>
-    </Panel>
+      <span className="shrink-0 text-[13px] font-semibold text-fg">{t('usage.summaryTitle')}</span>
+      {usage.isPending && <span aria-hidden className="ui-skeleton h-3.5 w-48 rounded" />}
+      {usage.isError && !data && (
+        <span role="alert" className="text-xs text-bad-text">{t('usage.failed')}: {usage.error.message}</span>
+      )}
+      {data && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+          <SummaryStat label={t('usage.kpi.tokens')} value={totalTokens === null ? '—' : formatCompactTokens(totalTokens)} />
+          <SummaryStat label={t('usage.kpi.cacheHit')} value={formatPct(data.totals.cache_hit_ratio)} />
+          <SummaryStat label={t('usage.kpi.calls')} value={formatNumber(data.totals.calls)} />
+          <SummaryStat label={t('usage.kpi.errorsRetries')} value={`${formatNumber(data.totals.errors)} / ${formatNumber(data.totals.retries)}`} />
+        </div>
+      )}
+      <Link to="/usage" className={`${buttonClass({ size: 'sm', variant: 'ghost' })} ml-auto shrink-0`}>
+        <span>{t('usage.openDashboard')}</span>
+        <ArrowRight size={14} aria-hidden />
+      </Link>
+    </section>
   );
 }
 

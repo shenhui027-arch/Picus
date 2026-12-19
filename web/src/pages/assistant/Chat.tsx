@@ -699,8 +699,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   let body;
   if (id !== undefined && messages.length === 0) {
     if (detail.isPending) body = <div className="pt-8"><SkeletonRows rows={4} label={t('page.loading')} /></div>;
-    else if (notFound) body = <EmptyState icon={<MessageSquareOff size={20} />} title={t('page.notFound')} action={<Button size="sm" onClick={startNew}>{t('newConversation')}</Button>} />;
-    else if (detail.isError) body = <EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('page.loadFailed', { error: detail.error.message })} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
+    else if (notFound) body = <div className="my-auto"><EmptyState icon={<MessageSquareOff size={20} />} title={t('page.notFound')} action={<Button size="sm" onClick={startNew}>{t('newConversation')}</Button>} /></div>;
+    else if (detail.isError) body = <div className="my-auto"><EmptyState tone="bad" icon={<AlertTriangle size={20} />} title={t('page.loadFailed', { error: detail.error.message })} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} /></div>;
     else body = <Welcome onPick={pick} missing={missing} isAdmin={isAdmin} variant={variant} />;
   } else if (id === undefined && messages.length === 0) {
     // The same moment as above: the welcome does not flash back while the first message is being set up.
@@ -747,7 +747,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           onBeforeDelete: () => working && stop(),
           compactNow,
           compacting: compact.isPending,
-          contextToggle: (
+          contextToggle: unavailable ? null : (
             <IconButton
               label={t(contextOpen ? 'context.close' : 'context.open')}
               aria-expanded={contextOpen}
@@ -782,7 +782,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           </Tooltip>
         </div>
         {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
-        {!unavailable && (
+        {!unavailable && !(missing && messages.length === 0) && (
           <div ref={composerRef} className="assistant-controls">
             {detail.data?.conversation.role_cap === 'viewer' && (
               <p className={`${note} flex items-center gap-1.5 pb-1.5 text-xs text-dim`}>

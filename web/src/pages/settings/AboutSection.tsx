@@ -14,23 +14,37 @@ export function AboutSection() {
         <EmptyState compact tone="bad" title={t('failed')} action={<Button size="sm" disabled={info.isFetching} onClick={() => void info.refetch()}>{t('retry')}</Button>}>{info.error.message}</EmptyState>
       )}
       {info.data && (
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-6 gap-y-2 px-[var(--panel-gutter)] py-3.5 text-[13px]">
-          <dt className="text-muted">{t('product')}</dt><dd>{info.data.name}</dd>
-          <dt className="text-muted">{t('version')}</dt>
-          <dd className="font-mono text-xs leading-[22px]">
-            {info.data.version?.trim() || <span className="font-sans text-muted">{t('unknown')}</span>}
-          </dd>
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-[var(--panel-gutter)] py-4 text-[13px] sm:grid-cols-2">
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-xs text-muted">{t('product')}</dt>
+            <dd className="m-0 font-medium text-fg">{info.data.name}</dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-xs text-muted">{t('site')}</dt>
+            <dd className="m-0 text-fg">{info.data.site.name?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-xs text-muted">{t('version')}</dt>
+            <dd className="m-0 font-mono text-xs leading-[22px] text-fg">
+              {info.data.version?.trim() || <span className="font-sans text-muted">{t('unknown')}</span>}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-xs text-muted">{t('timezone')}</dt>
+            <dd className="m-0 text-fg">{info.data.site.timezone?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
+          </div>
           {'build' in info.data && (
-            <>
-              <dt className="text-muted">{t('build')}</dt>
-              <dd className="font-mono text-xs leading-[22px]">
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-xs text-muted">{t('build')}</dt>
+              <dd className="m-0 font-mono text-xs leading-[22px] text-fg">
                 {buildLabel(info.data.build) || <span className="font-sans text-muted">{t('buildUnknown')}</span>}
               </dd>
-            </>
+            </div>
           )}
-          <dt className="text-muted">{t('site')}</dt><dd>{info.data.site.name?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
-          <dt className="text-muted">{t('timezone')}</dt><dd>{info.data.site.timezone?.trim() || <span className="text-muted">{t('notSet')}</span>}</dd>
-          <dt className="text-muted">{t('siteTime')}</dt><dd>{formatDateTime(new Date(), info.data.site.timezone)}</dd>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-xs text-muted">{t('siteTime')}</dt>
+            <dd className="m-0 tabular-nums text-fg">{formatDateTime(new Date(), info.data.site.timezone)}</dd>
+          </div>
         </dl>
       )}
     </Panel>

@@ -45,8 +45,16 @@ export function VendorProfiles() {
     <>
       <Panel
         title={<span className="inline-flex items-center gap-2">{t('profiles.title')}<span className="font-normal tabular-nums text-dim">{profiles.data?.length ?? ''}</span></span>}
+        scrollHeight="md"
         actions={(
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center gap-2">
+            <SearchBox
+              label={t('profiles.search')}
+              value={query}
+              onChange={setQuery}
+              placeholder={t('profiles.search')}
+              className="w-44 max-w-full sm:w-52"
+            />
             <Button size="sm" aria-pressed={trying} onClick={() => { setTrying(v => !v); setLanded(null); }}><FlaskConical size={14} aria-hidden />{t('try.title')}</Button>
             {canEdit && <Button size="sm" onClick={() => openProfiles({ profile: undefined, probe: undefined })}><Plus size={14} aria-hidden />{t('profiles.new')}</Button>}
           </span>
@@ -57,20 +65,11 @@ export function VendorProfiles() {
             <ProfileTry entryKey={genericProfile} value={{ name: genericProfile }} onResult={setLanded} />
           </div>
         )}
-        <div className="border-b border-panel-2 px-4 py-2.5">
-          <SearchBox
-            label={t('profiles.search')}
-            value={query}
-            onChange={setQuery}
-            placeholder={t('profiles.search')}
-            className="max-w-[320px]"
-          />
-        </div>
         {profiles.isPending && <SkeletonRows rows={4} className="p-1" />}
-        {profiles.isError && !profiles.data && <EmptyState tone="bad" title={t('profiles.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('retry')}</Button>}>{profiles.error.message}</EmptyState>}
+        {profiles.isError && !profiles.data && <EmptyState compact tone="bad" title={t('profiles.failed')} action={<Button size="sm" onClick={() => void profiles.refetch()}>{t('retry')}</Button>}>{profiles.error.message}</EmptyState>}
         {profiles.data && (
           <div role="table" aria-label={t('profiles.title')} className="text-[13px]">
-            <div role="row" className="hidden grid-cols-[minmax(150px,1.1fr)_minmax(120px,0.9fr)_minmax(0,2.2fr)_110px] gap-3 border-b border-panel-2 px-4 py-2 text-xs text-dim md:grid">
+            <div role="row" className="sticky top-0 z-10 hidden grid-cols-[minmax(150px,1.1fr)_minmax(120px,0.9fr)_minmax(0,2.2fr)_110px] gap-3 border-b border-panel-2 bg-panel px-4 py-2 text-xs text-dim md:grid">
               <span role="columnheader">{t('profiles.colVendor')}</span><span role="columnheader">{t('profiles.colType')}</span>
               <span role="columnheader">{t('profiles.colMatch')}</span><span role="columnheader">{t('profiles.colSource')}</span>
             </div>

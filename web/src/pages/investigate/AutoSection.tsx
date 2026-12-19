@@ -9,18 +9,22 @@ import { useInvestigationSettings, useSaveInvestigationSettings, type Investigat
 const levels = ['P1', 'P2', 'P3', 'P4'];
 
 /** Whether investigations can use a model or will run with algorithmic evidence only. */
-function ModelStatus({ admin }: { admin: boolean }) {
-  const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
+function useInvestigationModelState() {
   const models = useChatModels(); // only usable models: a default that is disabled is not found
-  if (models.isPending) return null;
-  if (models.isError) {
-    return (
-      <BlockError message={t('modelUnknown')} retryLabel={t('retry')} onRetry={() => void models.refetch()} className="px-0 py-2" />
-    );
-  }
+  if (models.isPending) return { state: 'loading' as const, models };
+  if (models.isError) return { state: 'error' as const, models };
   const id = models.data.defaults.investigation;
   const model = id === null ? undefined : models.data.items.find(item => item.id === id);
-  if (model) return <p className="m-0 text-[13px] text-muted">{t('modelOk', { name: model.name })}</p>;
+  return model ? { state: 'ok' as const, name: model.name, models } : { state: 'missing' as const, models };
+}
+
+function ModelWarning({ state, admin, onRetry }: { state: 'error' | 'missing'; admin: boolean; onRetry: () => void }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
+  if (state === 'error') {
+    return (
+      <BlockError message={t('modelUnknown')} retryLabel={t('retry')} onRetry={onRetry} className="px-0 py-2" />
+    );
+  }
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5">
       <p className="m-0 font-semibold text-warn">{t('modelMissing')}</p>
@@ -83,67 +87,73 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         />
       </fieldset>
 
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={concurrentID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('concurrent')}<InfoTip>{t('concurrentHint')}</InfoTip></label>
-        <div className="w-24">
-          <Input
-            id={concurrentID}
-            type="number"
-            min={1}
-            max={8}
-            step={1}
-            value={concurrent}
-            disabled={!admin}
-            onChange={event => { setDone(false); setConcurrent(event.target.value); }}
-            aria-invalid={!validLimit || undefined}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={perHourID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('perHour')}<InfoTip>{t('perHourHint')}</InfoTip></label>
-        <div className="w-24">
-          <Input
-            id={perHourID}
-            type="number"
-            min={1}
-            max={100}
-            step={1}
-            value={perHour}
-            disabled={!admin}
-            onChange={event => { setDone(false); setPerHour(event.target.value); }}
-            aria-invalid={!validHourly || undefined}
-          />
-        </div>
-        <div className="flex items-center gap-2 pt-0.5 text-xs tabular-nums text-muted">
-          <div
-            role="progressbar" aria-label={t('usedThisHour', { used, max: saved.max_per_hour })} aria-valuemin={0} aria-valuemax={saved.max_per_hour} aria-valuenow={Math.min(used, saved.max_per_hour)}
-            className="h-1.5 w-32 overflow-hidden rounded-full bg-panel-2"
-          >
-            <div className={`h-full rounded-full ${used >= saved.max_per_hour ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(100, (used / saved.max_per_hour) * 100)}%` }} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={concurrentID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('concurrent')}<InfoTip>{t('concurrentHint')}</InfoTip></label>
+          <div className="w-24">
+            <Input
+              id={concurrentID}
+              type="number"
+              min={1}
+              max={8}
+              step={1}
+              value={concurrent}
+              disabled={!admin}
+              onChange={event => { setDone(false); setConcurrent(event.target.value); }}
+              aria-invalid={!validLimit || undefined}
+            />
           </div>
-          <span>{t('usedThisHour', { used, max: saved.max_per_hour })}</span>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={perHourID} className="inline-flex items-center gap-1.5 text-[13px] font-medium">{t('perHour')}<InfoTip>{t('perHourHint')}</InfoTip></label>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="w-24 shrink-0">
+              <Input
+                id={perHourID}
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={perHour}
+                disabled={!admin}
+                onChange={event => { setDone(false); setPerHour(event.target.value); }}
+                aria-invalid={!validHourly || undefined}
+              />
+            </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-xs tabular-nums text-muted">
+              <div
+                role="progressbar" aria-label={t('usedThisHour', { used, max: saved.max_per_hour })} aria-valuemin={0} aria-valuemax={saved.max_per_hour} aria-valuenow={Math.min(used, saved.max_per_hour)}
+                className="h-1.5 min-w-16 flex-1 max-w-32 overflow-hidden rounded-full bg-panel-2"
+              >
+                <div className={`h-full rounded-full ${used >= saved.max_per_hour ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(100, (used / saved.max_per_hour) * 100)}%` }} />
+              </div>
+              <span className="whitespace-nowrap">{t('usedThisHour', { used, max: saved.max_per_hour })}</span>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-panel-2 bg-bg/40 px-3 py-2 text-[13px]">
-        <span className="inline-flex items-center gap-1.5 font-medium text-muted">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
+        <div className="flex items-center gap-2.5 text-[13px]">
+          <Switch id={mcpID} checked={useMcp} disabled={!admin} onCheckedChange={next => { setDone(false); setUseMcp(next); }} />
+          <label htmlFor={mcpID} className="font-medium">{t('useMcp')}</label>
+          <InfoTip>{t('useMcpHint')}</InfoTip>
+        </div>
+
+        <div className="flex items-center gap-2.5 text-[13px]">
+          <Switch id={proposeID} checked={allowPropose} disabled={!admin} onCheckedChange={next => { setDone(false); setAllowPropose(next); }} />
+          <label htmlFor={proposeID} className="font-medium">{t('allowPropose')}</label>
+          <InfoTip>{t('allowProposeHint')}</InfoTip>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 pt-3 text-xs text-muted">
+        <span className="inline-flex items-center gap-1.5">
           {t('reportLanguage')}
           <InfoTip>{t('reportLanguageTip')}</InfoTip>
         </span>
-        <span className="text-[13px] text-fg">{saved.report_language || t('reportLanguageDefault')}</span>
-      </div>
-
-      <div className="flex items-center gap-2.5 text-[13px]">
-        <Switch id={mcpID} checked={useMcp} disabled={!admin} onCheckedChange={next => { setDone(false); setUseMcp(next); }} />
-        <label htmlFor={mcpID} className="font-medium">{t('useMcp')}</label>
-        <InfoTip>{t('useMcpHint')}</InfoTip>
-      </div>
-
-      <div className="flex items-center gap-2.5 text-[13px]">
-        <Switch id={proposeID} checked={allowPropose} disabled={!admin} onCheckedChange={next => { setDone(false); setAllowPropose(next); }} />
-        <label htmlFor={proposeID} className="font-medium">{t('allowPropose')}</label>
-        <InfoTip>{t('allowProposeHint')}</InfoTip>
+        <span className="text-fg">{saved.report_language || t('reportLanguageDefault')}</span>
       </div>
 
       {admin && (
@@ -163,15 +173,20 @@ export function AutoSection() {
   const me = useMe();
   const settings = useInvestigationSettings();
   const admin = useIsAdmin();
+  const modelState = useInvestigationModelState();
 
   return (
     <div className="flex max-w-[720px] flex-col gap-4">
-      <div>
-        <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
-      </div>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{t('adminOnly')}</p>}
-      <ModelStatus admin={admin} />
-      <Panel>
+      {(modelState.state === 'error' || modelState.state === 'missing') && (
+        <ModelWarning state={modelState.state} admin={admin} onRetry={() => void modelState.models.refetch()} />
+      )}
+      <Panel
+        title={t('title')}
+        actions={modelState.state === 'ok' ? (
+          <span className="truncate text-xs font-normal text-muted">{t('modelOk', { name: modelState.name })}</span>
+        ) : undefined}
+      >
         {settings.isPending && <SkeletonRows rows={3} label={t('loading')} />}
         {settings.isError && (
           <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void settings.refetch()}>{t('retry')}</Button>}>

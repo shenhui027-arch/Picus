@@ -82,7 +82,7 @@ export function UsagePage() {
       <PinnedPage
         scrollKey={`${tab}-${days}`}
         header={(
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2">
             <PageHeader
               title={t('title')}
               actions={(
@@ -99,101 +99,98 @@ export function UsagePage() {
               <TabsTrigger value="token">{t('tabs.token')}</TabsTrigger>
               <TabsTrigger value="ai">{t('tabs.ai')}</TabsTrigger>
             </TabsList>
-
-            {tab === 'token' && (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Segmented
-                    size="sm"
-                    label={t('filters.metricLabel')}
-                    value={metric}
-                    onChange={v => updateParams({ metric: v === 'cost' ? 'cost' : null })}
-                    options={[
-                      { value: 'tokens', label: t('filters.metricTokens') },
-                      { value: 'cost', label: t('filters.metricCost') },
-                    ]}
-                  />
-
-                  <Select value={kind || '__all__'} onValueChange={v => updateParams({ kind: v === '__all__' ? null : v })}>
-                    <SelectTrigger aria-label={t('filters.kind')} className="!h-8 !w-auto min-w-[116px]">
-                      <SelectValue>{kind ? t(`kinds.${kind}`, { defaultValue: kind }) : t('filters.allKinds')}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">{t('filters.allKinds')}</SelectItem>
-                      {(['chat', 'investigation', 'workflow', 'compaction'] as const).map(k => (
-                        <SelectItem key={k} value={k}>{t(`kinds.${k}`)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-
-                  <Select value={model || '__all__'} onValueChange={v => updateParams({ model: v === '__all__' ? null : v })}>
-                    <SelectTrigger aria-label={t('filters.model')} className="!h-8 !w-auto max-w-[220px] min-w-[128px]">
-                      <SelectValue>{model || t('filters.allModels')}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">{t('filters.allModels')}</SelectItem>
-                      {modelOptions.map(m => (
-                        <SelectItem key={m} value={m}>{m}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-
-                  {isAdmin && (
-                    <>
-                      <Select value={user || '__all__'} onValueChange={v => updateParams({ user: v === '__all__' ? null : v })}>
-                        <SelectTrigger aria-label={t('filters.user')} className="!h-8 !w-auto max-w-[200px] min-w-[120px]">
-                          <SelectValue>
-                            {user ? (userOptions.find(o => o.value === user)?.label ?? user) : t('filters.allUsers')}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">{t('filters.allUsers')}</SelectItem>
-                          {userOptions.map(u => (
-                            <SelectItem key={u.value} value={u.value}>{u.label}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-
-                      <label className="ml-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
-                        <Switch
-                          checked={includeSystem}
-                          onCheckedChange={checked => updateParams({ sys: checked ? null : '0' })}
-                        />
-                        <span>{t('filters.includeSystem')}</span>
-                      </label>
-                    </>
-                  )}
-                </div>
-
-                {activeChips.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeChips.map(chip => (
-                      <button
-                        key={chip.key}
-                        type="button"
-                        onClick={chip.clear}
-                        className="motion-fast inline-flex h-6 items-center gap-1 rounded-full border border-line-strong bg-panel-2 px-2.5 text-xs text-fg transition-colors hover:border-dim"
-                      >
-                        <span className="max-w-[220px] truncate">{chip.label}</span>
-                        <X size={12} aria-hidden className="text-dim" />
-                      </button>
-                    ))}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="!h-6 !px-2 text-xs"
-                      onClick={() => updateParams({ kind: null, model: null, user: null, date: null, sys: null })}
-                    >
-                      {t('filters.clearAll')}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         )}
       >
-        <TabsContent value="token" className="pt-0">
+        <TabsContent value="token" className="flex flex-col gap-3 pt-0">
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                size="sm"
+                label={t('filters.metricLabel')}
+                value={metric}
+                onChange={v => updateParams({ metric: v === 'cost' ? 'cost' : null })}
+                options={[
+                  { value: 'tokens', label: t('filters.metricTokens') },
+                  { value: 'cost', label: t('filters.metricCost') },
+                ]}
+              />
+
+              <Select value={kind || '__all__'} onValueChange={v => updateParams({ kind: v === '__all__' ? null : v })}>
+                <SelectTrigger aria-label={t('filters.kind')} className="!h-8 !w-auto min-w-[116px]">
+                  <SelectValue>{kind ? t(`kinds.${kind}`, { defaultValue: kind }) : t('filters.allKinds')}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">{t('filters.allKinds')}</SelectItem>
+                  {(['chat', 'investigation', 'workflow', 'compaction'] as const).map(k => (
+                    <SelectItem key={k} value={k}>{t(`kinds.${k}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={model || '__all__'} onValueChange={v => updateParams({ model: v === '__all__' ? null : v })}>
+                <SelectTrigger aria-label={t('filters.model')} className="!h-8 !w-auto max-w-[220px] min-w-[128px]">
+                  <SelectValue>{model || t('filters.allModels')}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">{t('filters.allModels')}</SelectItem>
+                  {modelOptions.map(m => (
+                    <SelectItem key={m} value={m}>{m}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {isAdmin && (
+                <>
+                  <Select value={user || '__all__'} onValueChange={v => updateParams({ user: v === '__all__' ? null : v })}>
+                    <SelectTrigger aria-label={t('filters.user')} className="!h-8 !w-auto max-w-[200px] min-w-[120px]">
+                      <SelectValue>
+                        {user ? (userOptions.find(o => o.value === user)?.label ?? user) : t('filters.allUsers')}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">{t('filters.allUsers')}</SelectItem>
+                      {userOptions.map(u => (
+                        <SelectItem key={u.value} value={u.value}>{u.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  <label className="ml-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+                    <Switch
+                      checked={includeSystem}
+                      onCheckedChange={checked => updateParams({ sys: checked ? null : '0' })}
+                    />
+                    <span>{t('filters.includeSystem')}</span>
+                  </label>
+                </>
+              )}
+            </div>
+
+            {activeChips.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeChips.map(chip => (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={chip.clear}
+                    className="motion-fast inline-flex h-6 items-center gap-1 rounded-full border border-line-strong bg-panel-2 px-2.5 text-xs text-fg transition-colors hover:border-dim"
+                  >
+                    <span className="max-w-[220px] truncate">{chip.label}</span>
+                    <X size={12} aria-hidden className="text-dim" />
+                  </button>
+                ))}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="!h-6 !px-2 text-xs"
+                  onClick={() => updateParams({ kind: null, model: null, user: null, date: null, sys: null })}
+                >
+                  {t('filters.clearAll')}
+                </Button>
+              </div>
+            )}
+          </div>
           <TokenUsageTab
             params={queryParams}
             metric={metric}

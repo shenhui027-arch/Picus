@@ -7,7 +7,7 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Button, ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, InfoTip,
+  Button, ConfirmDialog, Count, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, EmptyState, Field, InfoTip,
   Input, Panel, SkeletonRows, Spinner, StatusPill, Table, TableScroll, TBody, Td, Th, THead, toast, Tr,
 } from '../../ui';
 import { FormError } from './parts';
@@ -38,8 +38,13 @@ export function APITokensSection() {
     mutationFn: (id: number) => api<void>(`/api-tokens/${id}`, { method: 'DELETE' }),
     onSuccess: () => { setTarget(null); refresh(); toast({ title: t('revoked'), tone: 'ok' }); },
   });
+  const items = tokens.data?.items ?? [];
   return (
-    <Panel title={t('title')} actions={<CreateTokenDialog onCreated={refresh} />} className="max-w-[1120px]">
+    <Panel
+      title={<>{t('title')}{tokens.data && <Count value={tokens.data.total ?? items.length} className="ml-2 font-normal text-dim" />}</>}
+      actions={items.length > 0 ? <CreateTokenDialog onCreated={refresh} /> : undefined}
+      className="max-w-[1120px]"
+    >
       {tokens.isPending && <SkeletonRows rows={3} label={t('loading')} />}
       {tokens.isError && !tokens.data && (
         <EmptyState compact tone="bad" title={t('loadFailed')} action={<Button size="sm" onClick={() => void tokens.refetch()}>{t('retry')}</Button>}>

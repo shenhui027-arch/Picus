@@ -243,25 +243,21 @@ export function DiscoverySection() {
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="flex min-w-0 flex-[1_1_320px] items-center gap-1 text-base font-semibold leading-6">
-          {t('settings.title')}
-          <InfoTip>{t('settings.about')}</InfoTip>
-        </h2>
-        {isAdmin && profiles.data && !editing && !emptyProfiles && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
-      </div>
-
-      <Panel title={t('settings.profiles')}>
+      <Panel
+        title={<span className="inline-flex items-center gap-1">{t('settings.title')}<InfoTip>{t('settings.about')}</InfoTip></span>}
+        actions={isAdmin && profiles.data && !editing && !emptyProfiles ? <Button size="sm" variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined}
+      >
         {me.data && !isAdmin && <EmptyState compact title={t('settings.adminOnly')} />}
         {isAdmin && profiles.isPending && <EmptyState compact icon={<Spinner size={18} />} title={t('settings.loading')} />}
         {profiles.isError && !profiles.data && (
-          <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
+          <EmptyState compact tone="bad" title={t('settings.failed')} action={<Button size="sm" onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
         )}
         {profiles.data && items.length === 0 && (
           <EmptyState
+            compact
             icon={<Radar size={18} strokeWidth={1.8} />}
             title={t('settings.emptyTitle')}
-            action={isAdmin && !editing ? <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined}
+            action={isAdmin && !editing ? <Button size="sm" variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined}
           >
             {t('settings.emptyHint')}
           </EmptyState>
@@ -286,17 +282,17 @@ export function DiscoverySection() {
 
       {editing && <ProfileForm key={editing === 'new' ? 'new' : editing.id} profile={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
 
-      <VendorProfiles />
-
       <Panel title={t('settings.status')}>
-        <div className="px-4 py-3.5">
+        <div className="px-[var(--panel-gutter)] py-3.5">
           {discovery.isPending && <SkeletonRows rows={3} />}
           {discovery.isError && !discovery.data && (
-            <EmptyState tone="bad" title={t('settings.statusFailed')} action={<Button onClick={() => void discovery.refetch()}>{t('settings.retry')}</Button>}>{discovery.error.message}</EmptyState>
+            <EmptyState compact tone="bad" title={t('settings.statusFailed')} action={<Button size="sm" onClick={() => void discovery.refetch()}>{t('settings.retry')}</Button>}>{discovery.error.message}</EmptyState>
           )}
           {discovery.data && <DiscoveryStatus discovery={discovery.data} timezone={timezone} />}
         </div>
       </Panel>
+
+      <VendorProfiles />
     </div>
   );
 }

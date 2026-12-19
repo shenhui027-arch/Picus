@@ -52,12 +52,12 @@ export function ClustersSection() {
               <THead>
                 <Tr>
                   <Th>{t('columns.name')}</Th>
-                  <Th>{t('settings.columns.mode')}</Th>
+                  <Th className="w-px whitespace-nowrap">{t('settings.columns.mode')}</Th>
                   <Th>{t('settings.columns.address')}</Th>
-                  <Th>{t('columns.version')}</Th>
+                  <Th className="w-px whitespace-nowrap">{t('columns.version')}</Th>
                   <Th>{t('settings.columns.status')}</Th>
-                  <Th>{t('settings.columns.checked')}</Th>
-                  <Th className="w-[104px]"><span className="sr-only">{t('settings.columns.actions')}</span></Th>
+                  <Th className="w-px whitespace-nowrap">{t('settings.columns.checked')}</Th>
+                  <Th className="w-px whitespace-nowrap"><span className="sr-only">{t('settings.columns.actions')}</span></Th>
                 </Tr>
               </THead>
               <TBody>
@@ -143,8 +143,8 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
   return (
     <Tr selected={selected} className="motion-fast transition-colors">
       <Td className="min-w-[160px] break-words font-semibold">{cluster.name}</Td>
-      <Td><Badge tone={edge ? 'info' : 'neutral'}>{t(`mode.${cluster.mode}`)}</Badge></Td>
-      <Td className="max-w-[220px]">
+      <Td className="w-px whitespace-nowrap"><Badge tone={edge ? 'info' : 'neutral'}>{t(`mode.${cluster.mode}`)}</Badge></Td>
+      <Td className="min-w-[180px]">
         {edge ? (
           <span className="flex min-w-0 flex-col">
             {cluster.device_name
@@ -170,12 +170,12 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
           </span>
         )}
       </Td>
-      <Td className="whitespace-nowrap font-mono text-xs text-muted">{cluster.version || <span className="font-sans text-dim">—</span>}</Td>
-      <Td className="max-w-[180px]">
+      <Td className="w-px whitespace-nowrap font-mono text-xs text-muted">{cluster.version || <span className="font-sans text-dim">—</span>}</Td>
+      <Td className="min-w-[140px]">
         <span key={cluster.status} className="ui-swap flex min-w-0"><ClusterStatus status={cluster.status} params={cluster.status_params} /></span>
       </Td>
-      <Td className="whitespace-nowrap text-muted">{cluster.checked_at ? formatRecent(cluster.checked_at, timezone) : <span className="text-dim">—</span>}</Td>
-      <Td>
+      <Td className="w-px whitespace-nowrap text-muted">{cluster.checked_at ? formatRecent(cluster.checked_at, timezone) : <span className="text-dim">—</span>}</Td>
+      <Td className="w-px whitespace-nowrap">
         <div className="flex items-center justify-end gap-0.5">
           <IconButton label={t('test.run')} disabled={test.isPending} onClick={run}>
             <span key={test.isPending ? 'busy' : outcome ?? 'idle'} className="ui-swap grid place-items-center">

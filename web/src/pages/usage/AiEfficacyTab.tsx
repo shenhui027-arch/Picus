@@ -58,8 +58,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
     return {
       points,
       drillByKey,
-      xThreshold: points.length > 0 ? Math.round(medianOf(points.map(p => p.x)) * 10) / 10 : 5,
-      yThreshold: points.length > 0 ? Math.round(medianOf(points.map(p => p.y)) * 10) / 10 : 30,
+      xThreshold: points.length >= 2 ? Math.round(medianOf(points.map(p => p.x)) * 10) / 10 : 5,
+      yThreshold: points.length >= 2 ? Math.round(medianOf(points.map(p => p.y)) * 10) / 10 : 30,
     };
   }, [data, t]);
 
@@ -198,6 +198,23 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
     </>
   );
 
+  const zeroAi =
+    totals !== undefined &&
+    totals.total_reports === 0 &&
+    (data?.top_tools.length ?? 0) === 0 &&
+    (data?.scatter_runs.length ?? 0) === 0 &&
+    rcaSegments.length === 0 &&
+    (data?.feedback_daily.every(d => d.useful === 0 && d.not_useful === 0) ?? true);
+  if (!analytics.isPending && zeroAi) {
+    return (
+      <Panel>
+        <EmptyState title={t('ai.empty')} />
+      </Panel>
+    );
+  }
+
+  const toolsHeight = Math.max(150, Math.min(340, toolItems.length * 28 + 24));
+
   return (
     <div className="flex flex-col gap-4">
       {clampedFrom90 && (
@@ -264,9 +281,9 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
 
       {/* Top Tools */}
       <Panel title={t('ai.tools.title')}>
-        <div className="grid gap-4 px-[var(--panel-gutter)] py-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="grid items-start gap-4 px-[var(--panel-gutter)] py-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           {analytics.isPending ? (
-            <ChartSkeleton variant="bar" height={260} className="lg:col-span-2" />
+            <ChartSkeleton variant="bar" height={240} className="lg:col-span-2" />
           ) : (data?.top_tools.length ?? 0) === 0 ? (
             <div className="lg:col-span-2"><EmptyState compact title={t('ai.empty')} /></div>
           ) : (
@@ -274,11 +291,10 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
               <HorizontalBarChart
                 sourceKey={`ai-tools-${days}`}
                 items={toolItems}
-                height={260}
                 ariaLabel={t('ai.tools.title')}
                 emptyText={t('ai.empty')}
               />
-              <div className="max-h-[260px] overflow-auto">
+              <div className="overflow-auto" style={{ maxHeight: toolsHeight }}>
                 <TableScroll>
                   <Table aria-label={t('ai.tools.tableLabel')} className="text-xs">
                     <THead className="sticky top-0 z-10 bg-panel">
@@ -314,13 +330,15 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
       {/* Bottom: RCA Agreement Donut + Feedback Daily */}
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title={t('ai.rca.title')} className="flex flex-col">
-          <div className="flex flex-1 items-center px-[var(--panel-gutter)] py-4">
+          <div className="flex flex-1 items-center justify-center px-[var(--panel-gutter)] py-4">
             {analytics.isPending ? (
-              <ChartSkeleton variant="donut" height={220} />
+              <ChartSkeleton variant="donut" height={200} />
             ) : rcaSegments.length === 0 ? (
-              <EmptyState compact title={t('ai.empty')} />
+              <div className="flex min-h-[200px] items-center justify-center">
+                <EmptyState compact title={t('ai.empty')} />
+              </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-6">
+              <div className="flex w-full flex-wrap items-center justify-center gap-6">
                 <Donut
                   segments={rcaSegments}
                   size={168}
@@ -352,14 +370,14 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
         >
           <div className="px-[var(--panel-gutter)] py-4">
             {analytics.isPending ? (
-              <ChartSkeleton variant="bar" height={220} />
+              <ChartSkeleton variant="bar" height={200} />
             ) : (
               <TrendComboChart
                 sourceKey={`ai-feedback-${days}`}
                 dates={feedbackDates}
                 series={feedbackSeries}
                 yAxis={feedbackYAxis}
-                height={220}
+                height={200}
                 ariaLabel={t('ai.feedback.title')}
                 emptyText={t('ai.empty')}
               />

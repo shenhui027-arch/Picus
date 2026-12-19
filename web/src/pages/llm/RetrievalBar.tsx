@@ -44,10 +44,10 @@ function usable(items: Provider[], capability: Capability) {
  */
 export function RetrievalBar({ items }: { items: Provider[] }) {
   return (
-    <div className="flex flex-col divide-y divide-line rounded-[var(--radius-panel)] border border-line bg-panel">
+    <>
       <RetrievalRow kind="embedding" items={items} />
       <RetrievalRow kind="rerank" items={items} />
-    </div>
+    </>
   );
 }
 
@@ -78,7 +78,7 @@ function RetrievalRow({ kind, items }: { kind: Kind; items: Provider[] }) {
   };
 
   return (
-    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
       <span className="flex w-[104px] shrink-0 items-center gap-0.5 text-[13px] font-semibold">
         {t(`retrieval.${kind}`)}
         <InfoTip>{t(`retrieval.${kind}Tip`)}</InfoTip>

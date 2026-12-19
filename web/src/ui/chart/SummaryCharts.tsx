@@ -1241,24 +1241,6 @@ export function BubbleScatterChart({
 
   const option = useMemo<EChartsCoreOption>(() => {
     const gridColor = theme.gridLine ?? theme.line;
-    const markLineData: Record<string, unknown>[] = [];
-    for (const th of yThresholds ?? []) {
-      if (!Number.isFinite(th.value)) continue;
-      markLineData.push({
-        yAxis: th.value,
-        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
-        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop', distance: [6, 4], padding: [2, 4] },
-      });
-    }
-    for (const th of xThresholds ?? []) {
-      if (!Number.isFinite(th.value) || (xLog && th.value <= 0)) continue;
-      markLineData.push({
-        xAxis: th.value,
-        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
-        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop', rotate: 0, distance: [4, 4], padding: [2, 4] },
-      });
-    }
-
     let axisBounds: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
     let markAreaData: Record<string, unknown>[][] | null = null;
     if (validQuadrant && validPoints.length > 0) {
@@ -1270,16 +1252,22 @@ export function BubbleScatterChart({
       const rawMaxY = Math.max(...ys);
       const padX = Math.max((rawMaxX - rawMinX) * 0.12, Math.abs(validQuadrant.xThreshold) * 0.15, 1);
       const padY = Math.max((rawMaxY - rawMinY) * 0.14, Math.abs(validQuadrant.yThreshold) * 0.15, 1);
+      const singlePoint = validPoints.length === 1;
       const minX = xLog
         ? 10 ** Math.floor(Math.log10(Math.max(1e-6, rawMinX * 0.8)))
         : rawMinX >= 0 ? 0 : -niceAxisCeiling(Math.abs(rawMinX - padX * 0.25));
       const maxX = xLog
-        ? 10 ** Math.ceil(Math.log10(Math.max(1e-6, rawMaxX * 1.15)))
-        : niceAxisCeiling(rawMaxX + padX);
+        ? 10 ** Math.ceil(Math.log10(Math.max(1e-6, rawMaxX * (singlePoint ? 2 : 1.15))))
+        : singlePoint
+          ? niceAxisCeiling(Math.max(rawMaxX * 2, 1))
+          : niceAxisCeiling(rawMaxX + padX);
       const minY = rawMinY >= 0 ? 0 : -niceAxisCeiling(Math.abs(rawMinY - padY * 0.5));
       const rawNiceY = niceAxisCeiling(rawMaxY + padY);
       const maxY = typeof yMax === 'number' && Number.isFinite(yMax) && rawMaxY <= yMax ? Math.min(yMax, rawNiceY) : rawNiceY;
       axisBounds = { minX, maxX, minY, maxY };
+
+      const spanY = maxY - minY;
+      const hideTopLabels = spanY > 0 && (maxY - validQuadrant.yThreshold) / spanY < 0.22;
 
       const qArea = (
         x0: number,
@@ -1289,6 +1277,7 @@ export function BubbleScatterChart({
         label: string | undefined,
         tone: Tone | undefined,
         position: string,
+        hideLabel = false,
       ) => [
         {
           name: label ?? '',
@@ -1296,7 +1285,7 @@ export function BubbleScatterChart({
           yAxis: y0,
           itemStyle: { color: resolveToneSoft(theme, tone ?? 'neutral'), opacity: 0.45 },
           label: {
-            show: Boolean(label),
+            show: !hideLabel && Boolean(label),
             position,
             color: theme.muted,
             fontSize: 10,
@@ -1307,11 +1296,31 @@ export function BubbleScatterChart({
       ];
 
       markAreaData = [
-        qArea(minX, validQuadrant.xThreshold, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topLeft, validQuadrant.tones?.topLeft ?? 'warn', 'insideTopLeft'),
-        qArea(validQuadrant.xThreshold, maxX, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topRight, validQuadrant.tones?.topRight ?? 'bad', 'insideTopRight'),
+        qArea(minX, validQuadrant.xThreshold, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topLeft, validQuadrant.tones?.topLeft ?? 'warn', 'insideTopLeft', hideTopLabels),
+        qArea(validQuadrant.xThreshold, maxX, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topRight, validQuadrant.tones?.topRight ?? 'bad', 'insideTopRight', hideTopLabels),
         qArea(minX, validQuadrant.xThreshold, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomLeft, validQuadrant.tones?.bottomLeft ?? 'ok', 'insideBottomLeft'),
         qArea(validQuadrant.xThreshold, maxX, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomRight, validQuadrant.tones?.bottomRight ?? 'info', 'insideBottomRight'),
       ];
+    }
+
+    const markLineData: Record<string, unknown>[] = [];
+    for (const th of yThresholds ?? []) {
+      if (!Number.isFinite(th.value)) continue;
+      const spanY = axisBounds ? axisBounds.maxY - axisBounds.minY : 0;
+      const squeezeTop = axisBounds !== null && spanY > 0 && (axisBounds.maxY - th.value) / spanY < 0.22;
+      markLineData.push({
+        yAxis: th.value,
+        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: squeezeTop ? 'insideEndBottom' : 'insideEndTop', distance: [6, 4], padding: [2, 4] },
+      });
+    }
+    for (const th of xThresholds ?? []) {
+      if (!Number.isFinite(th.value) || (xLog && th.value <= 0)) continue;
+      markLineData.push({
+        xAxis: th.value,
+        lineStyle: { color: resolveToneColor(theme, th.tone ?? 'warn'), type: 'dashed', width: 1.2 },
+        label: { formatter: th.label, color: resolveToneColor(theme, th.tone ?? 'warn'), fontSize: 10, position: 'insideEndTop', rotate: 0, distance: [4, 4], padding: [2, 4] },
+      });
     }
 
     return {

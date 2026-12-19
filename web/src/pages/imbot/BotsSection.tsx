@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { languages } from '../../i18n';
 import {
   Button, ConfirmDialog, CopyButton, EmptyState, InfoTip, Input, Monogram, Panel, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
-  StatusDot, StatusPill, Swap, Switch, toast, WarningBanner, type Tone,
+  StatusDot, StatusPill, Swap, Switch, Tabs, TabsList, TabsTrigger, toast, WarningBanner, type Tone,
 } from '../../ui';
 import { usePlatforms, useSavePlatform, useTestPlatform, type BotMode, type BotState, type Platform, type PlatformId, type PlatformInput, type TestResult } from './api';
 
@@ -45,54 +45,26 @@ export function BotsSection() {
   const selected = items.find(item => item.platform === chosen) ?? items[0];
 
   return (
-    <div className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
-        <PlatformList items={items} selected={selected.platform} onSelect={setChosen} />
+    <div className="@container flex max-w-[880px] flex-col gap-4">
+      <Panel className="overflow-hidden">
+        <Tabs value={selected.platform} onValueChange={v => setChosen(v as PlatformId)}>
+          <TabsList aria-label={t('listLabel')} className="border-b border-line px-[var(--panel-gutter)]">
+            {items.map(item => {
+              const state = item.status.state;
+              return (
+                <TabsTrigger key={item.platform} value={item.platform} className="inline-flex items-center gap-2">
+                  <Monogram name={t(`platform.${item.platform}`)} size="sm" muted={state === 'disabled'} />
+                  <span>{t(`platform.${item.platform}`)}</span>
+                  <StatusDot tone={stateTone[state]} size="xs" />
+                  <span className="sr-only">{t(`state.${state}`)}</span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
         <PlatformDetail key={selected.platform} platform={selected} />
-      </div>
+      </Panel>
     </div>
-  );
-}
-
-const ROW = 40;
-const GAP = 2;
-
-/** The three platforms; the selected row's background is one element that slides to the row, as in the model list. */
-function PlatformList({ items, selected, onSelect }: { items: Platform[]; selected: PlatformId; onSelect: (platform: PlatformId) => void }) {
-  const { t } = useTranslation('imbot');
-  const index = items.findIndex(item => item.platform === selected);
-  return (
-    <nav aria-label={t('listLabel')} className="border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
-      <ul className="relative flex flex-col" style={{ gap: GAP }}>
-        {index >= 0 && (
-          <span
-            aria-hidden
-            className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected transition-transform"
-            style={{ height: ROW, transform: `translateY(${index * (ROW + GAP)}px)` }}
-          />
-        )}
-        {items.map(item => {
-          const active = item.platform === selected;
-          const state = item.status.state;
-          return (
-            <li key={item.platform}>
-              <button
-                type="button"
-                aria-current={active ? 'true' : undefined}
-                onClick={() => onSelect(item.platform)}
-                style={{ height: ROW }}
-                className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'font-semibold text-accent-text' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
-              >
-                <Monogram name={t(`platform.${item.platform}`)} muted={state === 'disabled'} />
-                <span className={`min-w-0 flex-1 truncate ${!active && state === 'disabled' ? 'text-dim' : ''}`}>{t(`platform.${item.platform}`)}</span>
-                <StatusDot tone={stateTone[state]} />
-                <span className="sr-only">{t(`state.${state}`)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
   );
 }
 
@@ -176,7 +148,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
   const state = platform.status.state;
 
   return (
-    <form onSubmit={submit} autoComplete="off" className="ui-swap flex min-w-0 flex-col">
+    <form onSubmit={submit} autoComplete="off" className="ui-swap flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-3 border-b border-panel-2 px-[var(--panel-gutter)] py-3.5">
         <Monogram name={t(`platform.${id}`)} size="lg" className="@max-sm:hidden" muted={!draft.enabled} />
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -314,7 +286,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         )}
       </div>
 
-      <div className="flex min-h-[58px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 px-[var(--panel-gutter)] py-3">
+      <div className="mt-auto flex min-h-[54px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 px-[var(--panel-gutter)] py-3">
         <Button disabled={dirty || test.isPending} onClick={runTest}>
           {test.isPending && <Spinner />}
           {t('test')}
@@ -378,17 +350,14 @@ function CallbackUrl({ id, url }: { id: string; url: string }) {
 function Skeleton() {
   const { t } = useTranslation('imbot');
   return (
-    <div role="status" aria-label={t('loading')} className="@container flex max-w-[1120px] flex-col gap-4">
-      <div className="grid min-h-[480px] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
-        <div className="flex flex-col gap-0.5 border-b border-line p-2 @2xl:border-b-0 @2xl:border-r">
-          {[70, 55, 80].map((w, i) => (
-            <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
-              <span className="ui-skeleton size-6 rounded-md" />
-              <span className="ui-skeleton h-3 rounded" style={{ width: `${w}%` }} />
-            </div>
+    <div role="status" aria-label={t('loading')} className="@container flex max-w-[880px] flex-col gap-4">
+      <div className="overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel">
+        <div className="flex gap-4 border-b border-line px-[var(--panel-gutter)] py-2.5">
+          {[68, 56, 72].map((w, i) => (
+            <span key={i} className="ui-skeleton h-5 rounded" style={{ width: w }} />
           ))}
         </div>
-        <div className="flex flex-col gap-5 p-5">
+        <div className="flex flex-col gap-4 p-5">
           <div className="flex items-center gap-3"><span className="ui-skeleton size-9 rounded-lg" /><span className="ui-skeleton h-4 w-40 rounded" /></div>
           <span className="ui-skeleton h-8 w-full rounded-lg" />
           <span className="ui-skeleton h-8 w-2/3 rounded-lg" />
