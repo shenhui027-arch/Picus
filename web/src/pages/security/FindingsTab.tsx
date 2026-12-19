@@ -1,20 +1,20 @@
-import { BarChart3, ChevronDown, ChevronUp, Siren, SlidersHorizontal } from 'lucide-react';
+import { Siren, SlidersHorizontal } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock, formatNumber, formatPercent } from '../../lib/format';
+import { formatClock, formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Ago, Button, Donut, EmptyState, HorizontalBarChart, LegendItem, MatrixHeatmapChart, MetricGauge, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
-  SelectTrigger, SelectValue, SkeletonRows, StackBar, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, TrendComboChart,
-  type ChartSegment, type MatrixHeatmapCell, type TrendSeries,
+  Ago, Button, EmptyState, HorizontalBarChart, MatrixHeatmapChart, MetricGauge, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  SelectTrigger, SelectValue, SkeletonRows, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, TrendComboChart,
+  type MatrixHeatmapCell, type TrendSeries,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
   categories, useFindings, useHostSecStats, useRules, validLevels,
   type Category, type Finding, type FindingStatus, type Level, type LevelCounts, type OverviewDevice,
 } from './api';
-import { CategoryLabel, LevelBadge, levelTone, useRuleText } from './parts';
+import { CategoryLabel, LevelBadge, useRuleText } from './parts';
 
 const pageSize = 50;
 const searchDebounceMs = 300;
@@ -140,13 +140,15 @@ interface FindingsTabProps {
   q: string;
   page: number;
   findingId: number | null;
+  insightsOpen: boolean;
+  days: 14 | 30;
+  onDaysChange: (days: 14 | 30) => void;
   onUpdateParams: (changes: Record<string, string | null>, replace?: boolean) => void;
 }
 
 export function FindingsTab({
   head,
   devices,
-  openCounts,
   status,
   category,
   level,
@@ -155,6 +157,9 @@ export function FindingsTab({
   q,
   page,
   findingId,
+  insightsOpen,
+  days,
+  onDaysChange,
   onUpdateParams,
 }: FindingsTabProps) {
   const { t } = useTranslation('security');
@@ -162,9 +167,7 @@ export function FindingsTab({
   const rules = useRules();
 
   const [searchResetTick, setSearchResetTick] = useState(0);
-  const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightView, setInsightView] = useState<'matrix' | 'trends'>('matrix');
-  const [days, setDays] = useState<14 | 30>(14);
   const stats = useHostSecStats(days);
   const commitSearch = useCallback((trimmed: string) => {
     onUpdateParams({ q: trimmed || null, page: null }, true);
@@ -224,50 +227,6 @@ export function FindingsTab({
   const isCleanOpen = status === 'open' && deviceId === null && !category && !level && !rule && !q;
   const hasAnyFilter = !isCleanOpen;
 
-  const effectiveCounts = useMemo<LevelCounts>(() => {
-    if (openCounts) return openCounts;
-    const totalLevels: LevelCounts = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const d of devices) {
-      totalLevels.critical += d.open.critical;
-      totalLevels.high += d.open.high;
-      totalLevels.medium += d.open.medium;
-      totalLevels.low += d.open.low;
-    }
-    return totalLevels;
-  }, [openCounts, devices]);
-
-  const severitySegments = useMemo<ChartSegment[]>(
-    () =>
-      validLevels.map(lvl => ({
-        value: effectiveCounts[lvl],
-        tone: levelTone[lvl],
-        label: t(`level.${lvl}`),
-      })),
-    [effectiveCounts, t],
-  );
-
-  const coverageSegments = useMemo<ChartSegment[]>(() => {
-    let ok = 0;
-    let warn = 0;
-    let failed = 0;
-    let rest = 0;
-    for (const d of devices) {
-      if (d.status === 'ok') ok += 1;
-      else if (d.status === 'edge_outdated') warn += 1;
-      else if (d.status === 'failed') failed += 1;
-      else rest += 1;
-    }
-    return [
-      { value: ok, tone: 'ok', label: t('scan.ok') },
-      { value: warn, tone: 'warn', label: t('scan.edge_outdated') },
-      { value: failed, tone: 'bad', label: t('scan.failed') },
-      { value: rest, tone: 'neutral', label: t('scan.pending') },
-    ];
-  }, [devices, t]);
-
-  const scannedRatio = devices.length > 0 ? devices.filter(d => d.status === 'ok').length / devices.length : null;
-  const severityTotal = effectiveCounts.critical + effectiveCounts.high + effectiveCounts.medium + effectiveCounts.low;
-
   const affectedHosts = useMemo(
     () =>
       devices
@@ -284,7 +243,7 @@ export function FindingsTab({
   );
 
   const stackedSeveritySeries = useMemo(
-    () => validLevels.map(lvl => ({ name: t(`level.${lvl}`), tone: levelTone[lvl] })),
+    () => validLevels.map(lvl => ({ name: t(`level.${lvl}`), tone: lvl === 'critical' ? 'bad' as const : lvl === 'high' ? 'warn' as const : lvl === 'medium' ? 'info' as const : 'neutral' as const })),
     [t],
   );
 
@@ -365,55 +324,17 @@ export function FindingsTab({
   }, [devices, matrixRaw, t]);
 
   const hasStatsCharts = Boolean(stats.data);
-  const showChartsPanel = devices.length > 0 || severityTotal > 0 || hasStatsCharts;
+  const showAffectedChart = affectedHosts.length > 0;
+  const showTrendChart = hasStatsCharts && trendDates.length > 0;
+  const showCategoryChart = hasStatsCharts && categoryItems.length > 0;
+  const trendChartCount = Number(showAffectedChart) + Number(showTrendChart) + Number(showCategoryChart);
 
-  const insightsBar = showChartsPanel ? (
-    <section aria-label={t('charts.insights')} className="shrink-0 rounded-[10px] border border-line bg-panel px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        {devices.length > 0 && (
-          <div className="flex items-center gap-2.5">
-            <Donut
-              subject={t('charts.scanCoverage')}
-              segments={coverageSegments}
-              size={46}
-              thickness={5}
-              center={
-                <span
-                  className="text-[10px] font-medium tabular-nums"
-                  title={scannedRatio !== null ? formatPercent(scannedRatio) : undefined}
-                >
-                  {scannedRatio !== null ? `${Math.round(scannedRatio * 100)}%` : '—'}
-                </span>
-              }
-            />
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[11px] font-medium text-muted">{t('charts.scanCoverage')}</span>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                {coverageSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {severityTotal > 0 && (
-          <div className="flex min-w-[160px] flex-1 flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium text-muted">{t('charts.severityDist')}</span>
-              <span className="tabular-nums text-dim">{formatNumber(severityTotal)}</span>
-            </div>
-            <StackBar subject={t('charts.severityDist')} segments={severitySegments} className="h-2" />
-          </div>
-        )}
-
-        {compliance && compliance.score !== null && (
-          <span className="hidden items-center gap-1.5 text-xs tabular-nums text-muted md:inline-flex">
-            <span>{t('charts.complianceTitle')}</span>
-            <span className="font-semibold text-fg">{Math.round(compliance.score)}</span>
-          </span>
-        )}
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {insightsOpen && hasStatsCharts && hasScoreOrMatrix && (
+  const insightsBar = insightsOpen ? (
+    <section aria-label={t('charts.insights')} className="shrink-0 max-h-[46vh] overflow-y-auto rounded-[10px] border border-line bg-panel px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+        <span className="text-xs font-medium text-muted">{t('charts.insights')}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasStatsCharts && hasScoreOrMatrix && (
             <Segmented<'matrix' | 'trends'>
               size="xs"
               label={t('charts.insights')}
@@ -425,33 +346,28 @@ export function FindingsTab({
               ]}
             />
           )}
-          {insightsOpen && hasStatsCharts && activeInsightView === 'trends' && (
+          {hasStatsCharts && activeInsightView === 'trends' && (
             <Segmented<'14' | '30'>
               size="xs"
               label={t('charts.dailyTrend')}
               value={String(days) as '14' | '30'}
-              onChange={v => setDays(v === '30' ? 30 : 14)}
+              onChange={v => onDaysChange(v === '30' ? 30 : 14)}
               options={[
                 { value: '14', label: t('charts.days14') },
                 { value: '30', label: t('charts.days30') },
               ]}
             />
           )}
-          <Button size="sm" variant="ghost" aria-expanded={insightsOpen} onClick={() => setInsightsOpen(v => !v)}>
-            <BarChart3 size={14} aria-hidden />
-            <span>{t('charts.insights')}</span>
-            {insightsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-          </Button>
         </div>
       </div>
 
-      {insightsOpen && (
-        <div className="mt-3 border-t border-panel-2 pt-3">
-          {activeInsightView === 'matrix' && hasScoreOrMatrix ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)] lg:items-center">
-              <div className="flex flex-col items-center gap-2 px-2 py-1 text-center lg:border-r lg:border-panel-2 lg:pr-4">
+      <div className="border-t border-panel-2 pt-3">
+        {activeInsightView === 'matrix' && hasScoreOrMatrix ? (
+          <div className={cx('grid grid-cols-1 gap-4', compliance && matrixModel && 'lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)] lg:items-center')}>
+            {compliance && (
+              <div className={cx('flex flex-col items-center gap-2 px-2 py-1 text-center', matrixModel && 'lg:border-r lg:border-panel-2 lg:pr-4')}>
                 <MetricGauge
-                  value={compliance?.score ?? null}
+                  value={compliance.score ?? null}
                   min={0}
                   max={100}
                   size={112}
@@ -464,63 +380,59 @@ export function FindingsTab({
                   ]}
                   formatValue={v => String(Math.round(v))}
                 />
-                {compliance ? (
-                  <>
-                    <div className="text-[11px] tabular-nums text-muted">
-                      {t('overview.scanned', {
-                        scanned: formatNumber(compliance.scanned_hosts),
-                        total: formatNumber(compliance.total_hosts),
-                      })}
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-dim">
-                      <span>{t('level.critical')} {formatNumber(compliance.critical_open)}</span>
-                      <span>{t('level.high')} {formatNumber(compliance.high_open)}</span>
-                      <span>{t('level.medium')} {formatNumber(compliance.medium_open)}</span>
-                      <span>{t('level.low')} {formatNumber(compliance.low_open)}</span>
-                    </div>
-                    <div className="text-[11px] tabular-nums text-dim">
-                      {t('charts.complianceExempt', {
-                        accepted: formatNumber(compliance.accepted_count),
-                        ignored: formatNumber(compliance.ignored_count),
-                      })}
-                    </div>
-                    <p className="text-[10px] leading-4 text-dim">
-                      {compliance.score === null ? t('charts.complianceNoScan') : t('charts.complianceFormula')}
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-[11px] text-dim">{t('charts.complianceLegacy')}</p>
-                )}
+                <div className="text-[11px] tabular-nums text-muted">
+                  {t('overview.scanned', {
+                    scanned: formatNumber(compliance.scanned_hosts),
+                    total: formatNumber(compliance.total_hosts),
+                  })}
+                </div>
+                <div className="flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-dim">
+                  <span>{t('level.critical')} {formatNumber(compliance.critical_open)}</span>
+                  <span>{t('level.high')} {formatNumber(compliance.high_open)}</span>
+                  <span>{t('level.medium')} {formatNumber(compliance.medium_open)}</span>
+                  <span>{t('level.low')} {formatNumber(compliance.low_open)}</span>
+                </div>
+                <div className="text-[11px] tabular-nums text-dim">
+                  {t('charts.complianceExempt', {
+                    accepted: formatNumber(compliance.accepted_count),
+                    ignored: formatNumber(compliance.ignored_count),
+                  })}
+                </div>
+                <p className="text-[10px] leading-4 text-dim">
+                  {compliance.score === null ? t('charts.complianceNoScan') : t('charts.complianceFormula')}
+                </p>
               </div>
-              {matrixModel && (
-                <MatrixHeatmapChart
-                  sourceKey="security-host-category"
-                  title={t('charts.matrixTitle')}
-                  hint={t('charts.matrixHint')}
-                  ariaLabel={t('charts.matrixTitle')}
-                  xLabels={matrixModel.xLabels}
-                  yLabels={matrixModel.yLabels}
-                  cells={matrixModel.cells}
-                  mode="continuous"
-                  min={0}
-                  showValues
-                  height={Math.max(168, Math.min(240, matrixModel.yLabels.length * 24 + 80))}
-                  onCellClick={(x, y) => {
-                    const dev = matrixModel.deviceList[y];
-                    const cat = categories[x];
-                    if (!dev || !cat) return;
-                    const same = deviceId === dev.id && category === cat;
-                    onUpdateParams({
-                      device: same ? null : String(dev.id),
-                      category: same ? null : cat,
-                      page: null,
-                    });
-                  }}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            )}
+            {matrixModel && (
+              <MatrixHeatmapChart
+                sourceKey="security-host-category"
+                title={t('charts.matrixTitle')}
+                hint={t('charts.matrixHint')}
+                ariaLabel={t('charts.matrixTitle')}
+                xLabels={matrixModel.xLabels}
+                yLabels={matrixModel.yLabels}
+                cells={matrixModel.cells}
+                mode="continuous"
+                min={0}
+                showValues
+                height={Math.max(168, Math.min(240, matrixModel.yLabels.length * 24 + 80))}
+                onCellClick={(x, y) => {
+                  const dev = matrixModel.deviceList[y];
+                  const cat = categories[x];
+                  if (!dev || !cat) return;
+                  const same = deviceId === dev.id && category === cat;
+                  onUpdateParams({
+                    device: same ? null : String(dev.id),
+                    category: same ? null : cat,
+                    page: null,
+                  });
+                }}
+              />
+            )}
+          </div>
+        ) : trendChartCount > 0 ? (
+          <div className={cx('grid grid-cols-1 gap-4', trendChartCount === 2 && 'lg:grid-cols-2', trendChartCount >= 3 && 'lg:grid-cols-3')}>
+            {showAffectedChart && (
               <HorizontalBarChart
                 sourceKey="security-affected-hosts"
                 title={t('charts.affectedHosts')}
@@ -535,40 +447,40 @@ export function FindingsTab({
                   })
                 }
               />
-              {hasStatsCharts && (
-                <>
-                  <TrendComboChart
-                    sourceKey={`security-daily-${days}`}
-                    title={t('charts.dailyTrend')}
-                    ariaLabel={t('charts.dailyTrend')}
-                    dates={trendDates}
-                    series={trendSeries}
-                    yAxis={trendYAxis}
-                    height={190}
-                  />
-                  <HorizontalBarChart
-                    sourceKey="security-category-severity"
-                    title={t('charts.categorySeverity')}
-                    ariaLabel={t('charts.categorySeverity')}
-                    items={categoryItems}
-                    stackedSeries={stackedSeveritySeries}
-                    height={190}
-                    onItemClick={key =>
-                      onUpdateParams({
-                        category: category === key ? null : key,
-                        page: null,
-                      })
-                    }
-                  />
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+            )}
+            {showTrendChart && (
+              <TrendComboChart
+                sourceKey={`security-daily-${days}`}
+                title={t('charts.dailyTrend')}
+                ariaLabel={t('charts.dailyTrend')}
+                dates={trendDates}
+                series={trendSeries}
+                yAxis={trendYAxis}
+                height={190}
+              />
+            )}
+            {showCategoryChart && (
+              <HorizontalBarChart
+                sourceKey="security-category-severity"
+                title={t('charts.categorySeverity')}
+                ariaLabel={t('charts.categorySeverity')}
+                items={categoryItems}
+                stackedSeries={stackedSeveritySeries}
+                height={190}
+                onItemClick={key =>
+                  onUpdateParams({
+                    category: category === key ? null : key,
+                    page: null,
+                  })
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <p className="py-3 text-center text-xs text-dim">{t('empty.clean')}</p>
+        )}
+      </div>
     </section>
-  ) : stats.isPending && !stats.data ? (
-    <div role="status" aria-label={t('charts.insights')} className="ui-skeleton h-[46px] shrink-0 rounded-[10px] border border-line" />
   ) : null;
 
   const selectControls = (compact: boolean) => (
@@ -721,7 +633,7 @@ export function FindingsTab({
     >
       <TabsContent value="findings" className="flex min-h-0 flex-1 flex-col gap-3 pt-0 md:overflow-y-auto">
         {insightsBar}
-        <section className="ui-list flex min-h-[240px] flex-col overflow-hidden md:min-h-0 md:flex-1">
+        <section className="ui-list flex min-h-[240px] flex-col overflow-hidden md:min-h-[320px] md:flex-1">
           <div className="ui-list-scroll relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto">
             {findings.isPending && (
               <div role="status" aria-label={t('common:loading')}><SkeletonRows rows={5} /></div>

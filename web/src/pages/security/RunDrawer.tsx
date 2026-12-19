@@ -180,7 +180,7 @@ function RunBody({ detail, placeholder }: { detail: RunDetail; placeholder: bool
                 </div>
               </div>
             )}
-            {durationItems.length > 0 && (
+            {devices.length >= 3 && durationItems.length > 0 && (
               <HorizontalBarChart
                 sourceKey={`security-run-devices-${detail.id}`}
                 title={t('charts.deviceDuration')}

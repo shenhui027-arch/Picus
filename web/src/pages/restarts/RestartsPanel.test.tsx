@@ -34,7 +34,8 @@ it.each([['en', en], ['zh-CN', zh]] as const)('keeps unknown collection separate
     forms: [{ ...base, state: 'unobservable', first_observed_at: null, through: null, intervals: [] }],
   };
   const unknown = render(blind);
-  expect(unknown).toContain('<details open=""');
+  expect(unknown).toContain('<details class=');
+  expect(unknown).not.toContain('<details open=""');
   expect(unknown).toContain(restarts.coverage.unknownTime);
   expect(unknown).toContain(restarts.coverage.check.process);
   expect(unknown).not.toContain(restarts.noRecords);

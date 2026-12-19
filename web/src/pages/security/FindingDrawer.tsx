@@ -39,7 +39,7 @@ function EvidenceBlock({ lines }: { lines: string[] }) {
       <div className="absolute right-1.5 top-1.5">
         <CopyButton text={text} label={t('drawer.copyEvidence')} showText={false} />
       </div>
-      <pre className="m-0 overflow-x-auto px-3 py-2.5 pr-10 font-mono text-xs leading-5 text-code-fg">
+      <pre className="m-0 max-h-[280px] overflow-auto px-3 py-2.5 pr-10 font-mono text-xs leading-5 text-code-fg">
         {text}
       </pre>
     </div>
@@ -98,77 +98,75 @@ function RelatedSection({ detail }: { detail: FindingDetail }) {
   const missing = related.data?.state === 'not_in_topology';
   const nothingRelated = !hasTopology && !hasOwnIncident && related.isSuccess && !partial && !missing && concurrent.length === 0;
 
+  if (nothingRelated) return null;
+
   return (
     <Section title={t('drawer.related')}>
-      {nothingRelated ? (
-        <p className="m-0 text-[13px] text-dim">{t('drawer.noRelated')}</p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {(hasTopology || hasOwnIncident) && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px]">
-              {hasTopology && (
-                <Link
-                  to={`/topology?node=${detail.topology_node_id}`}
-                  className="motion-fast inline-flex items-center gap-1.5 rounded font-medium text-accent-fg transition-colors hover:text-accent-text"
-                >
-                  <Network size={14} aria-hidden />
-                  {t('drawer.viewInTopology')}
-                </Link>
-              )}
-              {hasOwnIncident && (
-                <Link
-                  to={`/incidents/${detail.incident_id}`}
-                  className="motion-fast inline-flex items-center gap-1.5 rounded font-medium text-accent-fg transition-colors hover:text-accent-text"
-                >
-                  <Siren size={14} aria-hidden />
-                  {t('drawer.incident', { id: detail.incident_id })}
-                </Link>
-              )}
-            </div>
-          )}
+      <div className="flex flex-col gap-2">
+        {(hasTopology || hasOwnIncident) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px]">
+            {hasTopology && (
+              <Link
+                to={`/topology?node=${detail.topology_node_id}`}
+                className="motion-fast inline-flex items-center gap-1.5 rounded font-medium text-accent-fg transition-colors hover:text-accent-text"
+              >
+                <Network size={14} aria-hidden />
+                {t('drawer.viewInTopology')}
+              </Link>
+            )}
+            {hasOwnIncident && (
+              <Link
+                to={`/incidents/${detail.incident_id}`}
+                className="motion-fast inline-flex items-center gap-1.5 rounded font-medium text-accent-fg transition-colors hover:text-accent-text"
+              >
+                <Siren size={14} aria-hidden />
+                {t('drawer.incident', { id: detail.incident_id })}
+              </Link>
+            )}
+          </div>
+        )}
 
-          {related.data && related.isError && <span role="status" className="text-xs text-warn">{td('stale')}</span>}
-          {missing && <span role="status" className="text-xs text-muted">{td('incidents.notInTopology')}</span>}
-          {partial && (
-            <p role="status" className="text-xs text-muted">
-              {td(related.data?.truncated ? 'incidents.truncated' : 'incidents.firstFive')}{' '}
-              <Link to={`/devices/hosts/${detail.device_id}`} className="text-accent-fg hover:underline">{td('incidents.openHost')}</Link>
-            </p>
-          )}
-          {related.isPending ? (
-            <span aria-hidden className="ui-skeleton h-5 w-48 rounded" />
-          ) : related.isError && !related.data ? (
-            <BlockError message={related.error.message} onRetry={() => void related.refetch()} />
-          ) : concurrent.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-dim">{t('drawer.concurrentAlerts')}</span>
-              <ul className="m-0 flex list-none flex-col divide-y divide-panel-2 overflow-hidden rounded-lg border border-line p-0">
-                {concurrent.slice(0, 5).map(inc => {
-                  const title = incidentTitle(inc, ti);
-                  return (
-                    <li key={inc.id}>
-                      <Link
-                        to={`/incidents/${inc.id}`}
-                        data-quiet-focus
-                        className="motion-fast flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
-                      >
-                        <SeverityBadge severity={inc.severity} />
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate font-medium text-fg">{title}</span>
-                          {inc.ambiguous && <span className="text-xs text-warn">{td('incidents.ambiguous')}</span>}
-                        </span>
-                        <time dateTime={inc.started_at} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">
-                          {formatTime(inc.started_at, timezone)}
-                        </time>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      )}
+        {related.data && related.isError && <span role="status" className="text-xs text-warn">{td('stale')}</span>}
+        {missing && <span role="status" className="text-xs text-muted">{td('incidents.notInTopology')}</span>}
+        {partial && (
+          <p role="status" className="text-xs text-muted">
+            {td(related.data?.truncated ? 'incidents.truncated' : 'incidents.firstFive')}{' '}
+            <Link to={`/devices/hosts/${detail.device_id}`} className="text-accent-fg hover:underline">{td('incidents.openHost')}</Link>
+          </p>
+        )}
+        {related.isPending ? (
+          <span aria-hidden className="ui-skeleton h-5 w-48 rounded" />
+        ) : related.isError && !related.data ? (
+          <BlockError message={related.error.message} onRetry={() => void related.refetch()} />
+        ) : concurrent.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            <span className="text-xs text-dim">{t('drawer.concurrentAlerts')}</span>
+            <ul className="m-0 flex list-none flex-col divide-y divide-panel-2 overflow-hidden rounded-lg border border-line p-0">
+              {concurrent.slice(0, 5).map(inc => {
+                const title = incidentTitle(inc, ti);
+                return (
+                  <li key={inc.id}>
+                    <Link
+                      to={`/incidents/${inc.id}`}
+                      data-quiet-focus
+                      className="motion-fast flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
+                    >
+                      <SeverityBadge severity={inc.severity} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium text-fg">{title}</span>
+                        {inc.ambiguous && <span className="text-xs text-warn">{td('incidents.ambiguous')}</span>}
+                      </span>
+                      <time dateTime={inc.started_at} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-dim">
+                        {formatTime(inc.started_at, timezone)}
+                      </time>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+      </div>
     </Section>
   );
 }
@@ -218,8 +216,8 @@ function Body({ detail }: { detail: FindingDetail }) {
         </Section>
       )}
 
-      <Section title={t('drawer.baseline')}>
-        {baseline ? (
+      {baseline && (
+        <Section title={t('drawer.baseline')}>
           <div className="flex flex-col gap-1.5">
             {baseline.summary && <p className="m-0 break-all font-mono text-xs leading-5 text-fg">{baseline.summary}</p>}
             {detail.change === 'changed' ? (
@@ -238,37 +236,16 @@ function Body({ detail }: { detail: FindingDetail }) {
             </div>
             {baseline.note && <p className="m-0 break-words text-xs text-muted">{baseline.note}</p>}
           </div>
-        ) : (
-          <p className="m-0 text-[13px] text-muted">{t('drawer.noBaseline')}</p>
-        )}
-      </Section>
+        </Section>
+      )}
 
       <RelatedSection detail={detail} />
 
-      <Section title={t('drawer.timing')}>
-        <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
-          <dt className="text-muted">{t('drawer.firstSeen')}</dt>
-          <dd className="m-0 tabular-nums">{formatDateTime(detail.first_seen_at, timezone)}</dd>
-          <dt className="text-muted">{t('drawer.lastSeen')}</dt>
-          <dd className="m-0 tabular-nums">{formatDateTime(detail.last_seen_at, timezone)}</dd>
-          {detail.closed_at && (
-            <>
-              <dt className="text-muted">{t('drawer.closedAt')}</dt>
-              <dd className="m-0 tabular-nums">
-                {detail.closed_by
-                  ? t('drawer.closedBy', { time: formatDateTime(detail.closed_at, timezone), user: detail.closed_by })
-                  : formatDateTime(detail.closed_at, timezone)}
-              </dd>
-            </>
-          )}
-          {showNote && (
-            <>
-              <dt className="text-muted">{t('drawer.note')}</dt>
-              <dd className="m-0 break-words text-muted">{detail.note}</dd>
-            </>
-          )}
-        </dl>
-      </Section>
+      {showNote && (
+        <Section title={t('drawer.note')}>
+          <p className="m-0 break-words text-[13px] leading-5 text-muted">{detail.note}</p>
+        </Section>
+      )}
     </div>
   );
 }
@@ -278,6 +255,7 @@ export function FindingDrawer({ id, onClose }: { id: number | null; onClose: () 
   const ruleText = useRuleText();
   const client = useQueryClient();
   const canOperate = useCanOperate();
+  const timezone = useTimezone();
 
   const [recheckState, setRecheckState] = useState<{
     findingId: number;
@@ -478,26 +456,44 @@ export function FindingDrawer({ id, onClose }: { id: number | null; onClose: () 
         width="w-[min(640px,100vw)]"
         title={detail ? ruleText(detail.rule_id, detail.category).title : keptId ? `#${keptId}` : ''}
         meta={detail && (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-            <LevelBadge level={detail.level} />
-            <Swap token={detail.status}>
-              <Badge tone={statusTone[detail.status]}>{t(`status.${detail.status}`)}</Badge>
-            </Swap>
-            <CategoryLabel category={detail.category} />
-            <span aria-hidden className="text-dim">·</span>
-            <Link
-              to={`/devices/hosts/${detail.device_id}`}
-              className="motion-fast rounded font-mono text-accent-fg transition-colors hover:text-accent-text hover:underline"
-            >
-              {detail.device_name}
-            </Link>
-            {recheckBusy && (
-              <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-accent-fg">
-                <Spinner size={12} />
-                {t('recheck.running')}
-              </span>
-            )}
-          </span>
+          <div className="flex flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+              <LevelBadge level={detail.level} />
+              <Swap token={detail.status}>
+                <Badge tone={statusTone[detail.status]}>{t(`status.${detail.status}`)}</Badge>
+              </Swap>
+              <CategoryLabel category={detail.category} />
+              <span aria-hidden className="text-dim">·</span>
+              <Link
+                to={`/devices/hosts/${detail.device_id}`}
+                className="motion-fast rounded font-mono text-accent-fg transition-colors hover:text-accent-text hover:underline"
+              >
+                {detail.device_name}
+              </Link>
+              {recheckBusy && (
+                <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-accent-fg">
+                  <Spinner size={12} />
+                  {t('recheck.running')}
+                </span>
+              )}
+            </span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-dim">
+              <span>{t('drawer.firstSeen')} {formatDateTime(detail.first_seen_at, timezone)}</span>
+              <span aria-hidden>·</span>
+              <span>{t('drawer.lastSeen')} {formatDateTime(detail.last_seen_at, timezone)}</span>
+              {detail.closed_at && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>
+                    {t('drawer.closedAt')}{' '}
+                    {detail.closed_by
+                      ? t('drawer.closedBy', { time: formatDateTime(detail.closed_at, timezone), user: detail.closed_by })
+                      : formatDateTime(detail.closed_at, timezone)}
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
         )}
         footer={footer}
       >

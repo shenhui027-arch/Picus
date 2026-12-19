@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { MissingValue } from '../../../packages/ui/src/data.js';
 import { formatAgo } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, Donut, EmptyState, HorizontalBarChart, LegendItem, MatrixHeatmapChart, Pagination, PinnedPage, SkeletonRows, StackBar, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment, type MatrixHeatmapCell } from '../../ui';
+import { Badge, Button, buttonClass, EmptyState, HorizontalBarChart, LegendItem, MatrixHeatmapChart, Pagination, PinnedPage, SkeletonRows, StackBar, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment, type MatrixHeatmapCell } from '../../ui';
 import { nodeDisplayName, siteTime, typeName } from '../topology/format';
 import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
@@ -191,6 +191,10 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
     return { keys, yLabels, xLabels, cells };
   }, [items, livenessOrder, t]);
 
+  const showSubtypeBars = subtypeBars.length >= 2;
+  const showMatrixChart = Boolean(matrixData && matrixData.yLabels.length >= 2);
+  const hasSummaryCharts = showSubtypeBars || showMatrixChart;
+
   return (
     <PinnedPage
       scroll="none"
@@ -227,32 +231,17 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
             <div className="hidden min-w-[120px] max-w-[220px] flex-1 sm:block">
               <StackBar subject="middleware:liveness-bar" segments={livenessSegments} />
             </div>
-            <Button size="sm" variant="ghost" className="ml-auto" aria-expanded={summaryOpen} onClick={() => setSummaryOpen(v => !v)}>
-              <BarChart3 size={14} aria-hidden />
-              <span>{t('middleware.summary.toggle')}</span>
-              {summaryOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-            </Button>
+            {hasSummaryCharts && (
+              <Button size="sm" variant="ghost" className="ml-auto" aria-expanded={summaryOpen} onClick={() => setSummaryOpen(v => !v)}>
+                <BarChart3 size={14} aria-hidden />
+                <span>{t('middleware.summary.toggle')}</span>
+                {summaryOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+              </Button>
+            )}
           </div>
-          {summaryOpen && (
-            <div className="mt-3 grid gap-4 border-t border-panel-2 pt-3 lg:grid-cols-[minmax(0,220px)_minmax(0,1fr)_minmax(0,1fr)] lg:items-start">
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-muted">{t('middleware.summary.liveness')}</span>
-                <div className="flex items-center gap-3">
-                  <Donut
-                    subject="middleware:liveness"
-                    size={64}
-                    thickness={7}
-                    segments={livenessSegments}
-                    center={summaryTotal}
-                  />
-                  <div className="flex min-w-0 flex-col gap-1">
-                    {livenessSegments.map(seg => (
-                      <LegendItem key={seg.label} segment={seg} />
-                    ))}
-                  </div>
-                </div>
-              </div>
-              {subtypeBars.length > 0 && (
+          {summaryOpen && hasSummaryCharts && (
+            <div className={`mt-3 grid max-h-[42vh] gap-4 overflow-y-auto border-t border-panel-2 pt-3 ${showSubtypeBars && showMatrixChart ? 'lg:grid-cols-2 lg:items-start' : 'grid-cols-1'}`}>
+              {showSubtypeBars && (
                 <HorizontalBarChart
                   sourceKey="middleware-subtypes"
                   title={t('middleware.summary.subtypes')}
@@ -262,7 +251,7 @@ export function MiddlewareList({ origin }: { origin?: AssetOrigin }) {
                   onItemClick={key => filterSubtype(key)}
                 />
               )}
-              {matrixData && (
+              {showMatrixChart && matrixData && (
                 <MatrixHeatmapChart
                   sourceKey="middleware-subtype-liveness"
                   title={t('middleware.summary.matrixTitle')}

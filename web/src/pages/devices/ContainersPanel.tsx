@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -70,11 +70,12 @@ function StateLine({ data, panel = false, historical }: { data: HostContainers; 
 }
 
 /** The containers on one host, as its Edge last listed them. */
-export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false, previewLimit }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean; previewLimit?: number }) {
+export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false, previewLimit, hideChart = false }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean; previewLimit?: number; hideChart?: boolean }) {
   const { t } = useTranslation('devices');
   const query = useHostContainers(deviceId);
   const data = query.data;
   const [expanded, setExpanded] = useState(false);
+  const [chartsOpen, setChartsOpen] = useState(false);
   // The host's restart records, shared with its restarts panel: each container carries its own count.
   const restarts = byObject(useRestarts({ deviceIds: [deviceId] }).data?.items);
   const all = data?.items ?? [];
@@ -151,16 +152,24 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       children: children.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
     }));
   }, [all, effectiveMode, historical, t]);
+  const hasChartData = !hideChart && (hasCpuSample || hasMemSample) && (topContainers.length > 0 || treemapNodes.length > 0);
   const summary = data && all.length > 0 && (
     <div className={variant === 'panel' ? 'flex flex-col gap-2 border-b border-panel-2 px-4 py-2.5' : 'flex flex-col gap-2'}>
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
         <span className="font-medium text-fg">{t(historical ? 'containers.history' : 'containers.records', { count: all.length })}</span>
         <span>{t(historical ? 'containers.wasRunning' : 'containers.running', { count: running })}</span>
         <span>{t('containers.exited', { count: exited })}</span>
         {other > 0 && <span>{t('containers.other', { count: other })}</span>}
+        {hasChartData && (
+          <Button size="sm" variant="ghost" className="ml-auto" aria-expanded={chartsOpen} onClick={() => setChartsOpen(v => !v)}>
+            <BarChart3 size={14} aria-hidden />
+            <span>{t('containers.topResources')}</span>
+            {chartsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          </Button>
+        )}
       </div>
       <StackBar subject={`containers:${deviceId}:state`} segments={statusSegments} />
-      {(hasCpuSample || hasMemSample) && (topContainers.length > 0 || treemapNodes.length > 0) && (() => {
+      {hasChartData && chartsOpen && (() => {
         const chartControls = (
           <div className="flex flex-wrap items-center gap-1.5">
             {treemapNodes.length > 0 && (
@@ -342,7 +351,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         {query.isError && !data && <BlockError message={t('containers.loadFailed', { reason: query.error.message })} onRetry={() => void query.refetch()} />}
         {data && all.length === 0 && <StateLine data={data} panel historical={historical} />}
         {summary}
-        {table && <div className="ui-reveal @container overflow-x-auto">{table}</div>}
+        {table && <div className="ui-reveal @container max-h-[420px] overflow-auto">{table}</div>}
         {drawer}
         {expandToggle && <div className="border-t border-panel-2 px-4 py-2.5">{expandToggle}</div>}
       </HomePanel>
@@ -373,7 +382,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       )}
       {data && all.length === 0 && <StateLine data={data} historical={historical} />}
       {summary}
-      {table && <div className="ui-reveal @container -mx-4 overflow-x-auto">{table}</div>}
+      {table && <div className="ui-reveal @container -mx-4 max-h-[420px] overflow-auto">{table}</div>}
       {drawer}
       {expandToggle}
     </div>

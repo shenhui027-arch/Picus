@@ -234,29 +234,51 @@ export function InterfacesSection({ device }: { device: Device }) {
   );
 }
 
+const diskPreviewRows = 6;
+
 export function DisksSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
+  const [expanded, setExpanded] = useState(false);
   const disks = device.facts.disks ?? [];
+  const hasMore = disks.length > diskPreviewRows;
+  const shown = expanded || !hasMore ? disks : disks.slice(0, diskPreviewRows);
   return (
-    <Section title={t('detail.disks')}>
+    <Section
+      title={t('detail.disks')}
+      meta={disks.length > 0 ? <span className="text-xs tabular-nums text-dim">{disks.length}</span> : undefined}
+    >
       {disks.length === 0 ? <p className="text-[13px] text-dim">{t('values.missing')}</p> : (
-        <div className="overflow-x-auto">
-          <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
-            <thead className="text-xs text-dim">
-              <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
-            </thead>
-            <tbody>
-              {disks.map(disk => (
-                <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
-                  <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
-                  <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
-                  <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
-                  <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className={cx('overflow-x-auto', expanded && hasMore && 'max-h-64 overflow-y-auto pr-1')}>
+            <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
+              <thead className="sticky top-0 bg-panel text-xs text-dim">
+                <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>
+              </thead>
+              <tbody>
+                {shown.map(disk => (
+                  <tr key={`${disk.mountpoint}:${disk.device}`} className="border-t border-panel-2">
+                    <td className="py-1 pr-2 font-mono text-xs">{disk.mountpoint}</td>
+                    <td className="break-all py-1 pr-2 font-mono text-xs text-muted">{disk.device}</td>
+                    <td className="py-1 pr-2 text-muted">{disk.fstype}</td>
+                    <td className="py-1 text-right tabular-nums">{formatBytes(disk.total_bytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {hasMore && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(v => !v)}
+              className="-ml-2 mt-0.5 w-fit gap-1 text-muted hover:text-fg"
+            >
+              {expanded ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+              {expanded ? t('containers.showLess') : t('containers.showAll', { count: disks.length })}
+            </Button>
+          )}
+        </>
       )}
     </Section>
   );

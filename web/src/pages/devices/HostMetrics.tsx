@@ -12,7 +12,7 @@ import { HomePanel, panelLink } from '../home/parts';
 import { errorMessage, formatTime, formatUnit, type TimeRange } from '../telemetry/common';
 import { metricsHref, withSelector } from '../telemetry/links';
 import { coverageQuery, deviceSelector, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricObject, type MetricPanel, type Target, type Unshown } from '../telemetry/metricsApi';
-import { BlockError, ChartSkeleton } from '../../ui';
+import { BlockError, ChartSkeleton, Notice } from '../../ui';
 import { TimeSeriesChart } from '../telemetry/TimeSeriesChart';
 import type { Device } from './api';
 import { IconLink, Missing, ObservedTime } from './blocks';
@@ -39,11 +39,11 @@ function Chart({ object, panel, sel, range }: { object: MetricObject; panel: Met
   if (result.isError) body = <BlockError message={errorMessage(result.error)} onRetry={() => void result.refetch()} />;
   else if (!result.data) body = <div className="px-3.5 pb-3 pt-2"><ChartSkeleton height={chartHeight + 36} /></div>;
   // The source has the metric and the object is found in it: an empty chart means this object had none in the range.
-  else if (!hasPoints) body = <Missing className="min-h-[156px]">{t('metrics.none', { metric: title })}</Missing>;
+  else if (!hasPoints) body = <Missing className="min-h-[72px] py-2">{t('metrics.none', { metric: title })}</Missing>;
   else body = <div className="page-enter"><TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} syncKey={`host-telemetry-${sel}`} /></div>;
 
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col bg-panel">
+    <section aria-label={title} className="flex min-w-0 flex-col bg-panel last:odd:col-span-full">
       <div className="flex items-center gap-2 pl-3.5 pr-2 pt-2.5">
         <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-5">{title}</h3>
         <IconLink to={metricsHref(query, undefined, { from: range.start, to: range.end })} label={t('metrics.open')}><ChartLine size={14} aria-hidden /></IconLink>
@@ -135,7 +135,7 @@ export function HostHistory({ device, range, compact = false }: { device: Device
   if (!bound || !panels.data) return <div role="status" aria-label={t('common:loading')} className={compact ? 'ui-skeleton h-12 rounded-md' : 'ui-skeleton h-16 rounded-md'} />;
   return (
     <div className={compact
-      ? 'grid min-w-0 items-start gap-2.5 @[460px]:grid-cols-3 @[460px]:gap-4'
+      ? 'grid min-w-0 items-start gap-2.5 @[360px]:grid-cols-3 @[360px]:gap-4'
       : 'grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6'}
     >
       {hostPanels.slice(0, 3).map(id => {
@@ -215,20 +215,20 @@ export function DeviceMetrics({ device, range }: { device: Device; range: TimeRa
 
   return (
     <>
-      {unavailable.size > 0 && (
-        <HomePanel title={t('metrics.groupTitle')} action={settings}>
-          <div className="px-4 py-2.5">
-            {Array.from(unavailable, ([reason, names]) => (
-              reason === 'failed'
-                ? <BlockError key={reason} message={t('metrics.unshown.failed', { object: names.join(t('status.separator')) })} onRetry={retry} className="px-0! py-1!" />
-                : <Missing key={reason} className="px-0! py-0.5!">{t(`metrics.unshown.${reason}`, { object: names.join(t('status.separator')) })}</Missing>
-            ))}
-          </div>
-        </HomePanel>
-      )}
       {coverage.isPending && <HomePanel title={t('metrics.groupTitle')}><ChartSkeleton height={chartHeight} /></HomePanel>}
       {error && <HomePanel title={t('metrics.groupTitle')} action={settings}><BlockError message={error} onRetry={retry} /></HomePanel>}
       {available.map(item => <ObjectMetrics key={item.object} {...item} range={range} onRetry={retry} />)}
+      {unavailable.size > 0 && (
+        <Notice tone="neutral" action={settings} className="py-2 text-xs">
+          <div className="flex flex-col gap-1">
+            {Array.from(unavailable, ([reason, names]) => (
+              reason === 'failed'
+                ? <BlockError key={reason} message={t('metrics.unshown.failed', { object: names.join(t('status.separator')) })} onRetry={retry} className="px-0! py-0.5!" />
+                : <p key={reason} className="m-0 text-xs leading-5 text-muted">{t(`metrics.unshown.${reason}`, { object: names.join(t('status.separator')) })}</p>
+            ))}
+          </div>
+        </Notice>
+      )}
     </>
   );
 }

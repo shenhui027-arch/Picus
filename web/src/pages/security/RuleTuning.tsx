@@ -240,10 +240,10 @@ export function RuleTuning({ rule, title, canEdit }: { rule: RuleItem; title: st
       )}
 
       <IssueList issues={unclaimedIssues(saver.issues, claimed)} />
-      {!readOnly && (
-        <div className={cx('flex items-center justify-end gap-2 motion-fast transition-opacity', dirty ? 'opacity-100' : 'pointer-events-none opacity-0')} aria-hidden={!dirty}>
+      {!readOnly && dirty && (
+        <div className="ui-reveal flex items-center justify-end gap-2">
           <Button size="sm" variant="ghost" onClick={reset}>{t('tuning.discard')}</Button>
-          <Button size="sm" variant="primary" disabled={!dirty || bad.params.length > 0 || bad.steps.length > 0 || saver.saving} onClick={save}>{t('tuning.save')}</Button>
+          <Button size="sm" variant="primary" disabled={bad.params.length > 0 || bad.steps.length > 0 || saver.saving} onClick={save}>{t('tuning.save')}</Button>
         </div>
       )}
       {saver.dialog}

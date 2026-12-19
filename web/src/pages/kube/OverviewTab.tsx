@@ -38,14 +38,14 @@ export function OverviewTab({ cluster }: { cluster: Cluster }) {
       {overview.isError && <StaleNote error={overview.error} className="rounded-lg border border-bad-line px-3 py-2" />}
       <Stats data={overview.data} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="xl" />
-        <UnhealthyWorkloads data={overview.data} scrollHeight="md" scrollAt="xl" />
+        <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="max" />
+        <UnhealthyWorkloads data={overview.data} scrollHeight="md" scrollAt="max" />
+      </div>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <RestartingPods data={overview.data} scrollHeight="lg" scrollAt="max" />
+        <Warnings cluster={cluster.id} data={overview.data} scrollHeight="lg" scrollAt="max" />
       </div>
       {namespaceHealth}
-      <div className="grid gap-4 xl:grid-cols-2">
-        <RestartingPods data={overview.data} scrollHeight="lg" scrollAt="xl" />
-        <Warnings cluster={cluster.id} data={overview.data} scrollHeight="lg" scrollAt="xl" />
-      </div>
     </div>
   );
 }
@@ -253,24 +253,8 @@ function NamespacePodHealth({ cluster }: { cluster: number }) {
 
 function WorkloadHealth({ cluster, data, scrollHeight, scrollAt }: { cluster: number; data: Overview; scrollHeight?: PanelHeight; scrollAt?: PanelHeightBreak }) {
   const { t } = useTranslation('kube');
-  const navigate = useNavigate();
   const missing = useMissing(data);
   const partial = cutOf(data, ...Object.values(kindResource));
-  const barItems = workloadKinds.flatMap(kind => {
-    const tally = data.workloads?.[kind];
-    if (!tally) return [];
-    const unhealthy = Math.max(0, tally.total - tally.healthy);
-    return [{
-      key: kind,
-      label: kind,
-      values: [tally.healthy, unhealthy],
-      detail: `${t('overview.healthyCount')} ${tally.healthy} · ${t('overview.unhealthyCount')} ${unhealthy}`,
-    }];
-  });
-  const stackedSeries = [
-    { name: t('overview.healthyCount'), tone: 'ok' as const },
-    { name: t('overview.unhealthyCount'), tone: 'warn' as const },
-  ];
   return (
     <HomePanel
       title={t('overview.workloadHealth')}
@@ -278,18 +262,6 @@ function WorkloadHealth({ cluster, data, scrollHeight, scrollAt }: { cluster: nu
       scrollAt={scrollAt}
       footer={partial ? <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div> : undefined}
     >
-      {barItems.length > 0 && (
-        <div className="border-b border-panel-2 px-4 py-2.5">
-          <HorizontalBarChart
-            sourceKey={`kube-workloads:${cluster}`}
-            ariaLabel={t('overview.workloadHealth')}
-            items={barItems}
-            stackedSeries={stackedSeries}
-            height={Math.max(150, barItems.length * 28 + 42)}
-            onItemClick={kind => void navigate(`/kube/${cluster}/workloads?kind=${kind}`)}
-          />
-        </div>
-      )}
       <ul className="flex flex-col py-1">
         {workloadKinds.map(kind => {
           const tally = data.workloads?.[kind];
@@ -399,7 +371,7 @@ function RestartingPods({ data, scrollHeight, scrollAt }: { data: Overview; scro
         : list.length === 0 ? !partial && <Quiet>{t('overview.noRestarting')}</Quiet>
         : (
           <>
-            {restartItems.length > 0 && (
+            {restartItems.length >= 4 && (
               <div className="border-b border-panel-2 px-4 py-2.5">
                 <HorizontalBarChart
                   sourceKey="kube-restarting-pods"

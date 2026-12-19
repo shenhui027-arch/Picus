@@ -1,10 +1,11 @@
 import type { ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BlockError, ChartSkeleton, type ChartSkeletonVariant } from '../../ui';
+import { BlockError, ChartSkeleton, type ChartSkeletonVariant, type PanelHeightBreak } from '../../ui';
 import { HomePanel, SkeletonRows } from '../home/parts';
 
 type OverviewPanelProps = Omit<ComponentProps<typeof HomePanel>, 'scrollHeight' | 'scrollAt' | 'warning'> & {
   scrollHeight?: ComponentProps<typeof HomePanel>['scrollHeight'] | false;
+  scrollAt?: PanelHeightBreak;
   skeletonVariant?: ChartSkeletonVariant;
   skeletonHeight?: number;
   loading?: boolean;
@@ -17,6 +18,7 @@ type OverviewPanelProps = Omit<ComponentProps<typeof HomePanel>, 'scrollHeight' 
 /** Keep a panel's navigation available while its body is pending, empty or unavailable. */
 export function OverviewPanel({
   scrollHeight = false,
+  scrollAt,
   skeletonVariant,
   skeletonHeight = 200,
   loading,
@@ -34,7 +36,7 @@ export function OverviewPanel({
       {...props}
       warning={warning}
       scrollHeight={scrollHeight || undefined}
-      scrollAt={scrollHeight === 'fill' ? 'always' : scrollHeight ? 'lg' : undefined}
+      scrollAt={scrollAt ?? (scrollHeight === 'fill' ? 'always' : scrollHeight ? 'max' : undefined)}
     >
       {loading && empty ? (
         skeletonVariant ? (

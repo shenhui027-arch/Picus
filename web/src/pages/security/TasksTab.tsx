@@ -368,6 +368,7 @@ export function TasksTab({
         {isEmptyTasks && (
           <div className="page-enter">
             <EmptyState
+              compact
               title={t('tasks.empty')}
               action={canOperate ? <Button size="sm" variant="primary" onClick={openCreate}>{t('tasks.create')}</Button> : undefined}
             />
@@ -421,26 +422,28 @@ export function TasksTab({
         )}
         {runs.data && runItems.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t('runs.empty')} />
+            <EmptyState compact title={t('runs.empty')} />
           </div>
         )}
         {runItems.length > 0 && (
           <div className="flex flex-col gap-3">
-            <div className="border-b border-panel-2 px-4 py-3">
-              <TrendComboChart
-                sourceKey="security-recent-runs"
-                title={t('charts.recentRuns')}
-                ariaLabel={t('charts.recentRuns')}
-                dates={chartDates}
-                series={chartSeries}
-                yAxis={[{ minInterval: 1 }, { name: t('charts.durationSec'), minInterval: 1 }]}
-                height={190}
-                onPointClick={(_date, index) => {
-                  const target = chartRuns[index];
-                  if (target) onOpenRun(target.id);
-                }}
-              />
-            </div>
+            {runItems.length >= 2 && (
+              <div className="border-b border-panel-2 px-4 py-3">
+                <TrendComboChart
+                  sourceKey="security-recent-runs"
+                  title={t('charts.recentRuns')}
+                  ariaLabel={t('charts.recentRuns')}
+                  dates={chartDates}
+                  series={chartSeries}
+                  yAxis={[{ minInterval: 1 }, { name: t('charts.durationSec'), minInterval: 1 }]}
+                  height={190}
+                  onPointClick={(_date, index) => {
+                    const target = chartRuns[index];
+                    if (target) onOpenRun(target.id);
+                  }}
+                />
+              </div>
+            )}
             <TableScroll aria-label={t('runs.title')} className={cx('relative motion-fast transition-opacity', runs.isPlaceholderData && 'opacity-60')}>
             <Table className="min-w-[780px]">
               <THead>

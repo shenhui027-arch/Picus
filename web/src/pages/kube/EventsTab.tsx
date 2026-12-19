@@ -1,8 +1,10 @@
-import { useMemo, type ReactNode } from 'react';
+import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { HorizontalBarChart, MatrixHeatmapChart, Segmented, StatusDot, Table, TBody, Td, Th, THead, Tr, TrendComboChart, type MatrixHeatmapCell, type TrendSeries } from '../../ui';
+import { Button, HorizontalBarChart, MatrixHeatmapChart, Segmented, StatusDot, Table, TBody, Td, Th, THead, Tr, TrendComboChart, type MatrixHeatmapCell, type TrendSeries } from '../../ui';
+import { cx } from '../../ui/cx';
 import { formatTime } from '../telemetry/common';
 import { useEvents } from './api';
 import { summarizeClientEvents } from './eventSummary';
@@ -43,6 +45,7 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
   const drawer = useDrawer();
   const type = types.find(value => value === filters.get('type')) ?? '';
   const q = filters.get('q');
+  const [chartsOpen, setChartsOpen] = useState(false);
   const events = useEvents(cluster, { namespace: filters.namespace, type, q, page: filters.page });
 
   const summary = useMemo(() => {
@@ -100,11 +103,14 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
             : fallback
         ));
     const cells: MatrixHeatmapCell[] = [];
+    let activeSlots = 0;
     for (let y = 0; y < 7; y += 1) {
       for (let x = 0; x < 24; x += 1) {
+        if (grid[y][x] > 0) activeSlots += 1;
         cells.push({ x, y, value: grid[y][x] });
       }
     }
+    if (totalWarnings < 4 || activeSlots < 2) return null;
     return {
       yLabels,
       xLabels: hours24,
@@ -113,6 +119,29 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
       total: events.data?.total ?? list.length,
     };
   }, [events.data, timeZone, t]);
+
+  const counts = useMemo(() => {
+    if (summary?.buckets.length) {
+      let warning = 0;
+      let normal = 0;
+      for (const b of summary.buckets) {
+        warning += b.warning;
+        normal += b.normal;
+      }
+      return { warning, normal };
+    }
+    let warning = 0;
+    let normal = 0;
+    for (const ev of events.data?.items ?? []) {
+      const weight = ev.count > 0 ? ev.count : 1;
+      if (ev.type === 'Warning') warning += weight;
+      else normal += weight;
+    }
+    return { warning, normal };
+  }, [summary, events.data]);
+
+  const chartCount = Number(Boolean(trendData)) + Number(reasonItems.length > 0) + Number(Boolean(warningHeatmap));
+  const topReason = reasonItems[0];
 
   return (
     <ListFrame
@@ -141,10 +170,36 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
     >
       {items => (
         <>
-          {(trendData || reasonItems.length > 0 || warningHeatmap) && (
-            <div className="space-y-4 border-b border-line bg-bg/40 px-4 py-3">
-              {(trendData || reasonItems.length > 0) && (
-                <div className="grid gap-4 lg:grid-cols-2">
+          {(items.length > 0 || chartCount > 0) && (
+            <div className="border-b border-line bg-bg/40 px-4 py-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                <span className={cx('inline-flex items-center gap-1.5 tabular-nums', counts.warning > 0 ? 'font-medium text-warn' : 'text-muted')}>
+                  <StatusDot tone={counts.warning > 0 ? 'warn' : 'neutral'} size="xs" />
+                  <span>{t('eventType.Warning')} {formatNumber(counts.warning)}</span>
+                </span>
+                <span className="tabular-nums text-muted">
+                  {t('eventType.Normal')} {formatNumber(counts.normal)}
+                </span>
+                {topReason && (
+                  <button
+                    type="button"
+                    onClick={() => filters.set({ q: q.toLowerCase() === topReason.key.toLowerCase() ? '' : topReason.key })}
+                    className="motion-fast inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg tabular-nums"
+                  >
+                    <span className="truncate font-mono">{topReason.label}</span>
+                    <span className="text-dim">×{formatNumber(topReason.value)}</span>
+                  </button>
+                )}
+                {chartCount > 0 && (
+                  <Button size="sm" variant="ghost" className="ml-auto" aria-expanded={chartsOpen} onClick={() => setChartsOpen(v => !v)}>
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{t('events.trendTitle')}</span>
+                    {chartsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                )}
+              </div>
+              {chartsOpen && chartCount > 0 && (
+                <div className={cx('mt-2.5 grid max-h-[42vh] gap-4 overflow-y-auto border-t border-panel-2 pt-3', chartCount >= 2 ? 'lg:grid-cols-2' : 'grid-cols-1')}>
                   {trendData && (
                     <TrendComboChart
                       sourceKey={`kube-events:${cluster}`}
@@ -166,27 +221,29 @@ export function EventsTab({ cluster, head }: { cluster: number; head: ReactNode 
                       onItemClick={reason => filters.set({ q: q.toLowerCase() === reason.toLowerCase() ? '' : reason })}
                     />
                   )}
+                  {warningHeatmap && (
+                    <div className={chartCount === 3 ? 'lg:col-span-2' : undefined}>
+                      <MatrixHeatmapChart
+                        sourceKey={`kube-events-7x24:${cluster}`}
+                        title={t('events.heatmapTitle')}
+                        hint={t('events.heatmapScope', {
+                          shown: formatNumber(warningHeatmap.shown),
+                          total: formatNumber(warningHeatmap.total),
+                          tz: timeZone || 'UTC',
+                        })}
+                        ariaLabel={t('events.heatmapTitle')}
+                        xLabels={warningHeatmap.xLabels}
+                        yLabels={warningHeatmap.yLabels}
+                        cells={warningHeatmap.cells}
+                        valueUnit={t('events.warningCount')}
+                        mode="continuous"
+                        min={0}
+                        showValues={false}
+                        height={216}
+                      />
+                    </div>
+                  )}
                 </div>
-              )}
-              {warningHeatmap && (
-                <MatrixHeatmapChart
-                  sourceKey={`kube-events-7x24:${cluster}`}
-                  title={t('events.heatmapTitle')}
-                  hint={t('events.heatmapScope', {
-                    shown: formatNumber(warningHeatmap.shown),
-                    total: formatNumber(warningHeatmap.total),
-                    tz: timeZone || 'UTC',
-                  })}
-                  ariaLabel={t('events.heatmapTitle')}
-                  xLabels={warningHeatmap.xLabels}
-                  yLabels={warningHeatmap.yLabels}
-                  cells={warningHeatmap.cells}
-                  valueUnit={t('events.warningCount')}
-                  mode="continuous"
-                  min={0}
-                  showValues={false}
-                  height={216}
-                />
               )}
             </div>
           )}

@@ -100,7 +100,7 @@ export function DeviceDetail({
           <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
           <InterfacesSection device={device} />
           <DisksSection device={device} />
-          <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
+          <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} previewLimit={5} hideChart />
         </div>
       ) : (
         <>

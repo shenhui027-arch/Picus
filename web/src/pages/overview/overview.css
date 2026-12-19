@@ -238,17 +238,29 @@
     max-height: 416px;
   }
 
+  .overview-assets > section.overview-assets-expanded {
+    max-height: none;
+  }
+
   .overview-observe > section:not(.overview-observe-services),
-  .overview-observe .overview-stack > section,
-  .overview-automation > section {
+  .overview-observe .overview-stack > section {
     min-height: 0;
     max-height: none;
+  }
+
+  .overview-automation > section {
+    min-height: 0;
   }
 
   .overview-observe > section.overview-observe-services,
   .overview-observe section.overview-observe-services {
     min-height: 0;
     max-height: 680px;
+  }
+
+  .overview-observe > section.overview-observe-services > .relative,
+  .overview-observe section.overview-observe-services > .relative {
+    max-height: 620px;
   }
 
   .overview-grid {

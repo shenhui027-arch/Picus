@@ -397,7 +397,7 @@ export function EventList({ events, onObject }: { events: KubeEvent[] | null | u
 }
 
 /** How many pods a drawer lists before "show all"; the server sorts the troubled ones first. */
-const podRowsShown = 50;
+const podRowsShown = 10;
 
 /** Pods in a drawer: status, name, readiness, restarts; a row opens the pod. */
 export function PodRows({ pods, onOpen, showNode }: { pods: Pod[] | null | undefined; onOpen: (pod: Pod) => void; showNode?: boolean }) {
@@ -407,27 +407,27 @@ export function PodRows({ pods, onOpen, showNode }: { pods: Pod[] | null | undef
   if (list.length === 0) return <p className="text-[13px] text-dim">{t('pods.empty')}</p>;
   const shown = all ? list : list.slice(0, podRowsShown);
   return (
-    <ul className="flex flex-col divide-y divide-panel-2 rounded-lg border border-panel-2">
-      {shown.map(pod => (
-        <li key={`${pod.namespace}/${pod.name}`}>
-          <button type="button" onClick={() => onOpen(pod)} className="motion-fast group flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] transition-colors hover:bg-panel-2">
-            <PodStatus pod={pod} />
-            <span className="min-w-0 flex-1 truncate font-mono text-xs">{pod.name}</span>
-            {showNode && <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{pod.node || '—'}</span>}
-            <Ratio ready={pod.ready} total={pod.total} />
-            <span className="w-10 text-right"><Restarts value={pod.restarts} /></span>
-            <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />
-          </button>
-        </li>
-      ))}
+    <div className="overflow-hidden rounded-lg border border-panel-2">
+      <ul className="flex max-h-[320px] flex-col divide-y divide-panel-2 overflow-y-auto">
+        {shown.map(pod => (
+          <li key={`${pod.namespace}/${pod.name}`}>
+            <button type="button" onClick={() => onOpen(pod)} className="motion-fast group flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] transition-colors hover:bg-panel-2">
+              <PodStatus pod={pod} />
+              <span className="min-w-0 flex-1 truncate font-mono text-xs">{pod.name}</span>
+              {showNode && <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{pod.node || '—'}</span>}
+              <Ratio ready={pod.ready} total={pod.total} />
+              <span className="w-10 text-right"><Restarts value={pod.restarts} /></span>
+              <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
       {shown.length < list.length && (
-        <li>
-          <button type="button" onClick={() => setAll(true)} className="motion-fast w-full px-3 py-2 text-left text-xs text-accent-fg transition-colors hover:bg-panel-2 hover:text-accent-text">
-            {t('detail.allPods', { count: list.length })}
-          </button>
-        </li>
+        <button type="button" onClick={() => setAll(true)} className="motion-fast w-full border-t border-panel-2 px-3 py-2 text-left text-xs text-accent-fg transition-colors hover:bg-panel-2 hover:text-accent-text">
+          {t('detail.allPods', { count: list.length })}
+        </button>
       )}
-    </ul>
+    </div>
   );
 }
 

@@ -365,7 +365,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
               <span className="tabular-nums">{t('overview.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
               <span className="ml-auto flex items-center gap-3 tabular-nums">
                 <span>{t('overview.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
-                {(resourceDist.hasAny || quadrantPoints.length > 0 || missingQuadrantCount > 0) && (
+                {(resourceDist.hasAny || quadrantPoints.length > 0) && (
                   <Button size="sm" variant="ghost" aria-expanded={chartsOpen} onClick={() => setChartsOpen(v => !v)}>
                     <BarChart3 size={14} aria-hidden />
                     <span>{t('overview.chartsToggle')}</span>
@@ -374,8 +374,8 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                 )}
               </span>
             </div>
-            {chartsOpen && (
-              <div className="mt-2.5 grid gap-4 border-t border-panel-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+            {chartsOpen && (resourceDist.hasAny || quadrantPoints.length > 0) && (
+              <div className={`mt-2.5 grid max-h-[42vh] gap-4 overflow-y-auto border-t border-panel-2 pt-3 ${resourceDist.hasAny && quadrantPoints.length > 0 ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]' : 'grid-cols-1'}`}>
                 {resourceDist.hasAny && (
                   <HorizontalBarChart
                     sourceKey="devices-resource-buckets"
@@ -387,38 +387,40 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                     onItemClick={() => setOnlyAbnormal(!onlyAbnormal)}
                   />
                 )}
-                <div className="min-w-0">
-                  <ChartWorkspace scope="devices-hosts">
-                    <QuadrantScatterChart
-                      sourceKey="devices-host-quadrant"
-                      title={t('overview.quadrantTitle')}
-                      ariaLabel={t('overview.quadrantTitle')}
-                      hint={t('overview.quadrantHint')}
-                      points={quadrantPoints}
-                      xName={`${t('columns.cpu')} %`}
-                      yName={`${t('columns.memory')} %`}
-                      xThreshold={75}
-                      yThreshold={75}
-                      xThresholdLabel={t('overview.quadrantThreshold75')}
-                      yThresholdLabel={t('overview.quadrantThreshold75')}
-                      xFormat={v => `${Math.round(v)}%`}
-                      yFormat={v => `${Math.round(v)}%`}
-                      quadrantLabels={{
-                        topLeft: t('overview.quadrantTopLeft'),
-                        topRight: t('overview.quadrantTopRight'),
-                        bottomLeft: t('overview.quadrantBottomLeft'),
-                        bottomRight: t('overview.quadrantBottomRight'),
-                      }}
-                      height={196}
-                      onPointClick={key => pick(Number(key))}
-                    />
-                  </ChartWorkspace>
-                  {missingQuadrantCount > 0 && (
-                    <p className="mt-1 text-[11px] tabular-nums text-dim">
-                      {t('overview.missingMetrics', { count: missingQuadrantCount })}
-                    </p>
-                  )}
-                </div>
+                {quadrantPoints.length > 0 && (
+                  <div className="min-w-0">
+                    <ChartWorkspace scope="devices-hosts">
+                      <QuadrantScatterChart
+                        sourceKey="devices-host-quadrant"
+                        title={t('overview.quadrantTitle')}
+                        ariaLabel={t('overview.quadrantTitle')}
+                        hint={t('overview.quadrantHint')}
+                        points={quadrantPoints}
+                        xName={`${t('columns.cpu')} %`}
+                        yName={`${t('columns.memory')} %`}
+                        xThreshold={75}
+                        yThreshold={75}
+                        xThresholdLabel={t('overview.quadrantThreshold75')}
+                        yThresholdLabel={t('overview.quadrantThreshold75')}
+                        xFormat={v => `${Math.round(v)}%`}
+                        yFormat={v => `${Math.round(v)}%`}
+                        quadrantLabels={{
+                          topLeft: t('overview.quadrantTopLeft'),
+                          topRight: t('overview.quadrantTopRight'),
+                          bottomLeft: t('overview.quadrantBottomLeft'),
+                          bottomRight: t('overview.quadrantBottomRight'),
+                        }}
+                        height={196}
+                        onPointClick={key => pick(Number(key))}
+                      />
+                    </ChartWorkspace>
+                    {missingQuadrantCount > 0 && (
+                      <p className="mt-1 text-[11px] tabular-nums text-dim">
+                        {t('overview.missingMetrics', { count: missingQuadrantCount })}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </section>
