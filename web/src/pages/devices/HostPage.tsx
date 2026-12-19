@@ -188,7 +188,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
       {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
 
       <Tabs value={tab} onValueChange={setTab} className="@container min-w-0" activationMode="manual">
-        <TabsList aria-label={t('detail.label', { name: device.name })} className="max-sm:gap-4">
+        <TabsList aria-label={t('detail.label', { name: device.name })} className="sticky top-0 z-20 -mx-[var(--page-gutter)] bg-bg/95 px-[var(--page-gutter)] backdrop-blur-sm max-sm:gap-4">
           <TabsTrigger value="overview">{t('host.overview')}</TabsTrigger>
           <TabsTrigger value="telemetry">{t('host.telemetry')}</TabsTrigger>
           <TabsTrigger value="activity">{t('host.activity')}</TabsTrigger>

@@ -5,9 +5,9 @@ import { Link } from 'react-router';
 import { formatClock, formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Ago, Button, Donut, EmptyState, HorizontalBarChart, LegendItem, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  Ago, Button, Donut, EmptyState, HorizontalBarChart, LegendItem, MatrixHeatmapChart, MetricGauge, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
   SelectTrigger, SelectValue, SkeletonRows, StackBar, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, TrendComboChart,
-  type ChartSegment, type TrendSeries,
+  type ChartSegment, type MatrixHeatmapCell, type TrendSeries,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
@@ -132,6 +132,7 @@ export function FindingsTab({
 
   const [draft, setDraft] = useState(q);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightView, setInsightView] = useState<'matrix' | 'trends'>('matrix');
   const [days, setDays] = useState<14 | 30>(14);
   const stats = useHostSecStats(days);
   useEffect(() => setDraft(q), [q]);
@@ -279,18 +280,69 @@ export function FindingsTab({
     [stats.data, t],
   );
 
+  const compliance = stats.data?.compliance;
+  const matrixRaw = stats.data?.host_category_matrix;
+  const hasMatrixData = Boolean(matrixRaw && (matrixRaw.length > 0 || devices.length > 0));
+  const hasScoreOrMatrix = Boolean(compliance || hasMatrixData);
+  const activeInsightView = insightView === 'matrix' && !hasScoreOrMatrix ? 'trends' : insightView;
+
+  const matrixModel = useMemo(() => {
+    if (!matrixRaw) return null;
+    const cellLookup = new Map<string, { open_count: number; max_level: Level | '' }>();
+    const openByDevice = new Map<number, number>();
+    const nameByDevice = new Map<number, string>();
+    for (const d of devices) {
+      nameByDevice.set(d.device_id, d.device_name);
+      openByDevice.set(d.device_id, d.open.critical + d.open.high + d.open.medium + d.open.low);
+    }
+    for (const row of matrixRaw) {
+      cellLookup.set(`${row.device_id}:${row.category}`, { open_count: row.open_count, max_level: row.max_level });
+      if (!nameByDevice.has(row.device_id)) nameByDevice.set(row.device_id, row.device_name);
+    }
+    const statusByDevice = new Map(devices.map(d => [d.device_id, d.status]));
+    const deviceList = Array.from(nameByDevice.entries())
+      .map(([id, name]) => ({ id, name, open: openByDevice.get(id) ?? 0 }))
+      .sort((a, b) => (b.open !== a.open ? b.open - a.open : a.name.localeCompare(b.name)))
+      .slice(0, 12);
+    if (deviceList.length === 0) return null;
+
+    const xLabels = categories.map(cat => t(`category.${cat}`));
+    const yLabels = deviceList.map(d => d.name);
+    const cells: MatrixHeatmapCell[] = [];
+    deviceList.forEach((dev, y) => {
+      const scanned = statusByDevice.get(dev.id) === 'ok';
+      categories.forEach((cat, x) => {
+        const hit = cellLookup.get(`${dev.id}:${cat}`);
+        if (hit) {
+          cells.push({
+            x,
+            y,
+            value: hit.open_count,
+            detail: hit.max_level
+              ? `${t('charts.maxLevel')}: ${t(`level.${hit.max_level}`)}`
+              : undefined,
+          });
+        } else {
+          // Real zero only when the host completed scanning; unscanned hosts remain null gaps.
+          cells.push({ x, y, value: scanned ? 0 : null });
+        }
+      });
+    });
+    return { deviceList, xLabels, yLabels, cells };
+  }, [devices, matrixRaw, t]);
+
   const hasStatsCharts = Boolean(stats.data);
   const showChartsPanel = devices.length > 0 || severityTotal > 0 || hasStatsCharts;
 
   const insightsBar = showChartsPanel ? (
-    <section className="rounded-[10px] border border-line bg-panel px-3 py-2">
+    <section aria-label={t('charts.insights')} className="shrink-0 rounded-[10px] border border-line bg-panel px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         {devices.length > 0 && (
           <div className="flex items-center gap-2.5">
             <Donut
               subject={t('charts.scanCoverage')}
               segments={coverageSegments}
-              size={40}
+              size={38}
               thickness={5}
               center={<span className="text-[10px] tabular-nums">{scannedRatio !== null ? formatPercent(scannedRatio) : '—'}</span>}
             />
@@ -304,7 +356,7 @@ export function FindingsTab({
         )}
 
         {severityTotal > 0 && (
-          <div className="flex min-w-[180px] flex-1 flex-col gap-1">
+          <div className="flex min-w-[160px] flex-1 flex-col gap-1">
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="font-medium text-muted">{t('charts.severityDist')}</span>
               <span className="tabular-nums text-dim">{formatNumber(severityTotal)}</span>
@@ -313,9 +365,29 @@ export function FindingsTab({
           </div>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
-          {insightsOpen && hasStatsCharts && (
+        {compliance && compliance.score !== null && (
+          <span className="hidden items-center gap-1.5 text-xs tabular-nums text-muted md:inline-flex">
+            <span>{t('charts.complianceTitle')}</span>
+            <span className="font-semibold text-fg">{Math.round(compliance.score)}</span>
+          </span>
+        )}
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {insightsOpen && hasStatsCharts && hasScoreOrMatrix && (
+            <Segmented<'matrix' | 'trends'>
+              size="xs"
+              label={t('charts.insights')}
+              value={activeInsightView}
+              onChange={setInsightView}
+              options={[
+                { value: 'matrix', label: t('charts.viewMatrix') },
+                { value: 'trends', label: t('charts.viewTrends') },
+              ]}
+            />
+          )}
+          {insightsOpen && hasStatsCharts && activeInsightView === 'trends' && (
             <Segmented<'14' | '30'>
+              size="xs"
               label={t('charts.dailyTrend')}
               value={String(days) as '14' | '30'}
               onChange={v => setDays(v === '30' ? 30 : 14)}
@@ -334,47 +406,123 @@ export function FindingsTab({
       </div>
 
       {insightsOpen && (
-        <div className="mt-3 grid max-h-[340px] grid-cols-1 gap-4 overflow-y-auto border-t border-panel-2 pt-3 lg:grid-cols-3">
-          <HorizontalBarChart
-            sourceKey="security-affected-hosts"
-            title={t('charts.affectedHosts')}
-            ariaLabel={t('charts.affectedHosts')}
-            items={affectedHosts}
-            stackedSeries={stackedSeveritySeries}
-            height={210}
-            onItemClick={key =>
-              onUpdateParams({
-                device: deviceId === Number(key) ? null : key,
-                page: null,
-              })
-            }
-          />
-          {hasStatsCharts && (
-            <>
-              <TrendComboChart
-                sourceKey={`security-daily-${days}`}
-                title={t('charts.dailyTrend')}
-                ariaLabel={t('charts.dailyTrend')}
-                dates={trendDates}
-                series={trendSeries}
-                yAxis={[{ minInterval: 1 }, { name: t('charts.openSeries'), minInterval: 1 }]}
-                height={210}
-              />
+        <div className="mt-3 border-t border-panel-2 pt-3">
+          {activeInsightView === 'matrix' && hasScoreOrMatrix ? (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)] lg:items-center">
+              <div className="flex flex-col items-center gap-2 px-2 py-1 text-center lg:border-r lg:border-panel-2 lg:pr-4">
+                <MetricGauge
+                  value={compliance?.score ?? null}
+                  min={0}
+                  max={100}
+                  size={112}
+                  strokeWidth={8}
+                  label={t('charts.complianceTitle')}
+                  bands={[
+                    { from: 0, to: 60, tone: 'bad' },
+                    { from: 60, to: 85, tone: 'warn' },
+                    { from: 85, to: 100, tone: 'ok' },
+                  ]}
+                  formatValue={v => String(Math.round(v))}
+                />
+                {compliance ? (
+                  <>
+                    <div className="text-[11px] tabular-nums text-muted">
+                      {t('overview.scanned', {
+                        scanned: formatNumber(compliance.scanned_hosts),
+                        total: formatNumber(compliance.total_hosts),
+                      })}
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-dim">
+                      <span>{t('level.critical')} {formatNumber(compliance.critical_open)}</span>
+                      <span>{t('level.high')} {formatNumber(compliance.high_open)}</span>
+                      <span>{t('level.medium')} {formatNumber(compliance.medium_open)}</span>
+                      <span>{t('level.low')} {formatNumber(compliance.low_open)}</span>
+                    </div>
+                    <div className="text-[11px] tabular-nums text-dim">
+                      {t('charts.complianceExempt', {
+                        accepted: formatNumber(compliance.accepted_count),
+                        ignored: formatNumber(compliance.ignored_count),
+                      })}
+                    </div>
+                    <p className="text-[10px] leading-4 text-dim">
+                      {compliance.score === null ? t('charts.complianceNoScan') : t('charts.complianceFormula')}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-dim">{t('charts.complianceLegacy')}</p>
+                )}
+              </div>
+              {matrixModel && (
+                <MatrixHeatmapChart
+                  sourceKey="security-host-category"
+                  title={t('charts.matrixTitle')}
+                  hint={t('charts.matrixHint')}
+                  ariaLabel={t('charts.matrixTitle')}
+                  xLabels={matrixModel.xLabels}
+                  yLabels={matrixModel.yLabels}
+                  cells={matrixModel.cells}
+                  mode="continuous"
+                  min={0}
+                  showValues
+                  height={Math.max(168, Math.min(240, matrixModel.yLabels.length * 24 + 80))}
+                  onCellClick={(x, y) => {
+                    const dev = matrixModel.deviceList[y];
+                    const cat = categories[x];
+                    if (!dev || !cat) return;
+                    const same = deviceId === dev.id && category === cat;
+                    onUpdateParams({
+                      device: same ? null : String(dev.id),
+                      category: same ? null : cat,
+                      page: null,
+                    });
+                  }}
+                />
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <HorizontalBarChart
-                sourceKey="security-category-severity"
-                title={t('charts.categorySeverity')}
-                ariaLabel={t('charts.categorySeverity')}
-                items={categoryItems}
+                sourceKey="security-affected-hosts"
+                title={t('charts.affectedHosts')}
+                ariaLabel={t('charts.affectedHosts')}
+                items={affectedHosts}
                 stackedSeries={stackedSeveritySeries}
-                height={210}
+                height={190}
                 onItemClick={key =>
                   onUpdateParams({
-                    category: category === key ? null : key,
+                    device: deviceId === Number(key) ? null : key,
                     page: null,
                   })
                 }
               />
-            </>
+              {hasStatsCharts && (
+                <>
+                  <TrendComboChart
+                    sourceKey={`security-daily-${days}`}
+                    title={t('charts.dailyTrend')}
+                    ariaLabel={t('charts.dailyTrend')}
+                    dates={trendDates}
+                    series={trendSeries}
+                    yAxis={[{ minInterval: 1 }, { name: t('charts.openSeries'), minInterval: 1 }]}
+                    height={190}
+                  />
+                  <HorizontalBarChart
+                    sourceKey="security-category-severity"
+                    title={t('charts.categorySeverity')}
+                    ariaLabel={t('charts.categorySeverity')}
+                    items={categoryItems}
+                    stackedSeries={stackedSeveritySeries}
+                    height={190}
+                    onItemClick={key =>
+                      onUpdateParams({
+                        category: category === key ? null : key,
+                        page: null,
+                      })
+                    }
+                  />
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -526,67 +674,73 @@ export function FindingsTab({
 
   return (
     <PinnedPage
-      scroll="card"
-      fill={total > pageSize}
-      header={<>{head}{insightsBar}{filters}</>}
-      footer={total > pageSize && (
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          onPage={next => onUpdateParams({ page: String(next) })}
-        />
-      )}
+      scroll="none"
+      header={<>{head}{filters}</>}
       scrollKey={`findings:${page}`}
     >
-      <TabsContent value="findings" className="pt-0">
-        {findings.isPending && (
-          <div role="status" aria-label={t('common:loading')}><SkeletonRows rows={5} /></div>
-        )}
-        {findings.isError && !findings.data && (
-          <EmptyState
-            tone="bad"
-            title={t('empty.failed')}
-            action={<Button size="sm" onClick={() => void findings.refetch()}>{t('common:retry')}</Button>}
-          >
-            {findings.error.message}
-          </EmptyState>
-        )}
-        {findings.data && items.length === 0 && (
-          <div className="page-enter">
-            <EmptyState
-              title={isCleanOpen ? t('empty.clean') : t('empty.none')}
-              action={hasAnyFilter ? <Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button> : undefined}
-            />
+      <TabsContent value="findings" className="flex min-h-0 flex-1 flex-col gap-3 pt-0 md:overflow-y-auto">
+        {insightsBar}
+        <section className="ui-list flex min-h-[240px] flex-col overflow-hidden md:min-h-0 md:flex-1">
+          <div className="ui-list-scroll relative overflow-x-auto md:min-h-0 md:flex-1 md:overflow-auto">
+            {findings.isPending && (
+              <div role="status" aria-label={t('common:loading')}><SkeletonRows rows={5} /></div>
+            )}
+            {findings.isError && !findings.data && (
+              <EmptyState
+                tone="bad"
+                title={t('empty.failed')}
+                action={<Button size="sm" onClick={() => void findings.refetch()}>{t('common:retry')}</Button>}
+              >
+                {findings.error.message}
+              </EmptyState>
+            )}
+            {findings.data && items.length === 0 && (
+              <div className="page-enter">
+                <EmptyState
+                  title={isCleanOpen ? t('empty.clean') : t('empty.none')}
+                  action={hasAnyFilter ? <Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button> : undefined}
+                />
+              </div>
+            )}
+            {items.length > 0 && (
+              <div className={cx('motion-fast transition-opacity', findings.isPlaceholderData && 'opacity-60')}>
+                <Table className="min-w-[680px]">
+                  <THead>
+                    <Tr className="whitespace-nowrap">
+                      <Th>{t('columns.level')}</Th>
+                      <Th>{t('columns.finding')}</Th>
+                      <Th>{t('columns.category')}</Th>
+                      <Th>{t('columns.device')}</Th>
+                      <Th className="text-right">{t('columns.lastSeen')}</Th>
+                      {hasIncidentLinks && <Th className="text-right">{t('columns.incident')}</Th>}
+                    </Tr>
+                  </THead>
+                  <TBody>
+                    {items.map(item => (
+                      <FindingRow
+                        key={item.id}
+                        finding={item}
+                        selected={item.id === findingId}
+                        showIncidentColumn={hasIncidentLinks}
+                        onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
+                      />
+                    ))}
+                  </TBody>
+                </Table>
+              </div>
+            )}
           </div>
-        )}
-        {items.length > 0 && (
-          <div className={cx('motion-fast transition-opacity', findings.isPlaceholderData && 'opacity-60')}>
-            <Table className="min-w-[680px]">
-              <THead>
-                <Tr className="whitespace-nowrap">
-                  <Th>{t('columns.level')}</Th>
-                  <Th>{t('columns.finding')}</Th>
-                  <Th>{t('columns.category')}</Th>
-                  <Th>{t('columns.device')}</Th>
-                  <Th className="text-right">{t('columns.lastSeen')}</Th>
-                  {hasIncidentLinks && <Th className="text-right">{t('columns.incident')}</Th>}
-                </Tr>
-              </THead>
-              <TBody>
-                {items.map(item => (
-                  <FindingRow
-                    key={item.id}
-                    finding={item}
-                    selected={item.id === findingId}
-                    showIncidentColumn={hasIncidentLinks}
-                    onOpen={() => onUpdateParams({ finding: String(item.id) }, true)}
-                  />
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        )}
+          {total > pageSize && (
+            <div className="shrink-0">
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                total={total}
+                onPage={next => onUpdateParams({ page: String(next) })}
+              />
+            </div>
+          )}
+        </section>
       </TabsContent>
     </PinnedPage>
   );

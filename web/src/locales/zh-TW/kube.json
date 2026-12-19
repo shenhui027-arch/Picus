@@ -130,7 +130,19 @@
     "none": "沒有事件",
     "trendTitle": "事件趨勢",
     "reasonsTitle": "高頻警告原因",
-    "reasonsHint": "點選柱條篩選"
+    "reasonsHint": "點選柱條篩選",
+    "heatmapTitle": "7×24 警告頻次分佈",
+    "heatmapScope": "按當前返回的 {{shown}} / {{total}} 條事件時間統計（{{tz}}）",
+    "weekdays": {
+      "0": "週一",
+      "1": "週二",
+      "2": "週三",
+      "3": "週四",
+      "4": "週五",
+      "5": "週六",
+      "6": "週日"
+    },
+    "warningCount": "警告次數"
   },
   "network": {
     "services": "Service",
@@ -169,7 +181,15 @@
     "podFailed": "失敗",
     "healthyCount": "健康",
     "unhealthyCount": "異常",
-    "restartsUnit": "次"
+    "restartsUnit": "次",
+    "nsHealthTitle": "名稱空間 Pod 健康分佈",
+    "nsHealthEmpty": "暫無 Pod 健康資料",
+    "nsHealthScope": "按當前讀取的 {{shown}} / {{total}} 個 Pod 統計",
+    "nsHealthHint": "點選名稱空間下鑽檢視健康構成",
+    "podOk": "正常",
+    "podWarn": "警告",
+    "podError": "異常",
+    "podDone": "已完成"
   },
   "drawer": {
     "back": "返回上一個物件",

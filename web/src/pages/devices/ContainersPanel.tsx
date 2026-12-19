@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { DetailGrid } from '../../../packages/ui/src/detail.js';
-import { Badge, BlockError, Button, buttonClass, Drawer, HorizontalBarChart, Segmented, StackBar, useKept, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment, type Tone } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, Drawer, HierarchyTreemapChart, HorizontalBarChart, Segmented, StackBar, useKept, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type ChartSegment, type HierarchyNode, type Tone } from '../../ui';
 import { HomePanel } from '../home/parts';
 import { byObject, restartDays, useRestarts } from '../restarts/api';
 import { markOf, RestartMark } from '../restarts/RestartMark';
@@ -80,6 +80,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
   const all = data?.items ?? [];
   const [selected, setSelected] = useState<number | null>(null);
   const [resourceMode, setResourceMode] = useState<'cpu' | 'memory'>('cpu');
+  const [chartView, setChartView] = useState<'bar' | 'treemap'>('bar');
   const active = all.find(item => item.id === selected);
   const detail = useKept(active);
   const limit = previewLimit ?? previewRows;
@@ -122,6 +123,34 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         };
       });
   }, [all, effectiveMode, historical]);
+  const treemapNodes = useMemo<HierarchyNode[]>(() => {
+    const field = effectiveMode === 'cpu' ? 'cpu_cores' : 'memory_bytes';
+    const byGroup = new Map<string, HierarchyNode[]>();
+    for (const c of all) {
+      const raw = c.sample?.[field];
+      if (raw === null || raw === undefined || !Number.isFinite(raw) || raw <= 0) continue;
+      const value = effectiveMode === 'cpu' ? Number(raw.toFixed(3)) : Number((raw / (1024 * 1024)).toFixed(1));
+      const groupKey = c.namespace || t('containers.otherGroup');
+      const bucket = byGroup.get(groupKey) ?? [];
+      bucket.push({
+        key: String(c.id),
+        name: c.name || c.container_id.slice(0, 12),
+        value,
+        tone: (historical ? 'neutral' : stateTone[c.state] ?? 'accent') as Tone,
+        detail: effectiveMode === 'cpu' ? formatCpuCores(raw) : formatBytes(raw),
+      });
+      byGroup.set(groupKey, bucket);
+    }
+    if (byGroup.size === 1) {
+      const [onlyGroup] = byGroup.values();
+      return onlyGroup.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+    }
+    return Array.from(byGroup.entries()).map(([name, children]) => ({
+      key: `ns:${name}`,
+      name,
+      children: children.sort((a, b) => (b.value ?? 0) - (a.value ?? 0)),
+    }));
+  }, [all, effectiveMode, historical, t]);
   const summary = data && all.length > 0 && (
     <div className={variant === 'panel' ? 'flex flex-col gap-2 border-b border-panel-2 px-4 py-2.5' : 'flex flex-col gap-2'}>
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] tabular-nums text-muted">
@@ -131,18 +160,24 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
         {other > 0 && <span>{t('containers.other', { count: other })}</span>}
       </div>
       <StackBar subject={`containers:${deviceId}:state`} segments={statusSegments} />
-      {(hasCpuSample || hasMemSample) && topContainers.length > 0 && (
-        <div className="pt-1">
-          <HorizontalBarChart
-            sourceKey={`containers:${deviceId}:${effectiveMode}`}
-            title={t('containers.topResources')}
-            ariaLabel={t('containers.topResources')}
-            unit={effectiveMode === 'cpu' ? '' : 'MiB'}
-            items={topContainers}
-            height={Math.max(120, Math.min(220, topContainers.length * 24 + 28))}
-            onItemClick={key => setSelected(Number(key))}
-            extra={hasCpuSample && hasMemSample ? (
+      {(hasCpuSample || hasMemSample) && (topContainers.length > 0 || treemapNodes.length > 0) && (() => {
+        const chartControls = (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {treemapNodes.length > 0 && (
+              <Segmented<'bar' | 'treemap'>
+                size="xs"
+                label={t('containers.treemapTitle')}
+                value={chartView}
+                onChange={setChartView}
+                options={[
+                  { value: 'bar', label: t('containers.chartBar') },
+                  { value: 'treemap', label: t('containers.chartTreemap') },
+                ]}
+              />
+            )}
+            {hasCpuSample && hasMemSample && (
               <Segmented<'cpu' | 'memory'>
+                size="xs"
                 label={t('containers.topResources')}
                 value={effectiveMode}
                 onChange={setResourceMode}
@@ -151,10 +186,40 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
                   { value: 'memory', label: t('columns.memory') },
                 ]}
               />
-            ) : undefined}
-          />
-        </div>
-      )}
+            )}
+          </div>
+        );
+        return (
+          <div className="pt-1">
+            {chartView === 'treemap' && treemapNodes.length > 0 ? (
+              <HierarchyTreemapChart
+                sourceKey={`containers-share:${deviceId}:${effectiveMode}`}
+                title={t('containers.treemapTitle')}
+                ariaLabel={t('containers.treemapTitle')}
+                nodes={treemapNodes}
+                unit={effectiveMode === 'cpu' ? 'cores' : 'MiB'}
+                height={200}
+                extra={chartControls}
+                onNodeClick={key => {
+                  const id = Number(key);
+                  if (Number.isSafeInteger(id) && id > 0) setSelected(id);
+                }}
+              />
+            ) : (
+              <HorizontalBarChart
+                sourceKey={`containers:${deviceId}:${effectiveMode}`}
+                title={t('containers.topResources')}
+                ariaLabel={t('containers.topResources')}
+                unit={effectiveMode === 'cpu' ? '' : 'MiB'}
+                items={topContainers}
+                height={Math.max(120, Math.min(220, topContainers.length * 24 + 28))}
+                onItemClick={key => setSelected(Number(key))}
+                extra={chartControls}
+              />
+            )}
+          </div>
+        );
+      })()}
       {data.state !== 'collected' && <StateLine data={data} />}
       {data.observed_at && <p className="text-xs tabular-nums text-muted">{t('containers.observedAt', { time: formatAt(data.observed_at, timezone) })}</p>}
     </div>

@@ -37,12 +37,12 @@ export function MiddlewareDetail() {
   if (query.data) return <Instance key={id} instance={query.data.instance} now={query.data.now} crumbs={crumbs} stale={query.isError} onRetry={() => void query.refetch()} />;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
-    <Page>
+    <Page className="@container">
       <Crumbs items={crumbs} />
       {query.isPending ? (
         <div role="status" aria-label={t('common:loading')} className="flex flex-col gap-4">
           <span aria-hidden className="ui-skeleton h-7 w-64 rounded-md" />
-          <div className="grid gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="grid gap-4 @[1040px]:grid-cols-[minmax(0,1fr)_380px]">
             <span aria-hidden className="ui-skeleton h-[320px] rounded-[10px]" />
             <span aria-hidden className="ui-skeleton h-[320px] rounded-[10px]" />
           </div>
@@ -310,7 +310,7 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
   const subject = { kind: 'middleware' as const, id: String(instance.id), name: instance.name };
   usePageSubject(subject);
   return (
-    <Page>
+    <Page className="@container">
       <AssetHeader
         crumbs={crumbs}
         now={now}
@@ -344,7 +344,7 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="page-enter grid items-start gap-4 @[1040px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Overview instance={instance} />
           <ChartWorkspace scope={`middleware:${instance.id}`}>

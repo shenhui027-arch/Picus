@@ -148,16 +148,16 @@ export function LevelBadge({ level }: { level: Level }) {
   return <Badge tone={levelTone[level]}>{t(`level.${level}`)}</Badge>;
 }
 
-export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick?: (level: Level) => void; active?: Level }) {
+export function LevelCounts({ counts, onPick, active, className }: { counts: Counts; onPick?: (level: Level) => void; active?: Level; className?: string }) {
   const { t } = useTranslation('security');
   if (!onPick) {
     return (
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs">
+      <div className={cx('flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs', className)}>
         {validLevels.map(level => {
           const count = counts[level];
           const zero = count === 0;
           return (
-            <span key={level} className={cx('motion-fast inline-flex items-center gap-1.5 transition-opacity', zero && 'opacity-45')}>
+            <span key={level} className={cx('motion-fast inline-flex shrink-0 items-center gap-1.5 transition-opacity', zero && 'opacity-45')}>
               <StatusDot tone={levelTone[level]} size="xs" />
               <span className="text-muted">{t(`level.${level}`)}</span>
               <Count value={count} className={cx('font-semibold tabular-nums', zero ? 'text-dim' : levelValueText[level])} />
@@ -170,6 +170,7 @@ export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick
   return (
     <ToggleChips<Level>
       aria-label={t('columns.level')}
+      className={className}
       value={active ? [active] : []}
       onChange={next => {
         const picked = next.find(value => value !== active) ?? active;
@@ -182,7 +183,7 @@ export function LevelCounts({ counts, onPick, active }: { counts: Counts; onPick
         return {
           value: level,
           label: (
-            <span className={cx('inline-flex items-center gap-1.5', zero && 'opacity-60')}>
+            <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap', zero && 'opacity-60')}>
               <StatusDot tone={levelTone[level]} size="xs" />
               <span>{t(`level.${level}`)}</span>
               <Count

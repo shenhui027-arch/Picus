@@ -1,13 +1,15 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { api, ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
-import { Donut, HorizontalBarChart, LegendItem, StatusDot, Swap, type ChartSegment, type PanelHeight, type PanelHeightBreak } from '../../ui';
+import { ChartSkeleton, Donut, HierarchyTreemapChart, HorizontalBarChart, HScrollStrip, LegendItem, StatusDot, Swap, type ChartSegment, type HierarchyNode, type PanelHeight, type PanelHeightBreak, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatBytes } from '../devices/format';
 import { HomePanel } from '../home/parts';
-import { useOverview, workloadKinds, type Cluster, type Overview, type Reason, type WorkloadKind } from './api';
+import { kubeKey, useOverview, workloadKinds, type Cluster, type Overview, type Page, type Pod, type PodHealth, type Reason, type WorkloadKind } from './api';
 import { Age, PodStatus, Ratio, Restarts, StaleNote, ViewError, WorkloadStatus, useReasonText } from './parts';
 import { subjectOf, useDrawer } from './url';
 
@@ -28,12 +30,13 @@ export function OverviewTab({ cluster }: { cluster: Cluster }) {
       {overview.isError && <StaleNote error={overview.error} className="rounded-lg border border-bad-line px-3 py-2" />}
       <Stats data={overview.data} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="sm" scrollAt="xl" />
-        <UnhealthyWorkloads data={overview.data} scrollHeight="sm" scrollAt="xl" />
+        <WorkloadHealth cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="xl" />
+        <UnhealthyWorkloads data={overview.data} scrollHeight="md" scrollAt="xl" />
       </div>
+      <NamespacePodHealth cluster={cluster.id} />
       <div className="grid gap-4 xl:grid-cols-2">
-        <RestartingPods data={overview.data} scrollHeight="md" scrollAt="xl" />
-        <Warnings cluster={cluster.id} data={overview.data} scrollHeight="md" scrollAt="xl" />
+        <RestartingPods data={overview.data} scrollHeight="lg" scrollAt="xl" />
+        <Warnings cluster={cluster.id} data={overview.data} scrollHeight="lg" scrollAt="xl" />
       </div>
     </div>
   );
@@ -56,8 +59,8 @@ function Missing({ text }: { text: string }) {
   return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><StatusDot tone="warn" className="mt-1.5" />{text}</p>;
 }
 
-const statsStrip = 'grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-panel)] border border-line bg-line lg:grid-cols-4';
-const statsCell = 'flex min-h-[96px] min-w-0 flex-col gap-1 bg-panel px-[var(--panel-gutter)] py-3 [overflow-wrap:anywhere]';
+const statsStrip = 'sm:grid sm:grid-cols-2 sm:gap-px sm:overflow-hidden sm:rounded-[var(--radius-panel)] sm:border sm:border-line sm:bg-line lg:grid-cols-4';
+const statsCell = 'flex min-h-[96px] min-w-[200px] shrink-0 snap-start flex-col gap-1 rounded-[var(--radius-panel)] border border-line bg-panel px-[var(--panel-gutter)] py-3 [overflow-wrap:anywhere] sm:min-w-0 sm:shrink sm:rounded-none sm:border-0';
 
 function Stat({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
   return (
@@ -87,7 +90,7 @@ function Stats({ data }: { data: Overview }) {
   const podsCut = cutOf(data, 'pods');
   const partial = <span className="inline-flex items-center gap-1.5 text-warn"><StatusDot tone="warn" />{t('overview.partial')}</span>;
   return (
-    <div className={statsStrip}>
+    <HScrollStrip aria-label={t('tabs.overview')} className={statsStrip}>
       <Stat
         label={t('overview.nodes')}
         sub={nodes && (nodes.healthy < nodes.total
@@ -133,7 +136,110 @@ function Stats({ data }: { data: Overview }) {
           ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores', { count: data.cpu_cores })} />
           : <Missing text={missing('nodes')} />}
       </Stat>
-    </div>
+    </HScrollStrip>
+  );
+}
+
+const podHealthTone: Record<PodHealth, Tone> = { ok: 'ok', done: 'neutral', warn: 'warn', error: 'bad' };
+const podHealthLabelKey: Record<PodHealth, string> = {
+  ok: 'overview.podOk',
+  done: 'overview.podDone',
+  warn: 'overview.podWarn',
+  error: 'overview.podError',
+};
+
+function NamespacePodHealth({ cluster }: { cluster: number }) {
+  const { t } = useTranslation('kube');
+  const navigate = useNavigate();
+  const pods = useQuery({
+    queryKey: [...kubeKey(cluster), 'overview-pods-treemap'],
+    queryFn: () => api<Page<Pod>>(`/kube/clusters/${cluster}/pods?limit=500`),
+    enabled: cluster > 0,
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData,
+    retry: (count, error) => count < 1 && !(error instanceof ApiError && ((error.status >= 400 && error.status < 500) || error.code === 'kube.unavailable')),
+  });
+
+  const nodes = useMemo<HierarchyNode[]>(() => {
+    const list = pods.data?.items ?? [];
+    if (list.length === 0) return [];
+    const byNs = new Map<string, Record<PodHealth, number>>();
+    for (const pod of list) {
+      const ns = pod.namespace || 'default';
+      const bucket = byNs.get(ns) ?? { ok: 0, done: 0, warn: 0, error: 0 };
+      const health: PodHealth = pod.health in bucket ? pod.health : 'warn';
+      bucket[health] += 1;
+      byNs.set(ns, bucket);
+    }
+    return Array.from(byNs.entries())
+      .map(([ns, counts]) => {
+        const total = counts.ok + counts.done + counts.warn + counts.error;
+        const tone: Tone = counts.error > 0 ? 'bad' : counts.warn > 0 ? 'warn' : counts.ok > 0 ? 'ok' : 'neutral';
+        const children = (['error', 'warn', 'ok', 'done'] as PodHealth[])
+          .filter(h => counts[h] > 0)
+          .map(h => ({
+            key: `ns:${ns}:${h}`,
+            name: `${ns} · ${t(podHealthLabelKey[h])}`,
+            value: counts[h],
+            tone: podHealthTone[h],
+          }));
+        return {
+          key: `ns:${ns}`,
+          name: ns,
+          tone,
+          detail: `${total} Pod · ${counts.error} ${t('overview.podError')} · ${counts.warn} ${t('overview.podWarn')}`,
+          children,
+        };
+      })
+      .sort((a, b) => {
+        const sumA = (a.children ?? []).reduce((s, c) => s + (c.value ?? 0), 0);
+        const sumB = (b.children ?? []).reduce((s, c) => s + (c.value ?? 0), 0);
+        return sumB - sumA || a.name.localeCompare(b.name);
+      });
+  }, [pods.data, t]);
+
+  const fetched = pods.data?.items?.length ?? 0;
+  const total = pods.data?.total ?? 0;
+  const partial = Boolean(pods.data && (pods.data.truncated || total > fetched));
+
+  return (
+    <HomePanel
+      title={t('overview.nsHealthTitle')}
+      count={nodes.length || undefined}
+      footer={partial ? (
+        <div className="border-t border-panel-2 px-4 py-2">
+          <Missing text={t('overview.nsHealthScope', { shown: formatNumber(fetched), total: formatNumber(total) })} />
+        </div>
+      ) : undefined}
+    >
+      <div className="p-4">
+        {pods.isPending ? (
+          <ChartSkeleton variant="treemap" height={220} />
+        ) : pods.isError && !pods.data ? (
+          <ViewError error={pods.error} onRetry={() => void pods.refetch()} />
+        ) : nodes.length === 0 ? (
+          <p className="py-8 text-center text-xs text-dim">{t('overview.nsHealthEmpty')}</p>
+        ) : (
+          <HierarchyTreemapChart
+            sourceKey={`kube-ns-health:${cluster}`}
+            ariaLabel={t('overview.nsHealthTitle')}
+            hint={t('overview.nsHealthHint')}
+            nodes={nodes}
+            unit="Pod"
+            height={220}
+            onNodeClick={(key, node) => {
+              if (node.children?.length) return;
+              const parts = key.split(':');
+              const ns = parts[1];
+              const h = parts[2] as PodHealth | undefined;
+              if (!ns) return;
+              const healthParam = h === 'error' || h === 'warn' ? '&health=unhealthy' : h === 'ok' ? '&health=ok' : h === 'done' ? '&health=done' : '';
+              void navigate(`/kube/${cluster}/pods?namespace=${encodeURIComponent(ns)}${healthParam}`);
+            }}
+          />
+        )}
+      </div>
+    </HomePanel>
   );
 }
 

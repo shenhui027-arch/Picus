@@ -432,6 +432,17 @@
     "recentRuns": "近期掃描趨勢",
     "durationSec": "耗時 (s)",
     "deviceDuration": "各主機耗時",
-    "deviceStatus": "主機掃描結果"
+    "deviceStatus": "主機掃描結果",
+    "viewMatrix": "矩陣與合規",
+    "viewTrends": "趨勢與分佈",
+    "complianceTitle": "基線合規得分",
+    "complianceFormula": "100 − (嚴重×20 + 高危×10 + 中危×4 + 低危×1) ÷ 已掃描主機",
+    "complianceNoScan": "暫無已掃描主機，不計算得分",
+    "complianceLegacy": "當前服務端未返回合規得分",
+    "complianceExempt": "已確認 {{accepted}} · 已忽略 {{ignored}}",
+    "matrixTitle": "主機 × 風險類別熱力圖",
+    "matrixHint": "點選單元格篩選對應主機與類別；虛線框表示未完成掃描",
+    "maxLevel": "最高級別",
+    "findingCount": "隱患數"
   }
 }

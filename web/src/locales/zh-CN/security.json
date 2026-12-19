@@ -432,6 +432,17 @@
     "recentRuns": "近期扫描趋势",
     "durationSec": "耗时 (s)",
     "deviceDuration": "各主机耗时",
-    "deviceStatus": "主机扫描结果"
+    "deviceStatus": "主机扫描结果",
+    "viewMatrix": "矩阵与合规",
+    "viewTrends": "趋势与分布",
+    "complianceTitle": "基线合规得分",
+    "complianceFormula": "100 − (严重×20 + 高危×10 + 中危×4 + 低危×1) ÷ 已扫描主机",
+    "complianceNoScan": "暂无已扫描主机，不计算得分",
+    "complianceLegacy": "当前服务端未返回合规得分",
+    "complianceExempt": "已确认 {{accepted}} · 已忽略 {{ignored}}",
+    "matrixTitle": "主机 × 风险类别热力图",
+    "matrixHint": "点击单元格筛选对应主机与类别；虚线框表示未完成扫描",
+    "maxLevel": "最高级别",
+    "findingCount": "隐患数"
   }
 }

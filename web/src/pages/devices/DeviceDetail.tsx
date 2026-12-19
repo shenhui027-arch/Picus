@@ -60,11 +60,11 @@ export function DeviceDetail({
       className={cx(
         'ui-swap @container flex min-w-0 scroll-mt-4 flex-col gap-3.5 rounded-[var(--radius-panel)] border border-line bg-panel p-4',
         sideMode
-          ? 'flex-1 basis-[420px] xl:basis-[480px] @[960px]:sticky @[960px]:top-0 @[960px]:max-h-[100cqh] @[960px]:overflow-y-auto @[960px]:overscroll-y-contain @[960px]:scroll-pt-36'
+          ? 'w-full md:h-full md:min-h-0 md:overflow-y-auto md:overscroll-y-contain md:scroll-pt-28'
           : 'w-full',
       )}
     >
-      <div className={cx('flex flex-col gap-2', sideMode && '@[960px]:sticky @[960px]:-top-4 @[960px]:z-10 @[960px]:-my-4 @[960px]:bg-panel @[960px]:py-4')}>
+      <div className={cx('flex flex-col gap-2', sideMode && 'md:sticky md:-top-4 md:z-10 md:-mx-4 md:-mt-4 md:border-b md:border-panel-2 md:bg-panel md:px-4 md:py-3.5')}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 pr-1">
             <h2 className="break-all font-mono text-base font-semibold leading-6">{device.name}</h2>

@@ -115,6 +115,10 @@
     "wasRunning": "当时运行 {{count}}",
     "exited": "已退出 {{count}}",
     "other": "其他 {{count}}",
+    "treemapTitle": "容器资源占比",
+    "chartBar": "排行",
+    "chartTreemap": "占比",
+    "otherGroup": "其他",
     "topResources": "容器资源 Top 8",
     "cpuCores": "CPU (核)",
     "memoryBytes": "内存",
@@ -150,7 +154,17 @@
       "mid": "50–79%",
       "warn": "80–89%",
       "high": "≥ 90%"
-    }
+    },
+    "chartsToggle": "资源分布与象限",
+    "quadrantTitle": "CPU × 内存 × 磁盘负载象限",
+    "quadrantHint": "气泡大小代表磁盘使用率；75% 警戒 / 90% 高危；框选点位可「问 Picus」批量排查",
+    "quadrantThreshold75": "75% 警戒",
+    "quadrantTopLeft": "高内存",
+    "quadrantTopRight": "双高负载",
+    "quadrantBottomLeft": "负载平稳",
+    "quadrantBottomRight": "高 CPU",
+    "missingMetrics": "{{count}} 台主机缺少实时 CPU/内存指标，未纳入象限图",
+    "resizePane": "调整列表与详情宽度"
   },
   "filters": {
     "searchLabel": "搜索主机",
@@ -581,7 +595,10 @@
       "liveness": "监听分布",
       "subtypes": "类型分布",
       "staleCount": "{{count}} 已过期",
-      "otherSubtype": "未分类"
+      "otherSubtype": "未分类",
+      "toggle": "摘要图表",
+      "matrixTitle": "类型 × 监听状态",
+      "matrixScope": "仅统计当前页 {{shown}} / {{total}} 条"
     },
     "charts": {
       "callsTitle": "调用速率",

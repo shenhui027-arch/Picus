@@ -446,6 +446,17 @@
     "recentRuns": "Recent runs trend",
     "durationSec": "Duration (s)",
     "deviceDuration": "Per-host duration",
-    "deviceStatus": "Host scan outcomes"
+    "deviceStatus": "Host scan outcomes",
+    "viewMatrix": "Matrix & score",
+    "viewTrends": "Trends & breakdown",
+    "complianceTitle": "Compliance score",
+    "complianceFormula": "100 − (critical×20 + high×10 + medium×4 + low×1) ÷ scanned hosts",
+    "complianceNoScan": "No scanned hosts yet; score unavailable",
+    "complianceLegacy": "Compliance score unavailable from server",
+    "complianceExempt": "Accepted {{accepted}} · Ignored {{ignored}}",
+    "matrixTitle": "Host × risk category heatmap",
+    "matrixHint": "Click a cell to filter by host and category; dashed cells are unscanned",
+    "maxLevel": "Highest level",
+    "findingCount": "Findings"
   }
 }

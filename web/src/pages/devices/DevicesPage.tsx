@@ -1,5 +1,5 @@
 import { useAssetFocus, useAssetOrigin, type AssetOrigin } from './assetOrigin';
-import { TriangleAlert } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react';
 import { Suspense, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate } from 'react-router';
@@ -7,7 +7,8 @@ import { MissingValue } from '../../../packages/ui/src/data.js';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatAgo, formatNumber, formatPercent } from '../../lib/format';
 import { useIsAdmin, useTimezone } from '../../lib/session';
-import { Button, EmptyState, HorizontalBarChart, Pagination, PinnedPage, Panel, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr } from '../../ui';
+import { Button, EmptyState, HorizontalBarChart, Pagination, PinnedPage, Panel, QuadrantScatterChart, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type BubblePoint, type Tone } from '../../ui';
+import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import { useDevices, type Device } from './api';
 import { AssetFilters, useAssetPage } from './AssetFilters';
 import { multiAgentSegments } from './edgeAgents';
@@ -23,6 +24,9 @@ const HostPage = lazyRetry(async () => ({ default: (await import('./HostPage')).
 const MiddlewareDetail = lazyRetry(async () => ({ default: (await import('./MiddlewareDetail')).MiddlewareDetail }));
 
 const hostPageSize = 50;
+const minDetailWidth = 340;
+const maxDetailWidth = 680;
+const defaultDetailWidth = 440;
 const metricColumn = 'hidden w-20 text-right @[640px]:table-cell @[880px]:w-28 @[1040px]:w-32';
 const timeColumn = 'hidden w-32 text-right @[440px]:table-cell';
 
@@ -101,6 +105,9 @@ function HostList({ origin }: { origin: AssetOrigin }) {
   const onlyAbnormal = params.get('health') === 'abnormal';
   const selectedId = Number(params.get('id'));
   const [dismissed, setDismissed] = useState(false);
+  const [chartsOpen, setChartsOpen] = useState(false);
+  const [detailWidth, setDetailWidth] = useState(defaultDetailWidth);
+  const splitRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const requestedScrollRef = useRef(false);
 
@@ -165,6 +172,33 @@ function HostList({ origin }: { origin: AssetOrigin }) {
       values: [resourceDist.disk.lt50, resourceDist.disk.mid, resourceDist.disk.warn, resourceDist.disk.high],
     },
   ], [resourceDist, t]);
+  const { quadrantPoints, missingQuadrantCount } = useMemo(() => {
+    const pts: BubblePoint[] = [];
+    let missing = 0;
+    for (const device of items ?? []) {
+      const m = currentMetrics(device);
+      const cpu = m?.cpu_percent;
+      const mem = m?.memory_percent;
+      if (cpu === null || cpu === undefined || !Number.isFinite(cpu) || mem === null || mem === undefined || !Number.isFinite(mem)) {
+        missing += 1;
+        continue;
+      }
+      const disk = m?.disk_percent;
+      const hasDisk = disk !== null && disk !== undefined && Number.isFinite(disk);
+      const maxReading = Math.max(cpu, mem, hasDisk ? disk : 0);
+      const tone: Tone = maxReading >= 90 ? 'bad' : maxReading >= 75 ? 'warn' : 'ok';
+      pts.push({
+        key: String(device.id),
+        label: device.name,
+        x: cpu,
+        y: mem,
+        size: hasDisk ? Math.max(6, disk) : 6,
+        tone,
+        detail: `${t('columns.disk')}: ${hasDisk ? formatPercent(disk, 'percent') : '—'}`,
+      });
+    }
+    return { quadrantPoints: pts, missingQuadrantCount: missing };
+  }, [items, t]);
   const { filtered, abnormal } = useMemo(() => {
     const text = query.toLowerCase();
     const found = text ? items?.filter(device => matches(device, text)) ?? [] : items ?? [];
@@ -181,7 +215,39 @@ function HostList({ origin }: { origin: AssetOrigin }) {
     ? (filtered.find(device => device.health !== 'ok') ?? filtered[0])
     : undefined;
   const selected = selectedId ? filtered.find(device => device.id === selectedId) : autoSelected;
-  const stackedDetail = filtered.length <= 6;
+  const sideSplit = isDesktop && Boolean(selected);
+
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const container = splitRef.current;
+    if (!container) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const onMove = (moveEvent: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      const maxAllowed = Math.min(maxDetailWidth, Math.max(minDetailWidth, rect.width - 360));
+      const next = Math.round(Math.max(minDetailWidth, Math.min(maxAllowed, rect.right - moveEvent.clientX)));
+      setDetailWidth(next);
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  const nudgeResize = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setDetailWidth(prev => Math.min(maxDetailWidth, prev + 24));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setDetailWidth(prev => Math.max(minDetailWidth, prev - 24));
+    }
+  };
 
   // The panel may finish loading after the selection changes. Focus it only for a deliberate row activation.
   const showDetail = useCallback((detail: HTMLElement | null) => {
@@ -234,7 +300,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
   const showFilters = !isEmpty && !(devices.isError && !devices.data);
 
   return (
-    <PinnedPage scroll="page" scrollKey={`${currentPage}:${query}:${onlyAbnormal}`} header={<>
+    <PinnedPage scroll="none" scrollKey={`${currentPage}:${query}:${onlyAbnormal}`} header={<>
       <ResourcesHeader hideEnroll={isEmpty} hosts={devices.data?.total} now={devices.data?.now} onRefresh={() => void devices.refetch()} refreshing={devices.isFetching} />
 
       {showFilters && (
@@ -274,43 +340,97 @@ function HostList({ origin }: { origin: AssetOrigin }) {
           </EmptyState>
         </Panel>
       )}
-      {devices.data && !isEmpty && hasConflict && <MachineConflictBanner />}
+      {devices.data && !isEmpty && hasConflict && <div className="shrink-0"><MachineConflictBanner /></div>}
       {devices.data && !isEmpty && (
-        <div className={stackedDetail ? 'flex flex-col gap-3' : 'flex flex-col gap-3 md:min-h-0 md:flex-1 md:[container-type:size]'}>
-          <section aria-label={t('overview.label')} className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
-            <span className="inline-flex items-center gap-1.5 font-medium text-fg tabular-nums">
-              <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.abnormal > 0 ? 'bg-warn' : 'bg-ok'}`} />
-              {t('overview.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
-            </span>
-            {clusterSummary.abnormal > 0 && (
-              <button
-                type="button"
-                onClick={() => setOnlyAbnormal(!onlyAbnormal)}
-                className="inline-flex items-center gap-1 font-medium text-warn hover:underline tabular-nums"
-              >
-                {t('overview.abnormal', { count: clusterSummary.abnormal })}
-              </button>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:overflow-hidden">
+          <section aria-label={t('overview.label')} className="shrink-0 rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+              <span className="inline-flex items-center gap-1.5 font-medium text-fg tabular-nums">
+                <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.abnormal > 0 ? 'bg-warn' : 'bg-ok'}`} />
+                {t('overview.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
+              </span>
+              {clusterSummary.abnormal > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyAbnormal(!onlyAbnormal)}
+                  className="inline-flex items-center gap-1 font-medium text-warn hover:underline tabular-nums"
+                >
+                  {t('overview.abnormal', { count: clusterSummary.abnormal })}
+                </button>
+              )}
+              <span className="tabular-nums">{t('overview.avgCpu')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgCpu, 'percent')}</b></span>
+              <span className="tabular-nums">{t('overview.avgMemory')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgMem, 'percent')}</b></span>
+              <span className="tabular-nums">{t('overview.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
+              <span className="ml-auto flex items-center gap-3 tabular-nums">
+                <span>{t('overview.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
+                {(resourceDist.hasAny || quadrantPoints.length > 0 || missingQuadrantCount > 0) && (
+                  <Button size="sm" variant="ghost" aria-expanded={chartsOpen} onClick={() => setChartsOpen(v => !v)}>
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{t('overview.chartsToggle')}</span>
+                    {chartsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                )}
+              </span>
+            </div>
+            {chartsOpen && (
+              <div className="mt-2.5 grid gap-4 border-t border-panel-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+                {resourceDist.hasAny && (
+                  <HorizontalBarChart
+                    sourceKey="devices-resource-buckets"
+                    title={t('overview.resourceDist')}
+                    ariaLabel={t('overview.resourceDist')}
+                    items={resourceBarItems}
+                    stackedSeries={resourceStackedSeries}
+                    height={176}
+                    onItemClick={() => setOnlyAbnormal(!onlyAbnormal)}
+                  />
+                )}
+                <div className="min-w-0">
+                  <ChartWorkspace scope="devices-hosts">
+                    <QuadrantScatterChart
+                      sourceKey="devices-host-quadrant"
+                      title={t('overview.quadrantTitle')}
+                      ariaLabel={t('overview.quadrantTitle')}
+                      hint={t('overview.quadrantHint')}
+                      points={quadrantPoints}
+                      xName={`${t('columns.cpu')} %`}
+                      yName={`${t('columns.memory')} %`}
+                      xThreshold={75}
+                      yThreshold={75}
+                      xThresholdLabel={t('overview.quadrantThreshold75')}
+                      yThresholdLabel={t('overview.quadrantThreshold75')}
+                      xFormat={v => `${Math.round(v)}%`}
+                      yFormat={v => `${Math.round(v)}%`}
+                      quadrantLabels={{
+                        topLeft: t('overview.quadrantTopLeft'),
+                        topRight: t('overview.quadrantTopRight'),
+                        bottomLeft: t('overview.quadrantBottomLeft'),
+                        bottomRight: t('overview.quadrantBottomRight'),
+                      }}
+                      height={196}
+                      onPointClick={key => pick(Number(key))}
+                    />
+                  </ChartWorkspace>
+                  {missingQuadrantCount > 0 && (
+                    <p className="mt-1 text-[11px] tabular-nums text-dim">
+                      {t('overview.missingMetrics', { count: missingQuadrantCount })}
+                    </p>
+                  )}
+                </div>
+              </div>
             )}
-            <span className="tabular-nums">{t('overview.avgCpu')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgCpu, 'percent')}</b></span>
-            <span className="tabular-nums">{t('overview.avgMemory')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgMem, 'percent')}</b></span>
-            <span className="tabular-nums">{t('overview.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
-            <span className="ml-auto tabular-nums">{t('overview.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
           </section>
-          {resourceDist.hasAny && (
-            <section aria-label={t('overview.resourceDist')} className="rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2.5">
-              <HorizontalBarChart
-                sourceKey="devices-resource-buckets"
-                title={t('overview.resourceDist')}
-                ariaLabel={t('overview.resourceDist')}
-                items={resourceBarItems}
-                stackedSeries={resourceStackedSeries}
-                height={138}
-                onItemClick={() => setOnlyAbnormal(!onlyAbnormal)}
-              />
-            </section>
-          )}
-          <div className={stackedDetail ? 'flex flex-col gap-4' : 'flex flex-wrap items-start gap-4'}>
-            <section ref={listRef} aria-label={t('list.regionLabel')} className={stackedDetail ? 'ui-list ui-list-scroll @container min-w-0 w-full' : 'ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]'}>
+          <div
+            ref={splitRef}
+            className={sideSplit
+              ? 'flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-0 md:overflow-hidden'
+              : 'flex min-h-0 flex-1 flex-col gap-3 md:overflow-hidden'}
+          >
+            <section
+              ref={listRef}
+              aria-label={t('list.regionLabel')}
+              className="ui-list ui-list-scroll @container flex min-h-0 min-w-0 flex-1 flex-col overflow-x-auto md:h-full md:overflow-auto"
+            >
               {filtered.length === 0 ? (
                 <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />
               ) : (
@@ -398,10 +518,33 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                 </>
               )}
             </section>
+            {sideSplit && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t('overview.resizePane')}
+                aria-valuemin={minDetailWidth}
+                aria-valuemax={maxDetailWidth}
+                aria-valuenow={detailWidth}
+                tabIndex={0}
+                onPointerDown={startResize}
+                onKeyDown={nudgeResize}
+                className="group hidden w-4 shrink-0 cursor-col-resize select-none items-center justify-center rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent-fg md:flex"
+              >
+                <span aria-hidden className="motion-fast flex h-full w-px items-center justify-center bg-transparent transition-colors group-hover:bg-line group-focus-visible:bg-line">
+                  <span className="motion-fast h-10 w-1 rounded-full bg-line-strong transition-colors group-hover:bg-muted group-focus-visible:bg-accent-fg" />
+                </span>
+              </div>
+            )}
             {selected && (
-              <Suspense fallback={<div className={stackedDetail ? 'w-full' : 'flex-1 basis-[420px] xl:basis-[480px]'}><SkeletonRows rows={4} /></div>}>
-                <DeviceDetail key={selected.id} ref={showDetail} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} layout={stackedDetail ? 'wide' : 'side'} onClose={closeDetail} onRemoved={() => { setDismissed(false); select(null); }} />
-              </Suspense>
+              <div
+                className={sideSplit ? 'flex min-h-0 min-w-0 shrink-0 flex-col md:h-full' : 'w-full'}
+                style={sideSplit ? { width: detailWidth } : undefined}
+              >
+                <Suspense fallback={<div className="h-full w-full"><SkeletonRows rows={4} /></div>}>
+                  <DeviceDetail key={selected.id} ref={showDetail} device={selected} now={devices.data.now} timezone={timezone} isAdmin={isAdmin} layout={sideSplit ? 'side' : 'wide'} onClose={closeDetail} onRemoved={() => { setDismissed(false); select(null); }} />
+                </Suspense>
+              </div>
             )}
           </div>
         </div>

@@ -510,10 +510,32 @@ export interface HostSecCategorySeverity extends LevelCounts {
   category: Category;
 }
 
+export interface HostCategoryMatrixCell {
+  device_id: number;
+  device_name: string;
+  category: Category;
+  open_count: number;
+  max_level: Level | '';
+}
+
+export interface HostSecCompliance {
+  score: number | null;
+  scanned_hosts: number;
+  total_hosts: number;
+  critical_open: number;
+  high_open: number;
+  medium_open: number;
+  low_open: number;
+  accepted_count: number;
+  ignored_count: number;
+}
+
 export interface HostSecStats {
   days: number;
   daily: HostSecDailyPoint[];
   by_category: HostSecCategorySeverity[];
+  host_category_matrix?: HostCategoryMatrixCell[];
+  compliance?: HostSecCompliance;
 }
 
 export function useHostSecStats(days: 14 | 30 = 14) {

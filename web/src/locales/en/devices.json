@@ -116,6 +116,10 @@
     "wasRunning": "Running then {{count}}",
     "exited": "Exited {{count}}",
     "other": "Other {{count}}",
+    "treemapTitle": "Container resource share",
+    "chartBar": "Bar",
+    "chartTreemap": "Share",
+    "otherGroup": "Other",
     "topResources": "Top 8 containers",
     "cpuCores": "CPU (cores)",
     "memoryBytes": "Memory",
@@ -151,7 +155,18 @@
       "mid": "50–79%",
       "warn": "80–89%",
       "high": "≥ 90%"
-    }
+    },
+    "chartsToggle": "Distribution & quadrant",
+    "quadrantTitle": "CPU × memory × disk quadrant",
+    "quadrantHint": "Bubble size reflects disk usage; 75% warning / 90% critical; drag-select to ask Picus",
+    "quadrantThreshold75": "75% warn",
+    "quadrantTopLeft": "High memory",
+    "quadrantTopRight": "High CPU & memory",
+    "quadrantBottomLeft": "Healthy",
+    "quadrantBottomRight": "High CPU",
+    "missingMetrics_one": "{{count}} host missing live CPU/memory metrics, excluded from quadrant",
+    "missingMetrics_other": "{{count}} hosts missing live CPU/memory metrics, excluded from quadrant",
+    "resizePane": "Resize list and detail panels"
   },
   "filters": {
     "searchLabel": "Search hosts",
@@ -584,7 +599,10 @@
       "liveness": "Listener status",
       "subtypes": "By subtype",
       "staleCount": "{{count}} stale",
-      "otherSubtype": "Uncategorized"
+      "otherSubtype": "Uncategorized",
+      "toggle": "Summary charts",
+      "matrixTitle": "Subtype × listener status",
+      "matrixScope": "Current page only ({{shown}} of {{total}})"
     },
     "charts": {
       "callsTitle": "Call rate",

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import {
-  Badge, BlockError, Count, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
+  Badge, BlockError, Count, HScrollStrip, PageHeader, Tabs, TabsList, TabsTrigger, Tooltip,
 } from '../../ui';
 import { categories, useOverview, validLevels } from './api';
 import { FindingDrawer } from './FindingDrawer';
@@ -115,23 +115,26 @@ export function SecurityPage() {
           <BlockError message={overview.error.message} onRetry={() => void overview.refetch()} />
         ) : overview.data ? (
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5">
-            <LevelCounts
-              counts={overview.data.open}
-              active={isGlobalOpenFilter ? level : undefined}
-              onPick={picked => {
-                const toggleOff = isGlobalOpenFilter && level === picked;
-                update({
-                  tab: null,
-                  status: null,
-                  category: null,
-                  device: null,
-                  rule: null,
-                  q: null,
-                  page: null,
-                  level: toggleOff ? null : picked,
-                });
-              }}
-            />
+            <HScrollStrip aria-label={t('columns.level')} className="max-w-full min-w-0 sm:overflow-visible">
+              <LevelCounts
+                counts={overview.data.open}
+                active={isGlobalOpenFilter ? level : undefined}
+                className="flex-nowrap sm:flex-wrap"
+                onPick={picked => {
+                  const toggleOff = isGlobalOpenFilter && level === picked;
+                  update({
+                    tab: null,
+                    status: null,
+                    category: null,
+                    device: null,
+                    rule: null,
+                    q: null,
+                    page: null,
+                    level: toggleOff ? null : picked,
+                  });
+                }}
+              />
+            </HScrollStrip>
 
             {rulesSummary && (
               rulesSummary.covered > 0 ? (

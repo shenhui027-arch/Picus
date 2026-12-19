@@ -59,6 +59,7 @@ export function HostLogs({ host, range }: { host: string; range: TimeRange }) {
             dates={volumeChart.dates}
             series={volumeChart.series}
             height={148}
+            syncGroup={`host-telemetry-${host}`}
             rangeActionLabel={t('telemetry:logs.volume.zoomRange')}
             onRangeSelect={(fromLabel, toLabel) => {
               const lo = volumeChart.dates.indexOf(fromLabel);
