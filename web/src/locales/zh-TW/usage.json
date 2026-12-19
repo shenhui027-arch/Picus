@@ -1,0 +1,219 @@
+{
+  "title": "用量與效能",
+  "tabsLabel": "分析檢視",
+  "tabs": {
+    "token": "Token 與計費",
+    "ai": "AI 調查效能"
+  },
+  "filters": {
+    "daysLabel": "統計週期",
+    "days": "{{count}} 天",
+    "metricLabel": "度量維度",
+    "metricTokens": "Tokens",
+    "metricCost": "估算費用",
+    "kind": "任務類型",
+    "allKinds": "全部類型",
+    "model": "模型",
+    "allModels": "全部模型",
+    "user": "使用者",
+    "allUsers": "全部使用者",
+    "date": "日期",
+    "includeSystem": "含系統任務",
+    "systemExcluded": "僅人類使用者",
+    "clearAll": "清除篩選"
+  },
+  "empty": "當前篩選條件下暫無記錄",
+  "failed": "用量看板讀取失敗",
+  "retry": "重試",
+  "kpi": {
+    "stripLabel": "核心用量指標",
+    "totalTokens": "總 Token",
+    "estimatedCost": "估算費用",
+    "unpriced": "未配置單價",
+    "configurePrice": "配置模型單價",
+    "cacheSavings": "快取節省 {{value}}",
+    "coverage": "覆蓋 {{pct}}",
+    "cacheHit": "全域性快取命中率",
+    "cacheReported": "上報覆蓋 {{pct}}",
+    "noCacheReport": "暫無快取上報",
+    "callsLatency": "模型呼叫與延遲",
+    "avgPerRun": "平均單次消耗",
+    "reliability": "錯誤與可靠性",
+    "vsPrev": "較前 {{days}} 天",
+    "rateLimitLegacy": "限流 —",
+    "rateLimitCount": "限流 {{count}}"
+  },
+  "tokens": {
+    "uncached_input": "未快取輸入",
+    "cache_read": "快取讀取",
+    "cache_write": "快取寫入",
+    "output": "輸出",
+    "thinking": "思考",
+    "totalIn": "輸入",
+    "totalOut": "輸出"
+  },
+  "metrics": {
+    "cacheHit": "快取命中率",
+    "p95": "P95 延遲",
+    "errors": "錯誤",
+    "retries": "重試",
+    "limitHits": "觸達上限",
+    "countAxis": "次數",
+    "costAxis": "估算金額"
+  },
+  "overlay": {
+    "cacheHit": "命中率",
+    "p95": "P95",
+    "errors": "錯誤/重試"
+  },
+  "trend": {
+    "tokenTitle": "每日 Token 構成與指標趨勢",
+    "costTitle": "每日分幣種估算費用",
+    "overlayLabel": "右軸疊加指標",
+    "clickHint": "點選日期可篩選下方 Top 執行記錄",
+    "unpricedTitle": "尚未配置模型單價",
+    "unpricedBody": "在模型設定中填寫單價與幣種後，將按當前配置估算每日費用與快取節省。"
+  },
+  "kinds": {
+    "chat": "對話",
+    "investigation": "事件調查",
+    "workflow": "工作流",
+    "compaction": "上下文壓縮"
+  },
+  "actors": {
+    "human": "使用者",
+    "system_investigation": "自動調查",
+    "system_workflow": "工作流任務",
+    "system": "系統",
+    "systemBadge": "系統"
+  },
+  "pricingStatus": {
+    "priced": "已計價",
+    "unpriced": "未配置單價",
+    "unmatched": "未匹配",
+    "ambiguous": "同名歧義"
+  },
+  "units": {
+    "runs": "執行",
+    "calls": "呼叫"
+  },
+  "sort": {
+    "tokens": "Token",
+    "runs": "執行",
+    "cacheHit": "命中率",
+    "cache_hit": "命中率",
+    "cost": "費用",
+    "duration": "耗時",
+    "steps": "步數"
+  },
+  "users": {
+    "title": "分使用者用量排行",
+    "sortLabel": "排行排序",
+    "tableLabel": "使用者用量明細",
+    "colName": "使用者 / 來源"
+  },
+  "models": {
+    "title": "分模型用量排行",
+    "tableLabel": "模型用量明細",
+    "colName": "模型"
+  },
+  "scatter": {
+    "title": "效率象限（單次消耗 × 命中率）",
+    "modeLabel": "散點維度",
+    "models": "模型",
+    "users": "使用者",
+    "xAvgTokens": "平均單次 Token",
+    "yCacheHit": "快取命中率 (%)",
+    "qTopLeft": "精簡高命中",
+    "qTopRight": "高消耗高命中",
+    "qBottomLeft": "低消耗低命中",
+    "qBottomRight": "高消耗低命中",
+    "empty": "當前週期內暫無具備快取命中資料的物件"
+  },
+  "sankey": {
+    "title": "Token 流向（類型 → 模型 → 構成）"
+  },
+  "heatmap": {
+    "title": "7×24 活躍熱力圖",
+    "metricLabel": "熱力圖指標",
+    "failed": "熱力圖讀取失敗"
+  },
+  "dow": {
+    "mon": "週一",
+    "tue": "週二",
+    "wed": "週三",
+    "thu": "週四",
+    "fri": "週五",
+    "sat": "週六",
+    "sun": "週日"
+  },
+  "runs": {
+    "title": "Top 執行明細",
+    "sortLabel": "執行排序",
+    "failed": "執行明細讀取失敗",
+    "colTarget": "物件 / 發起方",
+    "colKind": "類型",
+    "colModel": "模型"
+  },
+  "scopeFootnote": "統計口徑（時區 {{tz}}）：覆蓋智慧助手、事件調查、工作流及上下文壓縮記錄；不含向量化（embed）、重排（rerank）、復盤草稿等未落庫呼叫。費用按模型當前單價估算並嚴格分幣種展示，歷史未綁定 model_id 的記錄僅在名稱唯一匹配時計價；歷史缺失 error_code 的錯誤不計入限流計數。",
+  "ai": {
+    "failed": "AI 調查效能讀取失敗",
+    "empty": "當前週期內暫無調查資料",
+    "clampedNotice": "AI 調查效能介面最長支援 30 天視窗，當前已自動按近 30 天展示。",
+    "toolsUnit": "次工具呼叫",
+    "kpi": {
+      "stripLabel": "調查效能指標",
+      "confirmRate": "結論確認率",
+      "limitFailRate": "觸限 / 失敗率",
+      "failedCount": "失敗 {{count}}",
+      "limitCount": "觸限 {{count}}",
+      "rcaTopRate": "根因一致率（Top）",
+      "feedbackUseful": "回饋有用率",
+      "pendingNotes": "待審站點筆記 {{count}}",
+      "duration": "調查耗時 P50",
+      "avgSteps": "均步數 {{value}}",
+      "mttr": "MTTR（有 / 無 AI）",
+      "mttrNote": "樣本 {{withCount}} / {{withoutCount}} · 觀測相關性非因果"
+    },
+    "scatter": {
+      "title": "步數 × 耗時分佈",
+      "xSteps": "模型步數",
+      "yDuration": "耗時 (s)",
+      "qTopLeft": "少步慢響應",
+      "qTopRight": "多步長耗時",
+      "qBottomLeft": "高效收斂",
+      "qBottomRight": "多步快收斂"
+    },
+    "context": {
+      "title": "每日平均上下文構成",
+      "system": "系統提示",
+      "tools": "工具定義",
+      "prefetch": "開局預取",
+      "history": "對話歷史",
+      "toolResults": "工具結果",
+      "thinking": "歷史思考"
+    },
+    "tools": {
+      "title": "高頻調查工具表現",
+      "tableLabel": "調查工具效能明細",
+      "colTool": "工具",
+      "errorRate": "錯誤率",
+      "deniedRate": "拒絕率",
+      "truncatedRate": "截斷佔比"
+    },
+    "rca": {
+      "title": "RCA 演算法一致度分佈",
+      "top": "一致（Top）",
+      "lower": "靠後候選",
+      "outside": "候選之外",
+      "no_candidates": "無候選",
+      "uncompared": "未對比"
+    },
+    "feedback": {
+      "title": "使用者回饋有用性趨勢",
+      "useful": "有用",
+      "notUseful": "無用"
+    },
+    "footnote": "MTTR 對比基於週期內已恢復事件按是否執行過 AI 調查分組統計，僅反映觀測相關性，不構成因果結論。待審站點筆記來自對話回覆回饋。"
+  }
+}

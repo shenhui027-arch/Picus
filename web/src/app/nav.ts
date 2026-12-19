@@ -8,6 +8,7 @@ import {
   Boxes,
   CheckCircle2,
   ClipboardCheck,
+  Coins,
   Compass,
   Cpu,
   HardDrive,
@@ -52,6 +53,7 @@ export const primaryNavItems: NavItem[] = [
     matchPrefixes: ['/alert-rules'],
   },
   { key: 'reports', path: '/reports', labelKey: 'nav.reports', icon: BarChart2 },
+  { key: 'usage', path: '/usage', labelKey: 'nav.usage', icon: Coins },
   {
     key: 'assistant',
     path: '/assistant',

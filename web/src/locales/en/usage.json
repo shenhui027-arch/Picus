@@ -1,0 +1,219 @@
+{
+  "title": "Usage & efficacy",
+  "tabsLabel": "Analytics views",
+  "tabs": {
+    "token": "Tokens & billing",
+    "ai": "AI investigation efficacy"
+  },
+  "filters": {
+    "daysLabel": "Time range",
+    "days": "{{count}}d",
+    "metricLabel": "Metric",
+    "metricTokens": "Tokens",
+    "metricCost": "Estimated cost",
+    "kind": "Task kind",
+    "allKinds": "All kinds",
+    "model": "Model",
+    "allModels": "All models",
+    "user": "User",
+    "allUsers": "All users",
+    "date": "Date",
+    "includeSystem": "Include system runs",
+    "systemExcluded": "Humans only",
+    "clearAll": "Clear filters"
+  },
+  "empty": "No records match the current filters",
+  "failed": "Couldn't load usage analytics",
+  "retry": "Retry",
+  "kpi": {
+    "stripLabel": "Key usage metrics",
+    "totalTokens": "Total tokens",
+    "estimatedCost": "Estimated cost",
+    "unpriced": "Unpriced",
+    "configurePrice": "Configure model prices",
+    "cacheSavings": "Cache saved {{value}}",
+    "coverage": "Coverage {{pct}}",
+    "cacheHit": "Cache hit rate",
+    "cacheReported": "Reported {{pct}}",
+    "noCacheReport": "No cache metrics reported",
+    "callsLatency": "Calls & latency",
+    "avgPerRun": "Avg tokens / run",
+    "reliability": "Errors & reliability",
+    "vsPrev": "vs prior {{days}}d",
+    "rateLimitLegacy": "Rate limited —",
+    "rateLimitCount": "Rate limited {{count}}"
+  },
+  "tokens": {
+    "uncached_input": "Uncached input",
+    "cache_read": "Cache read",
+    "cache_write": "Cache write",
+    "output": "Output",
+    "thinking": "Thinking",
+    "totalIn": "In",
+    "totalOut": "Out"
+  },
+  "metrics": {
+    "cacheHit": "Cache hit rate",
+    "p95": "P95 latency",
+    "errors": "Errors",
+    "retries": "Retries",
+    "limitHits": "Limit hits",
+    "countAxis": "Count",
+    "costAxis": "Cost"
+  },
+  "overlay": {
+    "cacheHit": "Cache hit",
+    "p95": "P95",
+    "errors": "Errors/Retries"
+  },
+  "trend": {
+    "tokenTitle": "Daily token breakdown & performance",
+    "costTitle": "Daily estimated cost by currency",
+    "overlayLabel": "Secondary axis metric",
+    "clickHint": "Click a date to filter Top runs below",
+    "unpricedTitle": "No model prices configured",
+    "unpricedBody": "Add unit prices and currencies in model settings to estimate daily cost and cache savings."
+  },
+  "kinds": {
+    "chat": "Chat",
+    "investigation": "Investigation",
+    "workflow": "Workflow",
+    "compaction": "Compaction"
+  },
+  "actors": {
+    "human": "User",
+    "system_investigation": "Auto-investigation",
+    "system_workflow": "Workflow job",
+    "system": "System",
+    "systemBadge": "System"
+  },
+  "pricingStatus": {
+    "priced": "Priced",
+    "unpriced": "Unpriced",
+    "unmatched": "Unmatched",
+    "ambiguous": "Ambiguous"
+  },
+  "units": {
+    "runs": "runs",
+    "calls": "calls"
+  },
+  "sort": {
+    "tokens": "Tokens",
+    "runs": "Runs",
+    "cacheHit": "Cache hit",
+    "cache_hit": "Cache hit",
+    "cost": "Cost",
+    "duration": "Duration",
+    "steps": "Steps"
+  },
+  "users": {
+    "title": "Usage by user",
+    "sortLabel": "Sort ranking",
+    "tableLabel": "User usage breakdown",
+    "colName": "User / Actor"
+  },
+  "models": {
+    "title": "Usage by model",
+    "tableLabel": "Model usage breakdown",
+    "colName": "Model"
+  },
+  "scatter": {
+    "title": "Efficiency quadrant (avg tokens × cache hit)",
+    "modeLabel": "Scatter dimension",
+    "models": "Models",
+    "users": "Users",
+    "xAvgTokens": "Avg tokens / run",
+    "yCacheHit": "Cache hit rate (%)",
+    "qTopLeft": "Lean & cached",
+    "qTopRight": "Heavy & cached",
+    "qBottomLeft": "Light & uncached",
+    "qBottomRight": "Heavy & uncached",
+    "empty": "No items with reported cache hit data in this window"
+  },
+  "sankey": {
+    "title": "Token flow (kind → model → segment)"
+  },
+  "heatmap": {
+    "title": "7×24 activity heatmap",
+    "metricLabel": "Heatmap metric",
+    "failed": "Couldn't load heatmap"
+  },
+  "dow": {
+    "mon": "Mon",
+    "tue": "Tue",
+    "wed": "Wed",
+    "thu": "Thu",
+    "fri": "Fri",
+    "sat": "Sat",
+    "sun": "Sun"
+  },
+  "runs": {
+    "title": "Top runs",
+    "sortLabel": "Sort runs",
+    "failed": "Couldn't load top runs",
+    "colTarget": "Target / Actor",
+    "colKind": "Kind",
+    "colModel": "Model"
+  },
+  "scopeFootnote": "Scope (timezone {{tz}}): covers assistant chats, investigations, workflow agent steps, and context compactions. Excludes unlogged calls such as embeddings, rerank, and postmortem drafts. Costs are estimated from current model prices and kept separate by currency; legacy rows without model_id match only on unique name/ID. Errors without structured error_code are excluded from rate-limit counts.",
+  "ai": {
+    "failed": "Couldn't load AI investigation analytics",
+    "empty": "No investigation data in this period",
+    "clampedNotice": "AI investigation analytics supports up to 30 days; showing the latest 30 days.",
+    "toolsUnit": "tool calls",
+    "kpi": {
+      "stripLabel": "Investigation efficacy metrics",
+      "confirmRate": "Confirm rate",
+      "limitFailRate": "Limit / fail rate",
+      "failedCount": "Failed {{count}}",
+      "limitCount": "Limit {{count}}",
+      "rcaTopRate": "RCA agreement (Top)",
+      "feedbackUseful": "Feedback useful rate",
+      "pendingNotes": "Pending site notes {{count}}",
+      "duration": "Duration P50",
+      "avgSteps": "Avg steps {{value}}",
+      "mttr": "MTTR (AI / No AI)",
+      "mttrNote": "n = {{withCount}} / {{withoutCount}} · observational only"
+    },
+    "scatter": {
+      "title": "Steps × duration",
+      "xSteps": "Model steps",
+      "yDuration": "Duration (s)",
+      "qTopLeft": "Few steps, slow",
+      "qTopRight": "Many steps, slow",
+      "qBottomLeft": "Fast & lean",
+      "qBottomRight": "Many steps, fast"
+    },
+    "context": {
+      "title": "Daily average context breakdown",
+      "system": "System",
+      "tools": "Tools",
+      "prefetch": "Prefetch",
+      "history": "History",
+      "toolResults": "Tool results",
+      "thinking": "Thinking"
+    },
+    "tools": {
+      "title": "Top investigation tools",
+      "tableLabel": "Tool performance details",
+      "colTool": "Tool",
+      "errorRate": "Error rate",
+      "deniedRate": "Denied rate",
+      "truncatedRate": "Truncated"
+    },
+    "rca": {
+      "title": "RCA agreement distribution",
+      "top": "Top match",
+      "lower": "Lower rank",
+      "outside": "Outside",
+      "no_candidates": "No candidates",
+      "uncompared": "Uncompared"
+    },
+    "feedback": {
+      "title": "Daily feedback usefulness",
+      "useful": "Useful",
+      "notUseful": "Not useful"
+    },
+    "footnote": "MTTR compares resolved incidents in this window with vs. without an executed AI investigation. It reflects observational correlation, not causation. Pending site notes originate from chat feedback."
+  }
+}

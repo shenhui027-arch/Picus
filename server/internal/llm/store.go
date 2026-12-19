@@ -34,6 +34,12 @@ type modelInput struct {
 	Capability    string
 }
 
+// nullableField distinguishes an omitted JSON field from an explicit null.
+type nullableField[T any] struct {
+	Set   bool
+	Value *T
+}
+
 // modelPatch changes what is set.
 type modelPatch struct {
 	Name          *string
@@ -42,7 +48,12 @@ type modelPatch struct {
 	Reasoning     *bool
 	MaxOutput     *int
 	// PrefixCheck: nil leaves it; "catalog" follows the catalog again, "on" or "off" sets it.
-	PrefixCheck *string
+	PrefixCheck         *string
+	InputPricePerM      nullableField[float64]
+	OutputPricePerM     nullableField[float64]
+	CacheReadPricePerM  nullableField[float64]
+	CacheWritePricePerM nullableField[float64]
+	PriceCurrency       nullableField[string]
 }
 
 // providers lists the providers (one when id is not 0) with their models.
@@ -273,12 +284,46 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, p mod
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var curIn, curOut, curCacheRead, curCacheWrite *float64
+	var curCurrency *string
+	err = tx.QueryRow(ctx,
+		`SELECT input_price_per_m, output_price_per_m, cache_read_price_per_m, cache_write_price_per_m, price_currency
+		   FROM llm_models WHERE id = $1 FOR UPDATE`, id).
+		Scan(&curIn, &curOut, &curCacheRead, &curCacheWrite, &curCurrency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if p.InputPricePerM.Set {
+		curIn = p.InputPricePerM.Value
+	}
+	if p.OutputPricePerM.Set {
+		curOut = p.OutputPricePerM.Value
+	}
+	if p.CacheReadPricePerM.Set {
+		curCacheRead = p.CacheReadPricePerM.Value
+	}
+	if p.CacheWritePricePerM.Set {
+		curCacheWrite = p.CacheWritePricePerM.Value
+	}
+	if p.PriceCurrency.Set {
+		curCurrency = p.PriceCurrency.Value
+	}
+	anyPrice := curIn != nil || curOut != nil || curCacheRead != nil || curCacheWrite != nil
+	if anyPrice && curCurrency == nil {
+		return errCurrencyRequired
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE llm_models
 		    SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), context_window = COALESCE($4, context_window),
 		        reasoning = COALESCE($5, reasoning), max_output = COALESCE($6, max_output),
-		        prefix_check = CASE WHEN $7::text IS NULL THEN prefix_check WHEN $7 = 'catalog' THEN NULL ELSE $7 = 'on' END
-		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput, p.PrefixCheck)
+		        prefix_check = CASE WHEN $7::text IS NULL THEN prefix_check WHEN $7 = 'catalog' THEN NULL ELSE $7 = 'on' END,
+		        input_price_per_m = $8, output_price_per_m = $9, cache_read_price_per_m = $10,
+		        cache_write_price_per_m = $11, price_currency = $12
+		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput, p.PrefixCheck,
+		curIn, curOut, curCacheRead, curCacheWrite, curCurrency)
 	if err != nil {
 		return err
 	}

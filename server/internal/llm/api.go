@@ -1,9 +1,12 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,6 +32,9 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/llm/presets", "viewer", s.listPresets)
 	r.Handle("GET /api/v1/llm/models", "viewer", s.listChoices)
 	r.Handle("GET /api/v1/llm/usage", "viewer", s.getUsageHandler)
+	r.Handle("GET /api/v1/llm/usage/dashboard", "viewer", s.getUsageDashboardHandler)
+	r.Handle("GET /api/v1/llm/usage/heatmap", "viewer", s.getUsageHeatmapHandler)
+	r.Handle("GET /api/v1/llm/usage/runs", "viewer", s.getUsageRunsHandler)
 	r.Handle("GET /api/v1/llm/providers", "admin", s.listProviders)
 	r.Handle("GET /api/v1/llm/known-model", "admin", s.knownModel)
 	r.Handle("POST /api/v1/llm/providers", "admin", s.createProviderHandler)
@@ -463,6 +469,35 @@ func (s *Service) createModelsHandler(w http.ResponseWriter, r *http.Request, us
 	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"items": items})
 }
 
+func (f *nullableField[T]) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		f.Value = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return err
+	}
+	f.Value = &v
+	return nil
+}
+
+const maxPricePerM = 999_999.999999
+
+func validPrice(p nullableField[float64]) bool {
+	if !p.Set || p.Value == nil {
+		return true
+	}
+	v := *p.Value
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= maxPricePerM
+}
+
+func validCurrency(c string) bool {
+	return c == "CNY" || c == "USD" || c == "EUR"
+}
+
 // updateModelHandler changes the fields that are sent and leaves the rest.
 func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
@@ -470,17 +505,43 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	var body struct {
-		Name          *string `json:"name"`
-		Enabled       *bool   `json:"enabled"`
-		ContextWindow *int    `json:"context_window"`
-		Reasoning     *bool   `json:"reasoning"`
-		MaxOutput     *int    `json:"max_output"`
-		PrefixCheck   *string `json:"prefix_check"` // "catalog", "on" or "off"
+		Name                *string                `json:"name"`
+		Enabled             *bool                  `json:"enabled"`
+		ContextWindow       *int                   `json:"context_window"`
+		Reasoning           *bool                  `json:"reasoning"`
+		MaxOutput           *int                   `json:"max_output"`
+		PrefixCheck         *string                `json:"prefix_check"` // "catalog", "on" or "off"
+		InputPricePerM      nullableField[float64] `json:"input_price_per_m"`
+		OutputPricePerM     nullableField[float64] `json:"output_price_per_m"`
+		CacheReadPricePerM  nullableField[float64] `json:"cache_read_price_per_m"`
+		CacheWritePricePerM nullableField[float64] `json:"cache_write_price_per_m"`
+		PriceCurrency       nullableField[string]  `json:"price_currency"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning, MaxOutput: body.MaxOutput, PrefixCheck: body.PrefixCheck}
+	if body.PriceCurrency.Set && body.PriceCurrency.Value != nil {
+		cur := strings.ToUpper(strings.TrimSpace(*body.PriceCurrency.Value))
+		if cur == "" {
+			body.PriceCurrency.Value = nil
+		} else if !validCurrency(cur) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.price_currency_invalid", "币种只能是 CNY、USD 或 EUR")
+			return
+		} else {
+			body.PriceCurrency.Value = &cur
+		}
+	}
+	if !validPrice(body.InputPricePerM) || !validPrice(body.OutputPricePerM) || !validPrice(body.CacheReadPricePerM) || !validPrice(body.CacheWritePricePerM) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.price_invalid", "单价必须是大于等于 0 且不超过 999999.999999 的数字")
+		return
+	}
+	patch := modelPatch{
+		Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning,
+		MaxOutput: body.MaxOutput, PrefixCheck: body.PrefixCheck,
+		InputPricePerM: body.InputPricePerM, OutputPricePerM: body.OutputPricePerM,
+		CacheReadPricePerM: body.CacheReadPricePerM, CacheWritePricePerM: body.CacheWritePricePerM,
+		PriceCurrency: body.PriceCurrency,
+	}
 	if p := body.PrefixCheck; p != nil && *p != "catalog" && *p != "on" && *p != "off" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.prefix_check_invalid", "prefix_check 只能是 catalog、on 或 off")
 		return
@@ -501,7 +562,12 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.context_invalid", errContext)
 		return
 	}
-	if s.failed(w, r, s.updateModel(r.Context(), user.Username, id, patch)) {
+	err := s.updateModel(r.Context(), user.Username, id, patch)
+	if errors.Is(err, errCurrencyRequired) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.price_currency_required", "设置任一单价时必须选择币种（CNY、USD 或 EUR）")
+		return
+	}
+	if s.failed(w, r, err) {
 		return
 	}
 	models, err := s.Models(r.Context())

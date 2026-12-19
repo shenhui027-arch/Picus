@@ -45,7 +45,16 @@ export interface Model {
   prefix_check: boolean | null;
   /** The catalog's value of it. */
   catalog_prefix_check: boolean;
+  /** Optional per-million-token pricing; null means unpriced (never coerced to 0). */
+  input_price_per_m?: number | null;
+  output_price_per_m?: number | null;
+  cache_read_price_per_m?: number | null;
+  cache_write_price_per_m?: number | null;
+  price_currency?: PriceCurrency | null;
 }
+
+export type PriceCurrency = 'CNY' | 'USD' | 'EUR';
+export const priceCurrencies: PriceCurrency[] = ['CNY', 'USD', 'EUR'];
 
 /** A configured provider; the key itself never comes back, only whether one is stored. */
 export interface Provider {
@@ -134,6 +143,11 @@ interface ModelPatch {
   reasoning?: boolean;
   max_output?: number;
   prefix_check?: PrefixCheck;
+  input_price_per_m?: number | null;
+  output_price_per_m?: number | null;
+  cache_read_price_per_m?: number | null;
+  cache_write_price_per_m?: number | null;
+  price_currency?: PriceCurrency | null;
 }
 
 /** How a model's prefix check is set: as the catalog says, or on or off by hand. */

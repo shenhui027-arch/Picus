@@ -1,0 +1,770 @@
+import { ExternalLink, Settings2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatNumber } from '../../lib/format';
+import {
+  Badge, buttonClass, Button, ChartSkeleton, EmptyState, HorizontalBarChart, HScrollStrip,
+  KpiSparkCard, MatrixHeatmapChart, Pagination, Panel, QuadrantScatterChart, SankeyFlowChart,
+  Segmented, Table, TableScroll, TBody, Td, Th, THead, Tr, TrendComboChart,
+  type BubblePoint, type HorizontalBarItem, type HorizontalBarSeries, type MatrixHeatmapCell,
+  type SankeyLink, type SankeyNode, type TrendAxisOption, type TrendSeries,
+} from '../../ui';
+import {
+  computeDeltaRatio, formatCompactTokens, formatCurrencyCost, formatCurrencyList,
+  formatMs, formatPct, formatSavingsList, medianOf, shortDateLabel,
+  useUsageDashboard, useUsageHeatmap, useUsageRuns,
+  type UsageKind, type UsageMetric, type UsageQueryParams, type UsageSort,
+} from './api';
+
+type OverlayMetric = 'cacheHit' | 'p95' | 'errors';
+type ScatterMode = 'models' | 'users';
+type HeatmapMetric = 'tokens' | 'calls' | 'cacheHit';
+type LeaderSort = 'tokens' | 'runs' | 'cacheHit';
+
+const RUNS_PAGE_SIZE = 20;
+
+export function TokenUsageTab({
+  params,
+  metric,
+  isAdmin,
+  selectedDate,
+  sort,
+  onSelectDate,
+  onSelectModel,
+  onSelectUser,
+  onSelectKind,
+  onChangeSort,
+}: {
+  params: UsageQueryParams;
+  metric: UsageMetric;
+  isAdmin: boolean;
+  selectedDate: string;
+  sort: UsageSort;
+  onSelectDate: (date: string) => void;
+  onSelectModel: (model: string) => void;
+  onSelectUser: (user: string) => void;
+  onSelectKind: (kind: UsageKind) => void;
+  onChangeSort: (sort: UsageSort) => void;
+}) {
+  const { t } = useTranslation('usage');
+  const [overlay, setOverlay] = useState<OverlayMetric>('cacheHit');
+  const [scatterMode, setScatterMode] = useState<ScatterMode>('models');
+  const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('tokens');
+  const [leaderSort, setLeaderSort] = useState<LeaderSort>('tokens');
+  const [runsOffset, setRunsOffset] = useState(0);
+
+  const dashboard = useUsageDashboard(params);
+  const heatmap = useUsageHeatmap(params);
+  const runs = useUsageRuns({
+    ...params,
+    date: selectedDate,
+    sort,
+    limit: RUNS_PAGE_SIZE,
+    offset: runsOffset,
+  });
+
+  const data = dashboard.data;
+  const totals = data?.totals;
+  const prevTotals = data?.prev_totals;
+
+  const actorLabel = (actorType: string, username: string) => {
+    if (actorType !== 'human') return t(`actors.${actorType}`, { defaultValue: username });
+    return username;
+  };
+
+  const kindLabel = (kind: string) => t(`kinds.${kind}`, { defaultValue: kind });
+
+  const tokenSegmentLabel = (seg: string) => t(`tokens.${seg}`, { defaultValue: seg });
+
+  // Reset pagination when filter key changes (derived cleanly in click handlers too).
+  const safeOffset = runs.data && runsOffset >= runs.data.total ? 0 : runsOffset;
+
+  const dates = useMemo(() => (data?.daily ?? []).map(p => shortDateLabel(p.date)), [data]);
+  const fullDates = useMemo(() => (data?.daily ?? []).map(p => p.date), [data]);
+  const hasCacheWrite = useMemo(() => (data?.daily ?? []).some(p => p.cache_write > 0), [data]);
+  const hasThinking = useMemo(() => (data?.daily ?? []).some(p => p.thinking > 0), [data]);
+  const hasPricedCost = (data?.costs_by_currency.length ?? 0) > 0;
+  const costSummary = formatCurrencyList(data?.costs_by_currency);
+  const savingsSummary = formatSavingsList(data?.costs_by_currency);
+
+  const trendSeries = useMemo<TrendSeries[]>(() => {
+    const daily = data?.daily ?? [];
+    if (metric === 'cost') {
+      const currencies = (data?.costs_by_currency ?? []).map(c => c.currency);
+      return currencies.map((cur, idx) => ({
+        name: `${cur}`,
+        type: 'bar',
+        tone: idx === 0 ? 'accent' : idx === 1 ? 'info' : 'ok',
+        data: daily.map(p => {
+          const entry = p.costs_by_currency.find(c => c.currency === cur);
+          return entry ? Number(entry.total_cost.toFixed(4)) : null;
+        }),
+      }));
+    }
+    const base: TrendSeries[] = [
+      { name: t('tokens.uncached_input'), type: 'bar', stack: 'tokens', tone: 'info', data: daily.map(p => p.input) },
+      { name: t('tokens.cache_read'), type: 'bar', stack: 'tokens', tone: 'ok', data: daily.map(p => p.cache_read) },
+    ];
+    if (hasCacheWrite) {
+      base.push({ name: t('tokens.cache_write'), type: 'bar', stack: 'tokens', tone: 'warn', data: daily.map(p => p.cache_write) });
+    }
+    base.push({ name: t('tokens.output'), type: 'bar', stack: 'tokens', tone: 'accent', data: daily.map(p => p.output) });
+    if (hasThinking) {
+      base.push({ name: t('tokens.thinking'), type: 'bar', stack: 'tokens', tone: 'neutral', data: daily.map(p => p.thinking) });
+    }
+    if (overlay === 'cacheHit') {
+      base.push({
+        name: t('metrics.cacheHit'),
+        type: 'line',
+        yAxisIndex: 1,
+        tone: 'ok',
+        area: true,
+        data: daily.map(p => (p.cache_hit_ratio === null ? null : Math.round(p.cache_hit_ratio * 1000) / 10)),
+      });
+    } else if (overlay === 'p95') {
+      base.push({
+        name: t('metrics.p95'),
+        type: 'line',
+        yAxisIndex: 1,
+        tone: 'warn',
+        data: daily.map(p => (p.p95_ms === null ? null : Math.round(p.p95_ms))),
+      });
+    } else {
+      base.push(
+        { name: t('metrics.errors'), type: 'line', yAxisIndex: 1, tone: 'bad', data: daily.map(p => p.errors) },
+        { name: t('metrics.retries'), type: 'line', yAxisIndex: 1, tone: 'warn', dashed: true, data: daily.map(p => p.retries) },
+        { name: t('metrics.limitHits'), type: 'line', yAxisIndex: 1, tone: 'neutral', dashed: true, data: daily.map(p => p.limit_hits) },
+      );
+    }
+    return base;
+  }, [data, hasCacheWrite, hasThinking, metric, overlay, t]);
+
+  const trendYAxis = useMemo<[TrendAxisOption] | [TrendAxisOption, TrendAxisOption]>(() => {
+    if (metric === 'cost') {
+      return [{ name: t('metrics.costAxis'), minInterval: 0, formatLabel: v => (v < 0.01 ? v.toFixed(4) : v.toFixed(2)) }];
+    }
+    const left: TrendAxisOption = { name: 'Tokens', minInterval: 1, formatLabel: formatCompactTokens };
+    if (overlay === 'cacheHit') {
+      return [left, { name: '%', minInterval: 1, max: 100, formatLabel: v => `${v}%` }];
+    }
+    if (overlay === 'p95') {
+      return [left, { name: 'ms', minInterval: 1, formatLabel: v => formatMs(v) }];
+    }
+    return [left, { name: t('metrics.countAxis'), minInterval: 1 }];
+  }, [metric, overlay, t]);
+
+  const stackedSeries = useMemo<HorizontalBarSeries[]>(() => {
+    const s: HorizontalBarSeries[] = [
+      { name: t('tokens.uncached_input'), tone: 'info' },
+      { name: t('tokens.cache_read'), tone: 'ok' },
+    ];
+    if (hasCacheWrite) s.push({ name: t('tokens.cache_write'), tone: 'warn' });
+    s.push({ name: t('tokens.output'), tone: 'accent' });
+    if (hasThinking) s.push({ name: t('tokens.thinking'), tone: 'neutral' });
+    return s;
+  }, [hasCacheWrite, hasThinking, t]);
+
+  const showUsersView = isAdmin && data?.scope === 'all';
+  const sortedLeaders = useMemo(() => {
+    if (showUsersView) {
+      const list = [...(data?.by_user ?? [])];
+      list.sort((a, b) => {
+        if (leaderSort === 'runs') return b.runs - a.runs || b.total_tokens - a.total_tokens;
+        if (leaderSort === 'cacheHit') return (b.cache_hit_ratio ?? -1) - (a.cache_hit_ratio ?? -1);
+        return b.total_tokens - a.total_tokens;
+      });
+      return list;
+    }
+    return [];
+  }, [data, leaderSort, showUsersView]);
+
+  const sortedModels = useMemo(() => {
+    const list = [...(data?.by_model ?? [])];
+    list.sort((a, b) => {
+      if (leaderSort === 'runs') return b.runs - a.runs || b.total_tokens - a.total_tokens;
+      if (leaderSort === 'cacheHit') return (b.cache_hit_ratio ?? -1) - (a.cache_hit_ratio ?? -1);
+      return b.total_tokens - a.total_tokens;
+    });
+    return list;
+  }, [data, leaderSort]);
+
+  const leaderBarItems = useMemo<HorizontalBarItem[]>(() => {
+    const valuesOf = (row: { input: number; cache_read: number; cache_write: number; output: number; thinking: number }) => {
+      const vals = [row.input, row.cache_read];
+      if (hasCacheWrite) vals.push(row.cache_write);
+      vals.push(row.output);
+      if (hasThinking) vals.push(row.thinking);
+      return vals;
+    };
+    if (showUsersView) {
+      return sortedLeaders.slice(0, 10).map(u => ({
+        key: u.key,
+        label: actorLabel(u.actor_type, u.username),
+        values: valuesOf(u),
+        detail: `${formatNumber(u.runs)} ${t('units.runs')} · ${formatPct(u.cache_hit_ratio)}`,
+      }));
+    }
+    return sortedModels.slice(0, 10).map(m => ({
+      key: m.model,
+      label: m.model,
+      values: valuesOf(m),
+      detail: `${formatNumber(m.calls)} ${t('units.calls')} · ${formatPct(m.cache_hit_ratio)}`,
+    }));
+  }, [hasCacheWrite, hasThinking, showUsersView, sortedLeaders, sortedModels, t]);
+
+  const effectiveScatterMode: ScatterMode = showUsersView ? scatterMode : 'models';
+  const scatterData = useMemo(() => {
+    const pts: BubblePoint[] = effectiveScatterMode === 'users'
+      ? (data?.scatter_users ?? [])
+          .filter(u => u.cache_hit_ratio !== null)
+          .map(u => ({
+            key: u.key,
+            label: actorLabel(u.actor_type, u.label),
+            x: Math.round(u.avg_tokens_per_run),
+            y: Math.round((u.cache_hit_ratio ?? 0) * 1000) / 10,
+            size: u.total_tokens,
+            tone: u.actor_type === 'human' ? 'accent' : 'info',
+            detail: `${formatCompactTokens(u.total_tokens)} · ${formatNumber(u.runs)} ${t('units.runs')}`,
+          }))
+      : (data?.scatter_models ?? [])
+          .filter(m => m.cache_hit_ratio !== null)
+          .map(m => ({
+            key: m.key,
+            label: m.label,
+            x: Math.round(m.avg_tokens_per_run),
+            y: Math.round((m.cache_hit_ratio ?? 0) * 1000) / 10,
+            size: m.total_tokens,
+            tone: m.errors > 0 ? 'warn' : 'ok',
+            detail: `${formatCompactTokens(m.total_tokens)} · P95 ${formatMs(m.p95_ms)}`,
+          }));
+    const xThreshold = pts.length > 0 ? medianOf(pts.map(p => p.x)) : 0;
+    const yThreshold = pts.length > 0 ? medianOf(pts.map(p => p.y)) : 50;
+    return { pts, xThreshold, yThreshold };
+  }, [data, effectiveScatterMode, t]);
+
+  const sankeyData = useMemo<{ nodes: SankeyNode[]; links: SankeyLink[] }>(() => {
+    const raw = data?.sankey;
+    if (!raw || raw.nodes.length === 0) return { nodes: [], links: [] };
+    const nodes: SankeyNode[] = raw.nodes.map(n => ({
+      key: n.key,
+      name: n.category === 'kind' ? kindLabel(n.name) : n.category === 'token' ? tokenSegmentLabel(n.name) : n.name,
+      tone: n.category === 'kind' ? 'info' : n.category === 'model' ? 'accent' : n.name === 'cache_read' ? 'ok' : n.name === 'cache_write' ? 'warn' : n.name === 'thinking' ? 'neutral' : 'info',
+    }));
+    const links: SankeyLink[] = raw.links.map(l => ({ source: l.source, target: l.target, value: l.value }));
+    return { nodes, links };
+  }, [data, t]);
+
+  const heatmapCells = useMemo<MatrixHeatmapCell[]>(() => {
+    const raw = heatmap.data?.cells ?? [];
+    return raw.map(c => {
+      if (heatmapMetric === 'cacheHit') {
+        return {
+          x: c.hour,
+          y: c.dow,
+          value: c.cache_hit_ratio === null ? null : Math.round(c.cache_hit_ratio * 1000) / 10,
+          detail: `${formatNumber(c.calls)} ${t('units.calls')} · ${formatCompactTokens(c.tokens)}`,
+        };
+      }
+      if (heatmapMetric === 'calls') {
+        return {
+          x: c.hour,
+          y: c.dow,
+          value: c.calls,
+          detail: `${formatCompactTokens(c.tokens)} · ${formatNumber(c.errors)} ${t('metrics.errors')}`,
+        };
+      }
+      return {
+        x: c.hour,
+        y: c.dow,
+        value: c.tokens,
+        detail: `${formatNumber(c.calls)} ${t('units.calls')} · ${formatPct(c.cache_hit_ratio)}`,
+      };
+    });
+  }, [heatmap.data, heatmapMetric, t]);
+
+  const hourLabels = useMemo(() => Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')), []);
+  const dowLabels = useMemo(() => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(d => t(`dow.${d}`)), [t]);
+
+  if (dashboard.isError && !data) {
+    return (
+      <Panel>
+        <EmptyState
+          tone="bad"
+          title={t('failed')}
+          action={<Button size="sm" onClick={() => void dashboard.refetch()}>{t('retry')}</Button>}
+        >
+          {dashboard.error.message}
+        </EmptyState>
+      </Panel>
+    );
+  }
+
+  const daily = data?.daily ?? [];
+  const totalSpark = daily.map(p => p.total_tokens);
+  const callsSpark = daily.map(p => p.calls);
+  const avgRunSpark = daily.map(p => (p.calls > 0 ? Math.round(p.total_tokens / p.calls) : null));
+  const errorsSpark = daily.map(p => p.errors);
+
+  const errorRateLabel = totals
+    ? totals.error_code_reported === 0 && totals.errors > 0
+      ? t('kpi.rateLimitLegacy')
+      : t('kpi.rateLimitCount', { count: totals.rate_limited })
+    : '—';
+
+  const kpiCards = (
+    <>
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.totalTokens')}
+        value={totals?.total_tokens ?? null}
+        formatValue={formatCompactTokens}
+        delta={{
+          ratio: computeDeltaRatio(totals?.total_tokens, prevTotals?.total_tokens),
+          polarity: 'neutral',
+          label: t('kpi.vsPrev', { days: params.days }),
+        }}
+        visual={{ kind: 'spark', data: totalSpark, tone: 'accent' }}
+        footnote={totals ? `${t('tokens.totalIn')} ${formatCompactTokens(totals.total_input)} · ${t('tokens.totalOut')} ${formatCompactTokens(totals.total_output)}` : undefined}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.estimatedCost')}
+        value={hasPricedCost && costSummary ? costSummary : t('kpi.unpriced')}
+        footnote={hasPricedCost ? (
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {savingsSummary ? <span>{t('kpi.cacheSavings', { value: savingsSummary })}</span> : null}
+            {data?.pricing_coverage.priced_ratio != null && (
+              <span>{t('kpi.coverage', { pct: formatPct(data.pricing_coverage.priced_ratio, 0) })}</span>
+            )}
+          </span>
+        ) : (
+          <Link to="/settings/models" className="inline-flex items-center gap-1 font-medium text-accent-fg hover:underline">
+            <Settings2 size={12} aria-hidden />
+            <span>{t('kpi.configurePrice')}</span>
+          </Link>
+        )}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.cacheHit')}
+        value={totals?.cache_hit_ratio != null ? totals.cache_hit_ratio * 100 : null}
+        unit="%"
+        formatValue={v => v.toFixed(1).replace(/\.0$/, '')}
+        visual={{
+          kind: 'gauge',
+          ratio: totals?.cache_hit_ratio != null ? totals.cache_hit_ratio * 100 : null,
+          max: 100,
+          tone: (totals?.cache_hit_ratio ?? 0) >= 0.6 ? 'ok' : (totals?.cache_hit_ratio ?? 0) >= 0.3 ? 'warn' : 'info',
+        }}
+        footnote={totals?.cache_reported_ratio != null ? t('kpi.cacheReported', { pct: formatPct(totals.cache_reported_ratio, 0) }) : t('kpi.noCacheReport')}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.callsLatency')}
+        value={totals?.calls ?? null}
+        formatValue={v => formatNumber(v)}
+        delta={{
+          ratio: computeDeltaRatio(totals?.calls, prevTotals?.calls),
+          polarity: 'neutral',
+          label: t('kpi.vsPrev', { days: params.days }),
+        }}
+        visual={{ kind: 'spark', data: callsSpark, tone: 'info' }}
+        footnote={totals ? `P50 ${formatMs(totals.p50_ms)} · P95 ${formatMs(totals.p95_ms)}` : undefined}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.avgPerRun')}
+        value={totals?.avg_tokens_per_run ?? null}
+        formatValue={formatCompactTokens}
+        visual={{ kind: 'spark', data: avgRunSpark, tone: 'ok' }}
+        footnote={totals ? `${t('kinds.chat')} ${formatCompactTokens(totals.avg_tokens_per_chat)} · ${t('kinds.investigation')} ${formatCompactTokens(totals.avg_tokens_per_investigation)}` : undefined}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+      <KpiSparkCard
+        loading={dashboard.isPending}
+        label={t('kpi.reliability')}
+        value={totals ? totals.errors : null}
+        formatValue={v => formatNumber(v)}
+        visual={{ kind: 'spark', data: errorsSpark, tone: (totals?.errors ?? 0) > 0 ? 'bad' : 'neutral' }}
+        footnote={totals ? `${t('metrics.retries')} ${formatNumber(totals.retries)} · ${t('metrics.limitHits')} ${formatNumber(totals.limit_hits)} · ${errorRateLabel}` : undefined}
+        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+      />
+    </>
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="lg:hidden">
+        <HScrollStrip aria-label={t('kpi.stripLabel')} className="pb-1">
+          {kpiCards}
+        </HScrollStrip>
+      </div>
+      <div className="hidden gap-3 lg:grid lg:grid-cols-3 xl:grid-cols-6">
+        {kpiCards}
+      </div>
+
+      {/* Main full-width trend */}
+      <Panel
+        title={metric === 'cost' ? t('trend.costTitle') : t('trend.tokenTitle')}
+        actions={metric === 'tokens' ? (
+          <Segmented
+            size="sm"
+            label={t('trend.overlayLabel')}
+            value={overlay}
+            onChange={v => setOverlay(v as OverlayMetric)}
+            options={[
+              { value: 'cacheHit', label: t('overlay.cacheHit') },
+              { value: 'p95', label: t('overlay.p95') },
+              { value: 'errors', label: t('overlay.errors') },
+            ]}
+          />
+        ) : undefined}
+      >
+        <div className="px-[var(--panel-gutter)] py-4">
+          {dashboard.isPending ? (
+            <ChartSkeleton variant="bar" height={270} />
+          ) : metric === 'cost' && !hasPricedCost ? (
+            <EmptyState
+              compact
+              title={t('trend.unpricedTitle')}
+              action={(
+                <Link to="/settings/models" className={buttonClass({ size: 'sm', variant: 'primary' })}>
+                  <Settings2 size={14} aria-hidden />
+                  <span>{t('kpi.configurePrice')}</span>
+                </Link>
+              )}
+            >
+              {t('trend.unpricedBody')}
+            </EmptyState>
+          ) : (
+            <TrendComboChart
+              sourceKey={`usage-trend-${params.days}-${metric}-${overlay}-${params.kind}-${params.model}-${params.user}`}
+              dates={dates}
+              series={trendSeries}
+              yAxis={trendYAxis}
+              areaGradient
+              height={270}
+              ariaLabel={metric === 'cost' ? t('trend.costTitle') : t('trend.tokenTitle')}
+              hint={t('trend.clickHint')}
+              emptyText={t('empty')}
+              onPointClick={(_label, idx) => {
+                const full = fullDates[idx];
+                if (!full) return;
+                setRunsOffset(0);
+                onSelectDate(selectedDate === full ? '' : full);
+              }}
+            />
+          )}
+        </div>
+      </Panel>
+
+      {/* Dual-column breakdown (1.1 : 1) */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        <Panel
+          title={showUsersView ? t('users.title') : t('models.title')}
+          actions={(
+            <Segmented
+              size="sm"
+              label={t('users.sortLabel')}
+              value={leaderSort}
+              onChange={v => setLeaderSort(v as LeaderSort)}
+              options={[
+                { value: 'tokens', label: t('sort.tokens') },
+                { value: 'runs', label: t('sort.runs') },
+                { value: 'cacheHit', label: t('sort.cacheHit') },
+              ]}
+            />
+          )}
+        >
+          <div className="flex flex-col gap-3 px-[var(--panel-gutter)] py-4">
+            {dashboard.isPending ? (
+              <ChartSkeleton variant="bar" height={240} />
+            ) : (
+              <>
+                <HorizontalBarChart
+                  sourceKey={`usage-leader-${showUsersView ? 'user' : 'model'}-${params.days}-${leaderSort}`}
+                  items={leaderBarItems}
+                  stackedSeries={stackedSeries}
+                  ariaLabel={showUsersView ? t('users.title') : t('models.title')}
+                  emptyText={t('empty')}
+                  onItemClick={key => {
+                    setRunsOffset(0);
+                    if (showUsersView) onSelectUser(params.user === key ? '' : key);
+                    else onSelectModel(params.model === key ? '' : key);
+                  }}
+                />
+                {(showUsersView ? sortedLeaders.length > 0 : sortedModels.length > 0) && (
+                  <div className="max-h-[200px] overflow-auto">
+                    <Table aria-label={showUsersView ? t('users.tableLabel') : t('models.tableLabel')} className="text-xs">
+                      <THead>
+                        <tr>
+                          <Th>{showUsersView ? t('users.colName') : t('models.colName')}</Th>
+                          <Th align="right">{t('sort.runs')}</Th>
+                          <Th align="right">{t('sort.tokens')}</Th>
+                          <Th align="right">{t('metrics.cacheHit')}</Th>
+                          <Th align="right">{t('kpi.estimatedCost')}</Th>
+                        </tr>
+                      </THead>
+                      <TBody>
+                        {showUsersView ? sortedLeaders.map(u => (
+                          <Tr
+                            key={u.key}
+                            onClick={() => { setRunsOffset(0); onSelectUser(params.user === u.key ? '' : u.key); }}
+                            className="cursor-pointer"
+                          >
+                            <Td className="max-w-[180px] truncate">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{actorLabel(u.actor_type, u.username)}</span>
+                                {u.actor_type !== 'human' && <Badge tone="info">{t('actors.systemBadge')}</Badge>}
+                              </span>
+                            </Td>
+                            <Td align="right" className="tabular-nums">{formatNumber(u.runs)}</Td>
+                            <Td align="right" className="tabular-nums">{formatCompactTokens(u.total_tokens)}</Td>
+                            <Td align="right" className="tabular-nums">{formatPct(u.cache_hit_ratio)}</Td>
+                            <Td align="right" className="tabular-nums">{formatCurrencyList(u.costs_by_currency) ?? '—'}</Td>
+                          </Tr>
+                        )) : sortedModels.map(m => (
+                          <Tr
+                            key={m.model}
+                            onClick={() => { setRunsOffset(0); onSelectModel(params.model === m.model ? '' : m.model); }}
+                            className="cursor-pointer"
+                          >
+                            <Td className="max-w-[180px] truncate font-mono">{m.model}</Td>
+                            <Td align="right" className="tabular-nums">{formatNumber(m.runs)}</Td>
+                            <Td align="right" className="tabular-nums">{formatCompactTokens(m.total_tokens)}</Td>
+                            <Td align="right" className="tabular-nums">{formatPct(m.cache_hit_ratio)}</Td>
+                            <Td align="right" className="tabular-nums">
+                              {m.cost?.total_cost != null ? formatCurrencyCost(m.cost.total_cost, m.cost.currency) : t(`pricingStatus.${m.pricing_status}`)}
+                            </Td>
+                          </Tr>
+                        ))}
+                      </TBody>
+                    </Table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title={t('scatter.title')}
+          actions={showUsersView ? (
+            <Segmented
+              size="sm"
+              label={t('scatter.modeLabel')}
+              value={scatterMode}
+              onChange={v => setScatterMode(v as ScatterMode)}
+              options={[
+                { value: 'models', label: t('scatter.models') },
+                { value: 'users', label: t('scatter.users') },
+              ]}
+            />
+          ) : undefined}
+        >
+          <div className="px-[var(--panel-gutter)] py-4">
+            {dashboard.isPending ? (
+              <ChartSkeleton variant="radar" height={340} />
+            ) : (
+              <QuadrantScatterChart
+                sourceKey={`usage-scatter-${effectiveScatterMode}-${params.days}`}
+                points={scatterData.pts}
+                xName={t('scatter.xAvgTokens')}
+                yName={t('scatter.yCacheHit')}
+                xThreshold={scatterData.xThreshold}
+                yThreshold={scatterData.yThreshold}
+                xFormat={formatCompactTokens}
+                yFormat={v => `${v}%`}
+                quadrantLabels={{
+                  topLeft: t('scatter.qTopLeft'),
+                  topRight: t('scatter.qTopRight'),
+                  bottomLeft: t('scatter.qBottomLeft'),
+                  bottomRight: t('scatter.qBottomRight'),
+                }}
+                quadrantTones={{ topLeft: 'ok', topRight: 'info', bottomLeft: 'neutral', bottomRight: 'warn' }}
+                height={340}
+                ariaLabel={t('scatter.title')}
+                emptyText={t('scatter.empty')}
+                onPointClick={key => {
+                  setRunsOffset(0);
+                  if (effectiveScatterMode === 'users') onSelectUser(params.user === key ? '' : key);
+                  else onSelectModel(params.model === key ? '' : key);
+                }}
+              />
+            )}
+          </div>
+        </Panel>
+      </div>
+
+      {/* Full-width Sankey token flow */}
+      <Panel title={t('sankey.title')}>
+        <div className="px-[var(--panel-gutter)] py-4">
+          {dashboard.isPending ? (
+            <ChartSkeleton variant="treemap" height={280} />
+          ) : sankeyData.nodes.length === 0 ? (
+            <EmptyState compact title={t('empty')} />
+          ) : (
+            <SankeyFlowChart
+              sourceKey={`usage-sankey-${params.days}-${params.kind}-${params.model}-${params.user}`}
+              nodes={sankeyData.nodes}
+              links={sankeyData.links}
+              height={280}
+              ariaLabel={t('sankey.title')}
+              onNodeClick={nodeKey => {
+                setRunsOffset(0);
+                if (nodeKey.startsWith('kind:')) {
+                  const k = nodeKey.slice('kind:'.length) as UsageKind;
+                  onSelectKind(params.kind === k ? '' : k);
+                } else if (nodeKey.startsWith('model:')) {
+                  const m = nodeKey.slice('model:'.length);
+                  onSelectModel(params.model === m ? '' : m);
+                }
+              }}
+            />
+          )}
+        </div>
+      </Panel>
+
+      {/* Bottom 1 : 1.5 heatmap + Top Runs */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+        <Panel
+          title={t('heatmap.title')}
+          actions={(
+            <Segmented
+              size="sm"
+              label={t('heatmap.metricLabel')}
+              value={heatmapMetric}
+              onChange={v => setHeatmapMetric(v as HeatmapMetric)}
+              options={[
+                { value: 'tokens', label: t('sort.tokens') },
+                { value: 'calls', label: t('units.calls') },
+                { value: 'cacheHit', label: t('overlay.cacheHit') },
+              ]}
+            />
+          )}
+        >
+          <div className="px-[var(--panel-gutter)] py-4">
+            {heatmap.isPending ? (
+              <ChartSkeleton variant="heatmap" height={280} />
+            ) : heatmap.isError && !heatmap.data ? (
+              <EmptyState compact tone="bad" title={t('heatmap.failed')}>{heatmap.error.message}</EmptyState>
+            ) : (
+              <MatrixHeatmapChart
+                sourceKey={`usage-heatmap-${params.days}-${heatmapMetric}`}
+                xLabels={hourLabels}
+                yLabels={dowLabels}
+                cells={heatmapCells}
+                mode="continuous"
+                valueUnit={heatmapMetric === 'cacheHit' ? '%' : ''}
+                formatValue={heatmapMetric === 'tokens' ? formatCompactTokens : heatmapMetric === 'cacheHit' ? v => `${v.toFixed(1)}%` : v => formatNumber(v)}
+                height={280}
+                ariaLabel={t('heatmap.title')}
+              />
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title={(
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>{t('runs.title')}</span>
+              {selectedDate && <Badge tone="accent">{selectedDate}</Badge>}
+            </span>
+          )}
+          actions={(
+            <Segmented
+              size="sm"
+              label={t('runs.sortLabel')}
+              value={sort}
+              onChange={v => { setRunsOffset(0); onChangeSort(v as UsageSort); }}
+              options={[
+                { value: 'tokens', label: t('sort.tokens') },
+                { value: 'cost', label: t('sort.cost') },
+                { value: 'duration', label: t('sort.duration') },
+                { value: 'steps', label: t('sort.steps') },
+                { value: 'cache_hit', label: t('sort.cacheHit') },
+              ]}
+            />
+          )}
+          footer={runs.data && runs.data.total > RUNS_PAGE_SIZE ? (
+            <div className="border-t border-line px-[var(--panel-gutter)] py-2">
+              <Pagination
+                page={Math.floor(safeOffset / RUNS_PAGE_SIZE) + 1}
+                pageSize={RUNS_PAGE_SIZE}
+                total={runs.data.total}
+                onPage={p => setRunsOffset((p - 1) * RUNS_PAGE_SIZE)}
+              />
+            </div>
+          ) : undefined}
+        >
+          <div className="max-h-[480px] overflow-auto">
+            {runs.isPending ? (
+              <div className="px-[var(--panel-gutter)] py-4"><ChartSkeleton variant="bar" height={240} /></div>
+            ) : runs.isError && !runs.data ? (
+              <EmptyState compact tone="bad" title={t('runs.failed')}>{runs.error.message}</EmptyState>
+            ) : (runs.data?.items.length ?? 0) === 0 ? (
+              <EmptyState compact title={t('empty')} />
+            ) : (
+              <TableScroll>
+                <Table aria-label={t('runs.title')} className="text-xs">
+                  <THead className="sticky top-0 z-10 bg-panel">
+                    <tr>
+                      <Th>{t('runs.colTarget')}</Th>
+                      <Th>{t('runs.colKind')}</Th>
+                      <Th>{t('runs.colModel')}</Th>
+                      <Th align="right">{t('sort.tokens')}</Th>
+                      <Th align="right">{t('metrics.cacheHit')}</Th>
+                      <Th align="right">{t('sort.cost')}</Th>
+                      <Th align="right">{t('sort.duration')}</Th>
+                      <Th align="right">{t('sort.steps')}</Th>
+                    </tr>
+                  </THead>
+                  <TBody>
+                    {(runs.data?.items ?? []).map(item => (
+                      <Tr key={item.id}>
+                        <Td className="max-w-[200px]">
+                          {item.drill_url ? (
+                            <Link to={item.drill_url} className="inline-flex max-w-full items-center gap-1 font-medium text-accent-fg hover:underline">
+                              <span className="truncate">{item.title || `#${item.id}`}</span>
+                              <ExternalLink size={12} aria-hidden className="shrink-0" />
+                            </Link>
+                          ) : (
+                            <span className="truncate text-muted">{item.title || `#${item.id}`}</span>
+                          )}
+                          <div className="truncate text-[11px] text-dim">{actorLabel(item.actor_type, item.username)}</div>
+                        </Td>
+                        <Td>
+                          <Badge tone={item.kind === 'investigation' ? 'info' : item.kind === 'workflow' ? 'warn' : 'neutral'}>
+                            {kindLabel(item.kind)}
+                          </Badge>
+                        </Td>
+                        <Td className="max-w-[140px] truncate font-mono text-muted">{item.model_name}</Td>
+                        <Td align="right" className="tabular-nums font-medium">{formatCompactTokens(item.total_tokens)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(item.cache_hit_ratio)}</Td>
+                        <Td align="right" className="tabular-nums">
+                          {item.cost !== null ? formatCurrencyCost(item.cost, item.currency) : '—'}
+                        </Td>
+                        <Td align="right" className="tabular-nums">{formatMs(item.duration_ms)}</Td>
+                        <Td align="right" className="tabular-nums">{formatNumber(item.steps)}</Td>
+                      </Tr>
+                    ))}
+                  </TBody>
+                </Table>
+              </TableScroll>
+            )}
+          </div>
+        </Panel>
+      </div>
+
+      {/* Honest scope & exclusion footnote */}
+      <footer className="px-1 text-xs leading-5 text-dim">
+        {t('scopeFootnote', { tz: data?.tz ?? params.tz })}
+      </footer>
+    </div>
+  );
+}

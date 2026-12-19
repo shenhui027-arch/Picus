@@ -24,6 +24,7 @@ var severities = []string{"P1", "P2", "P3", "P4"}
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/investigations"
 	r.Handle("GET "+base+"/status", "viewer", m.statuses)
+	r.Handle("GET "+base+"/analytics", "viewer", m.getAnalytics)
 	r.Handle("GET "+base+"/settings", "viewer", m.getSettings)
 	r.Handle("GET "+base+"/tools", "viewer", m.listTools)
 	r.Handle("PUT "+base+"/settings", "admin", m.putSettings)

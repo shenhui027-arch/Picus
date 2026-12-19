@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -717,16 +720,20 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 		switch {
 		case r.callerCtx.Err() != nil:
 			step.Error = msgCancelled
+			step.ErrorCode = "canceled"
 			out = outcome{status: StatusCancelled, text: step.Text}
 		case r.ctx.Err() != nil:
 			step.Error = msgDurationHit
+			step.ErrorCode = "max_duration"
 			r.notice(l, StopMaxDuration)
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
 		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.parent != nil:
 			step.Error = r.e.redact(err.Error(), &step.Redacted)
+			step.ErrorCode = structuredModelErrorCode(err)
 			out = outcome{status: StatusCompleted, closed: true, text: step.Text}
 		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.final != nil && r.turns > 1:
 			step.Error = r.e.redact(err.Error(), &step.Redacted)
+			step.ErrorCode = structuredModelErrorCode(err)
 			r.notice(l, StopBudget)
 			out = outcome{status: StatusLimit, stop: StopBudget, text: step.Text}
 		default:
@@ -738,6 +745,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			} else if reason, text = r.e.describe(err); reason.Code != "" {
 				reason.Code = "llm." + reason.Code // ErrorContextTooLong among them
 			}
+			step.ErrorCode = structuredModelErrorCode(err)
 			text = r.e.redact(text, &step.Redacted)
 			for k, v := range reason.Params {
 				if s, ok := v.(string); ok {
@@ -804,6 +812,43 @@ func withParams(params, more map[string]any) map[string]any {
 	maps.Copy(out, params)
 	maps.Copy(out, more)
 	return out
+}
+
+// structuredModelErrorCode maps only standard error types and HTTP statuses to machine codes,
+// without inspecting localized message text.
+func structuredModelErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var (
+		apiErr *llm.Error
+		netErr net.Error
+		urlErr *url.Error
+	)
+	switch {
+	case errors.Is(err, ErrEmptyAnswer):
+		return "empty_answer"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &apiErr) && apiErr.Status > 0:
+		if apiErr.Status == http.StatusTooManyRequests {
+			switch apiErr.Code {
+			case "insufficient_quota", "billing_error", "insufficient_credit":
+				return "quota_exceeded"
+			default:
+				return "http_429"
+			}
+		}
+		return fmt.Sprintf("http_%d", apiErr.Status)
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "connect_timeout"
+	case errors.As(err, &urlErr) || errors.As(err, &netErr):
+		return "unreachable"
+	default:
+		return "failed"
+	}
 }
 
 func joinSummary(a, b string) string {

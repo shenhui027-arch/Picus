@@ -500,7 +500,7 @@ func (m *Module) compact(ctx context.Context, user auth.User, id int64, in *runI
 		}
 	}
 	c := compaction{UptoMessageID: turns[len(turns)-1].upto, Summary: text, Refs: refs}
-	stored, err := m.storeCompaction(ctx, user, id, c, in.language, in.model.Name, resp.Usage, before)
+	stored, err := m.storeCompaction(ctx, user, id, c, in.language, in.model.ID, in.model.Name, resp.Usage, before)
 	if err != nil {
 		m.retireUsage(id, resp.Usage)
 	}
@@ -755,7 +755,7 @@ func (m *Module) compactionUsage(ctx context.Context, id int64) (*usageCompactio
 }
 
 // storeCompaction saves a summary under the lock of the conversation, with an audit row.
-func (m *Module) storeCompaction(ctx context.Context, user auth.User, id int64, c compaction, language, model string, spent llm.Usage, before int) (compaction, error) {
+func (m *Module) storeCompaction(ctx context.Context, user auth.User, id int64, c compaction, language string, modelID int64, model string, spent llm.Usage, before int) (compaction, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	tx, err := m.pool.Begin(ctx)
@@ -767,9 +767,9 @@ func (m *Module) storeCompaction(ctx context.Context, user auth.User, id int64, 
 		return c, err
 	}
 	stored, err := scanCompaction(tx.QueryRow(ctx, `INSERT INTO assistant_compactions
-		(conversation_id, upto_message_id, summary, refs, language, model_name, input_tokens, output_tokens, tokens_before)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+compactionColumns,
-		id, c.UptoMessageID, c.Summary, c.Refs, language, model, spent.InputTokens, spent.OutputTokens, before))
+		(conversation_id, upto_message_id, summary, refs, language, model_id, model_name, input_tokens, output_tokens, tokens_before)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), $7, $8, $9, $10) RETURNING `+compactionColumns,
+		id, c.UptoMessageID, c.Summary, c.Refs, language, modelID, model, spent.InputTokens, spent.OutputTokens, before))
 	if err != nil {
 		return c, err
 	}

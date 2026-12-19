@@ -250,6 +250,7 @@ type Request struct {
 	Kind      string
 	User      auth.User // who the run acts for; tools are filtered and checked against this role
 	Model     llm.Client
+	ModelID   int64
 	ModelName string
 	// PromptHash identifies the static instructions and tool definitions of an investigation.
 	PromptHash string
@@ -428,9 +429,10 @@ type Step struct {
 	// Approval is set on a call of a tool that files approval requests (Tool.FilesApproval):
 	// ApprovalAwaiting when the request was filed (or one was already waiting), ApprovalNotFiled when
 	// the call failed. "" for every other step.
-	Approval string `json:"approval"`
-	Status   string `json:"status"`
-	Error    string `json:"error"`
+	Approval  string `json:"approval"`
+	Status    string `json:"status"`
+	Error     string `json:"error"`
+	ErrorCode string `json:"error_code,omitempty"`
 	// Ref is the handle ("E1", "E2", ...) of every tool call that was carried out, successful or
 	// failed (Status says which), unique within the run. The model cites evidence by it, so every
 	// cited fact, and every reported failure, maps back to a real call.

@@ -30,6 +30,7 @@ const loadChanges = () => import('../pages/changeSkills/ChangesRoutes').then(mod
 const loadMcp = () => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }));
 const loadKnowledge = () => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }));
 const loadReports = () => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }));
+const loadUsage = () => import('../pages/usage/UsagePage').then(module => ({ default: module.UsagePage }));
 const loadAssistant = () => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }));
 const loadSettings = () => import('../pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage }));
 
@@ -48,6 +49,7 @@ const routePreloads: RoutePreloadEntry[] = [
   { pattern: '/reports/:id/v/:version', namespaces: ['reports', 'investigate', 'toolsets', 'incidents'], loadChunk: loadReports },
   { pattern: '/reports/:id', namespaces: ['reports', 'investigate', 'toolsets', 'incidents'], loadChunk: loadReports },
   { pattern: '/reports/*', namespaces: ['reports'], loadChunk: loadReports },
+  { pattern: '/usage', namespaces: ['usage', 'llm'], loadChunk: loadUsage },
   { pattern: '/terminal/sessions/:id', namespaces: ['terminal'], loadChunk: loadTerminalReplay },
   { pattern: '/terminal/w/:id', namespaces: ['terminal'], loadChunk: loadTerminalWorkspace },
   { pattern: '/terminal', namespaces: ['terminal'], loadChunk: loadTerminalSessions },
@@ -166,6 +168,7 @@ export const pages: Record<string, ComponentType> = {
   '/incidents/*': IncidentsPage,
   '/alert-rules': legacyRedirect('/incidents', { view: 'rules' }),
   '/reports/*': lazy(() => import('../pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage }))),
+  '/usage': lazy(loadUsage),
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),
 
   '/observe': lazy(() => import('../pages/overview/GroupOverviewPage').then(module => ({ default: () => <module.GroupOverviewPage group="observe" /> }))),

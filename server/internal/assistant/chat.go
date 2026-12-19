@@ -422,6 +422,7 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 		Kind:          agent.KindChat,
 		User:          user,
 		Model:         in.client,
+		ModelID:       in.model.ID,
 		ModelName:     in.model.Name,
 		Instructions:  in.instructions,
 		History:       history,

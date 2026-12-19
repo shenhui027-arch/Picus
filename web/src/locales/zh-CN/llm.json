@@ -112,7 +112,24 @@
     "prefixCheckTip": "部分 Anthropic 模型会校验回传的思考之前的内容有没有改动。打开后，同一次运行里工具列表保持不变，已发出的工具结果不再压缩。",
     "prefixCatalog": "默认（{{state}}）",
     "on": "开",
-    "off": "关"
+    "off": "关",
+    "pricing": {
+      "title": "计费单价（可选）",
+      "currency": "币种",
+      "currencyNone": "不设置",
+      "currencies": {
+        "CNY": "人民币 (CNY)",
+        "USD": "美元 (USD)",
+        "EUR": "欧元 (EUR)"
+      },
+      "input": "输入（/ 1M token）",
+      "output": "输出（/ 1M token）",
+      "cacheRead": "缓存读取（/ 1M token）",
+      "cacheWrite": "缓存写入（/ 1M token）",
+      "hint": "留空表示未配置单价，用量看板将显示「未配置单价」而不估算费用；思考 token 按输出单价计费。",
+      "currencyRequired": "填写任一单价时必须选择币种",
+      "invalid": "请输入大于等于 0 且不超过 999999.999999 的数字"
+    }
   },
   "add": {
     "title": "添加提供方",
@@ -160,6 +177,9 @@
     "context_invalid": "上下文窗口必须是 0（未知）到 100M 之间的 token 数",
     "max_output_invalid": "最大输出必须是 0（未知）到 100M 之间的 token 数",
     "prefix_check_invalid": "思考前缀检查只能是默认、开或关",
+    "price_invalid": "单价必须是大于等于 0 的数字",
+    "price_currency_invalid": "币种只能是 CNY、USD 或 EUR",
+    "price_currency_required": "设置任一单价时必须选择币种",
     "too_many_models": "一次最多添加 {{max}} 个模型",
     "defaults_incomplete": "请同时给出 chat 和 investigation 两个用途，不指定的用 null",
     "model_disabled": "这个模型或它的提供方已停用，请先启用再设为默认",
@@ -303,6 +323,8 @@
   },
   "usage": {
     "title": "用量与性能",
+    "summaryTitle": "近 14 天模型用量摘要",
+    "openDashboard": "打开完整看板",
     "rangeLabel": "统计周期",
     "days": "{{count}} 天",
     "collapse": "收起用量与性能",
