@@ -125,3 +125,56 @@
 1. **架构合理性**：抽查 `web/src/ui/chart/SummaryCharts.tsx`、`EChart.tsx` 动态模块切换逻辑，以及后端 7 个新增汇总接口的 `unnest` 查询与权限边界。
 2. **数据准确性**：使用本分支服务端重新部署到测试/正式环境后，核对 7 个新增汇总接口（原 404）返回曲线与底层记录条数、`null` 缺口语义及三台虚拟机实时指标完全一致。
 3. **生产交付质量**：在 Linux 容器环境运行完整 `tools/gate.sh` 与带 `PICUS_TEST_DATABASE_URL` 的集成测试；同时评估是否需处理上述浅色模式硬刷新持久化与窄屏快速缩放下的柱状图动画防抖细节。
+
+---
+
+## 8. 第二轮：商业级 UI/UX、图表丰富度升级与 `/usage` 中心
+
+在第一轮修复提交（`10e2e11e`）基础上，继续围绕冻结色板（浅色 `#EBECEE / #BCBBBF / #2457D6`、深色 `#101112 / #1B1D1F / #CEFA46`）开展了第二轮商业级审计与整改：先经 6 路只读审计蜂群收敛改造方案，再以 Wave 1（壳层与图表底座）→ Wave 2（4 个零重叠业务域并行）→ 实机联调微调完成落地。本文档提交前，`fix/gemini-audit-polish` 相对 `d78be4d7` 累计 **24** 个提交、**474** 个文件变更（`+31619 / -3563`）。
+
+### 8.1 第二轮提交清单（`10e2e11e..b28d2e3f`）
+
+| 提交 SHA | 文件变更 | 主要内容 |
+| --- | --- | --- |
+| `b28d2e3f` | 2 files (+5 / -1) | 为 `/assets` 4 张卡片与 `/observe` `服务健康` 卡片显式恢复 `scrollHeight="lg"`，消除 `OverviewPanel` 默认值改为 `false` 后的长列表溢出重叠。 |
+| `c4fd369a` | 2 files (+28 / -17) | 将 `.dashboard-kpi-scroll` 移出 `@layer components` 修复 `/` 桌面端重复 KPI 条；收紧 `/assets` 第二行留白及 `/automation` `390px` 窄屏「去创建」折行。 |
+| `3bcbea58` | 1 file (+15 / -13) | 在 `HScrollStrip` 内保留 `HeroSummaryStrip` 语义化 `<dl>/<dt>/<dd>` 结构（`<dl className="contents">`）。 |
+| `caf10d57` | 54 files (+2443 / -600) | 自动化与事件域：`incidents/summary.go`（`funnel`、`storm_heatmap` 7×24、`flapping_rules`、`shadow_rules`）、`actions/stats.go`（`funnel`、`risk_source_matrix`）、`auth/auditlog.go` 与 `accounts/audit_summary.go`（`pgx.RepeatableRead` 直聚取消 50k 上限 + 两类热力图）；升级 `/incidents`、`/approvals`、`/inspections`、`/automation`、`/workflows`、`/changes`、`/knowledge`、`/mcp`、`/settings/audit`、`SettingsPage`。 |
+| `279a2167` | 34 files (+5784 / -278) | 新增合并页 `/usage`（Token 用量与计费 + AI 调查效能双 Tab）；新增迁移 `20261219120000_llm_pricing_and_usage_indexes.sql`（`llm_models` 5 个可空单价列、`model_id`、`error_code` 与 6 个索引）；实现 `llm/usage_dashboard.go` 与 `investigate/analytics.go`；`UsagePanel` 精简为入口条。 |
+| `6b06eb9f` | 22 files (+1409 / -404) | 观测与首页域：修复 `Traffic.tsx` 双轴比例失真（同轴堆叠正常区 + 底部细红失败带，消除整片红墙）；重塑 `/` SRE 指挥台（4+1 `KpiSparkCard`、闭环胶囊、变更/故障/重启标注）；升级 `/observe`、`/services`、`/services/:id`、`/explore`。 |
+| `18124198` | 27 files (+1487 / -394) | 资产与安全域：`hostsec/stats.go` 新增 `host_category_matrix` 与未扫描 `score: null` 的 `compliance`；修复 `/devices` `100cqh` 溢出、`/devices/middleware` 滚动容器内图表、`/security` 固定页头挤压；升级 `/assets`（异常主机置顶 + 低饱和单切片环图）、主机详情、容器 Treemap 与 `/kube` 7×24 Warning 热力图。 |
+| `5140785a` | 4 files (+37 / -26) | 统一 `web/src/ui/index.tsx` 导出 `HScrollStrip` 与 ECharts 6 扩展图表套件，删除旧 `web/src/ui/ChartSkeleton.tsx` 并切换 2 处 `a2ui` 导入。 |
+| `db2d77ad` | 18 files (+3429 / -407) | ECharts 6 图表底座升级：扩展 `theme.ts`、拆分按需 chunk（`echartsVisualMapContinuous`、`echartsRadar`、`echartsTreemap`、`echartsFunnel`、`echartsSync`）、`EChart.tsx` rAF `ResizeObserver` 去重与 `syncGroup` 联动；升级/新增 `TrendComboChart`、`HorizontalBarChart`、`QuadrantScatterChart`、`MatrixHeatmapChart`、`KpiSparkCard`、`MetricGauge`、`FunnelChart`、`RadarCompareChart`、`HierarchyTreemapChart`、`ChartSkeleton`、`SankeyFlowChart`。 |
+| `0d494b5e` | 12 files (+320 / -79) | 壳层与主题原语：`--radius-panel: 8px`、轻量化 `.ui-panel` 层次与顶边内高光、侧栏手风琴默认仅展开当前组、仅保留可处理徽章、统一双主题激活态、初始密码横幅可关闭（`sessionStorage`）、共享 `useColorMode()` + `storage` 同步与 `prefers-color-scheme: light` 回退、新增 `HScrollStrip`、修复 `server/internal/httpapi/server.go:329` `lang="zh-CN"`。 |
+
+### 8.2 关键能力与红线核查
+
+- **零配色变更与受保护页面**：未修改冻结色板色值；未改动 `web/src/pages/skills/SkillListPage.tsx`（保留 `/skills` 原布局与胶囊）；保留 `web/src/ui/chart/exportTheme.ts`；未修改或暂存 `AGENTS.md`。
+- **数据真实性与计费口径**：
+  - `/usage` 支持按用户/模型/来源与多币种聚合真实 token、缓存命中（含 `cache_read_complete` 完整性标识）与 `assistant_compactions` 归因；`llm_models` 单价列全部可空（`NULL` 展示为「未配置单价」），不混币种、不虚构 `$` 费用；非管理员强制 `scope=self`。
+  - `error_code` 结构化持久化，禁用中文报错正则匹配限流；所有时间桶采用 Go 显式计算 `timestamptz` 配合 `unnest`，禁用 `AT TIME ZONE 'Local'`。
+  - `hostsec/stats.go` 未扫描时 `compliance.score` 保持 `null`；无流量服务与 `null` 缺口不强转为 `0`。
+- **包体积控制**：Wave 1/2 完成后 `echarts-shared` 为 **`446,377 B`**（较改造前 `444,590 B` 仅 `+1,787 B / +0.4%`，Wave 2 业务域 `+0 B`）；扩展图表全部独立按需分包：`echartsHeatmap 6,454 B`、`echartsVisualMapContinuous 14,644 B`、`echartsFunnel 6,834 B`、`echartsRadar 11,508 B`、`echartsTreemap 37,255 B`、`echartsSync 470 B`，新增 `UsagePage` chunk `36.41 kB`（gzip `9.20 kB`）。
+
+### 8.3 第二轮自动化验证记录
+
+- **后端（合并后实跑）**：
+  - `gofmt -l`：全部 10 个改动包格式干净。
+  - `GOOS=linux GOARCH=amd64 go vet ./...`：**通过**。
+  - `GOOS=linux GOARCH=amd64 go build ./cmd/picus ./cmd/picus-edge ./cmd/picus-demo`：**通过**。
+  - `go test -p 1 -count=1`：10 个改动包（`httpapi`、`llm`、`agent`、`assistant`、`investigate`、`hostsec`、`incidents`、`actions`、`auth`、`accounts`）**全部通过**（`PICUS_TEST_DATABASE_URL` 未配置，真实数据库集成测试在本地跳过）。
+- **前端**：
+  - 多语言 JSON 重复键检查：**`149`** 个文件，**`0`** 重复键。
+  - `pnpm build`（含 `i18n-zh-tw.mjs --check && tsc --noEmit && vite build`）：**通过**。
+  - `pnpm test`：在 `3bcbea58` 后全量实跑 **`162 passed (162)` 个测试文件 / `908 passed (908)` 个用例通过**；在随后的 CSS/容器修正提交 `c4fd369a` 后定向复跑 `src/pages/home` + `src/pages/overview`（`3/3` 文件、`16/16` 用例）通过；在 `b28d2e3f` 后定向复跑 `GroupOverviewPage.test.tsx`（`6/6` 用例）通过。
+
+### 8.4 多端双主题实机只读验收与预览说明
+
+在本地 Vite 预览 `http://127.0.0.1:5290/`（代理只读连接 `http://192.168.10.101:5280`，`web/vite.config.ts` 保持临时未暂存修改且预览服务保持运行供随时查验）完成深/浅色 `1440×900`、矮桌面 `1280×720` 与移动端 `390×844` 巡检：
+
+- **总体指标**：`0` JS 控制台错误、`0` `ResizeObserver loop` 警告、`0` 横向溢出、`0` 预期外非 `404` HTTP `>=400` 错误。
+- **重点页面复核**：
+  - `/`：桌面端仅保留单条 4+1 KPI 栏；`Traffic.tsx` 正常区与细红失败带同轴比例清晰，无整片红墙。
+  - `/assets` 与 `/observe`：异常主机 `hadoop102` 首屏可见，环图单切片低饱和；`/assets` 四卡统一 `416px` 限高 `ScrollFade` 内滚、`/observe` `服务健康` 限高 `416px` 内滚，零溢出重叠。
+  - `/devices`、`/security`、`/incidents`、`/automation`、`/usage`、`/skills`：`/devices` 拖拽分栏无 `100cqh` 溢出；`/security` `1280×720` 首屏清晰展示 6 行记录；`/incidents` 趋势条折叠为单行且移除研发向提示文案；`/automation` `390×844`「去创建」单行且横向柱标签不裁切；`/usage` 双 Tab 在旧后端缺少新接口时平稳降级；`/skills` 保持原样。
+- **部署提示**：`192.168.10.101:5280` 仍运行旧版服务端，因此新增的 `/api/v1/llm/usage*`、`/api/v1/investigations/analytics`、`/api/v1/home/changes/summary` 及扩展汇总接口当前返回预期 `404` 并由前端平稳降级；部署本分支服务端二进制并执行迁移 **`20261219120000_llm_pricing_and_usage_indexes.sql`** 后即可呈现完整真实聚合数据与按单价计算的费用明细。
