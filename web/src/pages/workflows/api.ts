@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiWithStatus } from '../../lib/api';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, ApiError, apiWithStatus } from '../../lib/api';
 import type { CatalogAction } from '../actions/api';
 import type { Coded } from '../../lib/coded';
 
@@ -170,6 +170,47 @@ export const runActive = (status: RunStatus | undefined) => status === 'queued' 
 export const listKey = ['workflows', 'list'];
 
 /** The list; every 2 s while one of the latest runs is moving, every 15 s otherwise. */
+export interface WorkflowDailyStat {
+  date: string;
+  succeeded: number;
+  failed: number;
+  interrupted: number;
+  cancelled: number;
+  skipped: number;
+  active: number;
+  manual: number;
+  incident: number;
+  schedule: number;
+}
+
+export interface WorkflowRecentRunBrief {
+  id: number;
+  status: RunStatus;
+  created_at: string;
+}
+
+export interface WorkflowStatEntry {
+  workflow_id: number;
+  recent_runs: WorkflowRecentRunBrief[];
+}
+
+export interface WorkflowStats {
+  days: number;
+  daily: WorkflowDailyStat[];
+  workflows: WorkflowStatEntry[];
+}
+
+export function useWorkflowStats(days: 14 | 30 = 14, enabled = true) {
+  return useQuery({
+    queryKey: ['workflows', 'stats', days],
+    queryFn: () => api<WorkflowStats>(`/workflows/stats?days=${days}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+}
+
 export function useWorkflows() {
   return useQuery({
     queryKey: listKey,

@@ -227,5 +227,12 @@
     "ok": "通過",
     "unavailable": "本機不可用",
     "failed": "失敗"
+  },
+  "charts": {
+    "dailyTrend": "每日變更執行趨勢",
+    "modeBreakdown": "審批方式",
+    "avgDuration": "平均耗時",
+    "active": "進行中",
+    "other": "其他"
   }
 }

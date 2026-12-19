@@ -26,6 +26,7 @@ const (
 
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/inspections/checks", "viewer", m.listChecks)
+	r.Handle("GET /api/v1/inspections/stats", "viewer", m.stats)
 	r.Handle("GET /api/v1/inspections/tasks", "viewer", m.listTasks)
 	r.Handle("POST /api/v1/inspections/tasks", "operator", m.createTask)
 	r.Handle("PUT /api/v1/inspections/tasks/{id}", "operator", m.updateTask)

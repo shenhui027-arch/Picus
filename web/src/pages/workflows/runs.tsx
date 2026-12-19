@@ -1,10 +1,10 @@
 import { TriangleAlert } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Pagination, SkeletonRows, Spinner, Swap, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Pagination, SkeletonRows, Spinner, Swap, Table, TBody, Td, Th, THead, Tr, TrendComboChart, type TrendSeries } from '../../ui';
 import { runActive, runsPageSize, useRuns, type ManualRunInput, type Run, type Trigger } from './api';
 import { Row } from './fields';
 import { limits } from './model';
@@ -37,9 +37,25 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
   const reason = useReason();
   const [page, setPage] = useState(1);
   const runs = useRuns(workflowID, open, page);
-  const items = runs.data?.items ?? [];
+  const items = useMemo(() => runs.data?.items ?? [], [runs.data]);
   const stale = runs.isError || runs.isPaused;
   const snapshotAt = stale && runs.dataUpdatedAt ? new Date(runs.dataUpdatedAt).toISOString() : null;
+  const chartRuns = useMemo(() => [...items].reverse(), [items]);
+  const chartDates = useMemo(() => chartRuns.map(r => `#${r.id}`), [chartRuns]);
+  const chartSeries = useMemo<TrendSeries[]>(() => {
+    const endFallback = snapshotAt ? Date.parse(snapshotAt) : Date.now();
+    const duration = (r: Run) => {
+      if (!r.started_at) return 0;
+      const end = r.finished_at ? Date.parse(r.finished_at) : endFallback;
+      return Number(Math.max(0, (end - Date.parse(r.started_at)) / 1000).toFixed(1));
+    };
+    return [
+      { name: t('runStatus.succeeded'), type: 'bar', stack: 'outcome', tone: 'ok', data: chartRuns.map(r => (r.status === 'succeeded' ? duration(r) : 0)), barMaxWidth: 16 },
+      { name: t('runStatus.failed'), type: 'bar', stack: 'outcome', tone: 'bad', data: chartRuns.map(r => (r.status === 'failed' ? duration(r) : 0)), barMaxWidth: 16 },
+      { name: t('runStatus.interrupted'), type: 'bar', stack: 'outcome', tone: 'warn', data: chartRuns.map(r => (r.status === 'interrupted' || r.status === 'waiting' ? duration(r) : 0)), barMaxWidth: 16 },
+      { name: t('runStatus.cancelled'), type: 'bar', stack: 'outcome', tone: 'neutral', data: chartRuns.map(r => (r.status === 'succeeded' || r.status === 'failed' || r.status === 'interrupted' || r.status === 'waiting' ? 0 : duration(r))), barMaxWidth: 16 },
+    ];
+  }, [chartRuns, snapshotAt, t]);
   const go = (run: Run) => { onClose(); void navigate(`/workflows/${run.workflow_id}/runs/${run.id}`); };
   return (
     <Drawer open={open} onClose={onClose} title={t('runs.title')} width="w-[min(680px,100vw)]" meta={runs.data && runs.data.total > 0 ? <span className="text-xs text-dim">{t('runs.total', { count: runs.data.total })}</span> : undefined}>
@@ -50,7 +66,25 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
       {stale && runs.data && !runs.isPlaceholderData && <RefreshWarning query={runs} />}
       {runs.data && items.length === 0 && <EmptyState title={t('runs.empty')} />}
       {items.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="flex flex-col gap-3">
+          {chartRuns.some(r => r.started_at !== null) && (
+            <div className="border-b border-panel-2 px-4 py-3">
+              <TrendComboChart
+                sourceKey={`workflow-runs-${workflowID}-${page}`}
+                title={t('charts.runsDuration')}
+                ariaLabel={t('charts.runsDuration')}
+                dates={chartDates}
+                series={chartSeries}
+                yAxis={[{ name: t('charts.durationSec'), minInterval: 1 }]}
+                height={180}
+                onPointClick={(_d, idx) => {
+                  const target = chartRuns[idx];
+                  if (target) go(target);
+                }}
+              />
+            </div>
+          )}
+          <div className="overflow-x-auto">
           <Table>
           <THead>
             <Tr><Th>{t('runs.status')}</Th><Th>{t('runs.trigger')}</Th><Th>{t('runs.time')}</Th><Th className="text-right">{t('runs.duration')}</Th><Th className="text-right">{t('runs.version')}</Th></Tr>
@@ -77,6 +111,7 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
             ))}
           </TBody>
         </Table>
+        </div>
         </div>
       )}
       {runs.data && runs.data.total > runsPageSize && <Pagination page={page} pageSize={runsPageSize} total={runs.data.total} onPage={setPage} />}

@@ -1,19 +1,20 @@
-import { Siren, SlidersHorizontal } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, Siren, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatClock, formatNumber } from '../../lib/format';
+import { formatClock, formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
-  Ago, Button, EmptyState, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
-  SelectTrigger, SelectValue, SkeletonRows, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr,
+  Ago, Button, Donut, EmptyState, HorizontalBarChart, LegendItem, Pagination, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Segmented, Select, SelectContent, SelectGroup, SelectItem, SelectLabel,
+  SelectTrigger, SelectValue, SkeletonRows, StackBar, Table, TabsContent, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, TrendComboChart,
+  type ChartSegment, type TrendSeries,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import {
-  categories, useFindings, useRules, validLevels,
-  type Category, type Finding, type FindingStatus, type Level, type OverviewDevice,
+  categories, useFindings, useHostSecStats, useRules, validLevels,
+  type Category, type Finding, type FindingStatus, type Level, type LevelCounts, type OverviewDevice,
 } from './api';
-import { CategoryLabel, LevelBadge, useRuleText } from './parts';
+import { CategoryLabel, LevelBadge, levelTone, useRuleText } from './parts';
 
 const pageSize = 50;
 const searchDebounceMs = 300;
@@ -94,9 +95,12 @@ function FindingRow({
   );
 }
 
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
+
 interface FindingsTabProps {
   head: ReactNode;
   devices: OverviewDevice[];
+  openCounts?: LevelCounts;
   status: FindingStatus | 'all';
   category?: Category;
   level?: Level;
@@ -111,6 +115,7 @@ interface FindingsTabProps {
 export function FindingsTab({
   head,
   devices,
+  openCounts,
   status,
   category,
   level,
@@ -126,6 +131,9 @@ export function FindingsTab({
   const rules = useRules();
 
   const [draft, setDraft] = useState(q);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [days, setDays] = useState<14 | 30>(14);
+  const stats = useHostSecStats(days);
   useEffect(() => setDraft(q), [q]);
   useEffect(() => {
     if (draft.trim() === q) return;
@@ -185,6 +193,193 @@ export function FindingsTab({
   const secondaryFilterCount = Number(Boolean(category)) + Number(Boolean(level)) + Number(deviceId !== null) + Number(Boolean(rule));
   const isCleanOpen = status === 'open' && deviceId === null && !category && !level && !rule && !q;
   const hasAnyFilter = !isCleanOpen;
+
+  const effectiveCounts = useMemo<LevelCounts>(() => {
+    if (openCounts) return openCounts;
+    const totalLevels: LevelCounts = { critical: 0, high: 0, medium: 0, low: 0 };
+    for (const d of devices) {
+      totalLevels.critical += d.open.critical;
+      totalLevels.high += d.open.high;
+      totalLevels.medium += d.open.medium;
+      totalLevels.low += d.open.low;
+    }
+    return totalLevels;
+  }, [openCounts, devices]);
+
+  const severitySegments = useMemo<ChartSegment[]>(
+    () =>
+      validLevels.map(lvl => ({
+        value: effectiveCounts[lvl],
+        tone: levelTone[lvl],
+        label: t(`level.${lvl}`),
+      })),
+    [effectiveCounts, t],
+  );
+
+  const coverageSegments = useMemo<ChartSegment[]>(() => {
+    let ok = 0;
+    let warn = 0;
+    let failed = 0;
+    let rest = 0;
+    for (const d of devices) {
+      if (d.status === 'ok') ok += 1;
+      else if (d.status === 'edge_outdated') warn += 1;
+      else if (d.status === 'failed') failed += 1;
+      else rest += 1;
+    }
+    return [
+      { value: ok, tone: 'ok', label: t('scan.ok') },
+      { value: warn, tone: 'warn', label: t('scan.edge_outdated') },
+      { value: failed, tone: 'bad', label: t('scan.failed') },
+      { value: rest, tone: 'neutral', label: t('scan.pending') },
+    ];
+  }, [devices, t]);
+
+  const scannedRatio = devices.length > 0 ? devices.filter(d => d.status === 'ok').length / devices.length : null;
+  const severityTotal = effectiveCounts.critical + effectiveCounts.high + effectiveCounts.medium + effectiveCounts.low;
+
+  const affectedHosts = useMemo(
+    () =>
+      devices
+        .map(d => ({
+          key: String(d.device_id),
+          label: d.device_name,
+          total: d.open.critical + d.open.high + d.open.medium + d.open.low,
+          values: [d.open.critical, d.open.high, d.open.medium, d.open.low],
+        }))
+        .filter(item => item.total > 0)
+        .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label))
+        .slice(0, 8),
+    [devices],
+  );
+
+  const stackedSeveritySeries = useMemo(
+    () => validLevels.map(lvl => ({ name: t(`level.${lvl}`), tone: levelTone[lvl] })),
+    [t],
+  );
+
+  const trendDates = useMemo(() => (stats.data?.daily ?? []).map(p => shortDay(p.date)), [stats.data]);
+  const trendSeries = useMemo<TrendSeries[]>(() => {
+    const daily = stats.data?.daily ?? [];
+    if (!daily.length) return [];
+    return [
+      { name: t('charts.newSeries'), type: 'bar', yAxisIndex: 0, tone: 'warn', data: daily.map(p => p.new_count), barMaxWidth: 16 },
+      { name: t('charts.closedSeries'), type: 'bar', yAxisIndex: 0, tone: 'ok', data: daily.map(p => p.closed_count), barMaxWidth: 16 },
+      { name: t('charts.openSeries'), type: 'line', yAxisIndex: 1, tone: 'bad', data: daily.map(p => p.open_snapshot), lineWidth: 2, showSymbol: days <= 14 },
+    ];
+  }, [days, stats.data, t]);
+
+  const categoryItems = useMemo(
+    () =>
+      (stats.data?.by_category ?? []).map(entry => ({
+        key: entry.category,
+        label: t(`category.${entry.category}`),
+        values: [entry.critical, entry.high, entry.medium, entry.low],
+      })),
+    [stats.data, t],
+  );
+
+  const hasStatsCharts = Boolean(stats.data);
+  const showChartsPanel = devices.length > 0 || severityTotal > 0 || hasStatsCharts;
+
+  const insightsBar = showChartsPanel ? (
+    <section className="rounded-[10px] border border-line bg-panel px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        {devices.length > 0 && (
+          <div className="flex items-center gap-2.5">
+            <Donut
+              subject={t('charts.scanCoverage')}
+              segments={coverageSegments}
+              size={40}
+              thickness={5}
+              center={<span className="text-[10px] tabular-nums">{scannedRatio !== null ? formatPercent(scannedRatio) : '—'}</span>}
+            />
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[11px] font-medium text-muted">{t('charts.scanCoverage')}</span>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                {coverageSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {severityTotal > 0 && (
+          <div className="flex min-w-[180px] flex-1 flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-medium text-muted">{t('charts.severityDist')}</span>
+              <span className="tabular-nums text-dim">{formatNumber(severityTotal)}</span>
+            </div>
+            <StackBar subject={t('charts.severityDist')} segments={severitySegments} className="h-2" />
+          </div>
+        )}
+
+        <div className="ml-auto flex items-center gap-2">
+          {insightsOpen && hasStatsCharts && (
+            <Segmented<'14' | '30'>
+              label={t('charts.dailyTrend')}
+              value={String(days) as '14' | '30'}
+              onChange={v => setDays(v === '30' ? 30 : 14)}
+              options={[
+                { value: '14', label: t('charts.days14') },
+                { value: '30', label: t('charts.days30') },
+              ]}
+            />
+          )}
+          <Button size="sm" variant="ghost" aria-expanded={insightsOpen} onClick={() => setInsightsOpen(v => !v)}>
+            <BarChart3 size={14} aria-hidden />
+            <span>{t('charts.insights')}</span>
+            {insightsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          </Button>
+        </div>
+      </div>
+
+      {insightsOpen && (
+        <div className="mt-3 grid max-h-[340px] grid-cols-1 gap-4 overflow-y-auto border-t border-panel-2 pt-3 lg:grid-cols-3">
+          <HorizontalBarChart
+            sourceKey="security-affected-hosts"
+            title={t('charts.affectedHosts')}
+            ariaLabel={t('charts.affectedHosts')}
+            items={affectedHosts}
+            stackedSeries={stackedSeveritySeries}
+            height={210}
+            onItemClick={key =>
+              onUpdateParams({
+                device: deviceId === Number(key) ? null : key,
+                page: null,
+              })
+            }
+          />
+          {hasStatsCharts && (
+            <>
+              <TrendComboChart
+                sourceKey={`security-daily-${days}`}
+                title={t('charts.dailyTrend')}
+                ariaLabel={t('charts.dailyTrend')}
+                dates={trendDates}
+                series={trendSeries}
+                yAxis={[{ minInterval: 1 }, { name: t('charts.openSeries'), minInterval: 1 }]}
+                height={210}
+              />
+              <HorizontalBarChart
+                sourceKey="security-category-severity"
+                title={t('charts.categorySeverity')}
+                ariaLabel={t('charts.categorySeverity')}
+                items={categoryItems}
+                stackedSeries={stackedSeveritySeries}
+                height={210}
+                onItemClick={key =>
+                  onUpdateParams({
+                    category: category === key ? null : key,
+                    page: null,
+                  })
+                }
+              />
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  ) : null;
 
   const selectControls = (compact: boolean) => (
     <>
@@ -333,7 +528,7 @@ export function FindingsTab({
     <PinnedPage
       scroll="card"
       fill={total > pageSize}
-      header={<>{head}{filters}</>}
+      header={<>{head}{insightsBar}{filters}</>}
       footer={total > pageSize && (
         <Pagination
           page={page}

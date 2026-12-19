@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { StatusLabel } from '../../../packages/ui/src/data.js';
 import { formatDateTime, formatNumber, formatPercent, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, Segmented, StaleStrip, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, Drawer, EmptyState, Expand, Pagination, SkeletonRows, Segmented, StaleStrip, StatusHeatmapChart, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, TrendComboChart, type HeatmapCell, type TrendSeries } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { usePageBySource } from '../reports/api';
 import type { PageDetail, PageSummary, ScorecardBlockData } from '../reports/types';
@@ -199,15 +199,41 @@ type Filter = 'all' | 'problems' | 'nodata' | 'pass';
 
 function Results({ results, canOperate }: { results: Result[]; canOperate: boolean }) {
   const { t } = useTranslation('inspections');
+  const checkName = useCheckName();
   const [filter, setFilter] = useState<Filter>('all');
+  const [deviceFilter, setDeviceFilter] = useState<string | null>(null);
   const ordered = useMemo(() => [...results].sort((a, b) => statusRank[b.status] - statusRank[a.status]), [results]);
-  const counts = { all: ordered.length, problems: 0, nodata: 0, pass: 0 };
+  const counts = { all: 0, problems: 0, nodata: 0, pass: 0 };
   const visible = ordered.filter(result => {
+    if (deviceFilter && result.device_name !== deviceFilter) return false;
+    counts.all++;
     const { status } = result;
     const group = status === 'fail' || status === 'warn' ? 'problems' : status;
     counts[group]++;
     return filter === 'all' || group === filter;
   });
+
+  const heatmap = useMemo(() => {
+    const xLabels = [...new Set(results.map(r => r.check_id))];
+    const yLabels = [...new Set(results.map(r => r.device_name))];
+    const xIdx = new Map(xLabels.map((id, i) => [id, i]));
+    const yIdx = new Map(yLabels.map((name, i) => [name, i]));
+    const statusMap: Record<CheckStatus, HeatmapCell['status']> = {
+      pass: 'ok',
+      warn: 'warn',
+      fail: 'bad',
+      nodata: 'neutral',
+    };
+    const cells: HeatmapCell[] = results.map(r => ({
+      x: xIdx.get(r.check_id) ?? 0,
+      y: yIdx.get(r.device_name) ?? 0,
+      status: statusMap[r.status],
+      label: t(`status.${r.status}`),
+      detail: `${r.device_name} · ${checkName(r.check_id)} · ${t(`status.${r.status}`)}`,
+    }));
+    return { xLabels: xLabels.map(checkName), yLabels, cells };
+  }, [checkName, results, t]);
+
   const options = [
     { value: 'all', label: t('report.all') },
     { value: 'problems', label: t('report.problems') },
@@ -215,7 +241,33 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
     { value: 'pass', label: t('status.pass') },
   ] as const;
   return (
-    <div>
+    <div className="flex flex-col gap-3">
+      {heatmap.xLabels.length > 0 && heatmap.yLabels.length > 0 && (
+        <section className="rounded-[10px] border border-line bg-bg/30 px-3 py-2.5">
+          <StatusHeatmapChart
+            sourceKey="inspection-report-matrix"
+            title={t('charts.heatmap')}
+            ariaLabel={t('charts.heatmap')}
+            xLabels={heatmap.xLabels}
+            yLabels={heatmap.yLabels}
+            cells={heatmap.cells}
+            height={Math.max(140, Math.min(260, heatmap.yLabels.length * 24 + 62))}
+            extra={
+              deviceFilter ? (
+                <Button size="sm" variant="ghost" onClick={() => setDeviceFilter(null)}>
+                  {t('charts.clearDevice')} ({deviceFilter})
+                </Button>
+              ) : undefined
+            }
+            onCellClick={(_x, y) => {
+              const target = heatmap.yLabels[y];
+              if (!target) return;
+              setDeviceFilter(prev => (prev === target ? null : target));
+            }}
+          />
+        </section>
+      )}
+      <div>
       <Segmented<Filter>
         className="inspection-filters mb-3" label={t('evidence.status')} value={filter} onChange={setFilter}
         options={options.map(({ value, label }) => ({ value, label: <>{label}<span className="tabular-nums">{formatNumber(counts[value])}</span></> }))}
@@ -234,6 +286,7 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
           </ul>
         </>
       )}
+      </div>
     </div>
   );
 }
@@ -267,11 +320,51 @@ function History({ task, page, onPage, selected, onPick }: {
   const { t } = useTranslation('inspections');
   const timezone = useTimezone();
   const runs = useRuns(task.id, page, active(task.last_run));
+  const chartRuns = useMemo(() => [...(runs.data?.items ?? [])].reverse(), [runs.data]);
+  const chartDates = useMemo(() => chartRuns.map(r => `#${r.id}`), [chartRuns]);
+  const chartSeries = useMemo<TrendSeries[]>(() => [
+    { name: t('status.pass'), type: 'bar', stack: 'checks', yAxisIndex: 0, tone: 'ok', data: chartRuns.map(r => r.counts.pass), barMaxWidth: 16 },
+    { name: t('status.warn'), type: 'bar', stack: 'checks', yAxisIndex: 0, tone: 'warn', data: chartRuns.map(r => r.counts.warn), barMaxWidth: 16 },
+    { name: t('status.fail'), type: 'bar', stack: 'checks', yAxisIndex: 0, tone: 'bad', data: chartRuns.map(r => r.counts.fail), barMaxWidth: 16 },
+    { name: t('status.nodata'), type: 'bar', stack: 'checks', yAxisIndex: 0, tone: 'neutral', data: chartRuns.map(r => r.counts.nodata), barMaxWidth: 16 },
+    {
+      name: t('charts.passRate'),
+      type: 'line',
+      yAxisIndex: 1,
+      tone: 'accent',
+      lineWidth: 2,
+      showSymbol: chartRuns.length <= 14,
+      data: chartRuns.map(r => {
+        const judged = r.counts.pass + r.counts.warn + r.counts.fail;
+        return judged > 0 ? Number(((r.counts.pass / judged) * 100).toFixed(1)) : null;
+      }),
+    },
+  ], [chartRuns, t]);
   if (runs.isPending) return <SkeletonRows rows={5} label={t('loading')} />;
   if (runs.isError && !runs.data) return <EmptyState tone="bad" title={t('history.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>;
   if (runs.data!.items.length === 0) return <EmptyState title={t('history.empty')} />;
   return (
     <div className={`motion-fast transition-opacity ${runs.isPlaceholderData ? 'opacity-60' : ''}`}>
+      {chartRuns.length > 0 && (
+        <div className="border-b border-panel-2 px-5 py-3">
+          <TrendComboChart
+            sourceKey={`inspection-history-${task.id}-${page}`}
+            title={t('charts.historyTrend')}
+            ariaLabel={t('charts.historyTrend')}
+            dates={chartDates}
+            series={chartSeries}
+            yAxis={[
+              { minInterval: 1 },
+              { name: '%', max: 100, minInterval: 25, formatLabel: v => `${v}%` },
+            ]}
+            height={190}
+            onPointClick={(_date, idx) => {
+              const target = chartRuns[idx];
+              if (target) onPick(target.id);
+            }}
+          />
+        </div>
+      )}
       <ul className="m-0 list-none p-0">
         {runs.data!.items.map(run => {
           const current = run.id === selected;

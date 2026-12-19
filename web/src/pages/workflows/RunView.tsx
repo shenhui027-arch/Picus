@@ -1,12 +1,12 @@
 import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/react';
-import { ArrowLeft, ArrowUpRight, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BarChart3, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, IconButton, Page, Panel, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
+import { Badge, Button, buttonClass, ConfirmDialog, CopyButton, EmptyState, IconButton, Page, Panel, Spinner, Swap, TimelineWaterfallChart, toast, Tooltip, useKept, type Tone, type WaterfallRow } from '../../ui';
 import { cx } from '../../ui/cx';
 import { PageArtifactCard } from '../assistant/PageCard';
 import type { PageReceipt } from '../assistant/types';
@@ -202,7 +202,30 @@ function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): Set<string> 
   return walked;
 }
 
-function RunCanvas({ run, definition, notice, snapshotAt }: { run: Run; definition: Definition; notice?: ReactNode; snapshotAt: string | null }) {
+const waterfallTone: Record<RunStep['status'], Tone> = {
+  succeeded: 'ok',
+  failed: 'bad',
+  waiting_approval: 'warn',
+  unknown: 'warn',
+  running: 'info',
+  pending: 'neutral',
+  skipped: 'neutral',
+};
+
+function RunCanvas({
+  run,
+  definition,
+  notice,
+  snapshotAt,
+  waterfallOpen,
+}: {
+  run: Run;
+  definition: Definition;
+  notice?: ReactNode;
+  snapshotAt: string | null;
+  waterfallOpen: boolean;
+}) {
+  const { t } = useTranslation('workflows');
   const catalog = useCatalog();
   const steps = useMemo(() => new Map((run.steps ?? []).map(step => [step.step_id, step])), [run.steps]);
   // The graph is the run's version and does not change while the run is polled; only the states do.
@@ -219,6 +242,30 @@ function RunCanvas({ run, definition, notice, snapshotAt }: { run: Run; definiti
   const selected = nodes.filter(node => node.selected);
   const open = selected.length === 1 ? selected[0] : null;
   const kept = useKept(open);
+  const focusStep = useCallback((stepId: string) => {
+    setNodes(current => current.map(node => ({ ...node, selected: node.id === stepId })));
+  }, []);
+  const { originMs, waterfallRows } = useMemo(() => {
+    const nowFallback = snapshotAt ? Date.parse(snapshotAt) : Date.now();
+    const timed = (run.steps ?? []).filter(s => s.started_at !== null);
+    if (timed.length === 0) return { originMs: 0, waterfallRows: [] as WaterfallRow[] };
+    const startTimes = timed.map(s => Date.parse(s.started_at!)).filter(Number.isFinite);
+    const runStart = run.started_at ? Date.parse(run.started_at) : NaN;
+    const origin = Number.isFinite(runStart) ? Math.min(runStart, ...startTimes) : Math.min(...startTimes);
+    const rows: WaterfallRow[] = timed.map(s => {
+      const startMs = Date.parse(s.started_at!);
+      const endMs = s.finished_at ? Date.parse(s.finished_at) : nowFallback;
+      return {
+        key: s.step_id,
+        label: s.name || t(`type.${s.type}`),
+        startMs,
+        endMs: Math.max(startMs, Number.isFinite(endMs) ? endMs : startMs),
+        tone: waterfallTone[s.status],
+        detail: `${t(`type.${s.type}`)} · ${t(`stepStatus.${s.status}`)}`,
+      };
+    });
+    return { originMs: origin, waterfallRows: rows };
+  }, [run.started_at, run.steps, snapshotAt, t]);
   const close = () => {
     const id = open?.id;
     setNodes(current => current.map(node => (node.selected ? { ...node, selected: false } : node)));
@@ -226,17 +273,32 @@ function RunCanvas({ run, definition, notice, snapshotAt }: { run: Run; definiti
     if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
   };
   return (
-    <div className={cx('relative min-h-0 flex-1 overflow-hidden', snapshotAt && '[&_.animate-spin]:animate-none')}>
-      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
-        {notice}
-      </Canvas>
-      <aside
-        data-open={!!open} inert={!open}
-        className="wf-panel"
-        onKeyDown={event => { if (event.key === 'Escape') close(); }}
-      >
-        {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} snapshotAt={snapshotAt} onClose={close} />}
-      </aside>
+    <div className={cx('flex min-h-0 flex-1 flex-col overflow-hidden', snapshotAt && '[&_.animate-spin]:animate-none')}>
+      {waterfallOpen && waterfallRows.length > 0 && (
+        <section className="max-h-[240px] shrink-0 overflow-y-auto border-b border-panel-2 bg-panel px-5 py-2.5">
+          <TimelineWaterfallChart
+            sourceKey={`workflow-run-${run.id}`}
+            title={t('charts.waterfall')}
+            ariaLabel={t('charts.waterfall')}
+            rows={waterfallRows}
+            originMs={originMs}
+            height={Math.max(130, Math.min(200, waterfallRows.length * 24 + 36))}
+            onRowClick={focusStep}
+          />
+        </section>
+      )}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+          {notice}
+        </Canvas>
+        <aside
+          data-open={!!open} inert={!open}
+          className="wf-panel"
+          onKeyDown={event => { if (event.key === 'Escape') close(); }}
+        >
+          {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} snapshotAt={snapshotAt} onClose={close} />}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -254,6 +316,7 @@ export function RunPage() {
   const elapsed = useElapsed();
   const timezone = useTimezone();
   const [runsOpen, setRunsOpen] = useState(false);
+  const [waterfallOpen, setWaterfallOpen] = useState(false);
   const [cancelling, setCancelling] = useState<number | null>(null);
   const cancel = useCancelRun(workflowID);
   const canOperate = useCanOperate();
@@ -294,6 +357,7 @@ export function RunPage() {
   const r = data!;
   const snapshotAt = stale ? new Date(run.dataUpdatedAt).toISOString() : null;
   const producedPage = (r.steps ?? []).map(extractPageReceipt).find((p): p is PageReceipt => p !== null) ?? null;
+  const hasTimedSteps = (r.steps ?? []).some(step => step.started_at !== null);
   // The reason names a step by its id; the person knows it by the name on its card.
   const stepName = (id: unknown) => r.steps?.find(step => step.step_id === id)?.name || definition?.steps.find(step => step.id === id)?.name || id;
   const reasonParams = r.reason_params?.step ? { ...r.reason_params, step: stepName(r.reason_params.step) } : r.reason_params;
@@ -326,6 +390,12 @@ export function RunPage() {
           {canCancel && (
             <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(r.id)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
           )}
+          {hasTimedSteps && (
+            <Button aria-expanded={waterfallOpen} onClick={() => setWaterfallOpen(v => !v)}>
+              <BarChart3 size={14} aria-hidden />
+              {t(waterfallOpen ? 'charts.hideWaterfall' : 'charts.showWaterfall')}
+            </Button>
+          )}
           <Button onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
           <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
         </span>
@@ -335,7 +405,7 @@ export function RunPage() {
         <ReactFlowProvider>
           <Fragment key={`${r.id}-${r.version}`}>
             <RunCanvas
-              run={r} definition={definition} snapshotAt={snapshotAt}
+              run={r} definition={definition} snapshotAt={snapshotAt} waterfallOpen={waterfallOpen}
               // A cancelled run's reason would only repeat its status.
               notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.

@@ -227,5 +227,12 @@
     "ok": "Passed",
     "unavailable": "Not available here",
     "failed": "Failed"
+  },
+  "charts": {
+    "dailyTrend": "Daily change runs",
+    "modeBreakdown": "Approval mode",
+    "avgDuration": "Avg duration",
+    "active": "Active",
+    "other": "Other"
   }
 }

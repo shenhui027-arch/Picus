@@ -416,5 +416,22 @@
     "supported": "维护中",
     "noRelease": "没有对应的版本",
     "noPlatform": "没有这个系统"
+  },
+  "charts": {
+    "severityDist": "待处理隐患分级",
+    "scanCoverage": "扫描覆盖",
+    "insights": "态势图表",
+    "affectedHosts": "受影响主机 Top 8",
+    "dailyTrend": "每日新增 / 关闭与待处理趋势",
+    "categorySeverity": "类别 × 级别分布",
+    "newSeries": "新增",
+    "closedSeries": "关闭",
+    "openSeries": "待处理存量",
+    "days14": "14 天",
+    "days30": "30 天",
+    "recentRuns": "近期扫描趋势",
+    "durationSec": "耗时 (s)",
+    "deviceDuration": "各主机耗时",
+    "deviceStatus": "主机扫描结果"
   }
 }

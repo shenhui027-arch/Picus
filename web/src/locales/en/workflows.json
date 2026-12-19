@@ -485,5 +485,20 @@
     "saveDisable": "Save and turn the trigger off",
     "saveKeep": "Save as v{{version}} and keep enabled",
     "stepIssue": "{{step}}: {{issue}}"
+  },
+  "charts": {
+    "trend14d": "14d run trend",
+    "trend30d": "30d run trend",
+    "days14": "14d",
+    "days30": "30d",
+    "totalRuns": "Runs",
+    "active": "Active",
+    "recentRuns": "Last {{count}} runs",
+    "waterfall": "Step execution waterfall",
+    "showWaterfall": "Timeline",
+    "hideWaterfall": "Hide timeline",
+    "runsDuration": "Duration & outcome",
+    "durationSec": "Duration (s)",
+    "runsUnit": "runs"
   }
 }

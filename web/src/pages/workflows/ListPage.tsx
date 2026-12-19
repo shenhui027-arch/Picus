@@ -15,20 +15,80 @@ import {
   PageHeader,
   Panel,
   PinnedPage,
+  Segmented,
   SkeletonRows,
   Swap,
   Switch,
   toast,
   Tooltip,
+  TrendComboChart,
   useLeaving,
+  type TrendSeries,
 } from '../../ui';
-import { listKey, useDeleteWorkflow, useSetEnabled, useWorkflows, type Definition, type Step, type Workflow } from './api';
+import {
+  listKey,
+  useDeleteWorkflow,
+  useSetEnabled,
+  useWorkflows,
+  useWorkflowStats,
+  type Definition,
+  type RunStatus,
+  type Step,
+  type Workflow,
+  type WorkflowRecentRunBrief,
+} from './api';
 import { EnableDialog } from './confirm';
 import { sameRevision } from './model';
 import { RefreshWarning, RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
 import { BriefPresetHeader, NewWorkflowMenu, PresetBriefCards, TemplateCards } from './templates';
 
 const maxPreviewSteps = 4;
+
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
+
+const sparkColor: Record<RunStatus, string> = {
+  succeeded: 'bg-ok',
+  failed: 'bg-bad',
+  interrupted: 'bg-warn',
+  waiting: 'bg-warn',
+  running: 'bg-info',
+  queued: 'bg-line-strong',
+  skipped: 'bg-line-strong',
+  cancelled: 'bg-line-strong',
+};
+
+function OutcomeSparkStrip({
+  workflowId,
+  runs,
+  onOpenRun,
+}: {
+  workflowId: number;
+  runs: WorkflowRecentRunBrief[];
+  onOpenRun: (runId: number) => void;
+}) {
+  const { t } = useTranslation('workflows');
+  if (runs.length === 0) return null;
+  return (
+    <div
+      className="relative z-10 inline-flex items-center gap-0.5"
+      aria-label={t('charts.recentRuns', { count: runs.length })}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => e.stopPropagation()}
+    >
+      {runs.map(run => (
+        <Tooltip key={run.id} content={`#${run.id} · ${t(`runStatus.${run.status}`)}`}>
+          <button
+            type="button"
+            aria-label={`#${run.id} ${t(`runStatus.${run.status}`)}`}
+            onClick={() => onOpenRun(run.id)}
+            className={`motion-fast h-3 w-1.5 cursor-pointer rounded-[2px] transition-transform hover:scale-y-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${sparkColor[run.status]}`}
+            data-workflow={workflowId}
+          />
+        </Tooltip>
+      ))}
+    </div>
+  );
+}
 
 function orderedSteps(definition: Definition | undefined): Step[] {
   if (!definition || definition.steps.length === 0) return [];
@@ -62,18 +122,22 @@ function orderedSteps(definition: Definition | undefined): Step[] {
 function WorkflowCard({
   workflow,
   definition,
+  recentRuns,
   isAdmin,
   stale,
   onOpen,
+  onOpenRun,
   onDelete,
   onEnable,
   rowProps,
 }: {
   workflow: Workflow;
   definition?: Definition;
+  recentRuns?: WorkflowRecentRunBrief[];
   isAdmin: boolean;
   stale: boolean;
   onOpen: () => void;
+  onOpenRun: (runId: number) => void;
   onDelete: () => void;
   onEnable: () => void;
   rowProps: { className?: string; onAnimationEnd?: () => void };
@@ -195,7 +259,7 @@ function WorkflowCard({
 
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-panel-2 pt-2.5 text-xs text-dim">
         {last ? (
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex min-w-0 items-center gap-2">
             <Swap token={last.status}>
               <RunStatusBadge status={last.status} />
             </Swap>
@@ -204,7 +268,12 @@ function WorkflowCard({
         ) : (
           <span>{t('list.neverRun')}</span>
         )}
-        {shownSteps.length > 0 && <span className="text-muted group-hover:text-fg">{t('list.steps', { count: workflow.step_count })}</span>}
+        <div className="flex shrink-0 items-center gap-2.5">
+          {recentRuns && recentRuns.length > 0 && (
+            <OutcomeSparkStrip workflowId={workflow.id} runs={recentRuns} onOpenRun={onOpenRun} />
+          )}
+          {shownSteps.length > 0 && <span className="text-muted group-hover:text-fg">{t('list.steps', { count: workflow.step_count })}</span>}
+        </div>
       </div>
     </article>
   );
@@ -222,10 +291,27 @@ export function ListPage() {
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
+  const [days, setDays] = useState<14 | 30>(14);
+  const stats = useWorkflowStats(days);
   // Presets start folded once the team has workflows of its own; a click decides from then on.
   const [presetsChoice, setPresetsOpen] = useState<boolean | null>(null);
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
   const presetsOpen = presetsChoice ?? items.length === 0;
+  const recentByWorkflow = new Map<number, WorkflowRecentRunBrief[]>();
+  for (const entry of stats.data?.workflows ?? []) {
+    recentByWorkflow.set(entry.workflow_id, entry.recent_runs);
+  }
+  const trendDates = (stats.data?.daily ?? []).map(p => shortDay(p.date));
+  const trendSeries: TrendSeries[] = stats.data
+    ? [
+        { name: t('runStatus.succeeded'), type: 'bar', stack: 'outcome', tone: 'ok', data: stats.data.daily.map(p => p.succeeded), barMaxWidth: 18 },
+        { name: t('runStatus.failed'), type: 'bar', stack: 'outcome', tone: 'bad', data: stats.data.daily.map(p => p.failed), barMaxWidth: 18 },
+        { name: t('runStatus.interrupted'), type: 'bar', stack: 'outcome', tone: 'warn', data: stats.data.daily.map(p => p.interrupted), barMaxWidth: 18 },
+        { name: t('runStatus.cancelled'), type: 'bar', stack: 'outcome', tone: 'neutral', data: stats.data.daily.map(p => p.cancelled), barMaxWidth: 18 },
+        { name: t('runStatus.skipped'), type: 'bar', stack: 'outcome', tone: 'neutral', color: 'var(--color-line-strong)', data: stats.data.daily.map(p => p.skipped), barMaxWidth: 18 },
+        { name: t('charts.active'), type: 'bar', stack: 'outcome', tone: 'info', data: stats.data.daily.map(p => p.active), barMaxWidth: 18 },
+      ]
+    : [];
 
   // Fetch definitions for cards on screen so each renders a real trigger -> step chain preview.
   const definitions = useQueries({
@@ -306,15 +392,41 @@ export function ListPage() {
       )}
       {items.length > 0 && (
         <div className="flex flex-col gap-5">
+          {stats.data && trendDates.length > 0 && (
+            <Panel className="px-4 py-3">
+              <TrendComboChart
+                sourceKey={`workflows-daily-${days}`}
+                title={t(days === 14 ? 'charts.trend14d' : 'charts.trend30d')}
+                ariaLabel={t(days === 14 ? 'charts.trend14d' : 'charts.trend30d')}
+                dates={trendDates}
+                series={trendSeries}
+                yAxis={[{ minInterval: 1 }]}
+                height={185}
+                extra={
+                  <Segmented<'14' | '30'>
+                    label={t('charts.trend14d')}
+                    value={String(days) as '14' | '30'}
+                    onChange={v => setDays(v === '30' ? 30 : 14)}
+                    options={[
+                      { value: '14', label: t('charts.days14') },
+                      { value: '30', label: t('charts.days30') },
+                    ]}
+                  />
+                }
+              />
+            </Panel>
+          )}
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {items.map(workflow => (
               <WorkflowCard
                 key={workflow.id}
                 workflow={workflow}
                 definition={definitionMap.get(workflow.id)}
+                recentRuns={recentByWorkflow.get(workflow.id)}
                 isAdmin={isAdmin} stale={stale}
                 rowProps={leaving.rowProps(workflow.id)}
                 onOpen={() => navigate(`/workflows/${workflow.id}`)}
+                onOpenRun={runId => navigate(`/workflows/${workflow.id}/runs/${runId}`)}
                 onDelete={() => setDeleting(workflow)}
                 onEnable={() => confirmEnable(workflow.id)}
               />

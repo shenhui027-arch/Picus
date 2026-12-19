@@ -215,5 +215,16 @@
     "invalid_target": "目标格式不对",
     "unsupported_check": "这台机器的 Edge 不支持这项检查",
     "no_time": "Edge 没有给出时间"
+  },
+  "charts": {
+    "fleetHealth": "最近巡检健康度",
+    "dailyTrend": "检查项趋势",
+    "days14": "14 天",
+    "days30": "30 天",
+    "passRate": "通过率",
+    "heatmap": "设备 × 检查项矩阵",
+    "historyTrend": "历史结果与通过率",
+    "durationSec": "耗时 (s)",
+    "clearDevice": "显示全部设备"
   }
 }

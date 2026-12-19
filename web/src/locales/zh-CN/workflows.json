@@ -477,5 +477,20 @@
     "saveDisable": "保存并停用触发器",
     "saveKeep": "保存为 v{{version}} 并继续启用",
     "stepIssue": "{{step}}：{{issue}}"
+  },
+  "charts": {
+    "trend14d": "14 天运行趋势",
+    "trend30d": "30 天运行趋势",
+    "days14": "14 天",
+    "days30": "30 天",
+    "totalRuns": "运行总数",
+    "active": "进行中",
+    "recentRuns": "近期 {{count}} 次",
+    "waterfall": "步骤执行瀑布图",
+    "showWaterfall": "时间线",
+    "hideWaterfall": "收起时间线",
+    "runsDuration": "耗时与结果",
+    "durationSec": "耗时 (s)",
+    "runsUnit": "次"
   }
 }

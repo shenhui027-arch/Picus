@@ -227,5 +227,16 @@
     "invalid_target": "The target is not in a valid form",
     "unsupported_check": "The Edge on this machine does not support this check",
     "no_time": "The Edge gave no time"
+  },
+  "charts": {
+    "fleetHealth": "Latest fleet health",
+    "dailyTrend": "Check outcomes trend",
+    "days14": "14d",
+    "days30": "30d",
+    "passRate": "Pass rate",
+    "heatmap": "Device × check matrix",
+    "historyTrend": "History outcomes & pass rate",
+    "durationSec": "Duration (s)",
+    "clearDevice": "All devices"
   }
 }

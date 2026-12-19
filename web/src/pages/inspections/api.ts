@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 export type Unit = 'percent' | 'ratio' | 'state' | 'days' | 'seconds';
 export type Targets = 'none' | 'units' | 'endpoints';
@@ -104,6 +104,55 @@ const tasksKey = ['inspections', 'tasks'];
 
 export function useChecks() {
   return useQuery({ queryKey: ['inspections', 'checks'], queryFn: () => api<{ items: Check[] }>('/inspections/checks'), staleTime: Infinity });
+}
+
+export interface InspectionDailyStat {
+  date: string;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  runs: number;
+  failed_runs: number;
+}
+
+export interface InspectionTaskRecentRun {
+  id: number;
+  status: RunStatus;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  pass_rate: number | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface InspectionTaskStat {
+  task_id: number;
+  pass: number;
+  warn: number;
+  fail: number;
+  nodata: number;
+  pass_rate: number | null;
+  recent_runs: InspectionTaskRecentRun[];
+}
+
+export interface InspectionStats {
+  days: number;
+  daily: InspectionDailyStat[];
+  tasks: InspectionTaskStat[];
+}
+
+export function useInspectionStats(days: 14 | 30 = 14, enabled = true) {
+  return useQuery({
+    queryKey: ['inspections', 'stats', days],
+    queryFn: () => api<InspectionStats>(`/inspections/stats?days=${days}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
 }
 
 /** The task list; every 2 s while one of them is running, every 15 s otherwise. */

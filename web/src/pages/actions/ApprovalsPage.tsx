@@ -1,10 +1,11 @@
-import { CheckCircle2, ClipboardList } from 'lucide-react';
+import { BarChart3, CheckCircle2, ChevronDown, ChevronUp, ClipboardList } from 'lucide-react';
 import { startTransition, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, EmptyState, FilterSelect, PageHeader, Pagination, PinnedPage, SkeletonRows, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
-import { pageSize, useApproval, useApprovals, type ActionRequest, type ApprovalType, type Scope } from './api';
+import { Ago, Badge, Button, Donut, EmptyState, FilterSelect, HorizontalBarChart, LegendItem, PageHeader, Pagination, PinnedPage, Segmented, SkeletonRows, StackBar, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, TrendComboChart, useKept, type ChartSegment, type Tone, type TrendSeries } from '../../ui';
+import { formatSpan } from '../investigate/format';
+import { pageSize, useApproval, useApprovals, useApprovalStats, type ActionRequest, type ApprovalType, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
@@ -12,6 +13,15 @@ import { isChangeGroup, isMcp, isTerminal, NoApproverTag, riskOf, RiskBadge, Sou
 
 const scopes: Scope[] = ['todo', 'waiting', 'mine', 'all'];
 const types: ApprovalType[] = ['all', 'action', 'managed'];
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
+const sourceTones: Record<string, Tone> = {
+  manual: 'neutral',
+  incident: 'warn',
+  ai: 'accent',
+  workflow: 'info',
+  change_run: 'ok',
+  managed: 'bad',
+};
 
 function Row({ request, selected, onOpen }: { request: ActionRequest; selected: boolean; onOpen: () => void }) {
   const { t } = useTranslation('actions');
@@ -54,6 +64,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
 /** Approvals: actions waiting for a second person, and the record of what was decided and run. Scope, page and the open request live in the URL. */
 export function ApprovalsPage() {
   const { t } = useTranslation('actions');
+  const actionName = useActionName();
   const canOperate = useCanOperate();
   const [params, setParams] = useSearchParams();
   const scope = scopes.find(value => value === params.get('scope')) ?? 'todo';
@@ -61,6 +72,10 @@ export function ApprovalsPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const openID = Number(params.get('id')) || null;
   const list = useApprovals(scope, page, type);
+  const [days, setDays] = useState<14 | 30>(14);
+  const [analyticsPref, setAnalyticsPref] = useState<Partial<Record<Scope, boolean>>>({});
+  const analyticsOpen = analyticsPref[scope] ?? scope === 'all';
+  const stats = useApprovalStats(days);
   const items = list.data?.items ?? [];
   const listMatch = openID !== null ? items.find(item => item.id === openID) ?? null : null;
   const detail = useApproval(openID, listMatch);
@@ -106,6 +121,53 @@ export function ApprovalsPage() {
   const waiting = list.data?.waiting_count ?? 0;
   const counts: Partial<Record<Scope, number>> = { todo, waiting };
 
+  const trendDates = useMemo(() => (stats.data?.daily ?? []).map(p => shortDay(p.date)), [stats.data]);
+  const trendSeries = useMemo<TrendSeries[]>(() => {
+    const daily = stats.data?.daily ?? [];
+    if (!daily.length) return [];
+    return [
+      { name: t('status.succeeded'), type: 'bar', stack: 'outcome', tone: 'ok', data: daily.map(p => p.succeeded), barMaxWidth: 16 },
+      { name: t('status.failed'), type: 'bar', stack: 'outcome', tone: 'bad', data: daily.map(p => p.failed), barMaxWidth: 16 },
+      { name: t('status.rejected'), type: 'bar', stack: 'outcome', tone: 'warn', data: daily.map(p => p.rejected), barMaxWidth: 16 },
+      { name: t('status.pending'), type: 'bar', stack: 'outcome', tone: 'info', data: daily.map(p => p.pending + p.approved + p.running), barMaxWidth: 16 },
+      { name: t('status.expired'), type: 'bar', stack: 'outcome', tone: 'neutral', data: daily.map(p => p.expired + p.cancelled + p.unknown), barMaxWidth: 16 },
+    ];
+  }, [stats.data, t]);
+
+  const sourceSegments = useMemo<ChartSegment[]>(() => {
+    const map = stats.data?.by_source ?? {};
+    return Object.entries(map)
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([key, value]) => ({
+        value,
+        tone: sourceTones[key] ?? 'neutral',
+        label: t(`source.${key}`, { defaultValue: key }),
+      }));
+  }, [stats.data, t]);
+
+  const riskSegments = useMemo<ChartSegment[]>(() => {
+    const map = stats.data?.by_risk ?? {};
+    return (['high', 'medium', 'low'] as const).map(risk => ({
+      value: map[risk] ?? 0,
+      tone: risk === 'high' ? 'bad' : risk === 'medium' ? 'warn' : 'ok',
+      label: t(`risk.${risk}`),
+    }));
+  }, [stats.data, t]);
+
+  const topActionItems = useMemo(
+    () =>
+      (stats.data?.top_actions ?? []).map(item => ({
+        key: item.name,
+        label: actionName(item.name),
+        value: item.count,
+      })),
+    [actionName, stats.data],
+  );
+
+  const latency = stats.data?.latency;
+  const formatLatency = (ms: number | null | undefined) => (ms !== null && ms !== undefined ? formatSpan(ms) : '—');
+
   const empty = {
     // Nothing to decide, but some of one's own wait for someone else: say so, since that is where they are.
     todo: waiting > 0
@@ -148,7 +210,77 @@ export function ApprovalsPage() {
                 onChange={value => update({ type: value, page: null })}
                 options={types.map(value => ({ value, label: t(`type.${value}`) }))}
               />
+              {stats.data && (
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <Badge tone="neutral">{t('charts.p50Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_decide_ms)}</span></Badge>
+                  <Badge tone="neutral">{t('charts.p90Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p90_decide_ms)}</span></Badge>
+                  <Badge tone="neutral">{t('charts.p50Exec')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_exec_ms)}</span></Badge>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={analyticsOpen}
+                    onClick={() => setAnalyticsPref(prev => ({ ...prev, [scope]: !analyticsOpen }))}
+                  >
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{t('charts.analytics')}</span>
+                    {analyticsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                </div>
+              )}
             </div>
+            {analyticsOpen && stats.data && (
+              <section className="mt-2.5 max-h-[340px] overflow-y-auto rounded-[10px] border border-line bg-panel px-4 py-3">
+                <div className="mb-2 flex items-center justify-end">
+                  <Segmented<'14' | '30'>
+                    label={t('charts.dailyTrend')}
+                    value={String(days) as '14' | '30'}
+                    onChange={v => setDays(v === '30' ? 30 : 14)}
+                    options={[
+                      { value: '14', label: t('charts.days14') },
+                      { value: '30', label: t('charts.days30') },
+                    ]}
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <TrendComboChart
+                    sourceKey={`approvals-daily-${days}`}
+                    title={t('charts.dailyTrend')}
+                    ariaLabel={t('charts.dailyTrend')}
+                    dates={trendDates}
+                    series={trendSeries}
+                    yAxis={[{ minInterval: 1 }]}
+                    height={200}
+                  />
+                  <div className="flex flex-col justify-center gap-3">
+                    {sourceSegments.length > 0 && (
+                      <div className="flex items-center gap-3">
+                        <Donut subject={t('charts.bySource')} segments={sourceSegments} size={52} thickness={6} />
+                        <div className="flex flex-col gap-1">
+                          <span className="text-xs font-medium text-muted">{t('charts.bySource')}</span>
+                          <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+                            {sourceSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-muted">{t('charts.byRisk')}</span>
+                      <StackBar subject={t('charts.byRisk')} segments={riskSegments} className="h-2" />
+                      <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+                        {riskSegments.filter(s => s.value > 0).map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                      </div>
+                    </div>
+                  </div>
+                  <HorizontalBarChart
+                    sourceKey={`approvals-top-actions-${days}`}
+                    title={t('charts.topActions')}
+                    ariaLabel={t('charts.topActions')}
+                    items={topActionItems}
+                    height={200}
+                  />
+                </div>
+              </section>
+            )}
           </>
         )}
       >

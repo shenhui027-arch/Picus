@@ -55,6 +55,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET "+base, "viewer", m.listHTTP)
 	r.Handle("POST "+base, "operator", m.createHTTP)
 	r.Handle("GET "+base+"/catalog", "viewer", m.catalogHTTP)
+	r.Handle("GET "+base+"/stats", "viewer", m.statsHTTP)
 	r.Handle("GET "+base+"/templates", "viewer", m.templatesHTTP)
 	r.Handle("POST "+base+"/templates/{key}/enable", "admin", m.enableTemplateHTTP)
 	r.Handle("GET "+base+"/{id}", "viewer", m.getHTTP)

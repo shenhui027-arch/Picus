@@ -7,17 +7,17 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, gridRow, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, type Tone } from '../../ui';
+import { Ago, Badge, gridRow, HorizontalBarChart, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
-import { type ActionRequest } from '../actions/api';
+import { useApprovalStats, type ActionRequest } from '../actions/api';
 import { isMcp, riskOf, RiskBadge, useActionName, useRequester } from '../actions/parts';
 import type { Change } from '../home/api';
 import { CardSummary, panelLink, useAuditActionName } from '../home/parts';
-import { active as inspectionActive, type Task as InspectionTask } from '../inspections/api';
+import { active as inspectionActive, useInspectionStats, type Task as InspectionTask } from '../inspections/api';
 import { CountBar } from '../inspections/parts';
 import { useSkills, type Skill } from '../skills/api';
-import type { RunStatus, Workflow } from '../workflows/api';
+import { useWorkflowStats, type RunStatus, type Workflow } from '../workflows/api';
 import { RunStatusBadge } from '../workflows/parts';
 
 const soonMs = 15 * 60_000;
@@ -196,6 +196,86 @@ function AutomationTimelinePanel({
   );
 }
 
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
+
+function AutomationActivityPanel({
+  hasWorkflows,
+  hasInspections,
+  hasApprovals,
+}: {
+  hasWorkflows: boolean;
+  hasInspections: boolean;
+  hasApprovals: boolean;
+}) {
+  const { t } = useTranslation(['common', 'workflows', 'inspections', 'actions']);
+  const wfStats = useWorkflowStats(14, hasWorkflows);
+  const inspStats = useInspectionStats(14, hasInspections);
+  const apprStats = useApprovalStats(14, hasApprovals);
+
+  const dates = useMemo(() => {
+    const raw = wfStats.data?.daily ?? inspStats.data?.daily ?? apprStats.data?.daily ?? [];
+    return raw.map(p => shortDay(p.date));
+  }, [apprStats.data, inspStats.data, wfStats.data]);
+
+  const series = useMemo<TrendSeries[]>(() => {
+    if (dates.length === 0) return [];
+    const out: TrendSeries[] = [];
+    if (wfStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindWorkflow'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'info',
+        barMaxWidth: 16,
+        data: wfStats.data.daily.map(p => p.succeeded + p.failed + p.interrupted + p.cancelled + p.skipped + p.active),
+      });
+    }
+    if (inspStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindInspection'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'ok',
+        barMaxWidth: 16,
+        data: inspStats.data.daily.map(p => p.runs),
+      });
+    }
+    if (apprStats.data?.daily?.length) {
+      out.push({
+        name: t('common:overview.dashboard.kindAction'),
+        type: 'bar',
+        stack: 'activity',
+        tone: 'accent',
+        barMaxWidth: 16,
+        data: apprStats.data.daily.map(
+          p => p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled,
+        ),
+      });
+    }
+    return out;
+  }, [apprStats.data, dates.length, inspStats.data, t, wfStats.data]);
+
+  if (dates.length === 0 || series.length === 0) return null;
+
+  return (
+    <OverviewPanel
+      title={t('workflows:charts.trend14d')}
+      className="col-span-full"
+    >
+      <div className="px-4 py-3">
+        <TrendComboChart
+          sourceKey="automation-activity-14d"
+          dates={dates}
+          series={series}
+          yAxis={[{ minInterval: 1 }]}
+          height={185}
+          ariaLabel={t('workflows:charts.trend14d')}
+        />
+      </div>
+    </OverviewPanel>
+  );
+}
+
 function SkillsShowcasePanel() {
   const { t } = useTranslation(['common', 'skills']);
   const skills = useSkills();
@@ -219,6 +299,21 @@ function SkillsShowcasePanel() {
     .filter(skill => (!activeCategory || skill.category === activeCategory) && (activeCategory ? true : skill.enabled))
     .sort((a, b) => b.uses - a.uses || (a.display_title || a.title || a.name).localeCompare(b.display_title || b.title || b.name));
   const shown = (filtered.length > 0 ? filtered : items).slice(0, maxSkillsShown);
+  const categoryItems = useMemo(
+    () =>
+      categories.map(([cat, count]) => {
+        const uses = items.filter(s => s.category === cat).reduce((sum, s) => sum + (s.uses ?? 0), 0);
+        return {
+          key: cat,
+          label: t(`skills:categories.${cat}`, { defaultValue: cat }),
+          value: uses > 0 ? uses : count,
+          detail: uses > 0
+            ? `${count} · ${t('common:overview.dashboard.usedCount', { count: uses })}`
+            : String(count),
+        };
+      }),
+    [categories, items, t],
+  );
 
   return (
     <OverviewPanel
@@ -263,6 +358,17 @@ function SkillsShowcasePanel() {
                 })),
               ]}
             />
+            {categoryItems.length > 0 && (
+              <div className="mt-2.5">
+                <HorizontalBarChart
+                  sourceKey="automation-skills-categories"
+                  items={categoryItems}
+                  height={Math.max(130, Math.min(200, categoryItems.length * 26 + 18))}
+                  ariaLabel={t('common:overview.dashboard.skillsTitle')}
+                  onItemClick={cat => setSelectedCategory(prev => (prev === cat ? '' : cat))}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -351,6 +457,7 @@ export function AutomationDashboard({
   const auditActionName = useAuditActionName();
 
   const canCheckApprovals = canConfigure && countItems.approvals?.state === 'ok' && (countItems.approvals.counts?.total ?? 0) > 0;
+  const hasApprovals = countItems.approvals?.state === 'ok';
   const hasWorkflows = countItems.workflows?.state === 'ok' && (countItems.workflows.counts?.total ?? 0) > 0;
   const hasInspections = countItems.inspections?.state === 'ok' && (countItems.inspections.counts?.total ?? 0) > 0;
   const showSkills = countItems.skills?.state === 'ok' && (countItems.skills.counts?.total ?? 0) > 0;
@@ -465,6 +572,13 @@ export function AutomationDashboard({
 
   return (
     <div className="overview-grid overview-automation">
+      {(hasWorkflows || hasInspections || hasApprovals) && (
+        <AutomationActivityPanel
+          hasWorkflows={hasWorkflows}
+          hasInspections={hasInspections}
+          hasApprovals={hasApprovals}
+        />
+      )}
       {canCheckApprovals && (
         <PendingApprovalsPanel
           items={approvalItems}

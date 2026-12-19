@@ -1,15 +1,17 @@
-import { ClipboardCheck, Pencil } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { BarChart3, ChevronDown, ChevronUp, ClipboardCheck, Pencil } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { formatDateTime, formatRecent } from '../../lib/format';
+import { formatDateTime, formatPercent, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, EmptyState, IconButton, PageHeader, PinnedPage, SkeletonRows, Spinner, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
-import { active, useRunTask, useTasks, useToggleTask, type Task } from './api';
-import { RunButton, RunCounts, useIntervalLabel } from './parts';
+import { Ago, Badge, Button, Donut, EmptyState, IconButton, LegendItem, PageHeader, PinnedPage, Segmented, SkeletonRows, Spinner, StackBar, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, TrendComboChart, useKept, type ChartSegment, type TrendSeries } from '../../ui';
+import { active, useInspectionStats, useRunTask, useTasks, useToggleTask, type Task } from './api';
+import { CountBar, RunButton, useIntervalLabel } from './parts';
 import { ReportDrawer } from './ReportDrawer';
 import { TaskDialog } from './TaskDialog';
 import './inspections.css';
+
+const shortDay = (ymd: string) => (ymd.length >= 10 ? ymd.slice(5) : ymd);
 
 function LastResult({ task }: { task: Task }) {
   const { t } = useTranslation('inspections');
@@ -20,7 +22,7 @@ function LastResult({ task }: { task: Task }) {
     <Swap token={token} className="flex min-w-0">
       {active(run) ? (
         <Badge tone="accent"><span className="inline-flex items-center gap-1"><Spinner size={11} />{t('runStatus.running')}</span></Badge>
-      ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <RunCounts counts={run.counts} />}
+      ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <CountBar counts={run.counts} />}
     </Swap>
   );
 }
@@ -82,8 +84,43 @@ export function InspectionsPage() {
   const [params, setParams] = useSearchParams();
   const openID = Number(params.get('task')) || null;
   const [editing, setEditing] = useState<{ task?: Task; key: number; open: boolean } | null>(null);
+  const [days, setDays] = useState<14 | 30>(14);
+  const [trendOpen, setTrendOpen] = useState(false);
 
-  const items = tasks.data?.items ?? [];
+  const items = useMemo(() => tasks.data?.items ?? [], [tasks.data]);
+  const stats = useInspectionStats(days, items.length > 0);
+  const fleetCounts = useMemo(() => {
+    const total = { pass: 0, warn: 0, fail: 0, nodata: 0 };
+    for (const task of items) {
+      if (task.last_run?.status === 'done') {
+        total.pass += task.last_run.counts.pass;
+        total.warn += task.last_run.counts.warn;
+        total.fail += task.last_run.counts.fail;
+        total.nodata += task.last_run.counts.nodata;
+      }
+    }
+    return total;
+  }, [items]);
+  const fleetTotal = fleetCounts.pass + fleetCounts.warn + fleetCounts.fail + fleetCounts.nodata;
+  const fleetJudged = fleetCounts.pass + fleetCounts.warn + fleetCounts.fail;
+  const fleetPassRate = fleetJudged > 0 ? fleetCounts.pass / fleetJudged : null;
+  const fleetSegments = useMemo<ChartSegment[]>(() => [
+    { value: fleetCounts.pass, tone: 'ok', label: t('status.pass') },
+    { value: fleetCounts.warn, tone: 'warn', label: t('status.warn') },
+    { value: fleetCounts.fail, tone: 'bad', label: t('status.fail') },
+    { value: fleetCounts.nodata, tone: 'neutral', label: t('status.nodata') },
+  ], [fleetCounts, t]);
+  const trendDates = useMemo(() => (stats.data?.daily ?? []).map(p => shortDay(p.date)), [stats.data]);
+  const trendSeries = useMemo<TrendSeries[]>(() => {
+    const daily = stats.data?.daily ?? [];
+    if (!daily.length) return [];
+    return [
+      { name: t('status.pass'), type: 'bar', stack: 'checks', tone: 'ok', data: daily.map(p => p.pass), barMaxWidth: 16 },
+      { name: t('status.warn'), type: 'bar', stack: 'checks', tone: 'warn', data: daily.map(p => p.warn), barMaxWidth: 16 },
+      { name: t('status.fail'), type: 'bar', stack: 'checks', tone: 'bad', data: daily.map(p => p.fail), barMaxWidth: 16 },
+      { name: t('status.nodata'), type: 'bar', stack: 'checks', tone: 'neutral', data: daily.map(p => p.nodata), barMaxWidth: 16 },
+    ];
+  }, [stats.data, t]);
   const open = items.find(task => task.id === openID) ?? null;
   const kept = useKept(open);
   const setOpen = (id: number | null) => {
@@ -112,10 +149,73 @@ export function InspectionsPage() {
 
   return (
     <PinnedPage scroll="card" header={
-      <PageHeader
-        title={t('title')}
-        actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
-      />
+      <>
+        <PageHeader
+          title={t('title')}
+          actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
+        />
+        {items.length > 0 && (fleetTotal > 0 || stats.data) && (
+          <section className="rounded-[10px] border border-line bg-panel px-3 py-2">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {fleetTotal > 0 && (
+                <>
+                  <div className="flex items-center gap-2.5">
+                    <Donut
+                      subject={t('charts.fleetHealth')}
+                      segments={fleetSegments}
+                      size={40}
+                      thickness={5}
+                      center={<span className="text-[10px] tabular-nums">{fleetPassRate !== null ? formatPercent(fleetPassRate) : '—'}</span>}
+                    />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[11px] font-medium text-muted">{t('charts.fleetHealth')}</span>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                        {fleetSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="min-w-[160px] flex-1">
+                    <StackBar subject={t('charts.fleetHealth')} segments={fleetSegments} className="h-2" />
+                  </div>
+                </>
+              )}
+              {stats.data && (
+                <div className="ml-auto flex items-center gap-2">
+                  {trendOpen && (
+                    <Segmented<'14' | '30'>
+                      label={t('charts.dailyTrend')}
+                      value={String(days) as '14' | '30'}
+                      onChange={v => setDays(v === '30' ? 30 : 14)}
+                      options={[
+                        { value: '14', label: t('charts.days14') },
+                        { value: '30', label: t('charts.days30') },
+                      ]}
+                    />
+                  )}
+                  <Button size="sm" variant="ghost" aria-expanded={trendOpen} onClick={() => setTrendOpen(v => !v)}>
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{t('charts.dailyTrend')}</span>
+                    {trendOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                </div>
+              )}
+            </div>
+            {trendOpen && stats.data && trendDates.length > 0 && (
+              <div className="mt-3 border-t border-panel-2 pt-3">
+                <TrendComboChart
+                  sourceKey={`inspections-daily-${days}`}
+                  title={t('charts.dailyTrend')}
+                  ariaLabel={t('charts.dailyTrend')}
+                  dates={trendDates}
+                  series={trendSeries}
+                  yAxis={[{ minInterval: 1 }]}
+                  height={185}
+                />
+              </div>
+            )}
+          </section>
+        )}
+      </>
     }>
       <div className="inspection-list">
         {tasks.isPending && <SkeletonRows rows={4} label={t('loading')} />}

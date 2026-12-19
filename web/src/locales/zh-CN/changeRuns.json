@@ -227,5 +227,12 @@
     "ok": "通过",
     "unavailable": "本机不可用",
     "failed": "失败"
+  },
+  "charts": {
+    "dailyTrend": "每日变更运行趋势",
+    "modeBreakdown": "审批方式",
+    "avgDuration": "平均耗时",
+    "active": "进行中",
+    "other": "其他"
   }
 }

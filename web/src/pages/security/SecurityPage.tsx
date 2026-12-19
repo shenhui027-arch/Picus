@@ -200,6 +200,7 @@ export function SecurityPage() {
         <FindingsTab
           head={head}
           devices={devices}
+          openCounts={openCounts}
           status={status}
           category={category}
           level={level}

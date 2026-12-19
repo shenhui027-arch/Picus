@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import type { BatchResult, Layer } from '../../lib/catalog';
 
 export type Category = 'security' | 'fault' | 'anomaly' | 'malware';
@@ -496,6 +496,33 @@ export function useScan() {
         body: { device_ids: input.device_ids ?? [], rule_ids: input.rule_ids ?? [] },
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: rootKey }),
+  });
+}
+
+export interface HostSecDailyPoint {
+  date: string;
+  new_count: number;
+  closed_count: number;
+  open_snapshot: number;
+}
+
+export interface HostSecCategorySeverity extends LevelCounts {
+  category: Category;
+}
+
+export interface HostSecStats {
+  days: number;
+  daily: HostSecDailyPoint[];
+  by_category: HostSecCategorySeverity[];
+}
+
+export function useHostSecStats(days: 14 | 30 = 14) {
+  return useQuery({
+    queryKey: ['host-security', 'stats', days],
+    queryFn: () => api<HostSecStats>(`/host-security/stats?days=${days}`),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
   });
 }
 
