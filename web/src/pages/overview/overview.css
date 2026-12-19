@@ -101,8 +101,10 @@
   overflow-wrap: break-word;
 }
 
-.overview-module-value > [role="img"] {
+.overview-module-value > :is([role="img"], [role="group"]) {
+  flex: 0 1 min(34%, 100px);
   width: min(34%, 100px);
+  min-width: 40px;
   height: 5px;
   margin-left: auto;
 }
@@ -295,7 +297,7 @@
     line-height: 24px;
   }
 
-  .overview-module-value > [role="img"],
+  .overview-module-value > :is([role="img"], [role="group"]),
   .overview-module-value > .overview-enabled {
     display: none;
   }

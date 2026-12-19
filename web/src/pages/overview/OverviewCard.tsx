@@ -47,7 +47,7 @@ export function OverviewCard({
         </span>
         <span className="overview-module-value">
           <span className={live ? 'text-fg' : 'text-dim'}>{value}</span>
-          {unit && <span className="text-muted">{unit}</span>}
+          {unit && <span className="shrink-0 whitespace-nowrap text-muted">{unit}</span>}
           {visual}
         </span>
         <span className="overview-module-state">
