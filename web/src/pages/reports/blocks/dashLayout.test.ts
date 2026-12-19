@@ -202,3 +202,25 @@ it('works in halves between the two breakpoints and keeps thirds for a wide cont
     ),
   ).toEqual(['topology@r1c1 6x1', 'candidates@r1c7 6x1']);
 });
+
+it('separates degraded charts from full charts and breaks unbalanced measured non-flexible rows', () => {
+  const activeChart = block('chart', 'active', 'half', {
+    kind: 'line',
+    series: [{ label: 'rps', points: [[1_700_000_000_000, 1], [1_700_000_060_000, 5], [1_700_000_120_000, 2]] }],
+  });
+  const emptyChart = block('chart', 'empty', 'half', { kind: 'line', series: [] });
+  expect(packDashboardBlocks([activeChart, emptyChart]).map(p => `${p.block.key}:${p.span}:${p.stretch}`)).toEqual([
+    'active:12:false',
+    'empty:12:false',
+  ]);
+
+  const measuredUnbalanced = packDashboardBlocks(
+    [block('table', 'tbl', 'half'), block('text', 'txt', 'half')],
+    new Set(),
+    { width: 1140, measured: measuredFrom({ 'tbl:6': 440, 'txt:6': 120 }) },
+  );
+  expect(measuredUnbalanced.map(p => `${p.block.key}:${p.span}:${p.stretch}`)).toEqual([
+    'tbl:12:false',
+    'txt:12:false',
+  ]);
+});

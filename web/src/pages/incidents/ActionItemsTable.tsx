@@ -204,7 +204,7 @@ function ReviewSummary({ summary, status }: { summary: ActionSummary; status: st
         </div>
       </div>
       {(hasReviewBar || hasOutcomeBar) && (
-        <div className="grid gap-3 px-2 @[720px]:grid-cols-2">
+        <div className={hasReviewBar && hasOutcomeBar ? 'grid gap-3 px-2 @[720px]:grid-cols-2' : 'grid gap-3 px-2'}>
           {hasReviewBar && (
             <div className="space-y-1">
               <StackBar subject={tInc('charts.actionReview')} segments={reviewSegments} />

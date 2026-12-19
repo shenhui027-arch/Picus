@@ -88,6 +88,13 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
           {anomaly && <AnomalyFormBadge form={anomaly.form} family={anomaly.family} />}
           {rule.catalog_source && <SourceBadge source={rule.catalog_source} />}
           {rule.state !== 'firing' && rule.pending_count > 0 && <Badge tone="warn">{t('detail.pending', { count: rule.pending_count })}</Badge>}
+          {(custom || (!!anomaly && (!!rule.updated_at || !!rule.updated_by))) && (
+            <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-dim">
+              <span>{t('detail.updated')}</span>
+              {rule.updated_by && <span className="text-muted">{rule.updated_by}</span>}
+              {rule.updated_at ? <Ago at={rule.updated_at} timezone={timezone} /> : missing}
+            </span>
+          )}
         </div>
       )}
       footer={rule && (
@@ -167,7 +174,7 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
           )}
 
           <Section title={t('detail.evaluation')}>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 text-[13px]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
               <span className="inline-flex items-center gap-2">
                 <span className="text-dim">{t('detail.lastEvaluation')}</span>
                 {rule.last_evaluation ? <Ago at={rule.last_evaluation} timezone={timezone} /> : missing}
@@ -176,35 +183,29 @@ export function RuleDetail({ open, rule, canWrite, canToggleAnomaly, delivery, t
                 <span className="text-dim">{t('detail.health')}</span>
                 <span className={rule.health === 'err' ? 'text-bad-text' : rule.health === 'ok' ? 'text-ok' : 'text-muted'}>{t(`health.${rule.health}`)}</span>
               </span>
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-dim">{t('detail.group')}</span>
+                <span className="min-w-0 break-all font-mono text-xs">{rule.group || '—'}</span>
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-dim">{t('detail.file')}</span>
+                <span className="min-w-0 break-all font-mono text-xs">{rule.file || '—'}</span>
+              </span>
             </div>
             {rule.last_error && (
               <p role="alert" className="m-0 break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 font-mono text-xs leading-5 text-bad-text">{rule.last_error}</p>
             )}
           </Section>
 
-          <Section title={t('detail.labels')}><Pairs pairs={rule.labels} /></Section>
+          {Object.keys(rule.labels).length > 0 && (
+            <Section title={t('detail.labels')}><Pairs pairs={rule.labels} /></Section>
+          )}
 
-          <Section title={t('detail.annotations')}>
-            {rule.annotations.summary || rule.annotations.description ? (
+          {(rule.annotations.summary || rule.annotations.description) && (
+            <Section title={t('detail.annotations')}>
               <div className="flex flex-col gap-2 text-[13px] leading-5">
                 {rule.annotations.summary && <p className="m-0 font-medium">{rule.annotations.summary}</p>}
                 {rule.annotations.description && <p className="m-0 whitespace-pre-wrap text-muted">{rule.annotations.description}</p>}
-              </div>
-            ) : missing}
-          </Section>
-
-          <Section title={t('detail.location')}>
-            <dl className="m-0 flex flex-col gap-1 text-[13px]">
-              <div className="flex gap-3"><dt className="w-10 shrink-0 text-dim">{t('detail.group')}</dt><dd className="m-0 min-w-0 break-all font-mono text-xs leading-5">{rule.group || '—'}</dd></div>
-              <div className="flex gap-3"><dt className="w-10 shrink-0 text-dim">{t('detail.file')}</dt><dd className="m-0 min-w-0 break-all font-mono text-xs leading-5">{rule.file || '—'}</dd></div>
-            </dl>
-          </Section>
-
-          {(custom || (!!anomaly && (!!rule.updated_at || !!rule.updated_by))) && (
-            <Section title={t('detail.updated')}>
-              <div className="flex flex-wrap items-center gap-x-2 text-[13px]">
-                {rule.updated_by && <span>{rule.updated_by}</span>}
-                {rule.updated_at ? <Ago at={rule.updated_at} timezone={timezone} /> : missing}
               </div>
             </Section>
           )}

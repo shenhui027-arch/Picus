@@ -932,43 +932,62 @@ function BlockDiffCard({
             />
           </div>
         ) : viewMode === 'side-by-side' ? (
-          <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
-            <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-bad pl-3">
-              <div className="flex items-center justify-between text-[12px] leading-4">
-                <span className="font-semibold text-bad-text">{`− ${beforeLabel}`}</span>
-                {change.before_index !== undefined && (
-                  <span className="text-dim tabular-nums lining-nums">#{change.before_index + 1}</span>
-                )}
-              </div>
-              {localizedBefore ? (
+          localizedBefore && localizedAfter ? (
+            <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-bad pl-3">
+                <div className="flex items-center justify-between text-[12px] leading-4">
+                  <span className="font-semibold text-bad-text">{`− ${beforeLabel}`}</span>
+                  {change.before_index !== undefined && (
+                    <span className="text-dim tabular-nums lining-nums">#{change.before_index + 1}</span>
+                  )}
+                </div>
                 <div className="min-w-0">
                   <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
                 </div>
-              ) : (
-                <div className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-5 text-[13px] text-dim">
-                  {previousIssue ? t('diff.notInPreviousIssue') : t('diff.notInVersion', { version: from })}
-                </div>
-              )}
-            </div>
-
-            <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-ok pl-3">
-              <div className="flex items-center justify-between text-[12px] leading-4">
-                <span className="font-semibold text-ok">{`+ ${afterLabel}`}</span>
-                {change.after_index !== undefined && (
-                  <span className="text-dim tabular-nums lining-nums">#{change.after_index + 1}</span>
-                )}
               </div>
-              {localizedAfter ? (
+
+              <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-ok pl-3">
+                <div className="flex items-center justify-between text-[12px] leading-4">
+                  <span className="font-semibold text-ok">{`+ ${afterLabel}`}</span>
+                  {change.after_index !== undefined && (
+                    <span className="text-dim tabular-nums lining-nums">#{change.after_index + 1}</span>
+                  )}
+                </div>
                 <div className="min-w-0">
                   <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
                 </div>
-              ) : (
-                <div className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line bg-bg/35 px-3 py-5 text-[13px] text-dim">
-                  {previousIssue ? t('diff.notInCurrentIssue') : t('diff.removedInVersion', { version: to })}
+              </div>
+            </div>
+          ) : (
+            <div className="p-4">
+              {localizedBefore && (
+                <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-bad pl-3">
+                  <div className="flex items-center justify-between text-[12px] leading-4">
+                    <span className="font-semibold text-bad-text">{`− ${beforeLabel}`}</span>
+                    {change.before_index !== undefined && (
+                      <span className="text-dim tabular-nums lining-nums">#{change.before_index + 1}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <PageBlockCard block={localizedBefore} staticMode compact spanCols={12} />
+                  </div>
+                </div>
+              )}
+              {localizedAfter && (
+                <div className="flex min-w-0 flex-col gap-2 border-l-2 border-l-ok pl-3">
+                  <div className="flex items-center justify-between text-[12px] leading-4">
+                    <span className="font-semibold text-ok">{`+ ${afterLabel}`}</span>
+                    {change.after_index !== undefined && (
+                      <span className="text-dim tabular-nums lining-nums">#{change.after_index + 1}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <PageBlockCard block={localizedAfter} staticMode compact spanCols={12} />
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          )
         ) : (
           <div className="flex flex-col gap-4 p-4">
             {localizedBefore && (

@@ -251,7 +251,7 @@ export function IncidentTrendsStrip({
   }, [summary.data?.funnel, t]);
 
   if (summary.isPending && !summary.data) {
-    return <div role="status" aria-label={t('charts.incidentsTitle')} className="ui-skeleton h-[44px] rounded-[var(--radius-panel)] border border-line" />;
+    return <div role="status" aria-label={t('charts.incidentsTitle')} className="ui-skeleton h-[32px] rounded-md" />;
   }
   if (summary.isError && !missingApi && !summary.data) return null;
   // Hide empty fallback notice when the list is paginated on an older backend without summary data.
@@ -265,7 +265,7 @@ export function IncidentTrendsStrip({
       : null;
 
   return (
-    <section className="rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
+    <section className={expanded ? 'rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5' : 'px-1 py-0.5'}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <span className="text-xs font-medium text-muted">{t('charts.incidentsTitle')}</span>
         {effective && (
@@ -301,14 +301,38 @@ export function IncidentTrendsStrip({
 
       {expanded && effective && (
         <div className="mt-3 space-y-4 border-t border-panel-2 pt-3">
-          <div className="grid gap-4 @[900px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className={invSegments.length > 0 ? 'grid items-center gap-4 border-b border-panel-2 pb-3 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : 'flex flex-wrap items-center gap-4 border-b border-panel-2 pb-3'}>
+            <div className="flex min-w-0 items-center gap-3">
+              <Donut segments={statusSegments} size={56} thickness={7} center={statusTotal} />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-xs font-medium text-muted">{t('charts.byStatus')}</div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {statusSegments.filter(s => s.value > 0).map(seg => (
+                    <LegendItem key={seg.label} segment={seg} />
+                  ))}
+                </div>
+              </div>
+            </div>
+            {invSegments.length > 0 && (
+              <div className="min-w-0 space-y-1.5">
+                <div className="text-xs font-medium text-muted">{t('charts.byInvestigation')}</div>
+                <StackBar subject={t('charts.byInvestigation')} segments={invSegments} />
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {invSegments.map(seg => (
+                    <LegendItem key={seg.label} segment={seg} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className={serviceItems.length > 0 ? 'grid gap-4 @[900px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : 'grid gap-4'}>
             <div className="min-w-0">
               <TrendComboChart
                 sourceKey={`incidents-summary-${days}`}
                 ariaLabel={t('charts.incidentsTitle')}
                 dates={dates}
                 series={trendSeries}
-                height={210}
+                height={220}
                 yAxis={hasMttr ? [{ minInterval: 1 }, { name: 'min', minInterval: 1 }] : [{ minInterval: 1 }]}
                 emptyText={t('charts.empty')}
                 onPointClick={(_date, _idx, seriesIndex) => {
@@ -317,40 +341,18 @@ export function IncidentTrendsStrip({
                 }}
               />
             </div>
-            <div className="flex min-w-0 flex-col gap-3">
-              <div className="flex items-center gap-3">
-                <Donut segments={statusSegments} size={60} thickness={7} center={statusTotal} />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-xs font-medium text-muted">{t('charts.byStatus')}</div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1">
-                    {statusSegments.filter(s => s.value > 0).map(seg => (
-                      <LegendItem key={seg.label} segment={seg} />
-                    ))}
-                  </div>
-                </div>
-              </div>
-              {invSegments.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-muted">{t('charts.byInvestigation')}</div>
-                  <StackBar subject={t('charts.byInvestigation')} segments={invSegments} />
-                  <div className="flex flex-wrap gap-x-3 gap-y-1">
-                    {invSegments.map(seg => (
-                      <LegendItem key={seg.label} segment={seg} />
-                    ))}
-                  </div>
-                </div>
-              )}
-              {serviceItems.length > 0 && (
+            {serviceItems.length > 0 && (
+              <div className="min-w-0">
                 <HorizontalBarChart
                   sourceKey={`incidents-services-${days}`}
                   ariaLabel={t('charts.topServices')}
                   title={t('charts.topServices')}
                   items={serviceItems}
                   stackedSeries={severityKeys.map(k => ({ name: k, tone: severityTones[k] }))}
-                  height={Math.max(150, Math.min(240, serviceItems.length * 26 + 44))}
+                  height={220}
                 />
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {funnelStages.length > 0 && (
@@ -463,14 +465,15 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
   );
 
   if (summary.isPending && !summary.data) {
-    return <div role="status" aria-label={t('charts.alertsTitle')} className="ui-skeleton h-[44px] rounded-[var(--radius-panel)] border border-line" />;
+    return <div role="status" aria-label={t('charts.alertsTitle')} className="ui-skeleton h-[32px] rounded-md" />;
   }
   if (summary.isError || missingApi || !summary.data) return null;
 
-  const hasExtraAnalytics = heatmapCells.length > 0 || flappingPoints.length > 0 || shadowItems.length > 0;
+  const extraCount = (heatmapCells.length > 0 ? 1 : 0) + (flappingPoints.length > 0 ? 1 : 0) + (shadowItems.length > 0 ? 1 : 0);
+  const hasExtraAnalytics = extraCount > 0;
 
   return (
-    <section className="rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
+    <section className={expanded ? 'rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5' : 'px-1 py-0.5'}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <span className="text-xs font-medium text-muted">{t('charts.alertsTitle')}</span>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
@@ -507,7 +510,7 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
               ariaLabel={t('charts.alertsTitle')}
               dates={dates}
               series={stormSeries}
-              height={210}
+              height={220}
               yAxis={[{ minInterval: 1 }, { minInterval: 1 }]}
               emptyText={t('charts.empty')}
             />
@@ -520,14 +523,15 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
                 { name: t('charts.triggered'), tone: 'warn' },
                 { name: t('charts.suppressed'), tone: 'neutral' },
               ]}
+              height={220}
               emptyText={t('charts.empty')}
             />
           </div>
 
           {hasExtraAnalytics && (
-            <div className="grid gap-4 border-t border-panel-2 pt-3 @[960px]:grid-cols-2">
+            <div className={extraCount >= 2 ? 'grid gap-4 border-t border-panel-2 pt-3 @[960px]:grid-cols-2' : 'grid gap-4 border-t border-panel-2 pt-3'}>
               {heatmapCells.length > 0 && (
-                <div className={flappingPoints.length === 0 && shadowItems.length === 0 ? '@[960px]:col-span-2' : ''}>
+                <div className="min-w-0">
                   <MatrixHeatmapChart
                     sourceKey={`alerts-heatmap-${days}`}
                     title={t('charts.stormHeatmap')}
@@ -541,34 +545,36 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
                 </div>
               )}
               {flappingPoints.length > 0 && (
-                <QuadrantScatterChart
-                  sourceKey={`alerts-flapping-${days}`}
-                  title={t('charts.flappingQuadrant')}
-                  ariaLabel={t('charts.flappingQuadrant')}
-                  points={flappingPoints}
-                  xName={t('charts.avgTriggers')}
-                  yName={t('charts.suppressedPct')}
-                  xThreshold={flappingThresholds.x}
-                  yThreshold={flappingThresholds.y}
-                  yFormat={v => `${Math.round(v)}%`}
-                  quadrantLabels={{
-                    topRight: t('charts.quadrant.noisySuppressed'),
-                    topLeft: t('charts.quadrant.stableSuppressed'),
-                    bottomRight: t('charts.quadrant.noisyUnsuppressed'),
-                    bottomLeft: t('charts.quadrant.normal'),
-                  }}
-                  quadrantTones={{ topRight: 'info', topLeft: 'neutral', bottomRight: 'bad', bottomLeft: 'ok' }}
-                  height={250}
-                />
+                <div className="min-w-0">
+                  <QuadrantScatterChart
+                    sourceKey={`alerts-flapping-${days}`}
+                    title={t('charts.flappingQuadrant')}
+                    ariaLabel={t('charts.flappingQuadrant')}
+                    points={flappingPoints}
+                    xName={t('charts.avgTriggers')}
+                    yName={t('charts.suppressedPct')}
+                    xThreshold={flappingThresholds.x}
+                    yThreshold={flappingThresholds.y}
+                    yFormat={v => `${Math.round(v)}%`}
+                    quadrantLabels={{
+                      topRight: t('charts.quadrant.noisySuppressed'),
+                      topLeft: t('charts.quadrant.stableSuppressed'),
+                      bottomRight: t('charts.quadrant.noisyUnsuppressed'),
+                      bottomLeft: t('charts.quadrant.normal'),
+                    }}
+                    quadrantTones={{ topRight: 'info', topLeft: 'neutral', bottomRight: 'bad', bottomLeft: 'ok' }}
+                    height={250}
+                  />
+                </div>
               )}
               {shadowItems.length > 0 && (
-                <div className={heatmapCells.length > 0 && flappingPoints.length > 0 ? '@[960px]:col-span-2' : ''}>
+                <div className={extraCount === 3 ? 'min-w-0 @[960px]:col-span-2' : 'min-w-0'}>
                   <HorizontalBarChart
                     sourceKey={`alerts-shadow-${days}`}
                     title={t('charts.shadowRules')}
                     ariaLabel={t('charts.shadowRules')}
                     items={shadowItems}
-                    height={Math.max(150, Math.min(260, shadowItems.length * 28 + 36))}
+                    height={extraCount === 2 ? 250 : Math.max(150, Math.min(260, shadowItems.length * 28 + 36))}
                   />
                 </div>
               )}

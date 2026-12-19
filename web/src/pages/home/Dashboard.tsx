@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Box, Boxes, CheckCircle2, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, RotateCcw, Server, ShieldAlert, ShipWheel, Sparkles, TriangleAlert } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatClock, formatDuration, formatNumber, formatPercent } from '../../lib/format';
@@ -192,6 +192,20 @@ function PulseFallbackChart({
   timezone: string | undefined;
 }) {
   const { t } = useTranslation('home');
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [chartHeight, setChartHeight] = useState(210);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const next = Math.floor(el.getBoundingClientRect().height - 16);
+      if (next > 0) setChartHeight(Math.max(180, Math.min(360, next)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const { dates, series } = useMemo(() => {
     const dateSet = new Set<string>();
     for (const d of changesDaily ?? []) dateSet.add(d.date);
@@ -233,7 +247,7 @@ function PulseFallbackChart({
         <h2 className="text-sm font-semibold">{t('dashboard.changesFallbackTitle')}</h2>
         <span className="truncate text-xs text-muted" title={timezone}>{t('dashboard.noTrafficFallback')}</span>
       </header>
-      <div className="min-h-0 flex-1 px-3 py-2">
+      <div ref={bodyRef} className="min-h-0 flex-1 px-3 py-2">
         <TrendComboChart
           sourceKey="home-pulse-fallback"
           ariaLabel={t('dashboard.changesFallbackTitle')}
@@ -242,7 +256,7 @@ function PulseFallbackChart({
           yAxis={changesDaily?.length && incidentsDaily?.length
             ? [{ name: t('dashboard.changesAxis'), minInterval: 1 }, { name: t('dashboard.incidentsAxis'), minInterval: 1 }]
             : [{ minInterval: 1 }]}
-          height={210}
+          height={chartHeight}
           syncGroup="home-pulse"
           showTableToggle={false}
         />
@@ -597,7 +611,7 @@ export function Dashboard() {
           </section>
           <IncidentList status={status} retry={() => void incidents.refetch()} />
         </div>
-        <div className="dashboard-pair">
+        <div className="dashboard-pair dashboard-pair-bottom">
           <HomePanel title={t('dashboard.focus')} className="dashboard-panel" warning={page?.warnings?.length ? t('notes.partial') : undefined}
             action={<More to={`/services?range=${seconds}`} label={t('dashboard.allServices')} />}>
             {page?.items?.length ? <ServiceTable page={page} range={range} />

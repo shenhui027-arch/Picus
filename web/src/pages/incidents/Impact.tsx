@@ -505,58 +505,82 @@ export function GroupImpact({ impact, current, group, timezone, resolved, manual
       </div>
     );
   };
-  return (
-    <section id="incident-impact" tabIndex={-1} aria-label={t('group.impactPath')} className="ui-panel incident-impact scroll-mt-4 space-y-2 p-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
-      {entries.length ? (
-        <>
-          {eligible.length > 0 && start != null && start > step
-            ? <EntryRanking entries={eligible} start={start} end={ended} title={title} total={entries.length} truncated={!!impact?.truncated} />
-            : <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>}
-          {eligible.length < entries.length && <p className="m-0">{t('group.red.unscoped', { count: entries.length - eligible.length })}</p>}
-          {paths.some(({ path }) => path.length > 1) && <p className="m-0">{t('group.impactDirection')}</p>}
-          {paths.length > 1 && (
-            <details className="incident-impact-graph" onToggle={event => setGraphOpen(event.currentTarget.open)}>
-              <summary className="cursor-pointer text-accent-fg">{t('group.graph')} · {paths.length}</summary>
-              {graphOpen && <PropagationGraph aria-label={t('group.graph')}
-                previousLabel={t('group.graphPrev')} nextLabel={t('group.graphNext')}
-                pathLabel={index => t('group.graphPath', { index })} sharedLabel={count => t('group.graphShared', { count })}
-                paths={paths.map(({ member, node_id: node, path, environment, namespace }, index) => ({
-                  key: JSON.stringify([member, node, path, index]),
-                  nodes: path.map((name, i) => {
-                    const entry = i === path.length - 1 && node != null && node > 0;
-                    const key = entry ? `entry:${node}` : JSON.stringify([environment, namespace, name]);
-                    const label = entry ? <Link to={`/topology?node=${node}`}>{name}</Link>
-                      : i === 0 && member !== current ? <Link to={`/incidents/${member}`} state={origin}>{name}</Link> : name;
-                    return { key, label };
-                  }),
-                }))} />}
+  const recoveryTimeline = group && (
+    <>
+      <Timeline>
+        <TimelineItem time={stamp(group.started_at)}>{t('group.started')}</TimelineItem>
+        {resolved && <TimelineItem time={stamp(resolved)}>{t(manual ? 'group.marked' : 'group.resolved')}</TimelineItem>}
+        {signalResolved && resolved && <TimelineItem>{t('group.signalResolved')}</TimelineItem>}
+        {firing != null && firing > 0 && <TimelineItem><span className="text-warn">{t('group.firingAlerts', { count: firing })}</span></TimelineItem>}
+        <TimelineItem time={group.ended_at && stamp(group.ended_at)}>{t(group.ended_at ? 'group.ended' : 'group.ongoing')}</TimelineItem>
+      </Timeline>
+      {group.ended_at && <p className="mb-0 mt-2">{t('group.metricCaution')}</p>}
+    </>
+  );
+  if (entries.length === 0) {
+    return (
+      <div id="incident-impact" tabIndex={-1} aria-label={t('group.impactPath')} className="scroll-mt-4 px-0.5 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>{t('group.impactUnknown')}</span>
+          {impact?.truncated && <span>{t('group.impactTruncated')}</span>}
+          {group && (
+            <details className="group/rec min-w-0">
+              <summary className="cursor-pointer list-none text-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+                <span>{t('group.recovery')} · </span>
+                {group.ended_at ? (
+                  <>{t('group.groupEnded')} · {stamp(group.ended_at)}</>
+                ) : t('group.ongoing')}
+              </summary>
+              <div className="mt-2 border-l border-line pl-3">
+                {recoveryTimeline}
+              </div>
             </details>
           )}
-          {renderEntry(entries[0])}
-          {entries.length > 1 && (
-            <Disclosure title={t('group.impactMore', { count: entries.length - 1 })} open={othersOpen} onOpenChange={setOthersOpen}>
-              {othersOpen && entries.slice(1, visible).map(renderEntry)}
-              {othersOpen && entries.length > visible && (
-                <Button size="sm" onClick={() => setVisible(n => n + 5)}>{t('group.moreEntries')}</Button>
-              )}
-            </Disclosure>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <section id="incident-impact" tabIndex={-1} aria-label={t('group.impactPath')} className="ui-panel incident-impact scroll-mt-4 space-y-2 p-4 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+      {eligible.length > 0 && start != null && start > step
+        ? <EntryRanking entries={eligible} start={start} end={ended} title={title} total={entries.length} truncated={!!impact?.truncated} />
+        : <h2 className="m-0 text-sm font-semibold text-fg">{title}</h2>}
+      {eligible.length < entries.length && <p className="m-0">{t('group.red.unscoped', { count: entries.length - eligible.length })}</p>}
+      {paths.some(({ path }) => path.length > 1) && <p className="m-0">{t('group.impactDirection')}</p>}
+      {paths.length > 1 && (
+        <details className="incident-impact-graph" onToggle={event => setGraphOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer text-accent-fg">{t('group.graph')} · {paths.length}</summary>
+          {graphOpen && <PropagationGraph aria-label={t('group.graph')}
+            previousLabel={t('group.graphPrev')} nextLabel={t('group.graphNext')}
+            pathLabel={index => t('group.graphPath', { index })} sharedLabel={count => t('group.graphShared', { count })}
+            paths={paths.map(({ member, node_id: node, path, environment, namespace }, index) => ({
+              key: JSON.stringify([member, node, path, index]),
+              nodes: path.map((name, i) => {
+                const entry = i === path.length - 1 && node != null && node > 0;
+                const key = entry ? `entry:${node}` : JSON.stringify([environment, namespace, name]);
+                const label = entry ? <Link to={`/topology?node=${node}`}>{name}</Link>
+                  : i === 0 && member !== current ? <Link to={`/incidents/${member}`} state={origin}>{name}</Link> : name;
+                return { key, label };
+              }),
+            }))} />}
+        </details>
+      )}
+      {renderEntry(entries[0])}
+      {entries.length > 1 && (
+        <Disclosure title={t('group.impactMore', { count: entries.length - 1 })} open={othersOpen} onOpenChange={setOthersOpen}>
+          {othersOpen && entries.slice(1, visible).map(renderEntry)}
+          {othersOpen && entries.length > visible && (
+            <Button size="sm" onClick={() => setVisible(n => n + 5)}>{t('group.moreEntries')}</Button>
           )}
-          <p className="m-0">{t('group.impactHint')}</p>
-        </>
-      ) : <p className="m-0">{t('group.impactUnknown')}</p>}
+        </Disclosure>
+      )}
+      <p className="m-0">{t('group.impactHint')}</p>
       {impact?.truncated && <p className="m-0">{t('group.impactTruncated')}</p>}
       {group && (
         <Disclosure title={t('group.recovery')} summary={group.ended_at ? (
           <>{t('group.groupEnded')} · {stamp(group.ended_at)}</>
         ) : t('group.ongoing')}>
-          <Timeline>
-            <TimelineItem time={stamp(group.started_at)}>{t('group.started')}</TimelineItem>
-            {resolved && <TimelineItem time={stamp(resolved)}>{t(manual ? 'group.marked' : 'group.resolved')}</TimelineItem>}
-            {signalResolved && resolved && <TimelineItem>{t('group.signalResolved')}</TimelineItem>}
-            {firing != null && firing > 0 && <TimelineItem><span className="text-warn">{t('group.firingAlerts', { count: firing })}</span></TimelineItem>}
-            <TimelineItem time={group.ended_at && stamp(group.ended_at)}>{t(group.ended_at ? 'group.ended' : 'group.ongoing')}</TimelineItem>
-          </Timeline>
-          {group.ended_at && <p className="mb-0 mt-2">{t('group.metricCaution')}</p>}
+          {recoveryTimeline}
         </Disclosure>
       )}
     </section>

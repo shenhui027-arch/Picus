@@ -2,7 +2,7 @@ import { Bell } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
-import { InteractiveChartFrame, Panel, ScrollFade, StatusPill, TimelineWaterfallChart, type WaterfallRow } from '../../ui';
+import { InteractiveChartFrame, Panel, StatusPill, TimelineWaterfallChart, type WaterfallRow } from '../../ui';
 import { alertNote } from './annotations';
 import type { Incident, IncidentAlert } from './api';
 import { formatTime } from './time';
@@ -31,12 +31,21 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
     if (rows.length === 0) return null;
     return { rows, originMs: Math.min(...rows.map(r => r.startMs)) };
   }, [alerts, t, timezone]);
+  if (alerts.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-xs text-muted">
+        <span className="inline-flex items-center gap-1.5 font-medium text-fg/80">
+          <Bell size={13} aria-hidden className="text-dim" />
+          <span>{t('detail.alertList.title')}</span>
+          {!unavailable && <span className="tabular-nums text-dim">0</span>}
+        </span>
+        <span className="text-dim">{t(unavailable ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</span>
+      </div>
+    );
+  }
   return (
-    <Panel actions={<Bell size={15} aria-hidden className="text-muted" />} title={<>{t('detail.alertList.title')} {!unavailable && <span className="incident-count">{alerts.length}</span>}</>}>
-      {alerts.length === 0 && (
-        <p className="incident-empty">{t(unavailable ? 'detail.alertList.unavailable' : 'detail.alertList.empty')}</p>
-      )}
-      {alerts.length > 0 && incident.alert_count > alerts.length && (
+    <Panel actions={<Bell size={15} aria-hidden className="text-muted" />} title={<>{t('detail.alertList.title')} <span className="incident-count">{alerts.length}</span></>}>
+      {incident.alert_count > alerts.length && (
         <p className="px-[var(--panel-gutter,16px)] pt-3 text-xs leading-5 text-muted">{t('detail.alertList.scope')}</p>
       )}
       {swimlane && (
@@ -52,32 +61,30 @@ export function AlertsPanel({ incident, alerts }: { incident: Incident; alerts: 
           </InteractiveChartFrame>
         </div>
       )}
-      <ScrollFade className="incident-scroll !max-h-[min(34vh,300px)]">
-        <ul className="incident-alerts">
-          {alerts.map(alert => {
-            const note = alertNote(alert, incident);
-            const recoveryUnknown = !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
-            return (
-              <li key={alert.fingerprint} className="flex flex-col gap-1.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="min-w-0 flex-1 font-semibold">{alert.name || t('detail.alertList.unnamed')}</span>
-                  <StatusPill tone={alert.status === 'firing' ? 'bad' : 'ok'}>{t(`detail.alertList.status.${alert.status}`)}</StatusPill>
-                </div>
-                <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
-                  <time dateTime={alert.starts_at}>{t('list.startedAt', { time: formatTime(alert.starts_at, timezone) })}</time>
-                  {recoveryUnknown ? <span>{t('detail.reconciledRecovery')}</span> : alert.status === 'resolved' && alert.ends_at && (
-                    <time dateTime={alert.ends_at}>{t('detail.resolvedAt', { time: formatTime(alert.ends_at, timezone) })}</time>
-                  )}
-                </div>
-                {note.summary && <p className="break-words">{note.summary}</p>}
-                {note.description && (
-                  <p className="whitespace-pre-line break-words text-muted">{note.description}</p>
+      <ul className="incident-alerts">
+        {alerts.map(alert => {
+          const note = alertNote(alert, incident);
+          const recoveryUnknown = !!alert.reconciled_at && alert.ends_at === alert.reconciled_at;
+          return (
+            <li key={alert.fingerprint} className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="min-w-0 flex-1 font-semibold">{alert.name || t('detail.alertList.unnamed')}</span>
+                <StatusPill tone={alert.status === 'firing' ? 'bad' : 'ok'}>{t(`detail.alertList.status.${alert.status}`)}</StatusPill>
+              </div>
+              <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
+                <time dateTime={alert.starts_at}>{t('list.startedAt', { time: formatTime(alert.starts_at, timezone) })}</time>
+                {recoveryUnknown ? <span>{t('detail.reconciledRecovery')}</span> : alert.status === 'resolved' && alert.ends_at && (
+                  <time dateTime={alert.ends_at}>{t('detail.resolvedAt', { time: formatTime(alert.ends_at, timezone) })}</time>
                 )}
-              </li>
-            );
-          })}
-        </ul>
-      </ScrollFade>
+              </div>
+              {note.summary && <p className="break-words">{note.summary}</p>}
+              {note.description && (
+                <p className="whitespace-pre-line break-words text-muted">{note.description}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </Panel>
   );
 }

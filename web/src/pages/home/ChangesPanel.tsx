@@ -249,7 +249,7 @@ function deriveChangesDaily(
   return dates.map(d => byDate.get(d)!);
 }
 
-function ChangesTrend({ data, timezone }: { data: HomeChanges | undefined; timezone: string | undefined }) {
+function ChangesTrend({ data, timezone, defaultCollapsed = false }: { data: HomeChanges | undefined; timezone: string | undefined; defaultCollapsed?: boolean }) {
   const { t } = useTranslation('home');
   const summary = useHomeChangesSummary(7, timezone, true);
   const missingApi = summary.error instanceof ApiError && summary.error.status === 404;
@@ -272,7 +272,7 @@ function ChangesTrend({ data, timezone }: { data: HomeChanges | undefined; timez
   if (summary.isError && !missingApi && !summary.data) return null;
   return (
     <div className="border-b border-line px-4 py-2.5">
-      <InteractiveChartFrame title={t('charts.changesTrend')} collapsible showTableToggle={false}>
+      <InteractiveChartFrame title={t('charts.changesTrend')} collapsible defaultCollapsed={defaultCollapsed} showTableToggle={false}>
         {summary.isPending && !summary.data ? (
           <ChartSkeleton variant="bar" height={165} />
         ) : missingApi && !fallback ? (
@@ -298,7 +298,7 @@ function ChangesTrend({ data, timezone }: { data: HomeChanges | undefined; timez
 }
 
 /** The change feed: the site's on the home page, one machine's on its page (`here` is that page, `hint` what the feed covers). */
-export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, here, limit = folded, showTrend = false }: {
+export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, here, limit = folded, showTrend = false, defaultTrendCollapsed }: {
   query: UseQueryResult<HomeChanges>;
   scrollHeight?: PanelHeight;
   scrollAt?: PanelHeightBreak;
@@ -307,6 +307,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
   here?: string;
   limit?: number;
   showTrend?: boolean;
+  defaultTrendCollapsed?: boolean;
 }) {
   const { t } = useTranslation('home');
   const timezone = useTimezone();
@@ -332,7 +333,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
       ) : undefined}
       className={className}
     >
-      {showTrend && <ChangesTrend data={data} timezone={timezone} />}
+      {showTrend && <ChangesTrend data={data} timezone={timezone} defaultCollapsed={defaultTrendCollapsed ?? scrollHeight === 'fill'} />}
       {items ? (
         rows.length === 0 ? (
           failed.length > 0 || query.isError ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <p role="status" className="px-4 py-4 text-[13px] text-muted">{t('changes.none')}</p>
