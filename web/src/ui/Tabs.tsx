@@ -9,6 +9,7 @@ export const Tabs = Primitive.Root;
 export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primitive.List>>(
   function TabsList({ className, style, onScroll, children, ...props }, forwardedRef) {
     const innerRef = useRef<HTMLDivElement | null>(null);
+    const rafRef = useRef<number | null>(null);
     const indicator = useActiveIndicator(innerRef, '[role="tab"][data-state="active"]', props['aria-label']);
     const [fadeEdges, setFadeEdges] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
@@ -20,17 +21,38 @@ export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primiti
       setFadeEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
     }, []);
 
+    const scheduleFade = useCallback(() => {
+      if (rafRef.current !== null) return;
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        updateFade();
+      });
+    }, [updateFade]);
+
     useEffect(() => {
-      updateFade();
-    });
+      scheduleFade();
+    }, [children, scheduleFade]);
 
     useEffect(() => {
       const el = innerRef.current;
-      if (!el || typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(updateFade);
+      if (!el || typeof ResizeObserver === 'undefined') {
+        return () => {
+          if (rafRef.current !== null) {
+            window.cancelAnimationFrame(rafRef.current);
+            rafRef.current = null;
+          }
+        };
+      }
+      const observer = new ResizeObserver(scheduleFade);
       observer.observe(el);
-      return () => observer.disconnect();
-    }, [updateFade]);
+      return () => {
+        observer.disconnect();
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      };
+    }, [scheduleFade]);
 
     const fade = 28;
     const maskGradient =
@@ -55,7 +77,7 @@ export const TabsList = forwardRef<HTMLDivElement, ComponentProps<typeof Primiti
           else if (forwardedRef) forwardedRef.current = node;
         }}
         onScroll={event => {
-          updateFade();
+          scheduleFade();
           onScroll?.(event);
         }}
         style={mergedStyle}

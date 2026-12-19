@@ -326,7 +326,7 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 				s.fail(w, r, err)
 				return
 			}
-			index := strings.Replace(string(data), `<html lang="zh-CN">`, `<html lang="`+lang+`">`, 1)
+			index := strings.Replace(string(data), `lang="zh-CN"`, `lang="`+lang+`"`, 1)
 			http.ServeContent(w, r, name, time.Time{}, strings.NewReader(index))
 			return
 		}

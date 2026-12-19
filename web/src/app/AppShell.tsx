@@ -51,15 +51,13 @@ import {
   type NavGroupKey,
   type NavItem,
 } from './nav';
-import { countTotalOf, useNavCounts, type NavCountEntry } from './navApi';
+import { type NavCountEntry, useNavCounts } from './navApi';
 import { preloadRoute } from './pages';
 import { PicusMark } from './PicusMark';
 import {
   foldShortcut,
   isMac,
-  navGroups,
   sidebarFold,
-  useExpandedGroups,
   useFoldShortcut,
   useSidebarFolded,
 } from './sidebarFold';
@@ -99,19 +97,16 @@ function resolveItemBadge(
     const down = counts.down ?? 0;
     const affected = counts.affected ?? 0;
     const abnormal = down + affected;
-    if (abnormal > 0) return { count: abnormal, tone: down > 0 ? 'bad' : 'warn' };
-    const total = counts.total ?? 0;
-    return total > 0 ? { count: total, tone: 'muted' } : null;
+    return abnormal > 0 ? { count: abnormal, tone: down > 0 ? 'bad' : 'warn' } : null;
   }
   if (item.key === 'security') {
     const highRisk = counts.high_risk ?? 0;
     if (highRisk > 0) return { count: highRisk, tone: 'bad' };
     const total = counts.total ?? 0;
-    return total > 0 ? { count: total, tone: 'muted' } : null;
+    return total > 0 ? { count: total, tone: 'warn' } : null;
   }
 
-  const total = countTotalOf(item.key, entry);
-  return total ? { count: total, tone: 'muted' } : null;
+  return null;
 }
 
 function resolveGroupAttention(
@@ -125,8 +120,11 @@ function resolveGroupAttention(
     if (child.key === 'services') {
       const abnormal = (entry.counts.down ?? 0) + (entry.counts.affected ?? 0);
       if (abnormal > 0) return { count: abnormal, tone: (entry.counts.down ?? 0) > 0 ? 'bad' : 'warn' };
-    } else if (child.key === 'security' && (entry.counts.high_risk ?? 0) > 0) {
-      return { count: entry.counts.high_risk!, tone: 'bad' };
+    } else if (child.key === 'security') {
+      const highRisk = entry.counts.high_risk ?? 0;
+      if (highRisk > 0) return { count: highRisk, tone: 'bad' };
+      const total = entry.counts.total ?? 0;
+      if (total > 0) return { count: total, tone: 'warn' };
     } else if (child.key === 'approvals' && (entry.counts.total ?? 0) > 0) {
       return { count: entry.counts.total!, tone: 'accent' };
     }
@@ -176,7 +174,7 @@ function NavEntry({ item, folded, entry, compact = false }: {
       >
         <item.icon size={compact ? 15 : 17} strokeWidth={1.8} aria-hidden />
         <span className="nav-copy truncate">{label}</span>
-        <BadgeView key={item.key === 'devices' ? badge?.count : undefined} badge={badge} folded={folded} />
+        <BadgeView badge={badge} folded={folded} />
       </Link>
     </Tooltip>
   );
@@ -201,7 +199,7 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   const isAssistant = item.group === 'assistant';
   const visibleChildren = (item.children ?? []).filter(child => canAccessItem(child, user.role));
   const sidebarChildren = visibleChildren.filter(child => !child.sidebarHidden);
-  const conversations = useConversations(5, isAssistant);
+  const conversations = useConversations(3, isAssistant);
   const label = t(item.labelKey);
   const inGroup = matchesNavPath(item, pathname) || visibleChildren.some(child => matchesNavPath(child, pathname));
   const current = pathname === item.path;
@@ -213,7 +211,7 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
   const children = (
     <div className="nav-children">
       {isAssistant ? <>
-        {(conversations.data?.items ?? []).map(conv => {
+        {(conversations.data?.items ?? []).slice(0, 3).map(conv => {
           const convPath = `/assistant/${conv.id}`;
           return (
             <NavLink
@@ -239,9 +237,6 @@ function GroupNavEntry({ item, user, folded, expanded, countsMap, onToggle }: {
         >
           <List size={15} aria-hidden />
           <span className="truncate">{t('navGroup.allConversations')}</span>
-          {(conversations.data?.total ?? 0) > 0 && (
-            <span className="nav-count">{conversations.data?.total}</span>
-          )}
         </Link>
       </> : sidebarChildren.map(child => (
         <NavEntry key={child.key} item={child} folded={false} entry={countsMap[child.key]} compact />
@@ -345,16 +340,29 @@ function SidebarHead({ foldable, folded }: { foldable: boolean; folded: boolean 
   );
 }
 
-function SidebarContent({ user, foldable = false }: { user: User; foldable?: boolean }) {
+const passwordNoticeDismissKey = (userId: number) => `picus.initialPasswordNotice.dismissed:${userId}`;
+
+function isPasswordNoticeDismissed(userId: number): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(passwordNoticeDismissKey(userId)) === '1';
+  } catch (error) {
+    console.warn('Unable to read initial password notice state', error);
+    return false;
+  }
+}
+
+function SidebarContent({ user, foldable = false, showPasswordDot = false }: { user: User; foldable?: boolean; showPasswordDot?: boolean }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const info = useSystemInfo();
   const logout = useLogout();
   const countsQuery = useNavCounts();
-  const expandedGroups = useExpandedGroups();
   const activeGroup = groupOfPath(pathname);
-  const activeExpanded = activeGroup && expandedGroups[activeGroup];
+  // Default to accordion expansion for the active route group, keeping manual toggles as overrides.
+  const [groupOverrides, setGroupOverrides] = useState<Partial<Record<NavGroupKey, boolean>>>({});
+  const isGroupExpanded = (group: NavGroupKey) => groupOverrides[group] ?? group === activeGroup;
+  const activeExpanded = activeGroup ? isGroupExpanded(activeGroup) : false;
   const scrollRef = useRef<HTMLDivElement>(null);
   const folded = useSidebarFolded() && foldable;
   const role = t(`roles.${user.role}`);
@@ -362,8 +370,21 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
   const countsMap = countsQuery.data?.items ?? {};
 
   useEffect(() => {
-    if (activeGroup) navGroups.ensureExpanded(activeGroup);
-  }, [pathname, activeGroup]);
+    if (!activeGroup) return;
+    setGroupOverrides(prev => {
+      if (prev[activeGroup] !== false) return prev;
+      const next = { ...prev };
+      delete next[activeGroup];
+      return next;
+    });
+  }, [activeGroup]);
+
+  const toggleGroup = (group: NavGroupKey) => {
+    setGroupOverrides(prev => {
+      const current = prev[group] ?? group === activeGroup;
+      return { ...prev, [group]: !current };
+    });
+  };
 
   useEffect(() => {
     const root = scrollRef.current;
@@ -392,8 +413,8 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
             {item.key === 'observe' && <h2>{t('nav.tools')}</h2>}
             {item.group ? (
               <GroupNavEntry item={item} user={user} folded={folded}
-                expanded={expandedGroups[item.group]} countsMap={countsMap}
-                onToggle={() => navGroups.toggle(item.group as NavGroupKey)} />
+                expanded={isGroupExpanded(item.group)} countsMap={countsMap}
+                onToggle={() => toggleGroup(item.group as NavGroupKey)} />
             ) : (
               <NavEntry item={item} folded={folded} entry={countsMap[item.key]} />
             )}
@@ -404,8 +425,20 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
         <NavEntry item={settingsNavItem} folded={folded} entry={countsMap[settingsNavItem.key]} />
         <DropdownMenu>
           <Tooltip side="right" sideOffset={14} disabled={!folded} content={name}>
-            <DropdownMenuTrigger aria-label={t('userMenu.label')} className="nav-profile">
-              <Monogram name={name} round className="!size-8" />
+            <DropdownMenuTrigger
+              aria-label={showPasswordDot ? `${t('userMenu.label')} (${t('initialPasswordBanner.text')})` : t('userMenu.label')}
+              className="nav-profile"
+            >
+              <span className="relative shrink-0">
+                <Monogram name={name} round className="!size-8" />
+                {showPasswordDot && (
+                  <span
+                    title={t('initialPasswordBanner.text')}
+                    aria-hidden
+                    className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-warn ring-2 ring-sidebar"
+                  />
+                )}
+              </span>
               <span className="nav-copy min-w-0 flex-1 text-left">
                 <strong className="block truncate">{name}</strong>
                 <span className="block truncate text-xs text-dim">{role}</span>
@@ -445,7 +478,7 @@ function SidebarContent({ user, foldable = false }: { user: User; foldable?: boo
 /**
  * The sidebar on a narrow window: a top bar with the menu button, quick search button, and drawer sidebar.
  */
-function NarrowBar({ user }: { user: User }) {
+function NarrowBar({ user, showPasswordDot }: { user: User; showPasswordDot: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
@@ -499,7 +532,7 @@ function NarrowBar({ user }: { user: User }) {
         >
           <Dialog.Title className="sr-only">{t('nav.label')}</Dialog.Title>
           <nav aria-label={t('nav.label')} className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent user={user} />
+            <SidebarContent user={user} showPasswordDot={showPasswordDot} />
           </nav>
         </Dialog.Content>
       </Dialog.Portal>
@@ -509,7 +542,7 @@ function NarrowBar({ user }: { user: User }) {
 
 /** The console frame: the sidebar (or its folded rail) on the left, the current page in the middle, the assistant drawer on the right when open. */
 export function AppShell({ user }: { user: User }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation(['common', 'ui']);
   const site = useSystemInfo().data?.site.name.trim();
   const narrow = useNarrow();
   const folded = useSidebarFolded();
@@ -518,6 +551,20 @@ export function AppShell({ user }: { user: User }) {
   const section = pathname.split('/')[1];
   const reportDetail = Boolean(matchPath('/reports/:id', pathname) || matchPath('/reports/:id/v/:version', pathname));
   const content = useRef<HTMLElement>(null);
+  const [passwordNoticeDismissed, setPasswordNoticeDismissed] = useState(() => isPasswordNoticeDismissed(user.id));
+  useEffect(() => {
+    setPasswordNoticeDismissed(isPasswordNoticeDismissed(user.id));
+  }, [user.id]);
+  const dismissPasswordNotice = () => {
+    setPasswordNoticeDismissed(true);
+    try {
+      sessionStorage.setItem(passwordNoticeDismissKey(user.id), '1');
+    } catch (error) {
+      console.warn('Unable to persist initial password notice dismissal', error);
+    }
+  };
+  const showPasswordBanner = Boolean(user.initial_password && !passwordNoticeDismissed);
+  const showPasswordDot = Boolean(user.initial_password && passwordNoticeDismissed);
   // Skill URLs select a drawer over the same list. Keep the trigger in view on return,
   // and avoid restarting the page transition when only the skill drawer state changes.
   const routeKey = section === 'skills' ? '/skills' : pathname;
@@ -549,28 +596,36 @@ export function AppShell({ user }: { user: User }) {
     <div className={`shell-enter flex ${reportDetail ? 'min-h-full print:block' : 'h-full'}`}>
       {!narrow && (
         <nav aria-label={t('nav.label')} data-folded={folded || undefined} className={`workspace-nav ${reportDetail ? 'sticky top-0 h-dvh self-start print:hidden' : ''}`}>
-          <SidebarContent user={user} foldable />
+          <SidebarContent user={user} foldable showPasswordDot={showPasswordDot} />
         </nav>
       )}
       <div className={`flex min-w-0 flex-1 flex-col ${reportDetail ? 'print:block' : ''}`}>
-        {narrow && <NarrowBar user={user} />}
+        {narrow && <NarrowBar user={user} showPasswordDot={showPasswordDot} />}
         {site && (
           <div className="flex shrink-0 items-center gap-2 bg-accent-soft px-(--page-gutter) py-1.5 text-[13px] font-semibold leading-5 text-accent-text print:hidden">
             <MapPin size={15} aria-hidden className="shrink-0" />
             <span className="truncate" title={site}>{site}</span>
           </div>
         )}
-        {user.initial_password && (
+        {showPasswordBanner && (
           <div role="status" className="nav-password-notice print:hidden">
             <TriangleAlert size={14} aria-hidden className="shrink-0 text-warn" />
-            <span className="text-warn">{t('initialPasswordBanner.text')}</span>
-            <Link to="/settings/account" className="font-semibold underline underline-offset-4 hover:text-fg">
+            <span>{t('initialPasswordBanner.text')}</span>
+            <Link to="/settings/account" className="font-semibold text-fg underline underline-offset-4 hover:text-accent-text">
               {t('initialPasswordBanner.action')}
             </Link>
+            <button
+              type="button"
+              onClick={dismissPasswordNotice}
+              aria-label={t('ui:dialog.close')}
+              className="ui-dismiss ml-auto !size-6 text-muted hover:text-fg"
+            >
+              <X size={14} aria-hidden />
+            </button>
           </div>
         )}
-        {/* The gutter is kept, so a page that scrolls and one that does not are laid out to the same width. */}
-        <main ref={content} className={reportDetail ? 'app-page-stage min-w-0 flex-1' : 'app-page-stage min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]'}>
+        {/* Keep the desktop gutter stable so scrolling and non-scrolling pages share one content width. */}
+        <main ref={content} className={reportDetail ? 'app-page-stage min-w-0 flex-1' : 'app-page-stage ui-scroll min-h-0 min-w-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable]'}>
           <div key={routeKey} className={reportDetail ? 'page-enter print:animate-none' : 'page-enter h-full'}>
             <ErrorBoundary resetKey={resetKey}>
               <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>

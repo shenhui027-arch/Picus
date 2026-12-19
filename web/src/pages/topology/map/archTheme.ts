@@ -134,6 +134,13 @@ const SCREEN_PALETTE: ArchThemePalette = {
   fontMono: 'var(--font-mono)',
 };
 
+function hexAlpha(hex: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return hex;
+  const value = parseInt(match[1], 16);
+  return `rgba(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255},${alpha})`;
+}
+
 // Standalone SVGs have no stylesheet. Use the exact component palette as concrete values.
 function exportPalette(mode: 'light' | 'dark'): ArchThemePalette {
   const theme = getExportChartTheme(mode);
@@ -147,7 +154,7 @@ function exportPalette(mode: 'light' | 'dark'): ArchThemePalette {
   }
   return {
     bg: theme.bg, bandLine: theme.line, card: t.card, cardLine: t['card-line'],
-    cardHighlight: mode === 'dark' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.9)',
+    cardHighlight: mode === 'dark' ? hexAlpha(theme.text, 0.045) : hexAlpha(theme.panel, 0.9),
     frame: t.frame, frameLine: t['frame-line'], chipBg: t.card, chipLine: t['card-line'],
     fg: theme.text, muted: theme.muted, dim: theme.dim, sub: t.sub,
     edge: t.edge, edgeWeak: t['edge-weak'], edgeStrong: t['edge-strong'],

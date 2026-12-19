@@ -59,6 +59,8 @@ html.report-print-active body {
   --rpt-bad: var(--picus-bad);
   --rpt-info: var(--picus-info);
   --rpt-warn-soft: var(--picus-warn-soft);
+  --rpt-dark-warn: var(--picus-plot-warn);
+  --rpt-dark-warn-text: color-mix(in srgb, var(--picus-plot-warn) 58%, var(--rpt-dark-fg));
 
   /* 16:9 Deck geometry (1280x720, 12 cols / 24 gutter) */
   --rpt-deck-w: 1280px;
@@ -1188,13 +1190,13 @@ html.report-print-active body {
 .report-deck-ai-banner.is-dark {
   display: inline-flex;
   padding: 6px var(--rpt-s12);
-  border-left: 4px solid #FBBF24;
-  background: rgba(251, 191, 36, 0.12);
-  color: #FDE68A;
+  border: 1px solid color-mix(in srgb, var(--rpt-dark-warn) 42%, transparent);
+  background: color-mix(in srgb, var(--rpt-dark-warn) 12%, transparent);
+  color: var(--rpt-dark-warn-text);
   font-size: 14px;
   line-height: var(--rpt-s20);
   font-weight: 600;
-  border-radius: 0 4px 4px 0;
+  border-radius: 4px;
 }
 
 .report-deck-cover-meta {
@@ -1340,7 +1342,7 @@ html.report-print-active body {
 }
 
 .report-deck-closing-notice {
-  color: #FDE68A;
+  color: var(--rpt-dark-warn-text);
   font-weight: 600;
 }
 

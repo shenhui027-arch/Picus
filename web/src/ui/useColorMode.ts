@@ -5,17 +5,31 @@ import { useSyncExternalStore } from 'react';
 const listeners = new Set<() => void>();
 let observer: MutationObserver | undefined;
 
+function onStorage(event: StorageEvent) {
+  if (event.key !== 'picus.theme' && event.key !== null) return;
+  const next = event.newValue === 'light' || event.newValue === 'dark'
+    ? event.newValue
+    : window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  if (document.documentElement.dataset.theme !== next) {
+    document.documentElement.dataset.theme = next;
+    return;
+  }
+  for (const listener of listeners) listener();
+}
+
 function subscribe(notify: () => void) {
   listeners.add(notify);
   if (!observer) {
     observer = new MutationObserver(() => { for (const listener of listeners) listener(); });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style', 'class'] });
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
   }
   return () => {
     listeners.delete(notify);
     if (!listeners.size) {
       observer?.disconnect();
       observer = undefined;
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
     }
   };
 }

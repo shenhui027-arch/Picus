@@ -119,7 +119,10 @@
   --breakpoint-dock: 1280px;
 }
 
-.report-theme-light, html[data-theme='light'] { color-scheme: light; }
+.report-theme-light, html[data-theme='light'] {
+  color-scheme: light;
+  --panel-shadow: 0 1px 2px rgb(16 17 23 / 4%), inset 0 1px 0 rgb(255 255 255 / 80%);
+}
 
 :root {
   color-scheme: dark;
@@ -127,7 +130,8 @@
   --page-gap: 12px;
   --page-inset: 14px;
   --panel-gutter: 12px;
-  --radius-panel: 6px;
+  --radius-panel: 8px;
+  --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 3px rgb(0 0 0 / 28%);
   --control-height: 32px;
   --row-height: 36px;
   --motion-fast: var(--picus-fast);
@@ -278,6 +282,7 @@ body {
     border-radius: var(--radius-panel);
     border: 1px solid var(--color-line);
     background: var(--color-panel);
+    box-shadow: var(--panel-shadow);
   }
 
   .ui-panel-heading {
@@ -620,7 +625,6 @@ body {
   .ui-skeleton {
     background: linear-gradient(100deg, var(--color-panel-2) 40%, color-mix(in srgb, var(--color-line-strong) 45%, var(--color-panel-2)) 50%, var(--color-panel-2) 60%) var(--color-panel-2);
     background-size: 200% 100%;
-    background-attachment: fixed;
   }
 }
 
@@ -799,6 +803,10 @@ body {
 .ui-scroll {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-line-strong) 65%, transparent) transparent;
+}
+.ui-scroll:hover,
+.ui-scroll:focus-within {
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 .ui-scroll::-webkit-scrollbar {
   width: 5px;

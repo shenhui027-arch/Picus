@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cx } from './cx';
 
-/** `fill`: on a wide screen the panel takes its cell's height (a one-screen overview); below that it is capped like `md`. */
+/** `fill`: on `md` and up the panel takes its cell's height (matching `PinnedPage`); below that it is capped at 360px. */
 export type PanelHeight = 'xs' | 'sm' | 'md' | 'lg' | 'fill';
 export type PanelHeightBreak = 'always' | 'sm' | 'md' | 'lg' | 'xl' | 'cq-md' | 'cq-lg' | 'max';
 
@@ -50,7 +50,7 @@ const heightClasses: Record<Exclude<PanelHeight, 'fill'>, Record<PanelHeightBrea
 
 /** Returns static Tailwind classes for a fixed-height or max-height scrollable panel tier. */
 export function panelHeightClass(height: PanelHeight, at: PanelHeightBreak = 'always'): string {
-  if (height === 'fill') return 'max-h-[360px] xl:h-full xl:max-h-none';
+  if (height === 'fill') return 'max-h-[360px] md:h-full md:max-h-none';
   return heightClasses[height][at];
 }
 
@@ -77,6 +77,7 @@ export function ScrollFade({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
@@ -84,29 +85,52 @@ export function ScrollFade({
     const el = scrollerRef.current;
     if (!el) return;
     const range = el.scrollHeight - el.clientHeight;
-    setOverflows(range > 0);
-    setHasMoreBelow(range - el.scrollTop > 4);
+    const nextOverflows = range > 0;
+    const nextHasMore = range - el.scrollTop > 4;
+    setOverflows(prev => (prev === nextOverflows ? prev : nextOverflows));
+    setHasMoreBelow(prev => (prev === nextHasMore ? prev : nextHasMore));
   }, []);
 
+  const scheduleCheck = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      checkOverflow();
+    });
+  }, [checkOverflow]);
+
   useEffect(() => {
-    checkOverflow();
-  });
+    scheduleCheck();
+  }, [children, scheduleCheck]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     const content = contentRef.current;
-    if (!scroller || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(checkOverflow);
+    if (!scroller || typeof ResizeObserver === 'undefined') {
+      return () => {
+        if (rafRef.current !== null) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      };
+    }
+    const observer = new ResizeObserver(scheduleCheck);
     observer.observe(scroller);
     if (content) observer.observe(content);
-    return () => observer.disconnect();
-  }, [checkOverflow]);
+    return () => {
+      observer.disconnect();
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [scheduleCheck]);
 
   return (
     <div className={cx('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)}>
       <div
         ref={scrollerRef}
-        onScroll={checkOverflow}
+        onScroll={scheduleCheck}
         className={cx('ui-scroll flex min-h-0 flex-1 flex-col overflow-y-auto', surface === 'panel' && overflows && 'overscroll-y-contain')}
       >
         <div ref={contentRef} className={cx('flex min-h-full flex-col', contentClassName)}>
