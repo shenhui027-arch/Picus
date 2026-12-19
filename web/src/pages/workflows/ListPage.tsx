@@ -419,7 +419,12 @@ export function ListPage() {
               <PresetBriefCards onEnableExisting={confirmEnable} />
             </section>
           )}
-          {canOperate && <TemplateCards />}
+          {canOperate && (
+            <section className="space-y-3 border-t border-panel-2 pt-4">
+              <h2 className="m-0 text-sm font-semibold text-fg">{t('templates.fromExample')}</h2>
+              <TemplateCards />
+            </section>
+          )}
         </div>
       )}
       {items.length > 0 && (
