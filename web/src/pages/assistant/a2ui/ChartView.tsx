@@ -13,7 +13,7 @@ import { tableSelectionLimit } from './tableRows';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
 import { ChartDataTable } from '../../reports/blocks/chart/ChartDataTable';
-import { ChartSkeleton } from '../../../ui/ChartSkeleton';
+import { ChartSkeleton } from '../../../ui/chart/ChartSkeleton';
 import type { ChartBlockData, ChartKind, ChartPoint, ChartSankeyLink, ResolvedField } from '../../reports/types';
 import type { RangeSeries } from '../../telemetry/metricsApi';
 

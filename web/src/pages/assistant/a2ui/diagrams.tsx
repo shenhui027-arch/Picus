@@ -5,7 +5,7 @@ import {
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ChartSkeleton } from '../../../ui/ChartSkeleton';
+import { ChartSkeleton } from '../../../ui/chart/ChartSkeleton';
 import { catalogEntry, useCatalog } from '../../topology/catalog';
 import { formatCompactMs, formatCompactRps } from '../../topology/format';
 import { iconForKey } from '../../topology/icons';
