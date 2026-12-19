@@ -7,7 +7,7 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { DetailGrid, FactList } from '../../../packages/ui/src/detail.js';
-import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, StaleStrip, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
+import { AskAssistant, Badge, Button, buttonClass, EmptyState, InfoTip, Page, Panel, Popover, PopoverContent, PopoverTrigger, SearchBox, StaleStrip, StatusDot, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '../../ui';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { HomePanel } from '../home/parts';
 import { RestartsPanel } from '../restarts/RestartsPanel';
@@ -27,6 +27,7 @@ import { FlamegraphPanel } from '../telemetry/FlamegraphPanel';
 import { metricsHref, observationWindow, scopedLogsHref, serviceCallsQuery, tracesHref } from '../telemetry/links';
 import { serviceContext, serviceTopologyHref } from '../telemetry/serviceContext';
 import { reasonText } from '../topology/format';
+import { statusTone } from '../topology/labels';
 import { ResourceTrends } from '../topology/ResourceTrends';
 import { useService, useServiceChanges, type AssetRelation, type ServiceDetail as Service } from './api';
 import { AssetHeader, Crumbs, JumpLink, Missing, NodeStatus, ObservedTime, Rows, sourceText, TypeChip } from './blocks';
@@ -88,7 +89,6 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
   service: Service; now: string; coverage?: ApmCoverage; coverageError: Error | null; retry: () => void;
 }) {
   const { t } = useTranslation(['devices', 'topology', 'telemetry']);
-  const [params] = useSearchParams();
   const sources = (service.sources ?? []).map(sourceText);
   const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
   return (
@@ -98,14 +98,6 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
           label: t('service.status'), fullWidth: true,
           value: <NodeStatus status={service.status} />,
           note: service.reason && (callerOnly ? t('service.callerOnly') : reasonText(service.reason)),
-        },
-        { label: t('service.namespace'), value: service.namespace || null },
-        { label: t('service.environment'), value: service.environment || null },
-        {
-          label: t('service.application'),
-          value: service.application && (
-            <Link to={serviceTopologyHref(service.application.id, params)} className="motion-fast font-mono text-xs text-accent-fg transition-colors hover:text-accent-text">{service.application.name}</Link>
-          ),
         },
         { label: t('middleware.columns.sources'), value: sources.length ? sources.join(t('topology:list.separator')) : null },
         {
@@ -154,13 +146,84 @@ function RelationRow({ relation }: { relation: AssetRelation }) {
   );
 }
 
-function RunsOn({ service }: { service: Service }) {
+function relationRank(relation: AssetRelation): number {
+  const { status } = relation.node;
+  if (status === 'bad') return 0;
+  if (status === 'warn') return 1;
+  if (relation.stale || relation.node.stale) return 2;
+  if (status === 'offline') return 3;
+  if (status === 'unknown') return 4;
+  if (status === 'idle') return 5;
+  return 6;
+}
+
+function RunsOnInline({ items }: { items: AssetRelation[] }) {
   const { t } = useTranslation('devices');
-  const items = [...(service.hosts ?? []), ...(service.workloads ?? [])];
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState('');
+  const sorted = useMemo(() => [...items].sort((a, b) => relationRank(a) - relationRank(b)), [items]);
+  const needle = search.trim().toLowerCase();
+  const filtered = useMemo(
+    () => (needle ? sorted.filter(item => item.node.name.toLowerCase().includes(needle)) : sorted),
+    [sorted, needle],
+  );
+  if (sorted.length === 0) {
+    return (
+      <Tooltip content={t('service.noHost')}>
+        <span className="cursor-default text-muted">{t('middleware.noHost')}</span>
+      </Tooltip>
+    );
+  }
+  const shown = sorted.slice(0, 2);
+  const rest = sorted.length - shown.length;
   return (
-    <HomePanel title={t('service.runsOn')} count={items.length}>
-      {items.length === 0 ? <Missing>{t('service.noHost')}</Missing> : <ul>{items.map(item => <RelationRow key={item.node.id} relation={item} />)}</ul>}
-    </HomePanel>
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+      {shown.map(relation => {
+        const { node } = relation;
+        const stale = relation.stale || node.stale;
+        const tip = stale ? `${node.name} · ${t('middleware.stale')}` : node.name;
+        return (
+          <Tooltip key={node.id} content={tip}>
+            <Link
+              to={nodeHref(node, params)}
+              className="motion-fast inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel px-2 py-0.5 text-xs transition-colors hover:border-line-strong hover:bg-panel-2"
+            >
+              <StatusDot tone={statusTone[node.status]} size="xs" />
+              <span className="max-w-[180px] truncate font-mono text-xs text-fg">{node.name}</span>
+              {stale && <span aria-label={t('middleware.stale')} className="size-1.5 shrink-0 rounded-full bg-warn" />}
+            </Link>
+          </Tooltip>
+        );
+      })}
+      {rest > 0 && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="motion-fast inline-flex items-center rounded-md border border-line bg-panel px-1.5 py-0.5 font-mono text-xs text-muted transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
+            >
+              +{rest}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[min(22rem,calc(100vw-2rem))] p-0">
+            {sorted.length > 8 && (
+              <div className="border-b border-line p-2">
+                <SearchBox
+                  value={search}
+                  onChange={setSearch}
+                  label={t('history.search')}
+                  placeholder={t('history.search')}
+                  className="w-full"
+                />
+              </div>
+            )}
+            <ul className="ui-scroll max-h-[280px] overflow-y-auto">
+              {filtered.map(item => <RelationRow key={item.node.id} relation={item} />)}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      )}
+    </span>
   );
 }
 
@@ -174,7 +237,7 @@ function Changes({ id }: { id: number }) {
       </HomePanel>
     );
   }
-  return <ChangesPanel query={changes} hint={t('service.changesHint')} />;
+  return <ChangesPanel query={changes} hint={t('service.changesHint')} scrollHeight="md" scrollAt="max" />;
 }
 
 function Jumps({ service }: { service: Service }) {
@@ -283,6 +346,18 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
   const coverage = coverageQuery.isError ? undefined : coverageQuery.data;
   const isEbpf = hasEbpfInstrumentation(coverage?.instrumentation);
+  const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
+  const statusReason = service.reason ? (callerOnly ? t('service.callerOnly') : reasonText(service.reason)) : undefined;
+  const runsOnItems = useMemo(() => [...(service.hosts ?? []), ...(service.workloads ?? [])], [service.hosts, service.workloads]);
+  const headerFacts = [
+    { label: t('service.runsOn'), value: <RunsOnInline items={runsOnItems} /> },
+    ...(service.application ? [{
+      label: t('service.application'),
+      value: <Link to={serviceTopologyHref(service.application.id, params)} className="motion-fast font-mono text-xs text-accent-fg transition-colors hover:text-accent-text">{service.application.name}</Link>,
+    }] : []),
+    ...(service.namespace ? [{ label: t('service.namespace'), value: service.namespace }] : []),
+    ...(service.environment ? [{ label: t('service.environment'), value: service.environment }] : []),
+  ];
 
   const subject = { kind: 'service' as const, id: service.name, name: service.name, range: rangeToIso(range) };
   usePageSubject(subject);
@@ -310,7 +385,13 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             <TypeChip node={service} />
             <span className="inline-flex items-center gap-1.5">
               <span className="text-xs text-muted @max-[480px]:sr-only">{t('service.apm.currentStatus')}</span>
-              <NodeStatus status={service.status} />
+              {statusReason ? (
+                <Tooltip content={statusReason}>
+                  <span className="inline-flex"><NodeStatus status={service.status} /></span>
+                </Tooltip>
+              ) : (
+                <NodeStatus status={service.status} />
+              )}
             </span>
             {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
             {isEbpf && (
@@ -332,10 +413,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             <AskAssistant subject={subject} />
           </>
         }
-        metadata={<FactList layout="inline" facts={[
-          { label: t('service.namespace'), value: service.namespace || t('values.noData') },
-          { label: t('service.environment'), value: service.environment || t('values.noData') },
-        ]} />}
+        metadata={<FactList layout="inline" className="min-w-0 max-w-full" facts={headerFacts} />}
         actions={
           <>
             <TimeRangePicker seconds={seconds} onChange={handleRangeChange} fixed={zoomRange} />
@@ -380,8 +458,8 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
-          <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
           <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} latencyQuery={sharedLatencyQuery} />
+          <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
 
           <TopEndpointsPair
             selector={selector}
@@ -397,16 +475,15 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             }}
           />
 
-          <div className="grid items-start gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(320px,34%)]">
+          <div className="grid items-start gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(340px,40%)]">
+            <div className="flex min-w-0 flex-col gap-4">
+              <RelatedIncidents path={`services/${service.id}`} scope="service" />
+              <Changes id={service.id} />
+            </div>
             <div className="flex min-w-0 flex-col gap-4">
               <ServiceMetadata service={service} now={now} coverage={coverage} coverageError={coverageQuery.error}
                 retry={() => void coverageQuery.refetch()} />
-              <RunsOn service={service} />
-            </div>
-            <div className="flex min-w-0 flex-col gap-4">
-              <RelatedIncidents path={`services/${service.id}`} scope="service" />
               <RestartsPanel scope={{ nodeIds: [service.id, ...(service.workloads ?? []).map(item => item.node.id)] }} />
-              <Changes id={service.id} />
             </div>
           </div>
         </TabsContent>

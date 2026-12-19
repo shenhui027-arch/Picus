@@ -260,13 +260,13 @@ function DeployViewPane({
   }, [selectedId, scopedMap, selectedCompKey]);
 
   return (
-    <section aria-label={t('deploy.label')} className="flex min-h-[420px] min-w-0 flex-1 flex-col lg:min-h-0">
+    <section aria-label={t('deploy.label')} className="flex min-w-0 flex-1 flex-col lg:min-h-0">
       {scopedMap && mapQuery.isError && (
         <div className="px-4 pt-3 md:px-7">
           <WarningBanner title={t('state.refreshFailed')}>{mapQuery.error.message}</WarningBanner>
         </div>
       )}
-      <div className="relative min-h-[420px] flex-1 lg:min-h-0">
+      <div className={`relative flex-1 lg:min-h-0 ${mapQuery.isPending ? 'min-h-[420px]' : ''}`}>
         {mapQuery.isPending && <TopologyCanvasSkeleton label={t('state.loading')} />}
         {mapQuery.isError && !scopedMap && (
           <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void mapQuery.refetch()}>{t('state.retry')}</Button>}>
@@ -282,7 +282,7 @@ function DeployViewPane({
           </EmptyState>
         )}
         {scopedMap && hasContent && (
-          <div className="topo-fade-in absolute inset-0">
+          <div className="topo-fade-in lg:absolute lg:inset-0">
             <DeployView map={scopedMap} selectedKey={effectiveSelectedKey} onSelect={onSelect} />
           </div>
         )}

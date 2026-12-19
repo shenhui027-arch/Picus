@@ -895,7 +895,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
         <>
           {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
-          {ready && <div className={`grid gap-3 ${summaryColumns}`}>
+          {ready && <div className={`grid items-start gap-3 ${summaryColumns}`}>
             <ServiceStats data={data} onPickStatus={toggleStatus} />
             {showComponents && (
               <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} />
@@ -906,6 +906,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             <Panel className="px-4 py-3">
               <InteractiveChartFrame
                 collapsible
+                defaultCollapsed={scatterPoints.length < 3 && (chartView === 'scatter' || namespaceNodes.length === 0)}
                 showTableToggle={false}
                 title={chartView === 'scatter' && scatterPoints.length > 0 ? t('services.stats.scatterTitle') : t('services.stats.namespaceHealth')}
                 extra={scatterPoints.length > 0 && namespaceNodes.length > 0 ? (
@@ -1011,7 +1012,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             <Pagination jump page={data.page} pageSize={data.page_size} total={data.total} onPage={n => update({ page: String(n) })} />
           )}>
             <Table density="compact" busy={services.isPlaceholderData} aria-label={t('services.table.label')} className="w-full table-fixed tabular-nums [overflow-wrap:anywhere] [&_th]:whitespace-nowrap">
-              <THead>
+              <THead className="sticky top-0 z-[1] bg-panel">
                 <Tr>
                   {sortHeader('name', t('services.table.service'), 'text-left')}
                   {sortHeader('status', t('services.table.status'), 'w-[42%] text-center @[380px]:w-36 @[800px]:w-40')}

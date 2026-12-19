@@ -405,11 +405,13 @@ export function TimeSeriesChart({
           </div>
         )}
       </div>
-      <p className="mt-1 h-4 text-[11px] leading-4 tabular-nums text-dim">
-        {hoverX == null ? '' : formatTime(hoverX * 1000, timeZone, 'date')}
-      </p>
+      {hoverX != null && (
+        <p className="mt-1 text-[11px] leading-4 tabular-nums text-dim">
+          {formatTime(hoverX * 1000, timeZone, 'date')}
+        </p>
+      )}
       {legend && (
-        <ul className="flex max-h-[72px] min-h-[36px] flex-wrap content-start items-start gap-x-3 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted">
+        <ul className={`flex max-h-[72px] flex-wrap content-start items-start gap-x-3 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted ${series.length <= 1 ? 'min-h-6' : 'min-h-[36px]'}`}>
           {series.map((s, i) => {
             const value = safeHover === null ? undefined : data[i + 1]?.[safeHover];
             const hidden = hiddenIndices.has(i);

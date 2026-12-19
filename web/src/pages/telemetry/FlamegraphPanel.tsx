@@ -2,7 +2,7 @@ import { Maximize2, RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
-import { Button, Dialog, DialogContent, EmptyState, IconButton, Panel, SearchBox, Segmented, Switch, Tooltip } from '../../ui';
+import { Button, Dialog, DialogContent, EmptyState, IconButton, SearchBox, Segmented, Switch, Tooltip } from '../../ui';
 import type { ApmProfilesResult, ApmServiceSelector } from './apmApi';
 
 interface FlameNode {
@@ -254,57 +254,59 @@ export function FlamegraphPanel({
       {scopeHint && <p className="text-xs text-muted">
         {data.warnings?.includes('profile_labels_unavailable') ? t('apm.warnings.profile_labels_unavailable') : t(`apm.profiling.scope.${scopeHint}`)}
       </p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {profileTypes.length > 1 && (
-          <Segmented
-            value={data.profile_type ?? ''}
-            onChange={id => {
-              setZoom(null);
-              onProfileTypeChange(id);
-            }}
-            label={t('apm.profiling.title')}
-            options={profileTypes.map(id => ({
-              value: id,
-              label: (
-                <Tooltip content={id}>
-                  <span>{id.split(':').slice(0, 2).join(' · ')}</span>
-                </Tooltip>
-              ),
-            }))}
-          />
-        )}
-        {activeRoot && (
-          <>
-            <SearchBox
-              value={search}
-              onChange={setSearch}
-              label={t('apm.profiling.searchPlaceholder')}
-              placeholder={t('apm.profiling.searchPlaceholder')}
-              className="min-w-[200px] flex-1 max-w-xs"
+      {(profileTypes.length > 1 || activeRoot) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {profileTypes.length > 1 && (
+            <Segmented
+              value={data.profile_type ?? ''}
+              onChange={id => {
+                setZoom(null);
+                onProfileTypeChange(id);
+              }}
+              label={t('apm.profiling.title')}
+              options={profileTypes.map(id => ({
+                value: id,
+                label: (
+                  <Tooltip content={id}>
+                    <span>{id.split(':').slice(0, 2).join(' · ')}</span>
+                  </Tooltip>
+                ),
+              }))}
             />
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-              <Switch checked={foldRuntime} onCheckedChange={setFoldRuntime} />
-              <span>{t('apm.profiling.foldRuntime')}</span>
-            </label>
-            {zoomNode && (
-              <Button size="sm" variant="secondary" onClick={() => setZoom(null)}>
-                <RotateCcw size={13} aria-hidden />
-                {t('apm.profiling.resetZoom')}
-              </Button>
-            )}
-            {!fullscreen && (
-              <IconButton label={t('apm.profiling.fullscreen')} onClick={() => setFullscreen(true)} className="ml-auto">
-                <Maximize2 size={14} aria-hidden />
-              </IconButton>
-            )}
-          </>
-        )}
-      </div>
+          )}
+          {activeRoot && (
+            <>
+              <SearchBox
+                value={search}
+                onChange={setSearch}
+                label={t('apm.profiling.searchPlaceholder')}
+                placeholder={t('apm.profiling.searchPlaceholder')}
+                className="min-w-[200px] flex-1 max-w-xs"
+              />
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+                <Switch checked={foldRuntime} onCheckedChange={setFoldRuntime} />
+                <span>{t('apm.profiling.foldRuntime')}</span>
+              </label>
+              {zoomNode && (
+                <Button size="sm" variant="secondary" onClick={() => setZoom(null)}>
+                  <RotateCcw size={13} aria-hidden />
+                  {t('apm.profiling.resetZoom')}
+                </Button>
+              )}
+              {!fullscreen && (
+                <IconButton label={t('apm.profiling.fullscreen')} onClick={() => setFullscreen(true)} className="ml-auto">
+                  <Maximize2 size={14} aria-hidden />
+                </IconButton>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {(!data.has_data || (!root && hotspots.length === 0)) && <EmptyState title={t('apm.profiling.noData')} />}
 
       {activeRoot && root && data.has_data && (
-        <div className="overflow-x-auto rounded-lg border border-line bg-bg p-2">
+        <div className="ui-scroll max-h-[420px] overflow-auto rounded-lg border border-line bg-bg p-2">
           <FlameRow
             node={activeRoot}
             rootTotal={activeRoot.total}
@@ -318,12 +320,13 @@ export function FlamegraphPanel({
       )}
 
       {hotspots.length > 0 && (
-        <Panel title={t('apm.profiling.hotspots')} className="overflow-hidden">
-          <div className="divide-y divide-line">
+        <section className="border-t border-line pt-3" aria-label={t('apm.profiling.hotspots')}>
+          <h3 className="mb-2 text-[13px] font-semibold text-fg">{t('apm.profiling.hotspots')}</h3>
+          <div className="ui-scroll max-h-[360px] divide-y divide-line overflow-y-auto">
             {hotspots.map(spot => {
               const share = total > 0 ? (spot.self / total) * 100 : 0;
               return (
-                <div key={spot.name} className="relative flex items-center justify-between gap-4 px-4 py-2 text-xs">
+                <div key={spot.name} className="relative flex items-center justify-between gap-4 px-2 py-2 text-xs">
                   <div
                     aria-hidden
                     className="pointer-events-none absolute inset-y-0 left-0 bg-accent-soft/60"
@@ -342,7 +345,7 @@ export function FlamegraphPanel({
               );
             })}
           </div>
-        </Panel>
+        </section>
       )}
     </div>
   );

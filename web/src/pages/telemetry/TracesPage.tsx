@@ -635,7 +635,7 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
   }, [onSelect]);
 
   return (
-      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-hidden md:px-7">
+      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-y-auto md:px-7">
         {!listAlone && (
           <div className="min-w-0 shrink-0">
             {isPending ? (
@@ -654,7 +654,7 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
             )}
           </div>
         )}
-        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : 'md:min-h-[240px] md:flex-1 md:shrink'}`}>
+        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel ${listAlone ? 'md:h-full md:flex-1' : 'md:min-h-[180px] md:max-h-full md:shrink'}`}>
           {!listAlone && (
             <div className="flex items-center justify-between gap-2 border-b border-panel-2 px-3 py-2 text-xs text-dim">
               <span className="inline-flex items-center gap-1.5">
@@ -681,7 +681,7 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
               <span />
             </div>
           )}
-          <div className="ui-scroll min-h-0 flex-1 overflow-y-auto">
+          <div className={`ui-scroll min-h-0 flex-1 overflow-y-auto ${listAlone ? 'flex items-center justify-center' : ''}`}>
             {isError && hasData && <StaleStrip onRetry={onRetry} />}
             {isPending ? (
               <TraceListSkeleton />

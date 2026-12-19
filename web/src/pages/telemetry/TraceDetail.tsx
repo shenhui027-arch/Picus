@@ -29,10 +29,9 @@ export function TraceDetailPanel({
   traceId,
   onCompare,
   onClose,
-  fill = false,
 }: {
   traceId: string;
-  /** Stretch to the height it is given, so a short trace still frames the whole pane. */
+  /** Kept for caller compatibility; short traces hug their content height. */
   fill?: boolean;
   onCompare?: (trace: TraceDetail) => void;
   /** Closes the trace; without it the panel has no close button. */
@@ -51,7 +50,7 @@ export function TraceDetailPanel({
 
   if (trace.isPending) {
     return (
-      <Panel className={fill ? 'min-h-full' : ''}>
+      <Panel className="min-h-[320px]">
         <section aria-label={t('traces.detail.label')}>
           <WaterfallSkeleton />
         </section>
@@ -60,7 +59,7 @@ export function TraceDetailPanel({
   }
   if (trace.isError) {
     return (
-      <Panel>
+      <Panel className="min-h-[320px]">
         <section aria-label={t('traces.detail.label')}>
           <SourceErrorState error={trace.error} onRetry={() => void trace.refetch()} />
         </section>
@@ -68,8 +67,8 @@ export function TraceDetailPanel({
     );
   }
   return (
-    <div className={`motion-base flex flex-col transition-opacity ${fill ? 'min-h-full' : ''} ${trace.isPlaceholderData ? 'opacity-60' : ''}`}>
-      <TraceBody key={trace.data.trace_id} trace={trace.data} onCompare={onCompare} onClose={onClose} fill={fill} />
+    <div className={`motion-base flex flex-col transition-opacity ${trace.isPlaceholderData ? 'opacity-60' : ''}`}>
+      <TraceBody key={trace.data.trace_id} trace={trace.data} onCompare={onCompare} onClose={onClose} />
     </div>
   );
 }
@@ -93,7 +92,7 @@ function WaterfallSkeleton() {
   );
 }
 
-function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDetail; onCompare?: (trace: TraceDetail) => void; onClose?: () => void; fill?: boolean }) {
+function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompare?: (trace: TraceDetail) => void; onClose?: () => void }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
   const [view, setView] = useState<DetailTab>('tree');
@@ -104,6 +103,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
   const [sortDesc, setSortDesc] = useState(true);
   const [spanQuery, setSpanQuery] = useState('');
   const [matchAt, setMatchAt] = useState(0);
+  const [showAllFailures, setShowAllFailures] = useState(false);
 
   const rows = useMemo(() => waterfallRows(trace.spans), [trace.spans]);
   const failures = useMemo(() => deepestErrors(trace.spans), [trace.spans]);
@@ -205,7 +205,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
   };
 
   return (
-    <Panel className={fill ? 'flex-1' : ''}>
+    <Panel>
       <section aria-label={t('traces.detail.label')}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-panel-2 px-4 py-2.5">
           <Tooltip content={root?.name ?? trace.trace_id}>
@@ -223,7 +223,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
           {(trace.skewed_spans ?? 0) > 0 && (
             <Badge tone="warn">{t('traces.detail.clockSkew', { count: trace.skewed_spans })}</Badge>
           )}
-          <span className="flex min-w-0 flex-1 items-center gap-x-4 text-xs text-muted">
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
             <span className="inline-flex min-w-0 items-center gap-0.5 font-mono text-dim">
               <Tooltip content={trace.trace_id}>
                 <span className="max-w-[10rem] truncate">{trace.trace_id}</span>
@@ -252,7 +252,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
         </div>
 
         {/* One strip: the view switcher, the services as a clickable legend, and the critical path */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-panel-2 bg-panel-2/30 px-4 py-2">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-panel-2 bg-panel px-4 py-2">
           <Segmented<DetailTab>
             label={t('traces.detail.label')}
             value={view}
@@ -339,9 +339,35 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
         {trace.partial && <p className="px-4 pt-2 text-xs text-warn">{t('traces.detail.partial')}</p>}
 
         {view === 'tree' && (
-          <div className="overflow-x-auto px-4 pb-3.5 pt-2.5">
+          <div className="px-4 pb-3.5 pt-2.5">
+            {failures.length > 0 && (
+              <div className="mb-3 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text" role="note">
+                {(showAllFailures || failures.length <= 2 ? failures : failures.slice(0, 2)).map((span, index) => (
+                  <p key={`${span.span_id}-${index}`}>
+                    {t('traces.detail.failure', {
+                      service: span.service,
+                      name: span.name,
+                      message: span.status_message || t('traces.detail.defaultFailure'),
+                      duration: formatDuration(span.duration_ms),
+                    })}
+                  </p>
+                ))}
+                {failures.length > 2 && (
+                  <button
+                    type="button"
+                    aria-expanded={showAllFailures}
+                    onClick={() => setShowAllFailures(v => !v)}
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-bad-text hover:underline"
+                  >
+                    {showAllFailures ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+                    <span>{t(showAllFailures ? 'traces.waterfall.collapse' : 'traces.waterfall.expand')}</span>
+                    <span className="tabular-nums opacity-80">({failures.length})</span>
+                  </button>
+                )}
+              </div>
+            )}
             {/* Where the time went at a glance, over the calls one by one. */}
-            <div className="mb-3 border-b border-panel-2 pb-3">
+            <div className="mb-3 overflow-x-auto border-b border-panel-2 pb-3">
               <TraceFlameGraph
                 spans={trace.spans}
                 startTime={trace.start}
@@ -355,48 +381,36 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
                 onSelectSpan={setSelectedSpan}
               />
             </div>
-            <TraceWaterfall
-              spans={trace.spans}
-              startTime={trace.start}
-              totalDurationMs={trace.duration_ms}
-              operationHeader={t('traces.detail.operation')}
-              formatSpanDuration={formatDuration}
-              truncatedMessage={
-                rows.length > maxRows
-                  ? t('traces.detail.truncated', { total: rows.length, shown: maxRows })
-                  : undefined
-              }
-              detailedTicks
-              highlightedService={highlightedService}
-              criticalPathIds={criticalIds}
-              matchIds={matchIds}
-              activeMatchId={activeMatch}
-              hiddenLabel={count => t('traces.detail.hiddenCalls', { count })}
-              selectedSpanId={selectedSpan?.span_id ?? null}
-              onSelectSpan={setSelectedSpan}
-              serviceColorMap={servicePalette.map}
-            />
-            {failures.length > 0 && (
-              <div className="mt-2.5 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-[13px] leading-5 text-bad-text" role="note">
-                {failures.map((span, index) => (
-                  <p key={`${span.span_id}-${index}`}>
-                    {t('traces.detail.failure', {
-                      service: span.service,
-                      name: span.name,
-                      message: span.status_message || t('traces.detail.defaultFailure'),
-                      duration: formatDuration(span.duration_ms),
-                    })}
-                  </p>
-                ))}
-              </div>
-            )}
+            <div className="ui-scroll max-h-[68vh] overflow-auto">
+              <TraceWaterfall
+                spans={trace.spans}
+                startTime={trace.start}
+                totalDurationMs={trace.duration_ms}
+                operationHeader={t('traces.detail.operation')}
+                formatSpanDuration={formatDuration}
+                truncatedMessage={
+                  rows.length > maxRows
+                    ? t('traces.detail.truncated', { total: rows.length, shown: maxRows })
+                    : undefined
+                }
+                detailedTicks
+                highlightedService={highlightedService}
+                criticalPathIds={criticalIds}
+                matchIds={matchIds}
+                activeMatchId={activeMatch}
+                hiddenLabel={count => t('traces.detail.hiddenCalls', { count })}
+                selectedSpanId={selectedSpan?.span_id ?? null}
+                onSelectSpan={setSelectedSpan}
+                serviceColorMap={servicePalette.map}
+              />
+            </div>
           </div>
         )}
 
         {view === 'table' && (
-          <div className="overflow-x-auto">
+          <div className="ui-scroll max-h-[68vh] overflow-auto">
             <Table className="tabular-nums">
-              <THead>
+              <THead className="sticky top-0 z-10 bg-panel">
                 <Tr>
                   <Th>
                     <button type="button" onClick={() => toggleSort('service')} className="inline-flex items-center gap-1 hover:text-fg">
@@ -575,7 +589,7 @@ function TraceBody({ trace, onCompare, onClose, fill = false }: { trace: TraceDe
               ) : !spanLogsQuery.data || spanLogsQuery.data.items.length === 0 ? (
                 <EmptyState compact title={t('traces.detail.noLogs')} />
               ) : (
-                <div className="divide-y divide-line rounded-lg border border-line bg-bg font-mono text-xs">
+                <div className="ui-scroll max-h-[320px] divide-y divide-line overflow-y-auto rounded-lg border border-line bg-bg font-mono text-xs">
                   {spanLogsQuery.data.items.map((line, i) => (
                     <div key={`${i}-${line.time}`} className="space-y-0.5 px-3 py-2">
                       <div className="flex items-center gap-2 text-[11px] text-dim">
@@ -623,7 +637,7 @@ function SpanAttributes({ span }: { span: Span }) {
         placeholder={t('traces.detail.filterAttributes')}
         className="mb-2"
       />
-      <div className="flex flex-col overflow-hidden rounded-lg border border-line">
+      <div className="ui-scroll flex max-h-[340px] flex-col overflow-y-auto rounded-lg border border-line">
         <dl className="bg-panel-2/40 font-mono text-xs leading-5">
           {shown.map(([key, value]) => (
             <div key={key} className="group/attr grid grid-cols-[minmax(120px,34%)_minmax(0,1fr)_auto] items-center gap-3 border-t border-panel-2 px-3 py-1 first:border-t-0 hover:bg-panel-2/60">

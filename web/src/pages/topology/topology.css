@@ -50,6 +50,7 @@
 
 @media (width < 64rem) {
   .topo-inspector:not(.topo-panel-open) { display: none; }
+  .topo-inspector { max-height: 65vh; }
 }
 .topo-inspector {
   position: relative;

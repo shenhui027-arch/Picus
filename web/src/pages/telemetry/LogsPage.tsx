@@ -252,7 +252,7 @@ function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickSer
         <span className="hidden text-[11px] font-normal text-dim sm:inline">{t('logs.volume.topServicesHint')}</span>
       </button>
       {open && (
-        <div className="mt-2">
+        <div className="ui-scroll mt-2 max-h-[38vh] overflow-y-auto">
           {stats.isPending ? (
             <Skeleton height={140} />
           ) : stats.isError ? (
@@ -573,7 +573,7 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
     <section
       ref={sectionRef}
       aria-label={t('logs.table.label')}
-      className={`motion-base min-h-[260px] shrink-0 overflow-x-auto transition-opacity md:min-h-[260px] md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
+      className={`motion-base min-h-[180px] shrink-0 overflow-x-auto transition-opacity md:min-h-[180px] md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
     >
       {logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />}
       {body}
@@ -749,7 +749,7 @@ export function LogsPage() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
             <VolumeSection
               query={applied}
               range={range}

@@ -20,7 +20,7 @@ import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
 import { formatNumber, formatPercent } from '../../lib/format';
-import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, HScrollStrip, Panel, QuadrantScatterChart, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type SankeyLink, type SankeyNode, type Tone, type TrendRibbon, type TrendSeries } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, HScrollStrip, InteractiveChartFrame, Panel, QuadrantScatterChart, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type SankeyLink, type SankeyNode, type Tone, type TrendRibbon, type TrendSeries } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -361,12 +361,14 @@ export function ServiceLatencyGrid({
       t('service.apm.charts.errorAndApdex'),
     ];
     return (
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {titles.map(chartTitle => (
-          <Panel key={chartTitle} title={chartTitle}>
-            <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
-          </Panel>
-        ))}
+      <div className="@container">
+        <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+          {titles.map(chartTitle => (
+            <Panel key={chartTitle} title={chartTitle}>
+              <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
+            </Panel>
+          ))}
+        </div>
       </div>
     );
   }
@@ -389,93 +391,95 @@ export function ServiceLatencyGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <Panel title={t('service.apm.charts.requests')}>
-        {throughputSeries.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
-        )}
-      </Panel>
+    <div className="@container">
+      <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+        <Panel title={t('service.apm.charts.requests')}>
+          {throughputSeries.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <TimeSeriesChart subject={subject} title={t('service.apm.charts.requests')} series={throughputSeries} unit="rps" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          )}
+        </Panel>
 
-      <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
-        {percentileCombo.series.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <div className="px-3 pb-2 pt-2">
-            <TrendComboChart
-              sourceKey={`svc-pct:${syncKey}`}
-              ariaLabel={t('service.apm.charts.percentiles')}
-              dates={percentileCombo.dates}
-              series={percentileCombo.series}
-              ribbons={percentileCombo.ribbons}
-              yAxis={[{ formatLabel: v => formatDuration(v) }]}
-              areaGradient={false}
-              height={chartHeight + 24}
-              syncGroup={syncKey}
-              showTableToggle={false}
+        <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
+          {percentileCombo.series.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <div className="px-3 pb-2 pt-2">
+              <TrendComboChart
+                sourceKey={`svc-pct:${syncKey}`}
+                ariaLabel={t('service.apm.charts.percentiles')}
+                dates={percentileCombo.dates}
+                series={percentileCombo.series}
+                ribbons={percentileCombo.ribbons}
+                yAxis={[{ formatLabel: v => formatDuration(v) }]}
+                areaGradient={false}
+                height={chartHeight + 24}
+                syncGroup={syncKey}
+                showTableToggle={false}
+              />
+            </div>
+          )}
+        </Panel>
+
+        <Panel title={t('telemetry:apm.charts.heatmap')}>
+          {!hasHeatmap || !query.data ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <LatencyHeatmap
+              subject={subject}
+              buckets={query.data.heatmap}
+              window={query.data.window}
+              stepSec={query.data.step}
+              height={chartHeight + 28}
+              onZoom={onZoom}
+              onSelectCell={cell => {
+                if (query.isPlaceholderData) return;
+                void navigate(
+                  tracesHref(selector.service, undefined, {
+                    endpoint: selector.endpoint,
+                    namespace: selector.namespace,
+                    environment: selector.environment,
+                    serviceScope: true,
+                    from: cell.start,
+                    to: cell.end,
+                    minDurationMs: cell.minMs,
+                    maxDurationMs: cell.maxMs,
+                    scope: 'span',
+                  }),
+                  { state: jump },
+                );
+              }}
             />
-          </div>
-        )}
-      </Panel>
+          )}
+        </Panel>
 
-      <Panel title={t('telemetry:apm.charts.heatmap')}>
-        {!hasHeatmap || !query.data ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <LatencyHeatmap
-            subject={subject}
-            buckets={query.data.heatmap}
-            window={query.data.window}
-            stepSec={query.data.step}
-            height={chartHeight + 28}
-            onZoom={onZoom}
-            onSelectCell={cell => {
-              if (query.isPlaceholderData) return;
-              void navigate(
-                tracesHref(selector.service, undefined, {
-                  endpoint: selector.endpoint,
-                  namespace: selector.namespace,
-                  environment: selector.environment,
-                  serviceScope: true,
-                  from: cell.start,
-                  to: cell.end,
-                  minDurationMs: cell.minMs,
-                  maxDurationMs: cell.maxMs,
-                  scope: 'span',
-                }),
-                { state: jump },
-              );
-            }}
-          />
-        )}
-      </Panel>
-
-      <Panel title={t('service.apm.charts.errorAndApdex')} actions={missingSeries(qualitySeries, [t('service.figures.errorRate'), 'Apdex'])}>
-        {qualitySeries.length === 0 ? (
-          <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
-            <Missing>{t('service.apm.noChartData')}</Missing>
-          </div>
-        ) : (
-          <TimeSeriesChart
-            subject={subject}
-            title={t('service.apm.charts.errorAndApdex')}
-            series={qualitySeries}
-            unit={latestPoint(query.data?.series.error_rate) === null ? 'apdex' : 'ratio'}
-            y2Unit="apdex"
-            range={range}
-            height={chartHeight}
-            syncKey={syncKey}
-            onZoom={onZoom}
-          />
-        )}
-      </Panel>
+        <Panel title={t('service.apm.charts.errorAndApdex')} actions={missingSeries(qualitySeries, [t('service.figures.errorRate'), 'Apdex'])}>
+          {qualitySeries.length === 0 ? (
+            <div className="flex min-h-[112px] items-center justify-center">
+              <Missing>{t('service.apm.noChartData')}</Missing>
+            </div>
+          ) : (
+            <TimeSeriesChart
+              subject={subject}
+              title={t('service.apm.charts.errorAndApdex')}
+              series={qualitySeries}
+              unit={latestPoint(query.data?.series.error_rate) === null ? 'apdex' : 'ratio'}
+              y2Unit="apdex"
+              range={range}
+              height={chartHeight}
+              syncKey={syncKey}
+              onZoom={onZoom}
+            />
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -526,6 +530,25 @@ export function TopEndpointsPair({
       .slice(0, 5);
   }, [sharedEndpoints?.data?.items]);
 
+  const slowRows = sharedSlowRows ?? slowQuery.data?.items ?? [];
+  const errRows = sharedErrRows ?? errQuery.data?.items ?? [];
+  const bothEmpty =
+    !(slowQuery.isPending && slowRows.length === 0) &&
+    !(errQuery.isPending && errRows.length === 0) &&
+    !(slowQuery.isError && !slowQuery.data) &&
+    !(errQuery.isError && !errQuery.data) &&
+    slowRows.length === 0 &&
+    errRows.length === 0;
+
+  if (bothEmpty) {
+    return (
+      <Missing className="flex-wrap items-center border-y border-line">
+        <strong className="mr-3 font-medium text-fg">{t('service.apm.topSlow')} / {t('service.apm.topError')}</strong>
+        {t('service.apm.noEndpoints')}
+      </Missing>
+    );
+  }
+
   const renderList = (
     query: typeof slowQuery,
     kind: 'slow' | 'err',
@@ -534,7 +557,7 @@ export function TopEndpointsPair({
     const rows = overrideRows ?? query.data?.items ?? [];
     if (query.isPending && rows.length === 0) return <Rows count={3} height="h-7" />;
     if (query.isError && !query.data) return <BlockError message={errorMessage(query.error)} onRetry={() => void query.refetch()} />;
-    if (rows.length === 0) return <Missing className="flex-1 items-center">{t('service.apm.noEndpoints')}</Missing>;
+    if (rows.length === 0) return <Missing>{t('service.apm.noEndpoints')}</Missing>;
     const maxVal = Math.max(
       ...rows.map(r => {
         const v = kind === 'slow' ? r.p95_ms : r.error_rate;
@@ -587,7 +610,7 @@ export function TopEndpointsPair({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
         warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}
@@ -734,39 +757,44 @@ export function ServiceEndpointsTab({
         )}
       </div>
 
-      {scatterPoints.length > 0 && (
+      {scatterPoints.length >= 2 && (
         <Panel className="px-4 py-3">
-          <QuadrantScatterChart
-            sourceKey={`svc-endpoints:${selector.service}`}
+          <InteractiveChartFrame
+            collapsible
+            showTableToggle={false}
             title={t('service.apm.endpointScatter')}
-            ariaLabel={t('service.apm.endpointScatter')}
-            points={scatterPoints}
-            xName="P95 (ms)"
-            yName="Error %"
-            xThreshold={500}
-            yThreshold={1}
-            xThresholdLabel="500ms"
-            yThresholdLabel="1%"
-            quadrantLabels={{
-              topLeft: t('telemetry:services.stats.quadrant.topLeft'),
-              topRight: t('telemetry:services.stats.quadrant.topRight'),
-              bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
-              bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
-            }}
-            quadrantTones={{
-              topLeft: 'warn',
-              topRight: 'bad',
-              bottomLeft: 'ok',
-              bottomRight: 'warn',
-            }}
-            xLog={scatterLogX}
-            height={230}
-            onPointClick={ep => setSelectedEndpoint(ep)}
-          />
+          >
+            <QuadrantScatterChart
+              sourceKey={`svc-endpoints:${selector.service}`}
+              ariaLabel={t('service.apm.endpointScatter')}
+              points={scatterPoints}
+              xName="P95 (ms)"
+              yName="Error %"
+              xThreshold={500}
+              yThreshold={1}
+              xThresholdLabel="500ms"
+              yThresholdLabel="1%"
+              quadrantLabels={{
+                topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+                topRight: t('telemetry:services.stats.quadrant.topRight'),
+                bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+                bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+              }}
+              quadrantTones={{
+                topLeft: 'warn',
+                topRight: 'bad',
+                bottomLeft: 'ok',
+                bottomRight: 'warn',
+              }}
+              xLog={scatterLogX}
+              height={230}
+              onPointClick={ep => setSelectedEndpoint(ep)}
+            />
+          </InteractiveChartFrame>
         </Panel>
       )}
 
-      <Panel className="overflow-x-auto">
+      <Panel className="overflow-hidden">
         {query.isPending && !query.data ? (
           <Rows count={6} />
         ) : query.isError && !query.data ? (
@@ -774,8 +802,9 @@ export function ServiceEndpointsTab({
         ) : rows.length === 0 ? (
           <Missing>{t('service.apm.noEndpoints')}</Missing>
         ) : (
-          <Table>
-            <THead>
+          <div className="ui-scroll max-h-[560px] overflow-auto">
+            <Table>
+              <THead className="sticky top-0 z-[1] bg-panel">
               <Tr>
                 {sortHeader('name', t('service.apm.cols.endpoint'), 'left')}
                 {sortHeader('requests', t('service.apm.cols.requests'))}
@@ -817,8 +846,9 @@ export function ServiceEndpointsTab({
                   </Tr>
                 );
               })}
-            </TBody>
-          </Table>
+              </TBody>
+            </Table>
+          </div>
         )}
       </Panel>
 
@@ -1012,15 +1042,12 @@ export function ServiceInstancesTab({
               <SearchBox label={t('history.searchInstance')} placeholder={t('history.searchInstance')}
                 value={search} onChange={setSearch} className="ml-auto min-w-0 max-w-xs flex-[1_1_12rem]" />
             </FilterBar>
-            {hasChartData && (
+            {hasChartData && chartRows.length >= 2 && (
               <div className="border-b border-line px-4 py-3">
-                <TrendComboChart
-                  sourceKey={`svc-instances:${selector.service}:${chartMetric}`}
+                <InteractiveChartFrame
+                  collapsible
+                  showTableToggle={false}
                   title={t('service.apm.instanceChart')}
-                  ariaLabel={t('service.apm.instanceChart')}
-                  dates={chartDates}
-                  series={chartSeries}
-                  height={210}
                   extra={
                     <Segmented<'p99_ms' | 'error_rate' | 'rps'>
                       label={t('service.apm.instanceChart')}
@@ -1033,16 +1060,25 @@ export function ServiceInstancesTab({
                       ]}
                     />
                   }
-                  onPointClick={(_date, index) => {
-                    const row = chartRows[index];
-                    if (row?.labels.service_instance_id) setSelected(row.labels.service_instance_id);
-                  }}
-                />
+                >
+                  <TrendComboChart
+                    sourceKey={`svc-instances:${selector.service}:${chartMetric}`}
+                    ariaLabel={t('service.apm.instanceChart')}
+                    dates={chartDates}
+                    series={chartSeries}
+                    height={210}
+                    onPointClick={(_date, index) => {
+                      const row = chartRows[index];
+                      if (row?.labels.service_instance_id) setSelected(row.labels.service_instance_id);
+                    }}
+                  />
+                </InteractiveChartFrame>
               </div>
             )}
             {!!query.data?.warnings?.length && <p className="px-4 pt-2 text-xs text-warn">{t('history.partial')}</p>}
             {!shown.length ? <Missing>{t('history.noMatch')}</Missing> : (
-              <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
+              <div className="ui-scroll max-h-[560px] overflow-auto [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-panel">
+                <DetailTable label={t('service.apm.tabs.instances')} className="[--picus-badge-min-width:4.5em] [&_td]:text-xs"
                 rows={shown} rowKey={row => row.labels.service_instance_id} missing="—"
                 rowClassName={row => assessment(row, medianP99).flagged ? 'bg-bad-soft/30' : undefined}
                 columns={[
@@ -1067,6 +1103,7 @@ export function ServiceInstancesTab({
                   { key: 'traces', label: <span className="sr-only">{t('service.jump.traces')}</span>, align: 'right', className: 'hidden @[380px]:table-cell',
                     render: row => row.labels.service_instance_id ? <Link state={jump} to={traceLink(row.labels.service_instance_id)} className="text-xs text-accent-fg hover:underline">{t('service.jump.traces')}</Link> : null },
                 ]} />
+              </div>
             )}
           </>
         )}
@@ -1146,11 +1183,11 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
       title={title}
       count={relations.length}
       scrollHeight="md"
-      scrollAt="lg"
+      scrollAt="max"
       warning={edgeQuery.isError ? errorMessage(edgeQuery.error) : undefined}
     >
       {relations.length === 0 ? (
-        <Missing className="flex-1 items-center">{t('service.noDependencies')}</Missing>
+        <Missing>{t('service.noDependencies')}</Missing>
       ) : (
         <ul className="divide-y divide-panel-2">
           {relations.map(rel => {
@@ -1246,21 +1283,27 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
     <div className="space-y-4">
       {sankey && (
         <Panel className="px-4 py-3">
-          <SankeyFlowChart
-            sourceKey={`svc-deps:${service.id}`}
+          <InteractiveChartFrame
+            collapsible
+            defaultCollapsed={sankey.links.length <= 1 || sankey.links.every(l => l.placeholder)}
+            showTableToggle={false}
             title={t('service.apm.dependencyFlow')}
-            ariaLabel={t('service.apm.dependencyFlow')}
-            nodes={sankey.nodes}
-            links={sankey.links}
-            height={Math.max(200, Math.min(340, Math.max(service.upstream?.length ?? 0, service.downstream?.length ?? 0) * 34 + 60))}
-            onNodeClick={key => {
-              const target = sankey.nodeByKey.get(key);
-              if (target) void navigate(nodeHref(target, params));
-            }}
-          />
+          >
+            <SankeyFlowChart
+              sourceKey={`svc-deps:${service.id}`}
+              ariaLabel={t('service.apm.dependencyFlow')}
+              nodes={sankey.nodes}
+              links={sankey.links}
+              height={Math.max(200, Math.min(340, Math.max(service.upstream?.length ?? 0, service.downstream?.length ?? 0) * 34 + 60))}
+              onNodeClick={key => {
+                const target = sankey.nodeByKey.get(key);
+                if (target) void navigate(nodeHref(target, params));
+              }}
+            />
+          </InteractiveChartFrame>
         </Panel>
       )}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         {renderGroup(t('service.upstream'), service.upstream ?? [], inMap, upstreamEdges)}
         {renderGroup(t('service.downstream'), service.downstream ?? [], outMap, downstreamEdges)}
       </div>

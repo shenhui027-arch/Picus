@@ -209,7 +209,7 @@ function Relations({ detail, onSelect, canOperate }: { detail: NodeDetail; onSel
   if (relations.length === 0) return <p className="text-[13px] text-muted">{t('panel.noRelations')}</p>;
   const groups = instanceGroups(peerBranches(relations));
   return (
-    <div className="topo-neighbors">
+    <div className="topo-neighbors ui-scroll max-h-[320px] overflow-y-auto pr-1">
       <ul>
         {groups.map(([key, group]) => {
           const rows = group.map(branch => (
@@ -559,6 +559,17 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         )}
         {description && <p className="whitespace-pre-line break-words text-[13px] leading-5 text-muted">{description}</p>}
         {node.presence && node.presence.state !== 'online' && <PresenceLine node={node} />}
+        {(detail.links.device_id !== undefined || node.kind === 'service' || metrics || middlewarePage || kubeLink) && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}${search}`} className={buttonClass({ size: 'sm' })}>{t('panel.deviceDetail')}</Link>}
+            {middlewarePage && <Link to={middlewarePage} className={buttonClass({ size: 'sm' })}>{t('panel.middlewareDetail')}</Link>}
+            {node.kind === 'service' && <Link to={`/services/${node.id}${search}`} className={buttonClass({ size: 'sm' })}>{t('panel.serviceDetail')}</Link>}
+            {metrics && <Link to={metricsHref(metrics, seconds, identity ? { ...identity, ...interval } : interval)} className={buttonClass({ size: 'sm' })}>{t('panel.metrics')}</Link>}
+            {identity && <Link to={scopedLogsHref({ ...identity, ...interval }, seconds)} className={buttonClass({ size: 'sm' })}>{t('panel.serviceLogs')}</Link>}
+            {identity && <Link to={tracesHref(identity.service, seconds, { namespace: identity.namespace, environment: identity.environment, ...interval, serviceScope: true })} className={buttonClass({ size: 'sm' })}>{t('panel.serviceTraces')}</Link>}
+            {kubeLink && <Link to={kubeLink} className={buttonClass({ size: 'sm' })}>{t('panel.kubeWorkload')}</Link>}
+          </div>
+        )}
       </div>
 
       {identity ? (
@@ -596,7 +607,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       )}
 
       {(node.kind === 'service' || node.kind === 'container' || node.kind === 'middleware') && (
-        <ResourceTrends key={node.id} nodeId={node.id} />
+        <div className="border-t border-line pt-3">
+          <ResourceTrends key={node.id} nodeId={node.id} />
+        </div>
       )}
       {node.kind === 'container' && node.attrs && (
         <div className={section}>
@@ -625,16 +638,9 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
       <CollectionEvidence detail={detail} />
       <Timeline detail={detail} />
 
-      {(detail.links.device_id !== undefined || node.kind === 'service' || metrics || middlewarePage || kubeLink || deletable) && (
+      {deletable && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}${search}`} className={buttonClass()}>{t('panel.deviceDetail')}</Link>}
-          {middlewarePage && <Link to={middlewarePage} className={buttonClass()}>{t('panel.middlewareDetail')}</Link>}
-          {node.kind === 'service' && <Link to={`/services/${node.id}${search}`} className={buttonClass()}>{t('panel.serviceDetail')}</Link>}
-          {metrics && <Link to={metricsHref(metrics, seconds, identity ? { ...identity, ...interval } : interval)} className={buttonClass()}>{t('panel.metrics')}</Link>}
-          {identity && <Link to={scopedLogsHref({ ...identity, ...interval }, seconds)} className={buttonClass()}>{t('panel.serviceLogs')}</Link>}
-          {identity && <Link to={tracesHref(identity.service, seconds, { namespace: identity.namespace, environment: identity.environment, ...interval, serviceScope: true })} className={buttonClass()}>{t('panel.serviceTraces')}</Link>}
-          {kubeLink && <Link to={kubeLink} className={buttonClass()}>{t('panel.kubeWorkload')}</Link>}
-          {deletable && <DeleteNode key={node.id} id={node.id} name={nodeDisplayName(node)} onDeleted={() => onSelect(null)} />}
+          <DeleteNode key={node.id} id={node.id} name={nodeDisplayName(node)} onDeleted={() => onSelect(null)} />
         </div>
       )}
     </>

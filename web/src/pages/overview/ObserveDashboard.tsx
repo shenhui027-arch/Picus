@@ -73,6 +73,25 @@ const FleetTrafficPanel = memo(function FleetTrafficPanel() {
     );
   }
   if (!traceMetrics) return null;
+  const hasAnyTraffic =
+    traffic.series.rps.some(([, v]) => v != null) ||
+    traffic.series.errorRate.some(([, v]) => v != null) ||
+    traffic.series.p99.some(([, v]) => v != null);
+  if (!traffic.loading && !hasAnyTraffic) {
+    return (
+      <section role="status" className="ui-panel flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2 text-xs text-muted">
+        <span className="font-medium text-fg">{t('telemetry:services.stats.fleetTraffic')}</span>
+        <span className="flex items-center gap-2">
+          <span>{t(traffic.failed || traffic.partial ? 'telemetry:traffic.failed' : 'telemetry:traffic.empty')}</span>
+          {(traffic.failed || traffic.partial) && (
+            <button type="button" onClick={traffic.retry} className="text-accent-fg hover:underline">
+              {t('telemetry:common.retry')}
+            </button>
+          )}
+        </span>
+      </section>
+    );
+  }
   const sparkMeta = [
     { key: 'rps' as const, label: t('telemetry:traffic.rps'), value: traffic.rps == null ? '—' : formatUnit(traffic.rps, 'rps') },
     { key: 'errorRate' as const, label: t('telemetry:traffic.errorRate'), value: traffic.errorRate == null ? '—' : formatUnit(traffic.errorRate, 'ratio') },
@@ -169,44 +188,45 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--overview-gap)]">
-      {(services.isPending && !services.data) || scatterPoints.length > 0 ? (
+      {services.isPending && !services.data ? (
+        <section className="ui-panel rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+          <ChartSkeleton variant="radar" height={220} />
+        </section>
+      ) : scatterPoints.length > 0 ? (
         <section className="ui-panel rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
           <InteractiveChartFrame
             collapsible
+            defaultCollapsed={scatterPoints.length < 3}
             showTableToggle={false}
             title={t('telemetry:services.stats.scatterTitle')}
           >
-            {services.isPending && !services.data ? (
-              <ChartSkeleton variant="radar" height={220} />
-            ) : (
-              <QuadrantScatterChart
-                sourceKey="observe-services-scatter"
-                ariaLabel={t('telemetry:services.stats.scatterTitle')}
-                points={scatterPoints}
-                xName={t('telemetry:services.stats.scatterP99')}
-                yName={t('telemetry:services.stats.scatterError')}
-                xThreshold={500}
-                yThreshold={1}
-                xThresholdLabel="500ms"
-                yThresholdLabel="1%"
-                quadrantLabels={{
-                  topLeft: t('telemetry:services.stats.quadrant.topLeft'),
-                  topRight: t('telemetry:services.stats.quadrant.topRight'),
-                  bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
-                  bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
-                }}
-                quadrantTones={{
-                  topLeft: 'warn',
-                  topRight: 'bad',
-                  bottomLeft: 'ok',
-                  bottomRight: 'warn',
-                }}
-                xLog={useLogX}
-                syncGroup="observe"
-                height={220}
-                onPointClick={key => void navigate(resolveServiceLink(key))}
-              />
-            )}
+            <QuadrantScatterChart
+              sourceKey="observe-services-scatter"
+              ariaLabel={t('telemetry:services.stats.scatterTitle')}
+              points={scatterPoints}
+              xName={t('telemetry:services.stats.scatterP99')}
+              yName={t('telemetry:services.stats.scatterError')}
+              xThreshold={500}
+              yThreshold={1}
+              xThresholdLabel="500ms"
+              yThresholdLabel="1%"
+              quadrantLabels={{
+                topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+                topRight: t('telemetry:services.stats.quadrant.topRight'),
+                bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+                bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+              }}
+              quadrantTones={{
+                topLeft: 'warn',
+                topRight: 'bad',
+                bottomLeft: 'ok',
+                bottomRight: 'warn',
+              }}
+              xLog={useLogX}
+              syncGroup="observe"
+              height={220}
+              onPointClick={key => void navigate(resolveServiceLink(key))}
+            />
           </InteractiveChartFrame>
         </section>
       ) : null}
@@ -756,6 +776,10 @@ function ObserveActivityPanel({
               })}
             </ul>
           </div>
+        ) : observeChanges.length > 0 && !error && !loading ? (
+          <p role="status" className="px-4 py-3 text-xs text-muted">
+            {t('home:incidents.none')}
+          </p>
         ) : (
           <p role="status" className="overview-empty">
             {error ? t('common:overview.defaultErrorHint') : loading ? t('common:loading') : t('common:overview.defaultEmptyHint')}
