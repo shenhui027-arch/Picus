@@ -163,7 +163,7 @@ function HostsOverviewPanel({
               ariaLabel={t('devices:overview.resourceDist')}
               items={resourceBarItems}
               stackedSeries={resourceStackedSeries}
-              height={132}
+              height={112}
             />
           )}
           <div className={cx('flex flex-col gap-2', resourceDist.hasAny && '@[560px]:border-l @[560px]:border-panel-2 @[560px]:pl-3')}>

@@ -134,30 +134,36 @@
   gap: var(--overview-gap);
 }
 
-.overview-grid > section {
+.overview-grid > section,
+.overview-stack > section {
   border-radius: var(--radius-panel, 12px);
 }
 
-.overview-grid > section > div:first-child {
+.overview-grid > section > div:first-child,
+.overview-stack > section > div:first-child {
   min-height: clamp(45px, 5.9vh, 57px);
   border-color: var(--overview-separator);
   padding: 7px var(--overview-pad);
 }
 
-.overview-grid h2 {
+.overview-grid h2,
+.overview-stack h2 {
   font-size: 15px;
   line-height: 22px;
 }
 
-.overview-grid > section > div:first-child a {
+.overview-grid > section > div:first-child a,
+.overview-stack > section > div:first-child a {
   min-height: 28px;
 }
 
-.overview-grid > section > div:first-child a:not(.text-bad) {
+.overview-grid > section > div:first-child a:not(.text-bad),
+.overview-stack > section > div:first-child a:not(.text-bad) {
   color: var(--color-muted);
 }
 
-.overview-grid > section > div:first-child a:not(.text-bad):is(:hover, :focus-visible) {
+.overview-grid > section > div:first-child a:not(.text-bad):is(:hover, :focus-visible),
+.overview-stack > section > div:first-child a:not(.text-bad):is(:hover, :focus-visible) {
   color: var(--color-accent-fg);
 }
 
@@ -223,9 +229,16 @@
   }
 
   .overview-assets > section,
-  .overview-observe > section {
+  .overview-observe > section:not(.overview-observe-services),
+  .overview-observe .overview-stack > section,
+  .overview-automation > section {
     min-height: 0;
     max-height: none;
+  }
+
+  .overview-observe > section.overview-observe-services {
+    min-height: 0;
+    max-height: 680px;
   }
 
   .overview-grid {
@@ -234,6 +247,7 @@
 
   .overview-observe, .overview-automation {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: start;
   }
 
   .overview-grid > :last-child:nth-child(odd) {
@@ -286,7 +300,8 @@
     display: none;
   }
 
-  .overview-grid > section > div:first-child {
+  .overview-grid > section > div:first-child,
+  .overview-stack > section > div:first-child {
     min-height: 48px;
     padding-block: 8px;
   }

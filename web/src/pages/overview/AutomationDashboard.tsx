@@ -261,6 +261,7 @@ function AutomationActivityPanel({
     <OverviewPanel
       title={t('workflows:charts.trend14d')}
       className="col-span-full"
+      scrollHeight={false}
     >
       <div className="px-4 py-3">
         <TrendComboChart
@@ -317,6 +318,7 @@ function SkillsShowcasePanel() {
 
   return (
     <OverviewPanel
+      scrollHeight={false}
       loading={skills.isPending}
       error={skills.isError}
       empty={items.length === 0}
@@ -363,7 +365,7 @@ function SkillsShowcasePanel() {
                 <HorizontalBarChart
                   sourceKey="automation-skills-categories"
                   items={categoryItems}
-                  height={Math.max(130, Math.min(200, categoryItems.length * 26 + 18))}
+                  height={Math.max(126, Math.min(184, categoryItems.length * 24 + 16))}
                   ariaLabel={t('common:overview.dashboard.skillsTitle')}
                   onItemClick={cat => setSelectedCategory(prev => (prev === cat ? '' : cat))}
                 />

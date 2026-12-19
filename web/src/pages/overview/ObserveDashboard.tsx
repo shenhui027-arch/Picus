@@ -144,6 +144,7 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
 
   return (
     <OverviewPanel
+      className="overview-observe-services"
       loading={services.isPending}
       error={services.isError}
       empty={!sorted.length}
@@ -772,27 +773,45 @@ export function ObserveDashboard({
     .slice(0, 4);
   const activityError = incidentsQuery.isError || incidents?.state === 'error' || incidents?.stale;
 
+  const activityPanel = (
+    <ObserveActivityPanel
+      activeIncidents={activeIncidents}
+      observeChanges={observeChanges}
+      total={incidents?.state === 'ok' ? incidents.total : 0}
+      bySeverity={incidents?.by_severity ?? {}}
+      loading={incidentsQuery.isPending}
+      error={activityError}
+      onRetry={() => void incidentsQuery.refetch()}
+    />
+  );
+  const topologyPanel = hasTopology ? (
+    <MiniTopologyPanel
+      layout={topoLayout}
+      loading={graphQuery.isPending}
+      error={graphQuery.isError}
+      onRetry={() => void graphQuery.refetch()}
+    />
+  ) : null;
+
   return (
-    <div className="overview-grid overview-observe">
+    <div className="flex min-w-0 flex-col gap-[var(--overview-gap)]">
       {hasServices && <FleetTrafficPanel />}
-      {hasServices && <ServicesHealthPanel />}
-      <ObserveActivityPanel
-        activeIncidents={activeIncidents}
-        observeChanges={observeChanges}
-        total={incidents?.state === 'ok' ? incidents.total : 0}
-        bySeverity={incidents?.by_severity ?? {}}
-        loading={incidentsQuery.isPending}
-        error={activityError}
-        onRetry={() => void incidentsQuery.refetch()}
-      />
-      {hasTopology && (
-        <MiniTopologyPanel
-          layout={topoLayout}
-          loading={graphQuery.isPending}
-          error={graphQuery.isError}
-          onRetry={() => void graphQuery.refetch()}
-        />
-      )}
+      <div className="overview-grid overview-observe">
+        {hasServices ? (
+          <>
+            <ServicesHealthPanel />
+            <div className="overview-stack flex min-w-0 flex-col gap-[var(--overview-gap)]">
+              {activityPanel}
+              {topologyPanel}
+            </div>
+          </>
+        ) : (
+          <>
+            {activityPanel}
+            {topologyPanel}
+          </>
+        )}
+      </div>
     </div>
   );
 }
