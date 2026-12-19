@@ -242,7 +242,7 @@ function Results({ results, canOperate }: { results: Result[]; canOperate: boole
   ] as const;
   return (
     <div className="flex flex-col gap-3">
-      {heatmap.xLabels.length > 0 && heatmap.yLabels.length > 0 && (
+      {heatmap.yLabels.length >= 2 && heatmap.xLabels.length >= 2 && (
         <section className="rounded-[10px] border border-line bg-bg/30 px-3 py-2.5">
           <StatusHeatmapChart
             sourceKey="inspection-report-matrix"
@@ -345,7 +345,7 @@ function History({ task, page, onPage, selected, onPick }: {
   if (runs.data!.items.length === 0) return <EmptyState title={t('history.empty')} />;
   return (
     <div className={`motion-fast transition-opacity ${runs.isPlaceholderData ? 'opacity-60' : ''}`}>
-      {chartRuns.length > 0 && (
+      {chartRuns.length >= 2 && (
         <div className="border-b border-panel-2 px-5 py-3">
           <TrendComboChart
             sourceKey={`inspection-history-${task.id}-${page}`}

@@ -192,6 +192,51 @@ export function ChangeSkillDetailPage() {
                 </span>
               )}
             </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+              <span className="inline-flex items-center gap-1">
+                <span className="text-dim">{t('detail.digest')}:</span>
+                <Tooltip content={draft.content_digest}>
+                  <code tabIndex={0} className="truncate font-mono text-code-fg">
+                    {shortDigest(draft.content_digest)}
+                  </code>
+                </Tooltip>
+                <CopyButton text={draft.content_digest} label={t('detail.copyDigest')} showText={false} size="xs" />
+              </span>
+              <span>
+                <span className="text-dim">{t('detail.author')}:</span> {draft.author || '—'}
+              </span>
+              <span>
+                <span className="text-dim">{t('detail.reviewer')}:</span> {draft.reviewer || '—'}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="text-dim">{t('detail.updatedAt')}:</span>
+                <Ago at={draft.updated_at} timezone={timezone} />
+              </span>
+              {draft.published_at && (
+                <span className="tabular-nums">
+                  <span className="text-dim">{t('detail.publishedAt')}:</span>{' '}
+                  {formatDateTime(draft.published_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+                </span>
+              )}
+              {draft.status === 'draft' && draft.expires_at && (
+                <span className="tabular-nums">
+                  <span className="text-dim">{t('list.expires', { date: '' }).trim()}:</span>{' '}
+                  {formatDateTime(draft.expires_at, timezone, { dateStyle: 'medium' })}
+                </span>
+              )}
+              {draft.archived_at && (
+                <span className="tabular-nums">
+                  <span className="text-dim">{t('detail.archivedAt')}:</span>{' '}
+                  {formatDateTime(draft.archived_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
+                </span>
+              )}
+            </div>
+            {draft.archive_note && (
+              <p className="m-0 text-xs text-muted [overflow-wrap:anywhere]">
+                <span className="mr-1.5 text-dim">{t('review.archiveNote')}:</span>
+                <span className="text-fg">{draft.archive_note}</span>
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -257,72 +302,12 @@ export function ChangeSkillDetailPage() {
           </div>
         </header>
 
-        {/* Metadata bar */}
-        <dl className="m-0 grid grid-cols-2 gap-3 rounded-[10px] border border-line bg-panel px-4 py-3 text-[13px] md:grid-cols-4 xl:grid-cols-6">
-          <div className="min-w-0">
-            <dt className="text-xs text-dim">{t('detail.digest')}</dt>
-            <dd className="m-0 mt-0.5 flex items-center gap-1.5">
-              <Tooltip content={draft.content_digest}>
-                <code tabIndex={0} className="truncate font-mono text-xs text-code-fg">
-                  {shortDigest(draft.content_digest)}
-                </code>
-              </Tooltip>
-              <CopyButton text={draft.content_digest} label={t('detail.copyDigest')} showText={false} size="xs" />
-            </dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-xs text-dim">{t('detail.author')}</dt>
-            <dd className="m-0 mt-0.5 truncate">{draft.author || '—'}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-xs text-dim">{t('detail.reviewer')}</dt>
-            <dd className="m-0 mt-0.5 truncate text-muted">{draft.reviewer || '—'}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-xs text-dim">{t('detail.updatedAt')}</dt>
-            <dd className="m-0 mt-0.5 truncate">
-              <Ago at={draft.updated_at} timezone={timezone} />
-            </dd>
-          </div>
-          {draft.published_at && (
-            <div className="min-w-0">
-              <dt className="text-xs text-dim">{t('detail.publishedAt')}</dt>
-              <dd className="m-0 mt-0.5 truncate text-muted">
-                {formatDateTime(draft.published_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
-              </dd>
-            </div>
-          )}
-          {draft.status === 'draft' && draft.expires_at && (
-            <div className="min-w-0">
-              <dt className="text-xs text-dim">{t('list.expires', { date: '' }).trim()}</dt>
-              <dd className="m-0 mt-0.5 truncate tabular-nums text-muted">
-                {formatDateTime(draft.expires_at, timezone, { dateStyle: 'medium' })}
-              </dd>
-            </div>
-          )}
-          {draft.archived_at && (
-            <div className="min-w-0">
-              <dt className="text-xs text-dim">{t('detail.archivedAt')}</dt>
-              <dd className="m-0 mt-0.5 truncate text-muted">
-                {formatDateTime(draft.archived_at, timezone, { dateStyle: 'short', timeStyle: 'short' })}
-              </dd>
-            </div>
-          )}
-        </dl>
-
         {draft.status === 'draft' && !draft.executable && (
           <WarningBanner title={t('review.notExecutableHint')} />
         )}
 
         {draft.status === 'draft' && blockReason && (
           <p className="m-0 text-xs text-muted">{t(`review.${blockReason}`)}</p>
-        )}
-
-        {draft.archive_note && (
-          <div className="rounded-[10px] border border-line bg-panel-2/40 px-4 py-2.5 text-[13px]">
-            <span className="mr-2 text-xs font-medium text-dim">{t('review.archiveNote')}:</span>
-            <span className="text-fg">{draft.archive_note}</span>
-          </div>
         )}
       </div>
 

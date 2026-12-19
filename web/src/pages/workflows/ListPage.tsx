@@ -1,4 +1,4 @@
-import { ArrowRight, Trash2 } from 'lucide-react';
+import { ArrowRight, BarChart3, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -197,9 +197,11 @@ function WorkflowCard({
             </Tooltip>
             <span className="mt-0.5 shrink-0"><Badge>v{workflow.version}</Badge></span>
           </div>
-          <p className="mt-1 line-clamp-2 min-h-[36px] [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
-            {workflow.description || t('list.steps', { count: workflow.step_count })}
-          </p>
+          {workflow.description && (
+            <p className="mt-1 line-clamp-2 [overflow-wrap:anywhere] text-xs leading-[18px] text-dim">
+              {workflow.description}
+            </p>
+          )}
         </div>
 
         <div className="relative z-10 flex shrink-0 items-center gap-2" onClick={stop} onKeyDown={stop}>
@@ -294,6 +296,7 @@ export function ListPage() {
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
   const [days, setDays] = useState<14 | 30>(14);
+  const [statsOpen, setStatsOpen] = useState(false);
   const stats = useWorkflowStats(days);
   // Presets start folded once the team has workflows of its own; a click decides from then on.
   const [presetsChoice, setPresetsOpen] = useState<boolean | null>(null);
@@ -385,8 +388,33 @@ export function ListPage() {
     });
   };
 
+  const hasRunsInRange = Boolean(
+    stats.data?.daily.some(p => p.succeeded + p.failed + p.interrupted + p.cancelled + p.skipped + p.active > 0),
+  );
+  const showStatsToggle = items.length > 0 && Boolean(stats.data && trendDates.length > 0 && (hasRunsInRange || statsOpen));
+
   return (
-    <PinnedPage header={<PageHeader title={t('title')} actions={canOperate ? <NewWorkflowMenu /> : undefined} />}>
+    <PinnedPage
+      header={
+        <PageHeader
+          title={t('title')}
+          actions={
+            showStatsToggle || canOperate ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {showStatsToggle && (
+                  <Button size="sm" variant="ghost" aria-expanded={statsOpen} onClick={() => setStatsOpen(v => !v)}>
+                    <BarChart3 size={14} aria-hidden />
+                    <span>{t(days === 14 ? 'charts.trend14d' : 'charts.trend30d')}</span>
+                    {statsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                )}
+                {canOperate && <NewWorkflowMenu />}
+              </div>
+            ) : undefined
+          }
+        />
+      }
+    >
       {list.isPending && (
         <Panel>
           <SkeletonRows rows={4} />
@@ -410,9 +438,9 @@ export function ListPage() {
       {stale && list.data && <RefreshWarning query={list} />}
       {list.data && items.length === 0 && (
         <div className="page-enter flex flex-col gap-5">
-          <Panel>
-            <EmptyState compact title={t('list.empty')} />
-          </Panel>
+          <p role="status" className="m-0 text-sm text-muted">
+            {t('list.empty')}
+          </p>
           {canOperate && !stale && (
             <section className="space-y-3">
               <BriefPresetHeader />
@@ -429,7 +457,7 @@ export function ListPage() {
       )}
       {items.length > 0 && (
         <div className="flex flex-col gap-5">
-          {stats.data && trendDates.length > 0 && (
+          {statsOpen && showStatsToggle && stats.data && (
             <Panel className="flex flex-col gap-4 px-4 py-3">
               <TrendComboChart
                 sourceKey={`workflows-daily-${days}`}
@@ -452,7 +480,7 @@ export function ListPage() {
                 }
               />
               {(hasTriggerData || quadrantPoints.length > 0) && (
-                <div className="grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 lg:grid-cols-2">
+                <div className={`grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 ${hasTriggerData && quadrantPoints.length > 0 ? 'lg:grid-cols-2' : ''}`}>
                   {hasTriggerData && (
                     <TrendComboChart
                       sourceKey={`workflows-trigger-share-${days}`}

@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, Badge, ChartSkeleton, gridRow, HorizontalBarChart, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
+import { Ago, Badge, ChartSkeleton, gridRow, MetricGauge, Spinner, StatusDot, TagCell, ToggleChips, Tooltip, TrendComboChart, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { useApprovals, useApprovalStats, type ActionRequest } from '../actions/api';
@@ -59,6 +59,7 @@ function PendingApprovalsPanel({
   const shown = items.slice(0, 20);
   return (
     <OverviewPanel
+      scrollHeight="md"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -136,6 +137,7 @@ function AutomationTimelinePanel({
 
   return (
     <OverviewPanel
+      scrollHeight="md"
       title={t('overview.dashboard.timelineTitle')}
       count={entries.length}
       loading={loading}
@@ -187,11 +189,6 @@ function AutomationTimelinePanel({
           );
         })}
       </ul>
-      {entries.length <= 5 && (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.timelineSummary', { count: entries.length })}</span>
-        </CardSummary>
-      )}
     </OverviewPanel>
   );
 }
@@ -293,42 +290,41 @@ function AutomationActivityPanel({
   return (
     <OverviewPanel
       title={t('workflows:charts.trend14d')}
-      className="col-span-full"
       scrollHeight={false}
     >
       {activityPending && dates.length === 0 ? (
-        <div className="flex flex-col gap-3 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-around gap-4 border-b border-panel-2 pb-3">
+        <div className="grid grid-cols-1 gap-4 px-4 py-3 @[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center">
+          <div className="flex flex-wrap items-center justify-around gap-3 border-b border-panel-2 pb-3 @[780px]:flex-nowrap @[780px]:border-b-0 @[780px]:border-r @[780px]:pb-0 @[780px]:pr-4">
             {[hasWorkflows, hasInspections, hasApprovals].filter(Boolean).map((_, idx) => (
-              <span key={idx} className="ui-skeleton size-[96px] rounded-full" />
+              <span key={idx} className="ui-skeleton size-[88px] rounded-full" />
             ))}
           </div>
           <ChartSkeleton variant="bar" height={185} />
         </div>
       ) : (
-        <div className="flex flex-col gap-3 px-4 py-3">
-        {gauges.length > 0 && (
-          <div className="flex flex-wrap items-center justify-around gap-4 border-b border-panel-2 pb-3">
-            {gauges.map(g => (
-              <MetricGauge
-                key={g.key}
-                value={g.value}
-                min={0}
-                max={100}
-                target={95}
-                unit="%"
-                size={96}
-                strokeWidth={8}
-                label={g.label}
-                bands={[
-                  { from: 0, to: 75, tone: 'bad' },
-                  { from: 75, to: 95, tone: 'warn' },
-                  { from: 95, to: 100, tone: 'ok' },
-                ]}
-              />
-            ))}
-          </div>
-        )}
+        <div className={cx('grid grid-cols-1 gap-4 px-4 py-3', gauges.length > 0 && '@[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center')}>
+          {gauges.length > 0 && (
+            <div className="flex flex-wrap items-center justify-around gap-3 border-b border-panel-2 pb-3 @[780px]:flex-nowrap @[780px]:border-b-0 @[780px]:border-r @[780px]:pb-0 @[780px]:pr-4">
+              {gauges.map(g => (
+                <MetricGauge
+                  key={g.key}
+                  value={g.value}
+                  min={0}
+                  max={100}
+                  target={95}
+                  unit="%"
+                  size={88}
+                  strokeWidth={8}
+                  label={g.label}
+                  bands={[
+                    { from: 0, to: 75, tone: 'bad' },
+                    { from: 75, to: 95, tone: 'warn' },
+                    { from: 95, to: 100, tone: 'ok' },
+                  ]}
+                />
+              ))}
+            </div>
+          )}
           <TrendComboChart
             sourceKey="automation-activity-14d"
             dates={dates}
@@ -366,24 +362,10 @@ function SkillsShowcasePanel() {
     .filter(skill => (!activeCategory || skill.category === activeCategory) && (activeCategory ? true : skill.enabled))
     .sort((a, b) => b.uses - a.uses || (a.display_title || a.title || a.name).localeCompare(b.display_title || b.title || b.name));
   const shown = (filtered.length > 0 ? filtered : items).slice(0, maxSkillsShown);
-  const categoryItems = useMemo(
-    () =>
-      categories.map(([cat, count]) => {
-        const uses = items.filter(s => s.category === cat).reduce((sum, s) => sum + (s.uses ?? 0), 0);
-        return {
-          key: cat,
-          label: t(`skills:categories.${cat}`, { defaultValue: cat }),
-          value: uses > 0 ? uses : count,
-          detail: uses > 0
-            ? `${count} · ${t('common:overview.dashboard.usedCount', { count: uses })}`
-            : String(count),
-        };
-      }),
-    [categories, items, t],
-  );
 
   return (
     <OverviewPanel
+      className="col-span-full"
       scrollHeight={false}
       loading={skills.isPending}
       error={skills.isError}
@@ -426,17 +408,6 @@ function SkillsShowcasePanel() {
                 })),
               ]}
             />
-            {categoryItems.length > 0 && (
-              <div className="mt-2.5">
-                <HorizontalBarChart
-                  sourceKey="automation-skills-categories"
-                  items={categoryItems}
-                  height={Math.max(126, Math.min(184, categoryItems.length * 24 + 16))}
-                  ariaLabel={t('common:overview.dashboard.skillsTitle')}
-                  onItemClick={cat => setSelectedCategory(prev => (prev === cat ? '' : cat))}
-                />
-              </div>
-            )}
           </div>
         )}
 
@@ -635,7 +606,7 @@ export function AutomationDashboard({
   if (!canCheckApprovals && !showTimeline && !showSkills) return null;
 
   return (
-    <div className="overview-grid overview-automation">
+    <>
       {(hasWorkflows || hasInspections || hasApprovals) && (
         <AutomationActivityPanel
           hasWorkflows={hasWorkflows}
@@ -643,27 +614,31 @@ export function AutomationDashboard({
           hasApprovals={hasApprovals}
         />
       )}
-      {canCheckApprovals && (
-        <PendingApprovalsPanel
-          items={approvalItems}
-          total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
-          loading={approvalsQuery.isPending}
-          error={approvalsQuery.isError}
-          onRetry={() => void approvalsQuery.refetch()}
-        />
-      )}
-      {showTimeline && (
-        <AutomationTimelinePanel
-          entries={timelineEntries}
-          loading={timelineLoading}
-          error={timelineError}
-          onRetry={() => {
-            if (hasWorkflows) void workflowsQuery.refetch();
-            if (hasInspections) void inspectionsQuery.refetch();
-          }}
-        />
+      {(canCheckApprovals || showTimeline) && (
+        <div className="overview-grid overview-automation">
+          {canCheckApprovals && (
+            <PendingApprovalsPanel
+              items={approvalItems}
+              total={approvalsQuery.data?.todo_count ?? approvalsQuery.data?.total ?? approvalItems.length}
+              loading={approvalsQuery.isPending}
+              error={approvalsQuery.isError}
+              onRetry={() => void approvalsQuery.refetch()}
+            />
+          )}
+          {showTimeline && (
+            <AutomationTimelinePanel
+              entries={timelineEntries}
+              loading={timelineLoading}
+              error={timelineError}
+              onRetry={() => {
+                if (hasWorkflows) void workflowsQuery.refetch();
+                if (hasInspections) void inspectionsQuery.refetch();
+              }}
+            />
+          )}
+        </div>
       )}
       {showSkills && <SkillsShowcasePanel />}
-    </div>
+    </>
   );
 }

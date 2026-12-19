@@ -515,15 +515,19 @@ function WindowCountdown({ deadline }: { deadline: number }) {
 
 function Body({ request, detailError, onRetry }: { request: ActionRequest; detailError?: Error | null; onRetry?: () => void }) {
   const { t } = useTranslation('actions');
-  const timezone = useTimezone();
   const ai = request.source === 'ai';
   const behalf = onBehalfOf(request);
   const terminal = isTerminal(request);
   const call = request.mcp;
   const group = isChangeGroup(request);
   const managed = request.source === 'managed';
-  const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   const device = useDeviceOf(request);
+  const terminalRestrictions = terminal ? [
+    request.record === false ? { key: 'recording', label: t('drawer.recording'), value: t('drawer.notRecorded') } : null,
+    request.max_transfers ? { key: 'transfer', label: t('drawer.transferLimit'), value: t('drawer.transferMax', { count: request.max_transfers }) } : null,
+  ].filter((item): item is { key: string; label: string; value: string } => item !== null) : [];
+  const decidedTerminal = request.status !== 'pending' && request.status !== 'rejected' && request.granted_upload !== undefined;
+  const terminalRoot = decidedTerminal ? !!request.granted_root : askOf(request).root;
   return (
     <div key={request.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
       {request.status === 'pending' && request.no_approver && (
@@ -537,7 +541,17 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
       )}
       {request.change && <ChangeRunApprovalBlock request={request} />}
       {terminal ? (
-        <TerminalCard request={request} device={device} reason={false} />
+        terminalRestrictions.length === 1 ? (
+          <div className={`motion-base overflow-hidden rounded-xl border bg-panel transition-colors ${terminalRoot ? 'border-bad-line' : 'border-line'}`}>
+            <TerminalCard request={request} device={device} reason={false} className="rounded-none border-0" />
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line bg-panel-2/40 px-4 py-2 text-xs text-muted">
+              <span className="text-dim">{terminalRestrictions[0].label}</span>
+              <span className="font-medium text-fg">{terminalRestrictions[0].value}</span>
+            </div>
+          </div>
+        ) : (
+          <TerminalCard request={request} device={device} reason={false} />
+        )
       ) : call ? (
         <McpCallBlock call={call} />
       ) : !group && !managed ? (
@@ -548,11 +562,10 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
       ) : null}
 
       {terminal ? (
-        (request.record === false || !!request.max_transfers) && (
-          <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
+        terminalRestrictions.length > 1 && (
+          <dl className="m-0 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {/* A window approved while recording was still a choice may not be recorded. */}
-            {request.record === false && <Fact label={t('drawer.recording')}>{t('drawer.notRecorded')}</Fact>}
-            {!!request.max_transfers && <Fact label={t('drawer.transferLimit')}>{t('drawer.transferMax', { count: request.max_transfers })}</Fact>}
+            {terminalRestrictions.map(item => <Fact key={item.key} label={item.label}>{item.value}</Fact>)}
           </dl>
         )
       ) : (
@@ -610,24 +623,6 @@ function Body({ request, detailError, onRetry }: { request: ActionRequest; detai
           {onRetry && <Button size="sm" onClick={onRetry}>{t('retry')}</Button>}
         </div>
       )}
-
-      {request.status === 'approved' && request.execute_by && (
-        <p className="m-0 text-xs text-dim">
-          {t(terminal ? 'drawer.windowEnds' : 'drawer.executeBy')}{' '}
-          <Tooltip content={formatDateTime(request.execute_by, timezone)}>
-            <time tabIndex={0} dateTime={request.execute_by} className="tabular-nums text-muted">{formatClock(request.execute_by, timezone, true)}</time>
-          </Tooltip>
-          {terminal && deadline !== null && <WindowCountdown deadline={deadline} />}
-        </p>
-      )}
-      {request.status === 'pending' && request.expires_at && (
-        <p className="m-0 text-xs text-dim">
-          {t('drawer.expires')}{' '}
-          <Tooltip content={formatDateTime(request.expires_at, timezone)}>
-            <time tabIndex={0} dateTime={request.expires_at} className="tabular-nums text-muted">{formatClock(request.expires_at, timezone, true)}</time>
-          </Tooltip>
-        </p>
-      )}
     </div>
   );
 }
@@ -647,6 +642,8 @@ export function ApprovalDrawer({ open, id, request, loading, error, onRetry, onC
   const decidable = request?.status === 'pending' || (request?.status === 'approved' && (request.can_cancel || request.can_open));
   if (request && decidable && footerFor !== request.id) setFooterFor(request.id);
   const withFooter = !!request && footerFor === request.id;
+  const terminal = request ? isTerminal(request) : false;
+  const deadline = request?.execute_by ? Date.parse(request.execute_by) : null;
   return (
     <Drawer
       open={open} onClose={onClose} width="w-[min(680px,100vw)]"
@@ -668,6 +665,29 @@ export function ApprovalDrawer({ open, id, request, loading, error, onRetry, onC
                 <Link to={`/incidents/${request.incident_id}`} className="motion-fast inline-flex items-center gap-1 text-accent-fg transition-colors hover:text-accent-text">
                   <Siren size={13} aria-hidden />{t('drawer.incident', { id: request.incident_id })}
                 </Link>
+              </>
+            )}
+            {request.status === 'approved' && request.execute_by && (
+              <>
+                <span aria-hidden className="text-dim">·</span>
+                <span className="text-xs text-dim">
+                  {t(terminal ? 'drawer.windowEnds' : 'drawer.executeBy')}{' '}
+                  <Tooltip content={formatDateTime(request.execute_by, timezone)}>
+                    <time tabIndex={0} dateTime={request.execute_by} className="tabular-nums text-muted">{formatClock(request.execute_by, timezone, true)}</time>
+                  </Tooltip>
+                  {terminal && deadline !== null && <WindowCountdown deadline={deadline} />}
+                </span>
+              </>
+            )}
+            {request.status === 'pending' && request.expires_at && (
+              <>
+                <span aria-hidden className="text-dim">·</span>
+                <span className="text-xs text-dim">
+                  {t('drawer.expires')}{' '}
+                  <Tooltip content={formatDateTime(request.expires_at, timezone)}>
+                    <time tabIndex={0} dateTime={request.expires_at} className="tabular-nums text-muted">{formatClock(request.expires_at, timezone, true)}</time>
+                  </Tooltip>
+                </span>
               </>
             )}
           </span>

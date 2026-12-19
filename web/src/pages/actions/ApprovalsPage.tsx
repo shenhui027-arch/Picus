@@ -171,6 +171,11 @@ export function ApprovalsPage() {
   );
 
   const latency = stats.data?.latency;
+  const hasP50Decide = latency?.p50_decide_ms !== null && latency?.p50_decide_ms !== undefined;
+  const hasP90Decide = latency?.p90_decide_ms !== null && latency?.p90_decide_ms !== undefined;
+  const hasP50Exec = latency?.p50_exec_ms !== null && latency?.p50_exec_ms !== undefined;
+  const hasAnyLatency = hasP50Decide || hasP90Decide || hasP50Exec;
+  const showTopActions = topActionItems.length > 0;
   const formatLatency = (ms: number | null | undefined) => (ms !== null && ms !== undefined ? formatSpan(ms) : '—');
 
   const funnelStages = useMemo<FunnelStage[]>(() => {
@@ -275,11 +280,13 @@ export function ApprovalsPage() {
               />
               {stats.data && (
                 <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
-                  <HScrollStrip aria-label={t('charts.latencySummary')} className="min-w-0 flex-1 items-center gap-2 py-0.5">
-                    <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p50Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_decide_ms)}</span></Badge>
-                    <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p90Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p90_decide_ms)}</span></Badge>
-                    <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p50Exec')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_exec_ms)}</span></Badge>
-                  </HScrollStrip>
+                  {hasAnyLatency && (
+                    <HScrollStrip aria-label={t('charts.latencySummary')} className="min-w-0 flex-1 items-center gap-2 py-0.5">
+                      {hasP50Decide && <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p50Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_decide_ms)}</span></Badge>}
+                      {hasP90Decide && <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p90Decide')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p90_decide_ms)}</span></Badge>}
+                      {hasP50Exec && <Badge tone="neutral" className="shrink-0 snap-start">{t('charts.p50Exec')} <span className="ml-1 tabular-nums text-fg">{formatLatency(latency?.p50_exec_ms)}</span></Badge>}
+                    </HScrollStrip>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -312,7 +319,7 @@ export function ApprovalsPage() {
                   ]}
                 />
               </div>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+              <div className={`grid grid-cols-1 gap-4 ${showTopActions ? 'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]'}`}>
                 <TrendComboChart
                   sourceKey={`approvals-daily-${days}`}
                   title={t('charts.dailyTrend')}
@@ -323,15 +330,15 @@ export function ApprovalsPage() {
                   height={200}
                 />
                 <div className="flex flex-col justify-center gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center justify-around gap-x-4 gap-y-2">
                     <MetricGauge
                       value={slaRate}
                       min={0}
                       max={100}
                       target={95}
                       unit="%"
-                      size={92}
-                      strokeWidth={8}
+                      size={80}
+                      strokeWidth={7}
                       label={t('charts.slaTimely')}
                       bands={[
                         { from: 0, to: 80, tone: 'bad' },
@@ -339,23 +346,18 @@ export function ApprovalsPage() {
                         { from: 95, to: 100, tone: 'ok' },
                       ]}
                     />
-                    <div className="min-w-0 flex-1 space-y-1 text-xs text-muted">
-                      <div className="font-medium text-fg">{t('charts.slaTimely')}</div>
-                      <div className="tabular-nums">{t('charts.p50Decide')} · {formatLatency(latency?.p50_decide_ms)}</div>
-                      <div className="tabular-nums">{t('charts.p90Decide')} · {formatLatency(latency?.p90_decide_ms)}</div>
-                    </div>
-                  </div>
-                  {sourceSegments.length > 0 && (
-                    <div className="flex items-center gap-3">
-                      <Donut subject={t('charts.bySource')} segments={sourceSegments} size={52} thickness={6} />
-                      <div className="flex flex-col gap-1">
-                        <span className="text-xs font-medium text-muted">{t('charts.bySource')}</span>
-                        <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
-                          {sourceSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                    {sourceSegments.length > 0 && (
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Donut subject={t('charts.bySource')} segments={sourceSegments} size={48} thickness={5} />
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <span className="text-xs font-medium text-muted">{t('charts.bySource')}</span>
+                          <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+                            {sourceSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                   <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-muted">{t('charts.byRisk')}</span>
                     <StackBar subject={t('charts.byRisk')} segments={riskSegments} className="h-2" />
@@ -364,16 +366,18 @@ export function ApprovalsPage() {
                     </div>
                   </div>
                 </div>
-                <HorizontalBarChart
-                  sourceKey={`approvals-top-actions-${days}`}
-                  title={t('charts.topActions')}
-                  ariaLabel={t('charts.topActions')}
-                  items={topActionItems}
-                  height={200}
-                />
+                {showTopActions && (
+                  <HorizontalBarChart
+                    sourceKey={`approvals-top-actions-${days}`}
+                    title={t('charts.topActions')}
+                    ariaLabel={t('charts.topActions')}
+                    items={topActionItems}
+                    height={200}
+                  />
+                )}
               </div>
               {(funnelStages.length > 0 || riskSourceMatrix) && (
-                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 lg:grid-cols-2">
+                <div className={`mt-4 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 ${funnelStages.length > 0 && riskSourceMatrix ? 'lg:grid-cols-2' : ''}`}>
                   {funnelStages.length > 0 && (
                     <FunnelChart
                       sourceKey={`approvals-funnel-${days}`}

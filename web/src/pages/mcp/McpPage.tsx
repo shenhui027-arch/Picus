@@ -149,9 +149,9 @@ export function McpPage() {
         </>
       }
     >
-      <McpStatsPanel enabled={admin} />
+      <McpStatsPanel enabled={admin} hasServers={items.length > 0} />
       <Panel>
-      <div role="region" aria-label={t('list.label')}>
+      <div role="region" aria-label={t('list.label')} className="overflow-x-auto">
         {servers.isPending && <SkeletonRows rows={3} />}
         {servers.isError && !servers.data && (
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>

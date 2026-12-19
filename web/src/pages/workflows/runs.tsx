@@ -67,7 +67,7 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
       {runs.data && items.length === 0 && <EmptyState title={t('runs.empty')} />}
       {items.length > 0 && (
         <div className="flex flex-col gap-3">
-          {chartRuns.some(r => r.started_at !== null) && (
+          {chartRuns.filter(r => r.started_at !== null).length >= 2 && (
             <div className="border-b border-panel-2 px-4 py-3">
               <TrendComboChart
                 sourceKey={`workflow-runs-${workflowID}-${page}`}

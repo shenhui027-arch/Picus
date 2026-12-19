@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router';
 import { formatDateTime, formatPercent, formatRecent } from '../../lib/format';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
-  Ago, Badge, Button, Donut, EmptyState, IconButton, LegendItem, MetricGauge, PageHeader, PinnedPage,
+  Ago, Badge, Button, Donut, EmptyState, IconButton, LegendItem, PageHeader, PinnedPage,
   RadarCompareChart, Segmented, SkeletonRows, Spinner, StackBar, Switch, Swap, Table, TBody, Td, Th, THead,
   toast, Tooltip, Tr, TrendComboChart, useKept, type ChartSegment, type RadarDimension, type RadarSeries, type TrendSeries,
 } from '../../ui';
@@ -181,102 +181,101 @@ export function InspectionsPage() {
   const create = () => setEditing({ key: Date.now(), open: true });
   const createButton = <Button variant="primary" disabled={!canOperate} onClick={create}>{t('create')}</Button>;
   const emptyList = Boolean(tasks.data) && items.length === 0;
+  const hasTrendCharts = trendDates.length > 0 || radarSeries.length > 0;
+  const trendToggle = stats.data ? (
+    <div className="flex items-center gap-2">
+      {trendOpen && (
+        <Segmented<'14' | '30'>
+          label={t('charts.dailyTrend')}
+          value={String(days) as '14' | '30'}
+          onChange={v => setDays(v === '30' ? 30 : 14)}
+          options={[
+            { value: '14', label: t('charts.days14') },
+            { value: '30', label: t('charts.days30') },
+          ]}
+        />
+      )}
+      <Button size="sm" variant="ghost" aria-expanded={trendOpen} onClick={() => setTrendOpen(v => !v)}>
+        <BarChart3 size={14} aria-hidden />
+        <span>{t('charts.dailyTrend')}</span>
+        {trendOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+      </Button>
+    </div>
+  ) : null;
+  const expandedTrendCharts = trendOpen && stats.data && hasTrendCharts ? (
+    <div className={`grid grid-cols-1 gap-4 ${trendDates.length > 0 && radarSeries.length > 0 ? 'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : ''}`}>
+      {trendDates.length > 0 && (
+        <TrendComboChart
+          sourceKey={`inspections-daily-${days}`}
+          title={t('charts.dailyTrend')}
+          ariaLabel={t('charts.dailyTrend')}
+          dates={trendDates}
+          series={trendSeries}
+          yAxis={[{ minInterval: 1 }]}
+          height={210}
+        />
+      )}
+      {radarSeries.length > 0 && (
+        <RadarCompareChart
+          sourceKey={`inspections-radar-${days}`}
+          title={t('charts.taskRadar')}
+          ariaLabel={t('charts.taskRadar')}
+          dimensions={radarDimensions}
+          series={radarSeries}
+          height={220}
+        />
+      )}
+    </div>
+  ) : null;
+  const showHeaderTrend = items.length > 0 && fleetTotal === 0 && Boolean(trendToggle);
+  const createAction = !emptyList ? (
+    canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>
+  ) : null;
 
   return (
     <PinnedPage scroll="page" header={
       <PageHeader
         title={t('title')}
-        actions={!emptyList ? (canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>) : undefined}
+        actions={showHeaderTrend || createAction ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {showHeaderTrend && trendToggle}
+            {createAction}
+          </div>
+        ) : undefined}
       />
     }>
       <div className="flex flex-col gap-3">
-        {items.length > 0 && (fleetTotal > 0 || stats.data) && (
+        {items.length > 0 && fleetTotal > 0 && (
           <section className="rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              {fleetTotal > 0 && (
-                <>
-                  <div className="flex items-center gap-2.5">
-                    <Donut
-                      subject={t('charts.fleetHealth')}
-                      segments={fleetSegments}
-                      size={40}
-                      thickness={5}
-                      center={<span className="text-[10px] tabular-nums">{fleetPassRate !== null ? formatPercent(fleetPassRate) : '—'}</span>}
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[11px] font-medium text-muted">{t('charts.fleetHealth')}</span>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                        {fleetSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
-                      </div>
-                    </div>
+              <div className="flex items-center gap-2.5">
+                <Donut
+                  subject={t('charts.fleetHealth')}
+                  segments={fleetSegments}
+                  size={40}
+                  thickness={5}
+                  center={<span className="text-[10px] tabular-nums">{fleetPassRate !== null ? formatPercent(fleetPassRate) : '—'}</span>}
+                />
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[11px] font-medium text-muted">{t('charts.fleetHealth')}</span>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                    {fleetSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
                   </div>
-                  <div className="min-w-[160px] flex-1">
-                    <StackBar subject={t('charts.fleetHealth')} segments={fleetSegments} className="h-2" />
-                  </div>
-                </>
-              )}
-              {stats.data && (
-                <div className="ml-auto flex items-center gap-2">
-                  {trendOpen && (
-                    <Segmented<'14' | '30'>
-                      label={t('charts.dailyTrend')}
-                      value={String(days) as '14' | '30'}
-                      onChange={v => setDays(v === '30' ? 30 : 14)}
-                      options={[
-                        { value: '14', label: t('charts.days14') },
-                        { value: '30', label: t('charts.days30') },
-                      ]}
-                    />
-                  )}
-                  <Button size="sm" variant="ghost" aria-expanded={trendOpen} onClick={() => setTrendOpen(v => !v)}>
-                    <BarChart3 size={14} aria-hidden />
-                    <span>{t('charts.dailyTrend')}</span>
-                    {trendOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-                  </Button>
                 </div>
-              )}
-            </div>
-            {trendOpen && stats.data && (
-              <div className="mt-3 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 lg:grid-cols-[auto_minmax(0,1.4fr)_minmax(0,1fr)]">
-                <div className="flex flex-col items-center justify-center px-2">
-                  <MetricGauge
-                    value={fleetPassRate !== null ? Number((fleetPassRate * 100).toFixed(1)) : null}
-                    min={0}
-                    max={100}
-                    target={95}
-                    unit="%"
-                    size={108}
-                    label={t('charts.globalPassRate')}
-                    bands={[
-                      { from: 0, to: 75, tone: 'bad' },
-                      { from: 75, to: 95, tone: 'warn' },
-                      { from: 95, to: 100, tone: 'ok' },
-                    ]}
-                  />
-                </div>
-                {trendDates.length > 0 && (
-                  <TrendComboChart
-                    sourceKey={`inspections-daily-${days}`}
-                    title={t('charts.dailyTrend')}
-                    ariaLabel={t('charts.dailyTrend')}
-                    dates={trendDates}
-                    series={trendSeries}
-                    yAxis={[{ minInterval: 1 }]}
-                    height={210}
-                  />
-                )}
-                {radarSeries.length > 0 && (
-                  <RadarCompareChart
-                    sourceKey={`inspections-radar-${days}`}
-                    title={t('charts.taskRadar')}
-                    ariaLabel={t('charts.taskRadar')}
-                    dimensions={radarDimensions}
-                    series={radarSeries}
-                    height={220}
-                  />
-                )}
               </div>
+              <div className="min-w-[160px] flex-1">
+                <StackBar subject={t('charts.fleetHealth')} segments={fleetSegments} className="h-2" />
+              </div>
+              {trendToggle && <div className="ml-auto">{trendToggle}</div>}
+            </div>
+            {expandedTrendCharts && (
+              <div className="mt-3 border-t border-panel-2 pt-3">{expandedTrendCharts}</div>
             )}
+          </section>
+        )}
+        {items.length > 0 && fleetTotal === 0 && expandedTrendCharts && (
+          <section className="rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+            {expandedTrendCharts}
           </section>
         )}
         <section className="ui-list overflow-x-auto">

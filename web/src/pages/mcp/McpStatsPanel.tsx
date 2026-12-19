@@ -22,12 +22,12 @@ function formatMs(value: number | null | undefined): string {
 }
 
 /** Collapsible MCP tool-call trend and Top 10 tools panel (honestly matched by `mcp_` name prefix). */
-export function McpStatsPanel({ enabled }: { enabled: boolean }) {
+export function McpStatsPanel({ enabled, hasServers = true }: { enabled: boolean; hasServers?: boolean }) {
   const { t } = useTranslation('mcp');
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [days, setDays] = useState<McpStatsDays>(14);
   const [metric, setMetric] = useState<ToolMetric>('calls');
-  const stats = useMcpStats(days, enabled);
+  const stats = useMcpStats(days, enabled && hasServers);
 
   const data = stats.data;
   const isNotFound = stats.error instanceof ApiError && stats.error.status === 404;
@@ -102,15 +102,33 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
     return { x: xs[mid] ?? 10, y: ys[mid] ?? 500 };
   }, [scatterPoints]);
 
-  if (!enabled || isNotFound) return null;
+  if (!enabled || !hasServers || isNotFound || (!data && !stats.isError) || (data && data.totals.calls === 0)) return null;
 
   return (
     <Panel
       title={(
-        <span className="flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span>{t('stats.title')}</span>
           {data?.matched_by === 'name_prefix' && (
             <Badge tone="neutral">{t('stats.prefixHint', { prefix: data.prefix })}</Badge>
+          )}
+          {!open && data && (
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-normal tabular-nums text-muted">
+              <span>
+                {t('stats.kpi.calls')}{' '}
+                <strong className="font-medium text-fg">{formatNumber(data.totals.calls)}</strong>
+              </span>
+              <span>
+                {t('stats.status.error')}{' '}
+                <strong className={data.totals.error > 0 ? 'font-medium text-bad' : 'font-medium text-fg'}>
+                  {formatNumber(data.totals.error)}
+                </strong>
+              </span>
+              <span>
+                {t('stats.kpi.tools')}{' '}
+                <strong className="font-medium text-fg">{formatNumber(data.totals.distinct_tools)}</strong>
+              </span>
+            </span>
           )}
         </span>
       )}
@@ -151,12 +169,10 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
                 <StatCard label={t('stats.status.ok')} value={formatNumber(data.totals.ok)} />
                 <StatCard label={t('stats.status.error')} value={formatNumber(data.totals.error)} />
                 <StatCard label={t('stats.status.denied')} value={formatNumber(data.totals.denied)} />
-                <StatCard label={t('stats.kpi.tools')} value={formatNumber(data.totals.distinct_tools)} />
+                <StatCard label={t('stats.kpi.tools')} value={formatNumber(data.totals.distinct_tools)} className="col-span-2 sm:col-span-1" />
               </div>
 
-              {data.totals.calls === 0 ? (
-                <EmptyState compact title={t('stats.empty', { prefix: data.prefix })} />
-              ) : (
+              {data.totals.calls > 0 && (
                 <div className="flex flex-col gap-5">
                   <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
                     <TrendComboChart
@@ -171,6 +187,7 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
                       sourceKey={`mcp-tools-${days}-${metric}`}
                       items={toolItems}
                       unit={metric === 'p95' ? 'ms' : ''}
+                      height={220}
                       ariaLabel={t('stats.topToolsTitle')}
                       title={t('stats.topToolsTitle')}
                       emptyText={t('stats.noLatency')}
@@ -221,9 +238,9 @@ export function McpStatsPanel({ enabled }: { enabled: boolean }) {
   );
 }
 
-function StatCard({ label, value }: { label: string; value: string }) {
+function StatCard({ label, value, className = '' }: { label: string; value: string; className?: string }) {
   return (
-    <div className="rounded-[var(--picus-radius)] border border-line bg-panel-2/40 px-3 py-2">
+    <div className={`rounded-[var(--picus-radius)] border border-line bg-panel-2/40 px-3 py-2 ${className}`}>
       <div className="truncate text-[11px] text-dim">{label}</div>
       <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-fg">{value}</div>
     </div>

@@ -314,65 +314,63 @@ export function EvidenceCompareTab({
   return (
     <div className="flex flex-col gap-3">
       {/* Three-way linkage bar: command record <-> plan step <-> replay timestamp */}
-      <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-panel px-4 py-2.5 text-[13px]">
-        {selection ? (
-          <>
-            <div className="flex min-w-0 flex-[1_1_220px] items-center gap-2">
-              <span className="shrink-0 text-xs text-dim">{t('changeSkills:evidence.record')}</span>
-              {highlight.primaryEventId !== null ? (
-                <code className="truncate rounded bg-code-bg px-2 py-0.5 font-mono text-xs text-code-fg">
-                  #{highlight.primaryEventId}{' '}
-                  {highlight.recordCommand ||
-                    (highlight.recordGap
-                      ? t(`terminal:replay.timeline.gap.${highlight.recordGap}`, { defaultValue: highlight.recordGap })
-                      : '')}
-                </code>
-              ) : (
-                <span className="text-xs text-dim">—</span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-dim">{t('changeSkills:evidence.linkedSteps')}</span>
-              {highlight.stepIds.size > 0 ? (
-                [...highlight.stepIds].map(stepId => (
-                  <button
-                    key={stepId}
-                    type="button"
-                    onClick={() => onJumpToStep(stepId)}
-                    className="rounded bg-accent-soft px-2 py-0.5 font-mono text-xs font-medium text-accent-text hover:brightness-110"
-                  >
-                    {stepId}
-                  </button>
-                ))
-              ) : (
-                <Badge tone="neutral">{t('changeSkills:evidence.unused')}</Badge>
-              )}
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              {highlight.replayRef && (
-                <ReplayAction
-                  evidenceRef={highlight.replayRef}
-                  accessState={replayAccess[highlight.replayRef.session_id]}
-                  onOpen={ref => void openReplay(ref)}
-                />
-              )}
-              <Button size="sm" variant="ghost" onClick={() => onSelect(null)}>
-                <X size={13} aria-hidden />
-                {t('changeSkills:evidence.clearSelection')}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <p className="m-0 flex items-center gap-2 text-xs text-muted">
-            <Layers size={14} aria-hidden className="shrink-0 text-accent-fg" />
-            {t('changeSkills:evidence.selectHint')}
-          </p>
-        )}
-      </div>
+      {selection ? (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-panel px-4 py-2.5 text-[13px] shadow-sm">
+          <div className="flex min-w-0 flex-[1_1_220px] items-center gap-2">
+            <span className="shrink-0 text-xs text-dim">{t('changeSkills:evidence.record')}</span>
+            {highlight.primaryEventId !== null ? (
+              <code className="truncate rounded bg-code-bg px-2 py-0.5 font-mono text-xs text-code-fg">
+                #{highlight.primaryEventId}{' '}
+                {highlight.recordCommand ||
+                  (highlight.recordGap
+                    ? t(`terminal:replay.timeline.gap.${highlight.recordGap}`, { defaultValue: highlight.recordGap })
+                    : '')}
+              </code>
+            ) : (
+              <span className="text-xs text-dim">—</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-dim">{t('changeSkills:evidence.linkedSteps')}</span>
+            {highlight.stepIds.size > 0 ? (
+              [...highlight.stepIds].map(stepId => (
+                <button
+                  key={stepId}
+                  type="button"
+                  onClick={() => onJumpToStep(stepId)}
+                  className="rounded bg-accent-soft px-2 py-0.5 font-mono text-xs font-medium text-accent-text hover:brightness-110"
+                >
+                  {stepId}
+                </button>
+              ))
+            ) : (
+              <Badge tone="neutral">{t('changeSkills:evidence.unused')}</Badge>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {highlight.replayRef && (
+              <ReplayAction
+                evidenceRef={highlight.replayRef}
+                accessState={replayAccess[highlight.replayRef.session_id]}
+                onOpen={ref => void openReplay(ref)}
+              />
+            )}
+            <Button size="sm" variant="ghost" onClick={() => onSelect(null)}>
+              <X size={13} aria-hidden />
+              {t('changeSkills:evidence.clearSelection')}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="m-0 flex items-center gap-2 px-1 text-xs text-muted">
+          <Layers size={14} aria-hidden className="shrink-0 text-accent-fg" />
+          {t('changeSkills:evidence.selectHint')}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         {/* Left column: denoised evidence grouped into 4 sections */}
-        <div ref={leftRef} className="flex min-w-0 flex-col gap-3">
+        <div ref={leftRef} className="ui-scroll flex min-w-0 flex-col gap-3 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto">
           {totalEvents === 0 ? (
             <div className="rounded-[10px] border border-line bg-panel px-4 py-8 text-center text-[13px] text-muted">
               {t('changeSkills:evidence.empty')}
@@ -571,7 +569,7 @@ export function EvidenceCompareTab({
         </div>
 
         {/* Right column: plan steps grouped by phase */}
-        <div ref={rightRef} className="flex min-w-0 flex-col gap-3">
+        <div ref={rightRef} className="ui-scroll flex min-w-0 flex-col gap-3 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto">
           {phaseGroups.length === 0 ? (
             <div className="rounded-[10px] border border-line bg-panel px-4 py-8 text-center text-[13px] text-muted">
               {t('changeSkills:plan.emptySteps')}

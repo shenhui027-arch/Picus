@@ -1,4 +1,4 @@
-import { Play } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronUp, Play } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
@@ -29,9 +29,9 @@ import { useChangeRuns, type ChangeRunSummary, type RunStatus } from './runsApi'
 import { formatRunVersions } from './runsModel';
 import { RunStatusBadge } from './runsParts';
 
-type RunFilter = 'all' | RunStatus;
+export type RunFilter = 'all' | RunStatus;
 
-const runStatusFilters: RunFilter[] = [
+export const runStatusFilters: RunFilter[] = [
   'all',
   'ready',
   'running',
@@ -100,23 +100,9 @@ function aggregateChangeRuns(items: ChangeRunSummary[], days = 14) {
   };
 }
 
-export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
+export function ChangeRunStatsPanel({ items, revisionId = 0 }: { items: ChangeRunSummary[]; revisionId?: number }) {
   const { t } = useTranslation('changeRuns');
-  const { t: tc } = useTranslation('common');
-  const navigate = useNavigate();
-  const timezone = useTimezone();
-  const [status, setStatus] = useState<RunFilter>('all');
-
-  const list = useChangeRuns({
-    status: status === 'all' ? '' : status,
-    revisionId,
-  });
-  const allRuns = useChangeRuns({ revisionId }, status !== 'all');
-  const chartItems = useMemo(
-    () => (status === 'all' ? list.data?.items : allRuns.data?.items) ?? [],
-    [allRuns.data?.items, list.data?.items, status],
-  );
-  const agg = useMemo(() => aggregateChangeRuns(chartItems, 14), [chartItems]);
+  const agg = useMemo(() => aggregateChangeRuns(items, 14), [items]);
   const trendSeries = useMemo<TrendSeries[]>(() => [
     { name: t('status.succeeded'), type: 'bar', stack: 'runs', tone: 'ok', data: agg.succeeded, barMaxWidth: 16 },
     { name: t('status.failed'), type: 'bar', stack: 'runs', tone: 'bad', data: agg.failed, barMaxWidth: 16 },
@@ -129,14 +115,14 @@ export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
   ], [agg.group, agg.stepwise, t]);
 
   const lifecycleStages = useMemo<FunnelStage[]>(() => {
-    if (chartItems.length === 0) return [];
-    const total = chartItems.length;
-    const passedPrecheck = chartItems.filter(r => r.status !== 'precheck_failed' && r.status !== 'prechecking').length;
-    const executed = chartItems.filter(r =>
+    if (items.length < 2) return [];
+    const total = items.length;
+    const passedPrecheck = items.filter(r => r.status !== 'precheck_failed' && r.status !== 'prechecking').length;
+    const executed = items.filter(r =>
       ['running', 'paused', 'unknown', 'failed', 'succeeded', 'rolling_back', 'rollback_failed', 'manual'].includes(r.status),
     ).length;
-    const succeeded = chartItems.filter(r => r.status === 'succeeded').length;
-    const rolledBackOrFailed = chartItems.filter(r =>
+    const succeeded = items.filter(r => r.status === 'succeeded').length;
+    const rolledBackOrFailed = items.filter(r =>
       ['failed', 'rollback_failed', 'rolling_back', 'precheck_failed'].includes(r.status),
     ).length;
     return [
@@ -146,64 +132,112 @@ export function ChangeRunListTab({ revisionId = 0 }: { revisionId?: number }) {
       { key: 'succeeded', label: t('status.succeeded'), value: succeeded, tone: 'ok' },
       { key: 'failed', label: t('charts.funnel.failedOrRollback'), value: rolledBackOrFailed, tone: 'bad' },
     ];
-  }, [chartItems, t]);
+  }, [items, t]);
+
+  if (items.length === 0) return null;
+  const showCharts = items.length >= 2;
+
+  return (
+    <section className="flex flex-col gap-3 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div className="flex min-w-[180px] flex-1 flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium text-muted">{t('charts.modeBreakdown')}</span>
+            <div className="flex items-center gap-2.5">
+              {modeSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
+            </div>
+          </div>
+          <StackBar subject={t('charts.modeBreakdown')} segments={modeSegments} className="h-2" />
+        </div>
+        {agg.avgDurationMs !== null && (
+          <Badge tone="neutral">
+            {t('charts.avgDuration')} <span className="ml-1 tabular-nums text-fg">{formatSpan(agg.avgDurationMs)}</span>
+          </Badge>
+        )}
+        <span className="text-[11px] text-dim">{t('charts.loadedScope', { count: items.length })}</span>
+      </div>
+      {showCharts && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <TrendComboChart
+            sourceKey={`change-runs-${revisionId}`}
+            title={t('charts.dailyTrend')}
+            ariaLabel={t('charts.dailyTrend')}
+            dates={agg.dates}
+            series={trendSeries}
+            yAxis={[{ minInterval: 1 }]}
+            height={190}
+          />
+          <FunnelChart
+            sourceKey={`change-runs-funnel-${revisionId}`}
+            title={t('charts.funnel.title')}
+            ariaLabel={t('charts.funnel.title')}
+            stages={lifecycleStages}
+            mode="conversion"
+            height={190}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ChangeRunListTab({
+  revisionId = 0,
+  status: controlledStatus,
+  showControls = true,
+}: {
+  revisionId?: number;
+  status?: RunFilter;
+  showControls?: boolean;
+}) {
+  const { t } = useTranslation('changeRuns');
+  const { t: tc } = useTranslation('common');
+  const navigate = useNavigate();
+  const timezone = useTimezone();
+  const [localStatus, setLocalStatus] = useState<RunFilter>('all');
+  const [statsOpen, setStatsOpen] = useState(false);
+  const status = controlledStatus ?? localStatus;
+
+  const list = useChangeRuns({
+    status: status === 'all' ? '' : status,
+    revisionId,
+  });
+  const allRuns = useChangeRuns({ revisionId }, showControls && status !== 'all');
+  const chartItems = useMemo(
+    () => (showControls ? (status === 'all' ? list.data?.items : allRuns.data?.items) ?? [] : []),
+    [allRuns.data?.items, list.data?.items, showControls, status],
+  );
 
   const items = list.data?.items ?? [];
 
   return (
     <div className="flex flex-col gap-3">
-      {chartItems.length > 0 && (
-        <section className="mx-4 mt-3 flex flex-col gap-3 rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <div className="flex min-w-[180px] flex-1 flex-col gap-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-muted">{t('charts.modeBreakdown')}</span>
-                <div className="flex items-center gap-2.5">
-                  {modeSegments.filter(s => s.value > 0).map(s => <LegendItem key={s.label} segment={s} />)}
-                </div>
-              </div>
-              <StackBar subject={t('charts.modeBreakdown')} segments={modeSegments} className="h-2" />
-            </div>
-            {agg.avgDurationMs !== null && (
-              <Badge tone="neutral">
-                {t('charts.avgDuration')} <span className="ml-1 tabular-nums text-fg">{formatSpan(agg.avgDurationMs)}</span>
-              </Badge>
-            )}
-            <span className="text-[11px] text-dim">{t('charts.loadedScope', { count: chartItems.length })}</span>
-          </div>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-            <TrendComboChart
-              sourceKey={`change-runs-${revisionId}`}
-              title={t('charts.dailyTrend')}
-              ariaLabel={t('charts.dailyTrend')}
-              dates={agg.dates}
-              series={trendSeries}
-              yAxis={[{ minInterval: 1 }]}
-              height={190}
-            />
-            <FunnelChart
-              sourceKey={`change-runs-funnel-${revisionId}`}
-              title={t('charts.funnel.title')}
-              ariaLabel={t('charts.funnel.title')}
-              stages={lifecycleStages}
-              mode="conversion"
-              height={190}
-            />
-          </div>
-        </section>
+      {showControls && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+          <ToggleChips<RunFilter>
+            single
+            aria-label={t('list.columns.status')}
+            value={[status]}
+            options={runStatusFilters.map(item => ({
+              value: item,
+              label: item === 'all' ? t('list.all') : t(`status.${item}`),
+            }))}
+            onChange={([picked]) => setLocalStatus(picked ?? 'all')}
+          />
+          {chartItems.length > 0 && (
+            <Button size="sm" variant="ghost" className="ml-auto shrink-0" aria-expanded={statsOpen} onClick={() => setStatsOpen(v => !v)}>
+              <BarChart3 size={14} aria-hidden />
+              <span>{t('charts.dailyTrend')}</span>
+              {statsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+            </Button>
+          )}
+        </div>
       )}
-      <div className="px-4 pt-3">
-        <ToggleChips<RunFilter>
-          single
-          aria-label={t('list.columns.status')}
-          value={[status]}
-          options={runStatusFilters.map(item => ({
-            value: item,
-            label: item === 'all' ? t('list.all') : t(`status.${item}`),
-          }))}
-          onChange={([picked]) => setStatus(picked ?? 'all')}
-        />
-      </div>
+      {showControls && statsOpen && chartItems.length > 0 && (
+        <div className="px-4">
+          <ChangeRunStatsPanel items={chartItems} revisionId={revisionId} />
+        </div>
+      )}
 
       {list.isPending && <SkeletonRows rows={5} />}
       {list.isError && !list.data && (

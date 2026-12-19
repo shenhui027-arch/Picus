@@ -68,22 +68,28 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   if (detail.isError && !detail.data) {
     return <BlockError message={detail.error.message || t('list.detailFailed')} onRetry={() => void detail.refetch()} className="py-4" />;
   }
-  const { sessions, transfers } = detail.data!;
+  const { sessions, transfers, max_transfers: maxTransfers, transfers_used: transfersUsed } = detail.data!;
+  const showTransfers = transfers.length > 0 || Boolean(maxTransfers);
   return (
     <div className="ui-reveal @container">
       {detail.isError && <StaleStrip className="mx-4 mt-3" onRetry={() => void detail.refetch()} />}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 @[1000px]:grid-cols-2">
+      <div className={`grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 ${showTransfers ? '@[1000px]:grid-cols-2' : ''}`}>
         <section className="flex min-w-0 flex-col gap-1">
-          <h3 className="m-0 text-xs font-medium text-muted">{t('windowDetail.terminals')}</h3>
+          <h3 className="m-0 flex flex-wrap items-center gap-2 text-xs font-medium text-muted">
+            <span>{t('windowDetail.terminals')}</span>
+            {!showTransfers && <span className="font-normal text-dim">{t('windowDetail.noTransfers')}</span>}
+          </h3>
           {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
         </section>
-        <section className="flex min-w-0 flex-col gap-1">
-          <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
-            {t('windowDetail.transfers')}
-            {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: formatNumber(detail.data.transfers_used), max: formatNumber(detail.data.max_transfers) })}</span> : null}
-          </h3>
-          {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
-        </section>
+        {showTransfers && (
+          <section className="flex min-w-0 flex-col gap-1">
+            <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
+              {t('windowDetail.transfers')}
+              {maxTransfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: formatNumber(transfersUsed), max: formatNumber(maxTransfers) })}</span> : null}
+            </h3>
+            {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
+          </section>
+        )}
       </div>
     </div>
   );
@@ -198,10 +204,6 @@ export function SessionsPage() {
         footer={
           total > pageSize ? (
             <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />
-          ) : items.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-panel-2 px-4 py-2 text-xs text-muted">
-              <span className="tabular-nums">{t('list.summary', { count: total })}</span>
-            </div>
           ) : undefined
         }
         header={(
@@ -216,7 +218,14 @@ export function SessionsPage() {
               ) : undefined}
             />
             <TabsList aria-label={t('filter.label')}>
-              {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
+              {filters.map(value => (
+                <TabsTrigger key={value} value={value}>
+                  {t(`filter.${value}`)}
+                  {value === filter && list.data && total > 0 && (
+                    <Badge tone="neutral">{formatNumber(total)}</Badge>
+                  )}
+                </TabsTrigger>
+              ))}
             </TabsList>
             {list.isError && list.data && <StaleStrip onRetry={() => void list.refetch()} />}
           </>
