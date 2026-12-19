@@ -6,6 +6,8 @@
     "errorRate": "Error rate",
     "p99": "P99 latency",
     "requests": "Requests/s",
+    "ok": "Success/s",
+    "total": "Total/s",
     "failures": "Failures/s",
     "empty": "No trend data",
     "failed": "Metric query failed",
@@ -248,6 +250,13 @@
       "most": "Most: {{name}}",
       "highest": "Highest: {{name}} {{value}}",
       "scatterTitle": "Service P99 vs error rate",
+      "namespaceHealth": "Namespace health",
+      "quadrant": {
+        "topLeft": "High error · Fast",
+        "topRight": "Slow & failing",
+        "bottomLeft": "Healthy",
+        "bottomRight": "Slow"
+      },
       "scatterP99": "P99 (ms)",
       "scatterError": "Error rate (%)",
       "fleetTraffic": "Fleet traffic",
@@ -358,7 +367,11 @@
       "zoomRange": "Zoom to range",
       "topServices": "Top services volume",
       "topServicesEmpty": "No per-service log counts in this window",
-      "topServicesHint": "Click a bar to filter by service"
+      "topServicesHint": "Click a bar to filter by service",
+      "stackAbsolute": "Count",
+      "stackPercent": "Share %",
+      "serviceTreemap": "Error service share",
+      "errorCount": "Errors"
     },
     "facets": {
       "label": "Fields",
@@ -451,7 +464,9 @@
       "failedInSample_other": "{{count}} with failures in this sample",
       "slowestInSample": "Slowest in sample",
       "logScale": "log scale",
-      "window": "{{from, number}}–{{to, number}}"
+      "window": "{{from, number}}–{{to, number}}",
+      "p95": "P95",
+      "p99": "P99"
     },
     "sort": {
       "label": "Sort traces",

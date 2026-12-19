@@ -8,7 +8,7 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, buttonClass, Drawer, EmptyState, HorizontalBarChart, IconButton, Input, PinnedPage, StaleStrip, StatusPill, Tooltip, TrendComboChart, type TrendSeries } from '../../ui';
+import { Button, buttonClass, Drawer, EmptyState, HierarchyTreemapChart, HorizontalBarChart, IconButton, Input, PinnedPage, Segmented, StaleStrip, StatusPill, Tooltip, TrendComboChart, type HierarchyNode, type TrendSeries } from '../../ui';
 import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
 import { TraceDetailPanel } from './TraceDetail';
@@ -45,6 +45,7 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const [stackMode, setStackMode] = useState<'stacked' | 'percent'>('stacked');
   const volume = useQuery({
     queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end, runSeq],
     queryFn: () => fetchVolume(query, range),
@@ -98,33 +99,45 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
               )}
             </span>
             {volume.data && (
-              <span className="ui-reveal ml-auto flex flex-wrap items-center gap-1 text-xs">
-                {legend.map(item => {
-                  const label = t(`logs.volume.levels.${item.key}`);
-                  const body = (
-                    <>
-                      <span aria-hidden className={`size-2 rounded-sm ${item.swatch}`} />
-                      <span>{label}</span>
-                      <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
-                    </>
-                  );
-                  if (!item.value || item.count === 0) {
-                    return <span key={item.key} className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-muted">{body}</span>;
-                  }
-                  const active = pickedLevel === item.value;
-                  return (
-                    <Tooltip key={item.key} content={active ? t('logs.facets.unpick') : t('logs.volume.onlyLevel', { level: label })}>
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => onPickLevel(item.value)}
-                        className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${active ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
-                      >
-                        {body}
-                      </button>
-                    </Tooltip>
-                  );
-                })}
+              <span className="ui-reveal ml-auto flex flex-wrap items-center gap-2 text-xs">
+                <span className="flex flex-wrap items-center gap-1">
+                  {legend.map(item => {
+                    const label = t(`logs.volume.levels.${item.key}`);
+                    const body = (
+                      <>
+                        <span aria-hidden className={`size-2 rounded-sm ${item.swatch}`} />
+                        <span>{label}</span>
+                        <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                      </>
+                    );
+                    if (!item.value || item.count === 0) {
+                      return <span key={item.key} className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-muted">{body}</span>;
+                    }
+                    const active = pickedLevel === item.value;
+                    return (
+                      <Tooltip key={item.key} content={active ? t('logs.facets.unpick') : t('logs.volume.onlyLevel', { level: label })}>
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => onPickLevel(item.value)}
+                          className={`motion-fast inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors ${active ? 'bg-selected text-fg' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
+                        >
+                          {body}
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
+                </span>
+                <Segmented<'stacked' | 'percent'>
+                  size="xs"
+                  label={t('logs.volume.chart')}
+                  value={stackMode}
+                  onChange={setStackMode}
+                  options={[
+                    { value: 'stacked', label: t('logs.volume.stackAbsolute') },
+                    { value: 'percent', label: t('logs.volume.stackPercent') },
+                  ]}
+                />
               </span>
             )}
           </div>
@@ -134,6 +147,8 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
               ariaLabel={t('logs.volume.chart')}
               dates={dates}
               series={series}
+              stackMode={stackMode}
+              yAxis={stackMode === 'percent' ? [{ max: 100, formatLabel: v => `${v}%` }] : undefined}
               legend={false}
               height={128}
               enableBrush
@@ -200,6 +215,27 @@ function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickSer
     };
   });
   const targetLabel = stats.data?.service_label || serviceLabel;
+  const errorTreemapNodes: HierarchyNode[] = useMemo(() => {
+    const rows: HierarchyNode[] = [];
+    for (const entry of services) {
+      let error = 0;
+      let warn = 0;
+      for (const [level, count] of Object.entries(entry.levels ?? {})) {
+        if (isErrorLevel(level)) error += count;
+        else if (isWarnLevel(level)) warn += count;
+      }
+      if (error > 0) {
+        rows.push({
+          key: entry.service,
+          name: entry.service,
+          value: error,
+          tone: 'bad',
+          detail: `${t('logs.volume.levels.error')} ${error}${warn > 0 ? ` · ${t('logs.volume.levels.warn')} ${warn}` : ''}`,
+        });
+      }
+    }
+    return rows;
+  }, [services, t]);
 
   return (
     <section aria-label={t('logs.volume.topServices')} className="shrink-0 border-b border-panel-2 px-4 py-2 md:pl-5 md:pr-7">
@@ -222,14 +258,27 @@ function TopServicesStatsSection({ query, serviceLabel, range, runSeq, onPickSer
           ) : barItems.length === 0 ? (
             <p className="text-xs text-muted">{t('logs.volume.topServicesEmpty')}</p>
           ) : (
-            <HorizontalBarChart
-              sourceKey="logs-top-services"
-              ariaLabel={t('logs.volume.topServices')}
-              items={barItems}
-              stackedSeries={stackedSeries}
-              height={Math.max(150, Math.min(280, barItems.length * 26 + 44))}
-              onItemClick={service => onPickService(targetLabel, service)}
-            />
+            <div className={errorTreemapNodes.length > 0 ? 'grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]' : undefined}>
+              <HorizontalBarChart
+                sourceKey="logs-top-services"
+                ariaLabel={t('logs.volume.topServices')}
+                items={barItems}
+                stackedSeries={stackedSeries}
+                height={Math.max(150, Math.min(280, barItems.length * 26 + 44))}
+                onItemClick={service => onPickService(targetLabel, service)}
+              />
+              {errorTreemapNodes.length > 0 && (
+                <HierarchyTreemapChart
+                  sourceKey="logs-error-services-treemap"
+                  title={t('logs.volume.serviceTreemap')}
+                  ariaLabel={t('logs.volume.serviceTreemap')}
+                  nodes={errorTreemapNodes}
+                  unit={t('logs.volume.errorCount')}
+                  height={Math.max(150, Math.min(280, barItems.length * 26 + 44))}
+                  onNodeClick={service => onPickService(targetLabel, service)}
+                />
+              )}
+            </div>
           )}
         </div>
       )}
@@ -521,7 +570,7 @@ function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQuer
     <section
       ref={sectionRef}
       aria-label={t('logs.table.label')}
-      className={`motion-base shrink-0 overflow-x-auto transition-opacity md:min-h-0 md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
+      className={`motion-base min-h-[260px] shrink-0 overflow-x-auto transition-opacity md:min-h-[260px] md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
     >
       {logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />}
       {body}

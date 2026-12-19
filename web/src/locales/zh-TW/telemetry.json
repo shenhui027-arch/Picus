@@ -6,6 +6,8 @@
     "errorRate": "錯誤率",
     "p99": "P99 延遲",
     "requests": "請求速率（次/秒）",
+    "ok": "成功速率（次/秒）",
+    "total": "總請求（次/秒）",
     "failures": "失敗速率（次/秒）",
     "empty": "暫無趨勢資料",
     "failed": "查詢指標異常",
@@ -247,6 +249,13 @@
       "most": "最多：{{name}}",
       "highest": "最高：{{name}} {{value}}",
       "scatterTitle": "服務 P99 與錯誤率分佈",
+      "namespaceHealth": "名稱空間健康",
+      "quadrant": {
+        "topLeft": "高錯誤 · 低延遲",
+        "topRight": "慢且高錯",
+        "bottomLeft": "健康",
+        "bottomRight": "慢響應"
+      },
       "scatterP99": "P99 (ms)",
       "scatterError": "錯誤率 (%)",
       "fleetTraffic": "全域性服務流量",
@@ -357,7 +366,11 @@
       "zoomRange": "縮放至此時間段",
       "topServices": "Top 服務日誌分佈",
       "topServicesEmpty": "當前時段暫無按服務的日誌統計",
-      "topServicesHint": "點選柱條按服務篩選"
+      "topServicesHint": "點選柱條按服務篩選",
+      "stackAbsolute": "數量",
+      "stackPercent": "佔比 %",
+      "serviceTreemap": "異常服務分佈",
+      "errorCount": "錯誤數"
     },
     "facets": {
       "label": "欄位",
@@ -450,7 +463,9 @@
       "failedInSample_other": "樣本中 {{count}} 條有失敗",
       "slowestInSample": "樣本最慢",
       "logScale": "對數刻度",
-      "window": "第 {{from, number}}–{{to, number}}"
+      "window": "第 {{from, number}}–{{to, number}}",
+      "p95": "P95",
+      "p99": "P99"
     },
     "sort": {
       "label": "列表排序",

@@ -28,7 +28,7 @@
 
 .overview-modules {
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-panel, 12px);
+  border-radius: var(--radius-panel, 8px);
   overflow: hidden;
 }
 
@@ -87,7 +87,7 @@
 }
 
 .overview-module-value > :first-child {
-  font-size: clamp(26px, 1.95vw, 36px);
+  font-size: clamp(28px, 2vw, 32px);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.025em;
@@ -119,7 +119,7 @@
 .overview-page:has(.overview-assets) {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  min-height: 100%;
 }
 
 .overview-page:has(.overview-assets) > :not(.overview-assets) {
@@ -138,7 +138,7 @@
 
 .overview-grid > section,
 .overview-stack > section {
-  border-radius: var(--radius-panel, 12px);
+  border-radius: var(--radius-panel, 8px);
 }
 
 .overview-grid > section > div:first-child,
@@ -225,9 +225,9 @@
 
 @container overview (min-width: 900px) {
   .overview-assets {
-    flex: 1 0 0;
+    flex: 1 0 auto;
     min-height: 0;
-    grid-auto-rows: minmax(158px, 1fr);
+    grid-auto-rows: minmax(320px, 1fr);
   }
 
   .overview-assets > section,
@@ -238,7 +238,8 @@
     max-height: none;
   }
 
-  .overview-observe > section.overview-observe-services {
+  .overview-observe > section.overview-observe-services,
+  .overview-observe section.overview-observe-services {
     min-height: 0;
     max-height: 680px;
   }
@@ -257,9 +258,10 @@
   }
 }
 
-@container overview (min-width: 560px) and (max-width: 1054px) {
-  .overview-modules[data-count="6"] > .overview-module {
-    flex-basis: 32%;
+@container overview (min-width: 560px) and (max-width: 1439px) {
+  .overview-modules[data-count="6"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -276,9 +278,21 @@
 }
 
 @container overview (max-width: 559px) {
+  .overview-modules {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .overview-modules::-webkit-scrollbar {
+    display: none;
+  }
+
   .overview-module {
-    flex-basis: 100%;
-    min-height: 72px;
+    flex: 0 0 min(240px, 78cqi);
+    scroll-snap-align: start;
+    min-height: 84px;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 5px 12px;
     padding-block: 11px;

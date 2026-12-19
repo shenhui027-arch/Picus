@@ -348,7 +348,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
       <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} />
 
       <Tabs value={activeTab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="sticky top-0 z-10 bg-bg">
           <TabsTrigger value="overview">{t('service.apm.tabs.overview')}</TabsTrigger>
           <TabsTrigger value="endpoints">{t('service.apm.tabs.endpoints')}</TabsTrigger>
           <TabsTrigger value="instances">{t('service.apm.tabs.instances')}</TabsTrigger>

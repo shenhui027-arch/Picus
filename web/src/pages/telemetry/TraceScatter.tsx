@@ -55,6 +55,15 @@ export function durationScale(traces: TraceSummary[]): 'linear' | 'log' {
   return longest / shortest > 20 ? 'log' : 'linear';
 }
 
+/** Sample P95 and P99 durations for reference lines; null when fewer than 2 traces are available. */
+export function durationPercentiles(traces: TraceSummary[]): { p95: number; p99: number } | null {
+  if (traces.length < 2) return null;
+  const sorted = traces.map(t => t.duration_ms).filter(v => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (sorted.length < 2) return null;
+  const pick = (q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))];
+  return { p95: pick(0.95), p99: pick(0.99) };
+}
+
 export function scatterLayout(traces: TraceSummary[], width: number, height: number): ScatterLayout {
   const plot = { left: gutter.left, right: Math.max(gutter.left + 1, width - gutter.right), top: gutter.top, bottom: Math.max(gutter.top + 1, height - gutter.bottom) };
   const starts = traces.map(trace => trace.start);
@@ -129,6 +138,22 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
   }, []);
 
   const layout = useMemo(() => scatterLayout(traces, width, height), [traces, width, height]);
+  const pct = useMemo(() => durationPercentiles(traces), [traces]);
+  const refY = (ms: number) => {
+    const up = layout.plot.bottom - layout.plot.top;
+    if (layout.scale === 'log') {
+      const positive = traces.map(tr => tr.duration_ms).filter(v => v > 0);
+      const longest = Math.max(1, ...traces.map(tr => tr.duration_ms));
+      const shortest = positive.length ? Math.min(...positive) : longest;
+      const low = Math.floor(Math.log10(Math.max(0.1, shortest)));
+      const high = Math.max(low + 1, Math.ceil(Math.log10(longest)));
+      const share = ms <= 0 ? 0 : Math.min(1, Math.max(0, (Math.log10(ms) - low) / (high - low)));
+      return layout.plot.bottom - share * up;
+    }
+    const longest = Math.max(1, ...traces.map(tr => tr.duration_ms));
+    const top = roundCeiling(longest);
+    return layout.plot.bottom - Math.min(1, Math.max(0, ms / top)) * up;
+  };
   // Failures are drawn over successes and the lit dot over all, so none of them hides behind a neighbour.
   const ordered = useMemo(() => {
     const rank = (point: ScatterPoint) => (point.trace.trace_id === activeId ? 2 : point.trace.error_count > 0 ? 1 : 0);
@@ -178,6 +203,22 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
           ))}
           <text x={layout.plot.left} y={height - 5} className="fill-dim text-[11px] tabular-nums">{clock(layout.span[0])}</text>
           <text x={layout.plot.right} y={height - 5} textAnchor="end" className="fill-dim text-[11px] tabular-nums">{clock(layout.span[1])}</text>
+          {pct && (
+            <g className="pointer-events-none">
+              <line x1={layout.plot.left} x2={layout.plot.right} y1={refY(pct.p95)} y2={refY(pct.p95)} className="stroke-warn/70" strokeWidth={1} strokeDasharray="4 3" />
+              <text x={layout.plot.right - 2} y={Math.max(layout.plot.top + 9, refY(pct.p95) - 3)} textAnchor="end" className="fill-warn text-[10px] font-medium tabular-nums">
+                {t('traces.overview.p95')} {formatDuration(pct.p95)}
+              </text>
+              {Math.abs(refY(pct.p99) - refY(pct.p95)) > 12 && (
+                <>
+                  <line x1={layout.plot.left} x2={layout.plot.right} y1={refY(pct.p99)} y2={refY(pct.p99)} className="stroke-bad/70" strokeWidth={1} strokeDasharray="4 3" />
+                  <text x={layout.plot.right - 2} y={Math.max(layout.plot.top + 9, refY(pct.p99) - 3)} textAnchor="end" className="fill-bad text-[10px] font-medium tabular-nums">
+                    {t('traces.overview.p99')} {formatDuration(pct.p99)}
+                  </text>
+                </>
+              )}
+            </g>
+          )}
           {ordered.map(point => {
             const id = point.trace.trace_id;
             const failed = point.trace.error_count > 0;

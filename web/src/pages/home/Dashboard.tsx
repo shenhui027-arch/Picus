@@ -1,20 +1,23 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Activity, ArrowUpRight, Box, Boxes, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, Radio, Server, ShipWheel, Timer, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, Box, Boxes, CheckCircle2, ChevronRight, CircleHelp, Cpu, LoaderCircle, Network, RotateCcw, Server, ShieldAlert, ShipWheel, Sparkles, TriangleAlert } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { formatClock, formatDuration, formatNumber, formatPercent } from '../../lib/format';
 import { useComponents, useMe, useTimezone } from '../../lib/session';
-import { Segmented, StackBar, Tooltip, type ChartSegment } from '../../ui';
+import { KpiSparkCard, HScrollStrip, Segmented, StackBar, StatusDot, Tooltip, TrendComboChart, type ChartSegment, type KpiDelta, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useIngestStatus, type Severity } from '../incidents/api';
+import { useIncidentSummary, useIngestStatus, type Severity } from '../incidents/api';
 import { incidentDuration, incidentTitle } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
+import { useRestartSummary } from '../restarts/api';
+import { useOverview as useSecurityOverview } from '../security/api';
 import { formatDuration as latency, useAutoRefresh, useTelemetryConfig, useTimeRange, type TimeRange } from '../telemetry/common';
 import { tracesHref } from '../telemetry/links';
 import { ServiceTrend } from '../telemetry/ServiceTrend';
 import { identityKey, serviceFilters, servicePageQuery, serviceStatusKey, type ServicePage } from '../telemetry/servicesApi';
-import { TrafficChart, TrafficSpark, useTraffic } from '../telemetry/Traffic';
-import { assetKinds, idleSplit, useHomeAssets, useHomeIncidents, useHomeTodo, type ActiveIncident, type Asset, type AssetKind } from './api';
+import { TrafficChart, useTraffic, type MetricMarkArea, type MetricMarkPoint } from '../telemetry/Traffic';
+import { assetKinds, idleSplit, useHomeAssets, useHomeChanges, useHomeChangesSummary, useHomeIncidents, useHomeTodo, type ActiveIncident, type Asset, type AssetKind } from './api';
 import { HomePanel, SkeletonRows } from './parts';
 import { byPriority, situation, type Situation } from './situation';
 import './dashboard.css';
@@ -28,46 +31,225 @@ function More({ to, label }: { to: string; label: string }) {
   return <Link to={to} className="home-more">{label}<ArrowUpRight size={14} aria-hidden /></Link>;
 }
 
-function Metrics({ status, traffic }: { status: Situation; traffic: ReturnType<typeof useTraffic> }) {
+/** Honest delta comparing the first half vs second half of valid samples; undefined when sparse. */
+function computeHalfDelta(points: [number, number | null][] | undefined, polarity: KpiDelta['polarity']): KpiDelta | undefined {
+  if (!points) return undefined;
+  const values = points.flatMap(([, v]) => (typeof v === 'number' && Number.isFinite(v) ? [v] : []));
+  if (values.length < 4) return undefined;
+  const mid = Math.floor(values.length / 2);
+  const prevAvg = values.slice(0, mid).reduce((a, b) => a + b, 0) / mid;
+  const nextAvg = values.slice(mid).reduce((a, b) => a + b, 0) / (values.length - mid);
+  if (prevAvg <= 0) return undefined;
+  return { ratio: (nextAvg - prevAvg) / prevAvg, polarity };
+}
+
+function nearestIndex(points: [number, number | null][], targetMs: number): number {
+  let best = -1;
+  let bestDiff = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const diff = Math.abs(points[i][0] - targetMs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = i;
+    }
+  }
+  return best;
+}
+
+function Metrics({
+  status,
+  traffic,
+  incidentSpark,
+  reviewCount,
+  reviewHref,
+  approvalsCount,
+  restartsCount,
+  restartsHref,
+  securityHigh,
+  securityHref,
+  viewer,
+}: {
+  status: Situation;
+  traffic: ReturnType<typeof useTraffic>;
+  incidentSpark: (number | null)[];
+  reviewCount: number | null;
+  reviewHref: string;
+  approvalsCount: number | null;
+  restartsCount: number | null;
+  restartsHref: string;
+  securityHigh: number | null;
+  securityHref: string;
+  viewer: boolean;
+}) {
   const { t } = useTranslation('home');
+  const navigate = useNavigate();
   const { active, state, stale } = status;
   const counts = active?.by_severity;
-  const total = (state === 'disconnected' || state === 'loading') && !active?.total ? undefined : active?.total;
-  const metrics = [
-    ['rps', Activity, '/s', 1],
-    ['errorRate', TriangleAlert, '%', 2],
-    ['p99', Timer, 'ms', 0],
-  ] as const;
+  const p1 = counts?.P1 ?? 0;
+  const p2 = counts?.P2 ?? 0;
+  const total = (state === 'disconnected' || state === 'loading') && !active?.total ? null : (active?.total ?? null);
+  const incidentTone: Tone = p1 > 0 ? 'bad' : p2 > 0 ? 'warn' : total === 0 ? 'ok' : 'neutral';
+
+  const rpsPoints = traffic.series?.rps;
+  const errorPoints = traffic.series?.errorRate;
+  const p99Points = traffic.series?.p99;
+
+  const rpsDelta = computeHalfDelta(rpsPoints, 'neutral');
+  const errorDelta = computeHalfDelta(errorPoints, 'up-bad');
+  const p99Delta = computeHalfDelta(p99Points, 'up-bad');
+
+  const severityFootnote = stale ? (
+    <span className="text-warn">{t('notes.previous')}</span>
+  ) : (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {(['P1', 'P2', 'P3', 'P4'] as Severity[]).map(key => counts?.[key]
+        ? <span className={cx('dashboard-severity', severityClass[key])} key={key}>{key} · {formatNumber(counts[key]!)}</span>
+        : null)}
+    </span>
+  );
+
+  const capsules = [
+    { key: 'review', to: reviewHref, icon: Sparkles, label: t('dashboard.review'), value: reviewCount, tone: reviewCount && reviewCount > 0 ? 'text-warn' : 'text-fg' },
+    ...(!viewer ? [{ key: 'approvals', to: '/approvals', icon: CheckCircle2, label: t('dashboard.approvals'), value: approvalsCount, tone: approvalsCount && approvalsCount > 0 ? 'text-accent-fg' : 'text-fg' }] : []),
+    { key: 'restarts', to: restartsHref, icon: RotateCcw, label: t('dashboard.restarts'), value: restartsCount, tone: restartsCount && restartsCount > 0 ? 'text-warn' : 'text-fg' },
+    { key: 'security', to: securityHref, icon: ShieldAlert, label: t('dashboard.securityHigh'), value: securityHigh, tone: securityHigh && securityHigh > 0 ? 'text-bad' : 'text-fg' },
+  ];
+
+  const cards = (
+    <>
+      <KpiSparkCard
+        className="dashboard-kpi"
+        label={<span className="inline-flex items-center gap-1.5"><StatusDot tone={incidentTone} size="xs" /><span>{t('incidents.title')}</span></span>}
+        value={total}
+        loading={state === 'loading' && total === null}
+        visual={incidentSpark.length >= 2 ? { kind: 'spark', data: incidentSpark, tone: incidentTone === 'neutral' ? 'accent' : incidentTone, height: 28 } : undefined}
+        footnote={severityFootnote}
+        onClick={() => void navigate('/incidents')}
+      />
+      <KpiSparkCard
+        className="dashboard-kpi"
+        label={t('dashboard.rps')}
+        value={traffic.rps}
+        unit="/s"
+        loading={Boolean(traffic.loading && traffic.rps == null)}
+        formatValue={v => formatNumber(v, { maximumFractionDigits: v < 0.1 ? 2 : 1 })}
+        delta={rpsDelta}
+        visual={rpsPoints?.some(([, v]) => v != null) ? { kind: 'spark', data: rpsPoints.map(([, v]) => v), tone: 'accent', height: 28 } : undefined}
+      />
+      <KpiSparkCard
+        className="dashboard-kpi"
+        label={t('dashboard.errorRate')}
+        value={traffic.errorRate == null ? null : traffic.errorRate * 100}
+        unit="%"
+        loading={Boolean(traffic.loading && traffic.errorRate == null)}
+        formatValue={v => formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        delta={errorDelta}
+        visual={errorPoints?.some(([, v]) => v != null) ? { kind: 'spark', data: errorPoints.map(([, v]) => v), tone: 'bad', height: 28 } : undefined}
+      />
+      <KpiSparkCard
+        className="dashboard-kpi"
+        label={t('dashboard.p99')}
+        value={traffic.p99}
+        unit="ms"
+        loading={Boolean(traffic.loading && traffic.p99 == null)}
+        formatValue={v => formatNumber(v, { maximumFractionDigits: 0 })}
+        delta={p99Delta}
+        visual={p99Points?.some(([, v]) => v != null) ? { kind: 'spark', data: p99Points.map(([, v]) => v), tone: 'warn', height: 28 } : undefined}
+      />
+      <nav aria-label={t('dashboard.loopTitle')} className="dashboard-capsules">
+        {capsules.map(item => {
+          const Icon = item.icon;
+          return (
+            <Link key={item.key} to={item.to} className="dashboard-capsule">
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-muted">
+                <Icon size={13} aria-hidden className="shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              <span className={cx('shrink-0 font-semibold tabular-nums', item.value == null ? 'text-dim' : item.tone)}>
+                {item.value == null ? '—' : formatNumber(item.value)}
+              </span>
+            </Link>
+          );
+        })}
+      </nav>
+    </>
+  );
+
   return (
-    <div className="dashboard-metrics">
-      <Link to="/incidents" className="dashboard-stat">
-        <span className="dashboard-label"><Radio size={16} aria-hidden />{t('incidents.title')}</span>
-        <span className="dashboard-value">{total == null ? '—' : formatNumber(total)}</span>
-        <span className="dashboard-counts">
-          {stale ? <span className="text-xs text-warn">{t('notes.previous')}</span>
-            : (['P1', 'P2', 'P3', 'P4'] as Severity[]).map(key => counts?.[key]
-              ? <span className={cx('dashboard-severity', severityClass[key])} key={key}>{key} · {formatNumber(counts[key]!)}</span>
-              : null)}
-        </span>
-      </Link>
-      {metrics.map(([metric, Icon, unit, digits]) => {
-        const value = traffic[metric];
-        return (
-          <div className="dashboard-stat" key={metric}>
-            <span className="dashboard-label"><Icon size={16} aria-hidden />{t(`dashboard.${metric}`)}</span>
-            <span className="dashboard-value">
-              {value == null ? '—' : <>
-                {formatNumber(metric === 'errorRate' ? value * 100 : value, {
-                  minimumFractionDigits: metric === 'errorRate' ? 2 : 0,
-                  maximumFractionDigits: metric === 'rps' && value < 0.1 ? 2 : digits,
-                })}
-                <small>{unit}</small>
-              </>}
-            </span>
-            <div className="dashboard-spark"><TrafficSpark traffic={traffic} metric={metric} /></div>
-          </div>
-        );
-      })}
+    <>
+      <div className="dashboard-kpi-strip">{cards}</div>
+      <HScrollStrip aria-label={t('dashboard.loopTitle')} className="dashboard-kpi-scroll">
+        {cards}
+      </HScrollStrip>
+    </>
+  );
+}
+
+function PulseFallbackChart({
+  changesDaily,
+  incidentsDaily,
+  timezone,
+}: {
+  changesDaily: { date: string; action: number; workflow: number; config: number; failed: number }[] | undefined;
+  incidentsDaily: { date: string; p1: number; p2: number; p3: number; p4: number }[] | undefined;
+  timezone: string | undefined;
+}) {
+  const { t } = useTranslation('home');
+  const { dates, series } = useMemo(() => {
+    const dateSet = new Set<string>();
+    for (const d of changesDaily ?? []) dateSet.add(d.date);
+    for (const d of incidentsDaily ?? []) dateSet.add(d.date);
+    const ordered = [...dateSet].sort();
+    const changeByDate = new Map((changesDaily ?? []).map(d => [d.date, d]));
+    const incByDate = new Map((incidentsDaily ?? []).map(d => [d.date, d]));
+    const nextSeries: TrendSeries[] = [];
+    if (changesDaily?.length) {
+      nextSeries.push(
+        { name: t('charts.series.action'), type: 'bar', stack: 'chg', tone: 'accent', data: ordered.map(d => changeByDate.get(d)?.action ?? null) },
+        { name: t('charts.series.workflow'), type: 'bar', stack: 'chg', tone: 'info', data: ordered.map(d => changeByDate.get(d)?.workflow ?? null) },
+        { name: t('charts.series.config'), type: 'bar', stack: 'chg', tone: 'neutral', data: ordered.map(d => changeByDate.get(d)?.config ?? null) },
+      );
+    }
+    if (incidentsDaily?.length) {
+      nextSeries.push({
+        name: t('dashboard.incidentsAxis'),
+        type: 'line',
+        yAxisIndex: changesDaily?.length ? 1 : 0,
+        tone: 'bad',
+        showSymbol: true,
+        lineWidth: 2,
+        data: ordered.map(d => {
+          const item = incByDate.get(d);
+          return item ? item.p1 + item.p2 + item.p3 + item.p4 : null;
+        }),
+      });
+    }
+    return {
+      dates: ordered.map(d => (d.length >= 10 ? d.slice(5) : d)),
+      series: nextSeries,
+    };
+  }, [changesDaily, incidentsDaily, t]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <header className="flex min-h-[clamp(45px,5.9vh,57px)] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-2">
+        <h2 className="text-sm font-semibold">{t('dashboard.changesFallbackTitle')}</h2>
+        <span className="truncate text-xs text-muted" title={timezone}>{t('dashboard.noTrafficFallback')}</span>
+      </header>
+      <div className="min-h-0 flex-1 px-3 py-2">
+        <TrendComboChart
+          sourceKey="home-pulse-fallback"
+          ariaLabel={t('dashboard.changesFallbackTitle')}
+          dates={dates}
+          series={series}
+          yAxis={changesDaily?.length && incidentsDaily?.length
+            ? [{ name: t('dashboard.changesAxis'), minInterval: 1 }, { name: t('dashboard.incidentsAxis'), minInterval: 1 }]
+            : [{ minInterval: 1 }]}
+          height={210}
+          syncGroup="home-pulse"
+          showTableToggle={false}
+        />
+      </div>
     </div>
   );
 }
@@ -243,10 +425,16 @@ export function Dashboard() {
   const { t } = useTranslation(['home', 'telemetry', 'incidents', 'investigate']);
   const timezone = useTimezone();
   const role = useMe().data?.role;
-  const todo = useHomeTodo(role === 'admin' || role === 'operator');
-  const pending = (role === 'admin' || role === 'operator') && !todo.isError && todo.data?.actionable_total;
+  const viewer = role !== 'admin' && role !== 'operator';
+  const todo = useHomeTodo(!viewer);
+  const pending = !viewer && !todo.isError && todo.data?.actionable_total;
   const assets = useHomeAssets();
   const incidents = useHomeIncidents();
+  const incidentSummary = useIncidentSummary(7);
+  const changes = useHomeChanges();
+  const changesSummary = useHomeChangesSummary(7, timezone, true);
+  const restarts = useRestartSummary(24);
+  const securityOverview = useSecurityOverview();
   const components = useComponents();
   const ingest = useIngestStatus();
   const status = situation(incidents, components, ingest, assets);
@@ -255,7 +443,8 @@ export function Dashboard() {
   const services = useQuery({ ...servicePageQuery(range, filters), placeholderData: keepPreviousData });
   const page = services.data;
   const config = useTelemetryConfig();
-  const traffic = useTraffic(range, page?.trace_metrics ?? config.data?.trace_metrics);
+  const traceMetrics = page?.trace_metrics ?? config.data?.trace_metrics;
+  const traffic = useTraffic(range, traceMetrics);
   const ok = components.data?.filter(item => item.status === 'ok').length;
   const total = components.data?.length;
   const failed = traffic.failed || traffic.partial || services.isError || assets.isError || status.stale || incidents.isError
@@ -263,11 +452,99 @@ export function Dashboard() {
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const reload = () => {
     refresh();
-    for (const query of [assets, incidents, components, ingest]) void query.refetch();
+    for (const query of [assets, incidents, incidentSummary, changes, changesSummary, restarts, securityOverview, components, ingest]) {
+      void query.refetch();
+    }
     if (config.isError) void config.refetch();
   };
+
+  const incidentSpark = useMemo(
+    () => (incidentSummary.data?.daily ?? []).map(d => d.p1 + d.p2 + d.p3 + d.p4),
+    [incidentSummary.data],
+  );
+
+  const activeItems = status.active?.items ?? [];
+  const awaitingItems = activeItems.filter(item => item.finding?.status === 'awaiting_review');
+  const reviewCount = incidentSummary.data?.by_investigation_status?.awaiting_review
+    ?? (status.active ? awaitingItems.length : null);
+  const reviewHref = awaitingItems[0] ? `/incidents/${awaitingItems[0].id}#investigation` : '/incidents';
+
+  const approvalsSource = todo.data?.sources?.find(s => s.name === 'approvals');
+  const approvalsCount = approvalsSource?.state === 'ok' ? approvalsSource.total : null;
+
+  const abnormalRestarts = (restarts.data?.objects ?? []).filter(obj => obj.abnormal > 0);
+  const restartsCount = restarts.data ? abnormalRestarts.length : null;
+  const firstRestart = abnormalRestarts[0];
+  const restartsHref = firstRestart?.last?.incident_id
+    ? `/incidents/${firstRestart.last.incident_id}`
+    : firstRestart?.device_id
+      ? `/devices/hosts/${firstRestart.device_id}`
+      : '/devices?health=abnormal';
+
+  const secOpen = securityOverview.data?.open;
+  const securityHigh = secOpen ? secOpen.critical + secOpen.high : null;
+  const securityHref = secOpen?.critical
+    ? '/security?level=critical'
+    : secOpen?.high
+      ? '/security?level=high'
+      : '/security';
+
+  const rpsSeries = traffic.series?.rps ?? [];
+  const hasTrafficPoints = rpsSeries.some(([, v]) => v != null);
+  const usePulseFallback = !traceMetrics && !traffic.loading && !hasTrafficPoints && !traffic.failed && !traffic.partial
+    && Boolean(changesSummary.data?.daily?.length || incidentSummary.data?.daily?.length);
+
+  const { markAreas, markPoints } = useMemo<{ markAreas: MetricMarkArea[]; markPoints: MetricMarkPoint[] }>(() => {
+    if (rpsSeries.length < 2) return { markAreas: [], markPoints: [] };
+    const winStart = rpsSeries[0][0];
+    const winEnd = rpsSeries[rpsSeries.length - 1][0];
+    const areas: MetricMarkArea[] = [];
+    for (const inc of activeItems) {
+      const startedMs = Date.parse(inc.started_at);
+      if (!Number.isFinite(startedMs) || startedMs > winEnd) continue;
+      const fromIndex = startedMs <= winStart ? 0 : nearestIndex(rpsSeries, startedMs);
+      if (fromIndex < 0) continue;
+      areas.push({
+        fromIndex,
+        toIndex: rpsSeries.length - 1,
+        label: `${t('dashboard.markIncident')} ${inc.severity}`,
+        tone: inc.severity === 'P1' || inc.severity === 'P2' ? 'bad' : 'warn',
+      });
+      if (areas.length >= 3) break;
+    }
+    const pts: MetricMarkPoint[] = [];
+    for (const ch of (changes.data?.items ?? []).slice(0, 12)) {
+      const atMs = Date.parse(ch.at);
+      if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
+      const index = nearestIndex(rpsSeries, atMs);
+      if (index < 0) continue;
+      pts.push({
+        index,
+        label: t('dashboard.markChange'),
+        detail: ch.subject || ch.action,
+        tone: ch.status === 'failed' ? 'bad' : 'accent',
+      });
+      if (pts.length >= 4) break;
+    }
+    for (const obj of abnormalRestarts.slice(0, 6)) {
+      const rawAt = obj.last?.up_at || obj.last?.down_at;
+      const atMs = rawAt ? Date.parse(rawAt) : NaN;
+      if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
+      const index = nearestIndex(rpsSeries, atMs);
+      if (index < 0) continue;
+      pts.push({
+        index,
+        label: t('dashboard.markRestart'),
+        detail: obj.name,
+        tone: 'warn',
+      });
+      if (pts.length >= 7) break;
+    }
+    return { markAreas: areas, markPoints: pts };
+  }, [rpsSeries, activeItems, changes.data?.items, abnormalRestarts, t]);
+
   return (
-    <div className="dashboard-viewport home-enter h-full">
+    <div className="dashboard-viewport home-enter min-h-full">
       <div className="dashboard-board">
         <header className="dashboard-header">
           <div className="flex items-center gap-3">
@@ -286,9 +563,37 @@ export function Dashboard() {
               options={periods.map(value => ({ value: String(value), label: t(`dashboard.periods.${value}`) }))} />
           </div>
         </header>
-        <Metrics traffic={traffic} status={status} />
+        <Metrics
+          traffic={traffic}
+          status={status}
+          incidentSpark={incidentSpark}
+          reviewCount={reviewCount}
+          reviewHref={reviewHref}
+          approvalsCount={approvalsCount}
+          restartsCount={restartsCount}
+          restartsHref={restartsHref}
+          securityHigh={securityHigh}
+          securityHref={securityHref}
+          viewer={viewer}
+        />
         <div className="dashboard-pair">
-          <section className="dashboard-chart"><TrafficChart traffic={traffic} title={t('dashboard.traffic')} /></section>
+          <section className="dashboard-chart">
+            {usePulseFallback ? (
+              <PulseFallbackChart
+                changesDaily={changesSummary.data?.daily}
+                incidentsDaily={incidentSummary.data?.daily}
+                timezone={timezone}
+              />
+            ) : (
+              <TrafficChart
+                traffic={traffic}
+                title={t('dashboard.traffic')}
+                syncGroup="home-pulse"
+                markAreas={markAreas}
+                markPoints={markPoints}
+              />
+            )}
+          </section>
           <IncidentList status={status} retry={() => void incidents.refetch()} />
         </div>
         <div className="dashboard-pair">

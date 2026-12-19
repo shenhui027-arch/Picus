@@ -7,7 +7,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatDuration, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Ago, BubbleScatterChart, gridRow, LegendItem, StackBar, StatusDot, StatusPill, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
+import { Ago, gridRow, InteractiveChartFrame, LegendItem, QuadrantScatterChart, StackBar, StatusDot, StatusPill, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
 import { serviceEntriesQuery } from '../devices/api';
@@ -59,16 +59,16 @@ const FleetTrafficPanel = memo(function FleetTrafficPanel() {
   return (
     <section className="ui-panel flex min-h-0 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-line bg-panel">
       <div className="h-[220px] min-h-0">
-        <TrafficChart traffic={traffic} title={t('telemetry:services.stats.fleetTraffic')} />
+        <TrafficChart traffic={traffic} title={t('telemetry:services.stats.fleetTraffic')} syncGroup="observe" />
       </div>
-      <div className="grid grid-cols-3 divide-x divide-panel-2 border-t border-panel-2 bg-bg/35">
+      <div className="grid grid-cols-1 divide-y divide-panel-2 border-t border-panel-2 bg-bg/35 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {sparkMeta.map(item => (
-          <div key={item.key} className="flex min-w-0 items-center gap-2 px-3 py-2">
+          <div key={item.key} className="flex min-w-0 items-center justify-between gap-3 px-3.5 py-2.5">
             <div className="min-w-0 shrink-0">
               <span className="block truncate text-[11px] text-dim">{item.label}</span>
-              <span className="block whitespace-nowrap text-xs font-semibold tabular-nums text-fg">{item.value}</span>
+              <span className="mt-0.5 block whitespace-nowrap text-[19px] font-semibold leading-6 tracking-tight tabular-nums text-fg">{item.value}</span>
             </div>
-            <div className="h-7 min-w-0 flex-1">
+            <div className="h-8 min-w-0 flex-1 max-w-[140px]">
               <TrafficSpark traffic={traffic} metric={item.key} />
             </div>
           </div>
@@ -143,51 +143,70 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
   };
 
   return (
-    <OverviewPanel
-      className="overview-observe-services"
-      loading={services.isPending}
-      error={services.isError}
-      empty={!sorted.length}
-      onRetry={() => void services.refetch()}
-      partial={entries.isError || Boolean(services.data?.warnings.length)}
-      title={t('common:overview.dashboard.servicesTitle')}
-      hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
-      count={total}
-      action={
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {shownAbnormal > 0 && (
-            <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
-              <StatusDot tone="bad" size="xs" />
-              <span>{t('common:overview.dashboard.abnormalServices')}</span>
-            </Link>
-          )}
-          <Link to="/services" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
-            <span>{t('common:overview.dashboard.allServices')}</span>
-            <ChevronRight size={13} aria-hidden />
-          </Link>
-        </span>
-      }
-    >
+    <div className="flex min-w-0 flex-col gap-[var(--overview-gap)]">
       {scatterPoints.length > 0 && (
-        <div className="border-b border-panel-2 px-4 py-3">
-          <BubbleScatterChart
-            sourceKey="observe-services-scatter"
+        <section className="ui-panel rounded-[var(--radius-panel)] border border-line bg-panel px-4 py-3">
+          <InteractiveChartFrame
+            collapsible
+            showTableToggle={false}
             title={t('telemetry:services.stats.scatterTitle')}
-            ariaLabel={t('telemetry:services.stats.scatterTitle')}
-            points={scatterPoints}
-            xName={t('telemetry:services.stats.scatterP99')}
-            yName={t('telemetry:services.stats.scatterError')}
-            xLog={useLogX}
-            yThresholds={[
-              { value: 1, label: '1%', tone: 'warn' },
-              { value: 5, label: '5%', tone: 'bad' },
-            ]}
-            height={210}
-            onPointClick={key => void navigate(resolveServiceLink(key))}
-          />
-        </div>
+          >
+            <QuadrantScatterChart
+              sourceKey="observe-services-scatter"
+              ariaLabel={t('telemetry:services.stats.scatterTitle')}
+              points={scatterPoints}
+              xName={t('telemetry:services.stats.scatterP99')}
+              yName={t('telemetry:services.stats.scatterError')}
+              xThreshold={500}
+              yThreshold={1}
+              xThresholdLabel="500ms"
+              yThresholdLabel="1%"
+              quadrantLabels={{
+                topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+                topRight: t('telemetry:services.stats.quadrant.topRight'),
+                bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+                bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+              }}
+              quadrantTones={{
+                topLeft: 'warn',
+                topRight: 'bad',
+                bottomLeft: 'ok',
+                bottomRight: 'warn',
+              }}
+              xLog={useLogX}
+              syncGroup="observe"
+              height={220}
+              onPointClick={key => void navigate(resolveServiceLink(key))}
+            />
+          </InteractiveChartFrame>
+        </section>
       )}
-      <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
+      <OverviewPanel
+        className="overview-observe-services"
+        loading={services.isPending}
+        error={services.isError}
+        empty={!sorted.length}
+        onRetry={() => void services.refetch()}
+        partial={entries.isError || Boolean(services.data?.warnings.length)}
+        title={t('common:overview.dashboard.servicesTitle')}
+        hint={services.data && t('telemetry:services.healthWindow', { minutes: services.data.window_seconds / 60 })}
+        count={total}
+        action={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {shownAbnormal > 0 && (
+              <Link to="/services?status=abnormal" className={cx(panelLink, 'inline-flex items-center gap-1 whitespace-nowrap text-bad hover:opacity-80')}>
+                <StatusDot tone="bad" size="xs" />
+                <span>{t('common:overview.dashboard.abnormalServices')}</span>
+              </Link>
+            )}
+            <Link to="/services" className={cx(panelLink, 'inline-flex items-center gap-0.5 whitespace-nowrap')}>
+              <span>{t('common:overview.dashboard.allServices')}</span>
+              <ChevronRight size={13} aria-hidden />
+            </Link>
+          </span>
+        }
+      >
+        <ul className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 @[520px]:grid-cols-[minmax(0,1fr)_auto_64px_auto_auto]">
         <li aria-hidden className={cx(gridRow, 'overview-table-head hidden border-b border-line py-2 text-xs font-medium text-muted @[520px]:grid')}>
           <span>{t('common:overview.dashboard.serviceCol')}</span>
           <span className="text-center">{t('common:overview.dashboard.statusCol')}</span>
@@ -257,7 +276,8 @@ const ServicesHealthPanel = memo(function ServicesHealthPanel() {
           <span className="tabular-nums">{t('common:overview.dashboard.servicesSummary', { ok: okCount, abnormal: shownAbnormal, other: otherCount })}</span>
         </CardSummary>
       ) : null}
-    </OverviewPanel>
+      </OverviewPanel>
+    </div>
   );
 });
 

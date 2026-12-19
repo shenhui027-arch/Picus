@@ -24,7 +24,19 @@
     "rate": "請求 / 秒",
     "assets": "檢視資產",
     "online": "線上",
-    "good": "{{ok}} / {{total}} 正常"
+    "good": "{{ok}} / {{total}} 正常",
+    "loopTitle": "閉環待辦",
+    "review": "AI 待複核",
+    "approvals": "審批待辦",
+    "restarts": "24h 重啟",
+    "securityHigh": "高危安全",
+    "changesFallbackTitle": "事件與變更脈衝",
+    "changesAxis": "變更",
+    "incidentsAxis": "事件",
+    "noTrafficFallback": "未接入流量指標，當前展示近 7 天變更趨勢與事件標記",
+    "markIncident": "故障",
+    "markChange": "變更",
+    "markRestart": "重啟"
   },
   "title": "值班概覽",
   "situation": {

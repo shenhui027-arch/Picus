@@ -20,7 +20,7 @@ import { InstanceHistory } from './InstanceHistory';
 import { CheckList, DetailGrid } from '../../../packages/ui/src/detail.js';
 import { useTimezone } from '../../lib/session';
 import { formatNumber, formatPercent } from '../../lib/format';
-import { Badge, BlockError, BubbleScatterChart, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, Panel, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type Tone, type TrendSeries } from '../../ui';
+import { Badge, BlockError, Button, buttonClass, ChartSkeleton, Drawer, EmptyState, HScrollStrip, Panel, QuadrantScatterChart, SankeyFlowChart, SearchBox, Segmented, Table, TBody, Td, Th, THead, Tooltip, Tr, TrendComboChart, useKept, type BubblePoint, type SankeyLink, type SankeyNode, type Tone, type TrendRibbon, type TrendSeries } from '../../ui';
 import type { RuleInput } from '../alertrules/api';
 import { HomePanel } from '../home/parts';
 import { nodeHref } from './HostWorkloads';
@@ -173,22 +173,25 @@ export function HeroSummaryStrip({
 
   return (
     <div className="space-y-2">
-      <dl className="grid grid-cols-2 gap-px border-y border-line bg-line @[330px]:grid-cols-3 @[840px]:grid-cols-6">
+      <HScrollStrip
+        aria-label={t('service.apm.tabs.overview')}
+        className="gap-px border-y border-line bg-line @[840px]:grid @[840px]:grid-cols-6 @[840px]:overflow-visible"
+      >
         {cards.map(card => (
-          <div key={card.label} className="flex min-w-0 flex-col bg-bg px-2.5 py-2 @[560px]:px-4">
+          <div key={card.label} className="flex w-[148px] shrink-0 snap-start flex-col bg-bg px-3 py-2 @[560px]:px-4 @[840px]:w-auto @[840px]:min-w-0 @[840px]:shrink">
             <div className="flex flex-wrap items-center justify-between gap-1">
-              <dt className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
+              <span className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted">
                 <span className="[overflow-wrap:anywhere]">{card.label}</span>
-              </dt>
+              </span>
               {card.delta}
             </div>
-            <dd className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
+            <span className={`mt-1 leading-5 tabular-nums [overflow-wrap:anywhere] ${card.muted ? 'text-[13px] text-muted' : 'text-base font-semibold @[560px]:text-lg ' + card.tone}`}>
               {card.value}
-            </dd>
+            </span>
             {card.sub && <p className="mt-0.5 text-xs text-muted tabular-nums [overflow-wrap:anywhere]">{card.sub}</p>}
           </div>
         ))}
-      </dl>
+      </HScrollStrip>
       {latencyQuery.isError && <BlockError message={summary ? t('stale') : errorMessage(latencyQuery.error)} onRetry={() => void latencyQuery.refetch()} />}
       {summary?.warnings.includes('baseline_unavailable') && (
         <p role="status" className="text-xs text-warn">{t('telemetry:apm.warnings.baseline_unavailable')}</p>
@@ -247,6 +250,7 @@ export function ServiceLatencyGrid({
   chartHeight?: number;
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
+  const timezone = useTimezone();
   const navigate = useNavigate();
   const jump = useAssetJump();
   const query = useQuery({
@@ -287,6 +291,37 @@ export function ServiceLatencyGrid({
       { name: 'P99', points: s.p99_ms, colorVar: '--color-bad', dash: [4, 3] },
     ]);
   }, [query.data]);
+
+  const percentileCombo = useMemo<{ dates: string[]; series: TrendSeries[]; ribbons: TrendRibbon[] }>(() => {
+    const s = query.data?.series;
+    if (!s || percentileSeries.length === 0) return { dates: [], series: [], ribbons: [] };
+    const stamps = new Set<number>();
+    for (const p of s.p50_ms ?? []) stamps.add(p[0]);
+    for (const p of s.p95_ms ?? []) stamps.add(p[0]);
+    for (const p of s.p99_ms ?? []) stamps.add(p[0]);
+    const ordered = [...stamps].sort((a, b) => a - b);
+    const mapOf = (pts?: [number, number | null][]) => new Map(pts ?? []);
+    const p50Map = mapOf(s.p50_ms);
+    const p95Map = mapOf(s.p95_ms);
+    const p99Map = mapOf(s.p99_ms);
+    const p50 = ordered.map(ts => p50Map.get(ts) ?? null);
+    const p95 = ordered.map(ts => p95Map.get(ts) ?? null);
+    const p99 = ordered.map(ts => p99Map.get(ts) ?? null);
+    const has = (arr: (number | null)[]) => arr.some(v => typeof v === 'number' && Number.isFinite(v));
+    const has50 = has(p50);
+    const has95 = has(p95);
+    const has99 = has(p99);
+    const lines: TrendSeries[] = [];
+    if (has50) lines.push({ name: 'P50', type: 'line', tone: 'info', data: p50, aggregate: 'avg', lineWidth: 1.6 });
+    if (has95) lines.push({ name: 'P95', type: 'line', tone: 'warn', data: p95, aggregate: 'avg', lineWidth: 1.6 });
+    if (has99) lines.push({ name: 'P99', type: 'line', tone: 'bad', dashed: true, data: p99, aggregate: 'avg', lineWidth: 1.6 });
+    const ribbons: TrendRibbon[] = [];
+    if (has50 && has95) ribbons.push({ name: 'P50–P95', lower: p50, upper: p95, tone: 'warn', opacity: 0.14 });
+    if (has95 && has99) ribbons.push({ name: 'P95–P99', lower: p95, upper: p99, tone: 'bad', opacity: 0.12 });
+    else if (has50 && has99) ribbons.push({ name: 'P50–P99', lower: p50, upper: p99, tone: 'bad', opacity: 0.1 });
+    const mode = range.end - range.start >= 86400 ? 'date' : 'minute';
+    return { dates: ordered.map(ts => formatTime(ts, timezone, mode)), series: lines, ribbons };
+  }, [query.data, percentileSeries.length, range.start, range.end, timezone]);
 
   const qualitySeries = useMemo<ChartSeries[]>(() => {
     const s = query.data?.series;
@@ -354,12 +389,25 @@ export function ServiceLatencyGrid({
       </Panel>
 
       <Panel title={t('service.apm.charts.percentiles')} actions={missingSeries(percentileSeries, ['P50', 'P95', 'P99'])}>
-        {percentileSeries.length === 0 ? (
+        {percentileCombo.series.length === 0 ? (
           <div className="flex items-center justify-center" style={{ minHeight: chartHeight + 48 }}>
             <Missing>{t('service.apm.noChartData')}</Missing>
           </div>
         ) : (
-          <TimeSeriesChart subject={subject} title={t('service.apm.charts.percentiles')} series={percentileSeries} unit="ms" range={range} height={chartHeight} syncKey={syncKey} onZoom={onZoom} />
+          <div className="px-3 pb-2 pt-2">
+            <TrendComboChart
+              sourceKey={`svc-pct:${syncKey}`}
+              ariaLabel={t('service.apm.charts.percentiles')}
+              dates={percentileCombo.dates}
+              series={percentileCombo.series}
+              ribbons={percentileCombo.ribbons}
+              yAxis={[{ formatLabel: v => formatDuration(v) }]}
+              areaGradient={false}
+              height={chartHeight + 24}
+              syncGroup={syncKey}
+              showTableToggle={false}
+            />
+          </div>
         )}
       </Panel>
 
@@ -505,8 +553,6 @@ export function TopEndpointsPair({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
-        scrollHeight={slowQuery.data?.items?.length ? 'sm' : undefined}
-        scrollAt="lg"
         warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
@@ -514,8 +560,6 @@ export function TopEndpointsPair({
       </HomePanel>
       <HomePanel
         title={t('service.apm.topError')}
-        scrollHeight={errQuery.data?.items?.length ? 'sm' : undefined}
-        scrollAt="lg"
         warning={errQuery.data && errQuery.isError ? errorMessage(errQuery.error) : undefined}
         action={<button type="button" onClick={onViewAll} className="text-xs text-accent-fg hover:underline">{t('service.apm.viewAll')}</button>}
       >
@@ -543,7 +587,7 @@ export function ServiceEndpointsTab({
   initialEndpoint?: string | null;
   onClearInitialEndpoint?: () => void;
 }) {
-  const { t } = useTranslation('devices');
+  const { t } = useTranslation(['devices', 'telemetry']);
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<EndpointCol>('requests');
   const [desc, setDesc] = useState(true);
@@ -648,19 +692,31 @@ export function ServiceEndpointsTab({
 
       {scatterPoints.length > 0 && (
         <Panel className="px-4 py-3">
-          <BubbleScatterChart
+          <QuadrantScatterChart
             sourceKey={`svc-endpoints:${selector.service}`}
             title={t('service.apm.endpointScatter')}
             ariaLabel={t('service.apm.endpointScatter')}
             points={scatterPoints}
             xName="P95 (ms)"
             yName="Error %"
+            xThreshold={500}
+            yThreshold={1}
+            xThresholdLabel="500ms"
+            yThresholdLabel="1%"
+            quadrantLabels={{
+              topLeft: t('telemetry:services.stats.quadrant.topLeft'),
+              topRight: t('telemetry:services.stats.quadrant.topRight'),
+              bottomLeft: t('telemetry:services.stats.quadrant.bottomLeft'),
+              bottomRight: t('telemetry:services.stats.quadrant.bottomRight'),
+            }}
+            quadrantTones={{
+              topLeft: 'warn',
+              topRight: 'bad',
+              bottomLeft: 'ok',
+              bottomRight: 'warn',
+            }}
             xLog={scatterLogX}
-            yThresholds={[
-              { value: 1, label: '1%', tone: 'warn' },
-              { value: 5, label: '5%', tone: 'bad' },
-            ]}
-            height={220}
+            height={230}
             onPointClick={ep => setSelectedEndpoint(ep)}
           />
         </Panel>
@@ -1082,24 +1138,12 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
     const upstream = service.upstream ?? [];
     const downstream = service.downstream ?? [];
     if (upstream.length === 0 && downstream.length === 0) return null;
-    const nodeByLabel = new Map<string, AssetRelation['node']>();
+    const nodeByKey = new Map<string, AssetRelation['node']>();
     const nodeTone = (status: AssetRelation['node']['status']): Tone =>
       status === 'bad' || status === 'offline' ? 'bad' : status === 'warn' ? 'warn' : status === 'ok' ? 'ok' : 'neutral';
-    const centerName = service.name;
-    const nodes: { name: string; tone?: Tone }[] = [{ name: centerName, tone: nodeTone(service.status) }];
-    const links: { source: string; target: string; value: number; tone?: Tone; detail?: string }[] = [];
-    const seenNames = new Set<string>([centerName]);
-    const allocate = (base: string, prefix: string, node: AssetRelation['node']) => {
-      let label = seenNames.has(base) ? `${prefix} ${base}` : base;
-      let idx = 2;
-      while (seenNames.has(label)) {
-        label = `${prefix} ${base} #${idx++}`;
-      }
-      seenNames.add(label);
-      nodeByLabel.set(label, node);
-      nodes.push({ name: label, tone: nodeTone(node.status) });
-      return label;
-    };
+    const centerKey = `svc:${service.id}`;
+    const nodes: SankeyNode[] = [{ key: centerKey, name: service.name, tone: nodeTone(service.status) }];
+    const links: SankeyLink[] = [];
     const metricDetail = (metric: ApmRedRow | undefined) => {
       if (!metric) return t('values.noData');
       const parts = [
@@ -1115,28 +1159,36 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
       return undefined;
     };
     for (const rel of upstream) {
-      const label = allocate(rel.node.name, '←', rel.node);
+      const key = `up:${rel.node.id}`;
+      nodeByKey.set(key, rel.node);
+      nodes.push({ key, name: rel.node.name, tone: nodeTone(rel.node.status) });
       const metric = inMap.get(rel.node.name);
+      const hasFlow = Boolean(metric?.rps && metric.rps > 0);
       links.push({
-        source: label,
-        target: centerName,
-        value: metric?.rps && metric.rps > 0 ? Number(metric.rps.toFixed(3)) : 0.1,
+        source: key,
+        target: centerKey,
+        value: hasFlow ? Number(metric!.rps!.toFixed(3)) : 0,
+        placeholder: !hasFlow,
         tone: linkTone(metric, rel.node),
         detail: metricDetail(metric),
       });
     }
     for (const rel of downstream) {
-      const label = allocate(rel.node.name, '→', rel.node);
+      const key = `down:${rel.node.id}`;
+      nodeByKey.set(key, rel.node);
+      nodes.push({ key, name: rel.node.name, tone: nodeTone(rel.node.status) });
       const metric = outMap.get(rel.node.name);
+      const hasFlow = Boolean(metric?.rps && metric.rps > 0);
       links.push({
-        source: centerName,
-        target: label,
-        value: metric?.rps && metric.rps > 0 ? Number(metric.rps.toFixed(3)) : 0.1,
+        source: centerKey,
+        target: key,
+        value: hasFlow ? Number(metric!.rps!.toFixed(3)) : 0,
+        placeholder: !hasFlow,
         tone: linkTone(metric, rel.node),
         detail: metricDetail(metric),
       });
     }
-    return { nodes, links, nodeByLabel };
+    return { nodes, links, nodeByKey };
   }, [service, inMap, outMap, t]);
 
   return (
@@ -1150,8 +1202,8 @@ export function ServiceDependenciesTab({ service, range }: { service: Service; r
             nodes={sankey.nodes}
             links={sankey.links}
             height={Math.max(200, Math.min(340, Math.max(service.upstream?.length ?? 0, service.downstream?.length ?? 0) * 34 + 60))}
-            onNodeClick={name => {
-              const target = sankey.nodeByLabel.get(name);
+            onNodeClick={key => {
+              const target = sankey.nodeByKey.get(key);
               if (target) void navigate(nodeHref(target, params));
             }}
           />

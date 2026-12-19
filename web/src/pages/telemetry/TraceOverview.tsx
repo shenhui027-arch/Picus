@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Badge, Tooltip } from '../../ui';
 import { formatDuration } from './common';
-import { durationScale, TraceScatter } from './TraceScatter';
+import { durationPercentiles, durationScale, TraceScatter } from './TraceScatter';
 import type { TraceSummary } from './tracesApi';
 
 /**
@@ -25,6 +25,7 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
   const { t } = useTranslation('telemetry');
   const failed = traces.filter(trace => trace.error_count > 0).length;
   const slowest = Math.max(0, ...traces.map(trace => trace.duration_ms));
+  const pct = durationPercentiles(traces);
   return (
     <section aria-label={t('traces.overview.chart')} className={`motion-base ui-reveal transition-opacity ${dimmed ? 'opacity-60' : ''}`}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-panel-2 px-4 py-2.5 text-[13px] text-muted">
@@ -46,8 +47,14 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
         {traces.length > 0 && (
           <span>{t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest)}</b></span>
         )}
-        <span className="ml-auto flex items-center gap-3 text-xs text-dim">
+        <span className="ml-auto flex flex-wrap items-center gap-3 text-xs text-dim">
           {durationScale(traces) === 'log' && <span className="ui-reveal">{t('traces.overview.logScale')}</span>}
+          {pct && (
+            <>
+              <span className="inline-flex items-center gap-1.5 tabular-nums"><span aria-hidden className="h-0 w-3 border-t border-dashed border-warn" />{t('traces.overview.p95')} {formatDuration(pct.p95)}</span>
+              <span className="inline-flex items-center gap-1.5 tabular-nums"><span aria-hidden className="h-0 w-3 border-t border-dashed border-bad" />{t('traces.overview.p99')} {formatDuration(pct.p99)}</span>
+            </>
+          )}
           <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-accent-fg/70" />{t('traces.filters.ok')}</span>
           <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full bg-bad" />{t('traces.filters.error')}</span>
         </span>

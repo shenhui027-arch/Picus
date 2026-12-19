@@ -24,7 +24,19 @@
     "rate": "Requests/s",
     "assets": "View assets",
     "online": "online",
-    "good": "{{ok}} / {{total}} healthy"
+    "good": "{{ok}} / {{total}} healthy",
+    "loopTitle": "Action loop",
+    "review": "AI review",
+    "approvals": "Approvals",
+    "restarts": "24h restarts",
+    "securityHigh": "High risk",
+    "changesFallbackTitle": "Incidents & changes pulse",
+    "changesAxis": "Changes",
+    "incidentsAxis": "Incidents",
+    "noTrafficFallback": "Traffic metrics not connected; showing 7-day changes and incident markers",
+    "markIncident": "Incident",
+    "markChange": "Change",
+    "markRestart": "Restart"
   },
   "title": "Shift overview",
   "situation": {

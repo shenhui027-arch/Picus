@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
@@ -84,24 +84,45 @@ interface ServiceTrendProps {
 
 export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWindow, timeZone, compact = false }: ServiceTrendProps) {
   const { t } = useTranslation('telemetry');
+  const gradId = useId();
   const chart = useMemo(() => projectTrend(service.trend, range, trendWindow, compact),
     [service.trend, range.start, range.end, trendWindow?.start_ms, trendWindow?.end_ms, trendWindow?.step_seconds, compact]);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const { samples, width, height, path, peak, gaps, step, isolated } = chart;
+  const areaPolygons = useMemo(() => {
+    if (!path) return [];
+    const baseline = height - 2;
+    return path.split('M').filter(Boolean).map(segment => {
+      const coords = segment.split('L').map(pair => pair.trim()).filter(Boolean);
+      if (coords.length < 2) return '';
+      const firstX = coords[0].split(/\s+/)[0];
+      const lastX = coords[coords.length - 1].split(/\s+/)[0];
+      return `${firstX},${baseline} ${coords.map(c => c.replace(/\s+/, ',')).join(' ')} ${lastX},${baseline}`;
+    }).filter(Boolean);
+  }, [path, height]);
   // A round cap on each zero-length subpath draws independent dots without
   // joining gaps. Keep the static trace intact as the pointer or slider moves.
   const trace = useMemo(() => {
     const radius = !step && samples.length > 1 ? (compact ? 0.8 : 1.2) : 1.8;
     return (
       <>
+        {areaPolygons.length > 0 && (
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+        )}
+        {areaPolygons.map((pts, idx) => <polygon key={idx} points={pts} fill={`url(#${gradId})`} />)}
         {path && <path d={path} stroke="currentColor" strokeWidth={compact ? 1.5 : 1.8} strokeLinejoin="round" />}
         {isolated.length > 2
           ? <path d={isolated.map(({ x, y }) => `M${x} ${y}h0`).join('')} stroke="currentColor" strokeWidth={radius * 2} strokeLinecap="round" />
           : isolated.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r={radius} fill="currentColor" />)}
       </>
     );
-  }, [path, isolated, step, samples.length, compact]);
+  }, [areaPolygons, gradId, path, isolated, step, samples.length, compact]);
   const { label, peakLabel, coverage } = useMemo(() => {
     if (!samples.length) return { label: t('services.sparkline.empty') };
     const peakLabel = t('services.sparkline.peak', { val: formatPercent(peak) });

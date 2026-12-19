@@ -33,28 +33,30 @@ export function OverviewCard({
   /** Distribution of the available samples. */
   visual?: ReactNode;
 }) {
+  const showFooterTip = Boolean(detail && footer);
   return (
-    <Tooltip
-      disabled={!detail && !footer}
-      content={<>{detail}{footer && <span className="block">{footer}</span>}</>}
-    >
-      <Link to={to} className="overview-module">
-        <span className="overview-module-name">
-          <Icon size={16} strokeWidth={1.75} aria-hidden />
-          <span>{label}</span>
-          <span className={live ? 'sr-only' : 'overview-module-action'}>{action}</span>
-          <ArrowRight size={14} aria-hidden />
-        </span>
-        <span className="overview-module-value">
-          <span className={live ? 'text-fg' : 'text-dim'}>{value}</span>
-          {unit && <span className="shrink-0 whitespace-nowrap text-muted">{unit}</span>}
-          {visual}
-        </span>
-        <span className="overview-module-state">
-          {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+    <Link to={to} className="overview-module">
+      <span className="overview-module-name">
+        <Icon size={16} strokeWidth={1.75} aria-hidden />
+        <span>{label}</span>
+        <span className={live ? 'sr-only' : 'overview-module-action'}>{action}</span>
+        <ArrowRight size={14} aria-hidden />
+      </span>
+      <span className="overview-module-value">
+        <span className={live ? 'text-fg' : 'text-dim'}>{value}</span>
+        {unit && <span className="shrink-0 whitespace-nowrap text-muted">{unit}</span>}
+        {visual}
+      </span>
+      <span className="overview-module-state">
+        {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+        {showFooterTip ? (
+          <Tooltip content={footer}>
+            <span className="min-w-0 flex-1 truncate text-muted">{detail}</span>
+          </Tooltip>
+        ) : (
           <span className="min-w-0 flex-1 break-words text-muted">{detail || footer}</span>
-        </span>
-      </Link>
-    </Tooltip>
+        )}
+      </span>
+    </Link>
   );
 }

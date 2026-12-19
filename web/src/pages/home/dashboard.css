@@ -5,9 +5,9 @@
     --dash-gap: clamp(12px, 1vw, 18px);
     --dash-sep: color-mix(in srgb, var(--color-line) 72%, var(--color-panel));
     display: grid;
-    height: 100%;
+    min-height: 100%;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(40px, auto) clamp(98px, 12vh, 128px) minmax(259px, 1fr) minmax(276px, 1.05fr);
+    grid-template-rows: minmax(40px, auto) auto minmax(260px, 1fr) minmax(276px, 1.05fr);
     padding: clamp(17px, 2.5vh, 28px) clamp(20px, 1.85vw, 38px);
     gap: var(--dash-gap);
     font-variant-numeric: tabular-nums;
@@ -26,35 +26,42 @@
   .home-switch:hover, .home-more:hover { color: var(--color-accent-fg); }
 
   .dashboard-period [aria-checked="true"] { font-weight: 600; }
-  .dashboard-metrics, .dashboard-chart {
+  .dashboard-chart {
     overflow: hidden;
     background: var(--color-panel);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-panel);
   }
-  .dashboard-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; }
-  .dashboard-stat {
+  .dashboard-kpi-strip {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-content: center;
-    padding-inline: var(--dash-pad);
-    gap: 5px 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(200px, 1.05fr);
+    gap: var(--dash-gap);
+    align-items: stretch;
+  }
+  .dashboard-kpi-scroll { display: none; }
+  .dashboard-capsules {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 8px 10px;
+    background: var(--color-panel);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-panel);
     min-width: 0;
-    height: 72%;
   }
-  .dashboard-stat + .dashboard-stat { border-inline-start: 1px solid var(--color-line); }
-  .dashboard-label { grid-column: 1 / -1; gap: 7px; color: var(--color-muted); font-size: 13px; }
-  .dashboard-label > svg {
-    color: var(--picus-nav-on-active);
-    background: var(--picus-nav-active);
-    border-radius: 50%;
-    width: 21px;
-    height: 21px;
-    padding: 4px;
+  .dashboard-capsule {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    font-size: 12px;
+    line-height: 18px;
+    transition: background-color var(--motion-fast), color var(--motion-fast);
   }
-  .dashboard-value { font-size: clamp(26px, 1.95vw, 36px); line-height: 1.2; letter-spacing: -.025em; font-weight: 600; }
-  .dashboard-value small { margin-inline-start: 4px; color: var(--color-muted); font-size: 15px; letter-spacing: normal; font-weight: 400; }
-  .dashboard-counts { gap: 4px; align-self: end; justify-content: end; flex-wrap: wrap; }
+  .dashboard-capsule:hover { background: var(--color-panel-2); color: var(--color-accent-fg); }
   .dashboard-severity {
     display: inline-flex;
     padding-inline: 6px;
@@ -65,7 +72,6 @@
     white-space: nowrap;
     background: color-mix(in srgb, currentColor 13%, transparent);
   }
-  .dashboard-spark { justify-self: end; align-self: end; height: clamp(32px, 4.5vh, 50px); width: min(100%, 9vw); margin-top: -7px; }
   .dashboard-pair { display: grid; grid-template-columns: minmax(0, 1.93fr) minmax(338px, 1fr); gap: var(--dash-gap); min-height: 0; }
   .dashboard-chart, .dashboard-panel, .dashboard-list, .dashboard-health { min-height: 0; min-width: 0; }
   .dashboard-chart { display: flex; flex-direction: column; }
@@ -112,7 +118,7 @@
   /* A site notice and a password banner both reduce the available height. */
   @media (max-height: 810px) {
     .dashboard-board {
-      grid-template-rows: minmax(36px, auto) 88px minmax(200px, 1fr) minmax(220px, 1.08fr);
+      grid-template-rows: minmax(36px, auto) auto minmax(200px, 1fr) minmax(220px, 1.08fr);
       padding-block: 14px;
       gap: 12px;
     }
@@ -120,41 +126,45 @@
     .dashboard-table td { height: 35px; }
   }
 
+  @container dashboard (width < 1160px) {
+    .dashboard-kpi-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .dashboard-capsules {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+  }
   @container dashboard (width < 980px) {
     .dashboard-board { height: auto; grid-template-rows: auto auto auto auto; padding: var(--panel-gutter); }
     .dashboard-pair { grid-template-columns: minmax(0, 1fr); }
     .dashboard-chart { height: clamp(280px, 38vh, 420px); }
-    .dashboard-panel { max-height: 380px; }
-    .dashboard-stat { min-height: 95px; }
-    .dashboard-spark { width: min(100%, 100px); }
     .dashboard-list, .dashboard-health { flex: auto; }
     .dashboard-table td { height: 44px; }
     .dashboard-incident { min-height: auto; }
   }
   @container dashboard (width < 830px) {
-    .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .dashboard-stat:nth-child(3) { border-inline-start: none; }
-    .dashboard-stat:nth-child(n+3) { border-top: 1px solid var(--color-line); }
+    .dashboard-kpi-strip { display: none; }
+    .dashboard-kpi-scroll { display: flex; padding-bottom: 2px; }
+    .dashboard-kpi-scroll > .dashboard-kpi {
+      flex: 0 0 min(210px, 72cqi);
+      scroll-snap-align: start;
+    }
+    .dashboard-kpi-scroll > .dashboard-capsules {
+      flex: 0 0 min(230px, 78cqi);
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      grid-column: auto;
+    }
     .dashboard-tools { flex-wrap: wrap-reverse; }
   }
   @container dashboard (width < 620px) {
     .dashboard-board { --dash-pad: 12px; }
     .dashboard-header { align-items: start; flex-direction: column; }
     .dashboard-tools { width: 100%; justify-content: space-between; gap: 0 8px; }
-    .dashboard-stat { min-height: 88px; }
-    .dashboard-value { font-size: 22px; }
-    .dashboard-value small { font-size: 12px; }
-    .dashboard-label { font-size: 12px; gap: 4px; }
     .dashboard-severity { padding-inline: 4px; }
-    .dashboard-counts { gap: 2px; }
     .dashboard-table { min-width: 545px; }
-  }
-  @container dashboard (width < 390px) {
-    .dashboard-stat { padding-inline: 8px; }
-    .dashboard-stat:first-child { grid-template-columns: auto; gap: 2px; }
-    .dashboard-counts { justify-content: start; }
-    .dashboard-label svg { display: none; }
-    .dashboard-value { font-size: 20px; }
   }
   @media (prefers-reduced-motion: no-preference) {
     .home-enter { animation: home-enter var(--motion-base) var(--ease-smooth); }

@@ -6,6 +6,8 @@
     "errorRate": "错误率",
     "p99": "P99 延迟",
     "requests": "请求速率（次/秒）",
+    "ok": "成功速率（次/秒）",
+    "total": "总请求（次/秒）",
     "failures": "失败速率（次/秒）",
     "empty": "暂无趋势数据",
     "failed": "查询指标异常",
@@ -247,6 +249,13 @@
       "most": "最多：{{name}}",
       "highest": "最高：{{name}} {{value}}",
       "scatterTitle": "服务 P99 与错误率分布",
+      "namespaceHealth": "命名空间健康",
+      "quadrant": {
+        "topLeft": "高错误 · 低延迟",
+        "topRight": "慢且高错",
+        "bottomLeft": "健康",
+        "bottomRight": "慢响应"
+      },
       "scatterP99": "P99 (ms)",
       "scatterError": "错误率 (%)",
       "fleetTraffic": "全局服务流量",
@@ -357,7 +366,11 @@
       "zoomRange": "缩放至此时间段",
       "topServices": "Top 服务日志分布",
       "topServicesEmpty": "当前时段暂无按服务的日志统计",
-      "topServicesHint": "点击柱条按服务筛选"
+      "topServicesHint": "点击柱条按服务筛选",
+      "stackAbsolute": "数量",
+      "stackPercent": "占比 %",
+      "serviceTreemap": "异常服务分布",
+      "errorCount": "错误数"
     },
     "facets": {
       "label": "字段",
@@ -450,7 +463,9 @@
       "failedInSample_other": "样本中 {{count}} 条有失败",
       "slowestInSample": "样本最慢",
       "logScale": "对数刻度",
-      "window": "第 {{from, number}}–{{to, number}}"
+      "window": "第 {{from, number}}–{{to, number}}",
+      "p95": "P95",
+      "p99": "P99"
     },
     "sort": {
       "label": "列表排序",

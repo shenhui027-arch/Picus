@@ -332,7 +332,7 @@ export function CurrentPanel({ status }: { status: Situation }) {
             <span className="font-medium">{rows.length ? t('current.unmergedTitle') : t('current.hiddenFiring', { count: alerts })}</span>
             <Link to="/incidents?view=alerts" className={panelLink}>{t('alerts.viewAll')}</Link>
           </div>
-          <ul className="max-h-64 overflow-y-auto">
+          <ul className="watch-unmerged-list">
             {rows.map(({ item, key, gone }) => (
               <UnmergedAlertRow key={key} alert={item} timezone={timezone} arrived={arrived(item.id)} gone={gone} onGone={() => done(key)} />
             ))}

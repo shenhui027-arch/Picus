@@ -24,7 +24,19 @@
     "rate": "请求 / 秒",
     "assets": "查看资产",
     "online": "在线",
-    "good": "{{ok}} / {{total}} 正常"
+    "good": "{{ok}} / {{total}} 正常",
+    "loopTitle": "闭环待办",
+    "review": "AI 待复核",
+    "approvals": "审批待办",
+    "restarts": "24h 重启",
+    "securityHigh": "高危安全",
+    "changesFallbackTitle": "事件与变更脉冲",
+    "changesAxis": "变更",
+    "incidentsAxis": "事件",
+    "noTrafficFallback": "未接入流量指标，当前展示近 7 天变更趋势与事件标记",
+    "markIncident": "故障",
+    "markChange": "变更",
+    "markRestart": "重启"
   },
   "title": "值班概览",
   "situation": {
