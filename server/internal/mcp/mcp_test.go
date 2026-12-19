@@ -1093,13 +1093,13 @@ func TestCheckDialAddrAndHTTPClientHardening(t *testing.T) {
 		"169.254.169.254:80", "[fe80::1]:80", "224.0.0.1:80", "[ff02::1]:80",
 		"0.0.0.0:80", "[::]:80", "100.100.100.200:80", "[fd00:ec2::254]:80",
 	} {
-		if err := checkDialAddr("tcp", blocked, nil); err == nil {
-			t.Errorf("checkDialAddr allowed blocked address %s", blocked)
+		if err := httpapi.SafeDialControl("tcp", blocked, nil); err == nil {
+			t.Errorf("SafeDialControl allowed blocked address %s", blocked)
 		}
 	}
 	for _, allowed := range []string{"127.0.0.1:8080", "[::1]:8080", "10.0.0.5:8080", "192.168.1.2:8080"} {
-		if err := checkDialAddr("tcp", allowed, nil); err != nil {
-			t.Errorf("checkDialAddr blocked allowed address %s: %v", allowed, err)
+		if err := httpapi.SafeDialControl("tcp", allowed, nil); err != nil {
+			t.Errorf("SafeDialControl blocked allowed address %s: %v", allowed, err)
 		}
 	}
 	client, ht := newHTTPClient(nil)

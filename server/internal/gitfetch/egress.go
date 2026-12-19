@@ -3,15 +3,11 @@ package gitfetch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
@@ -102,29 +98,10 @@ func (b *countedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-var metadataAddrs = map[netip.Addr]bool{
-	netip.MustParseAddr("100.100.100.200"): true,
-	netip.MustParseAddr("fd00:ec2::254"):   true,
-}
-
-func checkDialAddr(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return err
-	}
-	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
-		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
-	}
-	return nil
-}
-
-var defaultTransport = &http.Transport{
-	Proxy:               nil,
-	DialContext:         (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
-	TLSHandshakeTimeout: 10 * time.Second,
-	MaxIdleConns:        32,
-	IdleConnTimeout:     90 * time.Second,
-}
+var defaultTransport = httpapi.NewSafeTransport(
+	httpapi.WithDialTimeout(30*time.Second),
+	httpapi.WithMaxIdleConns(32),
+)
 
 func init() { InstallTransport(defaultTransport) }
 

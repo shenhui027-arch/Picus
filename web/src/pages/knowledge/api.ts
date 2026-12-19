@@ -218,14 +218,39 @@ export interface SearchNeighbor {
   direction: 'out' | 'in';
 }
 
+export interface KnowledgeDailyPoint {
+  date: string;
+  documents: number;
+  chunks: number;
+  embedded_chunks: number;
+  repos: number;
+}
+
+export interface KnowledgeStatsCounts {
+  documents: number;
+  chunks: number;
+  embedded_chunks: number;
+  repos: number;
+}
+
+export interface KnowledgeSources {
+  manual: number;
+  case: number;
+  repo: number;
+}
+
 interface KnowledgeStats {
   documents: number;
   by_type: Record<DocType, number>;
+  by_source?: KnowledgeSources;
   added_this_week: number;
   chunks: number;
   needs_review: number;
   last_imported_at: string | null;
   unresolved_links: number;
+  days?: number;
+  baseline?: KnowledgeStatsCounts;
+  daily?: KnowledgeDailyPoint[];
 }
 
 interface ImportItem {
@@ -256,8 +281,12 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   return text ? `?${text}` : '';
 }
 
-export function useKnowledgeStats() {
-  return useQuery({ queryKey: ['knowledge', 'stats'], queryFn: () => api<KnowledgeStats>('/knowledge/stats') });
+export function useKnowledgeStats(days: 14 | 30 | 90 = 30) {
+  return useQuery({
+    queryKey: ['knowledge', 'stats', days],
+    queryFn: () => api<KnowledgeStats>(`/knowledge/stats${query({ days })}`),
+    placeholderData: keepPreviousData,
+  });
 }
 
 /** The attribute filters the list and the search share; '' is no filter. */

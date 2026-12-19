@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"picus/internal/httpapi"
 	"picus/internal/llm/catalog"
 )
 
@@ -1489,13 +1490,13 @@ func TestSharedTransportReuseAndHardening(t *testing.T) {
 		t.Fatalf("client hardening: Proxy=%v Timeout=%v", sharedTransport.Proxy != nil, c1.Timeout)
 	}
 	for _, blocked := range []string{"169.254.169.254:443", "[fe80::1]:443", "224.0.0.1:443", "0.0.0.0:443", "100.100.100.200:443"} {
-		if err := checkDialAddr("tcp", blocked, nil); err == nil {
-			t.Errorf("checkDialAddr allowed %s", blocked)
+		if err := httpapi.SafeDialControl("tcp", blocked, nil); err == nil {
+			t.Errorf("SafeDialControl allowed %s", blocked)
 		}
 	}
 	for _, allowed := range []string{"127.0.0.1:11434", "[::1]:11434", "10.0.0.8:8080"} {
-		if err := checkDialAddr("tcp", allowed, nil); err != nil {
-			t.Errorf("checkDialAddr blocked %s: %v", allowed, err)
+		if err := httpapi.SafeDialControl("tcp", allowed, nil); err != nil {
+			t.Errorf("SafeDialControl blocked %s: %v", allowed, err)
 		}
 	}
 }

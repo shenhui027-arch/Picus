@@ -18,7 +18,7 @@ function subscribeTick(onTick: () => void) {
 /** "3 分钟前", with the full moment in the site's time zone on hover. */
 export function Ago({ at, timezone, className = 'whitespace-nowrap tabular-nums text-muted' }: { at: string; timezone: string | undefined; className?: string }) {
   useTranslation();
-  useSyncExternalStore(subscribeTick, () => tick);
+  useSyncExternalStore(subscribeTick, () => tick, () => tick);
   return (
     <Tooltip content={formatDateTime(at, timezone)}>
       <time dateTime={at} tabIndex={0} data-row-tooltip="" className={`${className} rounded-sm outline-offset-2`}>{formatAgo(at)}</time>

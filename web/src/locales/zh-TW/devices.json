@@ -131,12 +131,14 @@
     "middleware": "中介軟體",
     "clusters": "叢集"
   },
-  "summary": {
-    "cores_one": "{{count}} 核",
-    "cores_other": "{{count}} 核",
-    "memory": "{{size}} 記憶體",
-    "disks_one": "{{count}} 塊磁碟",
-    "disks_other": "{{count}} 塊磁碟"
+  "overview": {
+    "label": "主機概覽",
+    "hostsOnline": "線上 {{online}} / {{total}}",
+    "abnormal": "異常 {{count}}",
+    "avgCpu": "平均 CPU",
+    "avgMemory": "平均記憶體",
+    "avgDisk": "平均磁碟",
+    "edgeOnline": "Edge 線上 {{online}} / {{total}}"
   },
   "filters": {
     "searchLabel": "搜尋主機",
@@ -195,7 +197,17 @@
     "open": "開啟詳情頁",
     "close": "關閉詳情",
     "offline": "Edge 離線，當前用量不可用",
-    "noMetrics": "暫無資源指標"
+    "noMetrics": "暫無資源指標",
+    "showVirtualInterfaces": "展開 {{count}} 個虛擬網路卡",
+    "showMoreInterfaces": "展開其餘 {{count}} 個網路卡",
+    "hideExtraInterfaces": "收起"
+  },
+  "summary": {
+    "cores_one": "{{count}} 核",
+    "cores_other": "{{count}} 核",
+    "memory": "{{size}} 記憶體",
+    "disks_one": "{{count}} 塊磁碟",
+    "disks_other": "{{count}} 塊磁碟"
   },
   "info": {
     "os": "作業系統",

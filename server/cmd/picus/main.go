@@ -296,6 +296,7 @@ func run(log *slog.Logger, path string) error {
 	notifyService.Watch(incidentService)
 	notifyService.CheckCredentials(ctx)
 	telemetryModule := telemetry.New(cfg, log)
+	telemetryModule.UseAudit(authService)
 	sources := datasources.New(pool, secretBox, cfg, log)
 	if err := sources.Load(ctx); err != nil {
 		return err

@@ -10,15 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"picus/internal/config"
@@ -47,31 +44,8 @@ const (
 	maxResponseBytes = 8 << 20
 )
 
-var metadataAddrs = map[netip.Addr]bool{
-	netip.MustParseAddr("100.100.100.200"): true,
-	netip.MustParseAddr("fd00:ec2::254"):   true,
-}
-
-func checkDialAddr(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return err
-	}
-	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
-		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
-	}
-	return nil
-}
-
 func New(sources Sources, peers []string) *Client {
-	transport := &http.Transport{
-		Proxy:               nil,
-		DialContext:         (&net.Dialer{Timeout: requestTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
-		TLSHandshakeTimeout: requestTimeout,
-		MaxIdleConns:        16,
-		IdleConnTimeout:     90 * time.Second,
-	}
-	return &Client{sources: sources, peers: peers, http: &http.Client{Timeout: requestTimeout, Transport: transport, CheckRedirect: httpapi.NoRedirect}}
+	return &Client{sources: sources, peers: peers, http: httpapi.NewSafeClient(requestTimeout)}
 }
 
 // Address is one Alertmanager to call: its base URL (no trailing slash) and Authorization header.

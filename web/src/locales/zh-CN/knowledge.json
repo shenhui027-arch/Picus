@@ -608,12 +608,66 @@
     "docUnit": "篇",
     "chunkUnit": "个片段",
     "repoUnit": "个",
+    "issueUnit": "项",
+    "ragChunks": "RAG 检索片段",
+    "governance": "知识治理",
+    "governancePending": "待处理",
+    "governanceClean": "健康",
+    "governanceDetail": "待复核 {{review, number}} · 断链 {{broken, number}}",
+    "reposSymbols": "已解析符号 {{count, number}} 个",
     "docsEmpty": "还没有文档",
     "addedThisWeek": "本周新增 {{count, number}} 篇",
     "semantic": "语义检索 · {{model}} · 覆盖 {{percent}}",
     "lastSynced": "最近同步",
     "recent": "最近更新",
+    "recentFilterLabel": "筛选最近更新",
+    "filterAll": "全部",
+    "noReviewNeeded": "当前没有待复核文档",
     "allDocs": "全部文档",
-    "composition": "文档构成"
+    "composition": "文档构成",
+    "distribution": "构成与覆盖",
+    "distTabs": {
+      "composition": "文档构成",
+      "services": "服务覆盖",
+      "repos": "代码仓库"
+    },
+    "noServiceCoverage": "文档暂未标注所属服务",
+    "connectRepo": "去接入代码仓库",
+    "languageDist": "代码符号语言分布",
+    "trendTitle": "知识入库与 RAG 增长趋势",
+    "trendModeLabel": "图表模式",
+    "trendWindowLabel": "统计周期",
+    "days": "{{count}} 天",
+    "mode": {
+      "cumulative": "累计折线",
+      "daily": "每日新增"
+    },
+    "series": {
+      "documents": "文档",
+      "chunks": "RAG 片段",
+      "embedded": "已向量化片段",
+      "repos": "代码仓库"
+    },
+    "trendUnavailable": "当前后端暂未提供完整按天趋势统计",
+    "trendClientDerived": "当前展示基于已加载文档与仓库按天汇总（不含历史向量化记录）",
+    "indexHealth": "RAG 索引与来源健康",
+    "keywordBaseMode": "关键词检索（基础模式）",
+    "keywordBaseHint": "未配置向量模型，当前仅基于分词与倒排索引检索；接入 Embedding 模型后可开启语义召回与向量覆盖监控。",
+    "openSearch": "前往检索",
+    "indexedTokens": "已嵌入 {{count, number}} tokens",
+    "indexCounts": {
+      "indexed": "已索引",
+      "pending": "待嵌入",
+      "retrying": "重试中",
+      "failed": "已放弃",
+      "excluded": "已排除"
+    },
+    "sourceBreakdown": "知识来源构成",
+    "sourceUnavailable": "当前后端暂未返回来源细分统计",
+    "sources": {
+      "manual": "手工导入",
+      "case": "调查复盘沉淀",
+      "repo": "仓库发布说明"
+    }
   }
 }

@@ -6,15 +6,11 @@ package telemetry
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -133,29 +129,7 @@ func redactAuth(text, header string) string {
 	return text
 }
 
-var metadataAddrs = map[netip.Addr]bool{
-	netip.MustParseAddr("100.100.100.200"): true,
-	netip.MustParseAddr("fd00:ec2::254"):   true,
-}
-
-func checkDialAddr(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return err
-	}
-	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
-		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
-	}
-	return nil
-}
-
-var defaultTransport = &http.Transport{
-	Proxy:               nil,
-	DialContext:         (&net.Dialer{Timeout: upstreamTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
-	TLSHandshakeTimeout: 10 * time.Second,
-	MaxIdleConns:        100,
-	IdleConnTimeout:     90 * time.Second,
-}
+var defaultTransport = httpapi.NewSafeTransport(httpapi.WithDialTimeout(upstreamTimeout))
 
 func (m *Module) httpClient(store config.Component, next http.RoundTripper) *http.Client {
 	if next == nil {

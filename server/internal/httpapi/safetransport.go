@@ -49,6 +49,12 @@ func checkDialNetip(addr netip.Addr) error {
 	return nil
 }
 
+// SafeDialControl validates the dialed address against link-local, unspecified,
+// and cloud metadata IPs at socket creation time.
+func SafeDialControl(network, address string, raw syscall.RawConn) error {
+	return safeDialControl(network, address, raw)
+}
+
 func safeDialControl(_, address string, _ syscall.RawConn) error {
 	if ap, err := netip.ParseAddrPort(address); err == nil {
 		return checkDialNetip(ap.Addr())
@@ -108,11 +114,67 @@ func safeDialContext(dialer *net.Dialer) func(context.Context, string, string) (
 	}
 }
 
+type safeTransportConfig struct {
+	dialTimeout           time.Duration
+	tlsHandshakeTimeout   time.Duration
+	responseHeaderTimeout time.Duration
+	maxIdleConns          int
+}
+
+// SafeTransportOption customizes transports returned by NewSafeTransport.
+type SafeTransportOption func(*safeTransportConfig)
+
+// WithDialTimeout sets the TCP dial timeout used by NewSafeTransport.
+func WithDialTimeout(d time.Duration) SafeTransportOption {
+	return func(c *safeTransportConfig) {
+		if d > 0 {
+			c.dialTimeout = d
+		}
+	}
+}
+
+// WithTLSHandshakeTimeout sets the TLS handshake timeout used by NewSafeTransport.
+func WithTLSHandshakeTimeout(d time.Duration) SafeTransportOption {
+	return func(c *safeTransportConfig) {
+		if d > 0 {
+			c.tlsHandshakeTimeout = d
+		}
+	}
+}
+
+// WithResponseHeaderTimeout sets the response header timeout used by NewSafeTransport.
+func WithResponseHeaderTimeout(d time.Duration) SafeTransportOption {
+	return func(c *safeTransportConfig) {
+		if d > 0 {
+			c.responseHeaderTimeout = d
+		}
+	}
+}
+
+// WithMaxIdleConns sets the maximum idle connection pool size used by NewSafeTransport.
+func WithMaxIdleConns(n int) SafeTransportOption {
+	return func(c *safeTransportConfig) {
+		if n > 0 {
+			c.maxIdleConns = n
+		}
+	}
+}
+
 // NewSafeTransport returns an http.Transport with Proxy disabled (to prevent HTTP_PROXY
 // bypasses), dial-time SSRF validation via CheckDialAddr, and connection pooling timeouts.
-func NewSafeTransport() *http.Transport {
+func NewSafeTransport(opts ...SafeTransportOption) *http.Transport {
+	cfg := safeTransportConfig{
+		dialTimeout:         10 * time.Second,
+		tlsHandshakeTimeout: 10 * time.Second,
+		maxIdleConns:        100,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
+		Timeout:   cfg.dialTimeout,
 		KeepAlive: 30 * time.Second,
 		Control:   safeDialControl,
 	}
@@ -120,11 +182,12 @@ func NewSafeTransport() *http.Transport {
 		Proxy:                 nil,
 		DialContext:           safeDialContext(dialer),
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
+		MaxIdleConns:          cfg.maxIdleConns,
 		MaxIdleConnsPerHost:   10,
 		MaxConnsPerHost:       32,
 		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
+		TLSHandshakeTimeout:   cfg.tlsHandshakeTimeout,
+		ResponseHeaderTimeout: cfg.responseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 	}
 }

@@ -70,7 +70,7 @@ function StateLine({ data, panel = false, historical }: { data: HostContainers; 
 }
 
 /** The containers on one host, as its Edge last listed them. */
-export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean }) {
+export function ContainersPanel({ deviceId, timezone, variant = 'section', offline = false, previewLimit }: { deviceId: number; timezone: string | undefined; variant?: 'section' | 'panel'; offline?: boolean; previewLimit?: number }) {
   const { t } = useTranslation('devices');
   const query = useHostContainers(deviceId);
   const data = query.data;
@@ -81,7 +81,8 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
   const [selected, setSelected] = useState<number | null>(null);
   const active = all.find(item => item.id === selected);
   const detail = useKept(active);
-  const items = expanded ? all : all.slice(0, previewRows);
+  const limit = previewLimit ?? previewRows;
+  const items = expanded ? all : all.slice(0, limit);
   const refreshStale = data && query.isError ? t('stale') : undefined;
 
   // The API returns retained topology records even when the latest collection failed.
@@ -125,7 +126,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
       </THead>
       <TBody>
         {items.map((item, index) => (
-          <Tr key={item.id} className={index >= previewRows ? 'ui-reveal' : undefined}>
+          <Tr key={item.id} className={index >= limit ? 'ui-reveal' : undefined}>
             <Td className="max-w-[36cqi] @[520px]:max-w-[180px]">
               <span className="flex min-w-0 items-center gap-1.5">
                 <Tooltip content={item.container_id}>
@@ -206,7 +207,7 @@ export function ContainersPanel({ deviceId, timezone, variant = 'section', offli
     </Drawer>
   );
 
-  const expandToggle = all.length > previewRows && (
+  const expandToggle = all.length > limit && (
     <Button size="sm" className="w-fit" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? t('containers.showLess') : t('containers.showAll', { count: all.length })}
     </Button>

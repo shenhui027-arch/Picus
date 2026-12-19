@@ -132,7 +132,7 @@
     "middleware": "Middleware",
     "clusters": "Clusters"
   },
-  "summary": {
+  "overview": {
     "label": "Host summary",
     "hostsOnline": "{{online}} / {{total}} online",
     "abnormal": "{{count}} abnormal",
@@ -198,7 +198,12 @@
     "open": "Open page",
     "close": "Close details",
     "offline": "Edge offline. Current usage unavailable.",
-    "noMetrics": "No resource metrics"
+    "noMetrics": "No resource metrics",
+    "showVirtualInterfaces_one": "Show {{count}} virtual interface",
+    "showVirtualInterfaces_other": "Show {{count}} virtual interfaces",
+    "showMoreInterfaces_one": "Show {{count}} more interface",
+    "showMoreInterfaces_other": "Show {{count}} more interfaces",
+    "hideExtraInterfaces": "Show less"
   },
   "summary": {
     "cores_one": "{{count}} core",

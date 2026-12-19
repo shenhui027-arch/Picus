@@ -108,7 +108,7 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null, windo
 
 const categoryColors = ['accent-fg', 'info', 'ok', 'warn', 'bad', 'dim'];
 const statusColors = new Map([
-  ['ok', 'ok'], ['degraded', 'warn'], ['down', 'bad'], ['idle', 'dim'], ['traffic_unknown', 'traffic-unknown, var(--color-dim)'],
+  ['ok', 'ok'], ['degraded', 'warn'], ['down', 'bad'], ['idle', 'dim'], ['traffic_unknown', 'traffic-unknown'],
 ]);
 
 /** A requested donut keeps every category visible, including small failure counts. */

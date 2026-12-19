@@ -46,7 +46,7 @@ export function DeviceDetail({
       tabIndex={-1}
       aria-label={t('detail.label', { name: device.name })}
       className={cx(
-        'ui-swap @container flex min-w-0 scroll-mt-4 flex-col gap-3.5 rounded-[10px] border border-line bg-panel p-4',
+        'ui-swap @container flex min-w-0 scroll-mt-4 flex-col gap-3.5 rounded-[var(--radius-panel)] border border-line bg-panel p-4',
         sideMode
           ? 'flex-1 basis-[420px] xl:basis-[480px] @[960px]:sticky @[960px]:top-0 @[960px]:max-h-[100cqh] @[960px]:overflow-y-auto @[960px]:overscroll-y-contain @[960px]:scroll-pt-36'
           : 'w-full',
@@ -79,19 +79,34 @@ export function DeviceDetail({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-3.5 @[640px]:grid-cols-2">
-        {device.machine_conflict && (
-          <div className="@[640px]:col-span-full">
-            <MachineConflictReview device={device} isAdmin={isAdmin} />
+      {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
+      {sideMode ? (
+        <div className="flex flex-col gap-3.5">
+          <UsageSection device={device} timezone={timezone} />
+          <HostFactsSection device={device} timezone={timezone} />
+          <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
+          <InterfacesSection device={device} />
+          <DisksSection device={device} />
+          <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 items-start gap-x-6 gap-y-3.5 @[720px]:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-3.5">
+              <UsageSection device={device} timezone={timezone} />
+              <HostFactsSection device={device} timezone={timezone} />
+              <DisksSection device={device} />
+            </div>
+            <div className="flex min-w-0 flex-col gap-3.5 border-t border-panel-2 pt-3 @[720px]:border-l @[720px]:border-t-0 @[720px]:pl-6 @[720px]:pt-0">
+              <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
+              <InterfacesSection device={device} />
+            </div>
           </div>
-        )}
-        <UsageSection device={device} timezone={timezone} />
-        <HostFactsSection device={device} timezone={timezone} />
-        <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} />
-        <InterfacesSection device={device} />
-        <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} />
-        <DisksSection device={device} />
-      </div>
+          <div className="border-t border-panel-2 pt-3">
+            <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} previewLimit={6} />
+          </div>
+        </>
+      )}
       {isAdmin && <RemoveDevice device={device} onRemoved={onRemoved} />}
     </aside>
   );

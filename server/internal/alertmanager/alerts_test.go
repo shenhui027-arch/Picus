@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"picus/internal/httpapi"
 )
 
 func alertMember(t *testing.T, status int, body string) string {
@@ -91,13 +93,13 @@ func TestActiveFingerprints(t *testing.T) {
 		if tr.Proxy != nil || client.http.Timeout <= 0 {
 			t.Fatalf("transport hardening: Proxy=%v Timeout=%v", tr.Proxy != nil, client.http.Timeout)
 		}
-		if err := checkDialAddr("tcp", "169.254.169.254:80", nil); err == nil {
+		if err := httpapi.SafeDialControl("tcp", "169.254.169.254:80", nil); err == nil {
 			t.Fatal("expected metadata IP to be blocked")
 		}
-		if err := checkDialAddr("tcp", "0.0.0.0:80", nil); err == nil {
+		if err := httpapi.SafeDialControl("tcp", "0.0.0.0:80", nil); err == nil {
 			t.Fatal("expected unspecified IP to be blocked")
 		}
-		if err := checkDialAddr("tcp", "127.0.0.1:9093", nil); err != nil {
+		if err := httpapi.SafeDialControl("tcp", "127.0.0.1:9093", nil); err != nil {
 			t.Fatalf("expected loopback IP to be allowed: %v", err)
 		}
 		oversize := alertMember(t, http.StatusOK, `[{"fingerprint":"`+strings.Repeat("a", maxResponseBytes+10)+`"}]`)

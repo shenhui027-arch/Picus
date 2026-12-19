@@ -880,22 +880,79 @@ func (s *store) firstBodyChunks(ctx context.Context, documentIDs []int64) (map[i
 	return out, rows.Err()
 }
 
+type dailyPoint struct {
+	Date           string `json:"date"`
+	Documents      int    `json:"documents"`
+	Chunks         int    `json:"chunks"`
+	EmbeddedChunks int    `json:"embedded_chunks"`
+	Repos          int    `json:"repos"`
+}
+
+type statsCounts struct {
+	Documents      int `json:"documents"`
+	Chunks         int `json:"chunks"`
+	EmbeddedChunks int `json:"embedded_chunks"`
+	Repos          int `json:"repos"`
+}
+
+type sourceCounts struct {
+	Manual int `json:"manual"`
+	Case   int `json:"case"`
+	Repo   int `json:"repo"`
+}
+
 type stats struct {
 	documents, addedSince, needsReview, chunks, unresolvedLinks int
 	byType                                                      map[string]int
+	bySource                                                    sourceCounts
+	baseline                                                    statsCounts
+	daily                                                       []dailyPoint
 	lastImportedAt                                              *time.Time
 }
 
+// buildDayBuckets returns contiguous local calendar day boundaries ending on the day of now.
+// Passing explicit timestamptz boundaries avoids passing Go's "Local" zone name to Postgres.
+func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	localNow := now.In(loc)
+	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	idx = make([]int32, days)
+	starts = make([]time.Time, days)
+	ends = make([]time.Time, days)
+	labels = make([]string, days)
+	for i := range days {
+		start := todayStart.AddDate(0, 0, -(days-1)+i)
+		end := start.AddDate(0, 0, 1)
+		idx[i] = int32(i)
+		starts[i] = start
+		ends[i] = end
+		labels[i] = start.Format("2006-01-02")
+	}
+	return idx, starts, ends, labels
+}
+
 // stats counts documents; addedSince counts imports from weekStart, needsReview documents
-// updated before staleBefore.
-func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (stats, error) {
+// updated before staleBefore, and daily buckets cover the trailing days ending at now.
+func (s *store) stats(ctx context.Context, weekStart, staleBefore, now time.Time, loc *time.Location, days int) (stats, error) {
 	st := stats{byType: map[string]int{}}
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2), max(imported_at),
+		SELECT count(*),
+		       count(*) FILTER (WHERE imported_at >= $1),
+		       count(*) FILTER (WHERE updated_at < $2),
+		       max(imported_at),
+		       count(*) FILTER (WHERE incident_id IS NOT NULL),
+		       count(*) FILTER (WHERE repo_id IS NOT NULL AND incident_id IS NULL),
+		       count(*) FILTER (WHERE incident_id IS NULL AND repo_id IS NULL),
 		       (SELECT count(*) FROM knowledge_chunks),
 		       (SELECT count(*) FROM knowledge_links WHERE target_id IS NULL AND NOT external)
 		  FROM knowledge_documents`, weekStart, staleBefore,
-	).Scan(&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt, &st.chunks, &st.unresolvedLinks)
+	).Scan(
+		&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt,
+		&st.bySource.Case, &st.bySource.Repo, &st.bySource.Manual,
+		&st.chunks, &st.unresolvedLinks,
+	)
 	if err != nil {
 		return stats{}, fmt.Errorf("count documents: %w", err)
 	}
@@ -912,5 +969,59 @@ func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (st
 		}
 		st.byType[docType] = n
 	}
-	return st, rows.Err()
+	if err := rows.Err(); err != nil {
+		return stats{}, err
+	}
+
+	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
+	windowStart := starts[0]
+	err = s.pool.QueryRow(ctx, `
+		SELECT
+		  (SELECT count(*) FROM knowledge_documents WHERE imported_at < $1),
+		  (SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id WHERE d.imported_at < $1),
+		  (SELECT count(DISTINCT c.id)
+		     FROM knowledge_chunks c
+		     JOIN knowledge_embeddings e ON e.embed_key = c.embed_key
+		     JOIN knowledge_embedding_spaces sp ON sp.id = e.space_id AND sp.state = 'active'
+		    WHERE e.created_at < $1),
+		  (SELECT count(*) FROM knowledge_repos WHERE created_at < $1)`,
+		windowStart,
+	).Scan(&st.baseline.Documents, &st.baseline.Chunks, &st.baseline.EmbeddedChunks, &st.baseline.Repos)
+	if err != nil {
+		return stats{}, fmt.Errorf("count knowledge baseline: %w", err)
+	}
+
+	dailyRows, err := s.pool.Query(ctx, `
+		WITH days(i, s, e) AS (
+		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		)
+		SELECT
+		  d.i,
+		  (SELECT count(*) FROM knowledge_documents doc WHERE doc.imported_at >= d.s AND doc.imported_at < d.e),
+		  (SELECT count(*) FROM knowledge_chunks c JOIN knowledge_documents doc ON doc.id = c.document_id WHERE doc.imported_at >= d.s AND doc.imported_at < d.e),
+		  (SELECT count(DISTINCT c.id)
+		     FROM knowledge_chunks c
+		     JOIN knowledge_embeddings e ON e.embed_key = c.embed_key
+		     JOIN knowledge_embedding_spaces sp ON sp.id = e.space_id AND sp.state = 'active'
+		    WHERE e.created_at >= d.s AND e.created_at < d.e),
+		  (SELECT count(*) FROM knowledge_repos r WHERE r.created_at >= d.s AND r.created_at < d.e)
+		FROM days d
+		ORDER BY d.i ASC`,
+		idx, starts, ends,
+	)
+	if err != nil {
+		return stats{}, fmt.Errorf("count daily knowledge stats: %w", err)
+	}
+	defer dailyRows.Close()
+	st.daily = make([]dailyPoint, 0, len(labels))
+	for dailyRows.Next() {
+		var i int
+		var pt dailyPoint
+		if err := dailyRows.Scan(&i, &pt.Documents, &pt.Chunks, &pt.EmbeddedChunks, &pt.Repos); err != nil {
+			return stats{}, fmt.Errorf("scan daily knowledge stats: %w", err)
+		}
+		pt.Date = labels[i]
+		st.daily = append(st.daily, pt)
+	}
+	return st, dailyRows.Err()
 }

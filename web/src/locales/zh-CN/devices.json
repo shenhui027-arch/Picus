@@ -131,7 +131,7 @@
     "middleware": "中间件",
     "clusters": "集群"
   },
-  "summary": {
+  "overview": {
     "label": "主机概览",
     "hostsOnline": "在线 {{online}} / {{total}}",
     "abnormal": "异常 {{count}}",
@@ -197,7 +197,10 @@
     "open": "打开详情页",
     "close": "关闭详情",
     "offline": "Edge 离线，当前用量不可用",
-    "noMetrics": "暂无资源指标"
+    "noMetrics": "暂无资源指标",
+    "showVirtualInterfaces": "展开 {{count}} 个虚拟网卡",
+    "showMoreInterfaces": "展开其余 {{count}} 个网卡",
+    "hideExtraInterfaces": "收起"
   },
   "summary": {
     "cores_one": "{{count}} 核",

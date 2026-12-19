@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -26,6 +24,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"picus/internal/httpapi"
 )
 
 // credentials is what is sealed per server: request headers for http, environment for stdio.
@@ -308,23 +308,7 @@ const (
 	httpCallTimeout  = 2 * time.Minute
 )
 
-// checkDialAddr is the Control of the dialer of external servers: it sees the IP actually dialed
-// (after resolution) and refuses link-local/multicast/unspecified addresses and cloud metadata addresses.
-func checkDialAddr(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return err
-	}
-	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || metadataAddrs[ip] {
-		return fmt.Errorf("地址 %s 是链路本地、未指定或云元数据地址，平台不连接", ip)
-	}
-	return nil
-}
-
-var (
-	metadataAddrs = map[netip.Addr]bool{netip.MustParseAddr("100.100.100.200"): true, netip.MustParseAddr("fd00:ec2::254"): true}
-	urlPattern    = regexp.MustCompile(`https?://[^\s<>"']+`)
-)
+var urlPattern = regexp.MustCompile(`https?://[^\s<>"']+`)
 
 // redactURLs replaces every http(s) URL in text with its scheme://host, dropping path, query and fragment.
 func redactURLs(text string) string {
@@ -339,17 +323,18 @@ func redactURLs(text string) string {
 
 // newHTTPClient never follows redirects: one would carry the headers (the credentials) to another host.
 func newHTTPClient(headers map[string]string) (*http.Client, *headerTransport) {
-	ht := &headerTransport{headers: headers, base: &http.Transport{
-		Proxy:               nil,
-		DialContext:         (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
-		TLSHandshakeTimeout: connectTimeout,
-		MaxIdleConns:        4,
-		IdleConnTimeout:     90 * time.Second,
-	}}
+	ht := &headerTransport{
+		headers: headers,
+		base: httpapi.NewSafeTransport(
+			httpapi.WithDialTimeout(connectTimeout),
+			httpapi.WithTLSHandshakeTimeout(connectTimeout),
+			httpapi.WithMaxIdleConns(4),
+		),
+	}
 	return &http.Client{
 		Timeout:       httpCallTimeout,
 		Transport:     ht,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		CheckRedirect: httpapi.NoRedirect,
 	}, ht
 }
 

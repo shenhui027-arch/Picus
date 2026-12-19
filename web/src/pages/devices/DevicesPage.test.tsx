@@ -15,7 +15,7 @@ import { ContainersPanel } from './ContainersPanel';
 import { DevicesPage } from './DevicesPage';
 import { formatAt } from './format';
 import { ResourceSnapshot } from './HostMetrics';
-import { UsageSection } from './HostSections';
+import { hostSummary, InterfacesSection, UsageSection } from './HostSections';
 
 vi.mock('../../i18n', async () => {
   const i18n = (await import('i18next')).createInstance();
@@ -216,4 +216,39 @@ it('keeps host snapshots separate from historical readings and matches the exact
   const ambiguous = render('ambiguous');
   expect(ambiguous).toContain(devices.metrics.unshown.ambiguous);
   expect(ambiguous).not.toContain('25.00%');
+});
+
+it('folds virtual network interfaces by default and keeps host overview and summary strings separate', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { common, devices, topology, ui } } });
+  const withNics: Device = {
+    ...host,
+    primary_ip: '192.168.10.101',
+    facts: {
+      ...host.facts,
+      cpu_cores: 4,
+      memory_bytes: 8 * 1024 * 1024 * 1024,
+      interfaces: [
+        { name: 'docker0', mac: '02:42:4d:da:18:66', addrs: ['172.17.0.1/16'], up: true },
+        { name: 'br-5d2b1119c61c', mac: '02:42:2d:10:67:5a', addrs: ['172.21.0.1/16'], up: true },
+        { name: 'veth123', mac: 'ea:66:c5:a0:33:8d', addrs: ['fe80::e866/64'], up: true },
+        { name: 'ens33', mac: '00:0c:29:03:62:b6', addrs: ['192.168.10.101/24'], up: true },
+      ],
+    },
+  };
+  const nicHtml = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <InterfacesSection device={withNics} />
+    </I18nextProvider>,
+  );
+  expect(nicHtml).toContain('ens33');
+  expect(nicHtml).toContain('>4</span>');
+  expect(nicHtml).toContain('Show 3 virtual interfaces');
+  expect(nicHtml).not.toContain('veth123');
+  expect(nicHtml).not.toContain('docker0');
+
+  const pageHtml = await renderHosts([withNics]);
+  expect(pageHtml).toContain('1 / 1 online');
+  expect(pageHtml).not.toContain('overview.hostsOnline');
+  expect(hostSummary(withNics, i18n.getFixedT('en', 'devices'))).toContain('4 cores');
 });

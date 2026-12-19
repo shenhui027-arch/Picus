@@ -251,11 +251,11 @@ function HostList({ origin }: { origin: AssetOrigin }) {
       )}
       {devices.data && !isEmpty && hasConflict && <MachineConflictBanner />}
       {devices.data && !isEmpty && (
-        <div className="flex flex-col gap-3 md:min-h-0 md:flex-1 md:[container-type:size]">
-          <section aria-label={t('summary.label')} className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-[10px] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
+        <div className={stackedDetail ? 'flex flex-col gap-3' : 'flex flex-col gap-3 md:min-h-0 md:flex-1 md:[container-type:size]'}>
+          <section aria-label={t('overview.label')} className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-[var(--radius-panel)] border border-line bg-panel px-3.5 py-2 text-xs text-muted">
             <span className="inline-flex items-center gap-1.5 font-medium text-fg tabular-nums">
               <span aria-hidden className={`size-1.5 rounded-full ${clusterSummary.abnormal > 0 ? 'bg-warn' : 'bg-ok'}`} />
-              {t('summary.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
+              {t('overview.hostsOnline', { online: formatNumber(clusterSummary.online), total: formatNumber(clusterSummary.total) })}
             </span>
             {clusterSummary.abnormal > 0 && (
               <button
@@ -263,13 +263,13 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                 onClick={() => setOnlyAbnormal(!onlyAbnormal)}
                 className="inline-flex items-center gap-1 font-medium text-warn hover:underline tabular-nums"
               >
-                {t('summary.abnormal', { count: clusterSummary.abnormal })}
+                {t('overview.abnormal', { count: clusterSummary.abnormal })}
               </button>
             )}
-            <span className="tabular-nums">{t('summary.avgCpu')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgCpu, 'percent')}</b></span>
-            <span className="tabular-nums">{t('summary.avgMemory')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgMem, 'percent')}</b></span>
-            <span className="tabular-nums">{t('summary.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
-            <span className="ml-auto tabular-nums">{t('summary.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
+            <span className="tabular-nums">{t('overview.avgCpu')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgCpu, 'percent')}</b></span>
+            <span className="tabular-nums">{t('overview.avgMemory')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgMem, 'percent')}</b></span>
+            <span className="tabular-nums">{t('overview.avgDisk')} <b className="font-medium text-fg">{formatPercent(clusterSummary.avgDisk, 'percent')}</b></span>
+            <span className="ml-auto tabular-nums">{t('overview.edgeOnline', { online: formatNumber(clusterSummary.edgeOnline), total: formatNumber(clusterSummary.total) })}</span>
           </section>
           <div className={stackedDetail ? 'flex flex-col gap-4' : 'flex flex-wrap items-start gap-4'}>
             <section ref={listRef} aria-label={t('list.regionLabel')} className={stackedDetail ? 'ui-list ui-list-scroll @container min-w-0 w-full' : 'ui-list ui-list-scroll @container min-w-0 flex-[999_1_520px]'}>
