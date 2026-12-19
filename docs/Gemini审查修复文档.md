@@ -248,3 +248,26 @@
 1. **进一步削减 `index-*.js`（当前 Vite 构建仍输出 2 条 `[INEFFECTIVE_DYNAMIC_IMPORT]` 提示）**：将 `EmptyState`/`Panel`/`WarningBanner` 拆出 `ui/index.tsx`（及调整 `ChartWorkspace.tsx:8`），并将 `ServiceRangeEnd` Context 独立出 `servicesApi.ts`，可进一步将 `SummaryCharts`/`EChart`/`devices/api.ts` 完全移出入口包。
 2. **部署新后端与索引迁移**：当前 `192.168.10.101:5280` 仍运行旧版二进制，部署本分支服务端并执行迁移 **`20261219120000_llm_pricing_and_usage_indexes.sql`** 与 **`20261219180000_perf_indexes.sql`** 后，全局 gzip、`ETag`/304、`/nav/counts` 与 `/system/components` 缓存、`llm/usage` 越权修复及所有新分析看板将全面生效。
 3. **小细节观测**：悬停触发 `prefetchRouteData` 时对旧后端返回 `404` 的接口（`llm/usage/*`、`host-security/stats`）不会写入 React Query 成功缓存，因此部署前切换 `/usage` 等页仍会重复请求 `404`；`/services` 浅色散点图中 `1%` 虚线阈值文字与「慢响应」角标略贴近，可后续微调 `offset`。
+
+---
+
+## 10. 部署验收与细节瑕疵清零（`0.1.4-rc.39.6` → `0.1.4-rc.39.7`）
+
+### 10.1 真实环境升级与工作流网格修复（`a9fb93fa` / `0.1.4-rc.39.6`）
+- **升级落地**：通过官方 `install.sh upgrade` 将 `192.168.10.101:5280` 从 `0.1.4-rc.39.5` 升级至 `0.1.4-rc.39.6`（全量备份与 `rollback-check` 通过，保留三台虚拟机 `node-exporter` 抓取配置与 `EDGE_VERSION=0.1.4-rc.39.5`）；3 条迁移 `20261218230000` / `20261219120000` / `20261219180000` 全部应用，3 台 Edge 自动重连，43 项技能加载完成。
+- **接口全面生效**：`/usage` 双 Tab（`/api/v1/llm/usage/{dashboard,heatmap,runs}`、`/api/v1/investigations/analytics`）、`/?view=watch`（`home/changes/summary`）、`/incidents`（`incidents/summary`）、`/security`（`host-security/stats`）、`/approvals`（`approvals/stats`）均返回 `200 OK` 并展示真实历史数据。
+- **工作流模板卡片对齐**：`web/src/pages/workflows/templates.tsx` 与 `ListPage.tsx` 统一上下两组卡片为 `grid-cols-1 sm:grid-cols-2 xl:grid-cols-4`，骨架占位统一 `h-[200px]`，补齐「从示例开始」分组标题，消除原 2 列与 5 列自动填充导致的尺寸反差与右侧留白（实景 `1440×900` 两组各 4 卡等宽对齐 `281px`）。
+
+### 10.2 全量小瑕疵清零与分包警告消除（`82bc9f13`）
+1. **`/usage` 底部 `7×24 活跃热力图` 拉高留白**：将 `Token 流向` 桑基图（`height={260}` + `formatValue={formatCompactTokens}`）与 `7×24 活跃热力图`（`height={260}`）并排等高展示，并将 `Top 运行明细` 拆为通栏表格（`max-h-[440px]`、目标列 `max-w-[320px]`）。
+2. **`KpiSparkCard` 紧凑度与表盘精度**：百分比数值与 `%` 间距收紧为 `gap-0.5`；`label` 补齐 `title` 悬停提示；表盘 `max=100` 取整显示百分比（如 `90.78` → `91%`）。
+3. **`QuadrantScatterChart` / `BubbleScatterChart` 刻度与标注重叠**：新增 `niceAxisCeiling` 规整线性与对数轴边界，支持 `yMax={100}` 封顶；纵阈值线标签强制 `rotate: 0`（修复 `8` 横躺成 `∞`），为横/纵阈值线与象限角标留出 `distance` / `padding`（修复 `/services` `1%` 与「慢响应」贴边）；默认阈值文案复用 `xFormat` / `yFormat`（`41.2` → `41.2s`）。
+4. **`SankeyFlowChart` 标签防重叠与紧凑数值**：新增 `formatValue`，调整 `right`、`nodeGap: 14`、`layoutIterations: 32` 与 `labelLayout: { moveOverlap: 'shiftY' }`。
+5. **`/usage` 第二 Tab 细节**：`ai.kpi.rcaTopRate` 精简为「根因一致率」（`zh-CN`/`zh-TW`）与 `RCA top rate`（`en`），消除 `1440px` 截断；散点阈值保留 1 位小数；`每日平均上下文构成` 自动按 `B` / `KB` / `MB` 缩放，消除 `29.3 KB` 等零碎刻度；`RCA 算法一致度分布` 环图在同行卡片内垂直居中。
+6. **`EChart` 滚动容器预渲染**：`findScrollRoot` 识别 `PinnedPage` 内部滚动容器并执行初始视口相交检测，避免滚动到位前仍停留在骨架屏。
+7. **消除 2 条 Vite `[INEFFECTIVE_DYNAMIC_IMPORT]` 警告**：拆分 `web/src/ui/Surface.tsx`（`Panel` / `EmptyState` / `WarningBanner`）与 `web/src/pages/telemetry/serviceRangeEnd.ts`，并调整入口 5 处直接导入；`index-*.js` 从 **`460.00 kB`**（gzip `142.21 kB`）降至 **`289.50 kB`**（gzip **`93.75 kB`**，**`-37.1%`**），`Empty ECharts chunks: 0`。
+
+### 10.3 验证记录
+- `pnpm build`（含 `i18n-zh-tw.mjs --check`、`tsc --noEmit`、`vite build`）：**通过**（`1.83s`，**0 条分包警告**）。
+- `pnpm test`：**`162 passed (162)` 个测试文件 / `915 passed (915)` 个用例全部通过**。
+- 随后打包升级 `192.168.10.101:5280` 至 `0.1.4-rc.39.7` 并进行实景双主题视觉核验。
