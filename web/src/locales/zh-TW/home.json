@@ -412,8 +412,8 @@
   },
   "charts": {
     "changesTrend": "近 7 天變更趨勢",
-    "changesFallback": "基於當前已載入的全部變更統計（後端暫不支援彙總介面）",
-    "changesUnavailable": "後端暫不支援變更趨勢彙總，且已載入記錄可能不完整",
+    "changesFallback": "統計範圍：當前已載入的變更記錄",
+    "changesUnavailable": "當前僅展示已載入變更明細，完整趨勢彙總暫不可用",
     "series": {
       "action": "操作",
       "workflow": "工作流",

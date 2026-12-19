@@ -24,6 +24,8 @@
   },
   "empty": "当前筛选条件下暂无记录",
   "failed": "用量看板读取失败",
+  "apiUnavailableTitle": "统计接口尚未启用",
+  "apiUnavailableBody": "当前连接的服务端尚未包含该分析接口，请升级服务端并执行最新数据库迁移后重试。",
   "retry": "重试",
   "kpi": {
     "stripLabel": "核心用量指标",

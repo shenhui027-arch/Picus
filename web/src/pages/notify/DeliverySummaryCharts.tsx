@@ -195,55 +195,59 @@ export function DeliverySummaryCharts({
         {missingApi && !fallback ? (
           <p className="m-0 py-2 text-xs text-muted">{t('summary.unavailable')}</p>
         ) : effective ? (
-          <div className="space-y-3">
-            {missingApi && fallback && (
-              <p className="m-0 text-xs text-muted">{t('summary.fallback')}</p>
-            )}
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-              <TrendComboChart
-                sourceKey={`notify-deliveries-${days}`}
-                ariaLabel={t('summary.title')}
-                dates={dates}
-                series={series}
-                height={210}
-                yAxis={[{ minInterval: 1 }, { name: 'ms', minInterval: 1 }]}
-                emptyText={t('summary.empty')}
-              />
-              <div className="flex min-w-0 flex-col gap-3">
-                {channelRateItems.length > 0 ? (
-                  <HorizontalBarChart
-                    sourceKey={`notify-channel-rate-${days}`}
-                    ariaLabel={t('summary.channelRate')}
-                    title={t('summary.channelRate')}
-                    items={channelRateItems}
-                    unit="%"
-                  />
-                ) : (
-                  <HorizontalBarChart
-                    sourceKey={`notify-channel-vol-${days}`}
-                    ariaLabel={t('summary.channelVolume')}
-                    title={t('summary.channelVolume')}
-                    items={(effective.by_channel ?? []).filter(c => c.total > 0).map(c => ({
-                      key: String(c.channel_id),
-                      label: c.channel_name,
-                      value: c.total,
-                      tone: 'neutral',
-                    }))}
-                    emptyText={t('summary.empty')}
-                  />
-                )}
-                {eventSegments.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-muted">{t('summary.events')}</div>
-                    <StackBar subject={t('summary.events')} segments={eventSegments} />
-                    <div className="flex flex-wrap gap-x-3 gap-y-1">
-                      {eventSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+          effective.total === 0 ? (
+            <p className="m-0 py-4 text-center text-xs text-muted">{t('summary.empty')}</p>
+          ) : (
+            <div className="space-y-3">
+              {missingApi && fallback && (
+                <p className="m-0 text-xs text-muted">{t('summary.fallback')}</p>
+              )}
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+                <TrendComboChart
+                  sourceKey={`notify-deliveries-${days}`}
+                  ariaLabel={t('summary.title')}
+                  dates={dates}
+                  series={series}
+                  height={210}
+                  yAxis={[{ minInterval: 1 }, { name: 'ms', minInterval: 1 }]}
+                  emptyText={t('summary.empty')}
+                />
+                <div className="flex min-w-0 flex-col gap-3">
+                  {channelRateItems.length > 0 ? (
+                    <HorizontalBarChart
+                      sourceKey={`notify-channel-rate-${days}`}
+                      ariaLabel={t('summary.channelRate')}
+                      title={t('summary.channelRate')}
+                      items={channelRateItems}
+                      unit="%"
+                    />
+                  ) : (
+                    <HorizontalBarChart
+                      sourceKey={`notify-channel-vol-${days}`}
+                      ariaLabel={t('summary.channelVolume')}
+                      title={t('summary.channelVolume')}
+                      items={(effective.by_channel ?? []).filter(c => c.total > 0).map(c => ({
+                        key: String(c.channel_id),
+                        label: c.channel_name,
+                        value: c.total,
+                        tone: 'neutral',
+                      }))}
+                      emptyText={t('summary.empty')}
+                    />
+                  )}
+                  {eventSegments.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-muted">{t('summary.events')}</div>
+                      <StackBar subject={t('summary.events')} segments={eventSegments} />
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        {eventSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )
         ) : null}
       </InteractiveChartFrame>
     </div>

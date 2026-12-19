@@ -412,8 +412,8 @@
   },
   "charts": {
     "changesTrend": "7-day change trend",
-    "changesFallback": "Derived from all loaded changes (summary API unavailable)",
-    "changesUnavailable": "Change summary API unavailable; loaded entries may be incomplete",
+    "changesFallback": "Scope: currently loaded changes",
+    "changesUnavailable": "Showing loaded change entries only; full trend summary is unavailable",
     "series": {
       "action": "Actions",
       "workflow": "Workflows",

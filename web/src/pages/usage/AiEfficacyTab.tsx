@@ -2,6 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
   Button, ChartSkeleton, Donut, EmptyState, HorizontalBarChart, HScrollStrip,
@@ -97,14 +98,15 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   }, [data, t]);
 
   if (analytics.isError && !data) {
+    const missingApi = analytics.error instanceof ApiError && analytics.error.status === 404;
     return (
       <Panel>
         <EmptyState
-          tone="bad"
-          title={t('ai.failed')}
+          tone={missingApi ? undefined : 'bad'}
+          title={missingApi ? t('apiUnavailableTitle') : t('ai.failed')}
           action={<Button size="sm" onClick={() => void analytics.refetch()}>{t('retry')}</Button>}
         >
-          {analytics.error.message}
+          {missingApi ? t('apiUnavailableBody') : analytics.error.message}
         </EmptyState>
       </Panel>
     );

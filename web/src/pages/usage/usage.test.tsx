@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../lib/api';
 import enLlm from '../../locales/en/llm.json';
 import zhUsage from '../../locales/zh-CN/usage.json';
 import { TooltipProvider } from '../../ui';
@@ -17,7 +18,9 @@ import { TokenUsageTab } from './TokenUsageTab';
 
 const mockState = vi.hoisted(() => ({
   dashboard: null as UsageDashboardReport | null,
+  dashboardError: null as Error | null,
   analytics: null as InvestigationAnalyticsReport | null,
+  analyticsError: null as Error | null,
 }));
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
@@ -36,10 +39,10 @@ vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>();
   return {
     ...actual,
-    useUsageDashboard: () => ({ data: mockState.dashboard, isPending: false, isError: false, error: null, refetch: vi.fn() }),
+    useUsageDashboard: () => ({ data: mockState.dashboard, isPending: false, isError: Boolean(mockState.dashboardError), error: mockState.dashboardError, refetch: vi.fn() }),
     useUsageHeatmap: () => ({ data: { days: 14, tz: 'UTC', scope: 'all', cells: [] }, isPending: false, isError: false, error: null }),
     useUsageRuns: () => ({ data: { items: [], total: 0, limit: 20, offset: 0, sort: 'tokens', tz: 'UTC', scope: 'all' }, isPending: false, isError: false, error: null }),
-    useInvestigationAnalytics: () => ({ data: mockState.analytics, isPending: false, isError: false, error: null, refetch: vi.fn() }),
+    useInvestigationAnalytics: () => ({ data: mockState.analytics, isPending: false, isError: Boolean(mockState.analyticsError), error: mockState.analyticsError, refetch: vi.fn() }),
   };
 });
 vi.mock('../llm/api', async importOriginal => {
@@ -110,6 +113,8 @@ const baseDashboard: UsageDashboardReport = {
 
 beforeEach(() => {
   mockState.dashboard = baseDashboard;
+  mockState.dashboardError = null;
+  mockState.analyticsError = null;
   mockState.analytics = {
     days: 14,
     tz: 'Asia/Shanghai',
@@ -212,5 +217,32 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
     const html = await renderWithI18n(<UsagePanel isAdmin />);
     expect(html).toContain('href="/usage"');
     expect(html).toContain(enLlm.usage.openDashboard);
+  });
+
+  it('shows neutral unavailable state on 404 instead of misleading report-not-found error', async () => {
+    mockState.dashboard = null;
+    mockState.dashboardError = new ApiError(404, '接口不存在');
+    mockState.analytics = null;
+    mockState.analyticsError = new ApiError(404, '报告不存在');
+    const tokenHtml = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: '', model: '', user: '', includeSystem: true }}
+        metric="tokens"
+        isAdmin
+        selectedDate=""
+        sort="tokens"
+        onSelectDate={() => {}}
+        onSelectModel={() => {}}
+        onSelectUser={() => {}}
+        onSelectKind={() => {}}
+        onChangeSort={() => {}}
+      />,
+    );
+    const aiHtml = await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
+    expect(tokenHtml).toContain('统计接口尚未启用');
+    expect(tokenHtml).not.toContain('text-bad');
+    expect(aiHtml).toContain('统计接口尚未启用');
+    expect(aiHtml).not.toContain('报告不存在');
+    expect(aiHtml).not.toContain('text-bad');
   });
 });

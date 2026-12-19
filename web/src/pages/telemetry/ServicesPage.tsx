@@ -277,7 +277,7 @@ const ServiceStats = memo(function ServiceStats({ data, onPickStatus }: { data: 
             </div>
             {segments.length > 0 && (
               <Donut
-                subject="services:status"
+                subject={t('services.stats.services')}
                 size={42}
                 thickness={5}
                 segments={segments}
@@ -288,7 +288,7 @@ const ServiceStats = memo(function ServiceStats({ data, onPickStatus }: { data: 
               />
             )}
           </div>
-          {segments.length > 0 && <StackBar subject="services:status-bar" segments={segments} />}
+          {segments.length > 0 && <StackBar subject={t('services.stats.services')} segments={segments} />}
         </div>
         <StatCell
           label={t('services.stats.requests')}

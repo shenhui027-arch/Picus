@@ -24,6 +24,8 @@
   },
   "empty": "當前篩選條件下暫無記錄",
   "failed": "用量看板讀取失敗",
+  "apiUnavailableTitle": "統計介面尚未啟用",
+  "apiUnavailableBody": "當前連線的服務端尚未包含該分析介面，請升級服務端並執行最新資料庫遷移後重試。",
   "retry": "重試",
   "kpi": {
     "stripLabel": "核心用量指標",

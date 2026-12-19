@@ -493,6 +493,7 @@ function buildClusteredEventMarkLines(
   spanMs: number,
   rt: ReportChartTheme,
   labels?: ChartCompileLabels,
+  winStart?: number,
 ): Record<string, unknown>[] {
   if (annotations.length === 0) return [];
   const sorted = [...annotations].filter(a => Number.isFinite(a.at)).sort((a, b) => a.at - b.at);
@@ -507,18 +508,27 @@ function buildClusteredEventMarkLines(
       clusters.push([sorted[i]]);
     }
   }
-  return clusters.map(group => {
+  const rangeStart = winStart ?? sorted[0].at;
+  return clusters.map((group, clusterIdx) => {
     const anchor = group[0];
-    const text =
+    const rawText =
       group.length > 1
         ? (labels?.eventsCount ? labels.eventsCount(group.length) : `${group.length} events`)
         : (anchor.label || anchor.kind || '');
+    const text = labelVisualLength(rawText) > 22 ? middleEllipsis(rawText, 16) : rawText;
+    const ratio = spanMs > 0 ? (anchor.at - rangeStart) / spanMs : 0.5;
+    const align: 'left' | 'center' | 'right' = ratio > 0.78 ? 'right' : ratio < 0.22 ? 'left' : 'center';
+    const crowded = clusterIdx > 0 && spanMs > 0 && (anchor.at - clusters[clusterIdx - 1][0].at) / spanMs < 0.14;
     return {
       xAxis: anchor.at,
       lineStyle: { color: rt.colors.muted, width: 1, type: 'solid' as const },
       label: {
         show: Boolean(text),
-        position: 'insideEndTop' as const,
+        rotate: 0,
+        position: 'insideEndBottom' as const,
+        align,
+        distance: 4,
+        ...(crowded ? { padding: [clusterIdx % 2 === 1 ? 16 : 2, 0, 0, 0] } : {}),
         formatter: () => safeRichText(text),
         color: rt.colors.muted,
         fontFamily: rt.fontFamily,
@@ -739,7 +749,7 @@ function buildLineOrAreaOption(
   if (hlStart !== null && hlEnd === null) {
     annotations.push({ at: hlStart, kind: 'alert', label: data.highlight?.text });
   }
-  const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, labels);
+  const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, labels, winStart);
   if (!isStatic && opts.selectedAt !== undefined && opts.selectedAt >= winStart && opts.selectedAt <= winEnd) {
     eventMarkLines.push({
       xAxis: opts.selectedAt, lineStyle: { color: rt.colors.text, width: 1.5, type: 'dashed' }, label: { show: false },
@@ -911,6 +921,8 @@ function buildLineOrAreaOption(
 
     const markAreaData: [Record<string, unknown>, Record<string, unknown>][] = [];
     if (isFirstOnPanel && hlStart !== null && hlEnd !== null) {
+      const hlMidRatio = spanMs > 0 ? ((hlStart + hlEnd) / 2 - winStart) / spanMs : 0.5;
+      const hlAlign: 'left' | 'center' | 'right' = hlMidRatio > 0.78 ? 'right' : hlMidRatio < 0.22 ? 'left' : 'center';
       markAreaData.push([
         {
           xAxis: hlStart,
@@ -918,7 +930,9 @@ function buildLineOrAreaOption(
           itemStyle: { color: rt.colors.bad, opacity: isSlide ? 0.08 : 0.06, borderWidth: 0 },
           label: {
             show: isPrimaryChartSeries,
-            position: 'insideTop' as const,
+            position: 'top' as const,
+            distance: 4,
+            align: hlAlign,
             color: rt.colors.bad,
             fontFamily: rt.fontFamily,
             fontSize: rt.fontSize.annotation,

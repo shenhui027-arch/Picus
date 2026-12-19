@@ -342,9 +342,16 @@ export function FindingsTab({
             <Donut
               subject={t('charts.scanCoverage')}
               segments={coverageSegments}
-              size={38}
+              size={46}
               thickness={5}
-              center={<span className="text-[10px] tabular-nums">{scannedRatio !== null ? formatPercent(scannedRatio) : '—'}</span>}
+              center={
+                <span
+                  className="text-[10px] font-medium tabular-nums"
+                  title={scannedRatio !== null ? formatPercent(scannedRatio) : undefined}
+                >
+                  {scannedRatio !== null ? `${Math.round(scannedRatio * 100)}%` : '—'}
+                </span>
+              }
             />
             <div className="flex flex-col gap-0.5">
               <span className="text-[11px] font-medium text-muted">{t('charts.scanCoverage')}</span>

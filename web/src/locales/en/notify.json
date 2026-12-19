@@ -166,8 +166,8 @@
     "channelRate": "Channel success rate",
     "channelVolume": "Channel volume",
     "events": "By event",
-    "fallback": "Summary API unavailable; derived from all loaded deliveries",
-    "unavailable": "Summary API unavailable and deliveries are paginated; summary chart withheld",
+    "fallback": "Scope: currently loaded deliveries",
+    "unavailable": "Showing loaded delivery entries only; full trend summary is unavailable",
     "empty": "No deliveries in this window"
   }
 }

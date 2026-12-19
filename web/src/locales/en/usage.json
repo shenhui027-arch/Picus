@@ -24,6 +24,8 @@
   },
   "empty": "No records match the current filters",
   "failed": "Couldn't load usage analytics",
+  "apiUnavailableTitle": "Analytics endpoint unavailable",
+  "apiUnavailableBody": "The connected server does not expose this analytics endpoint yet. Upgrade the server and apply the latest migration, then retry.",
   "retry": "Retry",
   "kpi": {
     "stripLabel": "Key usage metrics",

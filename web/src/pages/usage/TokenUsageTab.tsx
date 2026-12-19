@@ -2,6 +2,7 @@ import { ExternalLink, Settings2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import {
   Badge, buttonClass, Button, ChartSkeleton, EmptyState, HorizontalBarChart, HScrollStrip,
@@ -287,14 +288,15 @@ export function TokenUsageTab({
   const dowLabels = useMemo(() => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(d => t(`dow.${d}`)), [t]);
 
   if (dashboard.isError && !data) {
+    const missingApi = dashboard.error instanceof ApiError && dashboard.error.status === 404;
     return (
       <Panel>
         <EmptyState
-          tone="bad"
-          title={t('failed')}
+          tone={missingApi ? undefined : 'bad'}
+          title={missingApi ? t('apiUnavailableTitle') : t('failed')}
           action={<Button size="sm" onClick={() => void dashboard.refetch()}>{t('retry')}</Button>}
         >
-          {dashboard.error.message}
+          {missingApi ? t('apiUnavailableBody') : dashboard.error.message}
         </EmptyState>
       </Panel>
     );

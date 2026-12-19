@@ -412,8 +412,8 @@
   },
   "charts": {
     "changesTrend": "近 7 天变更趋势",
-    "changesFallback": "基于当前已加载的全部变更统计（后端暂不支持汇总接口）",
-    "changesUnavailable": "后端暂不支持变更趋势汇总，且已加载记录可能不完整",
+    "changesFallback": "统计范围：当前已加载的变更记录",
+    "changesUnavailable": "当前仅展示已加载变更明细，完整趋势汇总暂不可用",
     "series": {
       "action": "操作",
       "workflow": "工作流",
