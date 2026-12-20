@@ -96,7 +96,7 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
       <DetailGrid className="px-4 py-3.5" missing={t('values.noData')} fields={[
         {
           label: t('service.status'), fullWidth: true,
-          value: <NodeStatus status={service.status} />,
+          value: <NodeStatus status={service.status} reason={service.reason} />,
           note: service.reason && (callerOnly ? t('service.callerOnly') : reasonText(service.reason)),
         },
         { label: t('middleware.columns.sources'), value: sources.length ? sources.join(t('topology:list.separator')) : null },
@@ -139,7 +139,7 @@ function RelationRow({ relation }: { relation: AssetRelation }) {
         <TypeChip node={node} />
         <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg">{node.name}</span>
         {(relation.stale || node.stale) && <Badge tone="warn">{t('middleware.stale')}</Badge>}
-        <NodeStatus status={node.status} />
+        <NodeStatus status={node.status} reason={node.reason} />
         <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />
       </Link>
     </li>
@@ -387,10 +387,10 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
               <span className="text-xs text-muted @max-[480px]:sr-only">{t('service.apm.currentStatus')}</span>
               {statusReason ? (
                 <Tooltip content={statusReason}>
-                  <span className="inline-flex"><NodeStatus status={service.status} /></span>
+                  <span className="inline-flex"><NodeStatus status={service.status} reason={service.reason} /></span>
                 </Tooltip>
               ) : (
-                <NodeStatus status={service.status} />
+                <NodeStatus status={service.status} reason={service.reason} />
               )}
             </span>
             {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}

@@ -1,0 +1,6 @@
+af673520c3c04849855a43e0bbb71fc907d56bda:server/internal/assistant/steer_test.go:generic-api-key:72
+dad33f76090c0f5a7558193f0da0b779feae8816:server/internal/terminal/recording_test.go:generic-api-key:32
+71df45be46c22c30b8a7f14e1bc900fa8c5f4d44:web/src/pages/redaction/RedactionSection.tsx:generic-api-key:15
+67566091708f3609ae21c334a34fa63477195ff0:server/internal/redact/redact_test.go:private-key:236
+d3637a7343e8f463f6b36db57d57c1369aed53bb:server/internal/redact/redact_test.go:private-key:158
+46e2cbb24085d92f6731e299e9d13edd8d268ac2:server/internal/redact/redact_test.go:github-pat:27

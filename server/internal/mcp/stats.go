@@ -95,7 +95,7 @@ func (m *Module) statsHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid_days", "days 参数必须是 7、14 或 30")
 		return
 	}
-	res, err := m.stats(r.Context(), time.Now(), time.Local, days)
+	res, err := m.stats(r.Context(), time.Now(), m.statsLocation, days)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return

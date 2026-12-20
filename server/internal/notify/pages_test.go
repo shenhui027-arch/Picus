@@ -27,16 +27,21 @@ type pageBotStub struct {
 	calls, delivered int
 	fails            bool
 	title, body      string
+	lastID           int64
 }
 
 func (*pageBotStub) BoundRecipientEnabled(platform string) bool { return platform == "feishu" }
 
-func (b *pageBotStub) DeliverToBoundUser(_ context.Context, _ int64, platform, person, title, body string) error {
+func (b *pageBotStub) DeliverToBoundUser(_ context.Context, deliveryID int64, platform, person, title, body string) error {
 	b.calls++
 	if platform != "feishu" || person != "personal-recipient" || b.fails {
 		return errors.New("delivery rejected")
 	}
-	b.delivered++
+	// Feishu deduplicates a retried page delivery by this id.
+	if deliveryID != b.lastID {
+		b.delivered++
+		b.lastID = deliveryID
+	}
 	b.title, b.body = title, body
 	return nil
 }
@@ -72,10 +77,17 @@ type pageDeliveryTx struct {
 	failRecord bool
 }
 
+func (tx *pageDeliveryTx) Begin(context.Context) (pgx.Tx, error) { return tx, nil }
+func (*pageDeliveryTx) Commit(context.Context) error             { return nil }
+func (*pageDeliveryTx) Rollback(context.Context) error           { return nil }
+
 func (tx *pageDeliveryTx) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
 	return pageRow(func(out ...any) error {
 		if len(args) == 1 {
 			*out[0].(*string) = tx.status
+			if len(out) == 1 {
+				return nil
+			}
 			*out[1].(*int64), *out[2].(*int), *out[3].(*int64) = 12, 5, 8
 			*out[4].(*int64), *out[5].(*int64) = 3, 4
 		} else {
@@ -106,7 +118,8 @@ func TestPageDeliveryRetriesWithoutRepeatingSuccessAndRechecksAccess(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, revoked := range []bool{false, true} {
+	for _, scenario := range []string{"retry", "revoked", "restart"} {
+		revoked := scenario == "revoked"
 		bot := &pageBotStub{fails: true}
 		tx := &pageDeliveryTx{status: "pending", sealed: sealed}
 		svc := &Service{box: box, bot: bot, cfg: config.Config{Server: config.Server{PublicURL: "https://picus.example.com"}}}
@@ -121,34 +134,38 @@ func TestPageDeliveryRetriesWithoutRepeatingSuccessAndRechecksAccess(t *testing.
 			}
 			return "Visible heading", "/reports/12/v/5", nil
 		})
-		sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
-		if err != nil || sendErr == nil || tx.status != "retrying" {
-			t.Fatalf("first attempt = (%v, %v), state = %s", sendErr, err, tx.status)
+		if err := svc.sendPageDelivery(t.Context(), tx.Begin, 42, false); err == nil || tx.status != "retrying" {
+			t.Fatalf("first attempt = %v, state = %s", err, tx.status)
 		}
 		bot.fails = false
+		wantReads, wantCalls := 2, 2
 		if !revoked {
 			tx.failRecord = true
-			sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
-			if err == nil || sendErr != nil || tx.status != "retrying" {
-				t.Fatalf("record failure = (%v, %v), state = %s", sendErr, err, tx.status)
+			if err := svc.sendPageDelivery(t.Context(), tx.Begin, 42, false); err == nil || tx.status != "retrying" || bot.delivered != 1 {
+				t.Fatalf("record failure = %v, state = %s, delivered = %d", err, tx.status, bot.delivered)
 			}
 			tx.failRecord = false
+			if scenario == "restart" {
+				// No in-memory ack survives a restart. Recheck permissions and use
+				// the same delivery id so idempotent receivers can deduplicate.
+				svc = &Service{box: box, bot: bot, cfg: svc.cfg, pageReader: svc.pageReader}
+				wantReads, wantCalls = 3, 3
+			}
 		}
 		for range 2 { // retry followed by a duplicate job
-			sendErr, err := svc.attemptPageDelivery(context.Background(), tx, 42, false)
-			if err != nil || sendErr != nil {
-				t.Fatalf("later attempt = (%v, %v)", sendErr, err)
+			if err := svc.sendPageDelivery(t.Context(), tx.Begin, 42, false); err != nil {
+				t.Fatalf("later attempt = %v", err)
 			}
 		}
 		if revoked {
 			if tx.status != "failed" || bot.calls != 1 || bot.delivered != 0 {
 				t.Fatalf("delivery reached a revoked reader: state=%s bot=%+v", tx.status, bot)
 			}
-		} else if tx.status != "sent" || bot.calls != 2 || bot.delivered != 1 ||
+		} else if tx.status != "sent" || bot.calls != wantCalls || bot.delivered != 1 || bot.lastID != 42 ||
 			bot.title != "Visible heading" || bot.body != "v5\nhttps://picus.example.com/reports/12/v/5" {
 			t.Fatalf("unexpected delivery or retry: state=%s bot=%+v", tx.status, bot)
 		}
-		if reads != 2 {
+		if reads != wantReads {
 			t.Fatalf("expected one current permission check per attempt, got %d", reads)
 		}
 	}
@@ -248,16 +265,16 @@ func TestBriefSeriesDeliversOnlyNewIssuesOfTheSubscribedStep(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE pages SET visibility = 'private' WHERE id = $1`, second.PageID); err != nil {
 		t.Fatal(err)
 	}
-	reason, err := svc.deliverPage(ctx, tx, deliveryID, pageDelivery{pageID, userID, channelID, bindingID, version})
-	if err != nil || reason != "page_version_unavailable" || bot.calls != 0 {
-		t.Fatalf("private issue reached the subscriber: %q, %v, calls=%d", reason, err, bot.calls)
+	prep, err := svc.preparePageDelivery(ctx, tx, pageDelivery{pageID, userID, channelID, bindingID, version})
+	if err != nil || prep.reason != "page_version_unavailable" || bot.calls != 0 {
+		t.Fatalf("private issue reached the subscriber: %q, %v, calls=%d", prep.reason, err, bot.calls)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE pages SET visibility = 'platform' WHERE id = $1`, second.PageID); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if sendErr, err := svc.attemptPageDelivery(ctx, tx, deliveryID, false); sendErr != nil || err != nil {
-			t.Fatalf("delivery failed: %v, %v", sendErr, err)
+		if err := svc.sendPageDelivery(ctx, tx.Begin, deliveryID, false); err != nil {
+			t.Fatalf("delivery failed: %v", err)
 		}
 	}
 	if bot.calls != 1 || bot.body != fmt.Sprintf("v1\nhttps://picus.example.com/reports/%d/v/1", second.PageID) {

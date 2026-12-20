@@ -219,7 +219,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_query", "days 参数只能是 14 或 30")
 		return
 	}
-	res, err := m.loadStats(r.Context(), time.Now(), time.Local, days)
+	res, err := m.loadStats(r.Context(), time.Now(), m.statsLocation, days)
 	if err != nil {
 		m.fail(w, r, err)
 		return

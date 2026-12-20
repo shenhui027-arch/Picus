@@ -415,18 +415,26 @@ it('separates right-edge incident markArea and event markLine labels without cli
     kind: 'line',
     window: { start: '2026-12-19T00:00:00Z', end: '2026-12-19T04:00:00Z' },
     highlight: { start: end - 16 * 60_000, end },
-    annotations: [{ at: end - 15 * 60_000, kind: 'onset', label: '异常最早变化' }],
-    series: [{ label: 'avail', points: [[start, 6.5], [end - 60_000, 6.8]] }],
+    annotations: [
+      { at: end - 15 * 60_000, kind: 'onset', label: '异常最早变化' },
+      { at: end - 14 * 60_000, kind: 'alert', label: '告警' },
+    ],
+    series: [{ label: 'avail', points: [[start, 6.5], [end - 15 * 60_000, 33.52], [end - 60_000, 6.8]] }],
   };
   const compiled = compileChartOption(data, reportChartTheme('screen-dark'), {
     resolveSliceLabel: () => '',
-    labels: { incidentWindow: '故障时窗' },
+    width: 420,
+    labels: { incidentWindow: '故障时窗', eventsCount: n => `${n} 个事件` },
   });
   const series0 = (compiled?.option.series as Record<string, unknown>[])[0];
   const markAreaData = (series0.markArea as { data: [{ label: Record<string, unknown> }, unknown][] }).data;
   const markLineData = (series0.markLine as { data: { label: Record<string, unknown> }[] }).data;
   expect(markAreaData[0][0].label).toMatchObject({ position: 'top', align: 'right' });
-  expect(markLineData[0].label).toMatchObject({ rotate: 0, align: 'right', position: 'insideEndBottom' });
+  expect(markLineData).toHaveLength(1);
+  expect(markLineData[0].label).toMatchObject({ rotate: 0, align: 'right', position: 'end' });
+  expect((markLineData[0].label.formatter as () => string)()).toBe('2 个事件');
+  expect(markLineData[0].label.distance).toBeGreaterThan(Number(markAreaData[0][0].label.distance) + Number(markAreaData[0][0].label.fontSize));
+  expect(series0.markPoint).toMatchObject({ label: { position: 'bottom' } });
 });
 
 it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportional bar', () => {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,6 +224,69 @@ func TestEmailThreadAndUpdateWindow(t *testing.T) {
 			t.Fatalf("recovery is not a reply in the thread: %v", m.Header)
 		}
 	}
+}
+
+func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 1)
+	release := make(chan struct{})
+	ack := sync.OnceFunc(func() { close(release) })
+	defer ack()
+	smtp.mu.Lock()
+	smtp.beforeAck = release
+	smtp.mu.Unlock()
+	commitChange(t, cycleIncident(t, "SMTP in flight"))
+	waitFor(t, 10*time.Second, "mail waiting for SMTP acknowledgement", func() bool { return len(smtp.received()) > 0 })
+	recipient := smtp.received()[0].To[0]
+	var heldID int64
+	if err := testPool.QueryRow(t.Context(), `INSERT INTO notify_deliveries
+		(channel_id,event,title,message,status,recipient)
+		VALUES ($1,'created','held mail','{}','held',$2) RETURNING id`, channel.ID, recipient).Scan(&heldID); err != nil {
+		t.Fatal(err)
+	}
+	flushEmail(t)
+	var status string
+	if err := testPool.QueryRow(t.Context(), `SELECT status FROM notify_deliveries WHERE id=$1`, heldID).Scan(&status); err != nil || status != "held" {
+		t.Fatalf("digest spent the in-flight slot: status=%s, err=%v", status, err)
+	}
+	ack()
+	waitFor(t, 10*time.Second, "both reservations converted to sent mail", func() bool {
+		var n int
+		return testPool.QueryRow(t.Context(), `SELECT count(*) FROM notify_deliveries WHERE channel_id=$1 AND status='sent' AND email_reserved_until IS NULL`, channel.ID).Scan(&n) == nil && n == 2
+	})
+}
+
+func TestWorkflowMailDoesNotSpendAlertQuota(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 1)
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := testService.SendTo(ctx, tx, Outgoing{
+		ChannelID: channel.ID, Title: "工作流日报", Text: "日报已生成", Actor: "admin", Origin: "workflow",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForBoth := func(event, status string) {
+		t.Helper()
+		waitFor(t, 10*time.Second, event+" "+status, func() bool {
+			var n int
+			return testPool.QueryRow(ctx, `SELECT count(DISTINCT recipient) FROM notify_deliveries
+				WHERE channel_id=$1 AND event=$2 AND status=$3`, channel.ID, event, status).Scan(&n) == nil && n == 2
+		})
+	}
+	waitForBoth("workflow", "sent")
+	commitChange(t, cycleIncident(t, "首封告警"))
+	waitForBoth("created", "sent")
+	commitChange(t, cycleIncident(t, "超限告警"))
+	waitForBoth("created", "held")
+	waitMails(t, smtp, 4) // two recipients × (one workflow + one alert)
 }
 
 // Past the hourly cap an email is held, and goes out later in one summary.

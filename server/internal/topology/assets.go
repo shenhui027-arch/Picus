@@ -202,14 +202,15 @@ const assetsTTL = 5 * time.Second
 // Assets takes no parameters, and the reading does not depend on who asks: every route that reads
 // it is open to viewer and none filters by role.
 type assetsCache struct {
-	mu       sync.Mutex
-	entry    *assetsEntry
-	ttl      time.Duration // assetsTTL; tests change it
-	gap      time.Duration // assetsMissGap; tests change it
-	forcedAt time.Time     // when a miss last forced a load
-	stored   *assetSnapshot
-	storedAt time.Time
-	reading  singleflight.Group // asset and navigation requests share a cold database read
+	mu         sync.Mutex
+	entry      *assetsEntry
+	ttl        time.Duration // assetsTTL; tests change it
+	gap        time.Duration // assetsMissGap; tests change it
+	forcedAt   time.Time     // when a miss last forced a load
+	stored     *assetSnapshot
+	storedAt   time.Time
+	generation uint64             // isolate in-flight reads started before a topology change
+	reading    singleflight.Group // asset and navigation requests share a cold database read
 }
 
 type assetSnapshot struct {
@@ -260,6 +261,7 @@ func (c *assetsCache) invalidate() {
 	c.stored = nil
 	c.storedAt = time.Time{}
 	c.entry = nil
+	c.generation++
 	c.mu.Unlock()
 }
 
@@ -318,6 +320,7 @@ func (c *assetsCache) getHaving(ctx context.Context, id int64, load func(context
 	if e != nil && e.done() && e.value == a && time.Since(e.at) >= gap && time.Since(c.forcedAt) >= gap {
 		c.forcedAt = time.Now()
 		c.stored = nil
+		c.generation++
 		c.start(ctx, load, e)
 	}
 	c.mu.Unlock()
@@ -390,7 +393,10 @@ func (c *assetsCache) readSnapshot(ctx context.Context, load func(context.Contex
 		return stored, nil
 	}
 
-	result := c.reading.DoChan("", func() (any, error) {
+	c.mu.Lock()
+	generation := c.generation
+	c.mu.Unlock()
+	result := c.reading.DoChan(strconv.FormatUint(generation, 10), func() (any, error) {
 		if stored := cached(); stored != nil {
 			return stored, nil
 		}
@@ -420,7 +426,9 @@ func (c *assetsCache) readSnapshot(ctx context.Context, load func(context.Contex
 			}),
 		}
 		c.mu.Lock()
-		c.stored, c.storedAt = stored, time.Now()
+		if c.generation == generation {
+			c.stored, c.storedAt = stored, time.Now()
+		}
 		c.mu.Unlock()
 		return stored, nil
 	})

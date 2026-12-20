@@ -146,7 +146,8 @@ func parseAnalyticsDays(raw string) (int, bool) {
 func parseAnalyticsLocation(raw string, fallback *time.Location) (*time.Location, string, bool) {
 	tz := strings.TrimSpace(raw)
 	if tz == "" {
-		if fallback != nil && !strings.EqualFold(fallback.String(), "local") {
+		// Local.String() may report the system zone (including UTC) on Linux.
+		if fallback != nil && fallback != time.Local && !strings.EqualFold(fallback.String(), "local") {
 			return fallback, fallback.String(), true
 		}
 		return time.UTC, "UTC", true
@@ -338,6 +339,8 @@ func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Locatio
 			           SELECT 1 FROM investigation_reports ir
 			            WHERE ir.incident_id = i.id
 			              AND ir.status NOT IN ('queued', 'skipped')
+			              AND ir.started_at >= i.started_at
+			              AND ir.started_at < i.resolved_at
 			         ) AS has_ai
 			    FROM incidents i
 			   WHERE i.started_at >= $1 AND i.started_at < $2
@@ -397,7 +400,7 @@ func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Locatio
 			); err != nil {
 				return err
 			}
-			row.DrillURL = fmt.Sprintf("/incidents/%d", row.IncidentID)
+			row.DrillURL = fmt.Sprintf("/incidents/%d?report=%d", row.IncidentID, row.ReportID)
 			resp.ScatterRuns = append(resp.ScatterRuns, row)
 		}
 		return scRows.Err()

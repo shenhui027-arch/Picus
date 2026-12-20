@@ -121,7 +121,8 @@
 .overview-page:has(.overview-assets) {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .overview-page:has(.overview-assets) > :not(.overview-assets) {
@@ -227,19 +228,25 @@
 
 @container overview (min-width: 900px) {
   .overview-assets {
-    flex: 1 0 auto;
+    flex: 1 0 190px;
+    /* The longest list must not set the grid's automatic minimum in the flex column. */
     min-height: 0;
-    grid-auto-rows: auto;
-    align-items: start;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .overview-assets:has(> section:nth-child(3)) {
+    flex-basis: calc(380px + var(--overview-gap));
+    grid-template-rows: minmax(0, 11fr) minmax(0, 9fr);
   }
 
   .overview-assets > section {
     min-height: 0;
-    max-height: 416px;
+    max-height: none;
   }
 
-  .overview-assets > section.overview-assets-expanded {
-    max-height: none;
+  .overview-assets .overview-row {
+    min-height: 42px;
+    padding-block: clamp(4px, 0.85vh, 9px);
   }
 
   .overview-observe > section:not(.overview-observe-services),
@@ -274,6 +281,12 @@
 
   .overview-grid > :last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+}
+
+@container overview (max-width: 899.99px) {
+  .overview-assets {
+    flex: none;
   }
 }
 

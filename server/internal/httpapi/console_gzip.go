@@ -136,7 +136,7 @@ func buildCachedIndex(raw []byte) cachedIndex {
 	sum := sha256.Sum256(raw)
 	entry := cachedIndex{
 		raw:  raw,
-		etag: `"` + hex.EncodeToString(sum[:]) + `"`,
+		etag: `W/"` + hex.EncodeToString(sum[:]) + `"`,
 	}
 	if len(raw) > gzipMinBytes {
 		entry.gz = compressBytes(raw)

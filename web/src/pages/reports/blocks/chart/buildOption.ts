@@ -77,6 +77,7 @@ export interface LineSeriesVisual {
 export interface ChartCompileLabels {
   threshold?: string;
   incidentWindow?: string;
+  recovered?: string;
   noData?: string;
   eventsCount?: (count: number) => string;
   onlySamples?: (count: number) => string;
@@ -492,43 +493,43 @@ function buildClusteredEventMarkLines(
   annotations: ChartAnnotation[],
   spanMs: number,
   rt: ReportChartTheme,
+  plotWidth: number,
+  winStart: number,
   labels?: ChartCompileLabels,
-  winStart?: number,
 ): Record<string, unknown>[] {
-  if (annotations.length === 0) return [];
-  const sorted = [...annotations].filter(a => Number.isFinite(a.at)).sort((a, b) => a.at - b.at);
-  if (sorted.length === 0) return [];
-  const clusterThreshold = Math.max(1000, spanMs * 0.02);
-  const clusters: ChartAnnotation[][] = [[sorted[0]]];
-  for (let i = 1; i < sorted.length; i += 1) {
-    const prev = clusters[clusters.length - 1];
-    if (sorted[i].at - prev[prev.length - 1].at <= clusterThreshold) {
-      prev.push(sorted[i]);
-    } else {
-      clusters.push([sorted[i]]);
-    }
-  }
-  const rangeStart = winStart ?? sorted[0].at;
-  return clusters.map((group, clusterIdx) => {
-    const anchor = group[0];
-    const rawText =
-      group.length > 1
-        ? (labels?.eventsCount ? labels.eventsCount(group.length) : `${group.length} events`)
-        : (anchor.label || anchor.kind || '');
+  const sorted = annotations.filter(a => a.at >= winStart && a.at <= winStart + spanMs).sort((a, b) => a.at - b.at);
+  // Reserve an independent event rail above the incident window and the peak. Group labels by
+  // their projected pixel footprint, keeping original event times in the linked timeline.
+  const marker = (anchor: ChartAnnotation, count: number) => {
+    const name = anchor.label || anchor.kind || '';
+    const rawText = count > 1 ? (labels?.eventsCount?.(count) ?? `${count} events`)
+      : name === 'recovered' ? labels?.recovered ?? name : name;
     const text = labelVisualLength(rawText) > 22 ? middleEllipsis(rawText, 16) : rawText;
-    const ratio = spanMs > 0 ? (anchor.at - rangeStart) / spanMs : 0.5;
-    const align: 'left' | 'center' | 'right' = ratio > 0.78 ? 'right' : ratio < 0.22 ? 'left' : 'center';
-    const crowded = clusterIdx > 0 && spanMs > 0 && (anchor.at - clusters[clusterIdx - 1][0].at) / spanMs < 0.14;
+    const x = spanMs > 0 ? (anchor.at - winStart) / spanMs * plotWidth : plotWidth / 2;
+    const width = Math.ceil(labelVisualLength(text) * rt.fontSize.annotation * 0.62) + 8;
+    const align = x > plotWidth - width / 2 ? 'right' : x < width / 2 ? 'left' : 'center';
+    const left = x - (align === 'left' ? 0 : align === 'right' ? width : width / 2);
+    return { anchor, count, text, align, left, right: left + width };
+  };
+  const groups: ReturnType<typeof marker>[] = [];
+  for (const event of sorted) {
+    let next = marker(event, 1);
+    while (groups.length && groups[groups.length - 1].right >= next.left) {
+      const prior = groups.pop()!;
+      next = marker(prior.anchor, prior.count + next.count);
+    }
+    groups.push(next);
+  }
+  return groups.map(({ anchor, text, align }) => {
     return {
       xAxis: anchor.at,
       lineStyle: { color: rt.colors.muted, width: 1, type: 'solid' as const },
       label: {
         show: Boolean(text),
         rotate: 0,
-        position: 'insideEndBottom' as const,
+        position: 'end' as const,
         align,
-        distance: 4,
-        ...(crowded ? { padding: [clusterIdx % 2 === 1 ? 16 : 2, 0, 0, 0] } : {}),
+        distance: rt.fontSize.annotation + 12,
         formatter: () => safeRichText(text),
         color: rt.colors.muted,
         fontFamily: rt.fontFamily,
@@ -687,7 +688,8 @@ function buildLineOrAreaOption(
 
   const primaryScale = scaleByAxis.get(panelAxes[0])!;
   const baseHeight = isSinglePanel ? (compact ? 200 : 236) : (compact ? 260 : 300);
-  const topPad = 28;
+  const hasEvents = data.annotations?.length || (data.highlight?.start != null && data.highlight.end == null);
+  const topPad = hasEvents ? 2 * rt.fontSize.annotation + 20 : 28;
   const axisPad = 24;
   const panelGap = 36;
   const topFraction = 0.44;
@@ -749,7 +751,9 @@ function buildLineOrAreaOption(
   if (hlStart !== null && hlEnd === null) {
     annotations.push({ at: hlStart, kind: 'alert', label: data.highlight?.text });
   }
-  const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, labels, winStart);
+  const rightPad = useEndLabel ? gutter : rt.grid.right;
+  const plotWidth = Math.max(80, (opts.width || (narrow ? 300 : 480)) - rightPad - 64);
+  const eventMarkLines = buildClusteredEventMarkLines(annotations, spanMs, rt, plotWidth, winStart, labels);
   if (!isStatic && opts.selectedAt !== undefined && opts.selectedAt >= winStart && opts.selectedAt <= winEnd) {
     eventMarkLines.push({
       xAxis: opts.selectedAt, lineStyle: { color: rt.colors.text, width: 1.5, type: 'dashed' }, label: { show: false },
@@ -771,7 +775,6 @@ function buildLineOrAreaOption(
   }
 
   const totalHeight = baseHeight + (showBottomLegend ? 28 : 0);
-  const rightPad = useEndLabel ? gutter : rt.grid.right;
   const grids = isSinglePanel
     ? [
         {
@@ -915,7 +918,7 @@ function buildLineOrAreaOption(
       });
     }
     if (isFirstOnPanel && eventMarkLines.length > 0) {
-      markLineData.push(...eventMarkLines);
+      markLineData.push(...(isPrimaryChartSeries ? eventMarkLines : eventMarkLines.map(line => ({ ...line, label: { show: false } }))));
     }
     const markLine = markLineData.length > 0 ? { silent: true, symbol: 'none', data: markLineData } : undefined;
 
@@ -968,6 +971,10 @@ function buildLineOrAreaOption(
     const peakRatio = showPeak && spanMs > 0 ? (vis.maxAt! - winStart) / spanMs : 0.5;
     const peakAlign: 'left' | 'center' | 'right' =
       peakRatio < 0.18 ? 'left' : peakRatio > 0.82 ? 'right' : 'center';
+    // A peak at the top tick would otherwise paint directly over the incident caption.
+    const axis = bounds.get(vis.axis)!;
+    const peakBelow = hlStart !== null && hlEnd !== null && vis.maxValue !== null
+      && vis.maxValue - (axis.min ?? 0) > axis.span * 0.5;
     const markPoint = showPeak
       ? {
           silent: true,
@@ -976,7 +983,7 @@ function buildLineOrAreaOption(
           itemStyle: { color: peakColor },
           label: {
             show: true,
-            position: 'top' as const,
+            position: peakBelow ? 'bottom' : 'top',
             align: peakAlign,
             distance: 5,
             formatter: () => safeRichText(formatScaledValue(vis.maxValue!, scale, true)),

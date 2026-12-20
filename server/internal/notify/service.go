@@ -407,7 +407,7 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 		return nil // a duplicate or stale job must not send again
 	}
 	if event == pagePublished {
-		return s.sendPageDelivery(ctx, id, job.Attempt >= job.MaxAttempts)
+		return s.sendPageDelivery(ctx, s.pool.Begin, id, job.Attempt >= job.MaxAttempts)
 	}
 	if event == "updated" && incidentID != nil {
 		suppressed, err := incidents.AlertsSuppressed(ctx, s.pool, *incidentID)
@@ -536,14 +536,21 @@ func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 			// step waits for it to be sent or fail.
 			if sendErr == nil && event != "digest" && event != "workflow" {
 				var used int
-				if err := tx.QueryRow(ctx, emailRecipientUsage, recipient).Scan(&used); err != nil {
+				if err := tx.QueryRow(ctx, emailRecipientUsage, recipient, id).Scan(&used); err != nil {
 					return false, fmt.Errorf("count emails to recipient: %w", err)
 				}
 				if used >= s.cfg.Notifications.Email.PerRecipientHourly {
-					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL WHERE id = $1`, id); err != nil {
+					if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'held', error = '', error_info = NULL, email_reserved_until = NULL WHERE id = $1`, id); err != nil {
 						return false, fmt.Errorf("hold email delivery: %w", err)
 					}
 					return true, tx.Commit(ctx)
+				}
+				// Release the database before SMTP without allowing a digest or a
+				// second worker to spend this slot. Outlive the 30s SMTP deadline
+				// and 5s outcome write, but expire even after a process crash.
+				if _, err := tx.Exec(ctx, `UPDATE notify_deliveries
+					SET email_reserved_until = clock_timestamp() + interval '1 minute' WHERE id = $1`, id); err != nil {
+					return false, fmt.Errorf("reserve email slot: %w", err)
 				}
 			}
 			if sendErr != nil {
@@ -677,6 +684,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, deliveryID int64, sendE
 	_, err := exec(ctx,
 		`UPDATE notify_deliveries
 		    SET attempts = attempts + 1,
+		        email_reserved_until = NULL,
 		        -- a late failure keeps the reason recorded by Abandon
 		        error = CASE WHEN status = 'failed' AND $2::text <> 'sent' AND error_info->>'code' = 'notify.delivery_abandoned'
 		                     THEN error ELSE $3 END,

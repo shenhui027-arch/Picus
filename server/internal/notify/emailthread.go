@@ -18,12 +18,13 @@ import (
 
 const emailRecipientLockKey = `hashtextextended('notify.email:' || lower($1::text), 0)`
 
-// Pending digests reserve one slot each, so a new alert cannot use a slot between the
-// digest's enqueue and send. A digest itself skips this check.
+// Digests reserve a slot when queued. Ordinary mail reserves one before SMTP.
+// A retry reuses its own slot ($2); the scheduler has no delivery id and passes 0.
 const emailRecipientUsage = `SELECT count(*) FROM notify_deliveries
-	WHERE lower(recipient) = lower($1::text) AND event <> 'test'
+	WHERE lower(recipient) = lower($1::text) AND event NOT IN ('test', 'workflow')
 	AND ((status = 'sent' AND sent_at > statement_timestamp() - interval '1 hour')
-		OR (event = 'digest' AND status IN ('pending', 'retrying')))`
+		OR (status IN ('pending', 'retrying') AND
+			(event = 'digest' OR (id <> $2 AND email_reserved_until > statement_timestamp()))))`
 
 const markEmailPending = `UPDATE notify_email_threads SET pending_since = COALESCE(pending_since, now())
 	WHERE channel_id = $1 AND thread_key = $2 AND recipient = ANY($3::text[])`
@@ -177,7 +178,7 @@ func (w *emailFlushWorker) Work(ctx context.Context, _ *jobs.Job[emailFlushArgs]
 				return err
 			}
 			var used int
-			if err := tx.QueryRow(ctx, emailRecipientUsage, recipient).Scan(&used); err != nil {
+			if err := tx.QueryRow(ctx, emailRecipientUsage, recipient, int64(0)).Scan(&used); err != nil {
 				return fmt.Errorf("count emails to digest recipient: %w", err)
 			}
 			slots := max(0, s.cfg.Notifications.Email.PerRecipientHourly-used)

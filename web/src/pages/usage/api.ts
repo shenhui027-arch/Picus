@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 export type UsageDays = 7 | 14 | 30 | 90;
@@ -22,6 +22,7 @@ export interface CurrencyCost {
 
 export interface DashboardTotals {
   runs: number;
+  model_runs?: number;
   calls: number;
   errors: number;
   retries: number;
@@ -105,7 +106,7 @@ export interface DashboardModelCost {
 export interface DashboardByModel {
   model: string;
   model_id: number | null;
-  pricing_status: 'priced' | 'unpriced' | 'unmatched' | 'ambiguous';
+  pricing_status: 'priced' | 'partial' | 'unpriced' | 'unmatched' | 'ambiguous';
   currency: string | null;
   input_price_per_m: number | null;
   output_price_per_m: number | null;
@@ -126,6 +127,7 @@ export interface DashboardByModel {
   p50_ms: number | null;
   p95_ms: number | null;
   cost: DashboardModelCost | null;
+  costs_by_currency?: CurrencyCost[];
 }
 
 export interface DashboardByUser {
@@ -232,7 +234,7 @@ export interface UsageRunItem {
   rate_limited: number;
   cost: number | null;
   currency: string | null;
-  pricing_status: string;
+  pricing_status: DashboardByModel['pricing_status'];
   drill_url: string | null;
   title: string;
 }
@@ -347,16 +349,6 @@ export interface UsageQueryParams {
   includeSystem: boolean;
 }
 
-export function defaultBrowserTimezone(): string {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && tz.toLowerCase() !== 'local') return tz;
-  } catch {
-    // Fallback safely to UTC when Intl timezone lookup is unavailable.
-  }
-  return 'UTC';
-}
-
 function buildFilterSearchParams(params: UsageQueryParams): URLSearchParams {
   const sp = new URLSearchParams();
   sp.set('days', String(params.days));
@@ -375,7 +367,6 @@ export function useUsageDashboard(params: UsageQueryParams, enabled = true) {
     queryFn: ({ signal }) => api<UsageDashboardReport>(`/llm/usage/dashboard?${sp}`, { signal }),
     enabled,
     staleTime: 30_000,
-    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -387,7 +378,6 @@ export function useUsageHeatmap(params: UsageQueryParams, enabled = true) {
     queryFn: ({ signal }) => api<UsageHeatmapResponse>(`/llm/usage/heatmap?${sp}`, { signal }),
     enabled,
     staleTime: 30_000,
-    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -407,7 +397,6 @@ export function useUsageRuns(
     queryFn: ({ signal }) => api<UsageRunsResponse>(`/llm/usage/runs?${qs}`, { signal }),
     enabled,
     staleTime: 30_000,
-    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -420,7 +409,6 @@ export function useInvestigationAnalytics(days: AiAnalyticsDays, tz: string, ena
     queryFn: ({ signal }) => api<InvestigationAnalyticsReport>(`/investigations/analytics?${qs}`, { signal }),
     enabled,
     staleTime: 30_000,
-    placeholderData: keepPreviousData,
     retry: false,
   });
 }

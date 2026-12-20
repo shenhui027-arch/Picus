@@ -522,12 +522,16 @@
     "p50Exec": "執行 P50",
     "other": "其他",
     "latencySummary": "響應耗時概覽",
-    "slaTimely": "審批及時率",
+    "slaTimely": "申請未過期佔比",
     "riskSourceMatrix": "風險 × 來源 駁回/過期率",
     "frictionDetail": "總計 {{count}} · 駁回 {{rejected}} · 過期 {{expired}}",
     "funnel": {
-      "title": "審批轉化漏斗",
-      "requested": "申請總數"
-    }
+      "title": "審批與執行計數",
+      "requested": "申請總數",
+      "approved": "已批准（含執行）"
+    },
+    "active": "待審批或執行中",
+    "activityEmpty": "近 14 天暫無執行或審批記錄",
+    "activityError": "部分執行或審批統計未能載入"
   }
 }

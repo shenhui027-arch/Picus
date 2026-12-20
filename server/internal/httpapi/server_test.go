@@ -182,8 +182,13 @@ func TestConsoleAssetCompression(t *testing.T) {
 	}
 	index := request("GET", "/reports", "gzip", nil)
 	etag := index.Header().Get("ETag")
-	if etag == "" {
-		t.Fatal("expected ETag on index.html response")
+	plainIndex := request("GET", "/reports", "", nil)
+	if !strings.HasPrefix(etag, "W/\"") || plainIndex.Header().Get("ETag") != etag {
+		t.Fatalf("index validators should compare weakly across encodings: gzip %q, identity %q", etag, plainIndex.Header().Get("ETag"))
+	}
+	ifRange := request("GET", "/reports", "gzip", map[string]string{"Range": "bytes=2-6", "If-Range": etag})
+	if ifRange.Code != http.StatusOK || ifRange.Body.String() != plainIndex.Body.String() {
+		t.Fatalf("weak validator satisfied If-Range: status %d", ifRange.Code)
 	}
 	notMod := request("GET", "/reports", "gzip", map[string]string{"If-None-Match": etag})
 	if notMod.Code != http.StatusNotModified || notMod.Body.Len() != 0 || notMod.Header().Get("Content-Encoding") != "" {

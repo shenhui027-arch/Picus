@@ -169,6 +169,7 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 	if err := m.recordPresence(ctx); err != nil && ctx.Err() == nil {
 		m.log.Error("record topology presence", "error", err)
 	}
+	m.assets.invalidate()
 }
 
 // outcome is what one run produced.
@@ -398,6 +399,7 @@ func (m *Module) runMetrics(ctx context.Context) {
 		m.scrapes.Store(nil)
 	}
 	m.mu.Unlock()
+	m.assets.invalidate()
 }
 
 // addTraceHandoffs fills direct cross-service calls that are missing from the service graph.

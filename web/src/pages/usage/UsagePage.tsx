@@ -2,14 +2,14 @@ import { X } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { useIsAdmin } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import {
   Button, PageHeader, PinnedPage, Segmented, Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue, Switch, Tabs, TabsContent, TabsList, TabsTrigger,
 } from '../../ui';
 import { AiEfficacyTab } from './AiEfficacyTab';
 import {
-  defaultBrowserTimezone, usageDaysOptions, useUsageDashboard,
+  usageDaysOptions, useUsageDashboard,
   type AiAnalyticsDays, type UsageDays, type UsageKind, type UsageMetric,
   type UsageQueryParams, type UsageSort, type UsageTab,
 } from './api';
@@ -24,7 +24,7 @@ export function UsagePage() {
   const { t } = useTranslation('usage');
   const isAdmin = useIsAdmin();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tz = useMemo(() => defaultBrowserTimezone(), []);
+  const tz = useTimezone() ?? 'UTC';
 
   const tab: UsageTab = searchParams.get('tab') === 'ai' ? 'ai' : 'token';
   const rawDays = Number(searchParams.get('days'));

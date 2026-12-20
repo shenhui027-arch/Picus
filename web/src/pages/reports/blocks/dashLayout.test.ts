@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { BlockType, BlockWidth, ResolvedBlock } from '../types';
-import { dashTier, estimateBodyHeight, packDashboardBlocks, topologyShape } from './dashLayout';
+import { dashTier, estimateBodyHeight, packDashboardBlocks, topologyLinkPath, topologyShape } from './dashLayout';
 
 function block(type: BlockType, key: string, width: BlockWidth, data: unknown = {}, fold = false): ResolvedBlock {
   return { type, key, width, data, fold, state: 'ok' };
@@ -41,6 +41,24 @@ it('lays one chart across the row, two side by side, three as one large and two 
     'c:6',
     'd:6',
   ]);
+});
+
+it('routes a direct dependency around the intervening card in either orientation and direction', () => {
+  const card = (rank: number) => ({ rank, x: 12 + rank * 148, y: 12 + rank * 52, w: 124, h: 28 });
+  const start = card(0);
+  const end = card(2);
+  for (const vertical of [false, true]) {
+    const target = vertical ? { ...end, x: start.x } : { ...end, y: start.y };
+    for (const [a, b] of [[start, target], [target, start]]) {
+      const path = topologyLinkPath(a, b, vertical, vertical ? 148 : 52);
+      const points = [...path.matchAll(/[ML]([\d.]+) ([\d.]+)/g)].map(([, x, y]) =>
+        vertical ? [Number(y), Number(x)] : [Number(x), Number(y)]);
+      const middle = vertical ? 78 : 222;
+      const crossing = points.find(([x], i) => i > 0 && (points[i - 1][0] - middle) * (x - middle) < 0);
+      expect(crossing).toBeDefined();
+      expect(crossing![1]).toBeLessThan(12);
+    }
+  }
 });
 
 it('draws a short path as a low band and pairs it with a short neighbour', () => {

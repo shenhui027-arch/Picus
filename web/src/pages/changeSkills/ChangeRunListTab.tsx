@@ -2,13 +2,14 @@ import { BarChart3, ChevronDown, ChevronUp, Play } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { dayKey } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import {
   Ago,
   Badge,
   Button,
   EmptyState,
-  FunnelChart,
+  HorizontalBarChart,
   LegendItem,
   SkeletonRows,
   StackBar,
@@ -21,7 +22,7 @@ import {
   Tr,
   TrendComboChart,
   type ChartSegment,
-  type FunnelStage,
+  type HorizontalBarItem,
   type TrendSeries,
 } from '../../ui';
 import { formatSpan } from '../investigate/format';
@@ -45,22 +46,12 @@ export const runStatusFilters: RunFilter[] = [
   'cancelled',
 ];
 
-function localDayKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function aggregateChangeRuns(items: ChangeRunSummary[], days = 14) {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+function aggregateChangeRuns(items: ChangeRunSummary[], zone: string | undefined, days = 14) {
+  const today = Date.parse(dayKey(new Date(), zone));
   const keys: string[] = [];
   const buckets = new Map<string, { succeeded: number; failed: number; active: number; other: number }>();
   for (let i = 0; i < days; i++) {
-    const day = new Date(today);
-    day.setDate(today.getDate() - (days - 1) + i);
-    const key = localDayKey(day);
+    const key = new Date(today - (days - 1 - i) * 86400000).toISOString().slice(0, 10);
     keys.push(key);
     buckets.set(key, { succeeded: 0, failed: 0, active: 0, other: 0 });
   }
@@ -81,7 +72,7 @@ function aggregateChangeRuns(items: ChangeRunSummary[], days = 14) {
     }
     const ts = Date.parse(item.created_at);
     if (!Number.isFinite(ts)) continue;
-    const b = buckets.get(localDayKey(new Date(ts)));
+    const b = buckets.get(dayKey(ts, zone));
     if (!b) continue;
     if (item.status === 'succeeded') b.succeeded += 1;
     else if (item.status === 'failed' || item.status === 'precheck_failed' || item.status === 'rollback_failed') b.failed += 1;
@@ -102,36 +93,28 @@ function aggregateChangeRuns(items: ChangeRunSummary[], days = 14) {
 
 export function ChangeRunStatsPanel({ items, revisionId = 0 }: { items: ChangeRunSummary[]; revisionId?: number }) {
   const { t } = useTranslation('changeRuns');
-  const agg = useMemo(() => aggregateChangeRuns(items, 14), [items]);
+  const zone = useTimezone();
+  const agg = useMemo(() => aggregateChangeRuns(items, zone), [items, zone]);
   const trendSeries = useMemo<TrendSeries[]>(() => [
-    { name: t('status.succeeded'), type: 'bar', stack: 'runs', tone: 'ok', data: agg.succeeded, barMaxWidth: 16 },
-    { name: t('status.failed'), type: 'bar', stack: 'runs', tone: 'bad', data: agg.failed, barMaxWidth: 16 },
-    { name: t('charts.active'), type: 'bar', stack: 'runs', tone: 'info', data: agg.active, barMaxWidth: 16 },
-    { name: t('charts.other'), type: 'bar', stack: 'runs', tone: 'neutral', data: agg.other, barMaxWidth: 16 },
+    { name: t('status.succeeded'), type: 'bar', aggregate: 'sum', stack: 'runs', tone: 'ok', data: agg.succeeded, barMaxWidth: 16 },
+    { name: t('status.failed'), type: 'bar', aggregate: 'sum', stack: 'runs', tone: 'bad', data: agg.failed, barMaxWidth: 16 },
+    { name: t('charts.active'), type: 'bar', aggregate: 'sum', stack: 'runs', tone: 'info', data: agg.active, barMaxWidth: 16 },
+    { name: t('charts.other'), type: 'bar', aggregate: 'sum', stack: 'runs', tone: 'neutral', data: agg.other, barMaxWidth: 16 },
   ], [agg, t]);
   const modeSegments = useMemo<ChartSegment[]>(() => [
     { value: agg.stepwise, tone: 'neutral', label: t('mode.stepwise') },
     { value: agg.group, tone: 'info', label: t('mode.group') },
   ], [agg.group, agg.stepwise, t]);
 
-  const lifecycleStages = useMemo<FunnelStage[]>(() => {
-    if (items.length < 2) return [];
-    const total = items.length;
-    const passedPrecheck = items.filter(r => r.status !== 'precheck_failed' && r.status !== 'prechecking').length;
-    const executed = items.filter(r =>
-      ['running', 'paused', 'unknown', 'failed', 'succeeded', 'rolling_back', 'rollback_failed', 'manual'].includes(r.status),
-    ).length;
-    const succeeded = items.filter(r => r.status === 'succeeded').length;
-    const rolledBackOrFailed = items.filter(r =>
-      ['failed', 'rollback_failed', 'rolling_back', 'precheck_failed'].includes(r.status),
-    ).length;
-    return [
-      { key: 'created', label: t('charts.funnel.created'), value: total, tone: 'info' },
-      { key: 'prechecked', label: t('charts.funnel.prechecked'), value: passedPrecheck, tone: 'accent' },
-      { key: 'executed', label: t('charts.funnel.executed'), value: executed, tone: 'neutral' },
-      { key: 'succeeded', label: t('status.succeeded'), value: succeeded, tone: 'ok' },
-      { key: 'failed', label: t('charts.funnel.failedOrRollback'), value: rolledBackOrFailed, tone: 'bad' },
-    ];
+  const statusCounts = useMemo<HorizontalBarItem[]>(() => {
+    const counts = new Map<RunStatus, number>();
+    for (const run of items) counts.set(run.status, (counts.get(run.status) ?? 0) + 1);
+    return Array.from(counts, ([status, value]): HorizontalBarItem => ({
+      key: status,
+      label: t(`status.${status}`),
+      value,
+      tone: status === 'succeeded' ? 'ok' : status.endsWith('failed') ? 'bad' : status === 'running' ? 'info' : 'neutral',
+    })).sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
   }, [items, t]);
 
   if (items.length === 0) return null;
@@ -167,13 +150,12 @@ export function ChangeRunStatsPanel({ items, revisionId = 0 }: { items: ChangeRu
             yAxis={[{ minInterval: 1 }]}
             height={190}
           />
-          <FunnelChart
-            sourceKey={`change-runs-funnel-${revisionId}`}
-            title={t('charts.funnel.title')}
-            ariaLabel={t('charts.funnel.title')}
-            stages={lifecycleStages}
-            mode="conversion"
-            height={190}
+          <HorizontalBarChart
+            sourceKey={`change-runs-status-${revisionId}`}
+            title={t('charts.byStatus')}
+            ariaLabel={t('charts.byStatus')}
+            items={statusCounts}
+            height={Math.max(190, statusCounts.length * 26 + 20)}
           />
         </div>
       )}

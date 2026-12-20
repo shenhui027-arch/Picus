@@ -1,6 +1,12 @@
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
-export type ChartItem = { key: string; label: string; detail: string; range?: readonly [number, number] };
+export type ChartItem = {
+  key: string;
+  label: string;
+  detail: string;
+  range?: readonly [number, number];
+  pointKeys?: readonly string[];
+};
 type Action = { label: string; run: () => void };
 type Entry = { source: string; item: ChartItem; action?: Action };
 

@@ -235,12 +235,6 @@
     "active": "进行中",
     "other": "其他",
     "loadedScope": "统计范围：当前已加载 {{count}} 条运行",
-    "funnel": {
-      "title": "变更生命周期漏斗",
-      "created": "已发起",
-      "prechecked": "通过前提检查",
-      "executed": "进入执行",
-      "failedOrRollback": "失败 / 回滚"
-    }
+    "byStatus": "已加载变更的当前状态"
   }
 }

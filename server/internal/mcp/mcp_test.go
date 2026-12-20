@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -23,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/crypto/bcrypt"
 
 	"picus/internal/actions"
@@ -638,11 +638,21 @@ func TestStdioServerRunsWithMinimalEnvironment(t *testing.T) {
 		on.mod.mu.Unlock()
 	}()
 	deadline := time.Now().Add(5 * time.Second)
-	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
+	if pid <= 0 {
+		t.Fatalf("invalid child process ID %d", pid)
 	}
-	if syscall.Kill(pid, 0) == nil {
-		t.Errorf("child process %d still running after Stop", pid)
+	for {
+		exists, err := process.PidExists(int32(pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child process %d still running after Stop", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

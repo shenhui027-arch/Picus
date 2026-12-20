@@ -25,7 +25,7 @@ function findScrollRoot(el: HTMLElement): Element | null {
   return null;
 }
 
-type RenderTask = () => void;
+type RenderTask = { run: () => void; fail: () => void };
 const renderQueue: RenderTask[] = [];
 let renderFrameHandle = 0;
 
@@ -39,7 +39,12 @@ function flushRenderQueue() {
   let count = 0;
   while (count < INIT_BUDGET_PER_FRAME && renderQueue.length > 0) {
     const task = renderQueue.shift()!;
-    task();
+    try {
+      task.run();
+    } catch {
+      // The frame runs after the import promise has settled. Fail only this host.
+      task.fail();
+    }
     count += 1;
   }
   if (renderQueue.length > 0) {
@@ -47,7 +52,8 @@ function flushRenderQueue() {
   }
 }
 
-function enqueueChartRender(task: RenderTask): () => void {
+function enqueueChartRender(run: () => void, fail: () => void): () => void {
+  const task = { run, fail };
   renderQueue.push(task);
   if (!renderFrameHandle) renderFrameHandle = scheduleFrame(flushRenderQueue);
   return () => {
@@ -79,10 +85,13 @@ export interface EChartProps {
   scatterSelection?: {
     points: ScatterPoint[];
     indices: number[];
+    onClear?: () => void;
     onSelect: (rows: number[], append: boolean) => void;
   };
   timeSelection?: {
     categories?: number[];
+    /** Native mark clicks handle point selection and drilldown for this chart. */
+    dragOnly?: boolean;
     ranges?: [number, number][];
     range?: [number, number];
     onClear: () => void;
@@ -185,10 +194,10 @@ export function EChart({
           if (!rect) return;
           const width = Math.round(rect.width);
           const nextHeight = Math.round(rect.height);
+          if (timer !== undefined) clearTimeout(timer);
           if (width <= 0 || nextHeight <= 0) return;
           if (lastSizeRef.current[0] === width && lastSizeRef.current[1] === nextHeight) return;
           pendingSize = [width, nextHeight];
-          if (timer !== undefined) clearTimeout(timer);
           timer = setTimeout(() => {
             timer = undefined;
             const size = pendingSize;
@@ -216,6 +225,14 @@ export function EChart({
     if (!inView) return;
     let cancelled = false;
     let cancelQueued: (() => void) | undefined;
+    const fail = () => {
+      if (cancelled) return;
+      instanceRef.current?.dispose();
+      instanceRef.current = null;
+      loadedModsRef.current = new Set();
+      lastSizeRef.current = [0, 0];
+      setStatus('failed');
+    };
     const requiredMods = optionModuleKey(option).split(',').filter(Boolean);
     void loadECharts(option).then(init => {
       if (cancelled || !hostRef.current) return;
@@ -252,15 +269,8 @@ export function EChart({
         );
         if (recreated) setChartGen(gen => gen + 1);
         setStatus('ready');
-      });
-    }).catch(() => {
-      if (cancelled) return;
-      instanceRef.current?.dispose();
-      instanceRef.current = null;
-      loadedModsRef.current = new Set();
-      lastSizeRef.current = [0, 0];
-      setStatus('failed');
-    });
+      }, fail);
+    }).catch(fail);
     return () => {
       cancelled = true;
       cancelQueued?.();
@@ -425,7 +435,9 @@ export function EChart({
       dragging = true;
       return {
         move(event) {
-          paint(x, position(event)[0]);
+          const end = position(event)[0];
+          if (timeSelectionRef.current?.dragOnly && Math.abs(x - end) < 3) return false;
+          paint(x, end);
           return true;
         },
         finish(event) {
@@ -435,6 +447,7 @@ export function EChart({
           const sel = timeSelectionRef.current;
           if (!sel) return;
           const end = position(event)[0];
+          if (sel.dragOnly && Math.abs(x - end) < 3) return;
           const a = fromPixel(x);
           const b = Math.abs(x - end) < 3 ? a : fromPixel(end);
           if (Number.isFinite(a) && Number.isFinite(b)) sel.onSelect(Math.min(a, b), Math.max(a, b), e.shiftKey);
@@ -460,13 +473,17 @@ export function EChart({
       className={className ? `relative w-full ${className}` : 'relative w-full'}
       style={{ height }}
       onContextMenu={e => {
+        if (!e.altKey) return;
         const sel = timeSelectionRef.current;
-        if (!e.altKey || !sel?.range) return;
+        const clear = sel?.range || sel?.ranges?.length ? sel.onClear
+          : scatterSelection?.indices.length ? scatterSelection.onClear : undefined;
+        if (!clear) return;
         e.preventDefault();
-        sel.onClear();
+        e.stopPropagation();
+        clear();
       }}
     >
-      {status === 'loading' && <ChartSkeleton height={height} variant={skeletonVariant} className="absolute inset-0" />}
+      {status === 'loading' && <div className="absolute inset-0"><ChartSkeleton height={height} variant={skeletonVariant} /></div>}
       {status === 'failed' && (
         <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-muted">
           {t('overview.states.error')}

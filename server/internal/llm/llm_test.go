@@ -241,6 +241,20 @@ func TestRolesViewerChoosesAdminChanges(t *testing.T) {
 	}
 }
 
+func TestValidPriceStoragePrecision(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		valid bool
+	}{
+		{0, true}, {0.000001, true}, {0.123456, true}, {999999.999999, true},
+		{-0.000001, false}, {0.0000001, false}, {0.1234567, false}, {1000000, false},
+	} {
+		if got := validPrice(nullableField[float64]{Set: true, Value: &tc.value}); got != tc.valid {
+			t.Errorf("validPrice(%g) = %t, want %t", tc.value, got, tc.valid)
+		}
+	}
+}
+
 // Creating, changing and deleting providers and models.
 func TestProviderAndModelLifecycle(t *testing.T) {
 	setup(t)

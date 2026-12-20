@@ -224,6 +224,7 @@ export function Composer({
   trends,
   onRemoveTrend,
   selectionOverflow,
+  selectionTooLarge,
   onRemoveSelection,
   onClearSelections,
   templates,
@@ -263,6 +264,7 @@ export function Composer({
   trends?: TrendAttachment[];
   onRemoveTrend?: (key: string) => void;
   selectionOverflow?: boolean;
+  selectionTooLarge?: boolean;
   onRemoveSelection?: (ref: FollowupRef) => void;
   onClearSelections?: () => void;
   templates?: PageTemplate[];
@@ -290,7 +292,7 @@ export function Composer({
 
   const model = models.find(item => item.id === settings.modelId);
   const capacity = model ? model.context_window : (usage?.context_window ?? 0);
-  const canSend = !missing && !busy && draft.trim() !== '' && settings.modelId !== null;
+  const canSend = !missing && !busy && !selectionTooLarge && draft.trim() !== '' && settings.modelId !== null;
   const canSteer = busy && onSteer !== undefined && draft.trim() !== '';
 
   const slashMatch =

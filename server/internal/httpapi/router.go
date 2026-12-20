@@ -27,7 +27,8 @@ type Router struct {
 	// authenticate finds out who is calling and passes that user on, or answers 401.
 	authenticate func(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler
 	// public says whether HandlePublic routes are served; the in-process read-only API leaves them out.
-	public bool
+	public   bool
+	clientIP func(*http.Request) string
 	// tokenScopes names the exact registered patterns that admit a read-only API token.
 	tokenScopes map[string]string
 }
@@ -66,6 +67,15 @@ func (r *Router) HandlePublic(pattern string, handler http.HandlerFunc) {
 	if r.public {
 		r.mux.HandleFunc(pattern, handler)
 	}
+}
+
+// HandlePublicFrom shares the login source resolution with public routes
+// that rate-limit or audit individual clients behind trusted proxies.
+func (r *Router) HandlePublicFrom(pattern string, handler func(http.ResponseWriter, *http.Request, string)) {
+	r.HandlePublic(pattern, func(w http.ResponseWriter, req *http.Request) {
+		host := r.clientIP(req)
+		handler(w, req.WithContext(auth.WithSource(req.Context(), host)), host)
+	})
 }
 
 // Fail logs an unexpected error and answers 500 without leaking its text to the client.

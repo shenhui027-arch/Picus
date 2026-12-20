@@ -7,7 +7,7 @@ import { formatClock, formatDuration, formatNumber, formatPercent } from '../../
 import { useComponents, useMe, useTimezone } from '../../lib/session';
 import { KpiSparkCard, HScrollStrip, Segmented, StackBar, StatusDot, Tooltip, TrendComboChart, type ChartSegment, type KpiDelta, type Tone, type TrendSeries } from '../../ui';
 import { cx } from '../../ui/cx';
-import { useIncidentSummary, useIngestStatus, type Severity } from '../incidents/api';
+import { useIncidentSummary, useIngestStatus, type Severity, type IncidentDailyPoint } from '../incidents/api';
 import { incidentDuration, incidentTitle } from '../incidents/parts';
 import { formatTime } from '../incidents/time';
 import { useRestartSummary } from '../restarts/api';
@@ -40,7 +40,8 @@ function computeHalfDelta(points: [number, number | null][] | undefined, polarit
   const prevAvg = values.slice(0, mid).reduce((a, b) => a + b, 0) / mid;
   const nextAvg = values.slice(mid).reduce((a, b) => a + b, 0) / (values.length - mid);
   if (prevAvg <= 0) return undefined;
-  return { ratio: (nextAvg - prevAvg) / prevAvg, polarity };
+  const ratio = (nextAvg - prevAvg) / prevAvg;
+  return { ratio: Math.abs(ratio) < 0.0005 ? 0 : ratio, polarity };
 }
 
 function nearestIndex(points: [number, number | null][], targetMs: number): number {
@@ -59,7 +60,6 @@ function nearestIndex(points: [number, number | null][], targetMs: number): numb
 function Metrics({
   status,
   traffic,
-  incidentSpark,
   reviewCount,
   reviewHref,
   approvalsCount,
@@ -71,7 +71,6 @@ function Metrics({
 }: {
   status: Situation;
   traffic: ReturnType<typeof useTraffic>;
-  incidentSpark: (number | null)[];
   reviewCount: number | null;
   reviewHref: string;
   approvalsCount: number | null;
@@ -122,7 +121,6 @@ function Metrics({
         label={<span className="inline-flex items-center gap-1.5"><StatusDot tone={incidentTone} size="xs" /><span>{t('incidents.title')}</span></span>}
         value={total}
         loading={state === 'loading' && total === null}
-        visual={incidentSpark.length >= 2 ? { kind: 'spark', data: incidentSpark, tone: incidentTone === 'neutral' ? 'accent' : incidentTone, height: 28 } : undefined}
         footnote={severityFootnote}
         onClick={() => void navigate('/incidents')}
       />
@@ -150,9 +148,8 @@ function Metrics({
         className="dashboard-kpi"
         label={t('dashboard.p99')}
         value={traffic.p99}
-        unit="ms"
         loading={Boolean(traffic.loading && traffic.p99 == null)}
-        formatValue={v => formatNumber(v, { maximumFractionDigits: 0 })}
+        formatValue={latency}
         delta={p99Delta}
         visual={p99Points?.some(([, v]) => v != null) ? { kind: 'spark', data: p99Points.map(([, v]) => v), tone: 'warn', height: 28 } : undefined}
       />
@@ -216,15 +213,16 @@ function PulseFallbackChart({
     const nextSeries: TrendSeries[] = [];
     if (changesDaily?.length) {
       nextSeries.push(
-        { name: t('charts.series.action'), type: 'bar', stack: 'chg', tone: 'accent', data: ordered.map(d => changeByDate.get(d)?.action ?? null) },
-        { name: t('charts.series.workflow'), type: 'bar', stack: 'chg', tone: 'info', data: ordered.map(d => changeByDate.get(d)?.workflow ?? null) },
-        { name: t('charts.series.config'), type: 'bar', stack: 'chg', tone: 'neutral', data: ordered.map(d => changeByDate.get(d)?.config ?? null) },
+        { name: t('charts.series.action'), type: 'bar', aggregate: 'sum', stack: 'chg', tone: 'accent', data: ordered.map(d => changeByDate.get(d)?.action ?? null) },
+        { name: t('charts.series.workflow'), type: 'bar', aggregate: 'sum', stack: 'chg', tone: 'info', data: ordered.map(d => changeByDate.get(d)?.workflow ?? null) },
+        { name: t('charts.series.config'), type: 'bar', aggregate: 'sum', stack: 'chg', tone: 'neutral', data: ordered.map(d => changeByDate.get(d)?.config ?? null) },
       );
     }
     if (incidentsDaily?.length) {
       nextSeries.push({
         name: t('dashboard.incidentsAxis'),
         type: 'line',
+        aggregate: 'sum',
         yAxisIndex: changesDaily?.length ? 1 : 0,
         tone: 'bad',
         showSymbol: true,
@@ -298,10 +296,25 @@ function Incident({ item, primary }: { item: ActiveIncident; primary: boolean })
   );
 }
 
-function IncidentList({ status, retry }: { status: Situation; retry: () => void }) {
+function IncidentList({ status, retry, daily }: {
+  status: Situation; retry: () => void; daily?: IncidentDailyPoint[];
+}) {
   const { t } = useTranslation('home');
   const { active, state, alerts } = status;
   const items = [...(active?.items ?? [])].sort(byPriority);
+  const history = useMemo(() => {
+    if (state !== 'empty' || !daily?.length) return null;
+    const series: TrendSeries[] = [
+      { name: 'P1', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'bad', data: daily.map(d => d.p1) },
+      { name: 'P2', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'warn', data: daily.map(d => d.p2) },
+      { name: 'P3', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'info', data: daily.map(d => d.p3) },
+      { name: 'P4', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'neutral', data: daily.map(d => d.p4) },
+    ];
+    return {
+      dates: daily.map(d => d.date.slice(5)),
+      series: series.filter(line => line.data.some(v => v != null && v > 0)),
+    };
+  }, [state, daily]);
   const warning = status.stale ? t('coverage.stale') : active?.findings_state === 'error' ? t('incidents.findingsFailed')
     : items.length && status.limited ? t('notes.partial') : undefined;
   return (
@@ -310,7 +323,22 @@ function IncidentList({ status, retry }: { status: Situation; retry: () => void 
       <div className="dashboard-list ui-scroll">
         {items.length ? items.map((item, index) => (
           <Incident key={item.id} item={item} primary={index === 0 && !status.stale} />
-        )) : state === 'loading' ? <SkeletonRows rows={2} lead /> : (
+        )) : history?.series.length ? (
+          <div className="px-4 py-2">
+            <div role="status" className="mb-2 flex items-center gap-2 text-xs text-muted">
+              <StatusDot tone="ok" size="xs" />{t('coverage.empty')}
+            </div>
+            <TrendComboChart
+              sourceKey="home-new-incidents-7d"
+              title={t('dashboard.newIncidentsWeek')}
+              ariaLabel={t('dashboard.newIncidentsWeek')}
+              dates={history.dates}
+              series={history.series}
+              yAxis={[{ minInterval: 1 }]}
+              height={145}
+            />
+          </div>
+        ) : state === 'loading' ? <SkeletonRows rows={2} lead /> : (
           <div role="status" className="dashboard-empty">
             {alerts ? <More to="/incidents?view=alerts" label={t('current.firingTotal', { count: alerts })} />
               : state === 'active' ? t('incidents.none') : t(`coverage.${state}`)}
@@ -458,7 +486,7 @@ export function Dashboard() {
   const traffic = useTraffic(range, traceMetrics);
   const ok = components.data?.filter(item => item.status === 'ok').length;
   const total = components.data?.length;
-  const failed = traffic.failed || traffic.partial || services.isError || assets.isError || status.stale || incidents.isError
+  const failed = traffic.failed || traffic.partial || services.isError || assets.isError || status.stale || incidents.isError || incidentSummary.isError
     || components.isError || status.assetGap || status.state === 'failed';
   const updated = status.active && (status.active.lastSuccessAt ?? incidents.dataUpdatedAt);
   const reload = () => {
@@ -470,15 +498,10 @@ export function Dashboard() {
     if (config.isError) void config.refetch();
   };
 
-  const incidentSpark = useMemo(
-    () => (incidentSummary.data?.daily ?? []).map(d => d.p1 + d.p2 + d.p3 + d.p4),
-    [incidentSummary.data],
-  );
-
   const activeItems = status.active?.items ?? [];
   const awaitingItems = activeItems.filter(item => item.finding?.status === 'awaiting_review');
-  const reviewCount = incidentSummary.data?.by_investigation_status?.awaiting_review
-    ?? (status.active ? awaitingItems.length : null);
+  const byInvestigation = incidentSummary.isError ? undefined : incidentSummary.data?.by_investigation_status;
+  const reviewCount = byInvestigation ? byInvestigation.awaiting_review ?? 0 : null;
   const reviewHref = awaitingItems[0] ? `/incidents/${awaitingItems[0].id}#investigation` : '/incidents';
 
   const approvalsSource = todo.data?.sources?.find(s => s.name === 'approvals');
@@ -581,7 +604,6 @@ export function Dashboard() {
         <Metrics
           traffic={traffic}
           status={status}
-          incidentSpark={incidentSpark}
           reviewCount={reviewCount}
           reviewHref={reviewHref}
           approvalsCount={approvalsCount}
@@ -609,7 +631,7 @@ export function Dashboard() {
               />
             )}
           </section>
-          <IncidentList status={status} retry={() => void incidents.refetch()} />
+          <IncidentList status={status} daily={incidentSummary.isError ? undefined : incidentSummary.data?.daily} retry={() => void incidents.refetch()} />
         </div>
         <div className="dashboard-pair dashboard-pair-bottom">
           <HomePanel title={t('dashboard.focus')} className="dashboard-panel" warning={page?.warnings?.length ? t('notes.partial') : undefined}

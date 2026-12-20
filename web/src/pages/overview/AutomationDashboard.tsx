@@ -209,48 +209,39 @@ function AutomationActivityPanel({
   const inspStats = useInspectionStats(14, hasInspections);
   const apprStats = useApprovalStats(14, hasApprovals);
 
-  const dates = useMemo(() => {
-    const raw = wfStats.data?.daily ?? inspStats.data?.daily ?? apprStats.data?.daily ?? [];
-    return raw.map(p => shortDay(p.date));
-  }, [apprStats.data, inspStats.data, wfStats.data]);
-
-  const series = useMemo<TrendSeries[]>(() => {
-    if (dates.length === 0) return [];
-    const out: TrendSeries[] = [];
-    if (wfStats.data?.daily?.length) {
-      out.push({
+  const { dates, series } = useMemo(() => {
+    const wf = hasWorkflows ? wfStats.data?.daily : undefined;
+    const insp = hasInspections ? inspStats.data?.daily : undefined;
+    const appr = hasApprovals ? apprStats.data?.daily : undefined;
+    const days = [...new Set([...(wf ?? []), ...(insp ?? []), ...(appr ?? [])].map(p => p.date))].sort();
+    function align<T extends { date: string }>(samples: T[], read: (sample: T) => number) {
+      const values = new Map(samples.map(p => [p.date, read(p)]));
+      return days.map(day => values.get(day) ?? null);
+    }
+    const series: TrendSeries[] = [];
+    if (wf?.length) {
+      series.push({
         name: t('common:overview.dashboard.kindWorkflow'),
-        type: 'bar',
-        stack: 'activity',
-        tone: 'info',
-        barMaxWidth: 16,
-        data: wfStats.data.daily.map(p => p.succeeded + p.failed + p.interrupted + p.cancelled + p.skipped + p.active),
+        type: 'bar', aggregate: 'sum', stack: 'activity', tone: 'info', barMaxWidth: 16,
+        data: align(wf, p => p.succeeded + p.failed + p.interrupted + p.cancelled + p.skipped + p.active),
       });
     }
-    if (inspStats.data?.daily?.length) {
-      out.push({
+    if (insp?.length) {
+      series.push({
         name: t('common:overview.dashboard.kindInspection'),
-        type: 'bar',
-        stack: 'activity',
-        tone: 'ok',
-        barMaxWidth: 16,
-        data: inspStats.data.daily.map(p => p.runs),
+        type: 'bar', aggregate: 'sum', stack: 'activity', tone: 'ok', barMaxWidth: 16,
+        data: align(insp, p => p.runs),
       });
     }
-    if (apprStats.data?.daily?.length) {
-      out.push({
+    if (appr?.length) {
+      series.push({
         name: t('common:overview.dashboard.kindAction'),
-        type: 'bar',
-        stack: 'activity',
-        tone: 'accent',
-        barMaxWidth: 16,
-        data: apprStats.data.daily.map(
-          p => p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled,
-        ),
+        type: 'bar', aggregate: 'sum', stack: 'activity', tone: 'accent', barMaxWidth: 16,
+        data: align(appr, p => p.pending + p.approved + p.running + p.succeeded + p.failed + p.unknown + p.rejected + p.expired + p.cancelled),
       });
     }
-    return out;
-  }, [apprStats.data, dates.length, inspStats.data, t, wfStats.data]);
+    return { dates: days.map(shortDay), series };
+  }, [apprStats.data, hasWorkflows, hasInspections, hasApprovals, inspStats.data, t, wfStats.data]);
 
   const gauges = useMemo(() => {
     const wfDaily = wfStats.data?.daily ?? [];
@@ -278,21 +269,24 @@ function AutomationActivityPanel({
       hasWorkflows ? { key: 'wf', label: t('workflows:charts.successRate'), value: wfRate } : null,
       hasInspections ? { key: 'insp', label: t('inspections:charts.globalPassRate'), value: inspRate } : null,
       hasApprovals ? { key: 'appr', label: t('actions:charts.slaTimely'), value: apprRate } : null,
-    ].filter((g): g is { key: string; label: string; value: number | null } => g !== null);
+    ].filter((g): g is { key: string; label: string; value: number } => g?.value != null);
   }, [apprStats.data, hasApprovals, hasInspections, hasWorkflows, inspStats.data, t, wfStats.data]);
 
   const activityPending = (hasWorkflows && wfStats.isPending && !wfStats.data)
     || (hasInspections && inspStats.isPending && !inspStats.data)
     || (hasApprovals && apprStats.isPending && !apprStats.data);
 
-  if (!activityPending && (dates.length === 0 || series.length === 0)) return null;
+  if (!hasWorkflows && !hasInspections && !hasApprovals) return null;
+  const activityError = (hasWorkflows && wfStats.isError) || (hasInspections && inspStats.isError) || (hasApprovals && apprStats.isError);
+  const hasSamples = series.some(metric => metric.data.some(value => value != null && value > 0));
 
   return (
     <OverviewPanel
       title={t('workflows:charts.trend14d')}
+      partial={hasSamples && activityError}
       scrollHeight={false}
     >
-      {activityPending && dates.length === 0 ? (
+      {activityPending && !hasSamples ? (
         <div className="grid grid-cols-1 gap-4 px-4 py-3 @[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center">
           <div className="flex flex-wrap items-center justify-around gap-3 border-b border-panel-2 pb-3 @[780px]:flex-nowrap @[780px]:border-b-0 @[780px]:border-r @[780px]:pb-0 @[780px]:pr-4">
             {[hasWorkflows, hasInspections, hasApprovals].filter(Boolean).map((_, idx) => (
@@ -300,6 +294,10 @@ function AutomationActivityPanel({
             ))}
           </div>
           <ChartSkeleton variant="bar" height={185} />
+        </div>
+      ) : !hasSamples ? (
+        <div role="status" className="px-4 py-3 text-xs text-muted">
+          {t(activityError || !series.length ? 'actions:charts.activityError' : 'actions:charts.activityEmpty')}
         </div>
       ) : (
         <div className={cx('grid grid-cols-1 gap-4 px-4 py-3', gauges.length > 0 && '@[780px]:grid-cols-[auto_minmax(0,1fr)] @[780px]:items-center')}>

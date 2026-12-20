@@ -46,10 +46,14 @@ type Module struct {
 	opts      Options
 	log       *slog.Logger
 
-	mu       sync.Mutex
-	sessions map[int64]*entry
-	stopped  bool
+	mu            sync.Mutex
+	sessions      map[int64]*entry
+	stopped       bool
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 // Approvals files a write call for approval; *actions.Module satisfies it.
 type Approvals interface {

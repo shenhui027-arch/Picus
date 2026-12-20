@@ -68,6 +68,30 @@ export interface DashMetrics {
 const TOPOLOGY_COL_W = 148;
 const TOPOLOGY_PAD_Y = 14;
 
+type TopologyBox = { x: number; y: number; w: number; h: number; rank: number };
+
+/** Route in the direction of the ranks, transposing coordinates for a narrow, top-down graph. */
+export function topologyLinkPath(from: TopologyBox, to: TopologyBox, vertical: boolean, crossSize: number): string {
+  const point = (a: number, b: number) => vertical ? `${b} ${a}` : `${a} ${b}`;
+  const port = (box: TopologyBox, after: boolean) => vertical
+    ? [box.y + (after ? box.h : 0), box.x + box.w / 2]
+    : [box.x + (after ? box.w : 0), box.y + box.h / 2];
+  const jump = to.rank - from.rank;
+  const [x, y] = port(from, jump >= 0);
+  const [u, v] = port(to, jump <= 0);
+  const start = `M${point(x, y)}`;
+  const end = point(u, v);
+  if (Math.abs(jump) === 1) {
+    const mid = (x + u) / 2;
+    return `${start} C${point(mid, y)}, ${point(mid, v)}, ${end}`;
+  }
+  // Each gap is at least 24px. Stay in its near half, and bypass skipped ranks in the outer padding.
+  if (!jump) return `${start} L${point(x + 8, y)} L${point(u + 8, v)} L${end}`;
+  const offset = Math.sign(jump) * 8;
+  const lane = y + v <= crossSize ? 6 : crossSize - 6;
+  return `${start} L${point(x + offset, y)} L${point(x + offset, lane)} L${point(u - offset, lane)} L${point(u - offset, v)} L${end}`;
+}
+
 export interface TopologyShape {
   /** Hop offsets relative to the centre, ascending (callers on the left, dependencies on the right). */
   hops: number[];

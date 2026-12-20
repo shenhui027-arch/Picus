@@ -128,7 +128,16 @@ export function InteractiveChartFrame({
   );
 }
 
-export type TrendAggregate = 'sum' | 'avg' | 'last' | 'none';
+export type TrendAggregate = 'sum' | 'avg' | 'last' | 'none' | 'values';
+
+// Preserve source precision alongside units from display formatters (e.g. 1.2k vs 1234).
+function selectionValue(value: number | null | undefined, format?: (v: number) => string): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const raw = String(value);
+  const label = format?.(value);
+  if (!label) return raw;
+  return label.startsWith(raw) && !/[\d.,]/.test(label[raw.length] ?? '') ? label : `${label} (${raw})`;
+}
 
 export interface TrendSeries {
   name: string;
@@ -148,7 +157,7 @@ export interface TrendSeries {
   z?: number;
   markLineValue?: number;
   markLineLabel?: string;
-  /** How brush range summaries aggregate this series; defaults to 'avg' for secondary-axis lines and 'sum' otherwise. */
+  /** Only aggregate when the metric declares a valid reduction. Otherwise preserve samples. */
   aggregate?: TrendAggregate;
 }
 
@@ -187,9 +196,7 @@ export interface TrendMarkLine {
 }
 
 export function resolveTrendAggregate(series: Pick<TrendSeries, 'type' | 'yAxisIndex' | 'aggregate'>): TrendAggregate {
-  if (series.aggregate) return series.aggregate;
-  if (series.type === 'line' && series.yAxisIndex === 1) return 'avg';
-  return 'sum';
+  return series.aggregate ?? 'values';
 }
 
 export function aggregateTrendRange(
@@ -198,7 +205,7 @@ export function aggregateTrendRange(
   hi: number,
 ): { mode: TrendAggregate; value: number | null } {
   const mode = resolveTrendAggregate(series);
-  if (mode === 'none') return { mode, value: null };
+  if (mode === 'none' || mode === 'values') return { mode, value: null };
   let sum = 0;
   let count = 0;
   let last: number | null = null;
@@ -227,10 +234,20 @@ function effectiveStackKey(s: TrendSeries, stackMode: 'none' | 'stacked' | 'perc
   return `__auto_${s.type}_${s.yAxisIndex ?? 0}`;
 }
 
+function stackShare(value: number | null | undefined, total: number) {
+  return value != null && Number.isFinite(value) && total > 0 ? Number((value / total * 100).toFixed(2)) : null;
+}
+
+function stackShareText(value: number | null | undefined, total: number) {
+  const percent = stackShare(value, total);
+  return percent == null ? '—' : `${percent}% (${value}/${total})`;
+}
+
 /** Interactive multi-series line/bar combo chart with gradients, 100% stacking, quantile ribbons, syncGroup, and Ask Picus brushing. */
 export function TrendComboChart({
   sourceKey,
   dates,
+  selectionLabels = dates,
   series,
   ribbons,
   yAxis,
@@ -255,6 +272,8 @@ export function TrendComboChart({
 }: {
   sourceKey: string;
   dates: string[];
+  /** Original category identities when the axis uses abbreviated labels. */
+  selectionLabels?: string[];
   series: TrendSeries[];
   ribbons?: TrendRibbon[];
   yAxis?: [TrendAxisOption] | [TrendAxisOption, TrendAxisOption];
@@ -348,45 +367,61 @@ export function TrendComboChart({
       }
       for (let i = 0; i < dates.length; i++) {
         const v = s.data[i];
-        if (typeof v === 'number' && Number.isFinite(v) && v > 0) bucket[i] += v;
+        // A missing segment makes the denominator unknown for the whole column.
+        bucket[i] += typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : NaN;
       }
     });
     return totals;
   }, [dates.length, series, stackMode]);
 
   const timeSelection = useMemo(() => {
-    if (!enableBrush || !pick.enabled || dates.length === 0) return undefined;
-    const ranges = pick.items
-      .map(item => item.range)
-      .filter((r): r is readonly [number, number] => Boolean(r))
-      .map(([a, b]): [number, number] => [a, b]);
+    if (!pick.enabled || dates.length === 0) return undefined;
+    const ranges: [number, number][] = [];
+    for (const item of pick.items) {
+      if (!item.range || !item.pointKeys?.length) continue;
+      const [a, b] = item.range;
+      if (item.pointKeys.every((key, i) => selectionLabels[a + i] === key)) ranges.push([a, b]);
+    }
     return {
       categories,
       ranges,
+      dragOnly: Boolean(onPointClick),
       onClear: pick.clear,
       onSelect(fromIdx: number, toIdx: number, append: boolean) {
         const a = Math.max(0, Math.min(dates.length - 1, Math.round(fromIdx)));
         const b = Math.max(0, Math.min(dates.length - 1, Math.round(toIdx)));
         const lo = Math.min(a, b);
         const hi = Math.max(a, b);
-        const fromLabel = dates[lo];
-        const toLabel = dates[hi];
+        const pointKeys = dates.slice(lo, hi + 1).map((date, i) => selectionLabels[lo + i] ?? date);
+        const fromLabel = pointKeys[0];
+        const toLabel = pointKeys[pointKeys.length - 1];
         const summary = series
           .map(s => {
             const agg = aggregateTrendRange(s, lo, hi);
             if (agg.mode === 'none') return null;
+            const totals = stackedPercentTotals?.get(effectiveStackKey(s, stackMode) ?? '');
+            if (agg.mode === 'values' || totals) {
+              const values = pointKeys.map((key, i) => {
+                const value = s.data[lo + i];
+                const text = totals ? stackShareText(value, totals[lo + i])
+                  : selectionValue(value, yAxisRef.current?.[s.yAxisIndex ?? 0]?.formatLabel);
+                return lo === hi ? text : `${key}=${text}`;
+              });
+              return `${s.name}: ${values.join(', ')}`;
+            }
             const suffix = agg.mode === 'avg' ? ` (${t('chart.avg')})` : agg.mode === 'last' ? ` (${t('chart.last')})` : '';
-            return `${s.name}: ${agg.value !== null ? formatStatValue(agg.value) : '—'}${suffix}`;
+            return `${s.name}: ${selectionValue(agg.value, yAxisRef.current?.[s.yAxisIndex ?? 0]?.formatLabel)}${suffix}`;
           })
           .filter((part): part is string => Boolean(part))
           .join(' · ');
         const action =
           onRangeSelect && rangeActionLabel
-            ? { label: rangeActionLabel, run: () => onRangeSelect(fromLabel, toLabel) }
+            ? { label: rangeActionLabel, run: () => onRangeSelect(dates[lo], dates[hi]) }
             : undefined;
         pick.select(
           {
-            key: `${lo}:${hi}`,
+            key: JSON.stringify(pointKeys),
+            pointKeys,
             label: lo === hi ? `${ariaLabel} · ${fromLabel}` : `${ariaLabel} · ${fromLabel}–${toLabel}`,
             detail: summary,
             range: [lo, hi],
@@ -396,7 +431,7 @@ export function TrendComboChart({
         );
       },
     };
-  }, [ariaLabel, categories, dates, enableBrush, onRangeSelect, pick, rangeActionLabel, series, t]);
+  }, [ariaLabel, categories, dates, onPointClick, onRangeSelect, pick, rangeActionLabel, selectionLabels, series, stackMode, stackedPercentTotals, t]);
 
   const option = useMemo<EChartsCoreOption>(() => {
     const useBoundaryGap = boundaryGap ?? hasBars;
@@ -493,8 +528,7 @@ export function TrendComboChart({
         if (v === null || v === undefined || !Number.isFinite(v)) return null;
         if (isPercent) {
           const total = stackedPercentTotals?.get(stackKey!)?.[i] ?? 0;
-          if (total <= 0) return 0;
-          return Number(((v / total) * 100).toFixed(2));
+          return stackShare(v, total);
         }
         return v;
       });
@@ -637,7 +671,7 @@ export function TrendComboChart({
           const list = Array.isArray(params) ? params : [params];
           const first = list[0] as { dataIndex?: number; axisValueLabel?: string } | undefined;
           const idx = first?.dataIndex ?? -1;
-          const heading = first?.axisValueLabel ?? dates[idx] ?? '';
+          const heading = selectionLabels[idx] ?? first?.axisValueLabel ?? dates[idx] ?? '';
           const rows: { color?: string; label: string; value: string; muted?: boolean }[] = [];
 
           for (const entry of list) {
@@ -665,11 +699,10 @@ export function TrendComboChart({
             } else if (meta.isPercent) {
               const stackKey = effectiveStackKey(meta.series, stackMode);
               const total = stackKey ? stackedPercentTotals?.get(stackKey)?.[idx] ?? 0 : 0;
-              const pct = total > 0 ? (raw / total) * 100 : 0;
               rows.push({
                 color: meta.color,
                 label: name,
-                value: `${pct.toFixed(1).replace(/\.0$/, '')}% (${formatStatValue(raw)})`,
+                value: stackShareText(raw, total),
               });
             } else {
               const axisFormatter = meta.series.yAxisIndex === 1
@@ -716,7 +749,7 @@ export function TrendComboChart({
       yAxis: yAxes,
       series: ecSeries,
     };
-  }, [areaGradient, boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, markLines, ribbons, series, stackMode, stackedPercentTotals, stableLeftAxis, stableRightAxis, t, theme]);
+  }, [areaGradient, boundaryGap, dates, hasBars, hasSecondAxis, legend, markAreas, markLines, ribbons, selectionLabels, series, stackMode, stackedPercentTotals, stableLeftAxis, stableRightAxis, t, theme]);
 
   const renderTable = dates.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -735,14 +768,13 @@ export function TrendComboChart({
         <TBody>
           {dates.map((date, rowIdx) => (
             <Tr key={`${date}-${rowIdx}`}>
-              <Td className="whitespace-nowrap font-mono text-muted">{date}</Td>
+              <Td className="whitespace-nowrap font-mono text-muted">{selectionLabels[rowIdx] ?? date}</Td>
               {series.map(s => {
                 const raw = s.data[rowIdx];
                 const stackKey = effectiveStackKey(s, stackMode);
                 if (stackMode === 'percent' && stackKey && stackedPercentTotals?.has(stackKey) && typeof raw === 'number' && Number.isFinite(raw)) {
                   const total = stackedPercentTotals.get(stackKey)![rowIdx] ?? 0;
-                  const pct = total > 0 ? (raw / total) * 100 : 0;
-                  return <Td key={s.name} align="right" className="tabular-nums">{pct.toFixed(1).replace(/\.0$/, '')}%</Td>;
+                  return <Td key={s.name} align="right" className="tabular-nums">{stackShareText(raw, total)}</Td>;
                 }
                 return <Td key={s.name} align="right" className="tabular-nums">{formatStatValue(raw)}</Td>;
               })}
@@ -786,8 +818,8 @@ export function TrendComboChart({
           ariaLabel={ariaLabel}
           syncGroup={syncGroup}
           skeletonVariant="line"
-          timeSelection={timeSelection}
-          onMark={(seriesIndex, dataIndex, _dataType, shift) => {
+          timeSelection={enableBrush ? timeSelection : undefined}
+          onMark={enableBrush && !onPointClick ? undefined : (seriesIndex, dataIndex, _dataType, shift) => {
             const date = dates[dataIndex];
             if (date === undefined) return;
             const ribbonCount = (ribbons?.length ?? 0) * 2;
@@ -796,10 +828,7 @@ export function TrendComboChart({
               onPointClick(date, dataIndex, logicalSeriesIdx);
               return;
             }
-            if (pick.enabled) {
-              const detail = series.map(s => `${s.name}: ${formatStatValue(s.data[dataIndex])}`).join(' · ');
-              pick.select({ key: `pt:${dataIndex}`, label: `${ariaLabel} · ${date}`, detail, range: [dataIndex, dataIndex] }, shift);
-            }
+            timeSelection?.onSelect(dataIndex, dataIndex, shift);
           }}
         />
       </InteractiveChartFrame>
@@ -883,7 +912,7 @@ export function HorizontalBarChart({
 
     const rightLabelSamples = isStacked
       ? []
-      : items.map(i => `${formatStatValue(i.value ?? 0)}${unit ? ` ${unit}` : ''}`);
+      : items.map(i => `${formatStatValue(i.value)}${unit ? ` ${unit}` : ''}`);
     const rightPad = isStacked ? 14 : estimateMaxLabelWidth(rightLabelSamples, 36, isNarrow ? 64 : 92);
 
     const hasDecimals = isStacked
@@ -908,7 +937,7 @@ export function HorizontalBarChart({
             stack: 'total',
             barMaxWidth: 16,
             data: reversed.map((item, rowIdx) => {
-              const val = item.values?.[segIdx] ?? 0;
+              const val = item.values?.[segIdx] ?? null;
               const isEnd = rightmostByRow[rowIdx] === segIdx;
               return isEnd ? { value: val, itemStyle: { color, borderRadius: [0, 3, 3, 0] } } : val;
             }),
@@ -921,7 +950,7 @@ export function HorizontalBarChart({
             type: 'bar',
             barMaxWidth: 16,
             data: reversed.map((item, revIdx) => ({
-              value: item.value ?? 0,
+              value: item.value ?? null,
               itemStyle: {
                 color: item.color ?? (item.tone ? resolveToneColor(theme, item.tone, revIdx) : theme.accent),
                 borderRadius: [0, 3, 3, 0],
@@ -934,7 +963,7 @@ export function HorizontalBarChart({
               fontSize: 11,
               fontFamily: theme.fontMono,
               formatter: (params: { value?: unknown }) =>
-                `${formatStatValue(typeof params.value === 'number' ? params.value : Number(params.value))}${unit ? ` ${unit}` : ''}`,
+                `${formatStatValue(typeof params.value === 'number' ? params.value : null)}${unit ? ` ${unit}` : ''}`,
             },
           },
         ];
@@ -949,24 +978,18 @@ export function HorizontalBarChart({
           const first = list[0] as { dataIndex?: number } | undefined;
           const item = reversed[first?.dataIndex ?? -1];
           if (!item) return '';
-          if (isStacked) {
-            return buildTooltipHtml(
-              theme,
-              item.label,
-              stableStackedSeries!.map((seg, segIdx) => ({
+          const rows = isStacked
+            ? stableStackedSeries!.map((seg, segIdx) => ({
                 color: resolveCategoryColor(theme, seg.tone, seg.color, segIdx),
                 label: seg.name,
-                value: formatStatValue(item.values?.[segIdx] ?? 0),
-              })),
-            );
-          }
-          return buildTooltipHtml(theme, item.label, [
-            {
-              color: item.color ?? (item.tone ? resolveToneColor(theme, item.tone) : theme.accent),
-              label: unit || ariaLabel,
-              value: `${formatStatValue(item.value ?? 0)}${unit ? ` ${unit}` : ''}`,
-            },
-          ]);
+                value: formatStatValue(item.values?.[segIdx]),
+              }))
+            : [{
+                color: item.color ?? (item.tone ? resolveToneColor(theme, item.tone) : theme.accent),
+                label: unit || ariaLabel,
+                value: `${formatStatValue(item.value)}${unit ? ` ${unit}` : ''}`,
+              }];
+          return buildTooltipHtml(theme, item.label, item.detail ? [...rows, { label: '', value: item.detail, muted: true }] : rows);
         },
       }),
       ...(isStacked
@@ -1026,7 +1049,7 @@ export function HorizontalBarChart({
               <Td className="max-w-[200px] truncate">{item.label}</Td>
               {stableStackedSeries?.length ? (
                 stableStackedSeries.map((seg, i) => (
-                  <Td key={seg.name} align="right" className="tabular-nums">{formatStatValue(item.values?.[i] ?? 0)}</Td>
+                  <Td key={seg.name} align="right" className="tabular-nums">{formatStatValue(item.values?.[i])}</Td>
                 ))
               ) : (
                 <Td align="right" className="tabular-nums">{formatStatValue(item.value)}</Td>
@@ -1071,9 +1094,10 @@ export function HorizontalBarChart({
               return;
             }
             if (pick.enabled) {
-              const detail = item.detail ?? (stackedSeries?.length
-                ? stackedSeries.map((seg, i) => `${seg.name}: ${item.values?.[i] ?? 0}`).join(' · ')
-                : `${formatStatValue(item.value)}${unit ? ` ${unit}` : ''}`);
+              const metric = stackedSeries?.length
+                ? stackedSeries.map((seg, i) => `${seg.name}: ${selectionValue(item.values?.[i])}`).join(' · ')
+                : `${selectionValue(item.value)}${unit ? ` ${unit}` : ''}`;
+              const detail = [metric, item.detail].filter(Boolean).join(' · ');
               pick.select({ key: item.key, label: `${ariaLabel} · ${item.label}`, detail }, shift);
             }
           }}
@@ -1201,30 +1225,27 @@ export function BubbleScatterChart({
 
   const scatterSelection = useMemo(() => {
     if (!pick.enabled || validPoints.length === 0) return undefined;
-    const keySet = new Set(pick.items.map(item => item.key));
+    const keySet = new Set(pick.items.flatMap(item => item.pointKeys ?? []));
     const indices = validPoints.flatMap((p, idx) => (keySet.has(p.key) ? [idx] : []));
     return {
       points: validPoints.map(p => ({ x: p.x, y: p.y })),
       indices,
+      onClear: pick.clear,
       onSelect(rows: number[], append: boolean) {
-        if (!rows.length) return;
         const picked = rows.map(r => validPoints[r]).filter(Boolean);
-        if (picked.length === 1) {
-          const p = picked[0];
-          const fx = xFormat ? xFormat(p.x) : formatStatValue(p.x);
-          const fy = yFormat ? yFormat(p.y) : formatStatValue(p.y);
-          pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${fx} · ${yName} ${fy}` }, append);
-        } else {
-          const names = picked.slice(0, 6).map(p => p.label).join(', ');
-          pick.select(
-            {
-              key: `box:${picked.map(p => p.key).join(',')}`,
-              label: `${ariaLabel} · ${picked.length}`,
-              detail: `${names}${picked.length > 6 ? '…' : ''}`,
-            },
-            append,
-          );
-        }
+        if (!picked.length) return;
+        const pointKeys = picked.map(p => p.key).sort();
+        // Keep the exact coordinates even when the tooltip rounds or abbreviates them.
+        const detail = picked.map(p => {
+          const name = p.key === p.label ? p.label : `${p.label} [${p.key}]`;
+          return [name, `${xName}=${selectionValue(p.x, xFormat)}`, `${yName}=${selectionValue(p.y, yFormat)}`, p.detail].filter(Boolean).join(' · ');
+        }).join('\n');
+        pick.select({
+          key: JSON.stringify(pointKeys),
+          pointKeys,
+          label: `${ariaLabel} · ${picked.length === 1 ? picked[0].label : picked.length}`,
+          detail,
+        }, append);
       },
     };
   }, [ariaLabel, pick, validPoints, xFormat, xName, yFormat, yName]);
@@ -1241,6 +1262,8 @@ export function BubbleScatterChart({
 
   const option = useMemo<EChartsCoreOption>(() => {
     const gridColor = theme.gridLine ?? theme.line;
+    const grid = { top: 26, left: 10, right: 18, bottom: 24 };
+    let symbolScale = 1;
     let axisBounds: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
     let markAreaData: Record<string, unknown>[][] | null = null;
     if (validQuadrant && validPoints.length > 0) {
@@ -1267,6 +1290,17 @@ export function BubbleScatterChart({
       axisBounds = { minX, maxX, minY, maxY };
 
       const spanY = maxY - minY;
+      // Repeated step counts form vertical stacks. Scale every symbol together, without
+      // jittering its coordinates or distorting the relative token volumes.
+      const plotHeight = Math.max(1, height - grid.top - grid.bottom - 20);
+      const ordered = [...validPoints].sort((a, b) => a.x - b.x || a.y - b.y);
+      for (let i = 1; i < ordered.length && spanY > 0; i++) {
+        const a = ordered[i - 1];
+        const b = ordered[i];
+        if (a.x !== b.x || a.y === b.y) continue;
+        const spacing = (b.y - a.y) * plotHeight / spanY;
+        symbolScale = Math.min(symbolScale, Math.max(0.35, (spacing - 1) / 28));
+      }
       const hideTopLabels = spanY > 0 && (maxY - validQuadrant.yThreshold) / spanY < 0.22;
 
       const qArea = (
@@ -1344,10 +1378,7 @@ export function BubbleScatterChart({
         },
       }),
       grid: {
-        top: 26,
-        left: 10,
-        right: 18,
-        bottom: 24,
+        ...grid,
         outerBoundsMode: 'same',
         outerBoundsContain: 'axisLabel',
       },
@@ -1383,7 +1414,7 @@ export function BubbleScatterChart({
             const sizeOk = typeof p.size === 'number' && Number.isFinite(p.size) && p.size > 0;
             return {
               value: [p.x, p.y],
-              symbolSize: sizeOk ? Math.max(8, Math.min(28, 8 + Math.sqrt(p.size! / maxSize) * 20)) : 10,
+              symbolSize: Math.max(6, symbolScale * (sizeOk ? 8 + Math.sqrt(p.size! / maxSize) * 20 : 10)),
               itemStyle: {
                 color: resolveToneColor(theme, p.tone ?? 'accent'),
                 opacity: 0.85,
@@ -1398,7 +1429,14 @@ export function BubbleScatterChart({
       ],
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [maxSize, validQuadrant, t, theme, validPoints, xFormat, xLog, xName, xThresholds, yFormat, yMax, yName, yThresholds]);
+  }, [height, maxSize, validQuadrant, t, theme, validPoints, xFormat, xLog, xName, xThresholds, yFormat, yMax, yName, yThresholds]);
+
+  function choosePoint(index: number, shift: boolean) {
+    const point = validPoints[index];
+    if (!point) return;
+    if (!shift && onPointClick) return onPointClick(point.key);
+    scatterSelection?.onSelect([index], shift);
+  }
 
   const renderTable = validPoints.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -1412,8 +1450,16 @@ export function BubbleScatterChart({
           </tr>
         </THead>
         <TBody>
-          {validPoints.map(p => (
-            <Tr key={p.key} onClick={onPointClick ? () => onPointClick(p.key) : undefined}>
+          {validPoints.map((p, index) => (
+            <Tr key={p.key}
+              selected={scatterSelection?.indices.includes(index)}
+              onClick={onPointClick || scatterSelection ? event => choosePoint(index, event.shiftKey) : undefined}
+              onContextMenu={event => {
+                if (!event.altKey || !scatterSelection?.indices.length) return;
+                event.preventDefault();
+                event.stopPropagation();
+                scatterSelection.onClear();
+              }}>
               <Td className="max-w-[200px] truncate">{p.label}</Td>
               <Td align="right" className="tabular-nums">{xFormat ? xFormat(p.x) : formatStatValue(p.x)}</Td>
               <Td align="right" className="tabular-nums">{yFormat ? yFormat(p.y) : formatStatValue(p.y)}</Td>
@@ -1449,19 +1495,7 @@ export function BubbleScatterChart({
           syncGroup={syncGroup}
           skeletonVariant="line"
           scatterSelection={scatterSelection}
-          onMark={(_s, dataIndex, _dt, shift) => {
-            const p = validPoints[dataIndex];
-            if (!p) return;
-            if (!shift && onPointClick) {
-              onPointClick(p.key);
-              return;
-            }
-            if (pick.enabled) {
-              const fx = xFormat ? xFormat(p.x) : formatStatValue(p.x);
-              const fy = yFormat ? yFormat(p.y) : formatStatValue(p.y);
-              pick.select({ key: p.key, label: p.label, detail: p.detail ?? `${xName} ${fx} · ${yName} ${fy}` }, shift);
-            }
-          }}
+          onMark={(_s, dataIndex, _dt, shift) => choosePoint(dataIndex, shift)}
         />
       </InteractiveChartFrame>
     </div>

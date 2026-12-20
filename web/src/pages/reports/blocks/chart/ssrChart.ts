@@ -130,6 +130,7 @@ function staticChartLabels(language: string): ChartCompileLabels {
   return {
     threshold: tr('chart.threshold', { value: '{{value}}' }),
     incidentWindow: tr('chart.incidentWindow'),
+    recovered: tr('table.values.recovered'),
     noData: tr('chart.noData'),
     eventsCount: count => tr('chart.eventsCount', { count }),
     onlySamples: count => tr('chart.onlySamples', { count }),

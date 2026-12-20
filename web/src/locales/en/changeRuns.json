@@ -235,12 +235,6 @@
     "active": "Active",
     "other": "Other",
     "loadedScope": "Scope: {{count}} loaded runs",
-    "funnel": {
-      "title": "Change lifecycle funnel",
-      "created": "Created",
-      "prechecked": "Passed precheck",
-      "executed": "Executed",
-      "failedOrRollback": "Failed / rolled back"
-    }
+    "byStatus": "Status of loaded changes"
   }
 }

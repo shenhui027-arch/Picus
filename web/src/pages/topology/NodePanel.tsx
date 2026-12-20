@@ -576,6 +576,11 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
         <ServiceTraffic {...identity} metrics={traceMetrics} seconds={seconds} interval={interval}
           snapshot={{ rps: rps?.value, errorRate: errors?.value, errorTone: errors?.tone,
             p99: p99?.value == null ? p99?.value : p99.value * 1000, p99Tone: p99?.tone }} />
+      ) : summary.length > 0 && summary.every(item => item.value === null) ? (
+        <div className="flex flex-wrap justify-between gap-x-3 border-t border-line pt-2 text-xs text-muted">
+          <span>{summary.slice(0, 3).map(item => codeText('summary', item.key)).join(' · ')}</span>
+          <span>{t('summary.missing')}</span>
+        </div>
       ) : summary.length > 0 && (
         <dl className="grid auto-cols-fr grid-flow-col divide-x divide-line border-t border-line pt-4">
           {summary.slice(0, 3).map(item => {

@@ -1666,8 +1666,23 @@ export function PageView({
   const packedBlocks = useMemo(() => {
     if (!investigation) return packDashboardBlocks(visibleRestBlocks, emptyBlockKeys, dash.metrics);
     const metrics = visibleRestBlocks.filter(b => b.type === 'chart' && !b.fold && !emptyBlockKeys.has(b.key));
-    const fullCharts = metrics.filter(b => !isChartBlockDegraded(b));
-    const pairedChartKeys = new Set(fullCharts.slice(fullCharts.length % 2).map(b => b.key));
+    // A compact summary between two full plots must not split a pair into two half-empty rows.
+    // Annotated charts need the full time axis for event labels and linked evidence.
+    const pairedChartKeys = new Set<string>();
+    let right: string | undefined;
+    for (let i = metrics.length - 1; i >= 0; i--) {
+      const chart = metrics[i];
+      const data = chart.data as ChartBlockData | undefined;
+      if (data?.annotations?.length || data?.highlight || isChartBlockDegraded(chart)) {
+        right = undefined;
+      } else if (right) {
+        pairedChartKeys.add(chart.key);
+        pairedChartKeys.add(right);
+        right = undefined;
+      } else {
+        right = chart.key;
+      }
+    }
     const order = new Map([...metrics.map(b => b.key), 'timeline', 'impact', 'evidence', 'candidates', 'verification', 'gaps', 'actions']
       .map((key, index) => [key, index]));
     // Keep the lead full chart (and any degraded compact chart) full width, then pair the remaining full charts.

@@ -107,7 +107,7 @@ func (m *Module) statsHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "workflows.bad_query", "days 参数只能是 14 或 30")
 		return
 	}
-	res, err := m.loadStats(r.Context(), time.Now(), time.Local, days)
+	res, err := m.loadStats(r.Context(), time.Now(), m.statsLocation, days)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return

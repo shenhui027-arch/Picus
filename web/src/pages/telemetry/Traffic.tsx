@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Button, ChartSkeleton } from '../../ui';
-import { areaLinearGradient, baseTooltipOption, buildTooltipHtml, hexWithAlpha } from '../../ui/chart/chartUtils';
+import { areaLinearGradient, baseTooltipOption, buildTooltipHtml } from '../../ui/chart/chartUtils';
 import { RangePick } from '../../ui/chart/RangePick';
 import { EChart } from '../../ui/chart/EChart';
 import { readChartTheme } from '../../ui/chart/theme';
@@ -31,23 +31,23 @@ export type MetricMarkPoint = {
 function useSeries(query: string, range: TimeRange) {
   const result = useQuery({
     ...rangeQuery(query, range), enabled: !!query, gcTime: 60_000,
-    // Keep the previous completed frame for the same metric query across range changes and rolling refreshes.
+    // Preserve only a rolling refresh of the same window size, never a different period.
     placeholderData: (data, previous) => {
       const key = previous?.queryKey;
-      if (key && key[3] === query) return data;
+      if (key && key[3] === query && Number(key[5]) - Number(key[4]) === range.end - range.start) return data;
     },
   });
   const points = useMemo(() => {
     const data = result.data;
     if (result.isPlaceholderData) {
-      if (!data || data.warnings?.length) return [];
+      if (!data || data.warnings?.length || data.items?.length !== 1) return [];
       const raw = data.items?.[0]?.points ?? [];
       if (!(data.step > 0) || raw.length === 0) return raw;
       return raw.map(([at, v]) => [at, v != null && Number.isFinite(v) ? v : null] as [number, number | null]);
     }
     return samples(range, data);
   }, [result.data, result.isPlaceholderData, range]);
-  return { points, loading: result.isLoading, failed: result.isError, placeholder: result.isPlaceholderData,
+  return { points, loading: result.isLoading, failed: result.isError,
     refetch: result.refetch, partial: !!result.data?.warnings?.length, enabled: !!query };
 }
 
@@ -56,25 +56,18 @@ export function useTraffic(range: TimeRange, metrics?: TraceMetricNames | null, 
   const requests = useSeries(q.rps, range);
   const errors = useSeries(q.errorRate, range);
   const latency = useSeries(q.p99, range);
-  const sources = [requests, errors, latency];
+  const byMetric = { rps: requests, errorRate: errors, p99: latency };
+  const sources = Object.values(byMetric);
   const series = useMemo(() => {
-    // During a rolling refresh, keep RPS & errorRate aligned if one finishes slightly ahead of the other.
-    let alignedErrors = errors.points;
-    if (requests.placeholder !== errors.placeholder && requests.points.length > 0 && errors.points.length > 0) {
-      const reqTimes = new Set(requests.points.map(([at]) => at));
-      const hasExactOverlap = errors.points.some(([at]) => reqTimes.has(at));
-      if (!hasExactOverlap && requests.points.length === errors.points.length) {
-        alignedErrors = requests.points.map(([at], i) => [at, errors.points[i][1]]);
-      }
-    }
+    // Never pair different time windows by array index, including during rolling refreshes.
     return {
       rps: requests.points,
       errorRate: errors.points,
       p99: latency.points,
-      failures: failureRates(requests.points, alignedErrors),
+      failures: failureRates(requests.points, errors.points),
     };
-  }, [requests.points, errors.points, latency.points, requests.placeholder, errors.placeholder]);
-  return { series, rps: series.rps.at(-1)?.[1] ?? null, errorRate: series.errorRate.at(-1)?.[1] ?? null,
+  }, [requests.points, errors.points, latency.points]);
+  return { series, byMetric, rps: series.rps.at(-1)?.[1] ?? null, errorRate: series.errorRate.at(-1)?.[1] ?? null,
     p99: series.p99.at(-1)?.[1] ?? null, loading: sources.some(s => s.loading), failed: sources.some(s => s.failed),
     partial: sources.some(s => s.partial), retry: () => { for (const s of sources) if (s.enabled) void s.refetch(); } };
 }
@@ -138,8 +131,7 @@ type MetricPlotProps = {
 
 /**
  * The request and resource panels use the same axes, units, tooltip and missing-value handling.
- * Failures share the primary left Y axis as a stacked red band above success throughput so
- * visual height stays strictly proportional to the true error ratio (never inflated by a 2nd axis).
+ * Keep total throughput and failures on the same baseline.
  */
 export function MetricPlot({ metric, name, points, formatValue, tone = 'accent', failures, syncGroup, markAreas, markPoints }: MetricPlotProps) {
   const { t } = useTranslation('telemetry');
@@ -150,32 +142,7 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
     const theme = readChartTheme();
     const color = theme[tone];
     const hasFailureData = Boolean(failures && failures.some(([, v]) => v != null && Number.isFinite(v)));
-    const okData: (number | null)[] = [];
-    const failData: (number | null)[] = [];
-    const unmatchedTotal: (number | null)[] = [];
-    let hasUnmatched = false;
-
-    if (hasFailureData && failures) {
-      for (let i = 0; i < points.length; i++) {
-        const total = points[i]?.[1];
-        const fail = failures[i]?.[1];
-        if (total != null && Number.isFinite(total) && fail != null && Number.isFinite(fail)) {
-          const clampedFail = Math.max(0, Math.min(total, fail));
-          okData.push(Math.max(0, total - clampedFail));
-          failData.push(clampedFail);
-          unmatchedTotal.push(null);
-        } else {
-          okData.push(null);
-          failData.push(null);
-          const hasTotal = total != null && Number.isFinite(total);
-          unmatchedTotal.push(hasTotal ? total : null);
-          if (hasTotal) hasUnmatched = true;
-        }
-      }
-    }
-
     const isolatedMain = points.some(([, v], i) => v != null && points[i - 1]?.[1] == null && points[i + 1]?.[1] == null);
-    const isolatedFail = hasFailureData && failData.some((v, i) => v != null && v > 0 && (failData[i - 1] ?? 0) === 0 && (failData[i + 1] ?? 0) === 0);
 
     const markToneColor = (mTone?: 'bad' | 'warn' | 'info' | 'accent' | 'neutral') => {
       if (mTone === 'bad') return theme.danger;
@@ -268,21 +235,19 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
             value: total == null ? '—' : formatValue(total),
             muted: total == null,
           });
-          if (total != null && fail != null) {
-            const clampedFail = Math.max(0, Math.min(total, fail));
+          if (total != null && fail != null && fail >= 0 && fail <= total) {
             rows.push({
-              color: theme.accent,
               label: t('traffic.ok'),
-              value: formatValue(Math.max(0, total - clampedFail)),
+              value: formatValue(Math.max(0, total - fail)),
             });
             rows.push({
               color: theme.danger,
               label: t('traffic.failures'),
-              value: formatUnit(clampedFail, 'rps'),
+              value: formatUnit(fail, 'rps'),
             });
             rows.push({
               label: t('traffic.errorRate'),
-              value: total > 0 ? formatPercent(clampedFail / total) : '—',
+              value: total > 0 ? formatPercent(fail / total) : '—',
               muted: total <= 0,
             });
           } else {
@@ -306,67 +271,29 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
       },
     });
 
-    const seriesList = hasFailureData
-      ? [
-          {
-            type: 'line',
-            name: t('traffic.ok'),
-            stack: 'traffic',
-            data: okData,
-            showSymbol: isolatedMain,
-            symbol: 'circle',
-            symbolSize: 5,
-            lineStyle: { width: 1.5, color: theme.accent },
-            itemStyle: { color: theme.accent },
-            areaStyle: { color: areaLinearGradient(theme.accent, 0.22, 0.02) },
-            z: 2,
-          },
-          {
-            type: 'line',
-            name: t('traffic.failures'),
-            stack: 'traffic',
-            data: failData,
-            showSymbol: isolatedFail,
-            symbol: 'circle',
-            symbolSize: 5,
-            lineStyle: { width: 1.5, color: theme.danger },
-            itemStyle: { color: theme.danger },
-            areaStyle: { color: hexWithAlpha(theme.danger, 0.62) },
-            z: 3,
-            ...areaSpec,
-            ...pointSpec,
-          },
-          ...(hasUnmatched
-            ? [
-                {
-                  type: 'line',
-                  name: t('traffic.total'),
-                  data: unmatchedTotal,
-                  showSymbol: true,
-                  symbol: 'circle',
-                  symbolSize: 4,
-                  lineStyle: { width: 1.5, type: 'dashed', color: theme.accent },
-                  itemStyle: { color: theme.accent },
-                  z: 2,
-                },
-              ]
-            : []),
-        ]
-      : [
-          {
-            type: 'line',
-            name,
-            data: points.map(([, v]) => v),
-            showSymbol: isolatedMain,
-            symbol: 'circle',
-            symbolSize: 6,
-            lineStyle: { width: 1.8, color },
-            itemStyle: { color },
-            areaStyle: { color: areaLinearGradient(color, 0.22, 0.02) },
-            ...areaSpec,
-            ...pointSpec,
-          },
-        ];
+    const seriesList = [
+      {
+        type: 'line',
+        name: hasFailureData ? t('traffic.total') : name,
+        data: points.map(([, v]) => v),
+        showSymbol: isolatedMain,
+        symbol: 'circle',
+        symbolSize: 5,
+        lineStyle: { width: 1.8, color },
+        itemStyle: { color },
+        areaStyle: { color: areaLinearGradient(color, 0.22, 0.02) },
+        ...areaSpec,
+        ...pointSpec,
+      },
+      ...(hasFailureData && failures ? [{
+        type: 'bar',
+        name: t('traffic.failures'),
+        data: failures.map(([, v]) => v),
+        itemStyle: { color: theme.danger, borderRadius: [2, 2, 0, 0] },
+        barMaxWidth: 9,
+        z: 3,
+      }] : []),
+    ];
 
     return {
       textStyle: { fontFamily: theme.fontSans, color: theme.muted },
@@ -374,7 +301,7 @@ export function MetricPlot({ metric, name, points, formatValue, tone = 'accent',
       tooltip,
       xAxis: {
         type: 'category',
-        boundaryGap: false,
+        boundaryGap: hasFailureData,
         data: points.map(([at]) => String(at)),
         axisTick: { show: false },
         axisLine: { lineStyle: { color: theme.lineStrong } },
@@ -407,23 +334,25 @@ function Plot({
   markPoints?: MetricMarkPoint[];
 }) {
   const { t } = useTranslation('telemetry');
-  const { series, loading, failed, partial } = traffic;
+  const { series } = traffic;
+  const { loading, failed, partial } = metric ? traffic.byMetric[metric] : traffic;
   const key = metric ?? 'rps';
   const formatValue = useMemo(() => (value: number) => formatUnit(value, units[key]), [key]);
   if (!series[key].some(([, v]) => v != null)) {
-    if (loading) {
+    if (loading && !metric) {
       return <div className="h-full w-full p-2"><ChartSkeleton height={180} variant="line" className="!h-full min-h-[84px]" /></div>;
     }
     return (
-      <div role="status" className="flex h-full items-center justify-center gap-2 text-xs text-muted">
-        {t(failed || partial ? 'traffic.failed' : 'traffic.empty')}
+      <div role="status" className={`flex items-center justify-center gap-2 text-xs text-muted ${metric ? 'min-h-7 px-2 pb-2' : 'h-full'}`}>
+        {t(loading ? 'traffic.loading' : failed || partial ? 'traffic.failed' : 'traffic.empty')}
         {(failed || partial) && <Button size="sm" variant="ghost" onClick={traffic.retry}>{t('common.retry')}</Button>}
       </div>
     );
   }
-  return <MetricPlot metric={metric ?? 'traffic'} name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
+  const plot = <MetricPlot metric={metric ?? 'traffic'} name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
     tone={key === 'errorRate' ? 'danger' : key === 'p99' ? 'warn' : 'accent'} failures={metric ? undefined : series.failures}
     syncGroup={syncGroup} markAreas={markAreas} markPoints={markPoints} />;
+  return metric ? <div className="page-enter h-32">{plot}</div> : plot;
 }
 
 export function TrafficChart({
@@ -445,7 +374,7 @@ export function TrafficChart({
     <header className="flex min-h-[clamp(45px,5.9vh,57px)] flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line px-4 py-2">
       <h2 className="text-sm font-semibold">{title}</h2>
       <div className="flex items-center gap-4 text-xs text-muted" title={t('traffic.window')}>
-        <span className="flex items-center gap-2"><i className="h-0.5 w-4 bg-accent-fg" />{t(hasFailures ? 'traffic.ok' : 'traffic.requests')}</span>
+        <span className="flex items-center gap-2"><i className="h-0.5 w-4 bg-accent-fg" />{t(hasFailures ? 'traffic.total' : 'traffic.requests')}</span>
         {hasFailures && <span className="flex items-center gap-2"><i className="size-2 rounded-xs bg-bad" />{t('traffic.failures')}</span>}
       </div>
     </header>
@@ -476,15 +405,27 @@ export function ServiceTraffic({ service, namespace, environment, metrics, secon
   useAutoRefresh(refresh, interval ? 0 : 60);
   const traffic = useTraffic(range, metrics, { service, namespace, environment });
   const [metric, select] = useState<Metric>('rps');
+  const keys = ['rps', 'errorRate', 'p99'] as const;
+  // No snapshot and no series means there is nothing to switch between. Zero is a real observation.
+  if (keys.every(key => snapshot?.[key] == null && !traffic.series[key].some(([, value]) => value != null))) {
+    const failed = traffic.failed || traffic.partial;
+    return <div role="status" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-line pt-2 text-xs text-muted">
+      <span>{keys.map(key => t(`traffic.${key}`)).join(' · ')}</span>
+      <span className="inline-flex items-center gap-1">
+        {t(traffic.loading ? 'traffic.loading' : failed ? 'traffic.failed' : 'traffic.empty')}
+        {!traffic.loading && failed && <Button size="sm" variant="ghost" onClick={traffic.retry}>{t('common.retry')}</Button>}
+      </span>
+    </div>;
+  }
   return <div className="rounded-lg border border-line bg-bg/40">
     <div className="grid grid-cols-3 gap-1 p-1">
-      {(['rps', 'errorRate', 'p99'] as const).map(key => {
+      {keys.map(key => {
         const tone = key === 'p99' ? snapshot?.p99Tone : key === 'errorRate' ? snapshot?.errorTone : undefined;
         const value = snapshot?.[key] ?? traffic[key];
         return <MetricButton key={key} active={metric === key} onSelect={() => select(key)} label={t(`traffic.${key}`)}
           value={value == null ? '—' : formatUnit(value, units[key])} tone={tone} />;
       })}
     </div>
-    <div key={metric} className="page-enter h-32"><Plot traffic={traffic} metric={metric} /></div>
+    <Plot key={metric} traffic={traffic} metric={metric} />
   </div>;
 }

@@ -62,13 +62,14 @@ type Model struct {
 	// PrefixCheck is what the administrator set for catalog.Profile.PrefixCheck; nil follows the
 	// catalog, whose value is CatalogPrefixCheck.
 	PrefixCheck *bool `json:"prefix_check"`
-	// Optional per-million-token pricing; nil means unpriced (never defaults to 0).
-	InputPricePerM      *float64 `json:"input_price_per_m"`
-	OutputPricePerM     *float64 `json:"output_price_per_m"`
-	CacheReadPricePerM  *float64 `json:"cache_read_price_per_m"`
-	CacheWritePricePerM *float64 `json:"cache_write_price_per_m"`
-	PriceCurrency       *string  `json:"price_currency"`
-	CatalogPrefixCheck  bool     `json:"catalog_prefix_check" db:"-"`
+	// Stored per-million-token overrides. Never populate these from the read-only catalog.
+	InputPricePerM      *float64       `json:"input_price_per_m"`
+	OutputPricePerM     *float64       `json:"output_price_per_m"`
+	CacheReadPricePerM  *float64       `json:"cache_read_price_per_m"`
+	CacheWritePricePerM *float64       `json:"cache_write_price_per_m"`
+	PriceCurrency       *string        `json:"price_currency"`
+	ReferencePrice      *catalog.Price `json:"reference_price,omitempty" db:"-"`
+	CatalogPrefixCheck  bool           `json:"catalog_prefix_check" db:"-"`
 	// Replay is whether the model's thinking goes back with later requests, as its profile says
 	// (see ReplaysAcrossTurns). Set by Client only; "" elsewhere.
 	Replay catalog.Replay `json:"-" db:"-"`
@@ -105,26 +106,38 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, log *s
 
 const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens, m.max_output, m.prefix_check, m.input_price_per_m, m.output_price_per_m, m.cache_read_price_per_m, m.cache_write_price_per_m, m.price_currency`
 
+const modelReadSQL = `SELECT ` + modelColumns + `, p.kind, p.base_url FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id`
+
+// Read the endpoint and model together so a concurrent provider edit cannot
+// associate one provider's reference price with another endpoint.
+func scanModel(row pgx.Row) (Model, error) {
+	var m Model
+	var kind, base string
+	err := row.Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
+		&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck,
+		&m.InputPricePerM, &m.OutputPricePerM, &m.CacheReadPricePerM, &m.CacheWritePricePerM, &m.PriceCurrency, &kind, &base)
+	if err != nil {
+		return Model{}, err
+	}
+	m.CatalogPrefixCheck = catalog.Resolve(kind, base, m.ModelID, catalog.Overrides{}).PrefixCheck
+	if p, ok := catalog.LookupPrice(kind, base, m.ModelID); ok {
+		m.ReferencePrice = &p
+	}
+	return m, nil
+}
+
 // Models lists every configured model, oldest first.
 func (s *Service) Models(ctx context.Context) ([]Model, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id ORDER BY m.id`)
+	rows, err := s.pool.Query(ctx, modelReadSQL+` ORDER BY m.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Model])
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Model, error) { return scanModel(row) })
 	if err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
 	}
 	if items == nil {
 		items = []Model{}
-	}
-	ends, err := s.endpoints(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i, m := range items {
-		e := ends[m.ProviderID]
-		items[i].CatalogPrefixCheck = catalog.Resolve(e.kind, e.baseURL, m.ModelID, catalog.Overrides{}).PrefixCheck
 	}
 	return items, nil
 }
@@ -184,12 +197,7 @@ func overridesOf(m Model) catalog.Overrides {
 // Model returns the model with the given id as shown to people, whether usable or not; it opens no
 // key and builds no client. A missing model is ErrNoModel.
 func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
-	var m Model
-	err := s.pool.QueryRow(ctx,
-		`SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
-		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
-			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck,
-			&m.InputPricePerM, &m.OutputPricePerM, &m.CacheReadPricePerM, &m.CacheWritePricePerM, &m.PriceCurrency)
+	m, err := scanModel(s.pool.QueryRow(ctx, modelReadSQL+` WHERE m.id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNoModel
 	}

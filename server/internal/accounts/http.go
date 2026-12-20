@@ -41,9 +41,13 @@ func reservedUsername(name string) bool {
 }
 
 type Module struct {
-	auth *auth.Service
-	log  *slog.Logger
+	auth          *auth.Service
+	log           *slog.Logger
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 func New(authService *auth.Service, log *slog.Logger) *Module {
 	return &Module{auth: authService, log: log}

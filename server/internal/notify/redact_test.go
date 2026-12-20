@@ -1,6 +1,8 @@
 package notify
 
 import (
+	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -46,5 +48,39 @@ func TestMessagesRedactSecrets(t *testing.T) {
 		if strings.Contains(concl.Conclusion, leaked) || strings.Contains(concl.Text, leaked) {
 			t.Fatalf("conclusion leaked secret %q: conclusion=%q text=%q", leaked, concl.Conclusion, concl.Text)
 		}
+	}
+}
+
+func TestWebhookGroupKeyIsOpaqueAndStable(t *testing.T) {
+	const key = "{\"site\":\"internal-lab\",\"token\":\"test-private-value\"}"
+	out := func(msg Message) string {
+		t.Helper()
+		req, err := buildRequest(t.Context(), kindWebhook, credentials{URL: "https://example.invalid/"}, msg, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer req.Body.Close()
+		b, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "internal-lab") || strings.Contains(string(b), "test-private-value") {
+			t.Fatalf("private labels in %s", b)
+		}
+		var body Message
+		if err := json.Unmarshal(b, &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Incident.GroupKey
+	}
+	alert := buildMessage(incidents.Change{Kind: incidents.ChangeCycleOpened, Incident: incidents.Incident{ID: 9, GroupKey: key}, Cycle: &incidents.AlertCycle{OpenedAt: time.Now()}}, time.UTC, "")
+	result := buildConclusion(investigate.Concluded{IncidentID: 9}, "title", "P2", "svc", key, "")
+	first := out(alert)
+	if first == "" || out(result) != first || alert.Incident.GroupKey != key {
+		t.Fatal("group correlation changed")
+	}
+	result.Incident.GroupKey += "-other"
+	if out(result) == first {
+		t.Fatal("different groups merged")
 	}
 }

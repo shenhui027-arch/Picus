@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
@@ -156,7 +158,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.days_invalid", "days 参数只能是 14 或 30")
 		return
 	}
-	res, err := m.loadStats(r.Context(), time.Now(), time.Local, days, user.Can("admin"))
+	res, err := m.loadStats(r.Context(), time.Now(), m.statsLocation, days, user.Can("admin"))
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -165,6 +167,16 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, user auth.User) {
 }
 
 func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Location, days int, isAdmin bool) (statsResponse, error) {
+	var out statsResponse
+	err := pgx.BeginTxFunc(ctx, m.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		out, err = loadStatsSnapshot(ctx, tx, now, loc, days, isAdmin)
+		return err
+	})
+	return out, err
+}
+
+func loadStatsSnapshot(ctx context.Context, tx pgx.Tx, now time.Time, loc *time.Location, days int, isAdmin bool) (statsResponse, error) {
 	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
 	daily := make([]dailyStat, days)
 	for i, label := range labels {
@@ -181,7 +193,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 	}
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 
-	rows, err := m.pool.Query(ctx, `
+	rows, err := tx.Query(ctx, `
 		WITH days(i, s, e) AS (
 			SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
 		)
@@ -220,7 +232,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("iterate approval daily stats: %w", err)
 	}
 
-	srcRows, err := m.pool.Query(ctx, `
+	srcRows, err := tx.Query(ctx, `
 		SELECT source, count(*)::int
 		FROM approval_requests
 		WHERE created_at >= $1 AND created_at < $2
@@ -244,7 +256,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("iterate approval source stats: %w", err)
 	}
 
-	riskRows, err := m.pool.Query(ctx, `
+	riskRows, err := tx.Query(ctx, `
 		SELECT risk, count(*)::int
 		FROM approval_requests
 		WHERE created_at >= $1 AND created_at < $2
@@ -266,7 +278,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("iterate approval risk stats: %w", err)
 	}
 
-	actRows, err := m.pool.Query(ctx, `
+	actRows, err := tx.Query(ctx, `
 		SELECT action, count(*)::int AS c
 		FROM approval_requests
 		WHERE created_at >= $1 AND created_at < $2
@@ -289,7 +301,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("iterate approval top actions: %w", err)
 	}
 
-	devRows, err := m.pool.Query(ctx, `
+	devRows, err := tx.Query(ctx, `
 		SELECT device_id, device_name, count(*)::int AS c
 		FROM approval_requests
 		WHERE created_at >= $1 AND created_at < $2
@@ -313,7 +325,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("iterate approval top devices: %w", err)
 	}
 
-	err = m.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT
 			(percentile_cont(0.5) WITHIN GROUP (ORDER BY GREATEST(extract(epoch FROM decided_at - created_at) * 1000, 0))
 				FILTER (WHERE decided_at IS NOT NULL))::bigint,
@@ -329,7 +341,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("query approval latency stats: %w", err)
 	}
 
-	err = m.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT
 			count(*)::int,
 			count(*) FILTER (WHERE status = 'pending')::int,
@@ -358,7 +370,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 		return statsResponse{}, fmt.Errorf("query approval funnel stats: %w", err)
 	}
 
-	rsRows, err := m.pool.Query(ctx, `
+	rsRows, err := tx.Query(ctx, `
 		SELECT risk, source, count(*)::int,
 			count(*) FILTER (WHERE status = 'rejected')::int,
 			count(*) FILTER (WHERE status = 'expired')::int

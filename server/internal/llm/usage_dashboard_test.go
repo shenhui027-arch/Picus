@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"fmt"
 	"math"
 	"net/http/httptest"
 	"strings"
@@ -8,11 +9,302 @@ import (
 	"time"
 
 	"picus/internal/auth"
+	"picus/internal/llm/catalog"
 )
 
 func f64(v float64) *float64 { return &v }
 func str(v string) *string   { return &v }
 func i64(v int64) *int64     { return &v }
+
+func TestUsageReferencePrice(t *testing.T) {
+	const base, name = "https://api.deepseek.com/v1", "deepseek-v4-flash"
+	ref, ok := catalog.LookupPrice(KindOpenAI, base, name)
+	if !ok || ref.Input == nil || ref.Output == nil {
+		t.Fatal("expected a reference rate for the official endpoint")
+	}
+	t.Run("no mixing with partial overrides", func(t *testing.T) {
+		for _, m := range []Model{
+			{PriceCurrency: &ref.Currency},
+			{CacheReadPricePerM: f64(0)},
+			{PriceCurrency: &ref.Currency, InputPricePerM: f64(0)},
+		} {
+			m.ID, m.ReferencePrice = 1, &ref
+			_, matched := buildModelPriceIndex([]Model{m}).match(&m.ID, "")
+			if m.InputPricePerM == nil && matched.price != nil || m.InputPricePerM != nil &&
+				(matched.price == nil || matched.price.InputPerM != m.InputPricePerM || matched.price.OutputPerM != nil) {
+				t.Fatalf("mixed manual and catalog prices: %+v", matched.price)
+			}
+		}
+	})
+	t.Run("dashboard and cost pages", func(t *testing.T) {
+		setup(t)
+		ctx := t.Context()
+		var id int64
+		err := testPool.QueryRow(ctx, `
+			WITH provider AS (
+			  INSERT INTO llm_providers(kind, name, base_url) VALUES ('openai', 'reference', $1) RETURNING id
+			)
+			INSERT INTO llm_models(provider_id, name, model)
+			SELECT id, 'flash', $2 FROM provider RETURNING id`, base, name).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := testService.Model(ctx, id)
+		if err != nil || m.ReferencePrice == nil || m.PriceCurrency != nil || m.InputPricePerM != nil || m.OutputPricePerM != nil ||
+			m.CacheReadPricePerM != nil || m.CacheWritePricePerM != nil {
+			t.Fatalf("reference must remain separate from editable fields: %+v, %v", m, err)
+		}
+		_, err = testPool.Exec(ctx, `
+			WITH runs AS (
+			  INSERT INTO agent_runs(kind, status, model_name, model_id, started_at)
+			  VALUES ('chat','completed','flash',$1,'2097-04-15 12:00:00+00'),
+			         ('chat','completed','flash',NULL,'2097-04-15 12:00:00+00')
+			  RETURNING id, model_id
+			)
+			INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+			SELECT id,1,'model','ok',CASE WHEN model_id IS NULL THEN 1000000 ELSE 2000000 END,
+			       '2097-04-15 12:00:00+00' FROM runs`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2097, 4, 15, 18, 0, 0, 0, time.UTC)
+		f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "chat"}
+		d, err := testService.usageDashboard(ctx, now, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 3 * *ref.Input
+		if len(d.CostsByCurrency) != 1 || d.CostsByCurrency[0].Currency != ref.Currency ||
+			math.Abs(d.CostsByCurrency[0].TotalCost-want) > 1e-9 || len(d.ByModel) != 1 || d.ByModel[0].Cost == nil ||
+			d.ByModel[0].Cost.TotalCost == nil || math.Abs(*d.ByModel[0].Cost.TotalCost-want) > 1e-9 {
+			t.Fatalf("wrong reference estimate: totals=%+v models=%+v", d.CostsByCurrency, d.ByModel)
+		}
+		for offset, units := range []float64{2, 1} {
+			page, err := testService.usageRuns(ctx, now, f, 0, "cost", 1, offset)
+			if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Cost == nil ||
+				page.Items[0].Currency == nil || *page.Items[0].Currency != ref.Currency || math.Abs(*page.Items[0].Cost-units**ref.Input) > 1e-9 {
+				t.Fatalf("wrong price for ID or alias on page %d: %+v, %v", offset, page, err)
+			}
+		}
+		if _, err := testPool.Exec(ctx, `UPDATE llm_models SET price_currency=$2, input_price_per_m=0 WHERE id=$1`, id, ref.Currency); err != nil {
+			t.Fatal(err)
+		}
+		m, err = testService.Model(ctx, id)
+		if err != nil || m.ReferencePrice == nil || m.InputPricePerM == nil || *m.InputPricePerM != 0 || m.OutputPricePerM != nil {
+			t.Fatalf("manual price must preserve the reference for comparison: %+v, %v", m, err)
+		}
+		d, err = testService.usageDashboard(ctx, now, f)
+		if err != nil || len(d.ByModel) != 1 || d.ByModel[0].ModelID == nil || *d.ByModel[0].ModelID != id ||
+			d.ByModel[0].InputPricePerM == nil || *d.ByModel[0].InputPricePerM != 0 || d.ByModel[0].PricingStatus != "priced" {
+			t.Fatalf("ID and unique alias should share the explicit zero tariff: %+v, %v", d.ByModel, err)
+		}
+
+		// The legacy alias is now ambiguous. Both known IDs still contribute
+		// their own costs, but neither tariff describes the whole display row.
+		_, err = testPool.Exec(ctx, `
+			WITH second AS (
+			  INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+			  SELECT provider_id, name, 'second-flash', 'USD', 2 FROM llm_models WHERE id=$1 RETURNING id, name
+			), run AS (
+			  INSERT INTO agent_runs(kind, status, model_name, model_id, started_at)
+			  SELECT 'chat', 'completed', name, id, '2097-04-15 12:00:00+00' FROM second RETURNING id, started_at
+			)
+			INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+			SELECT id, 1, 'model', 'ok', 1000000, started_at FROM run`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err = testService.usageDashboard(ctx, now, f)
+		if err != nil || len(d.ByModel) != 1 || d.PricingCoverage.AmbiguousTokens != 1_000_000 || d.PricingCoverage.PricedTokens != 3_000_000 {
+			t.Fatalf("same-name model coverage: %+v, %v", d.PricingCoverage, err)
+		}
+		row := d.ByModel[0]
+		if row.ModelID != nil || row.InputPricePerM != nil || row.OutputPricePerM != nil || row.PricingStatus != "partial" ||
+			row.Cost == nil || row.Cost.Currency != "USD" || row.Cost.TotalCost == nil || *row.Cost.TotalCost != 2 {
+			t.Fatalf("mixed models should retain the subtotal without a single identity or rate: %+v", row)
+		}
+	})
+}
+
+func TestUsagePartialPricing(t *testing.T) {
+	inputOnly := &ModelPrice{Currency: "USD", InputPerM: f64(1)}
+	if got := computeModelCost(0, 100, 0, 0, 0, inputOnly); got.Priced || got.TotalCost != nil {
+		t.Fatalf("a rate on an unused segment cannot price a cache-only run: %+v", got)
+	}
+	if got := computeModelCost(1, 0, 0, 0, 0, &ModelPrice{Currency: "USD", InputPerM: f64(0)}); !got.Priced || got.TotalCost == nil || *got.TotalCost != 0 {
+		t.Fatalf("an explicit zero tariff must remain priced: %+v", got)
+	}
+	t.Run("same segment coverage in dashboard and paged details", func(t *testing.T) {
+		setup(t)
+		ctx := t.Context()
+		_, err := testPool.Exec(ctx, `
+			WITH provider AS (
+			  INSERT INTO llm_providers(kind, name) VALUES ('openai','partial-fixture') RETURNING id
+			)
+			INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+			SELECT id, model, model, 'USD', rate FROM provider
+			CROSS JOIN (VALUES ('in-only',1), ('free',0)) AS prices(model, rate);
+			WITH runs AS (
+			  INSERT INTO agent_runs(kind, status, model_name, started_at)
+			  SELECT 'chat','completed',model, '2098-04-15 12:00:00+00'::timestamptz + i * interval '1 minute'
+			  FROM (VALUES (1,'in-only'),(2,'in-only'),(3,'in-only'),(4,'free')) v(i,model)
+			  RETURNING id, started_at
+			)
+			INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, cache_read_tokens, output_tokens, started_at)
+			SELECT id,1,'model','ok',inp,cached,outp,started_at
+			FROM runs JOIN (VALUES (1,2000000,1000000,500000),(2,100000,0,0),(3,2000000,2000000,0),(4,500000,0,0))
+			  v(i,inp,cached,outp) ON i = extract(minute FROM started_at AT TIME ZONE 'UTC')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2098, 4, 15, 18, 0, 0, 0, time.UTC)
+		f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "chat"}
+		d, err := testService.usageDashboard(ctx, now, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.CostsByCurrency) != 1 || math.Abs(d.CostsByCurrency[0].TotalCost-1.1) > 1e-9 ||
+			d.PricingCoverage.PricedTokens != 1600000 || d.PricingCoverage.UnpricedTokens != 3500000 ||
+			len(d.ByModel) != 2 || d.ByModel[0].PricingStatus != "partial" || d.ByModel[0].Cost == nil ||
+			d.ByModel[0].Cost.TotalCost == nil || math.Abs(*d.ByModel[0].Cost.TotalCost-1.1) > 1e-9 {
+			t.Fatalf("unexpected amount or coverage: %+v %+v %+v", d.CostsByCurrency, d.PricingCoverage, d.ByModel)
+		}
+		for offset, want := range []struct {
+			status string
+			cost   *float64
+		}{
+			{"partial", f64(1)}, {"priced", f64(.1)}, {"priced", f64(0)}, {"unpriced", nil},
+		} {
+			page, err := testService.usageRuns(ctx, now, f, 0, "cost", 1, offset)
+			if err != nil || page.Total != 4 || len(page.Items) != 1 {
+				t.Fatalf("page %d: %+v, %v", offset, page, err)
+			}
+			got := page.Items[0]
+			if got.PricingStatus != want.status || (got.Cost == nil) != (want.cost == nil) ||
+				(got.Currency == nil) != (want.cost == nil) || got.Cost != nil && math.Abs(*got.Cost-*want.cost) > 1e-9 {
+				t.Fatalf("page %d: wrong valuation %+v", offset, got)
+			}
+		}
+	})
+}
+
+func TestUsageDashboardDrilldown(t *testing.T) {
+	setup(t)
+	ctx := t.Context()
+	// The last run has fewer tokens but a much more expensive rate.
+	_, err := testPool.Exec(ctx, `
+		WITH provider AS (
+		  INSERT INTO llm_providers(kind, name) VALUES ('openai', 'usage-fixture') RETURNING id
+		)
+		INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+		SELECT id, model, model, 'USD', rate FROM provider
+		CROSS JOIN (VALUES ('cheap',1), ('dear',100)) AS prices(model, rate);
+		WITH runs AS (
+		  INSERT INTO agent_runs(kind, status, model_name, started_at)
+		  SELECT 'chat', 'completed', CASE WHEN i = 501 THEN 'dear' ELSE 'cheap' END,
+		         '2099-04-15 12:00:00+00'
+		    FROM generate_series(1, 501) i RETURNING id, model_name
+		)
+		INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+		SELECT id, 1, 'model', 'ok', CASE WHEN model_name = 'dear' THEN 900 ELSE 1000 END,
+		       '2099-04-15 12:00:00+00' FROM runs;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2099, 4, 15, 18, 0, 0, 0, time.UTC)
+	f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "chat"}
+	page := func(offset int) usageRunsResponse {
+		t.Helper()
+		out, err := testService.usageRuns(ctx, now, f, 0, "cost", 10, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	first, last, past := page(0), page(500), page(501)
+	if first.Total != 501 || len(first.Items) != 10 || first.Items[0].ModelName != "dear" ||
+		first.Items[0].Cost == nil || math.Abs(*first.Items[0].Cost-0.09) > 1e-9 ||
+		len(last.Items) != 1 || last.Items[0].ModelName != "cheap" || past.Total != 501 || len(past.Items) != 0 {
+		t.Fatalf("incorrect cost pagination: first=%+v last=%+v past=%+v", first, last, past)
+	}
+
+	var incidentID, reportID int64
+	err = testPool.QueryRow(ctx, `
+		WITH incident AS (
+		  INSERT INTO incidents(group_key, title, severity, status, started_at, last_seen_at)
+		  VALUES ('usage', 'usage', 'P3', 'resolved', now(), now()) RETURNING id
+		), run AS (
+		  INSERT INTO agent_runs(kind, status, model_name, started_at)
+		  VALUES ('investigation', 'completed', 'unmatched', '2099-04-14 23:59:00+00') RETURNING id
+		), steps AS (
+		  INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+		  SELECT id, i, 'model', 'ok', tokens, stamp::timestamptz FROM run
+		  CROSS JOIN (VALUES (1, 100, '2099-04-14 23:59:00+00'), (2, 900, '2099-04-15 00:01:00+00')) v(i,tokens,stamp)
+		)
+		INSERT INTO investigation_reports(incident_id, trigger, status, run_id)
+		SELECT incident.id, 'manual', 'inconclusive', run.id FROM incident, run RETURNING incident_id, id`).Scan(&incidentID, &reportID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.kind = "investigation"
+	for date, want := range map[string]int64{"2099-04-14": 100, "2099-04-15": 900} {
+		f.date = date
+		p := page(0)
+		if p.Total != 1 || len(p.Items) != 1 || p.Items[0].TotalTokens != want || p.Items[0].Cost != nil ||
+			p.Items[0].DrillURL == nil || *p.Items[0].DrillURL != fmt.Sprintf("/incidents/%d?report=%d#investigation", incidentID, reportID) {
+			t.Fatalf("wrong contribution or report on %s: %+v", date, p)
+		}
+	}
+
+	_, err = testPool.Exec(ctx, `
+		WITH conv AS (
+		  INSERT INTO assistant_conversations(user_id) SELECT id FROM users WHERE username = 'admin' RETURNING id
+		)
+		INSERT INTO assistant_compactions(conversation_id, upto_message_id, summary, language, input_tokens, output_tokens, created_at)
+		SELECT id, 1, 'fixture', 'en', 120, 30, '2099-04-15 12:00:00+00' FROM conv`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.kind, f.date = "compaction", ""
+	heat, err := testService.usageHeatmap(ctx, now, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens, calls int64
+	for _, cell := range heat.Cells {
+		tokens += cell.Tokens
+		calls += cell.Calls
+	}
+	cp := page(0)
+	if tokens != 150 || calls != 0 || len(cp.Items) != 1 || cp.Items[0].Kind != "compaction" ||
+		cp.Items[0].TotalTokens != tokens || cp.Items[0].DrillURL != nil {
+		t.Fatalf("compression: tokens=%d calls=%d page=%+v", tokens, calls, cp)
+	}
+
+	_, err = testPool.Exec(ctx, `
+		WITH runs AS (
+		  INSERT INTO agent_runs(kind, status, user_id, username, model_name, started_at)
+		  SELECT 'chat', 'completed', users.id, 'user-' || i, 'model-' || i, '2099-04-15 12:00:00+00'
+		    FROM users CROSS JOIN generate_series(1,31) i WHERE username = 'admin' RETURNING id
+		)
+		INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+		SELECT id, 1, 'model', 'ok', 1, '2099-04-15 12:00:00+00' FROM runs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.kind = ""
+	dashboard, err := testService.usageDashboard(ctx, now, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dashboard.ByModel) < 31 || len(dashboard.ByUser) < 31 ||
+		dashboard.Totals.TotalTokens != 502081 || dashboard.Totals.ModelRuns != 533 || dashboard.Totals.AvgTokensPerRun == nil ||
+		math.Abs(*dashboard.Totals.AvgTokensPerRun-501931.0/533) > 1e-8 {
+		t.Fatalf("model/user ranks or averages include the wrong population: %d models, %d users, %+v",
+			len(dashboard.ByModel), len(dashboard.ByUser), dashboard.Totals)
+	}
+}
 
 func TestComputeModelCost(t *testing.T) {
 	// Unpriced model returns Priced=false and nil totals (never fabricates 0).

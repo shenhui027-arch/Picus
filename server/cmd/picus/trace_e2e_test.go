@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/assistant"
@@ -32,21 +34,34 @@ import (
 type oneModel struct {
 	mu     sync.Mutex
 	client llm.Client
+	id     int64
+}
+
+func newOneModel(t *testing.T, pool *pgxpool.Pool) *oneModel {
+	t.Helper()
+	m := &oneModel{}
+	if err := pool.QueryRow(context.Background(), `WITH provider AS (
+		INSERT INTO llm_providers(kind, name) VALUES ('openai', 'e2e-scripted') RETURNING id
+	) INSERT INTO llm_models(provider_id, name, model)
+		SELECT id, 'scripted', 'scripted' FROM provider RETURNING id`).Scan(&m.id); err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func (m *oneModel) set(c llm.Client) { m.mu.Lock(); m.client = c; m.mu.Unlock() }
 func (m *oneModel) Client(context.Context, int64) (llm.Client, llm.Model, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.client, llm.Model{ID: 1, Name: "scripted"}, nil
+	return m.client, llm.Model{ID: m.id, Name: "scripted"}, nil
 }
 func (m *oneModel) Default(ctx context.Context, _ string) (llm.Client, llm.Model, error) {
-	return m.Client(ctx, 1)
+	return m.Client(ctx, m.id)
 }
 func (m *oneModel) Model(context.Context, int64) (llm.Model, error) {
-	return llm.Model{ID: 1, Name: "scripted"}, nil
+	return llm.Model{ID: m.id, Name: "scripted"}, nil
 }
-func (m *oneModel) DefaultID(context.Context, string) (int64, error) { return 1, nil }
+func (m *oneModel) DefaultID(context.Context, string) (int64, error) { return m.id, nil }
 
 var cursorIn = regexp.MustCompile(`"cursor":"([A-Za-z0-9_-]+)"`)
 
@@ -82,7 +97,7 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	knowledgeModule.StartRepoSync(ctx, box)
 	defer knowledgeModule.Stop(ctx)
-	models := &oneModel{}
+	models := newOneModel(t, pool)
 	toolbox := agent.Toolbox{agent.Static(agenttools.Builtin(httpapi.ReadOnly(knowledgeModule), nil, nil))}
 	assistantModule := assistant.New(pool, models, agent.New(pool, log), toolbox, log)
 	wireTrace(knowledgeModule, assistantModule)

@@ -54,14 +54,18 @@ const (
 
 // Module serves /api/v1/host-security and queues scans.
 type Module struct {
-	pool  *pgxpool.Pool
-	queue *jobs.Queue
-	devs  Devices
-	incs  Incidents
-	topo  Topology
-	opts  Options
-	log   *slog.Logger
+	pool          *pgxpool.Pool
+	queue         *jobs.Queue
+	devs          Devices
+	incs          Incidents
+	topo          Topology
+	opts          Options
+	log           *slog.Logger
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 // New registers the plan, device and tick workers before the queue starts.
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, topo Topology, opts Options, log *slog.Logger) *Module {

@@ -8,7 +8,7 @@ import type { NavCountEntry } from '../../app/navApi';
 import { api } from '../../lib/api';
 import { formatPercent } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, Donut, gridRow, HorizontalBarChart, LegendItem, Meter, QuadrantScatterChart, ScrollFade, StackBar, StatusDot, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
+import { Ago, Badge, Button, Donut, gridRow, HorizontalBarChart, LegendItem, Meter, QuadrantScatterChart, StackBar, StatusDot, TagCell, Tooltip, type BubblePoint, type ChartSegment, type Tone } from '../../ui';
 import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import { cx } from '../../ui/cx';
 import { OverviewPanel } from './OverviewPanel';
@@ -149,7 +149,6 @@ function HostsOverviewPanel({
   const platformPalette = ['var(--color-series-1)', 'var(--color-series-2)', 'var(--color-series-3)', 'var(--color-series-4)', 'var(--color-line-strong)'];
   const platformSegments: ChartSegment[] = platformSlices.map((slice, idx) => ({
     value: slice.count,
-    // Keep a single-platform ring calm and neutral instead of a loud solid accent halo.
     color: singlePlatform ? 'var(--color-line-strong)' : platformPalette[idx % platformPalette.length],
     label: slice.label,
   }));
@@ -187,8 +186,7 @@ function HostsOverviewPanel({
 
   return (
     <OverviewPanel
-      scrollHeight={false}
-      className={showCharts ? 'overview-assets-expanded' : undefined}
+      scrollHeight="lg"
       loading={loading}
       error={error}
       empty={items.length === 0}
@@ -210,19 +208,19 @@ function HostsOverviewPanel({
         </span>
       }
     >
-      <div className="shrink-0 border-b border-panel-2 px-4 py-2">
+      <div className="shrink-0 border-b border-panel-2 px-4 py-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <div className="flex items-center gap-2">
+            {!singlePlatform && (
               <Donut
                 subject="assets:host-platforms"
                 size={26}
-                thickness={singlePlatform ? 3.5 : 4}
+                thickness={4}
                 segments={platformSegments}
                 center={<span className="text-[9px] tabular-nums">{items.length}</span>}
               />
-              <span className="sr-only">{t('devices:overview.platformDist')}</span>
-            </div>
+            )}
+            <span className="sr-only">{t('devices:overview.platformDist')}</span>
             <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
               {platformSegments.map(seg => <LegendItem key={seg.label} segment={seg} />)}
             </div>
@@ -266,8 +264,8 @@ function HostsOverviewPanel({
                   yThreshold={75}
                   xThresholdLabel={t('devices:overview.quadrantThreshold75')}
                   yThresholdLabel={t('devices:overview.quadrantThreshold75')}
-                  xFormat={v => `${Math.round(v)}%`}
-                  yFormat={v => `${Math.round(v)}%`}
+                  xFormat={v => formatPercent(v, 'percent')}
+                  yFormat={v => formatPercent(v, 'percent')}
                   quadrantLabels={{
                     topLeft: t('devices:overview.quadrantTopLeft'),
                     topRight: t('devices:overview.quadrantTopRight'),
@@ -282,46 +280,44 @@ function HostsOverviewPanel({
           </div>
         )}
       </div>
-      <ScrollFade className="max-h-[320px]">
-        <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
-          {sorted.map(device => {
-            const metrics = currentMetrics(device);
-            const waiting = device.health === 'offline' && device.last_seen_at === null;
-            return (
-              <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
-                <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
-                  <StatusDot tone={waiting ? 'neutral' : hostDotTone[device.health]} size="xs" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
-                    {device.primary_ip && <span className="truncate font-mono text-xs text-dim">{device.primary_ip}</span>}
-                  </span>
-                  <TagCell>
-                    {device.health === 'offline' ? (
-                      <Badge tone={waiting ? 'neutral' : 'bad'}>{waiting ? t('devices:status.waiting') : t('devices:status.offline')}</Badge>
-                    ) : (
-                      <DeviceStatus device={device} />
-                    )}
-                  </TagCell>
-                  {metrics ? (
-                    <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
-                      <Meter subject={device.name} label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
-                      <Meter subject={device.name} label={t('overview.dashboard.mem')} value={metrics.memory_percent} />
-                      <Meter subject={device.name} label={t('overview.dashboard.disk')} value={metrics.disk_percent} />
-                    </span>
+      <ul className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+        {sorted.map(device => {
+          const metrics = currentMetrics(device);
+          const waiting = device.health === 'offline' && device.last_seen_at === null;
+          return (
+            <li key={device.id} className={cx(gridRow, 'border-t border-panel-2 first:border-t-0')}>
+              <Link to={`/devices/hosts/${device.id}`} data-quiet-focus className={cx(gridRow, 'overview-row')}>
+                <StatusDot tone={waiting ? 'neutral' : hostDotTone[device.health]} size="xs" />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="min-w-0 truncate font-mono font-medium text-fg">{device.name}</span>
+                  {device.primary_ip && <span className="truncate font-mono text-xs text-dim">{device.primary_ip}</span>}
+                </span>
+                <TagCell>
+                  {device.health === 'offline' ? (
+                    <Badge tone={waiting ? 'neutral' : 'bad'}>{waiting ? t('devices:status.waiting') : t('devices:status.offline')}</Badge>
                   ) : (
-                    <span className="col-span-full text-xs text-muted @[520px]:col-auto @[520px]:text-right @[680px]:col-span-2">
-                      {device.last_seen_at ? <>{t('devices:columns.lastSeen')} <Ago at={device.last_seen_at} timezone={timezone} /></> : t('devices:values.never')}
-                    </span>
+                    <DeviceStatus device={device} />
                   )}
-                  {metrics && <span className="hidden text-right @[680px]:block">
-                    {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
-                  </span>}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </ScrollFade>
+                </TagCell>
+                {metrics ? (
+                  <span className="overview-meters col-span-full mt-1 flex items-center justify-between gap-2 @[520px]:col-auto @[520px]:mt-0">
+                    <Meter subject={device.name} label={t('overview.dashboard.cpu')} value={metrics.cpu_percent} />
+                    <Meter subject={device.name} label={t('overview.dashboard.mem')} value={metrics.memory_percent} />
+                    <Meter subject={device.name} label={t('overview.dashboard.disk')} value={metrics.disk_percent} />
+                  </span>
+                ) : (
+                  <span className="col-span-full text-xs text-muted @[520px]:col-auto @[520px]:text-right @[680px]:col-span-2">
+                    {device.last_seen_at ? <>{t('devices:columns.lastSeen')} <Ago at={device.last_seen_at} timezone={timezone} /></> : t('devices:values.never')}
+                  </span>
+                )}
+                {metrics && <span className="hidden text-right @[680px]:block">
+                  {device.last_seen_at && <Ago at={device.last_seen_at} timezone={timezone} className="whitespace-nowrap text-xs tabular-nums text-dim" />}
+                </span>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
       {items.length > sorted.length ? (
         <CardSummary>
           <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total: items.length })}</span>

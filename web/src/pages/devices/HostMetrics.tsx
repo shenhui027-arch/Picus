@@ -135,7 +135,7 @@ export function HostHistory({ device, range, compact = false }: { device: Device
   if (!bound || !panels.data) return <div role="status" aria-label={t('common:loading')} className={compact ? 'ui-skeleton h-12 rounded-md' : 'ui-skeleton h-16 rounded-md'} />;
   return (
     <div className={compact
-      ? 'grid min-w-0 items-start gap-2.5 @[360px]:grid-cols-3 @[360px]:gap-4'
+      ? 'grid min-w-0 items-start gap-2.5 @[360px]:grid-cols-3 @[360px]:gap-4 @[360px]:[&_.picus-trend-caption]:flex-col @[540px]:[&_.picus-trend-caption]:flex-row'
       : 'grid min-w-0 items-start gap-3 @[540px]:grid-cols-3 @[540px]:gap-6'}
     >
       {hostPanels.slice(0, 3).map(id => {

@@ -388,3 +388,33 @@ func TestInstallerLineage(t *testing.T) {
 		t.Errorf("install.sh is missing lineage %q", store.Lineage)
 	}
 }
+
+func TestEmailReservationUpgrade(t *testing.T) {
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, 20261219180000); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := db.QueryRowContext(ctx, `WITH channel AS (
+		INSERT INTO notify_channels (name, kind, target_hint, credentials)
+		VALUES ('legacy', 'email', 'legacy', '') RETURNING id
+	) INSERT INTO notify_deliveries (channel_id, event, title, message)
+		SELECT id, 'created', 'legacy', '{}' FROM channel RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 20261220001000); err != nil {
+		t.Fatal(err)
+	}
+	var unreserved bool
+	if err := db.QueryRowContext(ctx, `SELECT email_reserved_until IS NULL FROM notify_deliveries WHERE id=$1`, id).Scan(&unreserved); err != nil || !unreserved {
+		t.Fatalf("legacy delivery reserved after upgrade: %v", err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := db.QueryRowContext(ctx, `SELECT status FROM notify_deliveries WHERE id=$1`, id).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("legacy delivery after rollback: %q, %v", status, err)
+	}
+}

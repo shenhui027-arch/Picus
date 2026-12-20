@@ -34,6 +34,7 @@ import (
 // fakeModels hands out whatever model the current test installed.
 type fakeModels struct {
 	mu        sync.Mutex
+	id        int64
 	client    llm.Client
 	noModel   bool
 	window    int
@@ -57,7 +58,7 @@ func (f *fakeModels) loseKey() {
 func (f *fakeModels) Model(_ context.Context, id int64) (llm.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.noModel || f.client == nil || id == 99 {
+	if f.noModel || f.client == nil || id != f.id {
 		return llm.Model{}, llm.ErrNoModel
 	}
 	return llm.Model{ID: id, ContextWindow: f.window}, nil
@@ -69,7 +70,7 @@ func (f *fakeModels) DefaultID(_ context.Context, purpose string) (int64, error)
 	if purpose != llm.PurposeChat || f.noModel || f.client == nil {
 		return 0, llm.ErrNoModel
 	}
-	return 1, nil
+	return f.id, nil
 }
 
 func (f *fakeModels) setWindow(window int) {
@@ -88,7 +89,7 @@ func (f *fakeModels) setLimits(window, maxOutput int) {
 func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.noModel || f.client == nil || id == 99 {
+	if f.noModel || f.client == nil || id != f.id {
 		return nil, llm.Model{}, llm.ErrNoModel
 	}
 	if f.keyLost {
@@ -105,7 +106,7 @@ func (f *fakeModels) Default(_ context.Context, purpose string) (llm.Client, llm
 	if purpose != llm.PurposeChat {
 		return nil, llm.Model{}, fmt.Errorf("unexpected purpose %q", purpose)
 	}
-	return f.pick(1, "default-model")
+	return f.pick(f.id, "default-model")
 }
 
 var (
@@ -126,6 +127,15 @@ func run(m *testing.M) int {
 		return m.Run() // the database tests skip themselves
 	}
 	ctx := context.Background()
+
+	// Runs and compactions both reference the selected model. Only the client
+	// is scripted; use the generated ID of a real row in the isolated test DB.
+	if err := testPool.QueryRow(ctx, `WITH provider AS (
+		INSERT INTO llm_providers(kind, name) VALUES ('openai', 'assistant-fixture') RETURNING id
+	) INSERT INTO llm_models(provider_id, name, model)
+		SELECT id, 'default-model', 'assistant-fixture' FROM provider RETURNING id`).Scan(&testModels.id); err != nil {
+		panic(err)
+	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(testPool)

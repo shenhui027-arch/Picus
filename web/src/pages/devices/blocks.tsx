@@ -10,7 +10,7 @@ import { useTimezone } from '../../lib/session';
 import { Badge, buttonClass, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { sourceName, tt, typeName } from '../topology/format';
-import { kindLayer, layerChip, statusTone } from '../topology/labels';
+import { kindLayer, layerChip, statusLabelKey, statusTone } from '../topology/labels';
 import type { AssetNode, Liveness } from './api';
 
 /** The small parts the host and middleware pages share. Topology words come from its namespace, so callers load 'topology'. */
@@ -139,8 +139,8 @@ export function JumpLink({ to, reason, children }: { to: string | null; reason?:
 }
 
 /** A node's status in the topology's words. */
-export function NodeStatus({ status }: { status: AssetNode['status'] }) {
-  return <Badge tone={statusTone[status]}>{tt(`status.${status}`)}</Badge>;
+export function NodeStatus({ status, reason }: { status: AssetNode['status']; reason?: AssetNode['reason'] }) {
+  return <Badge tone={statusTone[status]}>{tt(statusLabelKey({ status, reason }))}</Badge>;
 }
 
 /** The node's type, tinted by its layer as on the topology canvas. */

@@ -6,12 +6,15 @@ import ui from '../../locales/en/ui.json';
 import uiZh from '../../locales/zh-CN/ui.json';
 import { TooltipProvider } from '../Tooltip';
 import * as EChartMod from './EChart';
+import * as ChartPick from './useChartPick';
 import { renderChartToSvgString, visualMapFlags } from './echartsCore';
 import { contrastInk, resolveToneColor } from './chartUtils';
 import { getExportChartTheme } from './exportTheme';
 import { readChartTheme } from './theme';
 import {
   aggregateTrendRange,
+  BubbleScatterChart,
+  ChartSkeleton,
   FunnelChart,
   HierarchyTreemapChart,
   HorizontalBarChart,
@@ -77,11 +80,11 @@ it('renders empty state honestly when trend dates are empty', async () => {
 
 it('aggregates TrendComboChart brush ranges according to aggregate semantics', () => {
   expect(
-    aggregateTrendRange({ type: 'bar', data: [10, 20, null, 30] }, 0, 3),
+    aggregateTrendRange({ type: 'bar', aggregate: 'sum', data: [10, 20, null, 30] }, 0, 3),
   ).toEqual({ mode: 'sum', value: 60 });
   expect(
     aggregateTrendRange({ type: 'line', yAxisIndex: 1, data: [10, 20, 30] }, 0, 2),
-  ).toEqual({ mode: 'avg', value: 20 });
+  ).toEqual({ mode: 'values', value: null });
   const avgRes = aggregateTrendRange({ type: 'line', aggregate: 'avg', data: [0.5, 0.7, 0.9] }, 0, 2);
   expect(avgRes.mode).toBe('avg');
   expect(avgRes.value).toBeCloseTo(0.7, 10);
@@ -91,6 +94,103 @@ it('aggregates TrendComboChart brush ranges according to aggregate semantics', (
   expect(
     aggregateTrendRange({ type: 'line', aggregate: 'none', data: [1, 2, 3] }, 0, 2),
   ).toEqual({ mode: 'none', value: null });
+});
+
+it('keeps original categories and non-additive samples in a brushed trend, excluding reference lines', async () => {
+  const select = vi.fn();
+  const pick = vi.spyOn(ChartPick, 'useChartPick').mockReturnValue({ items: [], enabled: true, select, clear: vi.fn() });
+  const chart = vi.spyOn(EChartMod, 'EChart').mockImplementation(() => <div />);
+  try {
+    await withUi(<TrendComboChart sourceKey="instances" ariaLabel="Instances"
+      dates={['…a', '…b']} selectionLabels={['instance-a', 'instance-b']}
+      series={[
+        { name: 'Errors %', type: 'bar', data: [80, 70] },
+        { name: 'P99 ms', type: 'bar', data: [350, 420], aggregate: 'values' },
+        { name: 'Threshold', type: 'line', data: [500, 500], aggregate: 'none' },
+        { name: 'Calls', type: 'line', yAxisIndex: 1, data: [1, 9], aggregate: 'sum' },
+      ]} />);
+    chart.mock.calls[0][0].timeSelection!.onSelect(1, 0, false);
+    expect(select.mock.calls[0][0].detail).toBe('Errors %: instance-a=80, instance-b=70 · P99 ms: instance-a=350, instance-b=420 · Calls: 10');
+    await withUi(<TrendComboChart sourceKey="trigger" ariaLabel="Trigger share" stackMode="percent"
+      dates={['a', 'b', 'c']} yAxis={[{ formatLabel: v => `${v}%` }]}
+      series={[
+        { name: 'Manual', type: 'line', data: [2, 0, 4] },
+        { name: 'Scheduled', type: 'line', data: [6, 0, null] },
+      ]} />);
+    chart.mock.calls[1][0].timeSelection!.onSelect(0, 2, false);
+    expect(select.mock.calls[1][0].detail).toBe('Manual: a=25% (2/8), b=—, c=— · Scheduled: a=75% (6/8), b=—, c=—');
+  } finally {
+    chart.mockRestore();
+    pick.mockRestore();
+  }
+});
+
+it('preserves every boxed scatter coordinate and restores marks by ID after reordering', async () => {
+  const select = vi.fn();
+  const state: ReturnType<typeof ChartPick.useChartPick> = { items: [], enabled: true, select, clear: vi.fn() };
+  const pick = vi.spyOn(ChartPick, 'useChartPick').mockReturnValue(state);
+  const chart = vi.spyOn(EChartMod, 'EChart').mockImplementation(() => <div />);
+  try {
+    const points = Array.from({ length: 8 }, (_, i) => ({ key: 'id,' + i, label: 'item' + i, x: i, y: i + 10, detail: 'daily' }));
+    const props = { sourceKey: 's', ariaLabel: 'Performance', xName: 'steps', yName: 'time' };
+    await withUi(<BubbleScatterChart {...props} points={points} />);
+    chart.mock.calls[0][0].scatterSelection!.onSelect([0, 1, 2, 3, 4, 5, 6], false);
+    const item = select.mock.calls[0][0];
+    expect(item.detail).toContain('item6 [id,6] · steps=6 · time=16 · daily');
+    state.items = [item];
+    await withUi(<BubbleScatterChart {...props} points={[...points].reverse()} />);
+    expect(chart.mock.calls[1][0].scatterSelection!.indices).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  } finally {
+    chart.mockRestore();
+    pick.mockRestore();
+  }
+});
+
+it('reduces crowded quadrant marks without moving data, changing drill targets or clipping the selection', async () => {
+  const select = vi.fn();
+  const drill = vi.fn();
+  const pick = vi.spyOn(ChartPick, 'useChartPick').mockReturnValue({ items: [], enabled: true, select, clear: vi.fn() });
+  const chart = vi.spyOn(EChartMod, 'EChart').mockImplementation(() => <div />);
+  try {
+    const points = [{ key: 'r1', label: 'A', x: 7, y: 42, size: 900 },
+      { key: 'r2', label: 'B', x: 7, y: 37, size: 400 },
+      { key: 'r3', label: 'C', x: 11, y: 93, size: 900 }];
+    const props = { sourceKey: 'runs', xName: 'Steps', yName: 'Time', points,
+      xThreshold: 8, yThreshold: 41, ariaLabel: 'Run durations', onPointClick: drill };
+    await withUi(<QuadrantScatterChart {...props} height={280} />);
+    await withUi(<QuadrantScatterChart {...props} height={680} />);
+    const readPoints = (i: number) => (chart.mock.calls[i][0].option.series as
+      { data: { value: number[]; symbolSize: number }[] }[])[0].data;
+    const dense = readPoints(0);
+    expect(dense.map(p => p.value)).toEqual([[7, 42], [7, 37], [11, 93]]);
+    expect(dense[0].symbolSize).toBeLessThan(readPoints(1)[0].symbolSize);
+    expect(dense[0].symbolSize).toBe(dense[2].symbolSize);
+    expect(dense[0].symbolSize).toBeGreaterThan(dense[1].symbolSize);
+    const rendered = chart.mock.calls[0][0];
+    rendered.onMark!(0, 1, undefined, false);
+    expect(drill).toHaveBeenCalledWith('r2');
+    rendered.scatterSelection!.onSelect([0, 1], false);
+    expect(select.mock.calls[0][0].pointKeys).toEqual(['r1', 'r2']);
+  } finally {
+    chart.mockRestore();
+    pick.mockRestore();
+  }
+});
+
+it('does not present a synthetic trend as the line chart loading state', async () => {
+  const html = await withUi(<ChartSkeleton variant="line" height={180} />);
+  expect(html).toContain('role="status"');
+  expect(html).not.toContain('<path');
+});
+
+it('never plots a missing radar sample as a zero vertex', async () => {
+  const props = { sourceKey: 'r', ariaLabel: 'Health', dimensions: ['A', 'B', 'C'].map(key => ({ key, label: key, max: 100 })) };
+  const partial = await withUi(<RadarCompareChart {...props} series={[{ key: 's', name: 's', values: [null, 0, 70] }]} />);
+  expect(partial).toContain('<table');
+  expect(partial).toContain('>0</td>');
+  expect(partial).toContain('>—</span>');
+  const zero = await withUi(<RadarCompareChart {...props} series={[{ key: 's', name: 's', values: [0, 0, 0] }]} />);
+  expect(zero).toContain('role="img"');
 });
 
 it('tucks InteractiveChartFrame hint into a micro tooltip button instead of inline standing text', async () => {

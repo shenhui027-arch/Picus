@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, LineChart, Search } from 'lucide-react';
-import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
@@ -15,7 +15,7 @@ import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
 import { TraceWaterfall } from '../../telemetry/TraceWaterfall';
 import { cleanSeriesLabel, extractInlineRefs, formatAbsDateTime, formatMetricValue, formatUnitLabel } from '../format';
 import { usePageLabels } from '../labels';
-import { layerTierTone, tierTokens } from '../../topology/map/visual';
+import { layerTierTone, middleEllipsisToWidth, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import { reportSelection, reportTitle } from './chart/reportPick';
 import type { LineSeriesVisual } from './chart/buildOption';
@@ -24,9 +24,10 @@ import {
   canUseTimelineRail,
   isRcaRanking,
   TIMELINE_VERTICAL_CAP,
+  topologyLinkPath,
   topologyShape,
 } from './dashLayout';
-import { useNarrowWidth } from './useNarrowWidth';
+import { useContainerWidth, useNarrowWidth } from './useNarrowWidth';
 import { PhaseTimeline } from './PhaseTimeline';
 import { hasPhaseTimeline } from './phaseModel';
 import { BlockFold, RefChips, usePageRenderContext } from './RichText';
@@ -706,16 +707,6 @@ export function TimelineBlock({ data }: { data: TimelineBlockData }) {
   );
 }
 
-function clipTopologyLabel(text: string, maxPx: number): string {
-  let px = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const w = text.charCodeAt(i) > 0x2e7f ? 10 : 6;
-    if (px + w > maxPx - 6) return `${text.slice(0, Math.max(1, i))}…`;
-    px += w;
-  }
-  return text;
-}
-
 /** Pure SVG 1–2 hop mini topology graph reusing the console's tier tokens. */
 /** Below this share of its natural width a left-to-right path is redrawn top to bottom. */
 const TOPOLOGY_MIN_SCALE = 0.85;
@@ -734,27 +725,15 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   // In a narrow rail a path of three or more hops would shrink its names past reading; there it runs
   // top to bottom instead. Exports keep the left-to-right drawing they were laid out for.
   const frame = useRef<HTMLDivElement | null>(null);
-  const [vertical, setVertical] = useState(false);
-  useLayoutEffect(() => {
-    const el = frame.current;
-    if (!el || staticMode || hops.length < 3) {
-      setVertical(false);
-      return;
-    }
-    const measure = () => setVertical(el.clientWidth - 16 < wideW * TOPOLOGY_MIN_SCALE);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [staticMode, hops.length, wideW]);
+  const frameWidth = useContainerWidth(frame);
+  const vertical = !staticMode && hops.length >= 3 && frameWidth > 0 && frameWidth < wideW * TOPOLOGY_MIN_SCALE;
 
   if (nodes.length === 0) {
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
   const cardH = 28;
-  const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
+  const pos = new Map<string, { x: number; y: number; w: number; h: number; rank: number; node: TopologyNodeCard }>();
   let svgW = wideW;
   let svgH = wideH;
   if (vertical) {
@@ -772,13 +751,18 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
           y: TOPOLOGY_VERTICAL_PAD + rowIdx * TOPOLOGY_VERTICAL_GAP,
           w: cardW,
           h: cardH,
+          rank: rowIdx,
           node,
         });
       });
     });
   } else {
-    const colW = svgW / Math.max(1, hops.length);
-    const cardW = Math.min(124, Math.max(88, colW - 22));
+    // Spend extra horizontal space on names and links, without growing row heights.
+    const naturalCol = wideW / hops.length;
+    const available = staticMode && !frameWidth ? 720 : frameWidth;
+    const colW = Math.max(naturalCol, Math.min(264, available / maxScale / hops.length));
+    svgW = colW * hops.length;
+    const cardW = Math.min(214, colW - Math.max(24, colW * 0.18));
     hops.forEach((hop, colIdx) => {
       const list = byHop.get(hop)!;
       const totalH = list.length * rowH;
@@ -787,7 +771,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
         const id = String(node.id);
         const x = colIdx * colW + (colW - cardW) / 2;
         const y = startY + rowIdx * rowH;
-        pos.set(id, { x, y, w: cardW, h: cardH, node });
+        pos.set(id, { x, y, w: cardW, h: cardH, rank: colIdx, node });
       });
     });
   }
@@ -807,23 +791,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const from = pos.get(edge.from);
             const to = pos.get(edge.to);
             if (!from || !to) return null;
-            // Leave from the side that faces the target, whichever way the columns (or rows) fell.
-            let d: string;
-            if (vertical) {
-              const down = from.y <= to.y;
-              const x1 = from.x + from.w / 2;
-              const y1 = down ? from.y + from.h : from.y;
-              const x2 = to.x + to.w / 2;
-              const y2 = down ? to.y : to.y + to.h;
-              d = `M${x1} ${y1} C${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`;
-            } else {
-              const forward = from.x <= to.x;
-              const x1 = forward ? from.x + from.w : from.x;
-              const y1 = from.y + from.h / 2;
-              const x2 = forward ? to.x : to.x + to.w;
-              const y2 = to.y + to.h / 2;
-              d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
-            }
+            const d = topologyLinkPath(from, to, vertical, vertical ? svgW : svgH);
             const stroke =
               edge.state === 'bad'
                 ? 'var(--color-bad)'
@@ -837,6 +805,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                 fill="none"
                 stroke={stroke}
                 strokeWidth={edge.state === 'bad' ? 1.8 : 1.25}
+                strokeLinejoin="round"
                 strokeOpacity={0.75}
               />
             );
@@ -890,10 +859,10 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                   x={box.x + 21}
                   y={box.y + box.h / 2 + 3.5}
                   fill="var(--color-fg)"
-                  fontSize="10.5"
+                  fontSize="12"
                   fontWeight={isCenter ? 600 : 400}
                 >
-                  {clipTopologyLabel(node.name, box.w - 34)}
+                  {middleEllipsisToWidth(node.name, box.w - 34, 12, isCenter ? 600 : 400)}
                 </text>
                 <circle cx={box.x + box.w - 9} cy={box.y + box.h / 2} r={3} fill={dotColor} />
               </g>

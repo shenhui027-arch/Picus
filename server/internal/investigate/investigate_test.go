@@ -52,6 +52,7 @@ var (
 type fakeModels struct {
 	mu     sync.Mutex
 	client llm.Client
+	id     int64
 	window int // the context window of the model
 }
 
@@ -67,7 +68,7 @@ func (f *fakeModels) Default(context.Context, string) (llm.Client, llm.Model, er
 	if f.client == nil {
 		return nil, llm.Model{}, llm.ErrNoModel
 	}
-	return f.client, llm.Model{ID: 1, Name: "测试模型", ContextWindow: f.window}, nil
+	return f.client, llm.Model{ID: f.id, Name: "测试模型", ContextWindow: f.window}, nil
 }
 
 func (f *fakeModels) HasDefault(context.Context, llm.Querier, string) (bool, error) {
@@ -110,6 +111,14 @@ func run(m *testing.M) int {
 	}
 	ctx := context.Background()
 
+	// The runner persists the selected model ID. Use a real fixture so the
+	// foreign key also exercises the path used by the usage dashboard.
+	if err := testPool.QueryRow(ctx, `WITH provider AS (
+		INSERT INTO llm_providers(kind, name) VALUES ('openai', 'investigate-fixture') RETURNING id
+	) INSERT INTO llm_models(provider_id, name, model)
+		SELECT id, '测试模型', 'investigate-fixture' FROM provider RETURNING id`).Scan(&testModels.id); err != nil {
+		panic(err)
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := config.Config{Security: config.Security{AlertWebhookToken: webhookToken}, Server: config.Server{Timezone: "Asia/Shanghai"}}
 	authService := auth.NewService(testPool)

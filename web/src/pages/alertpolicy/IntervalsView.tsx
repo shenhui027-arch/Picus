@@ -32,28 +32,28 @@ const hasDates = (rules: TimeRule[]) => rules.some(r => r.days_of_month?.length 
 function WeekGrid({ rules, large }: { rules: TimeRule[]; large?: boolean }) {
   const { t } = useTranslation('alertpolicy');
   const spans = useMemo(() => weekSpans(rules), [rules]);
+  const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   return (
-    <div className={cx('grid grid-cols-[auto_1fr] items-center gap-x-2', large ? 'gap-y-1.5' : 'gap-y-1')}>
+    <div className={cx('grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2', large ? 'gap-y-1.5' : 'gap-y-1')}>
       {spans.map((day, d) => (
         <div key={d} className="contents">
           <span className={cx('text-right tabular-nums text-dim', large ? 'text-xs' : 'text-[10.5px]')}>{t(`weekday.short.${d}`)}</span>
-          <div className={cx('relative overflow-hidden rounded bg-panel-2/60', large ? 'h-4' : 'h-2')}>
+          <div className={cx('relative overflow-hidden rounded bg-panel-2 ring-1 ring-inset ring-line', large ? 'h-4' : 'h-2')}>
             {[6, 12, 18].map(h => <span key={h} aria-hidden className="absolute inset-y-0 w-px bg-line" style={{ left: `${(h / 24) * 100}%` }} />)}
             {day.map(([a, b], i) => (
-              <span key={i} className="motion-base absolute inset-y-0 rounded-sm bg-accent/80 transition-[left,width]"
+              <span key={i} title={`${clock(a)}–${clock(b)}`} className="motion-base absolute inset-y-0 rounded-sm bg-accent/80 transition-[left,width]"
                 style={{ left: `${(a / 1440) * 100}%`, width: `${(Math.max(0, b - a) / 1440) * 100}%` }} />
             ))}
           </div>
         </div>
       ))}
-      {large && (
-        <>
-          <span />
-          <div className="relative h-3 text-[10.5px] tabular-nums text-dim">
-            {[0, 6, 12, 18, 24].map(h => <span key={h} className="absolute -translate-x-1/2" style={{ left: `${(h / 24) * 100}%` }}>{h}</span>)}
-          </div>
-        </>
-      )}
+      <span />
+      <div className="flex justify-between text-[11px] tabular-nums text-dim">
+        {[0, 6, 12, 18, 24].map(h => <span key={h}>{String(h).padStart(2, '0')}</span>)}
+      </div>
+      {!large && <span className="col-span-2 flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
+        {[...new Set(spans.flat().map(([a, b]) => `${clock(a)}–${clock(b)}`))].map(range => <span key={range}>{range}</span>)}
+      </span>}
     </div>
   );
 }
@@ -64,13 +64,19 @@ export function IntervalsView() {
   const canEdit = useCanEditCatalog(intervalDir);
   const fields = useIntervalFields();
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
-  const [status, setStatus] = useState<IntervalTryResult | null>(null);
+  const [status, setStatus] = useState<IntervalTryResult | null>();
   const entries = useMemo(() => [...(all.data ?? [])].sort((a, b) => a.key.localeCompare(b.key)), [all.data]);
   const statusKey = entries.map(e => `${e.key}:${e.version}`).join('|');
   useEffect(() => {
-    const first = entries[0]?.effective;
+    const first = entries.find(e => e.effective)?.effective;
+    setStatus(undefined);
     if (!first) return;
-    tryIntervals(first, { days: 7 }).then(setStatus, () => setStatus(null));
+    let current = true;
+    tryIntervals(first, { days: 7 }).then(
+      result => { if (current) setStatus(result); },
+      () => { if (current) setStatus(null); },
+    );
+    return () => { current = false; };
   }, [statusKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (all.error) return <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('load.failed')} action={<Button size="sm" onClick={all.refetch}>{t('load.retry')}</Button>}>{all.error.message}</EmptyState>;
@@ -110,7 +116,7 @@ export function IntervalsView() {
               </button>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                 <CalendarClock size={12} aria-hidden className="text-dim" />
-                {s?.upcoming[0] ? <span>{t(s.active ? 'interval.until' : 'interval.nextLabel')} <NextWindow range={s.upcoming[0]} zone={v.location ?? 'UTC'} /></span> : <span className="text-dim">{t('interval.noneSoon')}</span>}
+                {s?.upcoming[0] ? <span>{t(s.active ? 'interval.until' : 'interval.nextLabel')} <NextWindow range={s.upcoming[0]} zone={v.location ?? 'UTC'} /></span> : <span className="text-dim">{t(status === undefined ? 'load.loading' : s ? 'interval.noneSoon' : 'load.failed')}</span>}
                 {hasDates(v.times) && <span className="text-dim">{t('interval.hasDates')}</span>}
               </div>
             </li>

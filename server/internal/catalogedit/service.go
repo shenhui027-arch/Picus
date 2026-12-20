@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -217,7 +218,12 @@ func (s *Service) commit(ctx context.Context, d catalog.Domain, key, op, actor s
 	return commitResult{Version: item.Version, Op: item.Op, Apply: batch.Apply, Warnings: batch.Warnings, Entry: entry}, nil
 }
 
-func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain, requests []editRequest) ([]pendingEdit, error) {
+func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain, requests []editRequest, scan *scanPlan) ([]pendingEdit, error) {
+	// A key may have changed in more than one file before this edit.
+	increments := make(map[string]int)
+	for _, row := range scan.versions {
+		increments[row.Key]++
+	}
 	pending := make([]pendingEdit, 0, len(requests))
 	seen := make(map[string]bool, len(requests))
 	for _, request := range requests {
@@ -238,6 +244,7 @@ func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain,
 		if err != nil {
 			return nil, err
 		}
+		latest.Version += increments[key]
 		if request.baseVersion != nil && *request.baseVersion != latest.Version {
 			return nil, refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试",
 				map[string]any{"key": key, "latest": latest.Version})
@@ -284,6 +291,7 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	var scan *scanPlan
 	edits, err := func() ([]pendingEdit, error) {
 		tx, err := s.begin(ctx, d.Dir)
 		if err != nil {
@@ -291,17 +299,19 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 		defer rollbackTx(ctx, tx)
 
-		if _, err := s.scanIn(ctx, tx, d); err != nil {
-			return nil, err
-		}
-		edits, err := s.prepareEdits(ctx, tx, d, requests)
+		scan, err = s.planScan(ctx, tx, d)
 		if err != nil {
 			return nil, err
 		}
-		if err := tx.Commit(ctx); err != nil {
+		edits, err := s.prepareEdits(ctx, tx, d, requests, scan)
+		if err != nil || len(edits) != 0 {
+			return edits, err
+		}
+		// A skipped restore has no publication phase, but still syncs site files.
+		if err := scan.apply(ctx, tx, d.Dir); err != nil {
 			return nil, err
 		}
-		return edits, nil
+		return nil, tx.Commit(ctx)
 	}()
 	if err != nil {
 		return result, err
@@ -413,6 +423,18 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 		defer rollbackTx(ctx, tx)
 
+		// The advisory lock was released during publication. Reject stale plans
+		// before writing any file history, including changes to other keys.
+		current, err := fingerprints(ctx, tx, d.Dir)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(current, scan.base) {
+			return refusal(http.StatusConflict, "conflict", "目录已有新版本，请刷新后重试", nil)
+		}
+		if err := scan.apply(ctx, tx, d.Dir); err != nil {
+			return err
+		}
 		for _, edit := range edits {
 			latest, err := entryVersion(ctx, tx, d.Dir, edit.key)
 			if err != nil {
