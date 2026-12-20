@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../../ui/Tooltip';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
 import { figureTarget, useFigureRows } from './figureTarget';
+import { useLinkedFigure, useLinkedRows } from './linked';
 import { useFigureSelection } from './useFigureSelection';
 import { sampleRange, sampleTimes } from './chartRange';
 import { lastValue } from './ChartView';
@@ -92,6 +93,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
   const samples = evidence?.items[0].points;
   const last = (samples ?? values).length - 1;
   const choice = useFigureSelection(props.query && !evidence ? '' : componentId, props.label || t('a2ui.trend'), props.query ? undefined : 'values');
+  const linked = useLinkedFigure(componentId);
   const plot = useRef<HTMLDivElement>(null);
   const dragged = useRef(false);
   const [preview, setPreview] = useState<[number, number]>();
@@ -162,7 +164,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
 
   // Narrow cells stack the figure over its line; a wide cell (a phone's single column) puts them side by side.
   return (
-    <div data-tile {...figureTarget(choice, undefined, true)} className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5">
+    <div data-tile {...figureTarget(choice, undefined, true)} className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] picus-a2ui-card px-3 py-2.5">
       <div className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
           {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
@@ -205,6 +207,10 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
             onPointerLeave={() => setHover(null)}
             onPointerCancel={() => setHover(null)}
           >
+            {linked.ranges.map(([a, b]) => (
+              <span key={a + '-' + b} data-linked aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-dashed border-accent-fg/70 bg-accent-fg/10"
+                style={{ left: `${timePosition(a) * 100}%`, width: `${(timePosition(b) - timePosition(a)) * 100}%` }} />
+            ))}
             {spans.map(([a, b], i) => (
               <span key={i} aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-accent-fg bg-accent/15"
                 style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
@@ -293,6 +299,7 @@ export function barRows(props: BarListProps, series: { labels: Record<string, st
 /** A ranking: one row per item with a bar in proportion to the largest, as for the busiest hosts. */
 export function BarList({ componentId = '', evidence, ...props }: BarListProps & { componentId?: string; evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
+  const linked = useLinkedRows(componentId);
   const rows = barRows(props, evidence?.items ?? null);
   const target = useFigureRows(props.query && !evidence ? '' : componentId, props.title || t('a2ui.figure.barList'),
     props.query ? 'series' : 'items', rows.map(row => row.sourceIndex));
@@ -304,7 +311,7 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
   const digits = Math.max(0, ...rows.map(row => decimals(row.value)));
 
   return (
-    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 picus-a2ui-card px-3 py-2.5">
       {props.title && <span className="text-[13px] font-medium text-fg">{props.title}</span>}
       {rows.length > 0 && (
         <ol className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
@@ -315,7 +322,8 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
               <Tooltip key={index} content={
                 <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
-                <li tabIndex={0} {...target.row(row.sourceIndex)} className="col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
+                <li tabIndex={0} {...target.row(row.sourceIndex)} data-linked={linked.has(row.sourceIndex) || undefined}
+                  className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="truncate text-fg">{row.label}</span>
                   <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
                     <span className="block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }} />

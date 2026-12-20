@@ -231,6 +231,17 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 		steps := []agent.Step{}
 		if msgs[i].RunID != nil {
 			steps = append(steps, byRun[*msgs[i].RunID]...)
+			// A failed final write can leave just the start record. Do not
+			// resurrect a spinner in the final message or on history reload.
+			if msgs[i].Status != statusStreaming {
+				for j := range steps {
+					step := &steps[j]
+					if step.Kind == agent.StepTool && step.Name == showUITool && step.Status == agent.StepRunning {
+						step.Status, step.Error = agent.StepError, "界面未完成保存，无法显示"
+						step.Arguments = nil
+					}
+				}
+			}
 		}
 		msgs[i].Steps = &steps
 	}

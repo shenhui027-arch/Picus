@@ -222,8 +222,12 @@ interface StepPage {
 /** How many of the coordinator's steps a page of the process holds (the specialists' come with them). */
 const stepPageSize = 200;
 
-const fetchStepPage = (reportId: number, before: number) =>
-  api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${before ? `&before=${before}` : ''}`);
+async function fetchStepPage(reportId: number, runId: number | null, before: number) {
+  const page = await api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${before ? `&before=${before}` : ''}`);
+  // The endpoint resolves the current run from the report. It may have changed between polls.
+  if (page.items.some(step => step.run_id !== runId)) throw new Error(i18n.t('investigate:progress.runChanged'));
+  return page;
+}
 
 /**
  * The process of an investigation: the newest page, and older pages on request.
@@ -256,7 +260,7 @@ export function useStepPages(reportId: number, runId: number | null, enabled: bo
 
   const latest = useQuery({
     queryKey: ['investigate', 'steps', reportId, runId, 'latest', active],
-    queryFn: () => fetchStepPage(reportId, 0),
+    queryFn: () => fetchStepPage(reportId, runId, 0),
     enabled: enabled && runId !== null,
     refetchInterval: active && runId !== null ? 3000 : false,
     // The final read must not inherit running placeholders from the live query.
@@ -264,7 +268,7 @@ export function useStepPages(reportId: number, runId: number | null, enabled: bo
   });
   const older = useInfiniteQuery({
     queryKey: ['investigate', 'steps', reportId, runId, 'older', currentAnchor],
-    queryFn: ({ pageParam }) => fetchStepPage(reportId, pageParam),
+    queryFn: ({ pageParam }) => fetchStepPage(reportId, runId, pageParam),
     initialPageParam: currentAnchor ?? 0,
     getNextPageParam: last => (last.has_more && last.items.length > 0 ? last.items[0].seq : undefined),
     enabled: enabled && runId !== null && currentAnchor !== null,

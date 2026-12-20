@@ -133,8 +133,8 @@ function layoutSurface(args: UiArgs) {
     const comparison = plots && children.every(mode => mode === 'plot' || mode === 'smallPlot' || mode === 'compact');
     const full = children.includes('stack') || (plots && !comparison);
     const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
-    if (plain && ((type === 'Column' && comparison) || (type === 'Row' && (plots || full)))) {
-      components[i] = { ...node, component: 'Grid', columns: 2 };
+    if (plain && ((type === 'Column' && comparison) || (type === 'Row' && (plots || full || children.every(child => child === 'compact'))))) {
+      components[i] = { ...node, component: 'Grid', columns: plots || full ? 2 : Math.min(4, Math.max(1, children.length)) };
     }
     const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'
       : children.length && children.every(child => child === 'compact') ? 'compact' : 'flow';

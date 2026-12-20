@@ -93,7 +93,14 @@ interface ComposerDraft {
   selections?: FollowupSelection[];
   trends?: TrendAttachment[];
   overflow?: boolean;
+  undo?: Pick<ComposerDraft, 'selections' | 'trends'>;
   template?: PageTemplate | null;
+}
+
+// Keep one reversible edit per draft. Never capture the prompt, tool actions or send state.
+function changeSources(current: ComposerDraft, selections?: FollowupSelection[], trends?: TrendAttachment[]): ComposerDraft {
+  if (current.selections === selections && current.trends === trends) return current;
+  return { ...current, selections, trends, overflow: false, undo: { selections: current.selections, trends: current.trends } };
 }
 
 function attachTrends(current: ComposerDraft, items: TrendAttachment[]): ComposerDraft {
@@ -188,13 +195,13 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
 
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
-  const { text: draft, selections, trends, overflow, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
+  const { text: draft, selections, trends, overflow, undo, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
   const trendDraft = useMemo(() => trends && trendMessage(draft, trends), [draft, trends]);
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
       const next = new Map(previous);
       const value = change(previous.get(target) ?? { text: '' });
-      if (value.text || value.selections?.length || value.trends?.length || value.template) next.set(target, value);
+      if (value.text || value.selections?.length || value.trends?.length || value.undo || value.template) next.set(target, value);
       else next.delete(target);
       return next;
     });
@@ -232,17 +239,19 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
   const idRef = useRef(id);
   idRef.current = id;
-  const selectSource = useCallback((source: FollowupSelection | null, replace?: FollowupRef) => {
+  const selectSource = useCallback((source: FollowupSelection | null, replace?: FollowupRef | FollowupRef[]) => {
     if (!id || idRef.current !== id) return;
     updateDraft(current => {
-      const next = editSelections(current.selections ?? [], source, replace);
+      const previous = current.selections ?? [];
+      const next = editSelections(previous, source, replace);
+      if (next === previous) return current;
       if (!next || next.length + (current.trends?.length ?? 0) > maxFollowups) return { ...current, overflow: true };
-      return { ...current, selections: next.length ? next : undefined, overflow: false };
+      return changeSources(current, next.length ? next : undefined, current.trends);
     });
     setSendError(null);
   }, [id, updateDraft]);
   const clearSources = () => {
-    updateDraft(current => ({ ...current, selections: undefined, trends: undefined, overflow: false }));
+    updateDraft(current => changeSources(current));
     setSendError(null);
     inputRef.current?.focus({ preventScroll: true });
   };
@@ -332,9 +341,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     if ('trends' in prompt) {
       const items = assistantDock.takeTrends(prompt, id);
       if (!items) return;
-      updateDraft(current => attachTrends(current, items));
+      updateDraft(current => {
+        const next = attachTrends(current, items);
+        return { ...changeSources(current, next.selections, next.trends), overflow: next.overflow };
+      });
     } else {
-      updateDraft(current => ({ ...current, text: prompt.text, selections: undefined, trends: undefined, overflow: false }));
+      updateDraft(current => ({ ...current, text: prompt.text, undo: undefined, selections: undefined, trends: undefined, overflow: false }));
     }
     setSendError(null);
     const element = inputRef.current;
@@ -641,7 +653,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   }
 
   function pick(question: string) {
-    updateDraft(current => ({ ...current, text: question, selections: undefined, overflow: false }));
+    updateDraft(current => ({ ...current, text: question, undo: undefined, selections: undefined, overflow: false }));
     inputRef.current?.focus();
   }
 
@@ -825,7 +837,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               onRemoveTrend={key => {
                 updateDraft(current => {
                   const remaining = current.trends?.filter(item => item.key !== key);
-                  return { ...current, trends: remaining?.length ? remaining : undefined, overflow: false };
+                  return changeSources(current, current.selections, remaining?.length ? remaining : undefined);
                 });
                 setSendError(null);
                 inputRef.current?.focus({ preventScroll: true });
@@ -834,6 +846,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               selectionTooLarge={trendDraft?.tooLarge}
               onRemoveSelection={ref => selectSource(null, ref)}
               onClearSelections={clearSources}
+              onUndoSelection={undo ? () => {
+                updateDraft(current => current.undo ? { ...current, ...current.undo, undo: undefined, overflow: false } : current);
+                setSendError(null);
+                inputRef.current?.focus({ preventScroll: true });
+              } : undefined}
               subject={selections || trends ? null : subject}
               lastSubject={selections || trends ? null : lastSubject}
               onDismissSubject={onDismissSubject}

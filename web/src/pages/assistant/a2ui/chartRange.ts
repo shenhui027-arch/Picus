@@ -28,3 +28,17 @@ export function sampleRange(times: number[], from: number, to: number): [number,
   const inside = times.filter(at => at >= Math.min(from, to) && at <= Math.max(from, to));
   if (inside.length) return [inside[0], inside[inside.length - 1]];
 }
+
+/** Summarize observed samples per series. Disjoint windows stay disjoint and overlaps count once. */
+export function sampleExtents(snapshot: Snapshot, ranges: [number, number][]) {
+  return snapshot.items.flatMap(({ labels, points }) => {
+    let min = Infinity, max = -Infinity, count = 0;
+    for (const [time, value] of points) {
+      if (value === null || !ranges.some(([from, to]) => time >= from && time <= to)) continue;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+      count++;
+    }
+    return count ? [{ labels, count, min, max }] : [];
+  });
+}

@@ -16,6 +16,9 @@ func (s uiSelection) resolve(panels []uiPanel) (json.RawMessage, error) {
 		if p.step.ID != s.StepID {
 			continue
 		}
+		if _, failed := p.evidence.Failures[s.ComponentID]; failed {
+			return nil, errSelectionInvalid
+		}
 		var raw bytes.Buffer
 		if json.Compact(&raw, p.step.Arguments) != nil {
 			break

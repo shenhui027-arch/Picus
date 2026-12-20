@@ -1,9 +1,10 @@
-import { createContext } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { formatDateTime } from '../../../lib/format';
 import { seriesName } from '../../telemetry/metricsApi';
 import { useA2uiReply } from './context';
+import { SourceContext } from './source';
 import type { Json, UiArgs } from './format';
 
 export const chartRanges = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 } as const;
@@ -12,6 +13,7 @@ const snapshot = z.object({
   start: z.number().int().nonnegative(),
   end: z.number().int().max(8_640_000_000_000),
   query: z.string().trim().min(1),
+  bucket_reduce: z.literal('last').optional(),
   source: z.string().trim().min(1),
   items: z.array(z.object({
     labels: z.record(z.string()),
@@ -21,6 +23,7 @@ const snapshot = z.object({
 
 export type Snapshot = z.infer<typeof snapshot>;
 export const RankingWarnings = createContext(new Set<string>());
+export const FailureContext = createContext<NonNullable<UiArgs['presentation']>['failures']>(undefined);
 export const EvidenceContext = createContext(new Map<string, Snapshot>());
 
 // Keep fallback label ordering identical to the server even after a JSONB round trip.
@@ -32,6 +35,7 @@ export function snapshotSeriesName(legend: string, labels: Record<string, string
 /** Match by both component and request. Missing or invalid evidence never falls back to a live query. */
 export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
   if (typeof c.id !== 'string' || typeof c.query !== 'string') return;
+  if (args.presentation?.failures && Object.hasOwn(args.presentation.failures, c.id)) return;
   const parsed = snapshot.safeParse(args.presentation?.snapshots[c.id]);
   if (!parsed.success) return;
   const result = parsed.data;
@@ -56,6 +60,20 @@ export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
   }
   if (pie && !positive) return;
   return result;
+}
+
+// A server-declared gap must never acquire a selection target or fall back to a model value.
+export function SnapshotSlot({ id, title, children }: { id: string; title?: string; children: ReactNode }) {
+  const failures = useContext(FailureContext);
+  const key = useContext(SourceContext)?.originals.get(id) ?? id;
+  const { t } = useTranslation('assistant');
+  if (!failures || !Object.hasOwn(failures, key)) return children;
+  return (
+    <div role="status" className="flex min-w-0 flex-col gap-1 picus-a2ui-card p-3 text-xs text-muted">
+      {title && <strong className="text-fg">{title}</strong>}
+      <span>{t(`a2ui.failure.${failures[key]}`)}</span>
+    </div>
+  );
 }
 
 export function SnapshotNote({ evidence }: { evidence?: Snapshot }) {

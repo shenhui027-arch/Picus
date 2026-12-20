@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../ui';
-import { A2uiReplyContext } from './context';
+import { A2uiReplyContext, PanelViewContext } from './context';
 import { RankingWarnings } from './evidence';
 import { rowRange, rowTsv, selectedRows, tablePageSize, visibleRows } from './tableRows';
 import { TableView } from './TableView';
@@ -81,4 +81,40 @@ it('only enables a saved table, projects the correct draft and mounts a single p
   expect(render('_picus_0', 81)).not.toContain('aria-checked="true"');
   expect(render('unknown')).not.toContain('role="checkbox"');
   expect(onSelect).not.toHaveBeenCalled();
+});
+
+it('restores the filtered page on a fresh surface and discards obsolete sort and row coordinates', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
+  const views = new Map([['_picus_0', new Map<string, unknown>([
+    ['search', true], ['query', 'api'], ['page', 2],
+    ['sort', { column: 1, name: 'Latency', direction: 'descending' }],
+  ])]]);
+  const reply = {
+    messageId: 11, onSelect: vi.fn(),
+    selections: [{ ref: { message_id: 11, step_id: 7, component_id: 'raw-table', kind: 'table' as const, rows: [0, 99] }, label: 'old' }],
+  };
+  const render = (columns: string[], rows: (string | number)[][]) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <TooltipProvider>
+        <A2uiReplyContext.Provider value={reply}>
+          <PanelViewContext.Provider value={views}>
+            <TableView componentId="_picus_0" columns={columns} rows={rows} />
+          </PanelViewContext.Provider>
+        </A2uiReplyContext.Provider>
+      </TooltipProvider>
+    </I18nextProvider>,
+  );
+  const data = Array.from({ length: 12 }, (_, i) => [i, 'api-' + i]);
+  const updated = render(['Latency', 'Service'], [...data, [123, 'web']]);
+  expect(updated).toContain('aria-sort="descending"');
+  expect(updated).toContain('api-0');
+  expect(updated).not.toContain('api-2');
+  expect(updated).not.toContain('aria-checked="true"');
+  const smaller = render(['Service'], [['api-4'], ['worker']]);
+  expect(smaller).toContain('api-4');
+  expect(smaller).not.toContain('worker');
+  expect(smaller).toContain('value="api"');
+  expect(smaller).not.toContain('aria-sort=');
+  expect(reply.onSelect).not.toHaveBeenCalled();
 });

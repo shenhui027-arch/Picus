@@ -1,5 +1,5 @@
 import { PopoverAnchor } from '@radix-ui/react-popover';
-import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, Quote, ScrollText, Server, Siren, Square, Table2, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, ChartLine, Container, CornerDownRight, Database, Network, Quote, ScrollText, Server, Siren, Square, Table2, Undo2, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -227,6 +227,7 @@ export function Composer({
   selectionTooLarge,
   onRemoveSelection,
   onClearSelections,
+  onUndoSelection,
   templates,
   template = null,
   onTemplateChange,
@@ -267,6 +268,7 @@ export function Composer({
   selectionTooLarge?: boolean;
   onRemoveSelection?: (ref: FollowupRef) => void;
   onClearSelections?: () => void;
+  onUndoSelection?: () => void;
   templates?: PageTemplate[];
   template?: PageTemplate | null;
   onTemplateChange?: (template: PageTemplate | null) => void;
@@ -361,7 +363,7 @@ export function Composer({
             })} />
           )}
         />
-        {count > 0 && (
+        {(count > 0 || onUndoSelection) && (
           <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
             <div ref={sources} aria-label={t('followup.count', { count })} role="group"
               className="flex max-h-[min(84px,16dvh)] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto overscroll-contain p-0.5 [scrollbar-width:thin]">
@@ -372,6 +374,15 @@ export function Composer({
                 <SelectionChip key={`trend:${item.key}`} selection={item} clear={() => onRemoveTrend?.(item.key)} />
               ))}
             </div>
+            {onUndoSelection && (
+              <Tooltip content={t('followup.undo')}>
+                <button type="button" onClick={onUndoSelection} aria-label={t('followup.undo')}
+                  className="motion-fast flex h-7 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+                  <Undo2 size={14} aria-hidden />
+                  {!count && t('followup.undo')}
+                </button>
+              </Tooltip>
+            )}
             {count > 1 && (
               <button type="button" onClick={onClearSelections}
                 className="motion-fast min-h-7 shrink-0 rounded px-1 text-xs tabular-nums text-muted transition-colors hover:bg-panel-2 hover:text-fg">

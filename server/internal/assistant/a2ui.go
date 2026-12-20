@@ -21,7 +21,7 @@ import (
 // correct and send again. The console draws each successful call from its step. Only console replies
 // have the tool: IM and investigation runs have nobody to show it to.
 
-const showUITool = "show_ui"
+const showUITool = agent.DisplayToolName
 
 // A2UICatalogID names the component set of the console: the whole basic catalog (Icon drawn with the
 // console's own icons) and Picus's own Table, Stat, Badge, KeyValue and Chart.
@@ -116,9 +116,10 @@ func a2uiTitle(args showUIArgs) string {
 
 // showing is the show_ui tool of one reply: it counts the interfaces shown.
 type showing struct {
-	snapshot func(context.Context, auth.User, showUIArgs) (json.RawMessage, error)
-	mu       sync.Mutex
-	shown    int
+	module  *Module
+	metrics uiSnapshotTurn
+	mu      sync.Mutex
+	shown   int
 }
 
 func (s *showing) tool() agent.Tool {
@@ -145,9 +146,10 @@ func (s *showing) tool() agent.Tool {
 			// Serialize validation of the reply budget and its bounded queries. A failed
 			// snapshot never consumes a slot or publishes a provisional panel.
 			var evidence json.RawMessage
-			if s.snapshot != nil {
+			var missing []string
+			if s.module != nil {
 				var err error
-				evidence, err = s.snapshot(ctx, user, args)
+				evidence, missing, err = s.snapshotUI(ctx, user, args)
 				if err != nil {
 					return agent.ToolResult{}, err
 				}
@@ -157,7 +159,12 @@ func (s *showing) tool() agent.Tool {
 			if title := a2uiTitle(args); title != "" {
 				summary += "：" + title
 			}
-			return agent.ToolResult{Presentation: evidence, Content: "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。", Summary: summary}, nil
+			content := "界面已显示给用户，接在你的文字回答后面。请用一两句话给出结论，不要重复界面里的数字。"
+			if len(missing) > 0 {
+				summary += fmt.Sprintf("（%d 项指标不可用）", len(missing))
+				content = fmt.Sprintf("界面已部分显示。缺失指标为 %s。请说明数据缺口，不要推断缺失值。", strings.Join(missing, "、"))
+			}
+			return agent.ToolResult{Presentation: evidence, Content: content, Summary: summary}, nil
 		},
 	}
 }

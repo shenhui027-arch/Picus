@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fullCatalog } from './basicCatalog';
-import { projectPanels } from './panels';
+import { projectPanels, projectViews } from './panels';
 import { prepareSurface } from './surface';
 import { readSnapshot } from './evidence';
 import { barRows } from './figures';
@@ -27,6 +27,26 @@ describe('reply panels', () => {
     const panels = projectPanels(original, fullCatalog);
     expect(panels.map(p => p.id)).toEqual([8, 6]);
     expect(original[1].arguments.components[0].title).toBe('CPU');
+  });
+
+  it('retains views for the same named component but keeps new evidence and other slots separate', () => {
+    const chart = (panel_id: string, id = 'cpu-1') => ({
+      panel_id, components: [{ id: 'root', component: 'Column', children: [id] }, { ...bar, id }],
+    });
+    const first = projectPanels([step(1, chart('cpu'))], fullCatalog);
+    const previous = projectViews(first, new Map());
+    previous.byPanel.get(first[0].key)!.get('cpu-1')!.set('table', true);
+    const revised = projectPanels([
+      step(1, chart('cpu')), step(2, chart('other')), step(3, chart('cpu')),
+      step(4, { panel_id: 'cpu', components: [{ ...bar, items: [] }] }),
+    ], fullCatalog);
+    const { byPanel, next } = projectViews(revised, previous.next);
+    expect(revised[0]).toMatchObject({ key: first[0].key, id: 3 });
+    expect(new Set(revised.map(p => p.key)).size).toBe(3);
+    expect(byPanel.get(revised[0].key)?.get('cpu-1')?.get('table')).toBe(true);
+    expect(byPanel.get(revised[1].key)?.get('cpu-1')?.size).toBe(0);
+    const changed = projectPanels([step(5, chart('cpu', 'cpu-2'))], fullCatalog);
+    expect(projectViews(changed, next).byPanel.get(first[0].key)?.get('cpu-2')?.size).toBe(0);
   });
 
   it('folds only identical standalone figures, including a transparent wrapper', () => {

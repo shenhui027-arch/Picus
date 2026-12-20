@@ -29,6 +29,9 @@ func hasFrozenFigures(panels []uiPanel) bool {
 
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
 	for _, panel := range p.panels {
+		if len(panel.evidence.Failures) > 0 {
+			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "部分图表缺少有效指标，请重新查询后再转换"}
+		}
 		if len(panel.evidence.ScopeConflicts) > 0 {
 			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史指标未区分入站请求与其他 Span，请核对统计口径后重新生成"}
 		}
@@ -157,19 +160,7 @@ type figureValue struct {
 func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 	kind, _ := c["kind"].(string)
 	unit, _ := c["unit"].(string)
-	unit = strings.TrimSpace(unit)
-	switch strings.ToLower(unit) {
-	case "percent", "pct":
-		unit = "%"
-	case "sec", "seconds", "second":
-		unit = "s"
-	case "milliseconds":
-		unit = "ms"
-	case "":
-		if kind == "gauge" || kind == "progress" {
-			unit = "%"
-		}
-	}
+	unit = figureUnit(kind, unit)
 	legend, _ := c["legend"].(string)
 	if c["component"] == "BarList" {
 		kind = "bar"
@@ -283,7 +274,7 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 	return out
 }
 
-// Match ChartView's clock-aligned heatmap, averaging only observed values.
+// Match the console clock buckets. Older snapshots used the observed mean.
 func frozenHeat(snap uiSnapshot, legend string) []map[string]any {
 	first, last := math.Inf(1), math.Inf(-1)
 	for _, s := range snap.Items {
@@ -313,6 +304,11 @@ func frozenHeat(snap uiSnapshot, legend string) []map[string]any {
 				continue
 			}
 			start := math.Floor(t/width) * width
+			if snap.BucketReduce == "last" {
+				// reportSnapshotMatches verified ascending sample times.
+				cells[start] = bucket{sum: v, count: 1}
+				continue
+			}
 			b := cells[start]
 			b.sum += v
 			b.count++

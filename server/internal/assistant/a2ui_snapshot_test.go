@@ -16,6 +16,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/pages"
 	"picus/internal/telemetry"
 )
 
@@ -52,7 +53,7 @@ func TestSnapshotUIFreezesOneWindowAndReusesQueries(t *testing.T) {
 		{"id":"rank","component":"BarList","query":"rate(x[$__rate_interval])","range":"15m"}],
 		"data":{"note":"keep"}}`
 	before := time.Now().Unix()
-	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, args))
+	raw, _, err := (&showing{module: m}).snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 			defer prom.Close()
 			m := &Module{}
 			m.UseMetrics(telemetry.New(config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}, nil))
-			raw, err := m.snapshotUI(t.Context(), tc.user, checkedUI(t, tc.args))
+			raw, _, err := (&showing{module: m}).snapshotUI(t.Context(), tc.user, checkedUI(t, tc.args))
 			var userErr *agent.UserError
 			if calls.Load() != tc.requests || raw != nil || !errors.As(err, &userErr) ||
 				strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), prom.URL) {
@@ -138,7 +139,7 @@ func TestSnapshotUIRejectsIncompleteOrSensitiveResults(t *testing.T) {
 func TestSnapshotUIStaticNeedsNoSource(t *testing.T) {
 	const static = `{"components":[{"id":"root","component":"Chart","kind":"gauge","value":0}]}`
 	m := &Module{}
-	raw, err := m.snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, static))
+	raw, _, err := (&showing{module: m}).snapshotUI(t.Context(), auth.User{Role: "viewer"}, checkedUI(t, static))
 	if err != nil || raw != nil {
 		t.Fatalf("static = %s, error=%v", raw, err)
 	}
@@ -146,7 +147,106 @@ func TestSnapshotUIStaticNeedsNoSource(t *testing.T) {
 
 func TestNoQueryForEmptyTemplate(t *testing.T) {
 	args := checkedUI(t, `{"components":[{"id":"root","component":"List","children":{"componentId":"p","path":"/rows"}},{"id":"p","component":"Chart","kind":"line","query":"up"}],"data":{"rows":[]}}`)
-	if data, err := (&Module{}).snapshotUI(t.Context(), auth.User{}, args); err != nil || data != nil {
+	if data, _, err := (&showing{module: &Module{}}).snapshotUI(t.Context(), auth.User{}, args); err != nil || data != nil {
 		t.Fatalf("empty template queried: %s %v", data, err)
+	}
+}
+
+func TestShowUITurnFreezesEvidenceAndIsolatesMissingFigures(t *testing.T) {
+	var calls atomic.Int32
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if r.FormValue("query") == "missing" {
+			http.Error(w, "private-upstream-body", http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[
+			{"metric":{"instance":"node"},"values":[[%s,"%d"]]}]}}`, r.FormValue("end"), n)
+	}))
+	defer prom.Close()
+	m := &Module{}
+	m.UseMetrics(telemetry.New(config.Config{Components: []config.Component{{Name: "Prometheus", URL: prom.URL}}}, nil))
+	s := &showing{module: m}
+	user := auth.User{ID: 4, Role: "viewer"}
+	run := func(raw string) (agent.ToolResult, error) {
+		return s.tool().RunWithSteps(t.Context(), user, json.RawMessage(raw), nil)
+	}
+	const single = `{"components":[{"id":"root","component":"Chart","kind":"line","query":"up","unit":"milliseconds"}]}`
+	first, err := run(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original uiPresentation
+	if err := json.Unmarshal(first.Presentation, &original); err != nil {
+		t.Fatal(err)
+	}
+	user.MustChangePassword = true
+	if _, err := run(single); err == nil {
+		t.Fatal("reused cached query after permission change")
+	}
+	user.MustChangePassword = false
+	if _, err := run(strings.Replace(single, "milliseconds", "s", 1)); err == nil {
+		t.Fatal("published conflicting units")
+	}
+	const mixed = `{"components":[
+		{"id":"root","component":"Column","children":["good","bad","unit","zero","short","heat"]},
+		{"id":"good","component":"Chart","kind":"area","query":" up ","range":"1h","unit":"ms"},
+		{"id":"bad","component":"Sparkline","query":"missing"},
+		{"id":"unit","component":"BarList","query":"up","unit":"s"},
+		{"id":"zero","component":"BarList","query":"missing"},
+		{"id":"short","component":"BarList","query":"up","range":"15m"},
+		{"id":"heat","component":"Chart","kind":"heatmap","query":"up"}]}`
+	if _, err := run(strings.Replace(mixed, "missing", `up{password=\"private-test-marker\"}`, 1)); err == nil {
+		t.Fatal("published sensitive partial panel")
+	}
+	res, err := run(mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got uiPresentation
+	if err := json.Unmarshal(res.Presentation, &got); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 3 || !reflect.DeepEqual(original.Snapshots["root"], got.Snapshots["good"]) ||
+		got.Snapshots["short"].End != got.Snapshots["good"].End ||
+		len(got.Snapshots) != 3 || got.Snapshots["heat"].BucketReduce != "last" || !reflect.DeepEqual(got.Failures, map[string]string{"bad": "query_failed", "zero": "query_failed", "unit": "unit_conflict"}) ||
+		strings.Contains(string(res.Presentation)+res.Content, "private-") || !strings.Contains(res.Content, "components[3] (unit_conflict)") || s.shown != 2 {
+		t.Fatalf("unexpected partial panel, calls=%d, shown=%d: %s", calls.Load(), s.shown, res.Presentation)
+	}
+	step := agent.Step{ID: 9, Name: showUITool, Kind: agent.StepTool, Status: agent.StepOK, Arguments: json.RawMessage(mixed), Presentation: res.Presentation}
+	if !strings.Contains(string(publicStep(step).Arguments), `"bad":"query_failed"`) {
+		t.Fatal("lost failure status in stream")
+	}
+	panels := finalUIPanels([]agent.Step{step})
+	end := got.Snapshots["good"].End * 1000
+	q := uiSelection{MessageID: 7, StepID: 9, ComponentID: "bad", Kind: "chart", FromMS: &end, ToMS: &end}
+	if _, err := q.resolve(panels); !errors.Is(err, errSelectionInvalid) {
+		t.Fatal("selected a missing series")
+	}
+	q.ComponentID = "good"
+	if _, err := q.resolve(panels); err != nil {
+		t.Fatal(err)
+	}
+	panels[0].prepareReport()
+	var doc pages.Document
+	if issue := (pageRefs{panels: panels}).appendFigures(&doc, map[string]pages.Source{}); issue == nil || len(doc.Blocks) != 0 {
+		t.Fatal("published incomplete report")
+	}
+	s = &showing{module: m}
+	if _, err := run(single); err != nil || calls.Load() != 4 {
+		t.Fatalf("cache crossed replies: %v, calls=%d", err, calls.Load())
+	}
+}
+
+func TestFrozenHeatPreservesReductionPolicy(t *testing.T) {
+	snap := uiSnapshot{Items: []telemetry.RangeSeries{{Labels: map[string]string{"job": "api"}, Points: [][2]any{
+		{1000.0, 15.0}, {2000.0, 5.0}, {3000.0, nil}, {60000.0, nil}, {120000.0, 0.0},
+	}}}}
+	for policy, want := range map[string]float64{"": 10, "last": 5} {
+		snap.BucketReduce = policy
+		got := frozenHeat(snap, "{{job}}")
+		if len(got) != 2 || got[0]["value"] != want || got[1]["x"] != 120000.0 || got[1]["value"] != 0.0 {
+			t.Fatalf("policy %q: %v", policy, got)
+		}
 	}
 }

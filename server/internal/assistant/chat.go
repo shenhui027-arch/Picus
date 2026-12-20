@@ -389,7 +389,7 @@ func (m *Module) replyTools(ctx context.Context, tools []agent.Tool, asker auth.
 		// Onto a copy: the toolbox may hand out its own slice.
 		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, content)...)
 	}
-	return append(tools[:len(tools):len(tools)], ask.tool(), (&showing{snapshot: m.snapshotUI}).tool())
+	return append(tools[:len(tools):len(tools)], ask.tool(), (&showing{module: m}).tool())
 }
 
 // runInput is what a started turn is answered with.

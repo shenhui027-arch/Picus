@@ -10,7 +10,7 @@ import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
 import { EvidenceDialog, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { extractPrimaryQuery, extractTargetObject } from '../evidence/sourceLink';
-import { evidenceRecord } from './reportEvidence';
+import { processEvidence } from './reportEvidence';
 
 function CallRow({ step, onInspect }: { step: Step; onInspect: (step: Step) => void }) {
   const { t } = useTranslation('assistant');
@@ -126,12 +126,7 @@ export function ProcessTurns({ steps, active, retrying, loadStep, loadThinking }
   }, [active, steps]);
 
   function inspect(step: Step) {
-    const ref = step.ref || `#${step.seq}`;
-    const needsDetail = !step.result || (step.concluded && !step.full_result);
-    setItem({
-      ...evidenceRecord(ref, step),
-      loadFull: needsDetail && loadStep ? async () => evidenceRecord(ref, await loadStep(step.id)) : undefined,
-    });
+    setItem(processEvidence(step, loadStep));
   }
 
   const thinking = active && !retrying && steps.some(step => step.kind === 'model' && step.status === 'running')

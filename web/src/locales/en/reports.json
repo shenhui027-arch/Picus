@@ -1047,6 +1047,7 @@
     "pieAria": "Distribution chart",
     "heatmapAria": "Heatmap chart",
     "scatterAria": "Scatter plot",
+    "snapshot": "Saved snapshot",
     "showChart": "Show chart",
     "showTable": "View data table",
     "openInGrafana": "Open in Grafana",

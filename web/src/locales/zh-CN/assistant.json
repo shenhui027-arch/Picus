@@ -51,6 +51,7 @@
     "disclaimer": "由模型生成，结论需人工确认。"
   },
   "followup": {
+    "undo": "撤销上次选取操作",
     "clear": "清空引用（{{count}}）",
     "count": "已引用 {{count}} 项",
     "limit": "最多引用 {{count}} 项，请先移除部分引用。",
@@ -442,6 +443,15 @@
     "scopeMismatch": "以下指标未限定入站请求，可能包含其他类型的 Span。请分别核对统计口径。 {{metrics}}",
     "rankingMismatch": "图表和表格的服务、顺序或数值不一致，请分别核对来源。",
     "noSnapshot": "历史快照不可用",
+    "bucketLast": "时段内最后一个有效样本",
+    "bucketMean": "历史快照 · 时段内样本均值",
+    "samples": "选中 {{count}} 个样本",
+    "linkedSamples": "联动 {{count}} 个样本",
+    "failure": {
+      "query_failed": "未能取得完整指标，其他结果仍可查看。",
+      "invalid_series": "采样不足或序列不匹配，无法绘制。",
+      "unit_conflict": "同一指标的单位不一致，已暂停展示。"
+    },
     "snapshot": "{{source}} 快照 · {{start}} – {{end}}",
     "trend": "趋势",
     "singleValue": "仅有一个有效值，无法绘制趋势",

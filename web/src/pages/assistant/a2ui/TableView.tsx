@@ -3,7 +3,8 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState, type MouseEvent
 import { useTranslation } from 'react-i18next';
 import { Button, CopyButton, IconButton, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, Tooltip } from '../../../ui';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
-import { useA2uiReply } from './context';
+import { useLinkedRows } from './linked';
+import { useA2uiReply, usePanelState } from './context';
 import { RankingWarnings } from './evidence';
 import { tableReading } from './format';
 import { useSource } from './source';
@@ -50,12 +51,14 @@ function clickedRow(event: MouseEvent<HTMLTableRowElement>) {
 
 export function TableView({ componentId, columns, rows, caption }: TableProps) {
   const { t, i18n } = useTranslation('assistant');
+  const linked = useLinkedRows(componentId);
   const mismatch = useContext(RankingWarnings).has(componentId);
   const { messageId, selections, onSelect } = useA2uiReply();
   const source = useSource(componentId);
   const canAsk = !!(onSelect && messageId && source && rows.length);
   const selection = selections?.find(({ ref }) => ref.kind === 'table' && ref.message_id === messageId &&
-    ref.step_id === source?.step_id && ref.component_id === source?.component_id);
+    ref.step_id === source?.step_id && ref.component_id === source?.component_id &&
+    (!ref.rows || (ref.rows.length > 0 && ref.rows.every(i => Number.isInteger(i) && i >= 0 && i < rows.length))));
   const ref = selection?.ref;
   const own = canAsk && ref !== undefined;
   const selected = own ? ref.rows ?? [] : [];
@@ -66,10 +69,17 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
   const anchor = useRef<number | null>(null);
   const [preview, setPreview] = useState<number[]>();
   const [overflow, setOverflow] = useState(false);
-  const [search, setSearch] = useState(false);
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<TableSort>();
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = usePanelState(componentId, 'search', false);
+  const [query, setQuery] = usePanelState(componentId, 'query', '');
+  const [savedSort, setSort] = usePanelState<TableSort & { name: string } | undefined>(componentId, 'sort', undefined);
+  const [page, setPage] = usePanelState(componentId, 'page', 1);
+  // Reordered columns retain their sort only when the same heading is unambiguous.
+  let sort = savedSort;
+  if (sort && columns[sort.column] !== sort.name) {
+    const column = columns.indexOf(sort.name);
+    sort = column >= 0 && columns.lastIndexOf(sort.name) === column ? { ...sort, column } : undefined;
+    setSort(sort);
+  }
   const [comparing, setComparing] = useState(false);
   // Another table or chart can replace this draft while we are comparing its rows.
   if (comparing && !selected.length) {
@@ -80,6 +90,7 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
   const indices = useMemo(() => visibleRows(rows, columns, query, compare, sort, i18n.language),
     [rows, columns, query, compare, sort, i18n.language]);
   const current = Math.min(page, Math.ceil(indices.length / tablePageSize) || 1);
+  if (current !== page) setPage(current);
   const shown = indices.slice((current - 1) * tablePageSize, current * tablePageSize);
   // Decide once for the entire column. Filtering and paging must not shift the readings around.
   const numeric = useMemo(() => columns.map((_, c) => {
@@ -95,8 +106,8 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
 
   function toggleSort(column: number) {
     setPage(1);
-    setSort(sort?.column !== column ? { column, direction: 'ascending' }
-      : sort.direction === 'ascending' ? { column, direction: 'descending' } : undefined);
+    setSort(sort?.column !== column ? { column, name: columns[column], direction: 'ascending' }
+      : sort.direction === 'ascending' ? { ...sort, direction: 'descending' } : undefined);
   }
 
   function choose(index: number, shift: boolean) {
@@ -175,8 +186,8 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
   }
 
   return (
-    <div className="min-w-0 max-w-full overflow-hidden rounded-xl border border-panel-2 bg-bg/45" onContextMenu={cancel}>
-      {(caption || mismatch || rows.length > tablePageSize || own) && (
+    <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel}>
+      {(caption || mismatch || search || rows.length > tablePageSize || own) && (
         <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium">
           {caption && (canAsk
             ? <Tooltip content={t('a2ui.table.gesture')}>
@@ -189,7 +200,7 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
               {comparing ? t('a2ui.table.back') : t('a2ui.table.compare', { count: selected.length })}
             </Button>
           )}
-          {!comparing && rows.length > tablePageSize && (
+          {!comparing && (search || rows.length > tablePageSize) && (
             <IconButton label={t('a2ui.table.filter')} aria-expanded={search} onClick={() => { setSearch(!search); setQuery(''); setPage(1); }}>
               <Search size={15} aria-hidden />
             </IconButton>
@@ -234,8 +245,8 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
               const disabled = !canAsk || (atLimit && !checked);
               const cells = columns.map((column, c) => tableReading(String(rows[index][c] ?? ''), column));
               return (
-                <tr key={index} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
-                  className={`border-t border-panel-2 motion-fast transition-colors ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-accent-soft' : 'hover:bg-panel-2/50'}`}>
+                <tr key={index} data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
+                  className={`border-t border-panel-2 motion-fast transition-colors data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-accent-soft' : 'hover:bg-panel-2/50'}`}>
                   {canAsk && (
                     <td className="pt-1 pl-1 align-top">
                       <button type="button" role="checkbox" aria-checked={checked} disabled={disabled}

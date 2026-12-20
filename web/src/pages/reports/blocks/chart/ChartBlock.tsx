@@ -77,19 +77,8 @@ function FlatMiniSparkline({
   );
 }
 
-/** Lazy-loaded full-size ECharts chart renderer with end labels / interactive legend and table toggle. */
-export default function ChartBlock({
-  data,
-  blockKey,
-  compact,
-  pickable = false,
-  timeSelection,
-  scatterSelection,
-  onMark,
-  viewMode,
-  onViewModeChange,
-  hideToolbar = false,
-}: {
+interface ChartBlockProps {
+  frozen?: boolean;
   data: ChartBlockData;
   blockKey?: string;
   compact?: boolean;
@@ -97,13 +86,44 @@ export default function ChartBlock({
   timeSelection?: EChartProps['timeSelection'];
   scatterSelection?: EChartProps['scatterSelection'];
   onMark?: (rows: number[], shift: boolean) => void;
+  highlightedRows?: ReadonlySet<number>;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
-}) {
+}
+
+/** A saved reply needs no live configuration or data lookup to inspect its samples. */
+export default function ChartBlock(props: ChartBlockProps) {
+  const { timezone, exportMeta } = usePageRenderContext();
+  return props.frozen
+    ? <ChartContent {...props} timezone={timezone || exportMeta?.timezone || 'UTC'} />
+    : <SiteChart {...props} />;
+}
+
+function SiteChart(props: ChartBlockProps) {
+  const { timezone } = usePageRenderContext();
+  const site = useTimezone();
+  return <ChartContent {...props} timezone={timezone || site} />;
+}
+
+function ChartContent({
+  frozen,
+  timezone,
+  data,
+  blockKey,
+  compact,
+  pickable = false,
+  timeSelection,
+  scatterSelection,
+  onMark,
+  highlightedRows,
+  viewMode,
+  onViewModeChange,
+  hideToolbar = false,
+}: ChartBlockProps & { timezone?: string }) {
   const { t } = useTranslation('reports');
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
-  const { timezone: pageTz, eventLinks, selectedEvent, reading, staticMode, exportMeta } = usePageRenderContext();
+  const { eventLinks, selectedEvent, reading, staticMode, exportMeta } = usePageRenderContext();
   const instance = useId();
   const pick = useChartPick('report:' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
@@ -111,8 +131,6 @@ export default function ChartBlock({
   const timeline = linkedEvent ?? events[0]?.[0];
   const colorMode = useColorMode();
   const palette = usePaletteKey();
-  const siteTz = useTimezone();
-  const timezone = pageTz || siteTz;
   const multipleDays = events.length > 1 && events.some(([event]) => dayKey(event.at, timezone) !== dayKey(events[0][0].at, timezone));
   const pendingEvent = useRef<(() => void) | undefined>(undefined);
   const [localTable, setLocalTable] = useState(false);
@@ -169,8 +187,23 @@ export default function ChartBlock({
       labels: compileLabels,
       selectedAt: linkedEvent?.at,
     });
+    // A pie may be rendered as a stacked bar or a collapsed ranking. Reuse
+    // the click mapping so the highlight follows its original source rows.
+    const sourceRows = option?.sourceRows;
+    const series = option?.option.series;
+    if (highlightedRows?.size && sourceRows && Array.isArray(series)) {
+      series.forEach((s, i) => {
+        if (!Array.isArray(s.data)) return;
+        s.data = s.data.map((raw: unknown, j: number) => {
+          if (!sourceRows(i, j).some(row => highlightedRows.has(row))) return raw;
+          const mark = raw && typeof raw === 'object' ? raw : { value: raw };
+          const style = 'itemStyle' in mark && typeof mark.itemStyle === 'object' ? mark.itemStyle : {};
+          return { ...mark, itemStyle: { ...style, borderColor: rt.colors.text, borderWidth: 2 } };
+        });
+      });
+    }
     return { compiled: option, lineVisuals: visuals, theme: rt };
-  }, [colorMode, palette, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent]);
+  }, [colorMode, palette, compact, compileLabels, data, hiddenSeries, isTimeSeries, narrow, width, resolveSliceLabel, timezone, linkedEvent, highlightedRows]);
 
   const mergedTimeSelection = useMemo(
     () => (timeSelection && compiled ? { ...timeSelection, categories: compiled.timeCategories } : undefined),
@@ -186,6 +219,7 @@ export default function ChartBlock({
   );
 
   if (!compiled) {
+    if (frozen && showTable) return <ChartDataTable data={data} timezone={timezone} />;
     return <p className="m-0 text-xs text-dim">{t('blocks.missingData')}</p>;
   }
 
@@ -204,7 +238,7 @@ export default function ChartBlock({
     });
   };
 
-  const exploreUrl = !reading && safeExploreUrl(data.explore_url);
+  const exploreUrl = !frozen && !reading && safeExploreUrl(data.explore_url);
 
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;
@@ -221,8 +255,16 @@ export default function ChartBlock({
     type: 'button' as const,
     onClick: (e: React.MouseEvent) => selection?.timeSelection?.onSelect(summaryWindow[0], summaryWindow[1], e.shiftKey),
   } : undefined;
-  const showInteractiveLegend =
-    isTimeSeries && lineVisuals.length > 0 && !compiled.usesEndLabel && !degraded;
+  const filterable = frozen && lineVisuals.length > 1 && (!degraded || degraded.shape === 'sparse');
+  const showInteractiveLegend = filterable || (!showTable && isTimeSeries && lineVisuals.length > 0 && !compiled.usesEndLabel && !degraded);
+  // Filtering keeps the compiler's disambiguated names and the original snapshot intact.
+  const tableData = filterable && showTable ? {
+    ...data,
+    series: data.series?.flatMap((series, index) => {
+      const label = lineVisuals[index].name;
+      return hiddenSeries.has(label) ? [] : [{ ...series, label }];
+    }),
+  } : data;
 
   return (
     <div ref={hostRef} className="flex flex-col gap-2" onContextMenu={e => {
@@ -306,7 +348,7 @@ export default function ChartBlock({
       )}
 
       {showTable ? (
-        <ChartDataTable data={data} timezone={timezone} />
+        <ChartDataTable data={tableData} timezone={timezone} />
       ) : degraded?.shape === 'empty' ? (
         <div className="flex min-h-[48px] items-center text-xs text-dim">
           <span>{degraded.headline}</span>
@@ -339,47 +381,48 @@ export default function ChartBlock({
           {degraded?.shape === 'sparse' && (
             <p className="m-0 text-xs text-dim">{degraded.headline}</p>
           )}
-          {showInteractiveLegend && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-1.5 text-xs">
-              {lineVisuals.map(vis => {
-                const isHidden = hiddenSeries.has(vis.name);
-                const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
-                return (
-                  <button
-                    key={vis.name}
-                    type="button"
-                    aria-pressed={!isHidden}
-                    onClick={() => toggleSeries(vis.name)}
-                    className={cx(
-                      'motion-fast inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded px-1.5 text-left transition-colors hover:bg-panel-2 pointer-coarse:min-h-9',
-                      isHidden && 'text-dim',
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className="inline-block h-0.5 w-3 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: vis.dash === 'solid' ? vis.color : 'transparent',
-                        borderTop: vis.dash !== 'solid' ? `2px ${vis.dash} ${vis.color}` : undefined,
-                      }}
-                    />
-                    <span className={cx('truncate', isHidden ? 'line-through' : 'text-muted')}>
-                      {vis.name}
-                    </span>
-                    {vis.lastValue !== null && (
-                      <span className={cx('shrink-0 font-semibold tabular-nums', !isHidden && 'text-fg')}>
-                        {formatMetricValue(vis.lastValue, vis.unit)}
-                      </span>
-                    )}
-                    {unitTag && vis.lastValue === null && (
-                      <span className="shrink-0 text-xs text-muted">{unitTag}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </>
+      )}
+      {showInteractiveLegend && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-1.5 text-xs">
+          {lineVisuals.map(vis => {
+            const isHidden = hiddenSeries.has(vis.name);
+            const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
+            return (
+              <button
+                key={vis.name}
+                type="button"
+                aria-pressed={!isHidden}
+                disabled={filterable && !isHidden && hiddenSeries.size === lineVisuals.length - 1}
+                onClick={() => toggleSeries(vis.name)}
+                className={cx(
+                  'motion-fast inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded px-1.5 text-left transition-colors hover:bg-panel-2 pointer-coarse:min-h-9',
+                  isHidden && 'text-dim',
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="inline-block h-0.5 w-3 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: vis.dash === 'solid' ? vis.color : 'transparent',
+                    borderTop: vis.dash !== 'solid' ? `2px ${vis.dash} ${vis.color}` : undefined,
+                  }}
+                />
+                <span className={cx('truncate', isHidden ? 'line-through' : 'text-muted')}>
+                  {vis.name}
+                </span>
+                {vis.lastValue !== null && (
+                  <span className={cx('shrink-0 font-semibold tabular-nums', !isHidden && 'text-fg')}>
+                    {formatMetricValue(vis.lastValue, vis.unit)}
+                  </span>
+                )}
+                {unitTag && vis.lastValue === null && (
+                  <span className="shrink-0 text-xs text-muted">{unitTag}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       )}
     </div>
   );

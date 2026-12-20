@@ -177,6 +177,7 @@ function BlockBody({
   preview,
   staticMode,
   chartMode,
+  frozen,
   onChartModeChange,
 }: {
   block: ResolvedBlock;
@@ -184,6 +185,7 @@ function BlockBody({
   preview?: boolean;
   staticMode?: boolean;
   chartMode?: 'chart' | 'table';
+  frozen?: boolean;
   onChartModeChange?: (mode: 'chart' | 'table') => void;
 }) {
   const { t } = useTranslation('reports');
@@ -238,6 +240,7 @@ function BlockBody({
           blockKey={block.key}
           compact={compact}
           viewMode={chartMode}
+          frozen={frozen}
           onViewModeChange={onChartModeChange}
           hideToolbar
           preview={preview}
@@ -694,7 +697,17 @@ export function PageBlockCard({
     );
   }
   const folded = Boolean(block.fold) && !staticMode;
-  const showChartToggle = block.type === 'chart' && !folded && !preview && !staticMode;
+  const frozen = block.type === 'chart' && block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const showChartToggle = block.type === 'chart' && !frozen && !folded && !preview && !staticMode;
+  const replay = frozen && block.data != null && !preview && !staticMode && (
+    <span data-export-hide="" className="inline-flex shrink-0 items-center gap-1 text-xs text-muted print:hidden">
+      <span title={formatAbsDateTime(frozen.meta?.captured_at, timezone)}>{t('chart.snapshot')}</span>
+      <IconButton label={t(chartMode === 'table' ? 'chart.showChart' : 'chart.showTable')} aria-pressed={chartMode === 'table'}
+        onClick={() => setChartMode(chartMode === 'table' ? 'chart' : 'table')}>
+        {chartMode === 'table' ? <BarChart3 size={14} aria-hidden /> : <TableIcon size={14} aria-hidden />}
+      </IconButton>
+    </span>
+  );
   const chart = block.type === 'chart' || block.type === 'sparkline' ? block.data as ChartBlockData | undefined : undefined;
   // Only the primary series identifies the cited query. Other refs may supply thresholds or events.
   const queryRef = investigation && chart && block.refs?.[0]?.replace(/^prom:/, '');
@@ -708,7 +721,7 @@ export function PageBlockCard({
     </span>
   );
   const coverageHint = chart?.coverage && <ChartCoverageHint data={chart} staticMode={staticMode || preview} />;
-  const exploreUrl = block.type === 'chart' && !reading && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
+  const exploreUrl = block.type === 'chart' && !frozen && !reading && !preview && !staticMode ? safeExploreUrl(chart?.explore_url) : null;
 
   return (
     <section
@@ -755,15 +768,17 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
-              {(coverageHint || exploreUrl || chartEvidence) && (
+              {(replay || coverageHint || exploreUrl || chartEvidence) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
                   {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
                   {recordLink}
+                  {replay}
                   {coverageHint}
                   {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
                 </div>
               )}
-              <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
+              <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode}
+                frozen={!!frozen} chartMode={chartMode} onChartModeChange={setChartMode} />
             </div>
           </Expand>
         </>
@@ -792,6 +807,7 @@ export function PageBlockCard({
               )
             )}
             {recordLink}
+            {replay}
             {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
             {!reading && !preview && !staticMode && (
               <PanelMoreMenu
@@ -822,6 +838,7 @@ export function PageBlockCard({
                 compact={compact}
                 preview={preview}
                 staticMode={staticMode}
+                frozen={!!frozen}
                 chartMode={chartMode}
                 onChartModeChange={setChartMode}
               />

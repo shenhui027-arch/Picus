@@ -1032,6 +1032,7 @@
     "pieAria": "分佈佔比圖",
     "heatmapAria": "熱力圖",
     "scatterAria": "散點分佈圖",
+    "snapshot": "對話快照",
     "showChart": "切回圖表",
     "showTable": "檢視資料表",
     "openInGrafana": "在 Grafana 中開啟",

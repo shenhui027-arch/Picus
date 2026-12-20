@@ -18,6 +18,10 @@ type RangeSeries struct {
 	Points [][2]any          `json:"points"`
 }
 
+// ErrSensitiveSnapshot must abort the entire panel, even when another query succeeded.
+// The panel itself contains the original query and cannot safely be published.
+var ErrSensitiveSnapshot = errors.New("指标查询或标签含敏感内容，请去掉敏感条件或聚合去掉敏感标签")
+
 // SnapshotReader reads one absolute window from the source pinned for this presentation.
 // Only fixed messages can leave this boundary. In particular, source URLs, warnings and
 // upstream error bodies can all carry credentials.
@@ -40,7 +44,7 @@ func (m *Module) SnapshotReader(user auth.User) (SnapshotReader, error) {
 	}
 	return func(ctx context.Context, query string, start, end int64, seriesLimit int) ([]RangeSeries, error) {
 		if _, count := redact.String(query); count > 0 || sensitive(query) {
-			return nil, errors.New("查询含敏感内容，请去掉敏感条件")
+			return nil, ErrSensitiveSnapshot
 		}
 		tr := timeRange{time.Unix(start, 0), time.Unix(end, 0)}
 		step := defaultStep(tr.seconds())
@@ -79,12 +83,12 @@ func (m *Module) SnapshotReader(user auth.User) (SnapshotReader, error) {
 			}
 			for name, value := range item.Labels {
 				if sensitive(name) || sensitive(value) {
-					return nil, errors.New("指标标签含数据源敏感内容，请用聚合去掉该标签")
+					return nil, ErrSensitiveSnapshot
 				}
 			}
 			labels, _ := json.Marshal(item.Labels)
 			if _, count := redact.String(string(labels)); count > 0 {
-				return nil, errors.New("指标标签含敏感内容，请用聚合去掉该标签")
+				return nil, ErrSensitiveSnapshot
 			}
 			items = append(items, item)
 		}

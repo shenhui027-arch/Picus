@@ -25,7 +25,7 @@ export function useFigureSelection(componentId: string, label: string, field?: F
   const range = ranges.at(-1);
   const base = source && messageId ? { ...source, message_id: messageId } : undefined;
   function clear() {
-    for (const { ref } of own) onSelect?.(null, ref);
+    if (own.length) onSelect?.(null, own.map(item => item.ref));
   }
   function setIndices(next: number[], detail?: string) {
     if (!base || !field || !onSelect || next.length > tableSelectionLimit) return;
@@ -47,8 +47,7 @@ export function useFigureSelection(componentId: string, label: string, field?: F
     if (!base || !onSelect) return;
     if (index === undefined || !field) {
       if (full) return clear();
-      clear();
-      onSelect({ ref: { ...base, kind: 'component' }, label });
+      onSelect({ ref: { ...base, kind: 'component' }, label }, own.map(item => item.ref));
       return;
     }
     const start = anchor.current;

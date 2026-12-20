@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect, useState } from 'react';
 import type { FollowupRef, FollowupSelection } from './followup';
 import type { LayoutMode } from './surface';
 
@@ -7,11 +7,13 @@ export const LayoutContext = createContext<ReadonlyMap<string, LayoutMode>>(new 
 /** What an interface needs from the reply it is in. */
 export interface A2uiReply {
   timezone?: string;
+  /** Stable even while a streamed reply is not yet selectable. */
+  viewId?: number;
   historical?: boolean;
   /** A selection edits the draft, even on historical replies. It never dispatches an action. */
   messageId?: number;
   selections?: FollowupSelection[];
-  onSelect?: (selection: FollowupSelection | null, replace?: FollowupRef) => void;
+  onSelect?: (selection: FollowupSelection | null, replace?: FollowupRef | FollowupRef[]) => void;
   /** Only the latest reply can send a UI action. */
   onAction?: (content: string) => void;
 }
@@ -19,3 +21,16 @@ export interface A2uiReply {
 export const A2uiReplyContext = createContext<A2uiReply>({});
 
 export const useA2uiReply = () => useContext(A2uiReplyContext);
+
+/** Only local display preferences survive a new processor. Never store evidence or draft references here. */
+export type PanelViews = Map<string, Map<string, unknown>>;
+export const PanelViewContext = createContext<PanelViews | undefined>(undefined);
+
+export function usePanelState<T>(componentId: string, field: string, initial: T) {
+  const views = useContext(PanelViewContext);
+  const view = views?.get(componentId);
+  const state = useState<T>(() => view?.has(field) ? view.get(field) as T : initial);
+  const [value] = state;
+  useLayoutEffect(() => { view?.set(field, value); }, [view, field, value]);
+  return state;
+}

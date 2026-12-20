@@ -25,7 +25,7 @@ function Frame({ children, live, title, choice, list }: {
 }) {
   const { t } = useTranslation('assistant');
   return (
-    <div {...(choice && figureTarget(choice, undefined, true))} {...list?.frame} className="@container flex min-w-0 flex-col gap-2.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <div {...(choice && figureTarget(choice, undefined, true))} {...list?.frame} className="@container flex min-w-0 flex-col gap-2.5 picus-a2ui-card px-3 py-2.5">
       {(title || live) && (
         <div className="flex items-center gap-2">
           {title && <span className="min-w-0 text-[13px] font-medium text-fg">{title}</span>}

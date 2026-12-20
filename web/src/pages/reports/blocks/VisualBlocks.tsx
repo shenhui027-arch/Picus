@@ -1446,6 +1446,7 @@ export function ChartBlock({
   blockKey,
   compact,
   viewMode,
+  frozen,
   onViewModeChange,
   hideToolbar,
   preview,
@@ -1455,6 +1456,7 @@ export function ChartBlock({
   blockKey?: string;
   compact?: boolean;
   viewMode?: 'chart' | 'table';
+  frozen?: boolean;
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
   preview?: boolean;
@@ -1478,6 +1480,7 @@ export function ChartBlock({
     >
       <LazyChartBlock
         pickable
+        frozen={frozen}
         data={data}
         blockKey={blockKey}
         compact={compact}

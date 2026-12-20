@@ -11,14 +11,20 @@ const A2uiBlock = lazy(() => import('./A2uiBlock'));
 export const isShowUi = (step: Pick<Step, 'kind' | 'name' | 'status'>) => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'ok';
 
 /** The interfaces a reply showed, in the order it showed them. */
-export function ShownUi({ steps }: { steps: Step[] | undefined }) {
+export function ShownUi({ steps, live }: { steps: Step[] | undefined; live?: boolean }) {
   const shown = useMemo(() => (steps ?? []).filter(isShowUi), [steps]);
-  if (!shown.length) return null;
+  // Never feed unfinished arguments into the catalog. Keep validated siblings mounted
+  // while a subsequent tool call builds its own panel or replaces an existing one.
+  const pending = live && steps?.some(step => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'running');
+  if (!shown.length) return pending ? <A2uiPlaceholder /> : null;
   return (
-    <ErrorBoundary fallback={retry => <A2uiFallback args={uiArgs(shown[0].arguments) ?? { components: [] }} retry={retry} />}>
-      <Suspense fallback={<A2uiPlaceholder />}>
-        <A2uiBlock steps={shown} />
-      </Suspense>
-    </ErrorBoundary>
+    <>
+      <ErrorBoundary fallback={retry => <A2uiFallback args={uiArgs(shown[0].arguments) ?? { components: [] }} retry={retry} />}>
+        <Suspense fallback={<A2uiPlaceholder />}>
+          <A2uiBlock steps={shown} />
+        </Suspense>
+      </ErrorBoundary>
+      {pending && <A2uiPlaceholder />}
+    </>
   );
 }

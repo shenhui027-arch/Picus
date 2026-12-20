@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { expect, it } from 'vitest';
 import { TooltipProvider } from '../../../ui';
+import { FailureContext, readSnapshot, SnapshotSlot } from './evidence';
+import { uiArgs } from './format';
 import { ChartView } from './ChartView';
 import { sampleRange, sampleTimes, selectedSpans } from './chartRange';
 import { SourceContext, useSource } from './source';
@@ -147,4 +149,28 @@ it('exposes the same two-decimal sample and ordinal to keyboard readers', async 
   );
   expect(html).toContain('aria-valuetext="#2 · 29.01%"');
   expect(html).toContain('aria-label="CPU"');
+});
+
+it('isolates a failed, renamed chart instead of selecting or displaying a conflicting payload', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
+  const args = uiArgs({ components: [{ id: 'a-b', query: 'up' }], presentation: {
+    version: 1, failures: { 'a-b': 'unit_conflict' }, snapshots: { 'a-b': {
+      source: 'test', start: 0, end: 3600, query: 'up', items: [{ labels: {}, points: [[1000, 1]] }],
+    } },
+  } })!;
+  expect(readSnapshot(args, args.components[0])).toBeUndefined();
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <SourceContext.Provider value={{ stepId: 1, originals: new Map([['_picus_0', 'a-b']]) }}>
+        <FailureContext.Provider value={args.presentation?.failures}>
+          <SnapshotSlot id="_picus_0"><button>stale</button></SnapshotSlot>
+          <SnapshotSlot id="other">healthy</SnapshotSlot>
+        </FailureContext.Provider>
+      </SourceContext.Provider>
+    </I18nextProvider>,
+  );
+  expect(html).toContain('unit_conflict');
+  expect(html).not.toContain('stale');
+  expect(html).toContain('healthy');
 });

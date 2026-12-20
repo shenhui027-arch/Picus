@@ -106,6 +106,10 @@
   },
   "investigatingNote": "调查进行中…",
   "progress": {
+    "runChanged": "调查已切换到新一轮。",
+    "loadedEvidence": "已加载的调查证据",
+    "noEvidence": "已加载的步骤中暂无可用证据。",
+    "noSummary": "暂无摘要",
     "runningStep": "正在执行：{{name}}",
     "noCalls": "暂无工具调用记录。",
     "completedSteps": "{{count}} 步已结束",
