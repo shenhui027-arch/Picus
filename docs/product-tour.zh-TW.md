@@ -31,6 +31,8 @@
 
 ![服務拓撲](images/zh-TW/topology.png)
 
+[查看分層架構圖](images/zh-TW/layers.png)
+
 ## 服務詳情
 
 在相同時間範圍內比較吞吐量、錯誤、延遲百分位與 Apdex。切換到端點或執行個體，進一步縮小範圍。
@@ -67,4 +69,4 @@
 
 ![工作流程](images/zh-TW/workflows.png)
 
-[Picus](../README.zh-TW.md) · [支援的元件](components.zh-TW.md)
+[Picus](../README.zh-TW.md) · [支援的元件](components.zh-TW.md) · [查看登入頁](images/zh-TW/login.png)
