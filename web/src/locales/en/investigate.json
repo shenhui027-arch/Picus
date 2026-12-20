@@ -321,6 +321,7 @@
     "no_fault_unobserved": "Judged as no fault without citing metrics, logs or traces that returned data in this run (a log overview not read in full, or a result with an ambiguous scope, does not count)",
     "root_cause_references_only": "The root cause rests only on the knowledge base or code, not on anything observed in this run",
     "root_cause_not_found_only": "The root cause rests only on lookups that found no such object, with no tool result that observed the fault",
+    "root_cause_unobserved": "The root cause lacks a valid observation of the target during this investigation",
     "baseline_unobserved": "The baseline history is too short, and the root cause has no observation beyond the candidates",
     "scope_unobserved": "The same service name spans several scopes, and the root cause has no observation in the target scope",
     "no_tool_calls": "No tool call has succeeded yet",

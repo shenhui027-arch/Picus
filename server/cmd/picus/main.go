@@ -426,12 +426,8 @@ func run(log *slog.Logger, path string) error {
 	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
 		LogWarnLines: int64(cfg.Agent.Verdicts.LogWarnLines), TraceErrors: cfg.Agent.Verdicts.TraceErrors})
-	skillToolNames := make([]string, 0, len(builtinTools))
-	for _, tool := range builtinTools {
-		skillToolNames = append(skillToolNames, tool.Name)
-	}
 	skillsModule := skills.New(pool, log, skills.Options{
-		Dirs: skillDirs(cfg), Tools: skillToolNames, Hosts: devicesModule,
+		Dirs: skillDirs(cfg), Tools: agenttools.SkillToolNames(builtinTools), Hosts: devicesModule,
 		ToolsEnabled: cfg.Skills.Tools.Enabled, MaxToolCalls: cfg.Skills.Tools.MaxCallsPerRun,
 		DisableDiagnostic: !cfg.Skills.Tools.Diagnostic,
 	})

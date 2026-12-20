@@ -27,8 +27,7 @@ import (
 // The rule baseline goes through the whole pipeline on simulated questions: the prefetch, the real
 // tools against the stand-ins, submit_report and its check, the score.
 func TestSimulatedPipeline(t *testing.T) {
-	// What the algorithm ranks first decides, so the verdicts are fixed: the simulation is the same
-	// every time.
+	// A ranking alone is no observation, even when the algorithm was right.
 	for _, tc := range []struct {
 		class     string
 		seed      int64
@@ -36,9 +35,9 @@ func TestSimulatedPipeline(t *testing.T) {
 		top       string
 		agreement string
 	}{
-		{"c01", 6, VerdictHit, "mysql-ledger", AgreeSame},
-		{"c06", 15, VerdictMiss, "open-api", AgreeSame}, // the algorithm ranks the alert's own service first
-		{"c26", 6, VerdictNoFaultGap, "", AgreeNoTop},   // the baseline reports an evidence gap
+		{"c01", 6, VerdictMiss, "mysql-ledger", AgreeAlgoRight},
+		{"c06", 15, VerdictMiss, "open-api", AgreeBothWrong}, // the algorithm ranks the alert's own service first
+		{"c26", 6, VerdictNoFaultGap, "", AgreeNoTop},        // the baseline reports an evidence gap
 	} {
 		s, _, err := Simulate(tc.class, tc.seed, SimEnd)
 		if err != nil {
@@ -69,9 +68,11 @@ func TestSimulatedPipeline(t *testing.T) {
 		if sc.Verdict != tc.verdict || sc.AlgoTop != tc.top || sc.Agreement != tc.agreement {
 			t.Fatalf("%s: %+v", s.Name, sc)
 		}
-		// It cites only the ranking, which supports nothing.
-		if sc.Conclusion == "root_cause" && (!sc.EvidenceValid || sc.EvidenceSupports) {
-			t.Fatalf("%s: the baseline adopts the first candidate with valid citations: %+v", s.Name, sc)
+		if tc.top != "" && (sc.Conclusion != "inconclusive" || sc.AlgoTopHit != (tc.class == "c01") ||
+			!slices.ContainsFunc(steps, func(step agent.Step) bool {
+				return step.Name == investigate.SubmitName && step.Status == agent.StepError
+			})) {
+			t.Fatalf("%s: ranking-only draft must be refused, while retaining the algorithm score: %+v", s.Name, sc)
 		}
 	}
 }
@@ -335,6 +336,38 @@ func TestSimulatedSiteHasNothingElse(t *testing.T) {
 				t.Errorf("%s failed inside: %v", name, err)
 			}
 		}
+	}
+}
+
+func TestReplayInvestigationAllowances(t *testing.T) {
+	s := recorded()
+	for name, args := range map[string]string{
+		"get_tcp_info":   `{"host":"a","remote":"192.0.2.4:80"}`,
+		"get_disk_usage": `{"host":"a","mountpoint":"/"}`,
+	} {
+		s.Calls = append(s.Calls, Call{Tool: name, Args: json.RawMessage(args), Content: "snapshot"})
+	}
+	for range 2 {
+		env := replayEnvironment(s, func() time.Time { return s.Now }, agenttools.Verdicts{}, new(atomic.Bool))
+		for _, c := range s.Calls[len(s.Calls)-2:] {
+			i := slices.IndexFunc(env.tools, func(t agent.Tool) bool { return t.Name == c.Tool })
+			if i < 0 {
+				t.Fatalf("missing %s", c.Tool)
+			}
+			run := env.tools[i].Run
+			if _, err := run(t.Context(), auth.User{}, json.RawMessage(`{}`)); err == nil {
+				t.Fatalf("%s accepted invalid arguments", c.Tool)
+			}
+			for range 3 {
+				if res, err := run(t.Context(), auth.User{}, c.Args); err != nil || res.Content != c.Content {
+					t.Fatalf("%s recorded call: %v %+v", c.Tool, err, res)
+				}
+			}
+			if _, err := run(t.Context(), auth.User{}, c.Args); err == nil || len(env.unrecorded()) != 0 {
+				t.Fatalf("%s bypassed its limit or counted rejected arguments as missing", c.Tool)
+			}
+		}
+		env.close()
 	}
 }
 

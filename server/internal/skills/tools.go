@@ -69,7 +69,7 @@ func (c catalog) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	// call is answered under the tool's real description, and any other call is told why not.
 	if len(tools) != 0 && slices.ContainsFunc(slices.Collect(maps.Values(c.skills)), func(e entry) bool { return len(e.Tools) != 0 || len(catalogTools(e, true)) != 0 }) {
 		tools = append(tools, runSkillToolDefinition(tools[0].Resident, func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
-			return agent.ToolResult{}, &agent.UserError{Message: "不适用：这次运行没有接入主机，不能执行技能工具。请用指标和日志继续。"}
+			return agent.ToolResult{}, &agent.UserError{Message: "不适用：这次运行没有接入主机，不能执行技能工具。其他只读工具的可用性请分别核实。"}
 		}))
 	}
 	return tools, note, nil

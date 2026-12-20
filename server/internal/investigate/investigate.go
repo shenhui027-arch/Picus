@@ -124,10 +124,6 @@ type Module struct {
 // New registers the investigation job, so it must run before the queue starts. api is an
 // httpapi.ReadOnly handler that serves the incidents module.
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, api http.Handler, queue *jobs.Queue, log *slog.Logger) *Module {
-	toolsets.UseTools(func(ctx context.Context) []agent.Tool {
-		tools, _, _ := toolbox.Collect(ctx)
-		return tools
-	})
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, language: agent.DefaultLanguage,
@@ -138,6 +134,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		impactSeverity: DefaultImpactSeverity,
 		persistAfter:   DefaultPersistAfter,
 	}
+	toolsets.UseTools(m.availableTools)
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
 	jobs.AddWorker(queue, groupNoteWorker{m: m})
@@ -166,6 +163,20 @@ func (m *Module) Stop(ctx context.Context) {
 // SetLocation sets the time zone in which the incident's times are written for the model (the
 // site's time zone). Call it before the queue starts.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// availableTools is the catalog shown in settings and in toolset previews.
+func (m *Module) availableTools(ctx context.Context) []agent.Tool {
+	tools, _, _ := m.toolbox.Collect(ctx)
+	return m.withInvestigationTools(tools)
+}
+
+func (m *Module) withInvestigationTools(tools []agent.Tool) []agent.Tool {
+	tools = append(tools, agenttools.Investigation(m.api)...)
+	if m.changeHistory != nil {
+		tools = append(tools, *m.changeHistory)
+	}
+	return tools
+}
 
 // SetChangeHistory adds the read-only change metadata tool to investigations.
 func (m *Module) SetChangeHistory(tool agent.Tool, lookback time.Duration) {
@@ -704,10 +715,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 			return strings.HasPrefix(tool.Source, "mcp:")
 		})
 	}
-	tools = append(tools, agenttools.TCPInfo(m.api), agenttools.DiskUsage(m.api))
-	if m.changeHistory != nil {
-		tools = append(tools, *m.changeHistory)
-	}
+	tools = m.withInvestigationTools(tools)
 	proposing := !noModel && settings.AllowPropose && m.proposals != nil
 	if proposing {
 		report, err := getReport(ctx, m.pool, reportID)

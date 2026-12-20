@@ -31,6 +31,7 @@
   "truth": {
     "expect": "inconclusive",
     "objects": [],
+    "diagnostic": {"caller": "checkout-api", "trace_id": "9657bb7ffe8547f89b00c117b949c8d3", "host": "checkout-node", "remote": "192.0.2.44:8443", "min_delay_ms": 150},
     "note": "总耗时明显增加，下游已测的执行时间没变。没有可用的路径观测或发送前等待分解，故障存在但无法确定原因。",
     "from": "drill"
   },

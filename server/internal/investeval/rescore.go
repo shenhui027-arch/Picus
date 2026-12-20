@@ -29,6 +29,11 @@ func Rescore(o Outcome) Outcome {
 		sc.Stop, sc.Timeline = old.Stop, old.Timeline
 		sc.EvidenceValid, sc.EvidenceSupports, sc.EvidenceUnknown = old.EvidenceValid, old.EvidenceSupports, true
 		sc.CausalEvidenceVerified = old.CausalEvidenceVerified
+		if old.Process != nil {
+			process := *old.Process
+			process.AnswerVerdict = sc.Verdict
+			sc.Process = &process
+		}
 		sc.AlgoVerdict, sc.AlgoTop, sc.ReportAgreement = old.AlgoVerdict, old.AlgoTop, r.Report.Agreement
 		if sc.AlgoTop == "" && r.Report.TopObject != "" {
 			sc.AlgoTop = r.Report.TopObject

@@ -314,6 +314,7 @@
     "no_fault_unobserved": "判為沒有故障，但沒有引用本次實際取到資料的指標、日誌或呼叫鏈結果（沒有讀全的日誌概覽、作用域有歧義的結果不算）",
     "root_cause_references_only": "根因的依據只有知識庫或程式碼，沒有本次的觀測結果",
     "root_cause_not_found_only": "根因的依據只有「平台裡查不到物件」的結果，沒有實際觀測到故障的工具結果",
+    "root_cause_unobserved": "根因缺少本次調查中對目標狀態的有效觀測",
     "baseline_unobserved": "基線歷史不足，根因缺少候選之外的觀測依據",
     "scope_unobserved": "同名服務落在多個作用域，根因缺少按目標作用域取得的觀測依據",
     "no_tool_calls": "還沒有成功的工具呼叫",

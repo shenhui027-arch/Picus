@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,35 @@ func BuiltinWith(api http.Handler, topology Topology, now func() time.Time, verd
 		t.getRestarts(),
 		t.getHostSecurity(),
 	}
+}
+
+// Investigation creates the investigation-only tools once per run. The coordinator and
+// its specialists share the returned tools, including each tool's own call allowance.
+func Investigation(api http.Handler) []agent.Tool {
+	return investigationTools(api, nil)
+}
+
+type replayAnswer = func(string) func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)
+
+// InvestigationReplay substitutes recorded answers only after validation and rate limiting.
+func InvestigationReplay(answer replayAnswer) []agent.Tool {
+	return investigationTools(nil, answer)
+}
+
+func investigationTools(api http.Handler, replay replayAnswer) []agent.Tool {
+	t := &toolset{api: api}
+	return []agent.Tool{t.tcpInfo(replay), t.diskUsage(replay)}
+}
+
+// SkillToolNames lists valid platform references for skill metadata. A skill's suggestions
+// do not grant access to investigation tools in other kinds of runs.
+func SkillToolNames(builtin []agent.Tool) []string {
+	tools := slices.Concat(builtin, Investigation(nil))
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	return names
 }
 
 type toolset struct {

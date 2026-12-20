@@ -237,8 +237,17 @@ func TestOpeningServerRTTEvidenceMatchesPeer(t *testing.T) {
 			req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, "", fault)})
 			model := llmtest.NewFunc(func(_ int, _ llm.Request) llmtest.Step { return gapsOnly("api") })
 			req.Model = model
-			if _, err := agent.NewMemory(nil).Run(t.Context(), req); err != nil {
+			engine := agent.NewMemory(nil)
+			res, err := engine.Run(t.Context(), req)
+			if err != nil {
 				t.Fatal(err)
+			}
+			steps, err := engine.Steps(t.Context(), res.RunID)
+			if err != nil || len(steps) == 0 || steps[0].Name != TransportCheckName {
+				t.Fatalf("transport steps = %+v, err = %v", steps, err)
+			}
+			if observes(steps[0]) != (tc.basis == "link_history") {
+				t.Fatalf("observation disagrees with %s: %+v", tc.basis, steps[0])
 			}
 			if queried.Host != target.Host || queried.LocalPort != target.LocalPort || queried.PeerIP != tc.peer || queried.Remote != "" ||
 				queried.PeerUnverified != tc.unverified ||
@@ -467,10 +476,56 @@ func TestTransportLiveSampleIsOnlyCorroboration(t *testing.T) {
 			want = "历史不足"
 		}
 		if out.Content != output || !strings.Contains(out.Summary, want) ||
-			!strings.HasPrefix(out.Conclusion, out.Summary+"。\n当场采样 RTT 中位 75.000 ms") ||
+			!strings.Contains(out.Conclusion, "。\n当场采样 RTT 中位 75.000 ms") ||
 			!strings.Contains(out.Conclusion, "同机其他连接 RTT 中位 2.000 ms（旁证）") {
 			t.Fatalf("with history %v: %+v", withHistory, out)
 		}
+		step := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: TransportCheckName, Ref: "E1",
+			Observation: out.Observation, Summary: out.Summary, Span: out.Span, FullResult: out.Content, Result: out.Conclusion}
+		if observes(step) != withHistory {
+			t.Fatalf("with history %v: observation = %q", withHistory, out.Observation)
+		}
+		report := settleFinal(agent.Result{Status: agent.StatusCompleted}, []agent.Step{step})
+		if withHistory {
+			if len(report.gaps) != 0 {
+				t.Fatalf("unexpected historical gap: %v", report.gaps)
+			}
+		} else if out.Observation != ObservationTransportSnapshot || len(report.gaps) != 1 ||
+			!strings.Contains(report.gaps[0], "历史不足") || strings.Contains(report.gaps[0], "75.000 ms") ||
+			len(report.evidence) != 1 || !strings.Contains(report.evidence[0].Finding, "75.000 ms") {
+			t.Fatalf("snapshot and historical gap: %+v", report)
+		}
+	}
+}
+
+func TestCompressedOpeningKeepsLiveTransportAndHistoryGap(t *testing.T) {
+	fault := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	inc := incidents.Incident{Service: "api", Title: "请求延迟", Status: incidents.StatusFiring}
+	m := &Module{
+		tcpTargets: func(context.Context, incidents.Incident) ([]topology.TCPSampleTarget, error) {
+			return []topology.TCPSampleTarget{{Host: "caller", Remote: "192.0.2.10:3306", Path: "api → db",
+				Container: strings.Repeat("a", 64), Reason: strings.Repeat("long reason ", 2400)}}, nil
+		},
+		tcpContainer: func(context.Context, topology.TCPSampleTarget) (edgeproto.TCPInfoSnapshot, error) {
+			return edgeproto.TCPInfoSnapshot{Matched: 1, Connections: []edgeproto.TCPInfoSample{{RTTUS: 75000}}}, nil
+		},
+	}
+	req := NewRequest(Setup{Incident: inc, TCPPrefetch: m.transportPrefetch(t.Context(), inc, "", fault)})
+	req.ContextWindow, req.Limits.MaxResultBytes = 32768, 50000
+	model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return gapsOnly("api") })
+	req.Model = model
+	engine := agent.NewMemory(nil)
+	res, err := engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := allText(model.Requests()[0])
+	if !strings.Contains(prompt, "缺链路历史") || !strings.Contains(prompt, "75.000 ms") || strings.Contains(prompt, strings.Repeat("long reason ", 30)) {
+		t.Fatalf("compressed opening lost snapshot or gap: %s", prompt)
+	}
+	steps, err := engine.Steps(t.Context(), res.RunID)
+	if err != nil || len(steps) == 0 || steps[0].Observation != ObservationTransportSnapshot || steps[0].Span != nil {
+		t.Fatalf("container snapshot misclassified: %+v, err = %v", steps, err)
 	}
 }
 
@@ -501,8 +556,8 @@ func TestTransportResultWithoutObservation(t *testing.T) {
 		{edgeproto.SkillToolResult{Output: `{"source":"ss","status":"ok","matched":1,"rtt_minus_host_ms":73}`}, "缺少 RTT 观测字段"},
 		{edgeproto.SkillToolResult{TimedOut: true}, "超时"},
 	} {
-		out := transportScriptObservation(tc.reply)
-		if !strings.HasPrefix(out, "当场取样缺口") || !strings.Contains(out, tc.want) {
+		out, sampled := transportScriptObservation(tc.reply)
+		if sampled || !strings.HasPrefix(out, "当场取样缺口") || !strings.Contains(out, tc.want) {
 			t.Errorf("transportScriptObservation(%+v) = %q, want gap containing %q", tc.reply, out, tc.want)
 		}
 	}

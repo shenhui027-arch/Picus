@@ -22,7 +22,7 @@ func TestBuiltinSkillReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := append(agenttools.Builtin(nil, nil, nil), skillDefs...)
-	tools = append(tools, agenttools.DiskUsage(nil), agenttools.TCPInfo(nil))
+	tools = append(tools, agenttools.Investigation(nil)...)
 	// Prefix also includes the tools contributed by the engine, such as read_result.
 	_, specs := agent.NewMemory(nil).Prefix(&agent.Request{Tools: tools, User: auth.User{Role: "viewer"}})
 	platform := make(map[string]bool, len(specs))

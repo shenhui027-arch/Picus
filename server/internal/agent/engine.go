@@ -381,12 +381,55 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 	return specs
 }
 
+// evidenceHint is only a suggestion. Leave time for the coordinator to act on it
+// and still submit, including when this response just crossed a closing threshold.
+func (r *run) evidenceHint(l *loop, submission json.RawMessage) string {
+	if r.req.EvidenceHint == nil || r.req.Kind != KindInvestigation || l.final == nil || l.textOnly ||
+		r.closing || r.closingTurn != 0 || r.tokenClosingDue() || r.turnClosingDue() {
+		return ""
+	}
+	hint := strings.TrimSpace(r.req.EvidenceHint(slices.Clone(r.steps), slices.Clone(submission)))
+	if hint == "" {
+		return ""
+	}
+	if llm.FixedPrefix(r.req.Model) {
+		parts := measure(l.system, r.specs(l), l.messages, l.prefetch)
+		if l.estimate(parts.total()+len(hint)) > r.contextWindow()*compressAbovePercent/100 {
+			return ""
+		}
+	}
+	r.req.EvidenceHint = nil // req is this run's copy
+	return hint
+}
+
+// A report sent with a query predates its result, even when the query came
+// first. Keep the original call order and IDs, but answer every submission in
+// this turn without checking it. A closing turn must be able to finish.
+func (r *run) mixedSubmission(l *loop, calls []llm.ToolCall) bool {
+	if len(calls) < 2 || r.req.Kind != KindInvestigation || l.final == nil || r.closing || r.closingTurn != 0 || r.tokenClosingDue() ||
+		!slices.ContainsFunc(calls, func(c llm.ToolCall) bool { return c.Name == l.final.Name }) {
+		return false
+	}
+	for _, call := range calls {
+		if call.Name == l.final.Name {
+			continue
+		}
+		tool := r.tools[call.Name]
+		if tool.ReadOnly && !tool.FilesApproval && tool.RunWithSteps == nil ||
+			call.Name == readResultToolName || call.Name == delegateToolName && len(l.specialists) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // loop runs one agent until it stops calling tools, its final tool passes its check, or the run has
 // to end. The system prompt stays the same for every turn of the loop; loading exposes additional
 // tools, and search_tools is offered while there are tools left to load.
 func (r *run) loop(l *loop) outcome {
 	lastText := ""
 	turnCalls := 0
+	previousRefs := r.refs
 	for {
 		if out, stopped := r.interrupted(l); stopped {
 			out.text = lastText
@@ -411,7 +454,11 @@ func (r *run) loop(l *loop) outcome {
 			return out
 		}
 		if turnCalls > 0 {
-			if reminder := l.repeatedTurn(turnCalls); reminder != "" {
+			reminder := l.repeatedTurn(turnCalls)
+			if r.refs > previousRefs {
+				reminder = joinPrompt(reminder, r.evidenceHint(l, nil))
+			}
+			if reminder != "" {
 				// A separate platform message keeps the reminder out of tool evidence, including read_result.
 				last := &l.messages[len(l.messages)-1]
 				if last.Role == llm.RoleUser && last.MidTurn {
@@ -423,6 +470,7 @@ func (r *run) loop(l *loop) outcome {
 		}
 		l.turnResults = l.turnResults[:0]
 		turnCalls = 0
+		previousRefs = r.refs
 		specs := r.specs(l)
 		if l.textOnly {
 			specs = nil
@@ -536,6 +584,8 @@ func (r *run) loop(l *loop) outcome {
 			}
 			continue
 		}
+		mixed := r.mixedSubmission(l, calls)
+		held := false
 		for _, call := range calls {
 			if l.textOnly {
 				l.messages = append(l.messages, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, IsError: true, Text: "本轮工具已结束，请直接用文字回答。"})
@@ -550,9 +600,23 @@ func (r *run) loop(l *loop) outcome {
 			var final json.RawMessage
 			var done *result
 			var stop *outcome
+			tool, known := r.tools[call.Name]
 			switch {
 			case l.final != nil && call.Name == l.final.Name:
-				reply, final, stop = r.callFinal(l, call)
+				if mixed || held {
+					reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, IsError: true,
+						Text: "结论尚未提交。请先查看本轮结果，再单独提交完整结论。"}
+					held = true
+				} else {
+					reply, final, held, stop = r.callFinal(l, call)
+				}
+			case held && known && (!tool.ReadOnly || tool.FilesApproval || tool.RunWithSteps != nil):
+				// Holding a report must not start a side effect that would have followed it.
+				r.toolCalls++
+				reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, IsError: true, Text: "提交结论后只处理同轮只读查询，这个调用没有执行。"}
+				step := Step{Kind: StepTool, Name: call.Name, Status: StepDenied, Error: "提交后未执行", Result: reply.Text}
+				step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
+				stop = r.record(l, step)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				var refused bool
 				if reply, stop, refused = r.refuseClosing(l, call); !refused {
@@ -1365,8 +1429,9 @@ func (r *run) storableArgs(raw json.RawMessage, n *int) json.RawMessage {
 // Check; otherwise the reply says why and the model may correct itself, until Limits.MaxFinalRejections
 // calls were sent back, or one is sent back with the same arguments as the one sent back before it:
 // then the run ends as StopFinalRejected, that call recorded as sent back like the others.
+// A checked draft held for an evidence hint (held) is neither accepted nor rejected.
 // Submissions are not counted as tool calls.
-func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, stop *outcome) {
+func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final json.RawMessage, held bool, stop *outcome) {
 	// Only tolerate a repeated closing brace on a checked investigation report
 	// after evidence was collected. All other malformed submissions stay refused.
 	raw := bytes.TrimSpace(call.Arguments)
@@ -1397,7 +1462,7 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 		if json.Unmarshal(call.Arguments, &draft) == nil && draft != nil {
 			r.draft = call.Arguments
 		}
-		return *refused, nil, reject(call.Arguments, stop)
+		return *refused, nil, false, reject(call.Arguments, stop)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	err := r.check(l.final, args)
@@ -1407,15 +1472,19 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (reply llm.Message, final js
 		r.draft = args
 		reply.Text, reply.IsError = fmt.Sprintf("结论未通过校验：%s。请改正后重新调用 %s，只写要改的字段，没写的沿用这一稿。", err.Error(), call.Name), true
 		step.Status, step.Error, step.Result = StepError, err.Error(), reply.Text
-		return reply, nil, reject(args, r.record(l, step))
+		return reply, nil, false, reject(args, r.record(l, step))
 	}
 	r.draft = nil
+	if hint := r.evidenceHint(l, args); hint != "" {
+		reply.Text, reply.IsError = "结论尚未提交，请结合以下提示再提交完整结论。\n"+hint, true
+		return reply, nil, true, nil
+	}
 	reply.Text = "结论已提交。"
 	step.Status, step.Summary, step.Result = StepOK, "提交结论", reply.Text
 	if stop := r.record(l, step); stop != nil {
-		return reply, nil, stop
+		return reply, nil, false, stop
 	}
-	return reply, args, nil
+	return reply, args, false, nil
 }
 
 func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {

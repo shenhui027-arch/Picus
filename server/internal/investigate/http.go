@@ -56,10 +56,7 @@ func (m *Module) Register(r *httpapi.Router) {
 func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	tools, _, _ := m.toolbox.Collect(ctx)
-	if m.changeHistory != nil {
-		tools = append(tools, *m.changeHistory)
-	}
+	tools := m.availableTools(ctx)
 	type item struct {
 		Name   string `json:"name"`
 		Source string `json:"source"`

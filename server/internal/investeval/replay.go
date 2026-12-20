@@ -319,7 +319,7 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 	}
 	// The definitions of the tools as the product builds them; their API is never reached.
 	api := http.NotFoundHandler()
-	defs := append(agenttools.BuiltinWith(api, nil, now, verdicts), agenttools.TCPInfo(api))
+	defs := agenttools.BuiltinWith(api, nil, now, verdicts)
 	var tools []agent.Tool
 	for _, t := range defs {
 		// An opening call can be absent if the tool was unavailable or the run stopped early.
@@ -330,6 +330,8 @@ func replayEnvironment(s Scenario, now func() time.Time, verdicts agenttools.Ver
 		t.Run = answer(t.Name)
 		tools = append(tools, t)
 	}
+	// Keep the same validation and per-investigation limits as live tools.
+	tools = append(tools, agenttools.InvestigationReplay(answer)...)
 	var names []string
 	for name := range recorded {
 		names = append(names, name)

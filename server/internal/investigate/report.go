@@ -2,9 +2,11 @@ package investigate
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"regexp"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/edgeproto"
 	"picus/internal/incidents"
 	"picus/internal/redact"
 )
@@ -296,7 +299,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；candidate 只写编号，必须来自最后一次成功的 get_rca_candidates 结果。
 - object：根因对象名。没有 candidate 时填写；给了 candidate 时由平台按候选填写。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
-- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库或代码。
+- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。root_cause 至少引用一条本次实际观测到目标状态的结果。技能、候选、知识库、代码、空查询和仅供旁证的结果不能单独支持根因。引用知识库内容时写明文档和节，并标明仅供参考。
 - gaps：没查到、工具失败或没能确认的部分。
 - actions：建议的后续操作，只是建议，不代表已经执行。kind 必填，取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。已用 propose_action 提交成审批单的，写上它返回的 request_id，报告里会显示它的审批和执行结果；没有提交成审批单的 approval 建议需要人工执行，title 里注明「需人工执行」。`
 
@@ -327,7 +330,7 @@ var submitSchema = json.RawMessage(`{
     "object": {"type": "string", "description": "没有 candidate 时写涉及的对象名，例如 order-api。给了 candidate 时可以不写；候选是服务、而故障落在它的某一个实例上时，写到这个实例，例如 kafka@node-3:9092"},
     "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
     "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
-    "evidence": {"type": "array", "description": "依据，按指定的回答语言写；根因至少一条且不能只有知识库或代码", "items": {
+    "evidence": {"type": "array", "description": "依据，按指定的回答语言写；根因至少引用一条本次实际观测到目标状态的结果", "items": {
       "type": "object", "additionalProperties": false, "required": ["ref"],
       "properties": {"ref": {"type": "string", "description": "本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "description": "按指定的回答语言写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
     "gaps": {"type": "array", "description": "按指定的回答语言写没查到或没能确认的部分", "items": {"type": "string"}},
@@ -374,6 +377,7 @@ func origin(step agent.Step, byRef map[string]agent.Step) (agent.Step, bool) {
 // about itself (candidates, skills, versions, approvals, earlier incidents) rather than the state
 // the incident is about. A no_fault or a root cause that leans on them alone is sent back.
 var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools", "ask_user", "propose_action",
+	"get_metric_capabilities", agent.SearchToolsName,
 	"repo_versions", "trace_versions", "version_commits", "commit_detail",
 	"get_action_status", "concurrent_alerts", "similar_incidents"}
 
@@ -381,8 +385,37 @@ var notObservations = []string{"get_rca_candidates", "load_skill", "load_tools",
 // time. An empty query or an inconclusive partial scan leaves the target state unobserved.
 // A result that bounds coverage, such as an ambiguous scope, is no observation of the target.
 func observes(source agent.Step) bool {
-	return !reference(source.Name) && !slices.Contains(notObservations, source.Name) &&
-		source.Observation == ""
+	if source.Observation != "" || reference(source.Name) || slices.Contains(notObservations, source.Name) {
+		return false
+	}
+	if source.Name == TransportCheckName {
+		// Only a link history covers the fault. A point sample cannot replace it.
+		return source.Span != nil && source.Span.End.After(source.Span.Start)
+	}
+	if _, body, ok := transportSkillCall(source); ok {
+		_, measured := transportScriptObservation(edgeproto.SkillToolResult{Output: body})
+		return measured
+	}
+	raw := strings.TrimSpace(source.ResultContent())
+	switch raw {
+	case "":
+		// Short step listings omit the archive, but keep the observed conclusion or preview.
+		return (source.Concluded || source.Truncated) && strings.TrimSpace(source.Result) != "" ||
+			source.Result == "" && strings.TrimSpace(source.Summary) != ""
+	case "null", "[]", "{}", `""`:
+		return false
+	}
+	// Replayed queries may lack Observation. Zero-valued samples are still data.
+	if source.Name == "query_promql" || source.Name == "query_logql" {
+		var result map[string]any
+		if json.Unmarshal([]byte(raw), &result) == nil {
+			switch evidenceResultState(result) {
+			case "empty", "error":
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var (
@@ -418,12 +451,36 @@ func delimited(pattern *regexp.Regexp, s string) []string {
 // the object of each, and its verdict. Candidate IDs are numbered per result, so C1 of one call and
 // C1 of a later call may be different objects; only the last result counts, as on the report page.
 func candidatesOf(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if isCandidatesCall(steps[i]) {
-			return readCandidates(steps[i].Result)
-		}
+	for step := range candidateCalls(steps) {
+		return readCandidates(cmp.Or(step.FullResult, step.Result))
 	}
 	return nil, map[string]string{}, ""
+}
+
+// candidateCalls visits successful calls newest first. A fixed-window reuse selects
+// the original ranking again, even if a different window was queried in between.
+func candidateCalls(steps []agent.Step) iter.Seq[agent.Step] {
+	return func(yield func(agent.Step) bool) {
+		var byRef map[string]agent.Step
+		for _, step := range slices.Backward(steps) {
+			if !isCandidatesCall(step) {
+				continue
+			}
+			if step.Origin != "" {
+				if byRef == nil {
+					byRef, _ = citable(steps)
+				}
+				source, ok := origin(step, byRef)
+				if !ok || !isCandidatesCall(source) {
+					continue
+				}
+				step = source
+			}
+			if !yield(step) {
+				return
+			}
+		}
+	}
 }
 
 func isCandidatesCall(s agent.Step) bool {
@@ -432,11 +489,8 @@ func isCandidatesCall(s agent.Step) bool {
 
 // elevatedOf reports whether the last successful candidates call names any elevated objects.
 func elevatedOf(steps []agent.Step) bool {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if !isCandidatesCall(steps[i]) {
-			continue
-		}
-		result := steps[i].Result
+	for step := range candidateCalls(steps) {
+		result := cmp.Or(step.FullResult, step.Result)
 		if start := strings.IndexByte(result, '{'); start >= 0 {
 			var v struct {
 				Elevated []json.RawMessage `json:"elevated"`
@@ -698,6 +752,8 @@ func (p draftProblem) text() string {
 		return "判为没有故障要有本次指标、日志、调用链等工具实际取到数据的结果作依据；知识库、历史案例、根因候选、代码、审批状态、同期告警、没有读全的日志概览、作用域有歧义的结果和没有数据的查询都不算。没查到问题不等于没有故障，证据不足请把 conclusion 设为 inconclusive"
 	case "root_cause_references_only":
 		return "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
+	case "root_cause_unobserved":
+		return "认定根因须引用本次实际观测到目标状态的结果。技能、候选、未取到数据的查询和仅供旁证的结果不能单独支持根因，证据不足请把 conclusion 设为 inconclusive 并说明缺口"
 	case "root_cause_not_found_only":
 		return "平台里查不到对象的结果可用于排除候选；认定根因还需引用本次实际观测到故障的工具结果，证据不足请把 conclusion 设为 inconclusive"
 	case "baseline_unobserved":
@@ -876,6 +932,8 @@ func draftProblems(args json.RawMessage, steps []agent.Step) []draftProblem {
 		problems = append(problems, draftProblem{Code: "scope_unobserved"})
 	} else if in.Conclusion == conclusionRootCause && !observed && citedNotFound {
 		problems = append(problems, draftProblem{Code: "root_cause_not_found_only"})
+	} else if in.Conclusion == conclusionRootCause && !observed && !onlyReferences && len(in.Evidence) > 0 && len(unknown) == 0 {
+		problems = append(problems, draftProblem{Code: "root_cause_unobserved"})
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
@@ -939,6 +997,13 @@ func foreignID(finding string, step agent.Step, steps []agent.Step, byRef map[st
 	from := step.Origin
 	ids := mentionedIDs(step.Result)
 	if source, ok := byRef[from]; ok {
+		// A reused read_result still exposes just that page, never the other
+		// pages of the underlying call. Resolve chained candidate reuses only.
+		if isCandidatesCall(step) && source.Origin != "" {
+			if original, traced := origin(step, byRef); traced && isCandidatesCall(original) {
+				source = original
+			}
+		}
 		ids = mentionedIDs(source.Result)
 		if source.Concluded || source.Truncated {
 			for _, page := range readsOf(source, steps) {
@@ -1077,9 +1142,10 @@ func recoverSubmission(res agent.Result, steps []agent.Step, run *concurrentRun)
 func settleFinal(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
 		for _, step := range steps {
-			if step.Name == TransportCheckName && step.Observation == agent.ObservationNoData &&
-				step.Summary != "" && !slices.Contains(out.gaps, step.Summary) {
-				out.gaps = append(out.gaps, step.Summary)
+			if step.Name == TransportCheckName {
+				if gap := transportHistoryGap(step); gap != "" && !slices.Contains(out.gaps, gap) {
+					out.gaps = append(out.gaps, gap)
+				}
 			}
 		}
 		out.systemGaps = append(out.systemGaps, traceGaps(steps)...)
@@ -1499,16 +1565,13 @@ func compareWithCandidates(in submission, steps []agent.Step) comparison {
 		return comparison{}
 	}
 	last := true
-	for i := len(steps) - 1; i >= 0; i-- {
-		if !isCandidatesCall(steps[i]) {
-			continue
-		}
-		ids, objects, verdict := readCandidates(steps[i].Result)
+	for step := range candidateCalls(steps) {
+		ids, objects, verdict := readCandidates(cmp.Or(step.FullResult, step.Result))
 		if len(ids) == 0 {
 			last = false
 			continue
 		}
-		cmp := comparison{topObject: objects[ids[0]], topCall: readCandidateCall(steps[i]), clueOnly: verdict == "insufficient_baseline"}
+		cmp := comparison{topObject: objects[ids[0]], topCall: readCandidateCall(step), clueOnly: verdict == "insufficient_baseline"}
 		if last {
 			cmp.agreement = agreementOf(in.Conclusion, in.Candidate, ids)
 			return cmp
@@ -1533,7 +1596,7 @@ type candidateCall struct {
 // readCandidateCall reads the investigation scope from a get_rca_candidates result.
 func readCandidateCall(step agent.Step) candidateCall {
 	call := candidateCall{ref: step.Ref}
-	result := step.Result
+	result := cmp.Or(step.FullResult, step.Result)
 	i := strings.IndexByte(result, '{')
 	if i < 0 {
 		return call

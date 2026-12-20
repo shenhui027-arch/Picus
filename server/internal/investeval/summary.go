@@ -621,8 +621,43 @@ func Markdown(o Outcome) string {
 			judged, cell(dash(sc.AlgoTop)), dash(agreementText[sc.Agreement]), related, judgmentText[sc.Stop], judgmentText[sc.Timeline],
 			m.ToolCalls, m.InputTokens, float64(m.DurationMS)/1000, cell(prefix+strings.Join(sc.Reasons, "；")), attempt)
 	}
+	writeDiagnostics(&b, o.Results)
 	writeCallCosts(&b, o.Results)
 	return b.String()
+}
+
+func writeDiagnostics(b *strings.Builder, results []Result) {
+	turn := func(n *int) string {
+		if n == nil {
+			return "—"
+		}
+		if *n == 0 {
+			return "预取"
+		}
+		return fmt.Sprint(*n)
+	}
+	yes := map[bool]string{true: "是", false: "否"}
+	started := false
+	for _, r := range results {
+		p := r.Score.Process
+		if !r.Score.Scored || r.Cancelled || r.SkipReason != "" || r.Error != "" ||
+			p == nil && r.Truth.Expect != ExpectInconclusive && r.Truth.Diagnostic == nil {
+			continue
+		}
+		if !started {
+			b.WriteString("\n## 关键取证过程\n\n轮次按主调查计。首次结果包括有效观测和已确认的空结果。未录制调用单列。\n\n| 题目 | 次序 | 关键工具 | 首次尝试 | 首次结果 | 有观测 | 确认无数据 | 已引用 | 未录制 | 证据达标 | 仅看答案 | 最终判定 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+			started = true
+		}
+		if p == nil {
+			fmt.Fprintf(b, "| %s | %d | 无过程指标，不可评 | — | — | — | — | — | — | — | — | %s |\n", cell(r.Name), max(r.Attempt, 1), verdictText[r.Score.Verdict])
+			continue
+		}
+		for _, c := range p.Checks {
+			fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s | %s | %d | %s | %s | %s |\n",
+				cell(r.Name), max(r.Attempt, 1), cell(c.Tool), turn(c.FirstAttempt), turn(c.FirstResult),
+				yes[c.Observed], yes[c.NoData], yes[c.Cited], c.Unrecorded, yes[c.Satisfied], verdictText[p.AnswerVerdict], verdictText[r.Score.Verdict])
+		}
+	}
 }
 
 // Repeated calls can be intentional. Only compare canonical arguments

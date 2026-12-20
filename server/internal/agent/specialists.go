@@ -40,7 +40,7 @@ var specialists = []specialist{
 		Focus: "网络与设备：设备在线状态、接口流量与错包、拓扑上下游",
 		Prompt: `你的角色：网络专家。你从设备状态、接口指标（流量、丢包、错包、端口状态）和拓扑关系判断网络是不是问题的来源。
 做法：先确认涉及的设备和链路，查它们的状态与接口指标，再沿拓扑看上下游设备，确定影响范围；对照相关事件和知识库。` + "\n" + specialistNoData,
-		Tools: []string{"query_devices", "get_topology", "query_promql", "get_metric_capabilities", "query_incidents", "search_knowledge"},
+		Tools: []string{"query_devices", "get_topology", "get_tcp_info", "query_promql", "get_metric_capabilities", "query_incidents", "search_knowledge"},
 	},
 	{
 		Key:   "database",

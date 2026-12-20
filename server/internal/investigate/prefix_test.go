@@ -28,7 +28,7 @@ func TestInvestigationFirstTurnPrefix(t *testing.T) {
 	}
 	now := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
 	api := http.NotFoundHandler()
-	builtin := append(agenttools.Builtin(api, nil, func() time.Time { return now }), agenttools.TCPInfo(api), agenttools.DiskUsage(api))
+	builtin := append(agenttools.Builtin(api, nil, func() time.Time { return now }), agenttools.Investigation(api)...)
 	var captured [3][]llm.Request
 	latency := incidents.Incident{ID: 1, Rule: "ServiceHighLatency", Service: "checkout", ObjectKind: incidents.ObjectService}
 	for i, tc := range []struct {
@@ -67,6 +67,11 @@ func TestInvestigationFirstTurnPrefix(t *testing.T) {
 			t.Fatalf("%s: got %d requests", tc.inc.Rule, len(requests))
 		}
 		userText := requests[0].Messages[0].Text
+		for _, tool := range agenttools.Investigation(api) {
+			if !slices.ContainsFunc(requests[0].Tools, func(spec llm.ToolSpec) bool { return spec.Name == tool.Name }) {
+				t.Errorf("%s: missing investigation tool %s in the first turn", tc.inc.Rule, tool.Name)
+			}
+		}
 		if !slices.ContainsFunc(steps, func(s agent.Step) bool {
 			return s.Name == skills.LoadToolName && s.Status == agent.StepOK && strings.Contains(string(s.Arguments), tc.skill) &&
 				strings.Contains(userText, "["+s.Ref+"]")
