@@ -1,169 +1,70 @@
-# Product tour
+# Picus · Product tour
 
-[README](../README.en.md)
+[Picus](../README.en.md) · [简体中文](界面导览.md) · **English** · [繁體中文](product-tour.zh-TW.md)
 
-The main pages of the Picus console. The screenshots come from a real acceptance environment (three hosts, a k3s cluster, dozens of services and middleware); host names and IPs are replaced, and the console UI currently has a dark theme only, and report exports use a light theme. Per-page operations and permissions are in the [user manual](使用手册.md), which is currently in Simplified Chinese. Report text and chat answers in these screenshots are model output in Chinese.
+Captured locally with the `0.1.4-rc.42` console using sanitized drill data. Conversations and sensitive fields use examples. Some descriptions have been localized.
 
-## Sign in
+[On-call overview](#on-call-overview) · [Observability](#observability) · [Service topology](#service-topology) · [Service performance](#service-performance) · [Trace waterfall](#trace-waterfall) · [Incident investigation](#incident-investigation) · [AI assistant](#ai-assistant) · [Knowledge center](#knowledge-center) · [Workflows](#workflows)
 
-![Sign in](images/en/login.png)
+## On-call overview
 
-Sign in as `admin`. If the initial password is left empty it is the product default, so change it right after signing in. The language can be switched at the bottom right.
+Compare request rate, error rate and P99 latency with active incidents and asset health. The service list can flag a problem even when no incident is open.
 
-## Home
+![On-call overview](images/en/overview.png)
 
-![Home](images/en/home.png)
+<details>
+<summary>See the light overview (Simplified Chinese)</summary>
 
-Four blocks: incidents in progress, active alerts, asset health (hosts, Kubernetes, network devices, services), and what is waiting for you plus recent changes. Each block loads on its own; categories that are not connected show "Not connected".
+![See the light overview (Simplified Chinese)](images/overview-light.png)
 
-## Observe overview
+</details>
 
-![Observe overview](images/en/overview.png)
+## Observability
 
-The overview behind the Observe entry: the number of topology nodes, how Services and Explore (Prometheus, Loki, Tempo) are connected, a service health list, a topology thumbnail and recent observability changes. The Assets and Automation entries have overview pages of the same kind.
+Use traffic peaks and service health to decide whether the change affects several services or just one.
 
-## Topology
+![Observability](images/en/observe.png)
 
-![Topology](images/en/topology.png)
+## Service topology
 
-Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused automatically. The number on a link is the calls or connections it carries; dashed links are disconnected. Filter by host, business system or category, and toggle "Show disconnected". The switch at the top moves between the call-flow view (left to right along call direction) and the layer view (banded by host and layer); applications get grouping frames, health has three levels, isolated components fold away, and both views share one impact path.
+Follow calls across services. Switch to architecture or deployment to check shared dependencies. Check telemetry coverage before interpreting a quiet link as a failure.
 
-## Topology layer view
+![Service topology](images/en/topology.png)
 
-![Topology layer view](images/en/topology-layers.png)
+## Service performance
 
-The same topology banded by host and layer: one group per host, holding its services, middleware and workloads; links across hosts show their connection counts. It answers "where does this service run, and next to what".
+Compare throughput, errors, latency percentiles and Apdex over the same interval. Narrow the search to an endpoint or instance.
 
-## Alerts and incidents
+![Service performance](images/en/service.png)
 
-![Alerts and incidents](images/en/incidents.png)
+## Trace waterfall
 
-Alerts are merged into incidents, one incident group per row. Filter by status and severity; other tabs hold active alerts, silences, notification policies, inhibition rules, fusion rules and investigation settings.
+Inspect the client and server spans for one request. Of the 324 ms spent waiting for an estimate, only 0.01 ms was spent processing it in quote. Select a span to check the operation, address and response code.
 
-## Incident detail and root-cause report
+![Trace waterfall](images/en/traces.png)
 
-![Incident detail and root-cause report](images/en/incident.png)
+## Incident investigation
 
-The result of an AI investigation: root cause, root-cause candidates, refutation attempt, blind spots, evidence and gaps. The top right shows duration, tool calls and tokens; you can confirm, reject ("Not this cause") or re-analyze.
+Read the proposed cause and check the TCP round-trip time in E22. It supports a transport delay, but more evidence is needed to locate the hop. A resolved incident can still await human review.
 
-## Another incident report
-
-![Another incident report](images/en/incident-2.png)
-
-Every piece of evidence has a reference number (E5, E6...) and names the tool it came from; expand it to see the raw result. When the baseline is insufficient or nothing stands out, the report says so.
-
-## Report gallery
-
-![Report gallery](images/en/reports.png)
-
-Investigation reports, briefs and boards generated in chat are collected in the gallery, each card a page thumbnail. Filter by type (investigations, inspections, briefs, conversations, template library) and time, search by title, object or summary; subscribe, share, save as a personal template, and restore deleted pages.
-
-## Report board
-
-![Report board](images/en/report.png)
-
-An investigation report is a page: the title is the conclusion, followed by evidence, gaps, checks and duration, then ranking and candidates, a timeline and an attribute overview. Every panel shows its reference numbers at the top right and exports on its own as a 2x PNG or SVG; the top bar switches versions and shows version diffs, and the Export menu offers 16:9 and A4 PDF and light or dark offline HTML.
-
-## 16:9 export view
-
-![16:9 export view](images/en/report-slides.png)
-
-Choose the 16:9 slide layout in Export to get a multi-page layout with one conclusion per page in a light theme. Download offline HTML or save as PDF from the print dialog, then paste it into a deck.
+![Incident investigation](images/en/incident.png)
 
 ## AI assistant
 
+This simulated conversation compares timings before and after the slowdown. Select chart data to include it in a follow-up question, then review and send it yourself.
+
 ![AI assistant](images/en/assistant.png)
 
-The chat page (open the drawer from any page with `Ctrl / ⌘ + I`). The assistant queries components with read-only skill tools; facts in the answer carry `[E4]`-style references and a separate section lists what could not be confirmed.
+## Knowledge center
 
-## Host detail
+See where documents came from, how the index grew and which findings became reusable cases. The index panel identifies the active retrieval mode.
 
-![Host detail](images/en/host.png)
-
-CPU, memory, disk and network trends, container metrics, related incidents, restart records, host security and recent changes. A remote terminal can be requested from the top right.
-
-## Service monitoring
-
-![Service monitoring](images/en/services.png)
-
-Request rate, error rate, P99 latency and trends. Components without traces are judged alive from Prometheus `up` plus the ports and processes the Edge reports, and the basis is listed.
-
-## Service APM
-
-![Service APM](images/en/apm.png)
-
-Open a service to see requests, error rate, P95 latency and Apdex, then throughput and error composition, latency percentiles, a latency distribution heatmap and an error-rate trend; below are rankings of the slowest and most error-prone endpoints, with Endpoints, Instances and Dependencies tabs, and slow calls jump straight to traces.
-
-## Traces
-
-![Traces](images/en/traces.png)
-
-Filter by service, status, duration and time; the span waterfall is shown below, with a jump to the logs of the same period.
-
-## Kubernetes
-
-![Kubernetes](images/en/kube.png)
-
-Cluster overview: node readiness, namespaces, Pods, capacity, workload health, most-restarted Pods and recent warning events. Further tabs cover nodes, workloads, Pods, services and ingress, and events.
-
-## Host security
-
-![Host security](images/en/security.png)
-
-Findings from the Edge read-only scans, filterable by level, category, host and rule. Open one to see evidence, baseline, related topology and concurrent alerts.
-
-## Remote terminal
-
-![Remote terminal](images/en/terminal.png)
-
-The list of terminal windows: device, requester, approver, login user (root is clearly marked), time and sessions. Every session is recorded and can be replayed.
-
-![Terminal session](images/en/terminal-session.png)
-
-Expand a row to see each terminal's start time, duration and traffic; an admin can end the window, or force-end a single terminal.
-
-![Recorded replay](images/en/terminal-replay.png)
-
-Once the session has ended it can be replayed: the commands and output are replayed along a timeline, and the panel on the right lists the other terminals in the same window.
-
-## Knowledge base
-
-![Knowledge base](images/en/knowledge.png)
-
-Import runbooks, SOPs, past cases and product manuals (Markdown, plain text, Word, PDF). The list shows type, service, environment, owner, update date and index status; open a document to read it, edit its properties or download the original. Without an embedding model, search is keyword-only (basic mode) and the page offers "Configure an embedding model".
-
-![Document detail](images/en/document.png)
-
-## Doc search
-
-![Doc search](images/en/docsearch.png)
-
-Filter by type, service and environment. Matching sections are highlighted and the full section is read out on the right; open the full text or download the original. You can also look for similar content by meaning and bring in linked documents.
-
-## Knowledge-base answers
-
-![Knowledge-base answer with references](images/en/assistant-kb.png)
-
-Turn on "Knowledge base" in the AI assistant and the answer follows the runbook steps, with facts followed by references such as `[E1]`. When the metrics source has no such data the assistant says so and asks for the application name and time window. Anything that changes the environment is only proposed and goes through approval. The documents in these screenshots are Chinese sample documents, so the answer text is Chinese.
-
-## Approval center
-
-![Approval center](images/en/approvals.png)
-
-Catalog actions (restart a service, clean old files, collect diagnostics) and terminal requests are approved in one place: Waiting for me, Waiting on others, Requested by me, and All. Self-approval is off by default, so a request you raised yourself waits for another admin.
+![Knowledge center](images/en/knowledge.png)
 
 ## Workflows
 
-![Workflow list](images/en/workflows.png)
+Start with a scheduled digest or a workflow example. Review the trigger and each step. Write operations still require approval.
 
-![Workflow run](images/en/workflow-run.png)
+![Workflows](images/en/workflows.png)
 
-Nodes on the canvas can be manual, event or scheduled triggers, queries, AI steps, notifications and approval actions. The run above was triggered by hand: it queries devices and incidents in parallel, then AI summarises them into a digest. Each node shows its status; open it to see input and output. The workflow's name and node titles are text entered when it was created.
-
-## Skills
-
-![Skills](images/en/skills.png)
-
-43 built-in skills plus your own. Each card shows the tools it uses, whether it is enabled and how often it was used; skill packages that follow the Agent Skills specification can be uploaded.
-
-Inspections, alert rules, MCP and settings are described in the [user manual](使用手册.md).
+[Picus](../README.en.md) · [Supported components](components.en.md)
