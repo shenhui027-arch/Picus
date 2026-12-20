@@ -219,12 +219,21 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 	var availableTotal, observedTotal float64
 	fullStretch := false
 	// Lookback can reveal an onset, but coverage must come from within the fault window.
+	// A rate sample represents one step of requests ending at its timestamp.
+	// Compare the bucket start for coverage only. Keep onset timestamps intact.
+	bucketStart := func(i int) time.Time {
+		at := total.At(i)
+		if total.RateWindow > 0 {
+			return at.Add(-total.Step)
+		}
+		return at
+	}
 	first, end := len(values)/2, len(values)
 	if !opt.FaultStart.IsZero() {
-		first = sort.Search(len(values), func(i int) bool { return !total.At(i).Before(opt.FaultStart) })
+		first = sort.Search(len(values), func(i int) bool { return !bucketStart(i).Before(opt.FaultStart) })
 	}
 	if !opt.FaultEnd.IsZero() {
-		end = sort.Search(len(values), func(i int) bool { return !total.At(i).Before(opt.FaultEnd) })
+		end = sort.Search(len(values), func(i int) bool { return !bucketStart(i).Before(opt.FaultEnd) })
 	}
 	for i := first; i < end; i++ {
 		// Zero requests and missing scrapes both interrupt evidence of a sustained error rate.
