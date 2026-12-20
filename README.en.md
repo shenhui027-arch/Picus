@@ -8,7 +8,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
 **When an alert fires, AI follows the topology, gathers evidence, and puts "root cause, evidence, and what is still missing" in front of you. Conclusions are confirmed manually; actions are approved manually.**
 
-[![version](https://img.shields.io/badge/version-v0.1.3-2EA44F?style=flat)](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3)
+[![Picus 0.1.4](https://img.shields.io/badge/Picus-0.1.4-2EA44F?style=flat)](CHANGELOG.md)
 [![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -26,7 +26,7 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 ![Incident investigation](docs/images/en/incident.png)
 
 > [!NOTE]
-> Picus's latest official release is **v0.1.3** (platform and Edge both at `0.1.3`, with `0.1.4-rc` development active on the main branch): real-model replay pass rate reached **95.8%** (42/42 root-cause hits), running investigations live-merge newly grouped events with an algorithm-only fallback report when models are unavailable, topology adds Architecture (with edit mode), Call-path, and Deployment views, Edge merges per machine with in-container RTT sampling, and recent releases added change-to-skill distillation, anomaly-detection rule packs (periodic baseline + slow growth), trace flame graphs, and cross-host terminal workspaces (60s reconnect and broadcast input). See the [changelog](CHANGELOG.md) and [releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3). The UI comes in Simplified Chinese, Traditional Chinese and English. The product documents under `docs/` are currently in Simplified Chinese, and the report and chat text in the screenshots is model output in Chinese.
+> **Picus 0.1.4** covers both the platform and Edge. Select a service in the topology to compare request rate, CPU and memory trends. Select a time range and table rows to ask the AI about both at once. Investigation reports show the evidence and remaining gaps for human review. See the [changelog](CHANGELOG.md).
 
 ## From alert to fix
 
@@ -68,10 +68,10 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 - **Specialist agents**: a coordinator plus SRE, network and database specialists; every tool call is traced.
 - **Uncertain means uncertain**: with an insufficient baseline, conflicting evidence or a missed candidate, the report says "the root cause is not among the algorithm candidates" or "cannot determine", lists the gaps, and leaves the next step to manual decision.
 - **Manual confirmation**: reports are marked "pending confirmation"; you confirm the root cause, reject it ("Not this cause") or re-analyzes. A confirmed report can be saved as a knowledge-base case.
-- **Regression-testable**: `picus eval` replays 12 built-in simulated scenarios and exported real investigations, so you can regression-test investigation quality after changing prompts or models.
+- **Regression testing**. Run built-in drills or replay exported investigations with `picus eval` to compare prompts and models.
 - **Transport-layer evidence for latency incidents**: when a latency alert arrives, the system automatically runs the read-only script shipped with the "interface latency" skill and samples TCP RTT on the caller, the receiver or the proxy hop. The Edge records the RTT of every link each minute, and the investigation judges by **sustained deviation** from that same link's minute-by-minute history before the fault, not by a single glance; aggregates across peers or ports are only supporting evidence. When the caller is invisible inside a container, sampling moves to the receiver; a primary and its standby proxy are sampled on the same instance. In acceptance, F-07 (300 ms of MySQL network latency) was judged correctly.
 - **Evidence gathering by scripts, not by prompt reminders**: diagnostic steps the model tended to skip became skill scripts that run automatically on conditions. Built-in skill scripts on the Edge are allowed by default through a SHA-256 allow-list (only built-in read-only scripts with a matching hash run); custom scripts still need `--allow-skill-scripts`.
-- **Quality in numbers**: on the 17-question real-model replay the pass rate rose from 84.3% to 95.8% with 42/42 root-cause hits, and tools load on demand via `search_tools`. Time-series evidence marks data gaps and forbids inferring across a gap; alerts that join a fault group while it is being investigated are passed to the running investigation, and when models are unavailable an algorithm-only report is still produced.
+- **Evidence checks**. The engine checks for missing evidence and follows up within the investigation budget. It flags gaps in time series and keeps an algorithmic report if the model is unavailable.
 
 ### Ask about a chart interval and two slow requests together
 
@@ -189,22 +189,26 @@ Doris has **no** native read-only operations yet; tested container versions for 
 
 Requirements: Linux (x86_64 or aarch64), Docker Engine 20.10+ with the compose plugin 2.24+; 4 GB of memory (2 GB without the bundled observability stack) and 20 GB free on the data disk. Managed machines need no inbound ports; they only have to reach the console address.
 
-Download `picus-0.1.3-linux-amd64.tar.gz` from the [release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3), verify it with the attached `.sha256`, then:
+These commands use the **0.1.4** Linux amd64 package. Get an available build from [Releases](https://github.com/shenhui027-arch/Picus/releases) or [build from source](docs/部署.md). Match the filenames to your package version and verify its checksum using the accompanying `.sha256` file.
 
 ```bash
-tar xzf picus-0.1.3-linux-amd64.tar.gz && cd picus-0.1.3-linux-amd64
+sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
+tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
 sudo sh install.sh install
 ```
 
-**Fully offline**: copy `picus-0.1.3-linux-amd64.tar.gz`, `picus-0.1.3-images-amd64.tar.gz` and their `.sha256` files into the network, then run:
+**Offline installation**. Put both archives and their checksum files in one directory. Run the following commands there and skip the online installation above.
 
 ```bash
-sudo sh install.sh install --bundle picus-0.1.3-images-amd64.tar.gz
+sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
+sha256sum -c picus-0.1.4-images-amd64.tar.gz.sha256
+tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
+sudo sh install.sh install --bundle ../picus-0.1.4-images-amd64.tar.gz
 ```
 
 When the install finishes, open `http://<server address>:5280` and sign in as `admin`. If `security.initial_admin_password` in `application.yaml` is left empty, the initial password is the product default `123456`, so **change it right after signing in**. Then generate a one-time token under "Settings → Edge agents" and run the install command shown on that page on each managed machine; configure a model under "Settings → Models" to enable investigations and chat.
 
-On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.3-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
+On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.4-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
 
 Start the development stack from source:
 
@@ -266,10 +270,10 @@ All settings are in sections 16 and 18 of [docs/部署.md](docs/部署.md).
 
 ## Known limitations
 
-These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
+The following limitations apply to **0.1.4**.
 
 - The "sustained rise" verdict on link RTT needs at least 30 minutes of history on the same link before the fault; when a short-connection link has sparse history it is judged "insufficient baseline", and the investigation relies on live sampling and model reasoning.
-- On-demand tool loading (`v0.1.2`) lowered average input per investigation to about 320k tokens (cached), still short of the sub-250k goal, and occasional first-pass investigations hit the token budget before reaching a conclusion (completed by follow-up investigation); `v0.1.3` trims prefetched context before turn 1 to improve this further.
+- Tools load on demand. An investigation can exhaust its budget before collecting enough evidence to identify a root cause. The report lists what is still missing.
 - Anomaly-detection rules require at least half a day of historical data before judging; newly added services rely on static alerts until then.
 - Built-in anomaly rule pack names and annotations are currently in Simplified Chinese only.
 - Remediations proposed in a chat session not linked to an incident do not appear in that incident's post-mortem.
@@ -300,9 +304,9 @@ These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
 
 ## Roadmap
 
-`v0.1.2` and `v0.1.3` delivered change-to-skill distillation, on-demand tool loading, Edge merge per machine with in-container RTT sampling, anomaly-detection rule packs (periodic baseline + slow growth), trace flame graphs, cross-host terminal workspaces, and automated data retention. Next directions (`0.1.4` scope, directions only, no dates):
+**0.1.4** is the release baseline for the platform and Edge. The following work is planned for later versions, with no release dates assigned.
 
-- **Lower investigation token cost**: tighten prefetched context and tool payloads further toward under 250k average input tokens per investigation and fewer first-pass budget exhaustions.
+- **Investigation cost**. Reduce repeated context and redundant tool output to reserve more of the budget for key evidence.
 - **Multi-language rule packs**: add Traditional Chinese and English names and annotations to the built-in anomaly rule packs.
 - **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).
 - **Platform history & MCP write integration**: record Kubernetes workload version transitions under recent changes, and support approval-gated external MCP write tools in workflows and incident investigations.
