@@ -546,7 +546,7 @@ export function DeployView({
       window.requestAnimationFrame(() => {
         scrollRef.current
           ?.querySelector<HTMLElement>(`[data-deploy-card="${item.host.id}"]`)
-          ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          ?.scrollIntoView({ block: 'nearest' });
       });
       return;
     }
@@ -554,7 +554,7 @@ export function DeployView({
     window.requestAnimationFrame(() => {
       scrollRef.current
         ?.querySelector<HTMLElement>(`[data-deploy-chip="${CSS.escape(item.comp.key)}"]`)
-        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'nearest' });
     });
   };
 
@@ -776,7 +776,7 @@ export function DeployView({
       </div>
 
       {/* Scrollable multi-column grid (100% font size, no zoomable canvas) */}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
         <div
           ref={scrollRef}
           onClick={e => {
@@ -784,7 +784,7 @@ export function DeployView({
               onSelect(null);
             }
           }}
-          className="h-full overflow-y-auto overscroll-contain px-5 pb-20 pt-5"
+          className="col-span-full min-h-0 overflow-y-auto overscroll-contain scroll-py-3 p-5 motion-safe:scroll-smooth"
         >
           {displayCards.length === 0 ? (
             <div data-deploy-backdrop="1" className="flex min-h-[260px] items-center justify-center">
@@ -899,9 +899,11 @@ export function DeployView({
           </div>
         )}
 
-        {/* Tray for offline hosts, empty hosts, and unassigned components */}
+        {/* Keep the collapsed tray and legend outside the scrolling cards. Only the expanded tray floats. */}
         {trayTotal > 0 && (
-          <div className={`absolute bottom-4 left-4 flex max-h-[calc(100%-2rem)] flex-col ${trayOpen ? 'z-30 max-w-[calc(100%-2rem)]' : 'z-20 max-w-[calc(100%-7rem)]'}`}>
+          <div className={trayOpen
+            ? 'absolute bottom-3 left-4 z-30 flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col'
+            : 'col-start-1 row-start-2 mx-4 my-2 min-w-0 justify-self-start'}>
             {!trayOpen ? (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
                 <button
@@ -1071,7 +1073,7 @@ export function DeployView({
         )}
 
         {/* Legend popover (bottom-right) */}
-        <div className="absolute bottom-4 right-4 z-20">
+        <div className="col-start-2 row-start-2 my-2 mr-4 self-center">
           <Popover>
             <PopoverTrigger asChild>
               <button

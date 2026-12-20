@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowDown, ArrowUpLeft, ArrowUpRight, Bell, BookOpen, ChartLine, Info, MessageSquareOff, PanelRightClose, PanelRightOpen, Server } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
@@ -104,6 +104,12 @@ function attachTrends(current: ComposerDraft, items: TrendAttachment[]): Compose
   return { ...current, trends: trends.length ? trends : undefined, overflow: unique.size > room };
 }
 
+// Check exactly what the user will send, including separators. Never trim a selected point.
+function trendMessage(draft: string, trends: TrendAttachment[]) {
+  const content = [draft.trim(), ...trends.map(item => [item.label, item.detail].filter(Boolean).join(' · '))].join('\n\n');
+  return { content, tooLarge: [...content].length > 8000 };
+}
+
 const retryable = new Set(['failed', 'stopped', 'limit']);
 
 function placeholder(id: number, role: 'user' | 'assistant', content: string): Message {
@@ -183,6 +189,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
   const { text: draft, selections, trends, overflow, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
+  const trendDraft = useMemo(() => trends && trendMessage(draft, trends), [draft, trends]);
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
       const next = new Map(previous);
@@ -457,11 +464,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const sources = manual ? selections : undefined;
     const refs = sources?.map(item => item.ref);
     const attached = manual ? trends : undefined;
-    const outgoingText = attached ? [text, ...attached.map(item => [item.label, item.detail].filter(Boolean).join(' · '))].join('\n\n') : text;
-    if (attached && outgoingText && [...outgoingText].length > 8000) {
-      setSendError(t('errors.selection_too_large'));
-      return;
-    }
+    if (manual && trendDraft?.tooLarge) return;
+    const outgoingText = manual && trendDraft ? trendDraft.content : text;
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -790,9 +794,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 {t('page.viewerCap')}
               </p>
             )}
-            {sendError && (
+            {(trendDraft?.tooLarge || sendError) && (
               <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-                {sendError}
+                {trendDraft?.tooLarge ? t('errors.selection_too_large') : sendError}
               </p>
             )}
             <Composer
@@ -827,6 +831,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 inputRef.current?.focus({ preventScroll: true });
               }}
               selectionOverflow={overflow}
+              selectionTooLarge={trendDraft?.tooLarge}
               onRemoveSelection={ref => selectSource(null, ref)}
               onClearSelections={clearSources}
               subject={selections || trends ? null : subject}

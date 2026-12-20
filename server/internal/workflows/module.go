@@ -238,8 +238,12 @@ type Module struct {
 	drivers map[int64]context.CancelFunc // protected by mu; one context per driven run
 	// Proposals open their own transactions. Do not hold a pool connection while waiting for
 	// one; this lock serializes filing with cancellation, deletion and interruption instead.
-	proposalMu sync.RWMutex
+	proposalMu    sync.RWMutex
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 // New registers the jobs (advance, tick) and the periodic tick, and hooks incident changes, so it
 // must run before the queue starts.

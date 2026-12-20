@@ -190,7 +190,7 @@ func TestWebhookRequest(t *testing.T) {
 	body := decodeBody(t, got)
 	incident := body["incident"].(map[string]any)
 	if body["event"] != "created" || body["url"] != sampleMessage.Link ||
-		incident["id"] != float64(7) || incident["severity"] != "P1" || incident["group_key"] != "alertname=Disk" ||
+		incident["id"] != float64(7) || incident["severity"] != "P1" || !strings.HasPrefix(incident["group_key"].(string), "sha256:") ||
 		incident["alert_count"] != float64(2) || incident["resolved_at"] != nil {
 		t.Fatalf("body = %s", got.Body)
 	}

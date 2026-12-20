@@ -89,11 +89,11 @@ func (s *Service) QueuePagePublication(ctx context.Context, tx pgx.Tx, page int6
 
 func waitingForSend(status string) bool { return status == "pending" || status == "retrying" }
 
-func (s *Service) sendPageDelivery(ctx context.Context, id int64, last bool) error {
+func (s *Service) sendPageDelivery(ctx context.Context, begin func(context.Context) (pgx.Tx, error), id int64, last bool) error {
 	var prep preparedPageDelivery
 	var ready, acknowledged bool
 	if err := func() error {
-		tx, err := s.pool.Begin(ctx)
+		tx, err := begin(ctx)
 		if err != nil {
 			return err
 		}
@@ -139,7 +139,7 @@ func (s *Service) sendPageDelivery(ctx context.Context, id int64, last bool) err
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	if err := func() error {
-		tx, err := s.pool.Begin(recordCtx)
+		tx, err := begin(recordCtx)
 		if err != nil {
 			return err
 		}
@@ -176,43 +176,6 @@ type preparedPageDelivery struct {
 	person   string
 	title    string
 	body     string
-}
-
-func (s *Service) attemptPageDelivery(ctx context.Context, tx pgx.Tx, id int64, last bool) (sendErr, err error) {
-	var d pageDelivery
-	var status string
-	err = tx.QueryRow(ctx, `SELECT status, page_id, page_version, page_user_id, channel_id, page_binding_id
-		FROM notify_deliveries WHERE id = $1 AND event = 'page_published' FOR UPDATE`, id).
-		Scan(&status, &d.page, &d.version, &d.user, &d.channel, &d.binding)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil || !waitingForSend(status) {
-		return nil, err
-	}
-	var reason string
-	if _, acknowledged := s.pageAcks.Load(id); !acknowledged {
-		reason, sendErr = s.deliverPage(ctx, tx, id, d)
-		if reason == "" && sendErr == nil {
-			s.pageAcks.Store(id, struct{}{})
-		}
-	}
-	recordErr := sendErr
-	if reason != "" {
-		recordErr = &DeliveryFailure{Code: "notify.delivery_abandoned", Params: map[string]any{"reason": reason}}
-		last = true
-	}
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	return sendErr, s.record(recordCtx, tx, id, recordErr, last)
-}
-
-func (s *Service) deliverPage(ctx context.Context, tx pgx.Tx, id int64, d pageDelivery) (reason string, err error) {
-	prep, err := s.preparePageDelivery(ctx, tx, d)
-	if err != nil || prep.reason != "" {
-		return prep.reason, err
-	}
-	return "", s.bot.DeliverToBoundUser(ctx, id, prep.platform, prep.person, prep.title, prep.body)
 }
 
 func (s *Service) preparePageDelivery(ctx context.Context, tx pgx.Tx, d pageDelivery) (preparedPageDelivery, error) {

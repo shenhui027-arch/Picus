@@ -7,7 +7,6 @@ import { useTimezone } from '../../lib/session';
 import {
   Button,
   Donut,
-  FunnelChart,
   HorizontalBarChart,
   LegendItem,
   MatrixHeatmapChart,
@@ -17,7 +16,7 @@ import {
   TrendComboChart,
   type BubblePoint,
   type ChartSegment,
-  type FunnelStage,
+  type HorizontalBarItem,
   type MatrixHeatmapCell,
   type TrendSeries,
 } from '../../ui';
@@ -176,10 +175,10 @@ export function IncidentTrendsStrip({
   const trendSeries = useMemo<TrendSeries[]>(() => {
     if (!effective) return [];
     const base: TrendSeries[] = [
-      { name: 'P1', type: 'bar', stack: 'sev', tone: 'bad', data: effective.daily.map(p => p.p1) },
-      { name: 'P2', type: 'bar', stack: 'sev', tone: 'warn', data: effective.daily.map(p => p.p2) },
-      { name: 'P3', type: 'bar', stack: 'sev', tone: 'info', data: effective.daily.map(p => p.p3) },
-      { name: 'P4', type: 'bar', stack: 'sev', tone: 'neutral', data: effective.daily.map(p => p.p4) },
+      { name: 'P1', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'bad', data: effective.daily.map(p => p.p1) },
+      { name: 'P2', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'warn', data: effective.daily.map(p => p.p2) },
+      { name: 'P3', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'info', data: effective.daily.map(p => p.p3) },
+      { name: 'P4', type: 'bar', aggregate: 'sum', stack: 'sev', tone: 'neutral', data: effective.daily.map(p => p.p4) },
     ];
     if (hasMttr) {
       base.push({
@@ -236,19 +235,19 @@ export function IncidentTrendsStrip({
     [effective?.top_services],
   );
 
-  const funnelStages = useMemo<FunnelStage[]>(() => {
-    const f = summary.data?.funnel;
-    if (!f || (f.generations <= 0 && f.incidents <= 0 && f.cycles <= 0)) return [];
-    return [
-      { key: 'generations', label: t('charts.funnel.generations'), value: f.generations, tone: 'neutral' },
-      { key: 'cycles', label: t('charts.funnel.cycles'), value: f.cycles, tone: 'warn' },
-      { key: 'incidents', label: t('charts.funnel.incidents'), value: f.incidents, tone: 'bad' },
-      { key: 'fault_groups', label: t('charts.funnel.faultGroups'), value: f.fault_groups, tone: 'info' },
-      { key: 'investigated', label: t('charts.funnel.investigated'), value: f.investigated, tone: 'accent' },
-      { key: 'human_confirmed', label: t('charts.funnel.humanConfirmed'), value: f.human_confirmed, tone: 'ok' },
-      { key: 'postmortems', label: t('charts.funnel.postmortems'), value: f.postmortems, tone: 'ok' },
-    ];
-  }, [summary.data?.funnel, t]);
+  const counts = summary.data?.funnel;
+  const showCounts = counts && (counts.generations > 0 || counts.incidents > 0 || counts.cycles > 0);
+  const alertCounts: HorizontalBarItem[] = counts ? [
+    { key: 'generations', label: t('charts.funnel.generations'), value: counts.generations, tone: 'neutral' },
+    { key: 'cycles', label: t('charts.funnel.cycles'), value: counts.cycles, tone: 'warn' },
+    { key: 'fault_groups', label: t('charts.funnel.faultGroups'), value: counts.fault_groups, tone: 'info' },
+  ] : [];
+  const coverage: HorizontalBarItem[] = counts ? [
+    { key: 'incidents', label: t('charts.funnel.incidents'), value: counts.incidents, tone: 'info' },
+    { key: 'investigated', label: t('charts.funnel.investigated'), value: counts.investigated, tone: 'accent' },
+    { key: 'human_confirmed', label: t('charts.funnel.humanConfirmed'), value: counts.human_confirmed, tone: 'ok' },
+    { key: 'postmortems', label: t('charts.funnel.postmortems'), value: counts.postmortems, tone: 'ok' },
+  ] : [];
 
   if (summary.isPending && !summary.data) {
     return <div role="status" aria-label={t('charts.incidentsTitle')} className="ui-skeleton h-[32px] rounded-md" />;
@@ -355,16 +354,24 @@ export function IncidentTrendsStrip({
             )}
           </div>
 
-          {funnelStages.length > 0 && (
-            <div className="border-t border-panel-2 pt-3">
-              <FunnelChart
-                sourceKey={`incidents-funnel-${days}`}
-                title={t('charts.funnel.title')}
-                ariaLabel={t('charts.funnel.title')}
-                stages={funnelStages}
-                mode="compression"
-                height={240}
-              />
+          {showCounts && (
+            <div className="@container border-t border-panel-2 pt-3">
+              <div className="grid min-w-0 gap-4 @[720px]:grid-cols-2">
+                <HorizontalBarChart
+                  sourceKey={`incidents-counts-${days}`}
+                  title={t('charts.funnel.title')}
+                  ariaLabel={t('charts.funnel.title')}
+                  items={alertCounts}
+                  height={150}
+                />
+                <HorizontalBarChart
+                  sourceKey={`incidents-coverage-${days}`}
+                  title={t('charts.funnel.coverage')}
+                  ariaLabel={t('charts.funnel.coverage')}
+                  items={coverage}
+                  height={150}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -393,11 +400,12 @@ export function AlertStormStrip({ defaultExpanded = false }: { defaultExpanded?:
   const stormSeries = useMemo<TrendSeries[]>(() => {
     if (!summary.data) return [];
     return [
-      { name: t('charts.triggered'), type: 'bar', tone: 'warn', data: summary.data.alerts_daily.map(p => p.triggered) },
-      { name: t('charts.suppressed'), type: 'bar', tone: 'neutral', data: summary.data.alerts_daily.map(p => p.suppressed) },
+      { name: t('charts.triggered'), type: 'bar', aggregate: 'sum', tone: 'warn', data: summary.data.alerts_daily.map(p => p.triggered) },
+      { name: t('charts.suppressed'), type: 'bar', aggregate: 'sum', tone: 'neutral', data: summary.data.alerts_daily.map(p => p.suppressed) },
       {
         name: t('charts.cycles'),
         type: 'line',
+        aggregate: 'sum',
         yAxisIndex: 1,
         tone: 'accent',
         data: summary.data.alerts_daily.map(p => p.cycles),

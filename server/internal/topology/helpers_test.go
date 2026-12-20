@@ -244,7 +244,12 @@ func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	}
 }
 
-func (e *env) exec(sql string, args ...any) { e.t.Helper(); mustExec(e.t, e.pool, sql, args...) }
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	mustExec(e.t, e.pool, sql, args...)
+	// Direct fixture writes bypass the normal end-of-round invalidation.
+	e.mod.assets.invalidate()
+}
 
 func (e *env) count(sql string, args ...any) int {
 	e.t.Helper()
@@ -261,6 +266,7 @@ func (e *env) apply(obs discover.Observation) applied {
 	if err != nil {
 		e.t.Fatalf("apply %s: %v", obs.Source, err)
 	}
+	e.mod.assets.invalidate()
 	return res
 }
 

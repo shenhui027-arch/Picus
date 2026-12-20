@@ -94,7 +94,16 @@ func buildRequest(ctx context.Context, kind string, c credentials, msg Message, 
 	case kindWeCom:
 		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": withHeading(msg)}}
 	default:
-		fields := map[string]any{"event": msg.Event, "incident": msg.Incident, "url": msg.Link}
+		// Group keys can contain every original alert label. Transform at the
+		// outbound boundary so queued messages and retries are covered too.
+		incident := msg.Incident
+		if incident != nil && incident.GroupKey != "" {
+			payload := *incident
+			sum := sha256.Sum256([]byte(payload.GroupKey))
+			payload.GroupKey = "sha256:" + base64.RawURLEncoding.EncodeToString(sum[:])
+			incident = &payload
+		}
+		fields := map[string]any{"event": msg.Event, "incident": incident, "url": msg.Link}
 		if msg.Event == "conclusion" || msg.Incident == nil || msg.Incident.Activity != nil {
 			fields["title"], fields["text"] = msg.Title, msg.Text
 		}

@@ -45,12 +45,23 @@ export interface Model {
   prefix_check: boolean | null;
   /** The catalog's value of it. */
   catalog_prefix_check: boolean;
-  /** Optional per-million-token pricing; null means unpriced (never coerced to 0). */
+  /** Manual per-million-token rates. A zero rate is an explicit override. */
   input_price_per_m?: number | null;
   output_price_per_m?: number | null;
   cache_read_price_per_m?: number | null;
   cache_write_price_per_m?: number | null;
   price_currency?: PriceCurrency | null;
+  /** Read-only catalog match. Applies only in the absence of all manual fields. */
+  reference_price?: {
+    currency: PriceCurrency;
+    input: number;
+    output: number;
+    cache_read?: number;
+    cache_write?: number;
+    source: string;
+    as_of: string;
+    basis?: 'off_peak';
+  };
 }
 
 export type PriceCurrency = 'CNY' | 'USD' | 'EUR';

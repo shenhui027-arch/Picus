@@ -222,20 +222,6 @@ export function axisCrossPointer(theme: ChartTheme) {
   };
 }
 
-function themeSignature(theme: ChartTheme): string {
-  return [
-    theme.scheme,
-    theme.bg,
-    theme.panel,
-    theme.accent,
-    theme.info ?? '',
-    theme.gridLine ?? '',
-    theme.ok,
-    theme.warn,
-    theme.danger,
-  ].join('|');
-}
-
 const WIDTH_BUCKET_PX = 64;
 
 function quantizeWidth(width: number): number {
@@ -252,8 +238,8 @@ export function useChartHost(paletteKey: string | number) {
   useLayoutEffect(() => {
     const node = hostRef.current;
     if (!node) return;
-    const next = readChartTheme(node, paletteKey);
-    setTheme(prev => (themeSignature(prev) === themeSignature(next) ? prev : next));
+    // readChartTheme already caches by palette revision and resolved light/dark scope.
+    setTheme(readChartTheme(node, paletteKey));
   }, [paletteKey]);
 
   useLayoutEffect(() => {

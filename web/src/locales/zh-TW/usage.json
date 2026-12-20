@@ -31,19 +31,20 @@
     "stripLabel": "核心用量指標",
     "totalTokens": "總 Token",
     "estimatedCost": "估算費用",
-    "unpriced": "未配置單價",
+    "unpriced": "未計價",
     "configurePrice": "配置模型單價",
     "cacheSavings": "快取節省 {{value}}",
     "coverage": "覆蓋 {{pct}}",
-    "cacheHit": "全域性快取命中率",
+    "cacheHit": "快取命中率",
     "cacheReported": "上報覆蓋 {{pct}}",
     "noCacheReport": "暫無快取上報",
     "callsLatency": "模型呼叫與延遲",
-    "avgPerRun": "平均單次消耗",
-    "reliability": "錯誤與可靠性",
+    "avgPerRun": "每次執行平均 Token",
+    "reliability": "模型呼叫錯誤",
     "vsPrev": "較前 {{days}} 天",
     "rateLimitLegacy": "限流 —",
-    "rateLimitCount": "限流 {{count}}"
+    "rateLimitCount": "限流 {{count}}",
+    "modelRuns": "含模型呼叫的執行 {{count}} 次"
   },
   "tokens": {
     "uncached_input": "未快取輸入",
@@ -72,9 +73,9 @@
     "tokenTitle": "每日 Token 構成與指標趨勢",
     "costTitle": "每日分幣種估算費用",
     "overlayLabel": "右軸疊加指標",
-    "clickHint": "點選日期可篩選下方 Top 執行記錄",
-    "unpricedTitle": "尚未配置模型單價",
-    "unpricedBody": "在模型設定中填寫單價與幣種後，將按當前配置估算每日費用與快取節省。"
+    "clickHint": "點選日期篩選下方用量明細，再點取消。按住 Shift 點選可選取資料。",
+    "unpricedTitle": "當前用量暫無可用單價",
+    "unpricedBody": "未配置單價或缺少計費項時，可在模型設定中補充單價與幣種。"
   },
   "kinds": {
     "chat": "對話",
@@ -91,7 +92,7 @@
   },
   "pricingStatus": {
     "priced": "已計價",
-    "unpriced": "未配置單價",
+    "unpriced": "未計價",
     "unmatched": "未匹配",
     "ambiguous": "同名歧義"
   },
@@ -112,7 +113,8 @@
     "title": "分使用者用量排行",
     "sortLabel": "排行排序",
     "tableLabel": "使用者用量明細",
-    "colName": "使用者 / 來源"
+    "colName": "使用者 / 來源",
+    "topHint": "圖表顯示前 10 項，表格顯示全部。點選篩選，按住 Shift 點選選取。"
   },
   "models": {
     "title": "分模型用量排行",
@@ -138,7 +140,8 @@
   "heatmap": {
     "title": "7×24 活躍熱力圖",
     "metricLabel": "熱力圖指標",
-    "failed": "熱力圖讀取失敗"
+    "failed": "熱力圖讀取失敗",
+    "stepsOnly": "呼叫、錯誤和快取命中率僅統計模型步驟，不含上下文壓縮。"
   },
   "dow": {
     "mon": "週一",
@@ -150,14 +153,16 @@
     "sun": "週日"
   },
   "runs": {
-    "title": "Top 執行明細",
-    "sortLabel": "執行排序",
-    "failed": "執行明細讀取失敗",
+    "title": "用量明細",
+    "sortLabel": "明細排序",
+    "failed": "用量明細讀取失敗",
     "colTarget": "物件 / 發起方",
     "colKind": "類型",
-    "colModel": "模型"
+    "colModel": "模型",
+    "dateScope": "按 {{tz}} 當天的步驟和壓縮計量，耗時和步數取完整執行。",
+    "costScope": "按幣種分組，組內按費用從高到低，未計價排在最後。"
   },
-  "scopeFootnote": "統計口徑（時區 {{tz}}）：覆蓋智慧助手、事件調查、工作流及上下文壓縮記錄；不含向量化、重排、復盤草稿等未計入呼叫。費用按模型當前單價估算並嚴格分幣種展示，未關聯模型的歷史記錄僅在名稱唯一匹配時計價；未標註錯誤類型的歷史錯誤不計入限流統計。",
+  "scopeFootnote": "統計口徑（時區 {{tz}}）：覆蓋智慧助手、事件調查、工作流及上下文壓縮記錄；不含向量化、重排、復盤草稿等未計入呼叫。費用按幣種分別估算。未填寫單價和幣種時，僅對精確匹配的官方模型使用離線目錄基礎價。估算不含峰谷和階梯差價，不等同於實際賬單。未關聯模型的歷史記錄僅在名稱唯一匹配時計價。未標註錯誤類型的歷史錯誤不計入限流統計。",
   "ai": {
     "failed": "AI 調查效能讀取失敗",
     "empty": "當前週期內暫無調查資料",
@@ -209,13 +214,14 @@
       "lower": "靠後候選",
       "outside": "候選之外",
       "no_candidates": "無候選",
-      "uncompared": "未對比"
+      "uncompared": "未對比",
+      "reports": "調查報告"
     },
     "feedback": {
       "title": "使用者回饋有用性趨勢",
       "useful": "有用",
       "notUseful": "無用"
     },
-    "footnote": "MTTR 對比基於週期內已恢復事件按是否執行過 AI 調查分組統計，僅反映觀測相關性，不構成因果結論。待審站點筆記來自對話回覆回饋。"
+    "footnote": "MTTR 為平均恢復時間，按恢復前是否開展 AI 調查分組。樣本僅反映相關性，不能推斷因果。待審站點筆記來自對話回饋。"
   }
 }

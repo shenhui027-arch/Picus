@@ -526,12 +526,16 @@
     "p50Exec": "Exec P50",
     "other": "Other",
     "latencySummary": "Latency summary",
-    "slaTimely": "Timely approval rate",
+    "slaTimely": "Non-expired requests",
     "riskSourceMatrix": "Risk × source reject/expire rate",
     "frictionDetail": "Total {{count}} · Rejected {{rejected}} · Expired {{expired}}",
     "funnel": {
-      "title": "Approval funnel",
-      "requested": "Requested"
-    }
+      "title": "Approval and execution counts",
+      "requested": "Requested",
+      "approved": "Approved incl. execution"
+    },
+    "active": "Pending or in progress",
+    "activityEmpty": "No runs or requests in the last 14 days",
+    "activityError": "Some run or approval statistics are unavailable"
   }
 }

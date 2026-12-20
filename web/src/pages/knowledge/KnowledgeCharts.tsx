@@ -151,15 +151,10 @@ export function KnowledgeGrowthChart({
       repoValues = daily.map(point => point.repos);
     }
 
-    const result: TrendSeries[] = mode === 'cumulative'
-      ? [
-          { name: docLabel, type: 'line', yAxisIndex: 0, tone: 'accent', data: docValues, area: true, lineWidth: 2.5, z: 4, showSymbol: showDots },
-          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, dashed: true, lineWidth: 2, z: 5, showSymbol: showDots },
-        ]
-      : [
-          { name: docLabel, type: 'bar', yAxisIndex: 0, tone: 'accent', data: docValues, barMaxWidth: 18 },
-          { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, area: true, lineWidth: 2, showSymbol: showDots },
-        ];
+    const result: TrendSeries[] = [
+      { name: docLabel, type: 'bar', yAxisIndex: 0, tone: 'accent', data: docValues, barMaxWidth: 18 },
+      { name: chunkLabel, type: 'line', yAxisIndex: 1, tone: 'info', data: chunkValues, lineWidth: 2, showSymbol: showDots },
+    ];
 
     if (showEmbedded) {
       result.push({ name: embedLabel, type: 'line', yAxisIndex: 1, tone: 'ok', data: embedValues, dashed: true, lineWidth: 1.75, showSymbol: false });
@@ -167,6 +162,7 @@ export function KnowledgeGrowthChart({
     if (showRepos) {
       result.push({ name: repoLabel, type: 'line', yAxisIndex: 0, tone: 'warn', data: repoValues, lineWidth: 1.75, showSymbol: mode === 'daily' || showDots });
     }
+    for (const s of result) s.aggregate = mode === 'cumulative' ? 'last' : 'sum';
     return result;
   }, [baseline, daily, days, mode, showEmbedded, showRepos, t]);
 
@@ -179,7 +175,7 @@ export function KnowledgeGrowthChart({
         { name: t('overview.series.documents'), minInterval: 1 },
         { name: t('overview.series.chunks'), minInterval: 1 },
       ]}
-      boundaryGap={mode === 'daily'}
+      boundaryGap
       height={height}
       ariaLabel={t('overview.trendTitle')}
     />
@@ -288,13 +284,14 @@ export function KnowledgeFlowSankey({
   }, [docs, t]);
 
   if (links.length === 0) return null;
-  if (links.length < 2) {
+  // Each path produces two edges. A single source → type → outcome has no branches.
+  if (links.length === 2) {
     const first = links[0];
     const nameOf = (key: string) => nodes.find(n => n.key === key)?.name ?? key;
     return (
       <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-        <span>{nameOf(first.source)} → {nameOf(first.target)}</span>
-        <span className="font-medium tabular-nums text-fg">{first.value}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(first.source)} → {nameOf(first.target)} → {nameOf(links[1].target)}</span>
+        <span className="font-medium tabular-nums text-fg">{first.value} {t('overview.docUnit')}</span>
         {totalDocs > docs.length && (
           <span className="ml-auto text-[11px] text-dim">{t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs })}</span>
         )}

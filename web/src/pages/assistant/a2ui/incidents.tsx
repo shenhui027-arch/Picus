@@ -9,6 +9,7 @@ import { useIncident, type TimelineEntry } from '../../incidents/api';
 import { assigneeName, incidentDuration, incidentTitle, IncidentStatusPill, SeverityBadge } from '../../incidents/parts';
 import { formatTime } from '../../incidents/time';
 import { figureTarget, useFigureRows } from './figureTarget';
+import { timelineOrder } from './timelineOrder';
 import { useFigureSelection } from './useFigureSelection';
 import { timelineLine } from '../../incidents/timeline';
 
@@ -108,14 +109,15 @@ const kindIcon: Record<TimelineEntry['kind'], typeof Siren> = { alert: Siren, hu
 const kindTone: Record<TimelineEntry['kind'], TimelineTone> = { alert: 'bad', human: 'info', system: 'neutral', ai: 'info' };
 
 /** A row of a timeline: time on the left, a dot on the rail, the event on the right. */
-function Rows({ rows, list }: { list?: ReturnType<typeof useFigureRows>; rows: { key: string | number; time: string; title: string; detail?: string; tone: TimelineTone; icon?: typeof Siren }[] }) {
+function Rows({ rows, list }: { list?: ReturnType<typeof useFigureRows>; rows: { key: number; time: string; title: string; detail?: string; tone: TimelineTone; icon?: typeof Siren }[] }) {
+  const backwardsClock = list && rows.some(({ time }, i) => i > 0 && /^\d\d:\d\d(:\d\d)?$/.test(time) && time < rows[i - 1].time);
   return (
     <ol className="m-0 grid list-none grid-cols-[fit-content(7rem)_1rem_minmax(0,1fr)] gap-x-2 p-0">
       {rows.map((row, index) => (
-        <li key={row.key} {...list?.row(index)} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
-          <time className="text-right text-xs leading-5 tabular-nums text-muted">{row.time}</time>
+        <li key={row.key} {...list?.row(row.key)} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
+          <time className="text-right text-xs leading-5 tabular-nums text-muted [overflow-wrap:anywhere]">{row.time}</time>
           <span className="relative flex justify-center">
-            {index < rows.length - 1 && <span className="absolute bottom-[-0.75rem] top-5 w-px bg-line" aria-hidden />}
+            {!backwardsClock && index < rows.length - 1 && <span className="absolute bottom-[-0.75rem] top-5 w-px bg-line" aria-hidden />}
             <span className={`mt-[7px] size-2 rounded-full ring-4 ring-panel ${toneDot[row.tone]}`} aria-hidden />
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
@@ -162,13 +164,14 @@ export interface TimelineProps {
 }
 
 /** What happened, in order: an incident's own history, or events the model found and lists. */
-export function TimelineView({ componentId = '', title, incident, limit, items }: TimelineProps) {
+export function TimelineView({ componentId = '', title, incident, limit, items = [] }: TimelineProps) {
   const { t } = useTranslation('assistant');
-  const list = useFigureRows(incident ? '' : componentId, title || t('a2ui.figure.timeline'), 'items', (items ?? []).map((_, i) => i));
+  const order = timelineOrder(items);
+  const list = useFigureRows(incident ? '' : componentId, title || t('a2ui.figure.timeline'), 'items', order);
   if (incident) return <IncidentTimeline componentId={componentId} id={incident} limit={limit ?? 12} title={title} />;
   return (
     <Frame title={title} list={list}>
-      <Rows list={list} rows={(items ?? []).map((item, index) => ({ key: index, time: item.time, title: item.title, detail: item.detail, tone: item.tone ?? 'neutral' }))} />
+      <Rows list={list} rows={order.map(index => ({ ...items[index], key: index, tone: items[index].tone ?? 'neutral' }))} />
     </Frame>
   );
 }

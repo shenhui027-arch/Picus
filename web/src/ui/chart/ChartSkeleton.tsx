@@ -21,19 +21,12 @@ export function ChartSkeleton({
       style={{ height }}
     >
       {variant === 'line' && (
-        <svg aria-hidden className="absolute inset-0 h-full w-full" preserveAspectRatio="none" viewBox="0 0 100 40">
-          {[8, 18, 28].map(y => (
-            <line key={y} x1="0" x2="100" y1={y} y2={y} className="stroke-panel-2" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          ))}
-          <line x1="0" x2="100" y1="38" y2="38" className="stroke-line" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          <path
-            d="M0 27 C 10 24, 16 30, 26 25 S 42 16, 52 21 S 70 27, 80 18 S 94 15, 100 19"
-            fill="none"
-            className="chart-skeleton-line stroke-line-strong"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+        <div aria-hidden className="absolute inset-0 grid place-items-center">
+          <div className="absolute inset-0 flex flex-col justify-evenly">
+            {[0, 1, 2, 3].map(i => <span key={i} className="h-px bg-panel-2" />)}
+          </div>
+          <span className="ui-reveal relative text-xs text-muted">{t('loading')}</span>
+        </div>
       )}
       {variant === 'bar' && (
         <div aria-hidden className="flex h-full flex-col justify-between px-2 py-2">

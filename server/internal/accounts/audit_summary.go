@@ -240,7 +240,7 @@ func (m *Module) auditSummary(w http.ResponseWriter, r *http.Request, _ auth.Use
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "audit.invalid_range", "range 参数必须是 1h、24h、7d 或 30d")
 		return
 	}
-	unit, defs := buildAuditBuckets(time.Now(), time.Local, rng)
+	unit, defs := buildAuditBuckets(time.Now(), m.statsLocation, rng)
 	windowStart := defs[0].start
 	windowEnd := defs[len(defs)-1].end
 	specs := make([]auth.AuditBucketSpec, len(defs))
@@ -254,7 +254,7 @@ func (m *Module) auditSummary(w http.ResponseWriter, r *http.Request, _ auth.Use
 		To:      windowEnd,
 		TopN:    auditSummaryTopN,
 		Buckets: specs,
-		Heat:    buildAuditHeatSlots(windowStart, windowEnd, time.Local),
+		Heat:    buildAuditHeatSlots(windowStart, windowEnd, m.statsLocation),
 	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)

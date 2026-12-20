@@ -590,14 +590,15 @@
     "expand": "展開趨勢",
     "collapse": "收起趨勢",
     "funnel": {
-      "title": "告警降噪漏斗",
-      "generations": "原始告警觸發",
-      "cycles": "告警週期",
-      "incidents": "獨立事件",
-      "faultGroups": "故障組",
-      "investigated": "AI 調查",
+      "title": "告警與故障組計數",
+      "generations": "收到的告警",
+      "cycles": "新增告警週期",
+      "incidents": "新增事件",
+      "faultGroups": "涉及故障組",
+      "investigated": "已發起調查",
       "humanConfirmed": "人工確認",
-      "postmortems": "復盤沉澱"
+      "postmortems": "有復盤記錄",
+      "coverage": "本期新增事件的處理情況"
     },
     "stormHeatmap": "7×24 告警風暴分佈",
     "weekdays": {

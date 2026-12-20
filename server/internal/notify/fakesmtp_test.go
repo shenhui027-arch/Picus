@@ -19,10 +19,11 @@ type fakeSMTP struct {
 	addr string
 	ln   net.Listener
 
-	mu       sync.Mutex
-	mails    []receivedMail
-	auths    []string // "user\x00password" as decoded
-	failNext int      // answer DATA with 451 this many more times
+	mu        sync.Mutex
+	mails     []receivedMail
+	auths     []string        // "user\x00password" as decoded
+	failNext  int             // answer DATA with 451 this many more times
+	beforeAck <-chan struct{} // optional barrier between accepting DATA and replying
 }
 
 type receivedMail struct {
@@ -99,6 +100,7 @@ func (f *fakeSMTP) session(conn net.Conn) {
 			say("250 ok")
 		case "DATA":
 			f.mu.Lock()
+			beforeAck := f.beforeAck
 			fail := f.failNext > 0
 			if fail {
 				f.failNext--
@@ -121,6 +123,9 @@ func (f *fakeSMTP) session(conn net.Conn) {
 				data.WriteString(strings.TrimPrefix(l, "."))
 			}
 			f.record(from, to, data.String())
+			if beforeAck != nil {
+				<-beforeAck
+			}
 			say("250 queued")
 		case "RSET", "NOOP":
 			say("250 ok")

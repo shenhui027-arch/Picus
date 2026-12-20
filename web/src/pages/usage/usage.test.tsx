@@ -7,30 +7,44 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import enLlm from '../../locales/en/llm.json';
 import zhUsage from '../../locales/zh-CN/usage.json';
-import { TooltipProvider } from '../../ui';
+import { TooltipProvider, type HorizontalBarItem } from '../../ui';
 import { UsagePanel } from '../llm/UsagePanel';
 import { AiEfficacyTab } from './AiEfficacyTab';
 import {
   computeDeltaRatio, formatCurrencyCost, formatCurrencyList, formatSavingsList,
-  type InvestigationAnalyticsReport, type UsageDashboardReport,
+  type InvestigationAnalyticsReport, type UsageDashboardReport, type UsageRunItem,
 } from './api';
 import { TokenUsageTab } from './TokenUsageTab';
 
 const mockState = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  scatterClick: undefined as ((key: string) => void) | undefined,
+  bars: [] as HorizontalBarItem[],
+  items: [] as UsageRunItem[],
   dashboard: null as UsageDashboardReport | null,
   dashboardError: null as Error | null,
   analytics: null as InvestigationAnalyticsReport | null,
   analyticsError: null as Error | null,
 }));
 
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useNavigate: () => mockState.navigate,
+}));
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 vi.mock('../../ui', async importOriginal => {
   const ui = await importOriginal<typeof import('../../ui')>();
   return {
     ...ui,
     TrendComboChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="trend">{ariaLabel}</div>,
-    HorizontalBarChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="hbar">{ariaLabel}</div>,
-    QuadrantScatterChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="scatter">{ariaLabel}</div>,
+    HorizontalBarChart: ({ ariaLabel, items }: { ariaLabel: string; items: HorizontalBarItem[] }) => {
+      mockState.bars = items;
+      return <div data-chart="hbar">{ariaLabel}</div>;
+    },
+    QuadrantScatterChart: ({ ariaLabel, onPointClick }: { ariaLabel: string; onPointClick: (key: string) => void }) => {
+      mockState.scatterClick = onPointClick;
+      return <div data-chart="scatter">{ariaLabel}</div>;
+    },
     SankeyFlowChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="sankey">{ariaLabel}</div>,
     MatrixHeatmapChart: ({ ariaLabel }: { ariaLabel: string }) => <div data-chart="heatmap">{ariaLabel}</div>,
   };
@@ -41,7 +55,7 @@ vi.mock('./api', async importOriginal => {
     ...actual,
     useUsageDashboard: () => ({ data: mockState.dashboard, isPending: false, isError: Boolean(mockState.dashboardError), error: mockState.dashboardError, refetch: vi.fn() }),
     useUsageHeatmap: () => ({ data: { days: 14, tz: 'UTC', scope: 'all', cells: [] }, isPending: false, isError: false, error: null }),
-    useUsageRuns: () => ({ data: { items: [], total: 0, limit: 20, offset: 0, sort: 'tokens', tz: 'UTC', scope: 'all' }, isPending: false, isError: false, error: null }),
+    useUsageRuns: () => ({ data: { items: mockState.items, total: mockState.items.length, limit: 20, offset: 0, sort: 'tokens', tz: 'UTC', scope: 'all' }, isPending: false, isError: false, error: null }),
     useInvestigationAnalytics: () => ({ data: mockState.analytics, isPending: false, isError: Boolean(mockState.analyticsError), error: mockState.analyticsError, refetch: vi.fn() }),
   };
 });
@@ -87,7 +101,7 @@ const baseDashboard: UsageDashboardReport = {
   scope: 'all',
   include_system: true,
   totals: {
-    runs: 4, calls: 16, errors: 2, retries: 1, limit_hits: 0, compactions: 0,
+    runs: 5, model_runs: 4, calls: 16, errors: 2, retries: 1, limit_hits: 0, compactions: 0,
     rate_limited: 0, error_code_reported: 0,
     input: 20_000, cache_read: 80_000, cache_write: 0, output: 10_000, thinking: 0,
     total_input: 100_000, total_output: 10_000, total_tokens: 110_000,
@@ -112,6 +126,10 @@ const baseDashboard: UsageDashboardReport = {
 };
 
 beforeEach(() => {
+  mockState.navigate.mockReset();
+  mockState.scatterClick = undefined;
+  mockState.bars = [];
+  mockState.items = [];
   mockState.dashboard = baseDashboard;
   mockState.dashboardError = null;
   mockState.analyticsError = null;
@@ -173,9 +191,10 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
         onChangeSort={() => {}}
       />,
     );
-    expect(html).toContain('未配置单价');
+    expect(html).toContain(zhUsage.kpi.unpriced);
     expect(html).toContain('/settings/models');
     expect(html).toContain('限流 —');
+    expect(html).toContain('含模型调用的运行 4 次');
     expect(html).not.toContain('$0');
   });
 
@@ -209,8 +228,48 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
   it('renders AI efficacy tab with observational MTTR note and RCA donut', async () => {
     const html = await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
     expect(html).toContain('观测相关性非因果');
+    expect(html).toContain('11.7m / 26.7m'); // means, not P50 (10m / 25m)
     expect(html).toContain('待审站点笔记 2');
     expect(html).toContain('75%');
+  });
+
+  it('keeps the selected historical report when two points share a legacy incident link', async () => {
+    mockState.analytics!.scatter_runs = [15, 17].map(id => ({
+      report_id: id, incident_id: 13, run_id: id, status: 'confirmed', steps: 9, duration_ms: id * 1000,
+      total_tokens: 25, tool_calls: 3, rca_agreement: 'top', model_name: 'demo',
+      started_at: '2026-12-01T00:00:00Z', drill_url: '/incidents/13',
+    }));
+    await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
+    mockState.scatterClick?.('15');
+    expect(mockState.navigate).toHaveBeenCalledWith('/incidents/13?report=15#investigation');
+  });
+
+  it('flags denied tool requests independently of errors and truncation', async () => {
+    mockState.analytics!.top_tools = [{
+      tool: 'query', calls: 10, ok: 1, errors: 0, denied: 9, truncated: 0,
+      error_rate: 0, denied_rate: 0.9, truncated_rate: 0, p50_ms: 10, p95_ms: 12,
+    }];
+    await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
+    expect(mockState.bars[0]).toMatchObject({ value: 10, tone: 'warn', detail: expect.stringContaining('拒绝率 90%') });
+  });
+
+  it('keeps daily compaction usage without fabricating run duration or step counts', async () => {
+    mockState.items = [{
+      id: 1, kind: 'compaction', actor_type: 'human', username: 'demo', status: '', stop_reason: '',
+      title: 'Summary', model_name: 'test-model', model_id: null, started_at: '2026-12-01T00:00:00Z',
+      duration_ms: 0, steps: 0, tool_calls: 0, input_tokens: 120, output_tokens: 30,
+      cache_read_tokens: 0, cache_write_tokens: 0, thinking_tokens: 0, total_tokens: 150, cache_hit_ratio: null,
+      errors: 0, retries: 0, rate_limited: 0, cost: null, currency: null, pricing_status: 'unpriced', drill_url: null,
+    }];
+    const html = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: 'compaction', model: '', user: '', includeSystem: true }}
+        metric="tokens" isAdmin selectedDate="2026-12-01" sort="tokens"
+        onSelectDate={vi.fn()} onSelectModel={vi.fn()} onSelectUser={vi.fn()} onSelectKind={vi.fn()} onChangeSort={vi.fn()}
+      />,
+    );
+    const cells = [...html.matchAll(/<td\b[^>]*>([^<]*)<\/td>/g)].map(m => m[1]);
+    expect(cells.slice(-5)).toEqual(['150', '—', '—', '—', '—']);
   });
 
   it('renders slim UsagePanel linking to /usage', async () => {

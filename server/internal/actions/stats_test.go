@@ -1,8 +1,13 @@
 package actions
 
 import (
+	"context"
+	"net/http"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestActionsStatsHelpers(t *testing.T) {
@@ -57,5 +62,56 @@ func TestActionsStatsHelpers(t *testing.T) {
 	emptyCell := buildRiskSourceCell("low", "manual", 0, 0, 0)
 	if emptyCell.FrictionRate != 0 {
 		t.Fatalf("empty friction rate = %v, want 0", emptyCell.FrictionRate)
+	}
+}
+
+// Commit a decision from a second connection after the first result was read.
+type afterFirstStatsRead struct {
+	update func()
+}
+
+func (tr *afterFirstStatsRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (tr *afterFirstStatsRead) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if tr.update != nil && data.CommandTag.Select() {
+		tr.update()
+		tr.update = nil
+	}
+}
+
+func TestStatsKeepsSiteDayAndSnapshotAcrossDecision(t *testing.T) {
+	e := newEnv(t)
+	headers := e.login("stats-alice", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", `{"action":"diag.collect","device_id":3,"reason":"check"}`, headers)
+	// Make the site's date differ from the process date on any test host.
+	now := time.Now()
+	zone := time.FixedZone("east", 14*3600)
+	if now.In(zone).Day() == now.Day() {
+		zone = time.FixedZone("west", -12*3600)
+	}
+	e.module.SetStatsLocation(zone)
+	cfg := testPool.Config()
+	cfg.ConnConfig.Tracer = &afterFirstStatsRead{update: func() {
+		if _, err := testPool.Exec(t.Context(), "UPDATE action_requests SET status='approved' WHERE status='pending'"); err != nil {
+			t.Error(err)
+		}
+	}}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	e.module.pool = pool
+
+	for _, want := range []float64{1, 0} {
+		stats := e.expect(http.StatusOK, "GET", "/api/v1/approvals/stats", "", headers)
+		daily := stats["daily"].([]any)
+		last := daily[len(daily)-1].(map[string]any)
+		funnel := stats["funnel"].(map[string]any)
+		if last["date"] != now.In(zone).Format(time.DateOnly) || last["pending"] != want || funnel["pending"] != want || funnel["approved"] != 1-want {
+			t.Fatalf("want %v pending: last day=%v, funnel=%v", want, last, funnel)
+		}
 	}
 }

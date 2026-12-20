@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MapComponent, MapLink, MapSystem, MapView } from './api';
 import { archExportPages, archToDrawio, archToSvg, type ArchExportOptions } from './archExport';
 import { buildArchModel, layoutArch, rowOf } from './archModel';
-import { ArchSvg, fitArchViewport, OVERFLOW_PREVIEW_LIMIT, sliceOverflowPreview } from './ArchView';
+import { ArchSvg, fitArchViewport, OVERFLOW_PREVIEW_LIMIT, revealArchSelection, sliceOverflowPreview } from './ArchView';
 import { ARCH_CARD_FONT_SIZE, archPalette, foldedOverflowMembers, layoutFoldedChips } from './archTheme';
 import { PendingPill } from '../TopologyPage';
 
@@ -473,6 +473,17 @@ describe('buildArchModel and layoutArch', () => {
     const wideFit = fitArchViewport({ width: 1440, height: 500 }, { width: 1450, height: 950 })!;
     expect(wideFit.zoom).toBeCloseTo((1440 - 48) / 1450);
     expect(fitArchViewport({ width: 360, height: 550 }, layout)?.x).toBe(24);
+  });
+
+  it('pans only as far as needed to reveal the selection above the controls after the inspector opens', () => {
+    const view = { x: 0, y: 0, zoom: 0.8 };
+    const stage = { w: 740, h: 600 };
+    const controls = { x: 540, y: 552 };
+    const card = { x: 900, y: 700, w: 180, h: 50 };
+    const next = revealArchSelection(view, card, stage, controls);
+    expect(next).toEqual({ x: -140, y: -64, zoom: 0.8 });
+    expect(revealArchSelection(next, card, stage, controls)).toBe(next);
+    expect(revealArchSelection(view, { ...card, x: 20, y: 680 }, stage, controls)).toBe(view);
   });
 
   it('produces deterministic TB layout with aligned chains, zero overlaps, and card-avoiding routes', () => {

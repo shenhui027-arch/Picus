@@ -4,10 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useCanOperate, useTimezone } from '../../lib/session';
 import {
-  Ago, Badge, Button, Donut, EmptyState, FilterSelect, FunnelChart, HorizontalBarChart, HScrollStrip,
+  Ago, Badge, Button, Donut, EmptyState, FilterSelect, HorizontalBarChart, HScrollStrip,
   LegendItem, MatrixHeatmapChart, MetricGauge, PageHeader, Pagination, PinnedPage, Segmented, SkeletonRows,
   StackBar, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, TrendComboChart,
-  useKept, type ChartSegment, type FunnelStage, type MatrixHeatmapCell, type Tone, type TrendSeries,
+  useKept, type ChartSegment, type HorizontalBarItem, type MatrixHeatmapCell, type Tone, type TrendSeries,
 } from '../../ui';
 import { formatSpan } from '../investigate/format';
 import { pageSize, useApproval, useApprovals, useApprovalStats, type ActionRequest, type ApprovalType, type Scope } from './api';
@@ -131,11 +131,11 @@ export function ApprovalsPage() {
     const daily = stats.data?.daily ?? [];
     if (!daily.length) return [];
     return [
-      { name: t('status.succeeded'), type: 'bar', stack: 'outcome', tone: 'ok', data: daily.map(p => p.succeeded), barMaxWidth: 16 },
-      { name: t('status.failed'), type: 'bar', stack: 'outcome', tone: 'bad', data: daily.map(p => p.failed), barMaxWidth: 16 },
-      { name: t('status.rejected'), type: 'bar', stack: 'outcome', tone: 'warn', data: daily.map(p => p.rejected), barMaxWidth: 16 },
-      { name: t('status.pending'), type: 'bar', stack: 'outcome', tone: 'info', data: daily.map(p => p.pending + p.approved + p.running), barMaxWidth: 16 },
-      { name: t('status.expired'), type: 'bar', stack: 'outcome', tone: 'neutral', data: daily.map(p => p.expired + p.cancelled + p.unknown), barMaxWidth: 16 },
+      { name: t('status.succeeded'), type: 'bar', aggregate: 'sum', stack: 'outcome', tone: 'ok', data: daily.map(p => p.succeeded), barMaxWidth: 16 },
+      { name: t('status.failed'), type: 'bar', aggregate: 'sum', stack: 'outcome', tone: 'bad', data: daily.map(p => p.failed), barMaxWidth: 16 },
+      { name: t('status.rejected'), type: 'bar', aggregate: 'sum', stack: 'outcome', tone: 'warn', data: daily.map(p => p.rejected), barMaxWidth: 16 },
+      { name: t('charts.active'), type: 'bar', aggregate: 'sum', stack: 'outcome', tone: 'info', data: daily.map(p => p.pending + p.approved + p.running), barMaxWidth: 16 },
+      { name: t('charts.other'), type: 'bar', aggregate: 'sum', stack: 'outcome', tone: 'neutral', data: daily.map(p => p.expired + p.cancelled + p.unknown), barMaxWidth: 16 },
     ];
   }, [stats.data, t]);
 
@@ -178,16 +178,19 @@ export function ApprovalsPage() {
   const showTopActions = topActionItems.length > 0;
   const formatLatency = (ms: number | null | undefined) => (ms !== null && ms !== undefined ? formatSpan(ms) : '—');
 
-  const funnelStages = useMemo<FunnelStage[]>(() => {
+  const approvalCounts = useMemo<HorizontalBarItem[]>(() => {
     const f = stats.data?.funnel;
     if (!f || f.requested <= 0) return [];
     return [
       { key: 'requested', label: t('charts.funnel.requested'), value: f.requested, tone: 'info' },
-      { key: 'approved', label: t('status.approved'), value: f.approved, tone: 'accent' },
+      { key: 'pending', label: t('status.pending'), value: f.pending, tone: 'info' },
+      { key: 'approved', label: t('charts.funnel.approved'), value: f.approved, tone: 'accent' },
       { key: 'rejected', label: t('status.rejected'), value: f.rejected, tone: 'warn' },
       { key: 'expired', label: t('status.expired'), value: f.expired, tone: 'neutral' },
+      { key: 'cancelled', label: t('status.cancelled'), value: f.cancelled, tone: 'neutral' },
       { key: 'succeeded', label: t('status.succeeded'), value: f.succeeded, tone: 'ok' },
       { key: 'failed', label: t('status.failed'), value: f.failed, tone: 'bad' },
+      { key: 'unknown', label: t('status.unknown'), value: f.unknown, tone: 'neutral' },
     ];
   }, [stats.data?.funnel, t]);
 
@@ -331,7 +334,7 @@ export function ApprovalsPage() {
                 />
                 <div className="flex flex-col justify-center gap-3">
                   <div className="flex flex-wrap items-center justify-around gap-x-4 gap-y-2">
-                    <MetricGauge
+                    {slaRate != null && <MetricGauge
                       value={slaRate}
                       min={0}
                       max={100}
@@ -345,7 +348,7 @@ export function ApprovalsPage() {
                         { from: 80, to: 95, tone: 'warn' },
                         { from: 95, to: 100, tone: 'ok' },
                       ]}
-                    />
+                    />}
                     {sourceSegments.length > 0 && (
                       <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <Donut subject={t('charts.bySource')} segments={sourceSegments} size={48} thickness={5} />
@@ -376,16 +379,15 @@ export function ApprovalsPage() {
                   />
                 )}
               </div>
-              {(funnelStages.length > 0 || riskSourceMatrix) && (
-                <div className={`mt-4 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 ${funnelStages.length > 0 && riskSourceMatrix ? 'lg:grid-cols-2' : ''}`}>
-                  {funnelStages.length > 0 && (
-                    <FunnelChart
-                      sourceKey={`approvals-funnel-${days}`}
+              {(approvalCounts.length > 0 || riskSourceMatrix) && (
+                <div className={`mt-4 grid grid-cols-1 gap-4 border-t border-panel-2 pt-3 ${approvalCounts.length > 0 && riskSourceMatrix ? 'lg:grid-cols-2' : ''}`}>
+                  {approvalCounts.length > 0 && (
+                    <HorizontalBarChart
+                      sourceKey={`approval-counts-${days}`}
                       title={t('charts.funnel.title')}
                       ariaLabel={t('charts.funnel.title')}
-                      stages={funnelStages}
-                      mode="conversion"
-                      height={220}
+                      items={approvalCounts}
+                      height={250}
                     />
                   )}
                   {riskSourceMatrix && (

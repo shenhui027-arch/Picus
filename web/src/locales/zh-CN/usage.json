@@ -31,19 +31,20 @@
     "stripLabel": "核心用量指标",
     "totalTokens": "总 Token",
     "estimatedCost": "估算费用",
-    "unpriced": "未配置单价",
+    "unpriced": "未计价",
     "configurePrice": "配置模型单价",
     "cacheSavings": "缓存节省 {{value}}",
     "coverage": "覆盖 {{pct}}",
-    "cacheHit": "全局缓存命中率",
+    "cacheHit": "缓存命中率",
     "cacheReported": "上报覆盖 {{pct}}",
     "noCacheReport": "暂无缓存上报",
     "callsLatency": "模型调用与延迟",
-    "avgPerRun": "平均单次消耗",
-    "reliability": "错误与可靠性",
+    "avgPerRun": "每次运行平均 Token",
+    "reliability": "模型调用错误",
     "vsPrev": "较前 {{days}} 天",
     "rateLimitLegacy": "限流 —",
-    "rateLimitCount": "限流 {{count}}"
+    "rateLimitCount": "限流 {{count}}",
+    "modelRuns": "含模型调用的运行 {{count}} 次"
   },
   "tokens": {
     "uncached_input": "未缓存输入",
@@ -72,9 +73,9 @@
     "tokenTitle": "每日 Token 构成与指标趋势",
     "costTitle": "每日分币种估算费用",
     "overlayLabel": "右轴叠加指标",
-    "clickHint": "点击日期可筛选下方 Top 运行记录",
-    "unpricedTitle": "尚未配置模型单价",
-    "unpricedBody": "在模型设置中填写单价与币种后，将按当前配置估算每日费用与缓存节省。"
+    "clickHint": "点击日期筛选下方用量明细，再点取消。按住 Shift 点击可选取数据。",
+    "unpricedTitle": "当前用量暂无可用单价",
+    "unpricedBody": "未配置单价或缺少计费项时，可在模型设置中补充单价与币种。"
   },
   "kinds": {
     "chat": "对话",
@@ -91,7 +92,7 @@
   },
   "pricingStatus": {
     "priced": "已计价",
-    "unpriced": "未配置单价",
+    "unpriced": "未计价",
     "unmatched": "未匹配",
     "ambiguous": "同名歧义"
   },
@@ -112,7 +113,8 @@
     "title": "分用户用量排行",
     "sortLabel": "排行排序",
     "tableLabel": "用户用量明细",
-    "colName": "用户 / 来源"
+    "colName": "用户 / 来源",
+    "topHint": "图表显示前 10 项，表格显示全部。点击筛选，按住 Shift 点击选取。"
   },
   "models": {
     "title": "分模型用量排行",
@@ -138,7 +140,8 @@
   "heatmap": {
     "title": "7×24 活跃热力图",
     "metricLabel": "热力图指标",
-    "failed": "热力图读取失败"
+    "failed": "热力图读取失败",
+    "stepsOnly": "调用、错误和缓存命中率仅统计模型步骤，不含上下文压缩。"
   },
   "dow": {
     "mon": "周一",
@@ -150,14 +153,16 @@
     "sun": "周日"
   },
   "runs": {
-    "title": "Top 运行明细",
-    "sortLabel": "运行排序",
-    "failed": "运行明细读取失败",
+    "title": "用量明细",
+    "sortLabel": "明细排序",
+    "failed": "用量明细读取失败",
     "colTarget": "对象 / 发起方",
     "colKind": "类型",
-    "colModel": "模型"
+    "colModel": "模型",
+    "dateScope": "按 {{tz}} 当天的步骤和压缩计量，耗时和步数取完整运行。",
+    "costScope": "按币种分组，组内按费用从高到低，未计价排在最后。"
   },
-  "scopeFootnote": "统计口径（时区 {{tz}}）：覆盖智能助手、事件调查、工作流及上下文压缩记录；不含向量化、重排、复盘草稿等未计入调用。费用按模型当前单价估算并严格分币种展示，未关联模型的历史记录仅在名称唯一匹配时计价；未标注错误类型的历史错误不计入限流统计。",
+  "scopeFootnote": "统计口径（时区 {{tz}}）：覆盖智能助手、事件调查、工作流及上下文压缩记录；不含向量化、重排、复盘草稿等未计入调用。费用按币种分别估算。未填写单价和币种时，仅对精确匹配的官方模型使用离线目录基础价。估算不含峰谷和阶梯差价，不等同于实际账单。未关联模型的历史记录仅在名称唯一匹配时计价。未标注错误类型的历史错误不计入限流统计。",
   "ai": {
     "failed": "AI 调查效能读取失败",
     "empty": "当前周期内暂无调查数据",
@@ -209,13 +214,14 @@
       "lower": "靠后候选",
       "outside": "候选之外",
       "no_candidates": "无候选",
-      "uncompared": "未对比"
+      "uncompared": "未对比",
+      "reports": "调查报告"
     },
     "feedback": {
       "title": "用户反馈有用性趋势",
       "useful": "有用",
       "notUseful": "无用"
     },
-    "footnote": "MTTR 对比基于周期内已恢复事件按是否执行过 AI 调查分组统计，仅反映观测相关性，不构成因果结论。待审站点笔记来自对话回复反馈。"
+    "footnote": "MTTR 为平均恢复时间，按恢复前是否开展 AI 调查分组。样本仅反映相关性，不能推断因果。待审站点笔记来自对话反馈。"
   }
 }

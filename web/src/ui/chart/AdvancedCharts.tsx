@@ -294,7 +294,7 @@ export interface RadarCompareChartProps {
   onSeriesClick?: (key: string, index: number) => void;
 }
 
-/** Multi-dimensional radar comparison (3–7 dimensions) with honest null gaps and transposed table view. */
+/** ECharts closes missing radar vertices at zero. Show the interactive table for incomplete samples. */
 export function RadarCompareChart({
   sourceKey,
   dimensions,
@@ -382,11 +382,7 @@ export function RadarCompareChart({
             const useArea = s.area ?? idx === 0;
             return {
               name: s.name,
-              // Pass null verbatim so ECharts omits missing vertices instead of plotting fake zeros.
-              value: dimensions.map((_, dIdx) => {
-                const v = s.values[dIdx];
-                return typeof v === 'number' && Number.isFinite(v) ? v : null;
-              }),
+              value: dimensions.map((_, dIdx) => s.values[dIdx]!),
               itemStyle: { color },
               lineStyle: {
                 color,
@@ -401,14 +397,34 @@ export function RadarCompareChart({
     };
   }, [ariaLabel, dimensions, narrow, series, showLegend, t, theme]);
 
+  const chooseSeries = (index: number, shift: boolean) => {
+    const item = series[index];
+    if (!item) return;
+    if (!shift && onSeriesClick) return onSeriesClick(item.key, index);
+    if (!pick.enabled) return;
+    const detail = dimensions.map((d, i) => {
+      const value = item.values[i];
+      return `${d.label}: ${Number.isFinite(value) ? `${value}${d.unit ? ' ' + d.unit : ''}` : t('chart.missing')}`;
+    }).join(' · ');
+    pick.select({ key: item.key, label: `${ariaLabel} · ${item.name}`, detail }, shift);
+  };
   const renderTable = dimensions.length > 0 && series.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
       <Table aria-label={ariaLabel} className="text-xs">
         <THead>
           <tr>
             <Th>{t('chart.dimension')}</Th>
-            {series.map(s => (
-              <Th key={s.key} align="right">{s.name}</Th>
+            {series.map((s, idx) => (
+              <Th key={s.key} align="right">
+                {onSeriesClick || pick.enabled ? (
+                  <button type="button" className="cursor-pointer text-accent-fg hover:underline"
+                    aria-pressed={pick.items.some(item => item.key === s.key)}
+                    onClick={e => chooseSeries(idx, e.shiftKey)}
+                    onContextMenu={e => { if (e.altKey && pick.enabled) { e.preventDefault(); pick.clear(); } }}>
+                    {s.name}
+                  </button>
+                ) : s.name}
+              </Th>
             ))}
           </tr>
         </THead>
@@ -421,7 +437,7 @@ export function RadarCompareChart({
               </Td>
               {series.map(s => (
                 <Td key={s.key} align="right" className="tabular-nums">
-                  {formatStatValue(s.values[dIdx])}
+                  {Number.isFinite(s.values[dIdx]) ? formatStatValue(s.values[dIdx]) : <span aria-label={t('chart.missing')}>—</span>}
                 </Td>
               ))}
             </Tr>
@@ -439,10 +455,11 @@ export function RadarCompareChart({
     );
   }
 
-  if (dimensions.length < 3) {
+  const incomplete = series.some(s => dimensions.some((_, i) => !Number.isFinite(s.values[i])));
+  if (dimensions.length < 3 || incomplete) {
     return (
       <div ref={hostRef} className="min-w-0">
-        <InteractiveChartFrame title={title} hint={t('chart.insufficientDims')} extra={extra} showTableToggle={false}>
+        <InteractiveChartFrame title={title} hint={dimensions.length < 3 ? t('chart.insufficientDims') : hint} extra={extra} showTableToggle={false}>
           {renderTable?.()}
         </InteractiveChartFrame>
       </div>
@@ -465,20 +482,7 @@ export function RadarCompareChart({
           syncGroup={syncGroup}
           skeletonVariant="radar"
           className={onSeriesClick || pick.enabled ? 'cursor-pointer' : undefined}
-          onMark={(_s, dataIndex, _dt, shift) => {
-            const item = series[dataIndex];
-            if (!item) return;
-            if (!shift && onSeriesClick) {
-              onSeriesClick(item.key, dataIndex);
-              return;
-            }
-            if (pick.enabled) {
-              const detail = dimensions
-                .map((d, i) => `${d.label}: ${formatStatValue(item.values[i])}${d.unit ? ` ${d.unit}` : ''}`)
-                .join(' · ');
-              pick.select({ key: item.key, label: `${ariaLabel} · ${item.name}`, detail }, shift);
-            }
-          }}
+          onMark={(_s, dataIndex, _dt, shift) => chooseSeries(dataIndex, shift)}
         />
       </InteractiveChartFrame>
     </div>
@@ -523,7 +527,7 @@ function findNodePath(nodes: HierarchyNode[], keyPath: string[]): HierarchyNode[
   let level = nodes;
   for (const key of keyPath) {
     const found = level.find(n => n.key === key);
-    if (!found) break;
+    if (!found?.children?.length) break;
     result.push(found);
     level = found.children ?? [];
   }
@@ -568,14 +572,15 @@ export function HierarchyTreemapChart({
   const activeNodes = crumbs.length > 0 ? crumbs[crumbs.length - 1].children ?? [crumbs[crumbs.length - 1]] : nodes;
   const activeTotal = useMemo(() => activeNodes.reduce((sum, n) => sum + nodeTotal(n), 0), [activeNodes]);
   const nodeByKey = useMemo(() => {
-    const map = new Map<string, HierarchyNode>();
-    const visit = (list: HierarchyNode[]) => {
+    const map = new Map<string, { node: HierarchyNode; path: string[] }>();
+    const visit = (list: HierarchyNode[], parents: string[]) => {
       for (const node of list) {
-        map.set(node.key, node);
-        if (node.children?.length) visit(node.children);
+        const path = [...parents, node.key];
+        map.set(node.key, { node, path });
+        if (node.children?.length) visit(node.children, path);
       }
     };
-    visit(nodes);
+    visit(nodes, []);
     return map;
   }, [nodes]);
 
@@ -745,10 +750,11 @@ export function HierarchyTreemapChart({
           className="cursor-pointer"
           onMark={(_s, _dataIndex, _dt, shift, data) => {
             const key = (data as { _key?: string } | undefined)?._key;
-            const candidate = key ? nodeByKey.get(key) : undefined;
-            if (!candidate) return;
+            const target = key ? nodeByKey.get(key) : undefined;
+            if (!target) return;
+            const candidate = target.node;
             if (!shift && candidate.children?.length && !crumbs.includes(candidate)) {
-              setFocusKeys(prev => [...prev, candidate.key]);
+              setFocusKeys(target.path);
               onNodeClick?.(candidate.key, candidate);
               return;
             }

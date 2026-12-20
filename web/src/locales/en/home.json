@@ -26,7 +26,7 @@
     "online": "online",
     "good": "{{ok}} / {{total}} healthy",
     "loopTitle": "Action loop",
-    "review": "AI review",
+    "review": "AI review · 7d",
     "approvals": "Approvals",
     "restarts": "24h restarts",
     "securityHigh": "High risk",
@@ -36,7 +36,8 @@
     "noTrafficFallback": "Traffic metrics not connected; showing 7-day changes and incident markers",
     "markIncident": "Incident",
     "markChange": "Change",
-    "markRestart": "Restart"
+    "markRestart": "Restart",
+    "newIncidentsWeek": "New incidents · 7 days"
   },
   "title": "Shift overview",
   "situation": {

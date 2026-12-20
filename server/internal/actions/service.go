@@ -86,8 +86,12 @@ type Module struct {
 	mcp           MCPExecutor
 	onResult      func(ctx context.Context, req Request)
 	// selfApproval lets a person decide their own requests (AllowSelfApproval); off by default.
-	selfApproval bool
+	selfApproval  bool
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 // AllowSelfApproval lets the requester, or the author of the workflow that proposed a request,
 // decide it as well; each such decision is marked self_approval in the request and its audit.

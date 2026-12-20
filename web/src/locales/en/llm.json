@@ -114,21 +114,28 @@
     "on": "On",
     "off": "Off",
     "pricing": {
-      "title": "Pricing (optional)",
-      "currency": "Currency",
+      "title": "Rates per million tokens",
+      "automatic": "Reference rates",
+      "manual": "Manual rates",
+      "unpriced": "Unpriced",
+      "reference": "Reference rates · {{currency}}",
+      "offPeak": "Off-peak rates. Actual charges may be higher during peak hours.",
+      "currency": "Manual currency",
       "currencyNone": "Not set",
       "currencies": {
         "CNY": "CNY (¥)",
         "USD": "USD ($)",
         "EUR": "EUR (€)"
       },
-      "input": "Input (/ 1M tokens)",
-      "output": "Output (/ 1M tokens)",
-      "cacheRead": "Cache read (/ 1M tokens)",
-      "cacheWrite": "Cache write (/ 1M tokens)",
-      "hint": "Leave blank to keep unpriced; the usage dashboard shows “Unpriced” instead of estimating cost. Thinking tokens are billed at the output rate.",
+      "input": "Input",
+      "output": "Output",
+      "cacheRead": "Cache read",
+      "cacheWrite": "Cache write",
+      "hint": "No reference rates available. Enter a currency and rates to estimate costs. Missing rates stay unpriced. Thinking tokens use the output rate.",
       "currencyRequired": "Select a currency when setting any unit price",
-      "invalid": "Enter a number between 0 and 999999.999999"
+      "invalid": "Enter a number between 0 and 999999.999999",
+      "clear": "Clear overrides",
+      "referenceHint": "Manual rates take priority. Missing rates stay unpriced. Clear all rates and the currency, then save to restore reference rates. Thinking tokens use the output rate."
     }
   },
   "add": {

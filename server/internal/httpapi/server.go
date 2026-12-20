@@ -93,7 +93,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("GET /api/v1/system/public", s.systemPublic)
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
-	router := &Router{mux: mux, authenticate: s.requireUser, public: true, tokenScopes: make(map[string]string)}
+	router := &Router{mux: mux, authenticate: s.requireUser, public: true, clientIP: s.clientIP, tokenScopes: make(map[string]string)}
 	for _, module := range modules {
 		if source, ok := module.(ComponentSource); ok {
 			s.componentSource = source

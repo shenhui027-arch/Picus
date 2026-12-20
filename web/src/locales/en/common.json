@@ -210,7 +210,7 @@
       "errorRate": "Error rate",
       "latencyP99": "P99",
       "topologyTitle": "Topology snapshot",
-      "topologyCounts": "{{nodes}} nodes · {{edges}} edges",
+      "topologyCounts": "In view · {{nodes}} nodes · {{edges}} edges",
       "openTopology": "Open topology",
       "topologyMore": "+{{count}}",
       "activeIncidents": "Active incidents",

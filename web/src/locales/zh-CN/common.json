@@ -210,7 +210,7 @@
       "errorRate": "错误率",
       "latencyP99": "P99",
       "topologyTitle": "拓扑概览",
-      "topologyCounts": "{{nodes}} 节点 · {{edges}} 连线",
+      "topologyCounts": "图中 {{nodes}} 节点 · {{edges}} 连线",
       "openTopology": "打开拓扑",
       "topologyMore": "+{{count}}",
       "activeIncidents": "关联进行中事件",

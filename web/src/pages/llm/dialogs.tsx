@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, Tooltip, useKept } from '../../ui';
 import { discoverError, prefixCheckOf, priceCurrencies, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset, type PriceCurrency } from './api';
+import { manualPrices, preparePricing, priceFields } from './pricing';
 import { AdvancedFields, CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /**
@@ -299,32 +300,10 @@ export function EditModelDialog({ model, onOpenChange }: { model: Model | null; 
   const shown = useKept(model);
   return (
     <Dialog open={model !== null} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" title={t('edit.title')} description={shown && <span className="break-all font-mono">{shown.model}</span>}>
+      <DialogContent size="md" title={t('edit.title')} description={shown && <span className="break-all font-mono">{shown.model}</span>}>
         {shown && <EditModelForm key={shown.id} model={shown} onDone={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function formatPriceInput(value: number | null | undefined): string {
-  return value === null || value === undefined ? '' : String(value);
-}
-
-function parsePriceInput(raw: string): { ok: true; value: number | null } | { ok: false } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, value: null };
-  const n = Number(trimmed);
-  if (!Number.isFinite(n) || n < 0 || n > 999_999.999999) return { ok: false };
-  return { ok: true, value: n };
-}
-
-function hasAnyModelPricing(model: Model): boolean {
-  return (
-    model.input_price_per_m != null ||
-    model.output_price_per_m != null ||
-    model.cache_read_price_per_m != null ||
-    model.cache_write_price_per_m != null ||
-    model.price_currency != null
   );
 }
 
@@ -334,42 +313,21 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const [name, setName] = useState(model.name);
   const [spec, setSpec] = useState(() => specFrom(model));
   const [prefix, setPrefix] = useState(() => prefixCheckOf(model));
-  const [currency, setCurrency] = useState<PriceCurrency | ''>(model.price_currency ?? '');
-  const [inPrice, setInPrice] = useState(() => formatPriceInput(model.input_price_per_m));
-  const [outPrice, setOutPrice] = useState(() => formatPriceInput(model.output_price_per_m));
-  const [cacheReadPrice, setCacheReadPrice] = useState(() => formatPriceInput(model.cache_read_price_per_m));
-  const [cacheWritePrice, setCacheWritePrice] = useState(() => formatPriceInput(model.cache_write_price_per_m));
+  const [prices, setPrices] = useState(() => manualPrices(model));
+  const pricing = preparePricing(model, prices);
+  const reference = model.reference_price;
+  const currency = prices.price_currency;
   const values = specValues(spec);
-
-  const parsedIn = parsePriceInput(inPrice);
-  const parsedOut = parsePriceInput(outPrice);
-  const parsedCacheRead = parsePriceInput(cacheReadPrice);
-  const parsedCacheWrite = parsePriceInput(cacheWritePrice);
-  const priceNumberInvalid = !parsedIn.ok || !parsedOut.ok || !parsedCacheRead.ok || !parsedCacheWrite.ok;
-  const hasAnyPriceValue =
-    (parsedIn.ok && parsedIn.value !== null) ||
-    (parsedOut.ok && parsedOut.value !== null) ||
-    (parsedCacheRead.ok && parsedCacheRead.value !== null) ||
-    (parsedCacheWrite.ok && parsedCacheWrite.value !== null);
-  const missingCurrency = hasAnyPriceValue && currency === '';
-  const pricingInvalid = priceNumberInvalid || missingCurrency;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (model.capability === 'chat' && values === null) return;
-    if (pricingInvalid || !parsedIn.ok || !parsedOut.ok || !parsedCacheRead.ok || !parsedCacheWrite.ok) return;
-    const pricingPatch = {
-      input_price_per_m: parsedIn.value,
-      output_price_per_m: parsedOut.value,
-      cache_read_price_per_m: parsedCacheRead.value,
-      cache_write_price_per_m: parsedCacheWrite.value,
-      price_currency: currency === '' ? null : currency,
-    };
+    if (pricing.error) return;
     const changed = prefix !== prefixCheckOf(model) ? { prefix_check: prefix } : {};
     update.mutate(
       model.capability === 'chat' && values
-        ? { id: model.id, name, ...values, ...changed, ...pricingPatch }
-        : { id: model.id, name, ...pricingPatch },
+        ? { id: model.id, name, ...values, ...changed, ...pricing.patch }
+        : { id: model.id, name, ...pricing.patch },
       { onSuccess: onDone },
     );
   };
@@ -380,12 +338,35 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
       {/* Nothing known of it yet: say what to fill in, as when adding. */}
       {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0} />}
       {model.capability === 'chat' && <AdvancedFields prefix={prefix} catalogValue={model.catalog_prefix_check} onChange={setPrefix} open={prefixCheckOf(model) !== 'catalog'} />}
-      <details open={hasAnyModelPricing(model) || undefined} className="rounded-lg border border-line px-3 py-2 text-[13px]">
-        <summary className="cursor-pointer select-none text-muted">{t('edit.pricing.title')}</summary>
+      <details open={!!reference || !!model.price_currency || priceFields.some(field => model[field.name] != null)} className="rounded-lg border border-line px-3 py-2 text-[13px]">
+        <summary className="cursor-pointer select-none text-muted">
+          {t('edit.pricing.title')}
+          <span className="ml-2 text-xs font-medium text-fg">{t(`edit.pricing.${pricing.mode}`)}</span>
+        </summary>
         <div className="ui-reveal mt-3 flex flex-col gap-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[13px] font-medium">{t('edit.pricing.currency')}</span>
-            <Select value={currency || '__none__'} onValueChange={next => setCurrency(next === '__none__' ? '' : (next as PriceCurrency))}>
+          {reference && (
+            <div className="rounded-md bg-panel-2 px-2.5 py-2 text-xs">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                <span className="font-medium text-fg">{t('edit.pricing.reference', { currency: reference.currency })}</span>
+                <span className="text-muted [overflow-wrap:anywhere]">{reference.source} · {reference.as_of}</span>
+              </div>
+              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+                {priceFields.map(({ label, reference: key }) => (
+                  <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-1">
+                    <dt className="text-muted">{t(`edit.pricing.${label}`)}</dt>
+                    <dd className="font-mono tabular-nums text-fg">{reference[key] ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+              {reference.basis === 'off_peak' && <p className="mt-1.5 text-muted">{t('edit.pricing.offPeak')}</p>}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{t('edit.pricing.currency')}</span>
+            {reference && (
+              <Button type="button" size="sm" variant="ghost" disabled={!pricing.manual} onClick={() => setPrices(manualPrices())}>{t('edit.pricing.clear')}</Button>
+            )}
+            <Select value={currency || '__none__'} onValueChange={next => setPrices({ ...prices, price_currency: next === '__none__' ? '' : (next as PriceCurrency) })}>
               <SelectTrigger aria-label={t('edit.pricing.currency')} className="ml-auto !w-auto min-w-[120px]">
                 <SelectValue>{currency ? t(`edit.pricing.currencies.${currency}`) : t('edit.pricing.currencyNone')}</SelectValue>
               </SelectTrigger>
@@ -396,36 +377,22 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
             </Select>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <Field label={t('edit.pricing.input')}>
-              {control => (
-                <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={inPrice} onChange={e => setInPrice(e.target.value)} className="font-mono tabular-nums" />
-              )}
-            </Field>
-            <Field label={t('edit.pricing.output')}>
-              {control => (
-                <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={outPrice} onChange={e => setOutPrice(e.target.value)} className="font-mono tabular-nums" />
-              )}
-            </Field>
-            <Field label={t('edit.pricing.cacheRead')}>
-              {control => (
-                <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={cacheReadPrice} onChange={e => setCacheReadPrice(e.target.value)} className="font-mono tabular-nums" />
-              )}
-            </Field>
-            <Field label={t('edit.pricing.cacheWrite')}>
-              {control => (
-                <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={cacheWritePrice} onChange={e => setCacheWritePrice(e.target.value)} className="font-mono tabular-nums" />
-              )}
-            </Field>
+            {priceFields.map(({ name, label }) => (
+              <Field key={name} label={t(`edit.pricing.${label}`)}>
+                {control => (
+                  <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={prices[name]} onChange={e => setPrices({ ...prices, [name]: e.target.value })} className="font-mono tabular-nums" />
+                )}
+              </Field>
+            ))}
           </div>
-          <p className="m-0 text-xs leading-4 text-dim">{t('edit.pricing.hint')}</p>
-          {missingCurrency && <p role="alert" className="m-0 text-xs leading-4 text-bad">{t('edit.pricing.currencyRequired')}</p>}
-          {priceNumberInvalid && <p role="alert" className="m-0 text-xs leading-4 text-bad">{t('edit.pricing.invalid')}</p>}
+          <p className="m-0 text-xs leading-4 text-muted">{reference ? t('edit.pricing.referenceHint') : t('edit.pricing.hint')}</p>
+          {pricing.error && <p role="alert" className="m-0 text-xs leading-4 text-bad">{t(`edit.pricing.${pricing.error}`)}</p>}
         </div>
       </details>
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={update.isPending || pricingInvalid || (model.capability === 'chat' && values === null)}>
+        <Button type="submit" variant="primary" disabled={update.isPending || !!pricing.error || (model.capability === 'chat' && values === null)}>
           {update.isPending && <Spinner />}
           {t('edit.save')}
         </Button>

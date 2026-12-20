@@ -111,7 +111,7 @@
   /* A site notice and a password banner both reduce the available height. */
   @media (max-height: 810px) {
     .dashboard-board {
-      grid-template-rows: minmax(36px, auto) auto minmax(220px, 300px) auto;
+      grid-template-rows: minmax(36px, auto) auto minmax(220px, 275px) auto;
       padding-block: 14px;
       gap: 12px;
     }
@@ -119,7 +119,7 @@
     .dashboard-table td { height: 35px; }
   }
 
-  @container dashboard (width < 1160px) {
+  @container dashboard (width < 1020px) {
     .dashboard-kpi-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .dashboard-capsules {
       grid-column: 1 / -1;
@@ -174,7 +174,7 @@
   gap: var(--dash-gap);
   align-items: stretch;
 }
-@container dashboard (width < 1160px) {
+@container dashboard (width < 1020px) {
   .dashboard-kpi-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container dashboard (width < 830px) {

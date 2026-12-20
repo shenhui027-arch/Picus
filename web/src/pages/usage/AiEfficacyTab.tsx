@@ -44,7 +44,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
     const drillByKey = new Map<string, string>();
     const points: BubblePoint[] = raw.map(r => {
       const key = String(r.report_id);
-      if (r.drill_url) drillByKey.set(key, r.drill_url);
+      if (r.drill_url && r.incident_id) drillByKey.set(key, `/incidents/${r.incident_id}?report=${r.report_id}#investigation`);
       return {
         key,
         label: `#${r.report_id} · ${r.model_name || '—'}`,
@@ -76,12 +76,12 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
     return {
       contextUnit: unit,
       contextSeries: [
-        { name: t('ai.context.system'), type: 'bar', stack: 'ctx', tone: 'neutral', data: rows.map(r => scale(r.system)) },
-        { name: t('ai.context.tools'), type: 'bar', stack: 'ctx', tone: 'info', data: rows.map(r => scale(r.tools)) },
-        { name: t('ai.context.prefetch'), type: 'bar', stack: 'ctx', tone: 'accent', data: rows.map(r => scale(r.prefetch)) },
-        { name: t('ai.context.history'), type: 'bar', stack: 'ctx', tone: 'warn', data: rows.map(r => scale(r.history)) },
-        { name: t('ai.context.toolResults'), type: 'bar', stack: 'ctx', tone: 'ok', data: rows.map(r => scale(r.tool_results)) },
-        { name: t('ai.context.thinking'), type: 'bar', stack: 'ctx', tone: 'bad', data: rows.map(r => scale(r.thinking)) },
+        { name: t('ai.context.system'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'neutral', data: rows.map(r => r.sample_runs ? scale(r.system) : null) },
+        { name: t('ai.context.tools'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'info', data: rows.map(r => r.sample_runs ? scale(r.tools) : null) },
+        { name: t('ai.context.prefetch'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'accent', data: rows.map(r => r.sample_runs ? scale(r.prefetch) : null) },
+        { name: t('ai.context.history'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'warn', data: rows.map(r => r.sample_runs ? scale(r.history) : null) },
+        { name: t('ai.context.toolResults'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'ok', data: rows.map(r => r.sample_runs ? scale(r.tool_results) : null) },
+        { name: t('ai.context.thinking'), type: 'bar', aggregate: 'values', stack: 'ctx', tone: 'bad', data: rows.map(r => r.sample_runs ? scale(r.thinking) : null) },
       ],
     };
   }, [data, t]);
@@ -91,8 +91,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
       key: tl.tool,
       label: tl.tool,
       value: tl.calls,
-      tone: (tl.error_rate ?? 0) >= 0.2 ? 'bad' : (tl.truncated_rate ?? 0) >= 0.2 ? 'warn' : 'accent',
-      detail: `P95 ${formatMs(tl.p95_ms)} · ${t('ai.tools.errorRate')} ${formatPct(tl.error_rate)} · ${t('ai.tools.truncatedRate')} ${formatPct(tl.truncated_rate)}`,
+      tone: (tl.error_rate ?? 0) >= 0.2 ? 'bad' : Math.max(tl.denied_rate ?? 0, tl.truncated_rate ?? 0) >= 0.2 ? 'warn' : 'accent',
+      detail: `${formatNumber(tl.calls)} ${t('units.calls')} · P95 ${formatMs(tl.p95_ms)} · ${t('ai.tools.errorRate')} ${formatPct(tl.error_rate)} · ${t('ai.tools.deniedRate')} ${formatPct(tl.denied_rate)} · ${t('ai.tools.truncatedRate')} ${formatPct(tl.truncated_rate)}`,
     }))
   ), [data, t]);
 
@@ -110,8 +110,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   const feedbackSeries = useMemo<TrendSeries[]>(() => {
     const rows = data?.feedback_daily ?? [];
     return [
-      { name: t('ai.feedback.useful'), type: 'bar', stack: 'fb', tone: 'ok', data: rows.map(r => r.useful) },
-      { name: t('ai.feedback.notUseful'), type: 'bar', stack: 'fb', tone: 'bad', data: rows.map(r => r.not_useful) },
+      { name: t('ai.feedback.useful'), type: 'bar', aggregate: 'sum', stack: 'fb', tone: 'ok', data: rows.map(r => r.useful) },
+      { name: t('ai.feedback.notUseful'), type: 'bar', aggregate: 'sum', stack: 'fb', tone: 'bad', data: rows.map(r => r.not_useful) },
     ];
   }, [data, t]);
 
@@ -139,9 +139,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
         value={totals?.confirm_rate != null ? totals.confirm_rate * 100 : null}
         unit="%"
         formatValue={v => v.toFixed(1).replace(/\.0$/, '')}
-        visual={{ kind: 'gauge', ratio: totals?.confirm_rate != null ? totals.confirm_rate * 100 : null, max: 100, tone: 'ok' }}
+        visual={{ kind: 'bar', ratio: totals?.confirm_rate ?? null, tone: 'ok' }}
         footnote={totals ? `${formatNumber(totals.confirmed)} / ${formatNumber(totals.confirmed + totals.rejected)}` : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
       <KpiSparkCard
         loading={analytics.isPending}
@@ -155,7 +154,6 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
           tone: (totals?.limit_or_fail_rate ?? 0) === 0 ? 'ok' : (totals?.limit_or_fail_rate ?? 0) > 0.15 ? 'bad' : 'warn',
         }}
         footnote={totals ? `${t('ai.kpi.failedCount', { count: totals.failed })} · ${t('ai.kpi.limitCount', { count: totals.limit_hits })}` : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
       <KpiSparkCard
         loading={analytics.isPending}
@@ -163,13 +161,13 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
         value={totals?.rca_top_rate != null ? totals.rca_top_rate * 100 : null}
         unit="%"
         formatValue={v => v.toFixed(1).replace(/\.0$/, '')}
-        visual={{ kind: 'gauge', ratio: totals?.rca_top_rate != null ? totals.rca_top_rate * 100 : null, max: 100, tone: 'accent' }}
+        visual={{ kind: 'bar', ratio: totals?.rca_top_rate ?? null, tone: 'accent' }}
         footnote={totals ? `${formatNumber(totals.rca_top_count)} / ${formatNumber(totals.rca_compared)}` : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
       <KpiSparkCard
         loading={analytics.isPending}
         label={t('ai.kpi.feedbackUseful')}
+        visual={{ kind: 'bar', ratio: totals?.feedback_useful_rate ?? null, tone: 'accent' }}
         value={totals?.feedback_useful_rate != null ? totals.feedback_useful_rate * 100 : null}
         unit="%"
         formatValue={v => v.toFixed(1).replace(/\.0$/, '')}
@@ -179,21 +177,24 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
             <ArrowRight size={12} aria-hidden />
           </Link>
         ) : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
       <KpiSparkCard
         loading={analytics.isPending}
         label={t('ai.kpi.duration')}
         value={totals ? formatMs(totals.p50_duration_ms) : null}
         footnote={totals ? `P95 ${formatMs(totals.p95_duration_ms)} · ${t('ai.kpi.avgSteps', { value: totals.avg_steps != null ? totals.avg_steps.toFixed(1) : '—' })}` : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
       />
       <KpiSparkCard
         loading={analytics.isPending}
+        className="[&_.tabular-nums]:whitespace-normal"
         label={t('ai.kpi.mttr')}
-        value={mttr ? `${formatMs(mttr.with_ai_p50_ms)} / ${formatMs(mttr.without_ai_p50_ms)}` : null}
-        footnote={mttr ? t('ai.kpi.mttrNote', { withCount: mttr.with_ai_count, withoutCount: mttr.without_ai_count }) : undefined}
-        className="min-w-[205px] shrink-0 snap-start lg:min-w-0"
+        value={mttr ? `${formatMs(mttr.with_ai_avg_ms)} / ${formatMs(mttr.without_ai_avg_ms)}` : null}
+        footnote={mttr ? (
+          <span className="flex flex-col gap-0.5">
+            <span>P95 {formatMs(mttr.with_ai_p95_ms)} / {formatMs(mttr.without_ai_p95_ms)}</span>
+            <span>{t('ai.kpi.mttrNote', { withCount: mttr.with_ai_count, withoutCount: mttr.without_ai_count })}</span>
+          </span>
+        ) : undefined}
       />
     </>
   );
@@ -201,6 +202,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   const zeroAi =
     totals !== undefined &&
     totals.total_reports === 0 &&
+    !mttr?.without_ai_count && !mttr?.with_ai_count &&
     (data?.top_tools.length ?? 0) === 0 &&
     (data?.scatter_runs.length ?? 0) === 0 &&
     rcaSegments.length === 0 &&
@@ -216,24 +218,24 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
   const toolsHeight = Math.max(150, Math.min(340, toolItems.length * 28 + 24));
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container/usage flex min-w-0 flex-col gap-4">
       {clampedFrom90 && (
         <p className="m-0 text-xs text-muted">{t('ai.clampedNotice')}</p>
       )}
 
-      <HScrollStrip aria-label={t('ai.kpi.stripLabel')} className="pb-1 lg:grid lg:grid-cols-3 lg:gap-3 lg:overflow-visible lg:pb-0 xl:grid-cols-6">
+      <HScrollStrip aria-label={t('ai.kpi.stripLabel')} className="pb-1 [&>*]:min-w-[205px] [&>*]:shrink-0 [&>*]:snap-start [&>*>div:last-child]:whitespace-normal @min-[640px]/usage:[&>*]:min-w-0 @min-[640px]/usage:grid @min-[640px]/usage:grid-cols-3 @min-[640px]/usage:gap-3 @min-[640px]/usage:overflow-visible @min-[640px]/usage:pb-0 @min-[980px]/usage:grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.35fr)]">
         {kpiCards}
       </HScrollStrip>
 
       {/* Scatter + Context Parts */}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 @min-[980px]/usage:grid-cols-2">
         <Panel title={t('ai.scatter.title')}>
           <div className="px-[var(--panel-gutter)] py-4">
             {analytics.isPending ? (
               <ChartSkeleton variant="radar" height={280} />
             ) : (
               <QuadrantScatterChart
-                sourceKey={`ai-scatter-${days}`}
+                sourceKey={`ai-scatter-${days}-${tz}`}
                 points={scatter.points}
                 xName={t('ai.scatter.xSteps')}
                 yName={t('ai.scatter.yDuration')}
@@ -266,8 +268,9 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
               <ChartSkeleton variant="bar" height={280} />
             ) : (
               <TrendComboChart
-                sourceKey={`ai-context-${days}`}
+                sourceKey={`ai-context-${days}-${tz}`}
                 dates={contextDates}
+                selectionLabels={data?.context_parts_daily.map(r => r.date)}
                 series={contextSeries}
                 yAxis={contextYAxis}
                 height={280}
@@ -281,16 +284,18 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
 
       {/* Top Tools */}
       <Panel title={t('ai.tools.title')}>
-        <div className="grid items-start gap-4 px-[var(--panel-gutter)] py-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="grid items-start gap-4 px-[var(--panel-gutter)] py-4 @min-[980px]/usage:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           {analytics.isPending ? (
-            <ChartSkeleton variant="bar" height={240} className="lg:col-span-2" />
+            <ChartSkeleton variant="bar" height={240} className="@min-[980px]/usage:col-span-2" />
           ) : (data?.top_tools.length ?? 0) === 0 ? (
-            <div className="lg:col-span-2"><EmptyState compact title={t('ai.empty')} /></div>
+            <div className="@min-[980px]/usage:col-span-2"><EmptyState compact title={t('ai.empty')} /></div>
           ) : (
             <>
               <HorizontalBarChart
-                sourceKey={`ai-tools-${days}`}
+                sourceKey={`ai-tools-${days}-${tz}`}
                 items={toolItems}
+                height={toolsHeight}
+                unit={t('units.calls')}
                 ariaLabel={t('ai.tools.title')}
                 emptyText={t('ai.empty')}
               />
@@ -328,7 +333,7 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
       </Panel>
 
       {/* Bottom: RCA Agreement Donut + Feedback Daily */}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 @min-[980px]/usage:grid-cols-2">
         <Panel title={t('ai.rca.title')} className="flex flex-col">
           <div className="flex flex-1 items-center justify-center px-[var(--panel-gutter)] py-4">
             {analytics.isPending ? (
@@ -345,8 +350,8 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
                   thickness={20}
                   center={(
                     <span className="flex flex-col items-center tabular-nums">
-                      <span className="text-lg font-semibold text-fg">{formatPct(totals?.rca_top_rate)}</span>
-                      <span className="text-[11px] text-dim">{t('ai.rca.top')}</span>
+                      <span className="text-lg font-semibold text-fg">{formatNumber(rcaSegments.reduce((sum, seg) => sum + seg.value, 0))}</span>
+                      <span className="text-[11px] text-dim">{t('ai.rca.reports')}</span>
                     </span>
                   )}
                 />
@@ -373,8 +378,9 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
               <ChartSkeleton variant="bar" height={200} />
             ) : (
               <TrendComboChart
-                sourceKey={`ai-feedback-${days}`}
+                sourceKey={`ai-feedback-${days}-${tz}`}
                 dates={feedbackDates}
+                selectionLabels={data?.feedback_daily.map(r => r.date)}
                 series={feedbackSeries}
                 yAxis={feedbackYAxis}
                 height={200}

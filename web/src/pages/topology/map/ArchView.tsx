@@ -3,8 +3,8 @@ import {
   lazy,
   useCallback,
   useContext,
-  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -65,6 +65,26 @@ const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.0;
 const ARROW_LEN = 7;
 const FIT_PADDING = { x: 24, top: 20, bottom: 24 };
+
+/** Translate the selected card into the usable stage without undoing the user's zoom. */
+export function revealArchSelection(
+  view: { x: number; y: number; zoom: number },
+  rect: Pick<PlacedChipRect, 'x' | 'y' | 'w' | 'h'>,
+  stage: { w: number; h: number },
+  controls?: { x: number; y: number },
+) {
+  const inset = 16;
+  const shift = (start: number, length: number, end: number) => {
+    if (length > end - 2 * inset) return (end - length) / 2 - start;
+    return Math.max(inset - start, Math.min(0, end - inset - start - length));
+  };
+  const left = view.x + rect.x * view.zoom;
+  const width = rect.w * view.zoom;
+  const dx = shift(left, width, stage.w);
+  const bottom = controls && left + dx + width + inset > controls.x ? controls.y : stage.h;
+  const dy = shift(view.y + rect.y * view.zoom, rect.h * view.zoom, bottom);
+  return dx || dy ? { ...view, x: view.x + dx, y: view.y + dy } : view;
+}
 
 export const OVERFLOW_PREVIEW_LIMIT = 12;
 
@@ -1012,7 +1032,8 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [exportOpen, setExportOpen] = useState(false);
-  const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ w: 0, h: 0, controlX: 0, controlY: 0 });
   const [transform, setTransform] = useState<{ x: number; y: number; zoom: number }>({ x: 0, y: 0, zoom: 1 });
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
@@ -1095,33 +1116,20 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
   );
 
   // Measure canvas stage viewport.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageRef.current;
-    if (!el) return;
-    const measure = () => setViewport({ w: el.clientWidth, h: el.clientHeight });
+    const controls = controlsRef.current;
+    if (!el || !controls) return;
+    const measure = () => setViewport({
+      w: el.clientWidth, h: el.clientHeight, controlX: controls.offsetLeft, controlY: controls.offsetTop,
+    });
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const obs = new ResizeObserver(measure);
     obs.observe(el);
+    obs.observe(controls);
     return () => obs.disconnect();
   }, []);
-
-  const fitToViewport = useCallback(
-    (target = arch, vp = viewport) => {
-      const fitted = fitArchViewport({ width: vp.w, height: vp.h }, target);
-      if (fitted) setTransform(fitted);
-    },
-    [arch, viewport],
-  );
-
-  const scopeSig = `${selectedSystem}:${[...effectiveExpanded].sort().join(',')}:${arch.model.blocks.length}:${arch.model.links.length}:${viewport.w}x${viewport.h}`;
-  const lastFittedSig = useRef<string>('');
-  useEffect(() => {
-    if (viewport.w > 0 && viewport.h > 0 && arch.width > 0 && lastFittedSig.current !== scopeSig) {
-      lastFittedSig.current = scopeSig;
-      fitToViewport(arch, viewport);
-    }
-  }, [scopeSig, arch, viewport, fitToViewport]);
 
   // Compute opacity highlight set on hover or keyboard focus (never triggers layout).
   const blockByKey = useMemo(() => new Map(arch.model.blocks.map(b => [b.key, b])), [arch.model.blocks]);
@@ -1169,13 +1177,46 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
     return entryMap;
   }, [arch, labels]);
 
-  const selectedKey = useMemo(() => {
+  const selection = useMemo(() => {
     if (selectedId == null) return;
     const component = map.components.find(item => item.node_ids.includes(selectedId));
-    if (component && (arch.layout.nodes.has(component.key) || arch.model.blocks.some(block =>
-      block.chips?.some(chip => chip.key === component.key)))) return component.key;
-    return [...hostByKey].find(([, host]) => host.hostIds?.includes(selectedId))?.[0];
-  }, [selectedId, map.components, arch, hostByKey]);
+    const key = component?.key ?? [...hostByKey].find(([, host]) => host.hostIds?.includes(selectedId))?.[0];
+    if (!key) return;
+    const node = arch.layout.nodes.get(key);
+    if (node) return { key, rect: node };
+    for (const [overflow, entry] of overflowByKey) {
+      if (entry.members.some(item => item.key === key)) return { key: overflow, rect: entry.rect };
+    }
+    const owner = arch.model.blocks.find(block => block.chips?.some(chip => chip.key === key));
+    const box = owner && arch.layout.nodes.get(owner.key);
+    if (owner && box) return { key, rect: layoutFoldedChips(owner, box).find(chip => chip.key === key) ?? box };
+    for (const band of arch.model.bands) {
+      const bandBox = arch.layout.groups.get(`band:${band.row}`);
+      if (!bandBox) continue;
+      const item = layoutBandItems(band, bandBox).find(item => item.key === key);
+      if (item) return { key, rect: item };
+    }
+  }, [selectedId, map.components, arch, hostByKey, overflowByKey]);
+  const selectedKey = selection?.key;
+  const scopeSig = `${selectedSystem}:${[...effectiveExpanded].sort().join(',')}:${arch.model.blocks.length}:${arch.model.links.length}`;
+  const lastView = useRef<{ scope: string; size: string; focus: string } | null>(null);
+  const fitToViewport = useCallback((manual = true) => {
+    if (!viewport.w || !viewport.h || !arch.width) return;
+    const size = `${viewport.w}x${viewport.h}`;
+    const focus = selection
+      ? [selectedId, selection.key, selection.rect.x, selection.rect.y, selection.rect.w, selection.rect.h, viewport.controlX, viewport.controlY].join(':')
+      : '';
+    const last = lastView.current;
+    // Background polling must not pull the camera back while the operator is panning.
+    if (!manual && last?.scope === scopeSig && last.size === size && last.focus === focus) return;
+    lastView.current = { scope: scopeSig, size, focus };
+    const fit = manual || !last || last.scope !== scopeSig || (!selection && last.size !== size)
+      ? fitArchViewport({ width: viewport.w, height: viewport.h }, arch) : null;
+    setTransform(previous => selection
+      ? revealArchSelection(fit ?? previous, selection.rect, viewport, { x: viewport.controlX, y: viewport.controlY })
+      : fit ?? previous);
+  }, [arch, viewport, scopeSig, selectedId, selection]);
+  useLayoutEffect(() => fitToViewport(false), [fitToViewport]);
   const highlight = useMemo<Set<string> | undefined>(() => {
     const activeKey = hoveredKey ?? focusedKey ?? selectedKey;
     if (!activeKey) return undefined;
@@ -1710,7 +1751,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
           })()}
 
           {/* Legend & Zoom Controls */}
-          <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
+          <div ref={controlsRef} className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
             <Popover>
               <PopoverTrigger asChild>
                 <button

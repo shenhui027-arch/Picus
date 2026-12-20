@@ -402,8 +402,8 @@ function HostList({ origin }: { origin: AssetOrigin }) {
                         yThreshold={75}
                         xThresholdLabel={t('overview.quadrantThreshold75')}
                         yThresholdLabel={t('overview.quadrantThreshold75')}
-                        xFormat={v => `${Math.round(v)}%`}
-                        yFormat={v => `${Math.round(v)}%`}
+                        xFormat={v => formatPercent(v, 'percent')}
+                        yFormat={v => formatPercent(v, 'percent')}
                         quadrantLabels={{
                           topLeft: t('overview.quadrantTopLeft'),
                           topRight: t('overview.quadrantTopRight'),
@@ -433,7 +433,7 @@ function HostList({ origin }: { origin: AssetOrigin }) {
             <section
               ref={listRef}
               aria-label={t('list.regionLabel')}
-              className="ui-list ui-list-scroll @container flex min-h-0 min-w-0 flex-1 flex-col overflow-x-auto md:h-full md:overflow-auto"
+              className={`ui-list ui-list-scroll @container flex min-h-0 min-w-0 flex-col overflow-x-auto md:max-h-full md:overflow-auto ${sideSplit ? 'flex-1 self-start' : 'flex-initial'}`}
             >
               {filtered.length === 0 ? (
                 <EmptyState title={t('list.noMatch')} action={<Button onClick={clearFilters}>{t('filters.clear')}</Button>} />

@@ -493,3 +493,37 @@ func TestNavigationDoesNotWaitForAssetTelemetry(t *testing.T) {
 		t.Fatalf("navigation while telemetry is pending = %d at %v, %v", got, now, err)
 	}
 }
+
+func TestInvalidateSeparatesInflightSnapshots(t *testing.T) {
+	c := &assetsCache{ttl: time.Minute}
+	started, release := make(chan struct{}), make(chan struct{})
+	old := make(chan error, 1)
+	go func() {
+		_, err := c.readSnapshot(t.Context(), func(context.Context) (snapshot, error) {
+			close(started)
+			<-release
+			return snapshot{now: time.Unix(1, 0)}, nil
+		}, nil)
+		old <- err
+	}()
+	<-started
+	c.invalidate()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	newer, err := c.readSnapshot(ctx, func(context.Context) (snapshot, error) {
+		return snapshot{now: time.Unix(2, 0)}, nil
+	}, nil)
+	close(release)
+	if oldErr := <-old; oldErr != nil {
+		t.Fatal(oldErr)
+	}
+	if err != nil || newer.now.Unix() != 2 {
+		t.Fatalf("read after invalidation reused stale flight: %v", err)
+	}
+	again, err := c.readSnapshot(ctx, func(context.Context) (snapshot, error) {
+		return snapshot{}, errors.New("lost fresh cache entry")
+	}, nil)
+	if err != nil || again != newer {
+		t.Fatalf("old read replaced fresh entry: %v", err)
+	}
+}

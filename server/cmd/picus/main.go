@@ -400,6 +400,10 @@ func run(log *slog.Logger, path string) error {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
+	accountsModule := accounts.New(authService, log)
+	accountsModule.SetStatsLocation(siteZone)
+	actionsModule.SetStatsLocation(siteZone)
+	inspectionsModule.SetStatsLocation(siteZone)
 	pagesModule.SetLocation(siteZone)
 	telemetryModule.SetLocation(siteZone)
 	// Restart records, pulled from the Edges and the clusters; an abnormal restart opens an incident.
@@ -408,6 +412,7 @@ func run(log *slog.Logger, path string) error {
 	restartsModule.UseKube(kubeModule)
 	hostsecModule := hostsec.New(pool, queue, devicesModule, incidentService, topologyModule,
 		hostsec.Options{Config: cfg.HostSecurity}, log)
+	hostsecModule.SetStatsLocation(siteZone)
 	readAPI := httpapi.ReadOnly(
 		telemetryModule,
 		devicesModule,
@@ -439,6 +444,7 @@ func run(log *slog.Logger, path string) error {
 		Version:     version,
 		SerialReads: !cfg.Agent.MCPConcurrentReads,
 	}, log)
+	mcpModule.SetStatsLocation(siteZone)
 	mcpModule.UseApprovals(actionsModule)
 	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
@@ -540,6 +546,7 @@ func run(log *slog.Logger, path string) error {
 	})
 	investigateModule.SetActionReader(actionsModule)
 	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: pagesModule, Timezone: siteZone.String()}, log)
+	workflowsModule.SetStatsLocation(siteZone)
 	defer func() {
 		if serving {
 			return
@@ -615,7 +622,7 @@ func run(log *slog.Logger, path string) error {
 		topologyModule,
 		instrumentModule,
 		sources,
-		accounts.New(authService, log),
+		accountsModule,
 		actionsModule,
 		inspectionsModule,
 		pagesModule,
@@ -727,11 +734,16 @@ func shutdownServerWithWait(ctx context.Context, drainTimeout time.Duration, ser
 			}()
 		}
 	}
-	var closeOnce sync.Once
-	closeDB := func() { closeOnce.Do(closePool) }
-	defer closeDB()
-
+	// Pool.Close waits for every checked-out connection. Start it once, but
+	// never join a stuck close from the timeout path.
 	done := make(chan struct{})
+	closeDB := sync.OnceFunc(func() {
+		go func() {
+			closePool()
+			close(done)
+		}()
+	})
+	defer closeDB()
 	go func() {
 		stoppers.Wait()
 		<-queueDone
@@ -739,7 +751,6 @@ func shutdownServerWithWait(ctx context.Context, drainTimeout time.Duration, ser
 			waitBg()
 		}
 		closeDB()
-		close(done)
 	}()
 	select {
 	case <-done:

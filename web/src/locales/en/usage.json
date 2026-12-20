@@ -40,10 +40,11 @@
     "noCacheReport": "No cache metrics reported",
     "callsLatency": "Calls & latency",
     "avgPerRun": "Avg tokens / run",
-    "reliability": "Errors & reliability",
+    "reliability": "Model call errors",
     "vsPrev": "vs prior {{days}}d",
     "rateLimitLegacy": "Rate limited —",
-    "rateLimitCount": "Rate limited {{count}}"
+    "rateLimitCount": "Rate limited {{count}}",
+    "modelRuns": "{{count}} runs with model calls"
   },
   "tokens": {
     "uncached_input": "Uncached input",
@@ -72,9 +73,9 @@
     "tokenTitle": "Daily token breakdown & performance",
     "costTitle": "Daily estimated cost by currency",
     "overlayLabel": "Secondary axis metric",
-    "clickHint": "Click a date to filter Top runs below",
-    "unpricedTitle": "No model prices configured",
-    "unpricedBody": "Add unit prices and currencies in model settings to estimate daily cost and cache savings."
+    "clickHint": "Click a date to filter usage below. Click again to clear or Shift-click to select.",
+    "unpricedTitle": "No applicable rates for this usage",
+    "unpricedBody": "Check model settings for missing rates or currencies."
   },
   "kinds": {
     "chat": "Chat",
@@ -112,7 +113,8 @@
     "title": "Usage by user",
     "sortLabel": "Sort ranking",
     "tableLabel": "User usage breakdown",
-    "colName": "User / Actor"
+    "colName": "User / Actor",
+    "topHint": "Chart shows the top 10. Switch to the table for all rows. Click to filter, Shift-click to select."
   },
   "models": {
     "title": "Usage by model",
@@ -138,7 +140,8 @@
   "heatmap": {
     "title": "7×24 activity heatmap",
     "metricLabel": "Heatmap metric",
-    "failed": "Couldn't load heatmap"
+    "failed": "Couldn't load heatmap",
+    "stepsOnly": "Calls, errors and cache hits cover model steps only. Context compactions are excluded."
   },
   "dow": {
     "mon": "Mon",
@@ -150,14 +153,16 @@
     "sun": "Sun"
   },
   "runs": {
-    "title": "Top runs",
-    "sortLabel": "Sort runs",
-    "failed": "Couldn't load top runs",
+    "title": "Usage details",
+    "sortLabel": "Sort usage details",
+    "failed": "Couldn’t load usage details",
     "colTarget": "Target / Actor",
     "colKind": "Kind",
-    "colModel": "Model"
+    "colModel": "Model",
+    "dateScope": "Usage covers steps and compactions on this date in {{tz}}. Duration and steps cover the full run.",
+    "costScope": "Grouped by currency, highest cost first within each group. Unpriced records appear last."
   },
-  "scopeFootnote": "Scope (timezone {{tz}}): covers assistant chats, investigations, workflow agent steps, and context compactions. Excludes unrecorded calls such as embeddings, rerank, and postmortem drafts. Costs are estimated from current model prices and kept separate by currency; legacy records not linked to a model match only by unique name. Historical errors without a recorded error type are excluded from rate-limit counts.",
+  "scopeFootnote": "Scope (timezone {{tz}}): covers assistant chats, investigations, workflow agent steps, and context compactions. Excludes unrecorded calls such as embeddings, rerank, and postmortem drafts. Costs are estimated separately by currency. With all rates and the currency blank, only exact matches for official models use base rates from the offline catalog. Estimates exclude peak and tier adjustments and may differ from actual bills. Legacy records without a model link require a unique name match. Historical errors without a recorded error type are excluded from rate-limit counts.",
   "ai": {
     "failed": "Couldn't load AI investigation analytics",
     "empty": "No investigation data in this period",
@@ -209,13 +214,14 @@
       "lower": "Lower rank",
       "outside": "Outside",
       "no_candidates": "No candidates",
-      "uncompared": "Uncompared"
+      "uncompared": "Uncompared",
+      "reports": "Reports"
     },
     "feedback": {
       "title": "Daily feedback usefulness",
       "useful": "Useful",
       "notUseful": "Not useful"
     },
-    "footnote": "MTTR compares resolved incidents in this window with vs. without an executed AI investigation. It reflects observational correlation, not causation. Pending site notes originate from chat feedback."
+    "footnote": "MTTR is mean time to recovery, grouped by whether an AI investigation started before recovery. This comparison does not establish causality. Pending site notes come from chat feedback."
   }
 }

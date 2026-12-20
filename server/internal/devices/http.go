@@ -168,7 +168,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/devices/enrollment-tokens/{id}", "admin", m.revokeToken)
 	r.Handle("GET /api/v1/devices/edge/daemonset.yaml", "admin", m.daemonSet)
 	// The Edge has no session: these check the enrollment token or the Edge credential themselves.
-	r.HandlePublic("POST /api/v1/devices/enroll", m.enroll)
+	r.HandlePublicFrom("POST /api/v1/devices/enroll", m.enroll)
 	r.HandlePublic("GET /api/v1/devices/tunnel", m.tunnel)
 	r.HandlePublic("GET /api/v1/devices/edge/install.sh", m.installScript)
 	r.HandlePublic("GET /api/v1/devices/edge/download/{arch}", m.download)
@@ -432,8 +432,7 @@ func (m *Module) revokeToken(w http.ResponseWriter, r *http.Request, user auth.U
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
-	host := remoteHost(r)
+func (m *Module) enroll(w http.ResponseWriter, r *http.Request, host string) {
 	if !m.enrollLimiter.allow(host) {
 		httpapi.WriteErrorCode(w, http.StatusTooManyRequests, "devices.too_many_attempts", "尝试次数过多，请稍后重试")
 		return

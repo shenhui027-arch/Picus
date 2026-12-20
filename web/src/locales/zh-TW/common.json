@@ -210,7 +210,7 @@
       "errorRate": "錯誤率",
       "latencyP99": "P99",
       "topologyTitle": "拓撲概覽",
-      "topologyCounts": "{{nodes}} 節點 · {{edges}} 連線",
+      "topologyCounts": "圖中 {{nodes}} 節點 · {{edges}} 連線",
       "openTopology": "開啟拓撲",
       "topologyMore": "+{{count}}",
       "activeIncidents": "關聯進行中事件",

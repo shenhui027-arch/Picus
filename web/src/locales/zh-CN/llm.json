@@ -114,21 +114,28 @@
     "on": "开",
     "off": "关",
     "pricing": {
-      "title": "计费单价（可选）",
-      "currency": "币种",
+      "title": "单价（每百万 Token）",
+      "automatic": "使用参考价",
+      "manual": "手填价",
+      "unpriced": "未定价",
+      "reference": "参考价 · {{currency}}",
+      "offPeak": "低峰参考价，高峰实际费用可能更高。",
+      "currency": "手填币种",
       "currencyNone": "不设置",
       "currencies": {
         "CNY": "人民币 (CNY)",
         "USD": "美元 (USD)",
         "EUR": "欧元 (EUR)"
       },
-      "input": "输入（/ 1M token）",
-      "output": "输出（/ 1M token）",
-      "cacheRead": "缓存读取（/ 1M token）",
-      "cacheWrite": "缓存写入（/ 1M token）",
-      "hint": "留空表示未配置单价，用量看板将显示「未配置单价」而不估算费用；思考 token 按输出单价计费。",
+      "input": "输入",
+      "output": "输出",
+      "cacheRead": "缓存读取",
+      "cacheWrite": "缓存写入",
+      "hint": "此模型暂无参考价。填写币种和单价后可估算费用，缺项不计价。思考 Token 按输出价计。",
       "currencyRequired": "填写任一单价时必须选择币种",
-      "invalid": "请输入大于等于 0 且不超过 999999.999999 的数字"
+      "invalid": "请输入大于等于 0 且不超过 999999.999999 的数字",
+      "clear": "清空手填项",
+      "referenceHint": "手填价优先，缺项不补。清空全部单价和币种并保存，即可恢复参考价。思考 Token 按输出价计。"
     }
   },
   "add": {

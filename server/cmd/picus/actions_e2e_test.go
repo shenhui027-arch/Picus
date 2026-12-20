@@ -85,7 +85,7 @@ func newActionsWorld(t *testing.T, result edgeproto.ActionResult) *actionsWorld 
 	}
 	queue := jobs.New(pool, log)
 	actionsModule := actions.New(pool, queue, oneHost{result: result}, noIncidents{}, log)
-	models := &oneModel{}
+	models := newOneModel(t, pool)
 	assistantModule := assistant.New(pool, models, agent.New(pool, log), agent.Toolbox{}, log)
 	assistantModule.SetActionProposals(func(_ context.Context, conversationID int64, user auth.User, _ string) []agent.Tool {
 		return conversationActionTools(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,

@@ -396,6 +396,9 @@ func (m *Module) confirmHandler(w http.ResponseWriter, r *http.Request, user aut
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	if len(done) > 0 {
+		m.assets.invalidate()
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"done": done, "refused": refused})
 }
 

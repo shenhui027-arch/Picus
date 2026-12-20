@@ -1,4 +1,5 @@
 import { formatPercentLiteral } from '../../reports/format';
+import { timelineOrder } from './timelineOrder';
 import { formatPercent } from '../../../lib/format';
 import components from './components.json';
 
@@ -149,7 +150,11 @@ export function uiText(args: UiArgs): string {
         break;
       case 'Steps':
       case 'Timeline':
-        if (Array.isArray(c.items)) lines.push(c.items.filter(isObject).map(item => `- ${[cell(item.time), cell(item.title)].filter(Boolean).join(' ')}`).join('\n'));
+        if (Array.isArray(c.items)) {
+          const items = c.items.filter(isObject);
+          const ordered = c.component === 'Timeline' ? timelineOrder(items).map(i => items[i]) : items;
+          lines.push(ordered.map(item => `- ${[cell(item.time), cell(item.title)].filter(Boolean).join(' ')}`).join('\n'));
+        }
         break;
       case 'BarList':
         if (Array.isArray(c.items)) {

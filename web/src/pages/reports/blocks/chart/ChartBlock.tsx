@@ -137,6 +137,7 @@ export default function ChartBlock({
     () => ({
       threshold: t('chart.threshold', { value: '{{value}}' }),
       incidentWindow: t('chart.incidentWindow'),
+      recovered: t('table.values.recovered'),
       noData: t('chart.noData'),
       eventsCount: count => t('chart.eventsCount', { count }),
       onlySamples: count => t('chart.onlySamples', { count }),

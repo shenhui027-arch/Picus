@@ -65,8 +65,8 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
       {query.isError && <p role="status" className="text-xs text-warn">{t('stale')}</p>}
       {covered > 0 && covered < total && <p className="text-xs text-warn">{t('resources.partial', { covered, total })}</p>}
       <div className="grid min-w-0 grid-cols-1 gap-3 @[700px]/resources:grid-cols-2 @[700px]/resources:gap-4">
-        <ResourcePlot key={nodeId + ':cpu'} data={query.data} metric="cpu_cores" />
-        <ResourcePlot key={nodeId + ':memory'} data={query.data} metric="memory_bytes" />
+        <ResourcePlot key={nodeId + ':cpu'} nodeId={nodeId} data={query.data} metric="cpu_cores" />
+        <ResourcePlot key={nodeId + ':memory'} nodeId={nodeId} data={query.data} metric="memory_bytes" />
       </div>
     </section>
   );
@@ -75,7 +75,7 @@ export function ResourceTrends({ nodeId }: { nodeId: number }) {
 type ResourceMetric = 'cpu_cores' | 'memory_bytes';
 const formats = { cpu_cores: formatCpuCores, memory_bytes: formatBytes };
 
-function ResourcePlot({ data, metric }: { data: Resources; metric: ResourceMetric }) {
+function ResourcePlot({ nodeId, data, metric }: { nodeId: number; data: Resources; metric: ResourceMetric }) {
   const { t } = useTranslation('devices');
   const timezone = useTimezone();
   const [cursor, setCursor] = useState<number | null>(null);
@@ -120,9 +120,9 @@ function ResourcePlot({ data, metric }: { data: Resources; metric: ResourceMetri
     <Panel className="min-w-0" title={labels[metric]} actions={
       <span className="text-sm font-semibold tabular-nums text-fg">{last[metric] == null ? '—' : formats[metric](last[metric])}</span>
     }>
-      <div className="page-enter relative h-32 @[700px]/resources:h-44">
+      <div className="page-enter relative h-[clamp(104px,14vh,128px)] @[700px]/resources:h-44">
         {current ? <>
-          <MetricPlot metric={metric} name={labels[metric]} points={plotPoints} formatValue={formatPlotValue} />
+          <MetricPlot metric={metric} name={labels[metric]} points={plotPoints} formatValue={formatPlotValue} syncGroup={`resources-${nodeId}`} />
           <input type="range" className="peer sr-only" min={0} max={observed.length - 1}
             aria-label={labels[metric]} aria-valuetext={readout} value={cursor ?? observed.length - 1}
             onChange={e => setCursor(e.currentTarget.valueAsNumber)} onBlur={() => setCursor(null)} />

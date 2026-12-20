@@ -46,14 +46,18 @@ type Incidents interface {
 }
 
 type Module struct {
-	pool         *pgxpool.Pool
-	queue        *jobs.Queue
-	devs         Devices
-	incs         Incidents
-	log          *slog.Logger
-	pages        *pages.Service
-	pageLanguage string
+	pool          *pgxpool.Pool
+	queue         *jobs.Queue
+	devs          Devices
+	incs          Incidents
+	log           *slog.Logger
+	pages         *pages.Service
+	pageLanguage  string
+	statsLocation *time.Location
 }
+
+// SetStatsLocation sets the calendar for dashboard queries before serving.
+func (m *Module) SetStatsLocation(loc *time.Location) { m.statsLocation = loc }
 
 // New registers the plan, device and tick jobs before the queue starts.
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {

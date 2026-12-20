@@ -593,14 +593,15 @@
     "expand": "Show trends",
     "collapse": "Hide trends",
     "funnel": {
-      "title": "Alert deduplication funnel",
-      "generations": "Alert firings",
-      "cycles": "Alert cycles",
-      "incidents": "Incidents",
-      "faultGroups": "Fault groups",
-      "investigated": "AI investigated",
+      "title": "Alerts and fault groups",
+      "generations": "Alerts received",
+      "cycles": "Cycles opened",
+      "incidents": "New incidents",
+      "faultGroups": "Groups involved",
+      "investigated": "Investigation started",
       "humanConfirmed": "Human confirmed",
-      "postmortems": "Postmortems"
+      "postmortems": "With postmortem",
+      "coverage": "Coverage of new incidents"
     },
     "stormHeatmap": "7×24 alert storm distribution",
     "weekdays": {

@@ -879,6 +879,25 @@ it('navigates only rendered investigation sections and retains cited points when
   expect(render(<PageView snapshot={snapshot} />)).not.toContain('data-section-target');
 });
 
+it('keeps annotated charts full width without stranding a neighbour across a degraded chart', () => {
+  const at = Date.parse(timestamp);
+  const chart = (key: string, values: number[], marked = false): ResolvedBlock => ({
+    type: 'chart', key, width: 'half', state: 'ok', title: key,
+    data: {
+      kind: 'line',
+      annotations: marked ? [{ at: at + 1000, kind: 'recovered' }] : [],
+      series: [{ label: key, points: values.map((v, i) => [at + i * 1000, v]) }],
+    },
+  });
+  const blocks = [
+    chart('marked', [1, 8, 1], true),
+    chart('zero', [0, 0, 0]),
+    chart('unpaired', [2, 6, 2]),
+  ];
+  const html = render(<PageView investigation snapshot={{ header: { title: 'Checkout' }, blocks, sources: [] }} />);
+  expect(html.match(/data-dash-span="12"/g)).toHaveLength(3);
+});
+
 it('links only a chart’s measured citation and events inside its frozen window', () => {
   const at = Date.parse(timestamp);
   const blocks: ResolvedBlock[] = [

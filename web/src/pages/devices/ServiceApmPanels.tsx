@@ -286,7 +286,7 @@ export function ServiceLatencyGrid({
   const query = sharedLatency ?? localQuery;
 
   const subject = [selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ');
-  const syncKey = `apm-service-${selector.service}-${selector.endpoint ?? ''}`;
+  const syncKey = JSON.stringify(['apm-service', selector.service, selector.namespace, selector.environment, selector.endpoint, selector.instance]);
 
   const throughputSeries = useMemo(() => visibleSeries(requestRateSeries(query.data, {
     total: t('service.figures.rps'),
@@ -304,9 +304,9 @@ export function ServiceLatencyGrid({
     ]);
   }, [query.data]);
 
-  const percentileCombo = useMemo<{ dates: string[]; series: TrendSeries[]; ribbons: TrendRibbon[] }>(() => {
-    const s = query.data?.series;
-    if (!s || percentileSeries.length === 0) return { dates: [], series: [], ribbons: [] };
+  const percentileCombo = useMemo<{ dates: string[]; selectionLabels: string[]; series: TrendSeries[]; ribbons: TrendRibbon[] }>(() => {
+    if (!query.data || percentileSeries.length === 0) return { dates: [], selectionLabels: [], series: [], ribbons: [] };
+    const s = query.data.series;
     const stamps = new Set<number>();
     for (const p of s.p50_ms ?? []) stamps.add(p[0]);
     for (const p of s.p95_ms ?? []) stamps.add(p[0]);
@@ -324,15 +324,19 @@ export function ServiceLatencyGrid({
     const has95 = has(p95);
     const has99 = has(p99);
     const lines: TrendSeries[] = [];
-    if (has50) lines.push({ name: 'P50', type: 'line', tone: 'info', data: p50, aggregate: 'avg', lineWidth: 1.6 });
-    if (has95) lines.push({ name: 'P95', type: 'line', tone: 'warn', data: p95, aggregate: 'avg', lineWidth: 1.6 });
-    if (has99) lines.push({ name: 'P99', type: 'line', tone: 'bad', dashed: true, data: p99, aggregate: 'avg', lineWidth: 1.6 });
+    if (has50) lines.push({ name: 'P50', type: 'line', tone: 'info', data: p50, aggregate: 'values', lineWidth: 1.6 });
+    if (has95) lines.push({ name: 'P95', type: 'line', tone: 'warn', data: p95, aggregate: 'values', lineWidth: 1.6 });
+    if (has99) lines.push({ name: 'P99', type: 'line', tone: 'bad', dashed: true, data: p99, aggregate: 'values', lineWidth: 1.6 });
     const ribbons: TrendRibbon[] = [];
     if (has50 && has95) ribbons.push({ name: 'P50–P95', lower: p50, upper: p95, tone: 'warn', opacity: 0.14 });
     if (has95 && has99) ribbons.push({ name: 'P95–P99', lower: p95, upper: p99, tone: 'bad', opacity: 0.12 });
     else if (has50 && has99) ribbons.push({ name: 'P50–P99', lower: p50, upper: p99, tone: 'bad', opacity: 0.1 });
-    const mode = range.end - range.start >= 86400 ? 'date' : 'minute';
-    return { dates: ordered.map(ts => formatTime(ts, timezone, mode)), series: lines, ribbons };
+    const mode = range.end - range.start >= 86400 ? 'date' : query.data.step < 60 ? 'time' : 'minute';
+    return {
+      dates: ordered.map(ts => formatTime(ts, timezone, mode)),
+      selectionLabels: ordered.map(ts => new Date(ts).toISOString()),
+      series: lines, ribbons,
+    };
   }, [query.data, percentileSeries.length, range.start, range.end, timezone]);
 
   const qualitySeries = useMemo<ChartSeries[]>(() => {
@@ -362,7 +366,7 @@ export function ServiceLatencyGrid({
     ];
     return (
       <div className="@container">
-        <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 @[760px]:grid-cols-2">
           {titles.map(chartTitle => (
             <Panel key={chartTitle} title={chartTitle}>
               <div className="p-4"><ChartSkeleton height={chartHeight + 28} /></div>
@@ -392,7 +396,7 @@ export function ServiceLatencyGrid({
 
   return (
     <div className="@container">
-      <div className="grid grid-cols-1 items-start gap-4 @[760px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @[760px]:grid-cols-2">
         <Panel title={t('service.apm.charts.requests')}>
           {throughputSeries.length === 0 ? (
             <div className="flex min-h-[112px] items-center justify-center">
@@ -412,11 +416,14 @@ export function ServiceLatencyGrid({
             <div className="px-3 pb-2 pt-2">
               <TrendComboChart
                 sourceKey={`svc-pct:${syncKey}`}
-                ariaLabel={t('service.apm.charts.percentiles')}
+                ariaLabel={`${subject} · ${t('service.apm.charts.percentiles')} (ms)`}
                 dates={percentileCombo.dates}
+                selectionLabels={percentileCombo.selectionLabels}
                 series={percentileCombo.series}
                 ribbons={percentileCombo.ribbons}
-                yAxis={[{ formatLabel: v => formatDuration(v) }]}
+                yAxis={[{ formatLabel: v => formatNumber(v >= 1000 ? v / 1000 : v, {
+                  style: 'unit', unit: v >= 1000 ? 'second' : 'millisecond', maximumSignificantDigits: 4,
+                }) }]}
                 areaGradient={false}
                 height={chartHeight + 24}
                 syncGroup={syncKey}
@@ -700,8 +707,8 @@ export function ServiceEndpointsTab({
       return {
         key: ep,
         label: ep,
-        x: Number(r.p95_ms!.toFixed(2)),
-        y: Number(errPct.toFixed(2)),
+        x: r.p95_ms!,
+        y: errPct,
         size: r.rps ?? undefined,
         tone,
         detail: `P95 ${formatDuration(r.p95_ms!)} · ${formatPercent(r.error_rate)} · ${rpsText}`,
@@ -765,11 +772,13 @@ export function ServiceEndpointsTab({
             title={t('service.apm.endpointScatter')}
           >
             <QuadrantScatterChart
-              sourceKey={`svc-endpoints:${selector.service}`}
-              ariaLabel={t('service.apm.endpointScatter')}
+              sourceKey={JSON.stringify(['svc-endpoints', selector.service, selector.namespace, selector.environment, query.data?.window])}
+              ariaLabel={`${selector.service} · ${t('service.apm.endpointScatter')}`}
               points={scatterPoints}
               xName="P95 (ms)"
-              yName="Error %"
+              yName={`${t('service.figures.errorRate')} (%)`}
+              xFormat={ms => formatNumber(ms, { maximumSignificantDigits: 4 })}
+              yFormat={v => formatPercent(v, 'percent')}
               xThreshold={500}
               yThreshold={1}
               xThresholdLabel="500ms"
@@ -985,7 +994,8 @@ export function ServiceInstancesTab({
         name: 'P99 (ms)',
         type: 'bar',
         tone: 'accent',
-        data: chartRows.map(r => (r.p99_ms === null ? null : Number(r.p99_ms.toFixed(2)))),
+        aggregate: 'values',
+        data: chartRows.map(r => r.p99_ms),
         ...(medianP99 > 0
           ? { markLineValue: Number(medianP99.toFixed(2)), markLineLabel: t('service.apm.medianLabel', { value: formatDuration(medianP99) }) }
           : {}),
@@ -998,7 +1008,8 @@ export function ServiceInstancesTab({
           dashed: true,
           showSymbol: false,
           lineWidth: 1.5,
-          data: chartRows.map(() => Number((medianP99 * 1.6).toFixed(2))),
+          aggregate: 'none',
+          data: chartRows.map(() => medianP99 * 1.6),
         });
       }
     } else if (chartMetric === 'error_rate') {
@@ -1006,7 +1017,8 @@ export function ServiceInstancesTab({
         name: `${t('service.figures.errorRate')} (%)`,
         type: 'bar',
         tone: 'bad',
-        data: chartRows.map(r => (r.error_rate === null ? null : Number((r.error_rate * 100).toFixed(2)))),
+        aggregate: 'values',
+        data: chartRows.map(r => r.error_rate === null ? null : r.error_rate * 100),
         markLineValue: 1,
         markLineLabel: t('service.apm.errorThresholdLabel'),
       });
@@ -1015,7 +1027,8 @@ export function ServiceInstancesTab({
         name: t('service.apm.cols.rps'),
         type: 'bar',
         tone: 'info',
-        data: chartRows.map(r => (r.rps === null ? null : Number(r.rps.toFixed(2)))),
+        aggregate: 'values',
+        data: chartRows.map(r => r.rps),
       });
     }
   }
@@ -1062,10 +1075,14 @@ export function ServiceInstancesTab({
                   }
                 >
                   <TrendComboChart
-                    sourceKey={`svc-instances:${selector.service}:${chartMetric}`}
-                    ariaLabel={t('service.apm.instanceChart')}
+                    sourceKey={JSON.stringify(['svc-instances', selector.service, selector.namespace, selector.environment, sampleWindow, chartMetric])}
+                    ariaLabel={`${selector.service} · ${t('service.apm.instanceChart')}`}
                     dates={chartDates}
+                    selectionLabels={chartRows.map(row => row.labels.service_instance_id)}
                     series={chartSeries}
+                    yAxis={[{ formatLabel: v => chartMetric === 'error_rate'
+                      ? formatPercent(v, 'percent')
+                      : formatNumber(v, { maximumSignificantDigits: 4 }) }]}
                     height={210}
                     onPointClick={(_date, index) => {
                       const row = chartRows[index];

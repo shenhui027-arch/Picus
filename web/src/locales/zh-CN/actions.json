@@ -522,12 +522,16 @@
     "p50Exec": "执行 P50",
     "other": "其他",
     "latencySummary": "响应耗时概览",
-    "slaTimely": "审批及时率",
+    "slaTimely": "申请未过期占比",
     "riskSourceMatrix": "风险 × 来源 驳回/过期率",
     "frictionDetail": "总计 {{count}} · 驳回 {{rejected}} · 过期 {{expired}}",
     "funnel": {
-      "title": "审批转化漏斗",
-      "requested": "申请总数"
-    }
+      "title": "审批与执行计数",
+      "requested": "申请总数",
+      "approved": "已批准（含执行）"
+    },
+    "active": "待审批或执行中",
+    "activityEmpty": "近 14 天暂无运行或审批记录",
+    "activityError": "部分运行或审批统计未能加载"
   }
 }

@@ -254,8 +254,28 @@ func TestShutdownClosesPoolEvenWhenGraceExpires(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("shutdown error = %v, want context.DeadlineExceeded", err)
 		}
+		synctest.Wait()
 		if poolClosed != 1 {
 			t.Fatalf("poolClosed = %d, want 1 even when grace window expires", poolClosed)
+		}
+	})
+}
+
+func TestShutdownReturnsWhilePoolWaitsForConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		release := make(chan struct{})
+		calls := 0
+		start := time.Now()
+		err := shutdownServer(ctx, time.Second, &http.Server{}, func() {}, func(context.Context) error { return nil }, nil, func() {
+			calls++
+			<-release
+		})
+		close(release)
+		synctest.Wait()
+		if !errors.Is(err, context.DeadlineExceeded) || calls != 1 || time.Since(start) > time.Second+jobs.CancelGrace+2*time.Second {
+			t.Fatalf("shutdown: err=%v closes=%d elapsed=%v", err, calls, time.Since(start))
 		}
 	})
 }
