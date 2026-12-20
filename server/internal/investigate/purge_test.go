@@ -24,10 +24,11 @@ var fakeCandidates = agent.Static{
 // After the retention period the process of a finished investigation is deleted, except the calls
 // its evidence and candidates point at; the report stays whole. Newer investigations keep everything.
 func TestPurgeKeepsTheReportAndWhatItPointsAt(t *testing.T) {
-	setup(t, llmtest.NewScripted(call("query_promql", nil), call("query_logql", nil), submit(conclusionRootCause, "api 内存耗尽", "E2")))
+	// E1 is the prefetched candidate list. Cite the OOMKilled log in both reports.
+	setup(t, llmtest.NewScripted(call("query_promql", nil), call("query_logql", nil), submit(conclusionRootCause, "api 内存耗尽", "E3")))
 	testModule.toolbox = agent.Toolbox{fakeTools, fakeCandidates}
 	old := settled(t, fire(t, "critical"))
-	testModels.set(llmtest.NewScripted(call("query_promql", nil), submit(conclusionRootCause, "api 内存耗尽", "E1")))
+	testModels.set(llmtest.NewScripted(call("query_logql", nil), submit(conclusionRootCause, "api 内存耗尽", "E2")))
 	recent := settled(t, fire(t, "critical"))
 	if old.Agreement != AgreementNoCandidates {
 		t.Errorf("a root cause without candidates stored agreement %q", old.Agreement)
