@@ -1,7 +1,7 @@
 package knowledge
 
 // Chunk integrity: how whole the chunks are, measured on the output alone so that it compares any
-// two chunkers (docs/设计/向量检索与RAG升级方案/评测.md, section 4). Runs only when CHUNKEVAL_DOCS
+// two chunkers (tools/chunkeval.sh). Runs only when CHUNKEVAL_DOCS
 // points at the repository root (tools/chunkeval.sh):
 //
 //	CHUNKEVAL_DOCS      the repository: the development corpus (the documents of TestRetrievalEval)

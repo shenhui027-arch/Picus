@@ -104,7 +104,7 @@ func TestWorkerRoundTrip(t *testing.T) {
 }
 
 func TestSampleDocumentsUseImportTime(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "docs", "样例文档")
+	root := filepath.Join("testdata", "samples")
 	files, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatal(err)

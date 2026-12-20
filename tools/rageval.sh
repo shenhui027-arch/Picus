@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Retrieval evaluation on the development set (56 queries over docs/样例文档 and the product docs):
+# Retrieval evaluation on the development set (56 queries over server/internal/knowledge/testdata/samples and the product docs):
 # keyword only, hybrid, and hybrid with a reranker when one is given. Results go to rageval-out.md
 # and rageval-out.json in the repository root.
 #
@@ -9,7 +9,7 @@
 #
 # The addresses are seen from inside a container: use host.docker.internal for a service on this
 # machine. RAGEVAL_EMBED_KEY / RAGEVAL_RERANK_KEY are passed on when set; nothing else is read.
-# The held-out set (docs/设计/向量检索与RAG升级方案/留出集) instead: RAGEVAL_SET_HOST=<its set/ directory>
+# The held-out set (tools/eval/rag) instead: RAGEVAL_SET_HOST=<its set/ directory>
 # RAGEVAL_SPLIT=dev|sealed (dev: the visible 10%); the sealed split reports totals only and checks the set against snapshot.json. RAGEVAL_BATCH_URL embeds the documents
 # (the same model on a GPU), queries still go to RAGEVAL_EMBED_URL.
 # RAGEVAL_RESUME_HOST=<a directory outside the repository, one per run> makes a sealed run resumable:

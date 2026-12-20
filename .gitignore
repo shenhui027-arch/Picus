@@ -34,3 +34,6 @@ tools/fakemcp/fakemcp
 
 # pnpm content store created by sandboxed installs
 .pnpm-store/
+
+# Local agent instructions
+/AGENTS.md

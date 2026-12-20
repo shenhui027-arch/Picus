@@ -17,7 +17,7 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 [![deploy](https://img.shields.io/badge/deploy-Docker%20Compose%20%C2%B7%20offline-2496ED?style=flat&logo=docker&logoColor=white)](docs/部署.md)
 [![i18n](https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94%20%C2%B7%20English-8A63D2?style=flat)](docs/product-tour.en.md)
 
-[From alert to fix](#from-alert-to-fix) · [Why Picus](#why-picus) · [Features](#features) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
+[From alert to fix](#from-alert-to-fix) · [Why Picus](#why-picus) · [Features](#features) · [Interactive charts](#ask-about-a-chart-interval-and-two-slow-requests-together) · [Screenshots](#screenshots) · [Supported components](#supported-components-and-versions) · [Quick start](#quick-start) · [Architecture](#architecture) · [Known limitations](#known-limitations) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -74,6 +74,14 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 - **Transport-layer evidence for latency incidents**: when a latency alert arrives, the system automatically runs the read-only script shipped with the "interface latency" skill and samples TCP RTT on the caller, the receiver or the proxy hop. The Edge records the RTT of every link each minute, and the investigation judges by **sustained deviation** from that same link's minute-by-minute history before the fault, not by a single glance; aggregates across peers or ports are only supporting evidence. When the caller is invisible inside a container, sampling moves to the receiver; a primary and its standby proxy are sampled on the same instance. In acceptance, F-07 (300 ms of MySQL network latency) was judged correctly.
 - **Evidence gathering by scripts, not by prompt reminders**: diagnostic steps the model tended to skip became skill scripts that run automatically on conditions. Built-in skill scripts on the Edge are allowed by default through a SHA-256 allow-list (only built-in read-only scripts with a matching hash run); custom scripts still need `--allow-skill-scripts`.
 - **Quality in numbers**: on the 17-question real-model replay the pass rate rose from 84.3% to 95.8% with 42/42 root-cause hits, and tools load on demand via `search_tools`. Time-series evidence marks data gaps and forbids inferring across a gap; alerts that join a fault group while it is being investigated are passed to the running investigation, and when models are unavailable an algorithm-only report is still produced.
+
+### Ask about a chart interval and two slow requests together
+
+Drag across the P99 spike and Shift-click two slow requests in the table. The composer keeps both selections together, with 18 samples from the chart and two rows from the table. Remove either reference or clear both. Nothing is sent until you press Send.
+
+![Picus with a DeepSeek response, a selected latency spike and two requests attached to an unsent question](docs/images/en/interactive-ui.png)
+
+*Picus rendered this local demo from a real DeepSeek Flash response using synthetic latency data.*
 
 ### Page artifacts: a report is a page, and exporting it is paste-ready for a deck
 
@@ -292,7 +300,7 @@ These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
 - In Kubernetes, after the Pod of a Deployment is recreated the topology shows a new node and the old one goes offline; their history is not joined.
 - Components and versions that were not tested have no native read-only operations, and outside the verified range the model falls back to a diagnostic query. Doris is not covered because the test host did not meet its requirements.
 - The product documents are currently in Simplified Chinese only; the UI and this page are available in three languages.
-- The platform does not do on-call scheduling and does not bundle a metrics collection suite for managed hosts; see section 8 of [docs/蓝图.md](docs/蓝图.md).
+- The platform does not do on-call scheduling and does not bundle a metrics collection suite for managed hosts; see [docs/蓝图.md](docs/蓝图.md).
 
 ## Documentation
 
@@ -303,7 +311,7 @@ These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
 | [User manual](docs/使用手册.md) | Users: where things are, what you can do and which role you need (Simplified Chinese) |
 | [Deployment](docs/部署.md) | Implementers and operators: install, offline install, upgrade, backup, settings, Edge options, alert rules, TLS (Simplified Chinese) |
 | [Edge on Kubernetes](docs/Edge-Kubernetes.md) | Deploy the Edge as a DaemonSet (Simplified Chinese) |
-| [Blueprint](docs/蓝图.md) | Positioning, architecture, milestones and status (Simplified Chinese) |
+| [Blueprint](docs/蓝图.md) | Architecture, investigation workflow and scope (Simplified Chinese) |
 | [Writing skills](docs/技能编写.md) | Write your own skill packages (Simplified Chinese) |
 | [Skill tool boundaries](docs/设计/技能工具边界.md) | Coverage list and read-only boundary design (Simplified Chinese) |
 | [Troubleshooting algorithm](docs/设计/排障算法.md) | The full path from evidence to candidates to report validation (Simplified Chinese) |
@@ -318,3 +326,7 @@ These are known in the current baseline (`0.1.3+ / 0.1.4-rc`):
 - **Multi-language rule packs**: add Traditional Chinese and English names and annotations to the built-in anomaly rule packs.
 - **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).
 - **Platform history & MCP write integration**: record Kubernetes workload version transitions under recent changes, and support approval-gated external MCP write tools in workflows and incident investigations.
+
+## License
+
+[Apache-2.0](LICENSE)

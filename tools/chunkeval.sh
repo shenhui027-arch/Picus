@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chunk integrity (docs/设计/向量检索与RAG升级方案/评测.md, section 4) on the development corpus
+# Chunk integrity on the development corpus
 # and the repository's code, and optionally on the held-out corpus (totals only). The JSON goes to
 # the repository root as chunkeval-out.json; compare two runs with tools/chunkeval-diff.mjs.
 #

@@ -1,7 +1,7 @@
 package knowledge
 
 // Retrieval metrics on a set built outside the repository: the held-out set of
-// docs/设计/向量检索与RAG升级方案/留出集 (other people's documents and other people's queries).
+// tools/eval/rag (other people's documents and other people's queries).
 // Runs only when RAGEVAL_SET names the set's directory (corpus/ and queries.jsonl), through
 // tools/rageval.sh:
 //
@@ -10,7 +10,7 @@ package knowledge
 //	RAGEVAL_SPLIT=sealed  the other 90%: totals per source, subset and language only; no query text
 //	                      is ever logged or written, and a failure names no query
 //
-// The set must be the one recorded in the repository (留出集/snapshot.json): results are only
+// The set must be the one recorded in the repository (tools/eval/rag/snapshot.json): results are only
 // comparable on the same queries and corpus.
 //
 // Embeddings are configured as for TestRetrievalEval (RAGEVAL_EMBED_*); RAGEVAL_BATCH_URL, when set,
@@ -329,7 +329,7 @@ func TestRetrievalEvalSet(t *testing.T) {
 // in the repository, hashed the way build/main.go hashes them, and returns the two hashes.
 func checkSetSnapshot(t *testing.T, dir string) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(os.Getenv("RAGEVAL_DOCS"), "docs", "设计", "向量检索与RAG升级方案", "留出集", "snapshot.json"))
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("RAGEVAL_DOCS"), "tools", "eval", "rag", "snapshot.json"))
 	if err != nil {
 		t.Fatalf("snapshot.json: %v", err)
 	}
@@ -358,7 +358,7 @@ func checkSetSnapshot(t *testing.T, dir string) string {
 	})
 	sort.Strings(lines)
 	if sum(queries) != snap.Queries || sum([]byte(strings.Join(lines, "\n"))) != snap.Corpus {
-		t.Fatal("the set differs from 留出集/snapshot.json: rebuild it with fetch.sh and build.sh")
+		t.Fatal("the set differs from tools/eval/rag/snapshot.json: rebuild it with fetch.sh and build.sh")
 	}
 	return snap.Queries[:12] + "/" + snap.Corpus[:12]
 }
