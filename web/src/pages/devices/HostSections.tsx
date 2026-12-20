@@ -190,7 +190,7 @@ function InterfaceRow({ item, upLabel, downLabel }: { item: DeviceInterface; upL
   );
 }
 
-export function InterfacesSection({ device }: { device: Device }) {
+export function InterfacesSection({ device, scrollWithinCard = false }: { device: Device; scrollWithinCard?: boolean }) {
   const { t } = useTranslation('devices');
   const [expanded, setExpanded] = useState(false);
   const interfaces = device.facts.interfaces ?? [];
@@ -210,7 +210,7 @@ export function InterfacesSection({ device }: { device: Device }) {
           {hidden.length > 0 && (
             <>
               {expanded && (
-                <ul className={cx('ui-reveal flex flex-col gap-2 border-t border-panel-2 pt-2 text-[13px] leading-5', hidden.length > 6 && 'max-h-60 overflow-y-auto pr-1')}>
+                <ul className={cx('ui-reveal flex flex-col gap-2 border-t border-panel-2 pt-2 text-[13px] leading-5', !scrollWithinCard && hidden.length > 6 && 'max-h-60 overflow-y-auto pr-1')}>
                   {hidden.map(item => <InterfaceRow key={item.name} item={item} upLabel={upLabel} downLabel={downLabel} />)}
                 </ul>
               )}
@@ -236,7 +236,7 @@ export function InterfacesSection({ device }: { device: Device }) {
 
 const diskPreviewRows = 6;
 
-export function DisksSection({ device }: { device: Device }) {
+export function DisksSection({ device, scrollWithinCard = false }: { device: Device; scrollWithinCard?: boolean }) {
   const { t } = useTranslation('devices');
   const [expanded, setExpanded] = useState(false);
   const disks = device.facts.disks ?? [];
@@ -249,7 +249,7 @@ export function DisksSection({ device }: { device: Device }) {
     >
       {disks.length === 0 ? <p className="text-[13px] text-dim">{t('values.missing')}</p> : (
         <>
-          <div className={cx('overflow-x-auto', expanded && hasMore && 'max-h-64 overflow-y-auto pr-1')}>
+          <div className={cx('overflow-x-auto', !scrollWithinCard && expanded && hasMore && 'max-h-64 overflow-y-auto pr-1')}>
             <table aria-label={t('detail.disks')} className="w-full text-left text-[13px] leading-5">
               <thead className="sticky top-0 bg-panel text-xs text-dim">
                 <tr><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.mountpoint')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.device')}</th><th scope="col" className="pb-1 pr-2 font-medium">{t('diskColumns.fstype')}</th><th scope="col" className="pb-1 text-right font-medium">{t('diskColumns.total')}</th></tr>

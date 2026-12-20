@@ -200,7 +200,7 @@ export function KnowledgeOverview() {
   );
 
   return (
-    <Page>
+    <Page className="@container/knowledge">
       <PageHeader
         title={t('hubTitle')}
         actions={canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
@@ -319,9 +319,9 @@ export function KnowledgeOverview() {
         </Panel>
       ) : (
       <>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
+      <div className="grid grid-cols-1 gap-4 @min-[960px]/knowledge:grid-cols-3">
         <Panel
-          className="lg:col-span-2"
+          className="flex flex-col @min-[960px]/knowledge:col-span-2"
           title={t('overview.trendTitle')}
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -349,7 +349,7 @@ export function KnowledgeOverview() {
             </div>
           }
         >
-          <div className="p-3">
+          <div className="my-auto p-3">
             {stats.isPending || (!timeline && recent.isPending) ? (
               <div aria-hidden className="ui-skeleton h-[240px] rounded-[var(--picus-radius)]" />
             ) : !timeline ? (
@@ -374,9 +374,9 @@ export function KnowledgeOverview() {
           </div>
         </Panel>
 
-        <Panel title={t('overview.indexHealth')}>
-          <div className="flex flex-col gap-4 p-3.5">
-            <div className="flex flex-col gap-3">
+        <Panel title={t('overview.indexHealth')} className="flex flex-col">
+          <div className="flex flex-1 flex-col gap-4 p-3.5">
+            <div className="flex flex-1 flex-col justify-center gap-3">
               {index.isPending ? (
                 <SkeletonRows rows={2} />
               ) : index.isError ? (
@@ -432,7 +432,7 @@ export function KnowledgeOverview() {
               {sources && docs > 0 ? (
                 <>
                   <StackBar subject={t('overview.sourceBreakdown')} segments={sourceSegments} />
-                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  <div className="flex flex-wrap gap-x-3 gap-y-2 @min-[960px]/knowledge:flex-col @min-[960px]/knowledge:[&>span>span:last-child]:ml-auto">
                     {sourceSegments.map(seg => (
                       <LegendItem key={seg.label} segment={seg} />
                     ))}
@@ -446,9 +446,9 @@ export function KnowledgeOverview() {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+      <div className="grid grid-cols-1 gap-4 @min-[960px]/knowledge:grid-cols-12">
         <Panel
-          className="lg:col-span-7"
+          className="@min-[960px]/knowledge:col-span-7"
           title={t('overview.recent')}
           actions={
             <div className="flex items-center gap-2">
@@ -506,7 +506,7 @@ export function KnowledgeOverview() {
         </Panel>
 
         <Panel
-          className="lg:col-span-5"
+          className="flex flex-col @min-[960px]/knowledge:col-span-5"
           title={t('overview.distribution')}
           actions={
             <Segmented<DistTab>
@@ -524,7 +524,7 @@ export function KnowledgeOverview() {
         >
           {distTab === 'composition' && (
             docs > 0 && s ? (
-              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-4 p-4">
+              <div className="flex flex-1 flex-wrap items-center justify-center gap-x-4 gap-y-4 p-4">
                 <Donut
                   subject={t('overview.composition')}
                   segments={typeSegments}
@@ -571,14 +571,14 @@ export function KnowledgeOverview() {
                 </div>
               </div>
             ) : (
-              <div className="flex min-h-[196px] items-center justify-center">
+              <div className="flex min-h-[196px] flex-1 items-center justify-center">
                 <EmptyState title={t('overview.docsEmpty')} />
               </div>
             )
           )}
 
           {distTab === 'services' && (
-            <div className="p-2">
+            <div className="my-auto p-2">
               {facets.isPending ? (
                 <SkeletonRows rows={4} />
               ) : facets.isError ? (
@@ -594,7 +594,7 @@ export function KnowledgeOverview() {
 
           {distTab === 'repos' && (
             repoItems.length === 0 ? (
-              <div className="flex min-h-[196px] items-center justify-center">
+              <div className="flex min-h-[196px] flex-1 items-center justify-center">
                 <EmptyState
                   title={t('repos.empty')}
                   action={
@@ -606,7 +606,7 @@ export function KnowledgeOverview() {
               </div>
             ) : (
               <div className="flex flex-col gap-3 p-3">
-                <ul className="flex flex-col gap-0.5">
+                <ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto overscroll-contain">
                   {repoItems.map(repo => (
                     <li key={repo.id}>
                       <Link
@@ -641,11 +641,11 @@ export function KnowledgeOverview() {
         const hasLangSymbols = repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0));
         if (!hasRecent && !hasLangSymbols) return null;
         return (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+          <div className="grid grid-cols-1 gap-4 @min-[960px]/knowledge:grid-cols-2">
             {hasRecent && (
               <Panel
                 title={t('overview.reuseFlowTitle')}
-                className={hasLangSymbols ? '' : 'lg:col-span-2'}
+                className={hasLangSymbols ? '' : '@min-[960px]/knowledge:col-span-2'}
               >
                 <div className="p-3">
                   <KnowledgeFlowSankey docs={recent.data!.items} totalDocs={recent.data!.total} />
@@ -655,7 +655,7 @@ export function KnowledgeOverview() {
             {hasLangSymbols && (
               <Panel
                 title={t('overview.languageDist')}
-                className={hasRecent ? '' : 'lg:col-span-2'}
+                className={hasRecent ? '' : '@min-[960px]/knowledge:col-span-2'}
               >
                 <div className="p-3">
                   <RepoLanguageTreemap repos={repoItems} />

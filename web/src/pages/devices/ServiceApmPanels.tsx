@@ -617,7 +617,7 @@ export function TopEndpointsPair({
   };
 
   return (
-    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 @[760px]:grid-cols-2">
       <HomePanel
         title={t('service.apm.topSlow')}
         warning={slowQuery.data && slowQuery.isError ? errorMessage(slowQuery.error) : undefined}

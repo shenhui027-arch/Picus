@@ -39,7 +39,7 @@ export function ComponentsStrip({ query, admin = false, id, className }: { query
                   <span tabIndex={0} aria-label={`${component.name}: ${detail}`} className={cx('inline-flex items-center gap-1.5 rounded-md bg-panel-2/60 px-2.5 py-1 text-xs outline-offset-2', component.status === 'down' && 'bg-bad-soft text-bad-text')}>
                     <StatusDot tone={query.isError ? 'neutral' : tones[component.status]} size="xs" />
                     <span className="truncate font-medium">{component.name}</span>
-                    <span className="hidden truncate text-muted @[460px]:inline">{component.status === 'ok' ? role : t(`components.status.${component.status}`)}</span>
+                    <span className="watch-component-role truncate text-muted">{component.status === 'ok' ? role : t(`components.status.${component.status}`)}</span>
                   </span>
                 </Tooltip>
               </li>

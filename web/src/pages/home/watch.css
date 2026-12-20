@@ -155,6 +155,9 @@
   }
   .watch-components > li { display: flex; min-width: 0; max-width: 100%; }
   .watch-components > li > span { width: auto; max-width: 100%; min-height: 28px; }
+  @container (width < 460px) {
+    .watch-component-role { display: none; }
+  }
   @container watch (width < 940px) {
     .watch-queue { max-height: none; }
     .watch-queue > .ui-scroll { overflow-y: visible; }
@@ -172,15 +175,27 @@
     .watch-heading, .watch-metrics { flex: none; }
     .watch-streams {
       min-height: 0;
-      align-items: start;
       grid-template-columns: minmax(0, 8fr) minmax(320px, 5fr);
       grid-template-rows: auto;
       grid-auto-rows: auto;
     }
     .watch-streams.watch-quiet { grid-template-rows: auto; }
     .watch-streams > section { min-height: 0; }
+    .watch-streams > :is(.watch-current, #home-todo) { align-self: start; }
     .watch-streams > section:not(.watch-current):not(#home-components) { max-height: 380px; }
     .watch-streams:not(:has(.watch-recent)) #home-components { grid-column: 1 / -1; }
+    /* A paired component list shares the recent incidents' row; a standalone strip stays compact. */
+    .watch-recent + #home-components { max-height: 380px; }
+    .watch-recent + #home-components > ul {
+      display: grid;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      grid-auto-rows: minmax(28px, 1fr);
+      align-items: stretch;
+    }
+    .watch-recent + #home-components > ul > li > span { width: 100%; }
+    .watch-recent + #home-components .watch-component-role { display: inline; margin-inline-start: auto; }
     .watch-current .watch-queue, .watch-current-body ul { max-height: none; }
   }
   @container (min-width: 840px) {

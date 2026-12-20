@@ -14,7 +14,7 @@ export function AccountSection() {
   const user = me.data;
   if (me.isPending) {
     return (
-      <div className="grid max-w-[1120px] grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      <div className="grid max-w-[1120px] grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel><SkeletonRows rows={4} /></Panel>
         <Panel><SkeletonRows rows={3} /></Panel>
       </div>
@@ -22,10 +22,10 @@ export function AccountSection() {
   }
   if (!user) return null;
   return (
-    <div className="grid max-w-[1120px] grid-cols-1 items-start gap-4 lg:grid-cols-2">
-      <div className="flex flex-col gap-4">
-        <Panel title={t('info.title')}>
-          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-6 gap-y-2.5 px-[var(--panel-gutter)] py-3.5 text-[13px]">
+    <div className="grid max-w-[1120px] grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="flex min-w-0 flex-col gap-4">
+        <Panel title={t('info.title')} className="flex grow flex-col">
+          <dl className="grid grow grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-6 gap-y-2.5 px-[var(--panel-gutter)] py-3.5 text-[13px]">
             <dt className="text-muted">{t('info.username')}</dt><dd className="break-all">{user.username}</dd>
             {user.display_name && <><dt className="text-muted">{t('info.displayName')}</dt><dd className="break-all">{user.display_name}</dd></>}
             <dt className="text-muted">{t('info.role')}</dt><dd>{tc(`roles.${user.role}`)}</dd>

@@ -92,7 +92,7 @@ function ServiceMetadata({ service, now, coverage, coverageError, retry }: {
   const sources = (service.sources ?? []).map(sourceText);
   const callerOnly = service.reason?.code === 'not_traced' && service.sources?.includes('traces');
   return (
-    <HomePanel title={t('service.overview')}>
+    <HomePanel className="grow" title={t('service.overview')}>
       <DetailGrid className="px-4 py-3.5" missing={t('values.noData')} fields={[
         {
           label: t('service.status'), fullWidth: true,
@@ -237,7 +237,8 @@ function Changes({ id }: { id: number }) {
       </HomePanel>
     );
   }
-  return <ChangesPanel query={changes} hint={t('service.changesHint')} scrollHeight="md" scrollAt="max" />;
+  return <ChangesPanel query={changes} hint={t('service.changesHint')} scrollHeight="md" scrollAt="max"
+    className="@[1040px]:min-h-60 @[1040px]:max-h-none @[1040px]:[contain:size]" />;
 }
 
 function Jumps({ service }: { service: Service }) {
@@ -375,7 +376,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
   };
 
   return (
-    <Page className="@container gap-3">
+    <Page className="@container/service gap-3">
       <AssetHeader
         crumbs={crumbs}
         now={now}
@@ -475,8 +476,8 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
             }}
           />
 
-          <div className="grid items-start gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(340px,40%)]">
-            <div className="flex min-w-0 flex-col gap-4">
+          <div className="grid items-start gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(340px,40%)] @[1040px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)] @[1040px]:items-stretch">
+            <div className="flex min-w-0 flex-col gap-4 @[1040px]:contents">
               <RelatedIncidents path={`services/${service.id}`} scope="service" />
               <Changes id={service.id} />
             </div>

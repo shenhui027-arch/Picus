@@ -183,7 +183,7 @@ function AssetRow({ asset, stale, footnote }: { asset: Asset; stale: boolean; fo
   const chart = readable && !stale && asset.total > 0;
   const showIssues = chart ? !!asset.issues?.length || asset.partial : health !== 'healthy';
   return (
-    <Link to={target(asset)} className="motion-fast flex min-w-0 flex-col gap-2 px-4 py-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:-outline-offset-2">
+    <Link to={target(asset)} className="motion-fast flex min-w-0 grow flex-col justify-center gap-2 px-4 py-3 text-[13px] transition-colors hover:bg-panel-2 focus-visible:-outline-offset-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="inline-flex items-center gap-2 font-medium">
           <Icon size={15} aria-hidden className="text-muted" />{t(`assets.kinds.${asset.kind}`)}
@@ -277,9 +277,9 @@ export function AssetsPanel({ query, admin, className }: { query: UseQueryResult
       ) : !data ? (
         <SkeletonRows rows={3} />
       ) : (
-        <div className="flex flex-col">
+        <div className="flex grow flex-col">
           {activeAssets.length > 0 && (
-            <div className="divide-y divide-line">
+            <div className="flex grow flex-col divide-y divide-line">
               {activeAssets.map(asset => (
                 <AssetRow
                   key={asset.kind} asset={asset} stale={!!asset.stale || query.isError}

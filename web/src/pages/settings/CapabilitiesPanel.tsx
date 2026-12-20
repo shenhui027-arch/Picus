@@ -24,6 +24,13 @@ export function CapabilitiesPanel() {
   const caps = useCapabilities(changedAt);
   const refresh = useRefreshCapabilities();
   const data = caps.data;
+  // Summary-only objects get a compact row of their own, leaving available metrics the full width.
+  const detailed: ObjectCaps[] = [];
+  const summaries: ObjectCaps[] = [];
+  for (const object of data?.objects ?? []) {
+    if (object.series.some(series => series.present)) detailed.push(object);
+    else summaries.push(object);
+  }
 
   const actions = (
     <span className="flex min-w-0 items-center gap-2 text-xs text-dim">
@@ -53,9 +60,16 @@ export function CapabilitiesPanel() {
         <div key={data.probed_at} className="page-enter flex flex-col gap-3 p-4">
           {data.error && <p role="alert" className="text-[13px] text-bad-text">{errorText(data.error_code, data.error_params, data.error)}</p>}
           {data.devices_error_code && <p className="text-[13px] text-warn">{errorText(data.devices_error_code, null, data.devices_error_code)}</p>}
-          <div className="grid items-start gap-3 sm:grid-cols-2">
-            {[...data.objects].sort((a, b) => Number(b.status === 'available') - Number(a.status === 'available')).map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
-          </div>
+          {detailed.length > 0 && (
+            <div className="flex flex-wrap gap-3 [&>*]:flex-[1_1_24rem]">
+              {detailed.map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
+            </div>
+          )}
+          {summaries.length > 0 && (
+            <div className="flex flex-wrap gap-3 [&>*]:flex-[1_1_16rem]">
+              {summaries.map(object => <ObjectCard key={object.object} object={object} caps={data} />)}
+            </div>
+          )}
         </div>
       )}
     </Panel>

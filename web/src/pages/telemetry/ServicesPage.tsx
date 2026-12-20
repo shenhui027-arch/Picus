@@ -895,7 +895,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
         <>
           {services.isError && <StaleStrip onRetry={manualRefresh} />}
 
-          {ready && <div className={`grid items-start gap-3 ${summaryColumns}`}>
+          {ready && <div className={`grid gap-3 ${groups > 1 ? 'items-start' : ''} ${summaryColumns}`}>
             <ServiceStats data={data} onPickStatus={toggleStatus} />
             {showComponents && (
               <ServiceComponents items={data.components} counts={data.component_counts} search={settled} onlyAbnormal={onlyAbnormal} />

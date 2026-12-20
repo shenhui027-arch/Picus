@@ -338,6 +338,14 @@ export function DeployView({
     const selected = scroller.querySelectorAll<HTMLElement>('button[aria-pressed="true"]');
     const target = [...selected].find(el => el.dataset.deployHost === String(pickedHost.current)) ?? selected[0];
     if (!target) return;
+    const body = target.closest<HTMLElement>('[data-deploy-body]');
+    if (body) {
+      const viewport = body.getBoundingClientRect();
+      const chip = target.getBoundingClientRect();
+      if (chip.top < viewport.top || chip.bottom > viewport.bottom) {
+        body.scrollTop += chip.top - viewport.top - (viewport.height - chip.height) / 2;
+      }
+    }
     const bounds = scroller.getBoundingClientRect();
     const rect = target.getBoundingClientRect();
     const visibleHeight = bounds.height - parseFloat(getComputedStyle(scroller).paddingBottom);
@@ -402,13 +410,16 @@ export function DeployView({
       if (!Number.isFinite(hostId) || seenHosts.has(hostId)) continue;
       const cardInfo = cardMap.get(hostId);
       if (!cardInfo) continue;
-      seenHosts.add(hostId);
       const cr = chipEl.getBoundingClientRect();
+      const viewport = chipEl.closest('[data-deploy-body]')?.getBoundingClientRect();
+      const center = cr.top + cr.height / 2;
+      if (viewport && (center < viewport.top || center > viewport.bottom)) continue;
+      seenHosts.add(hostId);
       anchors.push({
         hostId,
         col: cardInfo.col,
         card: cardInfo.rect,
-        chipY: cr.top - containerRect.top + cr.height / 2,
+        chipY: center - containerRect.top,
       });
     }
 
@@ -779,12 +790,13 @@ export function DeployView({
       <div className="relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
         <div
           ref={scrollRef}
+          onScrollCapture={() => { if (hoveredKey) setHovered(null); }}
           onClick={e => {
             if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.deployBackdrop === '1') {
               onSelect(null);
             }
           }}
-          className="col-span-full min-h-0 overflow-y-auto overscroll-contain scroll-py-3 p-5 motion-safe:scroll-smooth"
+          className="col-span-full min-h-0 overflow-y-auto overscroll-contain scroll-py-3 p-5 [container-type:size] motion-safe:scroll-smooth"
         >
           {displayCards.length === 0 ? (
             <div data-deploy-backdrop="1" className="flex min-h-[260px] items-center justify-center">
@@ -832,29 +844,26 @@ export function DeployView({
 
               <div
                 data-deploy-backdrop="1"
-                className="grid items-start gap-5"
+                className="grid gap-5"
                 style={{ gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))` }}
               >
-                {columns.map((colCards, colIndex) => (
-                  <div key={colIndex} data-deploy-backdrop="1" className="flex min-w-0 flex-col gap-5">
-                    {colCards.map(card => (
-                      <DeployHostCard
-                        key={card.host.id}
-                        card={card}
-                        fullCard={fullCardByHostId.get(card.host.id)}
-                        colIndex={colIndex}
-                        expandedSections={expandedSections}
-                        selectedKey={selectedKey}
-                        hoveredKey={hoveredKey}
-                        hoveredMembers={hoveredMembers}
-                        onToggleSection={handleToggleSection}
-                        onSelectHost={handleSelectHost}
-                        onSelectChip={chip => handleSelectCompKey(chip.key, card.host.id)}
-                        onHoverChip={handleHoverChip}
-                      />
-                    ))}
-                  </div>
-                ))}
+                {columns.flatMap((colCards, colIndex) => colCards.map((card, rowIndex) => (
+                  <DeployHostCard
+                    key={card.host.id}
+                    card={card}
+                    fullCard={fullCardByHostId.get(card.host.id)}
+                    colIndex={colIndex}
+                    rowIndex={rowIndex}
+                    expandedSections={expandedSections}
+                    selectedKey={selectedKey}
+                    hoveredKey={hoveredKey}
+                    hoveredMembers={hoveredMembers}
+                    onToggleSection={handleToggleSection}
+                    onSelectHost={handleSelectHost}
+                    onSelectChip={chip => handleSelectCompKey(chip.key, card.host.id)}
+                    onHoverChip={handleHoverChip}
+                  />
+                )))}
               </div>
             </div>
           )}
