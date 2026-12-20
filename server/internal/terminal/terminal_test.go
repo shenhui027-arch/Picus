@@ -1536,7 +1536,8 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 		if lines[len(lines)-1] != `{"type":"complete"}` {
 			t.Fatalf("no completion line: %q", lines[len(lines)-1])
 		}
-		if shown := shownOutput(t, lines[1:len(lines)-1]); shown != "token=abc123\r\n" {
+		// Replay permissions never bypass recording-time redaction.
+		if shown := shownOutput(t, lines[1:len(lines)-1]); shown != "token=[REDACTED]\r\n" {
 			t.Fatalf("shown %q", shown)
 		}
 	}
