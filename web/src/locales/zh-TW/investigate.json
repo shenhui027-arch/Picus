@@ -106,6 +106,10 @@
   },
   "investigatingNote": "調查進行中…",
   "progress": {
+    "runChanged": "調查已切換到新一輪。",
+    "loadedEvidence": "已載入的調查證據",
+    "noEvidence": "已載入的步驟中暫無可用證據。",
+    "noSummary": "暫無摘要",
     "runningStep": "正在執行：{{name}}",
     "noCalls": "暫無工具呼叫記錄。",
     "completedSteps": "{{count}} 步已結束",

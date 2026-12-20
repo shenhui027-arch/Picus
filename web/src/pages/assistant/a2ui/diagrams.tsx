@@ -99,7 +99,7 @@ export function TopologyView({ componentId = '', focus, depth, title }: Topology
 
   const node = slice?.center?.node_ids[0];
   return (
-    <figure {...figureTarget(choice, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure {...figureTarget(choice, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 picus-a2ui-card px-3 py-2.5">
       <figcaption className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-fg">
           <Network size={13} aria-hidden className="shrink-0 text-accent-fg" />
@@ -164,7 +164,7 @@ export function DiagramView({ componentId = '', title, direction, nodes, edges }
     };
   }, [nodes, edges]);
   return (
-    <figure {...figureTarget(nodeSelection, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5">
+    <figure {...figureTarget(nodeSelection, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 picus-a2ui-card px-3 py-2.5">
       <figcaption className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
         <span className="min-w-0">{title}</span>
         <span className="shrink-0 rounded-full border border-panel-2 px-1.5 text-[10px] font-medium leading-4 text-dim">{t('a2ui.sketch')}</span>

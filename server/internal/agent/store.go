@@ -129,7 +129,7 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	args := append([]any{s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS,
 		clean(s.FullResult), reasoningText, reasoningState}, append(usageParams(s.Usage),
 		s.Retries, s.Concluded, s.Approval, s.Redacted, s.Origin, s.Observation, spanStart, spanEnd, targets, s.Presentation, clean(s.ErrorCode))...)
-	_, err := e.pool.Exec(ctx,
+	tag, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
 		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
 		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
@@ -140,6 +140,9 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
+	}
+	if tag.RowsAffected() == 0 && s.Kind == StepTool && s.Name == DisplayToolName {
+		return fmt.Errorf("update display step: %w", pgx.ErrNoRows)
 	}
 	return nil
 }

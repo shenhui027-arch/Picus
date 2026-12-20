@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A long run is read a page at a time, newest first: a page holds steps not taken under a delegate
@@ -101,5 +103,30 @@ func TestPruneStepsKeepsWhatIsPointedAt(t *testing.T) {
 	left := steps(t, e, res.RunID)
 	if deleted != 5 || len(left) != 2 || left[0].ID != all[1].ID || left[1].ID != all[4].ID || left[1].Result == "" {
 		t.Fatalf("deleted %d, left %+v", deleted, left)
+	}
+}
+
+// A closed, never-connected pool exercises the write failure without a DB.
+func TestDisplayStepRequiresStoredEnd(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), "postgres://127.0.0.1:1/test?pool_min_conns=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	for _, name := range []string{DisplayToolName, "query_devices"} {
+		var events []Event
+		r := run{e: New(pool, nil), callerCtx: t.Context(), req: Request{OnEvent: func(ev Event) { events = append(events, ev) }},
+			steps: []Step{{ID: 42, Kind: StepTool, Name: name, Status: StepOK, Arguments: []byte("{}"), Presentation: []byte("{}"), Result: "result", Summary: "summary"}}}
+		if err := r.end(0, true); err == nil || len(events) != 1 || events[0].Type != EventStepEnd || events[0].Step == nil {
+			t.Fatalf("missing end event: %v %v", events, err)
+		}
+		got := events[0].Step
+		if name == DisplayToolName {
+			if got.ID != 42 || got.Status != StepError || got.ErrorCode != "store_failed" || got.Error == "" || len(got.Presentation) != 0 || len(got.Arguments) != 0 || got.Result != "" || got.Summary != "" || r.steps[0].Status != StepError {
+				t.Fatalf("published unrecorded display: %+v", got)
+			}
+		} else if got.Status != StepOK || got.Result != "result" {
+			t.Fatal("changed outcome of unrelated tool")
+		}
 	}
 }

@@ -1,5 +1,5 @@
 import { ChevronRight, ChevronUp, LoaderCircle } from 'lucide-react';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry } from '../../app/ErrorBoundary';
 import { formatPercent } from '../../lib/format';
@@ -10,6 +10,8 @@ import { ModelCalls } from '../assistant/ModelCalls';
 import { retryParams } from '../assistant/retry';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import type { Step } from '../assistant/types';
+import { EvidenceContent } from '../evidence/EvidenceDrawer';
+import { processEvidence } from './reportEvidence';
 import { fetchReportStep, fetchReportThinking, useStepPages, type Report } from './api';
 import { formatSpan } from './format';
 import './investigation-process.css';
@@ -50,6 +52,57 @@ function LiveProgress({ report, pages }: { report: Report; pages: Pages }) {
       )}
       {failed > 0 && <span className="text-xs text-bad-text">{t('progress.failedSteps', { count: failed })}</span>}
     </span>
+  );
+}
+
+// Replays, result pagination and workflow controls stay in the timeline, not the list of new findings.
+const controls = new Set(['read_result', 'submit_report', 'load_skill', 'load_tools', 'ask_user', 'propose_action']);
+
+function LiveEvidence({ report, pages }: { report: Report; pages: Pages }) {
+  const { t } = useTranslation('investigate');
+  const toolDisplay = useToolDisplayName();
+  const [open, setOpen] = useState<number | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const follow = useRef(true);
+  const steps = pages.data?.steps ?? [];
+  const evidence = steps.filter(step =>
+    step.run_id === report.run_id && step.id > 0 && step.kind === 'tool' && step.status === 'ok' &&
+    step.ref?.trim() && !step.origin && !step.observation && !controls.has(step.name) &&
+    (step.summary?.trim() || step.result?.trim() || step.full_result?.trim()));
+  const latest = evidence.at(-1)?.id;
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (el && follow.current && open === null && !el.contains(document.activeElement)) el.scrollTop = el.scrollHeight;
+  }, [latest, open]);
+
+  if (!evidence.length) return !pages.error && steps.some(step => step.kind === 'tool' && step.status !== 'running')
+    ? <p className="m-0 text-xs text-muted">{t('progress.noEvidence')}</p> : null;
+  return (
+    <div className="min-w-0">
+      <h3 className="investigation-heading">{t(pages.hasEarlier ? 'progress.loadedEvidence' : 'evidenceCollected')} · {evidence.length}</h3>
+      <ol ref={list} className="investigation-evidence ui-scroll max-h-[min(22rem,50dvh)] overflow-y-auto"
+        onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
+        {evidence.map(step => {
+          const expanded = open === step.id;
+          return (
+            <li key={step.id} className="investigation-evidence-row">
+              <code className="investigation-evidence-meta pointer-events-none text-xs font-medium text-accent-fg">{step.ref}</code>
+              <button type="button" className="investigation-evidence-toggle" aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : step.id)}>
+                <span className="min-w-0 truncate text-xs font-medium text-muted">{toolDisplay(step.name)}</span>
+                <span className="investigation-finding-text line-clamp-2">{step.summary?.trim() || t('progress.noSummary')}</span>
+                <ChevronRight size={14} aria-hidden className={`motion-fast text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
+              </button>
+              {expanded && (
+                <div className="col-span-full min-w-0 px-1 py-2">
+                  <EvidenceContent item={processEvidence(step, id => fetchReportStep(report.id, id))} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -154,6 +207,7 @@ function Timeline({ report, pages, live }: { report: Report; pages: Pages; live:
       {pages.error && (
         <BlockError message={t('processFailed', { message: pages.error.message })} retryLabel={t('retry')} onRetry={pages.retry} className="px-0 py-2" />
       )}
+      {live && <LiveEvidence key={report.run_id} report={report} pages={pages} />}
       {pages.hasEarlier && (
         <button
           type="button"

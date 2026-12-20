@@ -44,6 +44,23 @@ export function evidenceRecord(ref: string, step: EvidenceRecord['step'], item?:
   };
 }
 
+/** Process rows have the masked preview already. Fetch missing detail only when the reader opens. */
+export function processEvidence(step: Step, loadStep?: (id: number) => Promise<Step>): EvidenceItem {
+  const ref = step.ref || `#${step.seq}`;
+  const item = evidenceRecord(ref, step);
+  if (loadStep && !step.full_result && (!step.result || step.concluded)) {
+    item.loadFull = async () => {
+      const detail = await loadStep(step.id);
+      if (detail.id !== step.id || detail.run_id !== step.run_id || detail.ref !== step.ref ||
+          detail.name !== step.name || detail.kind !== step.kind || detail.status !== step.status) {
+        throw new Error(i18n.t('investigate:stepMissing'));
+      }
+      return evidenceRecord(ref, detail);
+    };
+  }
+  return item;
+}
+
 export function reportCitation(client: QueryClient, reportId: number, item: Evidence, citedText?: string): EvidenceItem {
   return {
     ref: item.ref, stepId: item.step_id, tool: item.tool, args: null, status: 'unknown', at: '', durationMs: 0,

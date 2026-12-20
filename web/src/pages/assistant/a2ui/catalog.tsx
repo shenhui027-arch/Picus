@@ -14,7 +14,7 @@ import { figureTarget, useFigureRows } from './figureTarget';
 import { useFigureSelection } from './useFigureSelection';
 import { TableView } from './TableView';
 import { Tooltip } from '../../../ui/Tooltip';
-import { chartRanges, EvidenceContext } from './evidence';
+import { chartRanges, EvidenceContext, SnapshotSlot } from './evidence';
 import { chartKinds, ChartView } from './ChartView';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
@@ -105,7 +105,7 @@ const Stat = createComponentImplementation(StatApi, ({ props, context }) => {
   const { reading, suffix } = statReading(display(props.value), props.unit);
   const tile = (
     <div data-tile tabIndex={hint ? 0 : undefined} {...figureTarget(choice)}
-      className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 rounded-xl border border-panel-2 bg-bg/50 px-3 py-2.5 focus-visible:-outline-offset-2">
+      className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 picus-a2ui-card px-3 py-2.5 focus-visible:-outline-offset-2">
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
         {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
         <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
@@ -143,7 +143,7 @@ const KeyValue = createComponentImplementation(KeyValueApi, ({ props, context })
   const { t } = useTranslation('assistant');
   const target = useFigureRows(referenceId(context), t('a2ui.figure.keyValue'), 'items', props.items.map((_, i) => i));
   return (
-    <dl {...target.frame} className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line rounded-xl border border-panel-2 bg-bg/45 px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
+    <dl {...target.frame} className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line picus-a2ui-card px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
       {props.items.map((item, index) => (
         <div key={index} {...target.row(index)} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
           <dt className="text-muted">{item.label}</dt>
@@ -186,7 +186,9 @@ const ChartApi = {
 };
 
 const Chart = createComponentImplementation(ChartApi, ({ props, context }) => (
-  <ChartView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <SnapshotSlot id={context.componentModel.id} title={props.title}>
+    <ChartView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  </SnapshotSlot>
 ));
 
 const SparklineApi = {
@@ -202,7 +204,9 @@ const SparklineApi = {
 };
 
 const Sparkline = createComponentImplementation(SparklineApi, ({ props, context }) => (
-  <SparklineView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <SnapshotSlot id={context.componentModel.id} title={props.label}>
+    <SparklineView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  </SnapshotSlot>
 ));
 
 const BarListApi = {
@@ -221,7 +225,9 @@ const BarListApi = {
 };
 
 const BarList = createComponentImplementation(BarListApi, ({ props, context }) => (
-  <BarListView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  <SnapshotSlot id={context.componentModel.id} title={props.title}>
+    <BarListView {...props} componentId={referenceId(context)} evidence={useContext(EvidenceContext).get(context.componentModel.id)} />
+  </SnapshotSlot>
 ));
 
 const layoutTones = z.enum(['info', 'good', 'warn', 'bad', 'neutral']).optional();

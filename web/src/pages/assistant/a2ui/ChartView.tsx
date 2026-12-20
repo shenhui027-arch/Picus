@@ -6,9 +6,10 @@ import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './
 import { exactReading, reportUnit } from './format';
 import { Button, Donut, IconButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../../ui';
 import { formatDateTime } from '../../../lib/format';
-import { useA2uiReply } from './context';
+import { useA2uiReply, usePanelState } from './context';
+import { useLinkedFigure } from './linked';
 import { useFigureSelection } from './useFigureSelection';
-import { sampleRange, sampleTimes, selectedSpans } from './chartRange';
+import { sampleExtents, sampleRange, sampleTimes, selectedSpans } from './chartRange';
 import { tableSelectionLimit } from './tableRows';
 import { formatShare } from '../../../ui/MiniCharts';
 import { formatMetricValue } from '../../reports/format';
@@ -41,12 +42,12 @@ export interface ChartProps {
   links?: ChartSankeyLink[];
 }
 
-/** Heatmap columns a query is averaged into, at most; each is a whole number of clock minutes. */
+/** Heatmap columns a query is grouped into, at most; each is a whole number of clock minutes. */
 const heatColumns = 18;
 const heatSteps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map(m => m * 60_000);
 
-/** One row per series, the window cut into columns, each cell the mean of its samples. */
-function heatPoints(named: { name: string; points: [number, number | null][] }[]): ChartPoint[] {
+/** Use the saved reducer. Legacy snapshots used a mean, new ones retain an actual observed value. */
+function heatPoints(named: { name: string; points: [number, number | null][] }[], reduce?: Snapshot['bucket_reduce']): ChartPoint[] {
   const times = named.flatMap(s => s.points.map(p => p[0]));
   if (times.length === 0) return [];
   const span = Math.max(...times) - Math.min(...times);
@@ -60,8 +61,13 @@ function heatPoints(named: { name: string; points: [number, number | null][] }[]
       if (v === null) continue;
       const column = Math.min(last, Math.floor((t - start) / width));
       const cell = cells.get(column) ?? { sum: 0, n: 0 };
-      cell.sum += v;
-      cell.n += 1;
+      if (reduce === 'last') {
+        cell.sum = v;
+        cell.n = 1;
+      } else {
+        cell.sum += v;
+        cell.n += 1;
+      }
       cells.set(column, cell);
     }
     return [...cells].sort((a, b) => a[0] - b[0]).map(([column, cell]) => ({ x: Math.round(start + column * width), y: s.name, value: cell.sum / cell.n }));
@@ -74,7 +80,7 @@ export const lastValue = (points: [number, number | null][]): number | null => {
 };
 
 /** What the report renderer takes, from the chart's own items or value, or from the series its query returned. */
-export function chartData(props: ChartProps, series: RangeSeries[] | null, window?: [number, number]): ChartBlockData | null {
+export function chartData(props: ChartProps, series: RangeSeries[] | null, window?: [number, number], reduce?: Snapshot['bucket_reduce']): ChartBlockData | null {
   const { kind } = props;
   const unit = reportUnit(props.unit, kind === 'gauge' || kind === 'progress');
   const named = (series ?? []).map(s => ({ name: snapshotSeriesName(props.legend ?? '', s.labels), points: s.points }));
@@ -82,7 +88,7 @@ export function chartData(props: ChartProps, series: RangeSeries[] | null, windo
   if (kind === 'sankey') return props.links?.length ? { kind, unit, links: props.links } : null;
   if (kind === 'heatmap') {
     if (props.points?.length) return { kind, unit, points: props.points };
-    const points = heatPoints(named);
+    const points = heatPoints(named, reduce);
     return points.length ? { kind, unit, time_x: true, points } : null;
   }
   if (kind === 'line' || kind === 'area') {
@@ -112,9 +118,11 @@ const statusColors = new Map([
 ]);
 
 /** A requested donut keeps every category visible, including small failure counts. */
-function DonutFigure({ title, data, pick }: { title?: string; data: ChartBlockData; pick: ReturnType<typeof useFigureSelection> }) {
+function DonutFigure({ title, data, pick, linked, table, setTable }: {
+  title: string; data: ChartBlockData; pick: ReturnType<typeof useFigureSelection>;
+  linked: ReadonlySet<number>; table: boolean; setTable: (table: boolean) => void;
+}) {
   const { t } = useTranslation('reports');
-  const [table, setTable] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const active = hover ?? focus;
@@ -127,7 +135,8 @@ function DonutFigure({ title, data, pick }: { title?: string; data: ChartBlockDa
   const valid = total > 0 && Number.isFinite(total) && segments.every(item => item.value >= 0);
   const selected = active === null ? undefined : segments[active];
   const center = selected ? formatShare(selected.value, total) : formatMetricValue(total, data.unit);
-  const highlighted = selected || pick.indices.length ? segments.map((item, i) => (selected ? item === selected : pick.indices.includes(i)) ? item : {
+  const highlighted = selected || pick.indices.length || linked.size ? segments.map((item, i) =>
+    (selected ? item === selected : pick.indices.includes(i) || linked.has(i)) ? item : {
     ...item, color: `color-mix(in srgb, ${item.color} 30%, transparent)`,
   }) : segments;
 
@@ -152,7 +161,8 @@ function DonutFigure({ title, data, pick }: { title?: string; data: ChartBlockDa
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
                   <li tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
                     onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
-                    className="aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                    data-linked={linked.has(index) && !pick.indices.includes(index) || undefined}
+                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
                     onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
                     onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
                     onKeyDown={e => {
@@ -181,9 +191,10 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
   const { t } = useTranslation('assistant');
   const { timezone } = useA2uiReply();
   const [editing, setEditing] = useState(false);
-  const [table, setTable] = useState(false);
+  const [table, setTable] = usePanelState(componentId, 'table', false);
+  const linked = useLinkedFigure(componentId);
   const [empty, setEmpty] = useState(false);
-  const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000]);
+  const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000], evidence?.bucket_reduce);
   const title = props.title || t('reports:chart.kinds.' + props.kind, { defaultValue: t('a2ui.period.title') });
   const scalar = props.kind === 'gauge' || props.kind === 'progress';
   const field = scalar ? undefined : props.points?.length ? 'points' : props.links?.length ? 'links'
@@ -238,8 +249,8 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
   return (
     <figure data-picked={pick.active || undefined}
       onContextMenu={e => { if (!e.defaultPrevented && e.altKey && pick.active) { e.preventDefault(); pick.clear(); } }}
-      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/45 px-3 py-2.5 data-picked:border-accent-fg/70">
-      {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} /> : (
+      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 data-picked:border-accent-fg/70">
+      {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} linked={linked.rows} table={table} setTable={setTable} /> : (
         <>
           {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
             {enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-accent-fg aria-pressed:text-accent-fg [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
@@ -279,6 +290,7 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
               <div className={enabled && scalar && !table ? 'cursor-pointer' : undefined}
                 onClick={enabled && scalar && !table ? () => pick.toggle() : undefined}>
                 <ChartBlock data={data} compact hideToolbar={enabled}
+                  highlightedRows={data.categories || data.slices ? new Set([...pick.indices, ...linked.rows]) : undefined}
                   onMark={enabled && !times.length && !scalar ? selectMarks : undefined}
                   scatterSelection={enabled && props.kind === 'scatter' && !dated ? {
                     points, indices: pick.indices,
@@ -289,11 +301,28 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
                     },
                   } : undefined}
                   viewMode={enabled ? (table ? 'table' : 'chart') : undefined}
-                  timeSelection={times.length ? { range: ranges.at(-1), ranges, onSelect: select, onClear: pick.clear } : undefined} />
+                  timeSelection={times.length ? { range: ranges.at(-1), ranges, linkedRanges: linked.ranges, onSelect: select, onClear: pick.clear } : undefined} />
               </div>
             </Suspense>
           ) : !props.query && <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>}
         </>
+      )}
+      {heat && evidence && <span className="text-xs text-dim">{t(evidence.bucket_reduce === 'last' ? 'a2ui.bucketLast' : 'a2ui.bucketMean')}</span>}
+      {evidence && times.length > 0 && (ranges.length > 0 || linked.ranges.length > 0) && (
+        <dl className="ui-reveal m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs text-muted">
+          {sampleExtents(evidence, ranges.length ? ranges : linked.ranges).map(({ labels, count, min, max }) => {
+            const label = snapshotSeriesName(props.legend ?? '', labels);
+            return (
+              <div key={label} className="col-span-full grid grid-cols-subgrid">
+                <dt className="truncate" title={label}>{label || title}</dt>
+                <dd className="m-0 text-right tabular-nums">
+                  {t(ranges.length ? 'a2ui.samples' : 'a2ui.linkedSamples', { count })} · {exactReading(min, props.unit)}
+                  {min !== max && ' – ' + exactReading(max, props.unit)}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
       )}
       {props.query && <SnapshotNote evidence={evidence} />}
     </figure>

@@ -389,6 +389,10 @@ const (
 	StepDelegate = "delegate" // a sub-task handed to a specialist; its own steps have ParentStepID set
 )
 
+// DisplayToolName identifies the console tool whose successful step is itself
+// the deliverable. Publishing it requires a stored record for replay and selection.
+const DisplayToolName = "show_ui"
+
 // SkillRouteStepSummary identifies the opening system note that records skill routing.
 const SkillRouteStepSummary = "技能路由"
 

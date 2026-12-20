@@ -19,7 +19,7 @@ func TestInboundRankingBindsOneObservation(t *testing.T) {
  {"service_label":"orders/lab/checkout-017","status":"down","rps":1,"error_rate":0.3206897},
  {"service_label":"payments/lab/checkout-242","status":"down","rps":8,"error_rate":0.3201206}]}`
 	source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_service_overview", Ref: "E2", Arguments: json.RawMessage(`{"top_error_rate":2}`), FullResult: result, Truncated: true}
-	show := (&showing{snapshot: (&Module{}).snapshotUI}).tool()
+	show := (&showing{module: &Module{}}).tool()
 	run := func(args string, steps ...agent.Step) (agent.ToolResult, error) {
 		return show.RunWithSteps(t.Context(), auth.User{}, json.RawMessage(args), steps)
 	}

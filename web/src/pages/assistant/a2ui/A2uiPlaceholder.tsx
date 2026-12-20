@@ -7,7 +7,7 @@ import { uiText, type UiArgs } from './format';
 export function A2uiPlaceholder() {
   const { t } = useTranslation('assistant');
   return (
-    <div role="status" className="picus-a2ui-skeleton flex flex-col gap-2 rounded-xl border border-panel-2 bg-bg/40 p-3">
+    <div role="status" className="picus-a2ui-skeleton flex flex-col gap-2 picus-a2ui-card p-3">
       <span className="text-xs text-dim">{t('a2ui.building')}</span>
       <span aria-hidden className="h-3 w-2/5 rounded bg-panel-2" />
       <span aria-hidden className="h-3 w-4/5 rounded bg-panel-2" />
@@ -29,7 +29,7 @@ export function A2uiFallback({ args, retry }: { args: UiArgs; retry?: () => void
   const { t } = useTranslation('assistant');
   const text = uiText(args);
   return (
-    <div className="flex flex-col gap-1.5 rounded-xl border border-panel-2 bg-bg/40 px-3 py-2 text-[13px] leading-5">
+    <div className="flex flex-col gap-1.5 picus-a2ui-card px-3 py-2 text-[13px] leading-5">
       <span className="flex items-center gap-1.5 text-xs text-dim">
         <TriangleAlert size={12} aria-hidden className="shrink-0 text-warn" />
         {t('a2ui.failed')}

@@ -283,3 +283,31 @@ func TestUISelectionBatchOwnershipAndRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialDisplayDoesNotExposeFailedSeriesViaParentOrMessage(t *testing.T) {
+	const raw = `{"components":[
+        {"id":"root","component":"Summary","title":"Overview","children":["bad","ok"]},
+        {"id":"bad","component":"Chart","kind":"line","query":"unavailable"},
+        {"id":"ok","component":"Stat","label":"visible","value":0}
+    ]}`
+	// Even a contradictory record with both a failure and an otherwise
+	// usable snapshot must never offer the failed figure as evidence.
+	const evidence = `{"version":1,"failures":{"bad":"query_failed"},"snapshots":{"bad":{"start":100,"end":3700,"query":"unavailable","source":"Prometheus","items":[{"labels":{},"points":[[100000,42]]}]}}}`
+	panels := selectionPanels(raw, evidence)
+	q := uiSelection{MessageID: 7, StepID: 9, Kind: "component", ComponentID: "bad"}
+	if _, err := q.resolve(panels); !errors.Is(err, errSelectionInvalid) {
+		t.Fatal("selected a failed snapshot")
+	}
+	q.ComponentID = "root"
+	data, err := q.resolve(panels)
+	if err != nil || string(data) != `{"component":"Summary","title":"Overview"}` {
+		t.Fatalf("parent included child data: %s, %v", data, err)
+	}
+	steps := []agent.Step{panels[0].step}
+	msg := Message{ID: 7, Role: "assistant", Status: statusComplete, Content: "Available text", Steps: &steps}
+	ref := uiSelection{MessageID: 7, Kind: "message"}
+	data, err = ref.message([]Message{msg})
+	if err != nil || string(data) != `{"role":"assistant","text":"Available text"}` {
+		t.Fatalf("message included child data: %s, %v", data, err)
+	}
+}

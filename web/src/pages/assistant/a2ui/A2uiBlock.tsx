@@ -8,9 +8,10 @@ import { assistantCatalog } from './catalog';
 import type { Step } from '../types';
 import { rendererSurface } from './surface';
 import { SourceContext } from './source';
-import { projectPanels, type Panel } from './panels';
-import { EvidenceContext, RankingWarnings } from './evidence';
-import { LayoutContext, useA2uiReply } from './context';
+import { projectPanels, projectViews, type Panel } from './panels';
+import { EvidenceContext, FailureContext, RankingWarnings } from './evidence';
+import { LinkedFigures } from './linked';
+import { LayoutContext, PanelViewContext, useA2uiReply, type PanelViews } from './context';
 import { TextMarkdown } from './markdown';
 import { actionMessage, componentNames, modalTriggers, surfaceMessages, uiArgs } from './format';
 
@@ -23,35 +24,46 @@ function actionLabel(surface: SurfaceModel<ReactCatalogComponent> | undefined, a
   return typeof text === 'string' && text.trim() !== '' ? text.trim() : action.name;
 }
 
+type BlockProps = { steps: Step[]; views: { current: PanelViews } };
+
 const BasicBlock = lazy(async () => {
   const { fullCatalog } = await import('./basicCatalog');
-  return { default: ({ steps }: { steps: Step[] }) => <Panels steps={steps} catalog={fullCatalog} /> };
+  return { default: (props: BlockProps) => <Panels {...props} catalog={fullCatalog} /> };
 });
 
 export default function A2uiBlock({ steps }: { steps: Step[] }) {
+  const { viewId, messageId = viewId } = useA2uiReply();
+  // A mixed reply may load the basic catalog midway through streaming.
+  const views = useMemo(() => ({ current: new Map<string, Map<string, unknown>>() }), [messageId]);
   const own = steps.every(step => {
     const args = uiArgs(step.arguments);
     return !args || componentNames(args).every(name => assistantCatalog.components.has(name));
   });
-  return own ? <Panels steps={steps} catalog={assistantCatalog} /> : <BasicBlock steps={steps} />;
+  return own
+    ? <Panels key={messageId} steps={steps} views={views} catalog={assistantCatalog} />
+    : <BasicBlock key={messageId} steps={steps} views={views} />;
 }
 
-function Panels({ steps, catalog }: { steps: Step[]; catalog: typeof assistantCatalog }) {
+function Panels({ steps, views, catalog }: BlockProps & { catalog: typeof assistantCatalog }) {
   const panels = useMemo(() => projectPanels(steps, catalog), [steps, catalog]);
+  const { next, byPanel } = useMemo(() => projectViews(panels, views.current), [panels, views]);
+  useLayoutEffect(() => { views.current = next; }, [views, next]);
   return (
-    <div className="flex flex-col gap-3">
-      {panels.map(panel => (
-        <ErrorBoundary key={panel.id} fallback={retry => <A2uiFallback args={panel.args} retry={retry} />}>
-          <Suspense fallback={<A2uiPlaceholder />}>
-            {panel.invalid ? <A2uiFallback args={panel.args} /> : <Surface panel={panel} catalog={catalog} />}
-          </Suspense>
-        </ErrorBoundary>
-      ))}
-    </div>
+    <LinkedFigures panels={panels}>
+      <div className="flex flex-col gap-3">
+        {panels.map(panel => (
+          <ErrorBoundary key={panel.key} resetKey={String(panel.id)} fallback={retry => <A2uiFallback args={panel.args} retry={retry} />}>
+            <Suspense fallback={<A2uiPlaceholder />}>
+              {panel.invalid ? <A2uiFallback args={panel.args} /> : <Surface panel={panel} views={byPanel.get(panel.key)} catalog={catalog} />}
+            </Suspense>
+          </ErrorBoundary>
+        ))}
+      </div>
+    </LinkedFigures>
   );
 }
 
-function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCatalog }) {
+function Surface({ panel, views, catalog }: { panel: Panel; views?: PanelViews; catalog: typeof assistantCatalog }) {
   const { t } = useTranslation('assistant');
   const { args, id, evidence } = panel;
   const { onAction, historical } = useA2uiReply();
@@ -59,7 +71,7 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
 
   // The processor owns only this step. Discard async actions after an update or unmount.
   const json = JSON.stringify(args);
-  const { processor, interactive, snapshots, warnings, modes, source } = useMemo(() => {
+  const { processor, interactive, snapshots, warnings, modes, names, source } = useMemo(() => {
     const { render, names, originals, warnings, modes } = rendererSurface(args);
     const snapshots = new Map([...evidence].map(([key, value]) => [names.get(key) ?? key, value]));
     const triggers = modalTriggers(render);
@@ -77,32 +89,38 @@ function Surface({ panel, catalog }: { panel: Panel; catalog: typeof assistantCa
       }));
     });
     processor.processMessages(surfaceMessages(render) as unknown as ProcessableMessagePayload);
-    return { processor, interactive, snapshots, warnings, modes, source: { stepId: id, originals } };
+    return { processor, interactive, snapshots, warnings, modes, names, source: { stepId: id, originals } };
   }, [catalog, id, json]);
 
+  const display = useMemo(() => views && new Map([...views].map(([id, state]) => [names.get(id) ?? id, state])), [views, names]);
+
   useLayoutEffect(() => {
-    active.current = { processor, send: onAction };
+    active.current = { processor, send: historical ? undefined : onAction };
     return () => { active.current = null; };
-  }, [processor, onAction]);
+  }, [processor, onAction, historical]);
 
   return (
-    <MarkdownComponentContext.Provider value={TextMarkdown}>
-      <EvidenceContext.Provider value={snapshots}>
-        <div className="picus-a2ui ui-reveal flex flex-col gap-3" data-idle={onAction || historical ? undefined : ''}>
-          <MetricScopeWarning args={args} />
-          <RankingWarnings.Provider value={warnings}>
-            <LayoutContext.Provider value={modes}>
-              <SourceContext.Provider value={source}>
-                {[...processor.model.surfacesMap.values()].map(surface => (
-                  <A2uiSurface key={surface.id} surface={surface} />
-                ))}
-              </SourceContext.Provider>
-            </LayoutContext.Provider>
-          </RankingWarnings.Provider>
-          {panel.partial && <span className="text-xs text-muted">{t('a2ui.failed')}</span>}
-          {interactive && historical && <span className="text-xs text-muted">{t('a2ui.pastAction')}</span>}
-        </div>
-      </EvidenceContext.Provider>
-    </MarkdownComponentContext.Provider>
+    <PanelViewContext.Provider value={display}>
+      <FailureContext.Provider value={args.presentation?.failures}>
+        <MarkdownComponentContext.Provider value={TextMarkdown}>
+          <EvidenceContext.Provider value={snapshots}>
+            <div className="picus-a2ui ui-reveal flex flex-col gap-3" data-idle={onAction || historical ? undefined : ''}>
+              <MetricScopeWarning args={args} />
+              <RankingWarnings.Provider value={warnings}>
+                <LayoutContext.Provider value={modes}>
+                  <SourceContext.Provider value={source}>
+                    {[...processor.model.surfacesMap.values()].map(surface => (
+                      <A2uiSurface key={surface.id} surface={surface} />
+                    ))}
+                  </SourceContext.Provider>
+                </LayoutContext.Provider>
+              </RankingWarnings.Provider>
+              {panel.partial && <span className="text-xs text-muted">{t('a2ui.failed')}</span>}
+              {interactive && historical && <span className="text-xs text-muted">{t('a2ui.pastAction')}</span>}
+            </div>
+          </EvidenceContext.Provider>
+        </MarkdownComponentContext.Provider>
+      </FailureContext.Provider>
+    </PanelViewContext.Provider>
   );
 }

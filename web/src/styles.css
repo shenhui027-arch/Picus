@@ -900,11 +900,21 @@ html[data-theme='light'] .picus-a2ui {
   flex-shrink: 0;
   white-space: nowrap;
 }
+@layer components {
+  .picus-a2ui-card {
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-xl);
+    background: var(--color-panel);
+  }
+}
 /* The figures under a Summary: one strip of cells divided by hairlines (each cell draws its right and
    bottom line into the 1px gap), so a wrapped last row leaves no filled hole. */
 .picus-a2ui-strip {
   container-type: inline-size;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+}
+.picus-a2ui-strip > * {
+  flex: 1 1 min(100%, 7rem);
+  min-width: 0;
 }
 .picus-a2ui-strip [data-tile] {
   min-width: 0;
@@ -921,7 +931,17 @@ html[data-theme='light'] .picus-a2ui {
     font-size: 18px;
   }
 }
-.picus-a2ui-grid > *,
+.picus-a2ui-grid > * {
+  flex: 1 1 var(--picus-cell);
+  max-width: 100%;
+  min-width: 0;
+}
+/* A2UI SDK hosts use display:contents. Size an actual box around each child. */
+.picus-a2ui-grid > div > * > :is(figure, [data-tile]),
+.picus-a2ui-strip [data-tile] {
+  flex-grow: 1;
+  min-width: 0;
+}
 .picus-a2ui a2ui-basic-column,
 .picus-a2ui a2ui-basic-row {
   min-width: 0;

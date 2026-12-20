@@ -93,6 +93,8 @@ export interface EChartProps {
     /** Native mark clicks handle point selection and drilldown for this chart. */
     dragOnly?: boolean;
     ranges?: [number, number][];
+    /** Display-only windows from another chart. They never become a gesture anchor. */
+    linkedRanges?: [number, number][];
     range?: [number, number];
     onClear: () => void;
     onSelect: (from: number, to: number, append: boolean) => void;
@@ -423,7 +425,7 @@ export function EChart({
         ? Math.abs(chart.convertToPixel(axis, 1) - chart.convertToPixel(axis, 0)) / 2
         : 0;
       const halfCell = Number.isFinite(rawHalf) ? rawHalf : 0;
-      sel?.ranges?.forEach(([from, to], i) => {
+      [...(sel?.ranges ?? []), ...(sel?.linkedRanges ?? [])].forEach(([from, to], i) => {
         const target = band.parentElement?.children[i + 1];
         if (target instanceof HTMLDivElement) paint(toPixel(from) - halfCell, toPixel(to) + halfCell, target);
       });
@@ -466,7 +468,7 @@ export function EChart({
 
   useEffect(() => {
     restoreTimeRef.current?.();
-  }, [timeSelection?.ranges]);
+  }, [timeSelection?.ranges, timeSelection?.linkedRanges]);
 
   return (
     <div
@@ -508,6 +510,7 @@ export function EChart({
       {timeSelection && <div data-export-hide="" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden" aria-hidden>
         <div ref={bandRef} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />
         {timeSelection.ranges?.map(([a, b]) => <div key={a + '-' + b} hidden className="absolute inset-y-0 border-x border-accent-fg/70 bg-accent-fg/15" />)}
+        {timeSelection.linkedRanges?.map(([a, b]) => <div key={'linked-' + a + '-' + b} data-linked hidden className="absolute inset-y-0 border-x border-dashed border-accent-fg/70 bg-accent-fg/10" />)}
       </div>}
     </div>
   );

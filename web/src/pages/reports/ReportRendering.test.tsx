@@ -15,6 +15,7 @@ import { ReportsPage } from './ReportsPage';
 import { ReportExportDocument } from './ReportExportDocument';
 import { TemplateLibrary } from './TemplateLibrary';
 import { PageView } from './blocks/PageView';
+import ChartBlock from './blocks/chart/ChartBlock';
 import { PreviewChartSvg } from './blocks/chart/PreviewChartSvg';
 import { CoverPreview } from './blocks/Thumbnails';
 import type { ChartBlockDataExt } from './blocks/chart/buildOption';
@@ -98,6 +99,36 @@ it('breaks the cover stroke and area at explicit nulls and missing intervals, an
   expect(stroke?.match(/L[\d.]+/g)).toEqual(['L40.0', 'L160.0']);
   expect(area?.match(/L[\d.]+ 44 L[\d.]+ 44 Z/g)).toEqual(['L40.0 44 L0.0 44 Z', 'L160.0 44 L120.0 44 Z']);
   expect(html).toMatch(/<circle cx="280" cy="3" r="2.5"/);
+});
+
+it('keeps saved assistant figures inspectable in reading mode without live drilldown or export controls', () => {
+  const ref = 'display:ui-41-1';
+  const data: ChartBlockData = {
+    kind: 'line', unit: 'ms', time_x: false, explore_url: '/grafana/explore',
+    series: [{ label: 'web', points: [[0, 7], [1, null], [2, 13]] }, { label: 'jobs', points: [[0, 10], [1, 1], [2, 2]] }],
+  };
+  const block: ResolvedBlock = { type: 'chart', key: 'ui-41-1', refs: [ref], width: 'full', title: 'Latency', state: 'ok', data };
+  const snapshot = {
+    header: { title: 'Saved reply' }, blocks: [block],
+    sources: [{ ref, kind: 'show_ui', min_role: 'viewer', meta: { captured_at: timestamp } }],
+  };
+  for (const reading of [true, false]) {
+    const html = render(<PageView snapshot={snapshot} reading={reading} />);
+    expect(html).toContain('Saved snapshot');
+    expect(html).toContain('aria-label="View data table"');
+    expect(html).not.toContain('href="/grafana/explore"');
+  }
+  const paper = render(<PageView snapshot={snapshot} staticMode />);
+  expect(paper).not.toContain('Saved snapshot');
+  expect(paper).not.toContain('aria-label="View data table"');
+  const client = new QueryClient();
+  const table = render(<ChartBlock data={data} frozen viewMode="table" hideToolbar />, client);
+  expect(table.match(/<tbody[^>]*>(.*?)<\/tbody>/s)?.[1].match(/<tr\b/g)).toHaveLength(6);
+  expect(table).toContain('>web</td>');
+  expect(table).toContain('>jobs</td>');
+  expect(table).toContain('>13</td>');
+  expect(table).toContain(i18n.t('reports:blocks.missingShort'));
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
 });
 
 const exportClocks = ['2026-11-25T02:00:00Z', '2026-11-26T02:00:00Z'];

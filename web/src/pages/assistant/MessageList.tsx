@@ -251,7 +251,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
 
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
   const ui = useMemo<A2uiReply>(() => {
-    const reply = { onAction: historical || live ? undefined : onUiAction, timezone, historical };
+    const reply = { viewId: message.id, onAction: historical || live ? undefined : onUiAction, timezone, historical };
     if (!onSelect || !message.steps?.some(step => Number.isSafeInteger(step.id) && step.id > 0 && isShowUi(step))) return reply;
     return { ...reply, messageId: message.id, selections, onSelect };
   }, [onUiAction, timezone, historical, live, onSelect, message, selections]);
@@ -277,7 +277,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         ) : (
           message.content !== '' && message.status !== 'streaming' && <div data-message-body><MarkdownBlocks body={message.content} /></div>
         )}
-        <ShownUi steps={message.steps} />
+        <ShownUi steps={message.steps} live={live} />
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}

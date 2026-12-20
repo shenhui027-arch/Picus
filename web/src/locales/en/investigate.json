@@ -106,6 +106,10 @@
   },
   "investigatingNote": "Investigation in progress…",
   "progress": {
+    "runChanged": "The investigation has switched to a new run.",
+    "loadedEvidence": "Loaded evidence",
+    "noEvidence": "No evidence available in the loaded steps yet.",
+    "noSummary": "No summary available",
     "runningStep": "Running: {{name}}",
     "noCalls": "No tool calls recorded yet.",
     "completedSteps_one": "{{count}} step finished",

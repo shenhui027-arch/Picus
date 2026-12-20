@@ -1580,6 +1580,14 @@ func (r *run) begin(s Step, announce bool) (int, error) {
 func (r *run) end(idx int, announce bool) error {
 	s := r.steps[idx]
 	err := r.e.updateStep(r.callerCtx, s)
+	if err != nil && s.Kind == StepTool && s.Name == DisplayToolName && s.Status == StepOK {
+		// Close the running row, without broadcasting an unrecorded panel or
+		// misreporting the outcome of other tools that may have side effects.
+		s.Status, s.Error, s.ErrorCode = StepError, msgStoreFailed, "store_failed"
+		s.Presentation, s.Arguments = nil, nil
+		s.Summary, s.Result, s.FullResult = "", "", ""
+		r.steps[idx] = s
+	}
 	if announce {
 		r.emitStep(EventStepEnd, s)
 	}

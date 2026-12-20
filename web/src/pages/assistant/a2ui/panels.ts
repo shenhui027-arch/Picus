@@ -1,4 +1,5 @@
 import { hashKey } from '@tanstack/react-query';
+import type { PanelViews } from './context';
 import type { Step } from '../types';
 import type { assistantCatalog } from './catalog';
 import { readSnapshot, type Snapshot } from './evidence';
@@ -6,6 +7,7 @@ import { uiArgs, type UiArgs } from './format';
 import { prepareSurface } from './surface';
 
 export interface Panel {
+  key: string;
   id: number;
   args: UiArgs;
   partial: boolean;
@@ -44,7 +46,8 @@ export function projectPanels(steps: Pick<Step, 'id' | 'seq' | 'arguments'>[], c
         if (snapshot) evidence.set(String(c.id), snapshot);
       }
     }
-    const panel = { id: step.id, args, partial: !!prepared?.partial, invalid: !prepared, evidence };
+    const key = args.panel_id && prepared ? 'panel:' + args.panel_id : 'step:' + step.id;
+    const panel = { key, id: step.id, args, partial: !!prepared?.partial, invalid: !prepared, evidence };
     if (args.panel_id && prepared) {
       const slot = slots.get(args.panel_id) ?? panels.length;
       slots.set(args.panel_id, slot);
@@ -59,4 +62,23 @@ export function projectPanels(steps: Pick<Step, 'id' | 'seq' | 'arguments'>[], c
     panels.push(panel);
   }
   return panels;
+}
+
+/** A replacement can move or rename renderer nodes. Only an unchanged original id and type share a view. */
+export function projectViews(panels: Panel[], previous: PanelViews) {
+  const next: PanelViews = new Map();
+  const byPanel = new Map<string, PanelViews>();
+  for (const { key, args, invalid } of panels) {
+    if (!args.panel_id || invalid) continue;
+    const views: PanelViews = new Map();
+    for (const { id, component } of args.components) {
+      if (component !== 'Table' && component !== 'Chart') continue;
+      const identity = JSON.stringify([key, id, component]);
+      const view = previous.get(identity) ?? new Map<string, unknown>();
+      next.set(identity, view);
+      views.set(String(id), view);
+    }
+    byPanel.set(key, views);
+  }
+  return { next, byPanel };
 }

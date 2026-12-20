@@ -1,5 +1,5 @@
 import { Check, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
-import type { CSSProperties, ReactNode } from 'react';
+import { Children, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyButton } from '../../../ui/CopyButton';
 import { highlight, type TokenKind } from './highlight';
@@ -33,16 +33,13 @@ export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: 
   const n = Math.min(Math.max(Math.round(columns), 1), 4);
   // Reserve a 2:1 plot at the 180px skeleton height, padding and borders. Dense plots also need an axis gutter.
   const least = mode === 'smallPlot' ? 'calc(2 * 180px + 1.5rem + 2px)'
-    : mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem + 2px)' : n >= 3 ? '8.5rem' : '13rem';
-  const style = {
-    '--picus-cols': mode === 'stack' ? 'minmax(0, 1fr)'
-      : `repeat(auto-fit, minmax(min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n}))), 1fr))`,
-  } as CSSProperties;
+    : mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem + 2px)' : mode === 'compact' ? '7rem' : n >= 3 ? '8.5rem' : '13rem';
+  // A wrapped last row shares the remaining width. The parent can be a 360px dock
+  // on a large monitor, so base the fit on the row itself, never on the viewport.
+  const basis = mode === 'stack' ? '100%' : `min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n})))`;
   return (
-    <div className="@container">
-      <div className={`picus-a2ui-grid grid gap-3 [grid-template-columns:var(--picus-cols)] @max-[30rem]:grid-cols-1 ${mode === 'compact' ? '' : 'items-start'}`} style={style}>
-        {kids}
-      </div>
+    <div className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': basis } as CSSProperties}>
+      {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
     </div>
   );
 }
@@ -110,7 +107,9 @@ export function SummaryView({ componentId = '', title, text, tone = 'neutral', s
         </div>
       </div>
       {/* Only direct figures share a strip. Sections and groups use the full reading width. */}
-      {compact ? <div className="picus-a2ui-strip grid gap-px rounded-xl border border-panel-2 bg-bg/30">{kids}</div> : kids}
+      {compact ? <div className="picus-a2ui-strip flex flex-wrap gap-px picus-a2ui-card">
+        {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
+      </div> : kids}
     </div>
   );
 }
