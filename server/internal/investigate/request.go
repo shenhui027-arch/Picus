@@ -95,6 +95,7 @@ func NewRequest(b Setup) agent.Request {
 		DelegateBrief:  b.DelegateBrief,
 		AnswerLanguage: language,
 		Limits:         b.Limits,
+		EvidenceHint:   evidenceHint(b),
 	}
 	var recommended []string
 	req.Resident, recommended = toolsets.Active().Opening(b.Incident, b.Tools)
@@ -166,11 +167,8 @@ func reportFromOutcome(res agent.Result, out outcome) Report {
 // found any; when none did, top is "" and verdict is that of the last successful call.
 func ComparedCandidates(steps []agent.Step) (top, verdict string) {
 	last := true
-	for i := len(steps) - 1; i >= 0; i-- {
-		if !isCandidatesCall(steps[i]) {
-			continue
-		}
-		ids, objects, v := readCandidates(steps[i].Result)
+	for step := range candidateCalls(steps) {
+		ids, objects, v := readCandidates(cmp.Or(step.FullResult, step.Result))
 		if last {
 			verdict, last = v, false
 		}
@@ -183,11 +181,8 @@ func ComparedCandidates(steps []agent.Step) (top, verdict string) {
 
 // LatestCandidateObjects reads the latest successful candidate result in rank order.
 func LatestCandidateObjects(steps []agent.Step) []string {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if !isCandidatesCall(steps[i]) {
-			continue
-		}
-		ids, objects, _ := readCandidates(cmp.Or(steps[i].FullResult, steps[i].Result))
+	for step := range candidateCalls(steps) {
+		ids, objects, _ := readCandidates(cmp.Or(step.FullResult, step.Result))
 		var out []string
 		for _, id := range ids {
 			if object := objects[id]; object != "" {

@@ -33,6 +33,18 @@ const (
 	msgReused         = "这次调用与 [%s] 的工具和参数完全相同，时间窗是已经过去的固定区间，结果不会变，没有重新执行：直接引用 %s 的结果（需要原文用 read_result（ref=\"%s\"）取回）。"
 )
 
+// The current response counts towards both thresholds. A submission can arrive
+// just before the loop would enter closing, too late for another evidence turn.
+func (r *run) tokenClosingDue() bool {
+	limit := r.limits.MaxInputTokens
+	return limit > 0 && r.usage.InputTokens >= limit*closeAtPercent/100
+}
+
+func (r *run) turnClosingDue() bool {
+	return r.limits.MaxTurns > 0 && r.turns >= r.limits.MaxTurns-1 ||
+		r.steerDeadline > 0 && r.turns >= r.steerDeadline
+}
+
 // budget is asked before every turn of a loop. It starts the closing turn of the run when the
 // budget is nearly spent (a MidTurn user message msgClosing for the coordinator, an event notice,
 // r.closing set, once). It ends a specialist's loop as closed so the delegation returns the text
@@ -45,7 +57,7 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 		return outcome{}, false
 	}
 	used := r.usage.InputTokens
-	if !r.closing && used >= limit*closeAtPercent/100 {
+	if !r.closing && r.tokenClosingDue() {
 		r.closing = true
 		r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
 	}
@@ -85,9 +97,7 @@ func (r *run) turnBudget(l *loop) (out outcome, stopped bool) {
 		return outcome{status: StatusLimit, stop: StopMaxTurns}, true
 	}
 	if r.closingTurn == 0 {
-		hard := r.limits.MaxTurns > 0 && r.turns >= r.limits.MaxTurns-1
-		soft := r.steerDeadline > 0 && r.turns >= r.steerDeadline
-		if !hard && !soft {
+		if !r.turnClosingDue() {
 			return outcome{}, false
 		}
 		r.closingTurn = r.turns + 1

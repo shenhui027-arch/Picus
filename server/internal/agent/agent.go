@@ -277,6 +277,10 @@ type Request struct {
 	Loaded []string
 	Final  *FinalTool
 	Limits Limits
+	// EvidenceHint may suggest one more check to the investigation coordinator after a
+	// tool turn (nil submission) or before accepting a checked submission. Only a
+	// nonempty hint consumes the run's one reminder. It never extends the budget.
+	EvidenceHint func(steps []Step, submission json.RawMessage) string
 	// Prefetch is carried out in order before the first model turn. Empty leaves the run as it was.
 	Prefetch []Prefetch
 	// PrefetchOnly records the opening evidence without asking a model.

@@ -39,6 +39,7 @@ func DraftProblemCodes() []string {
 		"no_fault_unobserved",
 		"root_cause_references_only",
 		"root_cause_not_found_only",
+		"root_cause_unobserved",
 		"baseline_unobserved",
 		"scope_unobserved",
 		"no_tool_calls",

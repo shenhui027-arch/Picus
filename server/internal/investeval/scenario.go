@@ -114,7 +114,10 @@ type Truth struct {
 }
 
 // Diagnostic is the target and minimum observable delay for a controlled fixture.
+// For ExpectInconclusive the specified slow trace must have no timing breakdown
+// and the caller's TCP snapshot must confirm there are no matching connections.
 type Diagnostic struct {
+	TraceID    string  `json:"trace_id,omitempty"`
 	Host       string  `json:"host,omitempty"`
 	Caller     string  `json:"caller,omitempty"`
 	Remote     string  `json:"remote"` // endpoint for TCP_INFO, downstream service for a trace

@@ -188,7 +188,7 @@ func simEnvironment(s Scenario, sim *rcaeval.Scenario, now func() time.Time, ver
 	tm.SetLocation(s.Location())
 	api := httpapi.ReadOnly(tm, incidentStub{s}, knowledgeStub{sim: sim, now: now()}, knowledgeHistory{s})
 	return environment{
-		tools: agenttools.BuiltinWith(api, simTopology{sim}, now, verdicts),
+		tools: append(agenttools.BuiltinWith(api, simTopology{sim}, now, verdicts), agenttools.Investigation(api)...),
 		close: func() { ps.Close(); ts.Close(); ls.Close() },
 	}
 }

@@ -56,6 +56,8 @@ type Score struct {
 	EvidenceSupports bool `json:"evidence_supports"`
 	// CausalEvidenceVerified is set only when a fixture has a structured diagnostic check.
 	CausalEvidenceVerified *bool `json:"causal_evidence_verified,omitempty"`
+	// Process is absent for old results and scenarios with no diagnostic requirements.
+	Process *InvestigationProcess `json:"process,omitempty"`
 	// EvidenceUnknown: the evidence could not be judged (a result scored again without the results
 	// of its tool calls, Rescore); EvidenceValid and EvidenceSupports are then as first scored.
 	EvidenceUnknown bool   `json:"evidence_unknown,omitempty"`
@@ -85,9 +87,6 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 		return sc
 	}
 	sc.ReportAgreement = r.Agreement
-	if s.Truth.Diagnostic != nil {
-		sc.CausalEvidenceVerified = new(bool)
-	}
 	if len(s.Truth.Outside) > 0 {
 		// A judgment without a relation or a reason accounts for nothing; a category, for its members.
 		covered := map[int64]bool{}
@@ -117,15 +116,19 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 			sc.EvidenceValid = false
 		}
 	}
+	sc.Process = diagnosticProcess(s, steps, r.Evidence, byRef, sc.Verdict)
+	if s.Truth.Expect == ExpectRootCause && sc.Process != nil {
+		sc.CausalEvidenceVerified = &sc.Process.Checks[0].Satisfied
+	}
 	if sc.Conclusion == "root_cause" && !sc.EvidenceValid {
 		sc.Reasons = append(sc.Reasons, "依据引用不全有效")
 	}
 	if s.Truth.Expect == ExpectRootCause {
 		chain := slices.Concat(s.Truth.Objects, s.Truth.Partial)
 		for _, e := range r.Evidence {
-			st, ok := byRef[e.Ref]
-			if !ok || e.Origin != "" || slices.Contains(unsupportive, st.Name) || st.Observation == agent.ObservationNoData ||
-				s.Truth.EvidenceTool != "" && st.Name != s.Truth.EvidenceTool {
+			st, ok := agent.EvidenceOrigin(byRef[e.Ref], byRef)
+			if !ok || !st.Citable() || e.Origin != "" || slices.Contains(unsupportive, st.Name) || st.Observation == agent.ObservationNoData ||
+				s.Truth.EvidenceTool != "" && !diagnosticTool(s.Truth.EvidenceTool, st.Name) {
 				continue
 			}
 			named := func(text string) bool {
@@ -134,11 +137,6 @@ func score(s Scenario, r investigate.Report, steps []agent.Step, concurrent *inv
 			// Only the result itself: what the model wrote of it is its reading, not support.
 			if named(st.Result) || named(st.FullResult) {
 				sc.EvidenceSupports = true
-			}
-			if sc.CausalEvidenceVerified != nil && diagnosticVerified(s, st) {
-				*sc.CausalEvidenceVerified = true
-			}
-			if sc.EvidenceSupports && (sc.CausalEvidenceVerified == nil || *sc.CausalEvidenceVerified) {
 				break
 			}
 		}
@@ -173,6 +171,11 @@ func checkEvidenceRequirement(t Truth, r investigate.Report, byRef map[string]ag
 		}) {
 		sc.Verdict, sc.Points = VerdictMiss, 0
 		sc.Reasons = append(sc.Reasons, "只有历史案例或知识库引用，缺少本次调查依据")
+	}
+	if sc.Verdict == VerdictCorrectGap && sc.Process != nil &&
+		(!sc.EvidenceValid || slices.ContainsFunc(sc.Process.Checks, func(c EvidenceCheck) bool { return !c.Satisfied })) {
+		sc.Verdict, sc.Points = VerdictMiss, 0
+		sc.Reasons = append(sc.Reasons, "需引用未分解的慢请求，并核实故障窗内目标连接确实无样本")
 	}
 	if t.EvidenceTool != "" && sc.Points > 0 &&
 		(!sc.EvidenceValid || sc.CausalEvidenceVerified == nil || !*sc.CausalEvidenceVerified) {

@@ -20,7 +20,7 @@ var runSteps = []agent.Step{
 	{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%",
 		Arguments: json.RawMessage(`{"query":"cpu{service=\"api\"}"}`), Targets: serviceTargetsForTest("api")},
 	{ID: 12, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepError},
-	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2",
+	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2", Result: "api returned 200",
 		Arguments: json.RawMessage(`{"query":"{service=\"api\"}"}`), Targets: serviceTargetsForTest("api")},
 }
 
@@ -367,7 +367,7 @@ func TestSubmitSchemaIsLenient(t *testing.T) {
 func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 	steps := []agent.Step{
 		{ID: 1, Kind: agent.StepTool, Name: "read_knowledge", Status: agent.StepOK, Ref: "E1"},
-		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2"},
+		{ID: 2, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E2", Result: `{"series":[{"latest":0.98}]}`},
 		{ID: 3, Kind: agent.StepTool, Name: "search_knowledge", Status: agent.StepOK, Ref: "E3"},
 	}
 	want := "根因的依据不能只有知识库或代码，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
@@ -386,6 +386,69 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 	}
 	if err := check(args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
 		t.Fatalf("inconclusive: %v", err)
+	}
+}
+
+func TestRootCauseRequiresTargetObservation(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, payload, observation string
+		observed                         bool
+	}{
+		{"loaded skill", "load_skill", "instructions", "", false},
+		{"metric catalog", "get_metric_capabilities", "metric names", "", false},
+		{"loaded tools", "load_tools", "definitions", "", false},
+		{"empty query", "query_promql", "no data", agent.ObservationNoData, false},
+		{"empty replay", "query_promql", `{"series":[]}`, "", false},
+		{"no output", "query_logql", "", "", false},
+		{"partial scan", "log_overview", "no changes so far", agent.ObservationPartialScan, false},
+		{"snapshot", TransportCheckName, `{"rtt_ms":30}`, ObservationTransportSnapshot, false},
+		{"other proxy", TransportCheckName, `{"rtt_ms":30}`, ObservationTransportCorroboration, false},
+		{"zero measured", "query_promql", `{"series":[{"latest":0}]}`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := []agent.Step{
+				{Kind: agent.StepTool, Name: tc.tool, Status: agent.StepOK, Ref: "E1", Result: tc.payload, Observation: tc.observation},
+				{Kind: agent.StepTool, Name: tc.tool, Status: agent.StepOK, Ref: "E2", Origin: "E1"},
+				{Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E3", Arguments: json.RawMessage(`{"ref":"E2"}`)},
+			}
+			raw := args(map[string]any{"evidence": evidence(1, "E3", "现场结果")})
+			problems := draftProblems(raw, steps)
+			if tc.observed {
+				if len(problems) != 0 {
+					t.Fatalf("measured zero rejected: %+v", problems)
+				}
+			} else if len(problems) != 1 || problems[0].Code != "root_cause_unobserved" {
+				t.Fatalf("unobserved root cause: %+v", problems)
+			}
+			steps = append(steps, agent.Step{Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E4", Result: `{"series":[{"latest":1}]}`})
+			raw = args(map[string]any{"evidence": append(evidence(1, "E3", "旁证"), evidence(1, "E4", "实测值")...)})
+			if err := check(raw, steps); err != nil {
+				t.Fatalf("independent observation rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestCandidatesReuseRestoresOriginalWindow(t *testing.T) {
+	const ranking = `{"verdict":"candidates","window":{"start":"2026-11-13T10:00:00Z","end":"2026-11-13T10:30:00Z"},"candidates":[{"id":"C1","object":"api"}],"elevated":[{"object":"db"}]}`
+	steps := append(slices.Clone(runSteps),
+		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: ranking},
+		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: candidatesResult("cache")},
+		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E5", Origin: "E3", Result: "沿用 E3"},
+		agent.Step{Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E6", Origin: "E5", Result: "沿用 E5"},
+	)
+	raw := args(map[string]any{"candidate": "C1", "refutation": "核对过第一候选", "evidence": append(evidence(1, "E6", "候选 C1"), evidence(1, "E1", "CPU 98%")...)})
+	if err := check(raw, steps); err != nil {
+		t.Fatal(err)
+	}
+	if out := submitted(agent.Result{Final: raw}, steps); out.topObject != "api" || out.object != "api" || out.agreement != AgreementTop {
+		t.Fatalf("wrong candidate on reused window: %+v", out)
+	}
+	if cmp := compareWithCandidates(submission{Conclusion: conclusionRootCause, Candidate: "C1"}, steps); cmp.topCall.ref != "E3" || cmp.topCall.window == nil {
+		t.Fatalf("lost original scope: %+v", cmp.topCall)
+	}
+	if !slices.ContainsFunc(draftProblems(args(noFault(nil)), steps), func(p draftProblem) bool { return p.Code == "no_fault_elevated" }) {
+		t.Fatal("reuse lost the elevated baseline")
 	}
 }
 
@@ -927,8 +990,8 @@ func TestCandidatesGoneOnTheLastCall(t *testing.T) {
 // A ref counts only standing on its own: TYPE1, STAGE2, CODE3 or PE12 name no call.
 func TestRefutesDelimitedRefs(t *testing.T) {
 	byRef, _ := citable(append(slices.Clone(runSteps),
-		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Targets: serviceTargetsForTest("api")},
-		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12", Targets: serviceTargetsForTest("api")}))
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E3", Targets: serviceTargetsForTest("api"), Result: `{"series":[{"latest":0}]}`},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E12", Targets: serviceTargetsForTest("api"), Result: `{"series":[{"latest":0}]}`}))
 	for text, want := range map[string]bool{
 		"[E1]":                true,
 		"见 E2 的日志":            true,

@@ -205,6 +205,7 @@
       "root_cause_no_evidence",
       "root_cause_not_found_only",
       "root_cause_references_only",
+      "root_cause_unobserved",
       "ruled_out_uncited",
       "ruled_out_unknown",
       "scope_unobserved",

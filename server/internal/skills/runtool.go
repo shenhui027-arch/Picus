@@ -613,6 +613,9 @@ func renderToolResult(skill string, t declaredTool, host, container string, resu
 		Content: header.String() + "\n\n" + result.Output,
 		Summary: fmt.Sprintf("%s @ %s：%s", tool, host, outcome),
 	}
+	if result.Unavailable != "" || result.TimedOut || result.ExitCode != 0 || strings.TrimSpace(result.Output) == "" {
+		out.Observation = agent.ObservationNoData
+	}
 	if result.Unavailable != "" {
 		out.Conclusion = "数据源未开启，无法判断：" + result.Unavailable
 	} else if result.ExitCode != 0 || result.TimedOut {

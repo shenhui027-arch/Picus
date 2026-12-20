@@ -6,18 +6,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"picus/internal/agenttools"
 )
 
 // shippedDir is the built-in skills directory of the repository, as the image ships it.
 const shippedDir = "../../skills"
 
 // platformTools are the tools a skill may name.
-var platformTools = []string{
-	"query_promql", "query_logql", "query_traces", "get_trace", "get_service_overview",
-	"query_devices", "query_incidents", "search_knowledge", "get_topology",
-	"query_kube", "log_stats", "log_overview", "log_samples",
-	"service_anomalies", "trace_error_summary", "get_rca_candidates", "get_restarts", "get_metric_capabilities",
-}
+var platformTools = agenttools.SkillToolNames(agenttools.Builtin(nil, nil, nil))
 
 // skillMD is a SKILL.md that passes every rule; replace swaps parts of it out (old, new pairs).
 func skillMD(name string, replace ...string) string {

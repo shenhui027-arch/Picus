@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -152,5 +153,156 @@ func TestCorrectionIsLaidOverTheDraft(t *testing.T) {
 		Tools: []Tool{tool("query_promql", "viewer", nil, "disk 100%")}, Final: reportTool(&checked)})
 	if res.Status != StatusCompleted || !strings.Contains(string(res.Final), `"root_cause":"磁盘满"`) {
 		t.Fatalf("result %+v final %s", res, res.Final)
+	}
+}
+
+func TestEvidenceHintAfterDelegationOnlyReachesCoordinatorOnce(t *testing.T) {
+	const hint = "核对同一时段的链路"
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"network","task":"检查链路"}`)),
+		use("", call("query_devices", `{}`)),
+		say("链路在线。"),
+		use("", call("query_promql", `{}`)),
+		use("", call("submit_report", `{"evidence":["E1","E2"]}`)),
+	)
+	var checked [][]Step
+	hints := 0
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{
+		Kind: KindInvestigation, Model: model, Tools: fourTools(map[string]*counter{}), Final: reportTool(&checked),
+		EvidenceHint: func(steps []Step, submission json.RawMessage) string {
+			hints++
+			if submission != nil || !slices.ContainsFunc(steps, func(s Step) bool {
+				return s.Kind == StepDelegate && s.Status == StepOK
+			}) {
+				t.Errorf("hint before the specialist returned: %+v", steps)
+			}
+			return hint
+		},
+	})
+	if res.Status != StatusCompleted || hints != 1 || model.calls() != 5 {
+		t.Fatalf("result %+v, hint checks %d, turns %d", res, hints, model.calls())
+	}
+	for i, want := range []int{0, 0, 0, 1, 1} {
+		got := 0
+		for _, msg := range model.request(t, i).Messages {
+			if strings.Contains(msg.Text, hint) {
+				if !msg.MidTurn || msg.Role != llm.RoleUser {
+					t.Errorf("hint became evidence: %+v", msg)
+				}
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("turn %d has %d hints, want %d", i+1, got, want)
+		}
+	}
+}
+
+func TestEvidenceHintDefersAllSubmissionsWithoutRejectingDraft(t *testing.T) {
+	const hint = "再核实一次目标连接"
+	report := call("submit_report", `{"evidence":["E1"]}`)
+	model := script(
+		use("", call("query_promql", `{}`)),
+		use("", report, report),
+		use("", call("query_promql", `{"n":2}`)),
+		use("", report),
+	)
+	var submitting []bool
+	var checked [][]Step
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{
+		Kind: KindInvestigation, Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "up 1")},
+		Final: reportTool(&checked), Limits: Limits{MaxFinalRejections: 1},
+		EvidenceHint: func(steps []Step, submission json.RawMessage) string {
+			submitting = append(submitting, submission != nil)
+			if submission == nil {
+				return " "
+			}
+			if len(checked) != 1 || string(submission) != string(report.Arguments) {
+				t.Errorf("submission %s after %d checks", submission, len(checked))
+			}
+			return hint
+		},
+	})
+	if res.Status != StatusCompleted || res.ToolCalls != 2 || len(checked) != 2 ||
+		!slices.Equal(submitting, []bool{false, true}) || slices.ContainsFunc(checked[1], func(s Step) bool { return s.Name == report.Name }) {
+		t.Fatalf("result %+v, checks %d, hint calls %v", res, len(checked), submitting)
+	}
+	replies := toolMessages(model.request(t, 2))
+	if len(replies) != 3 || !replies[1].IsError || !replies[2].IsError ||
+		!strings.Contains(replies[1].Text, hint) || strings.Contains(replies[2].Text, hint) {
+		t.Fatalf("submission replies %+v", replies)
+	}
+}
+
+func TestMixedInvestigationTurnReturnsEvidenceBeforeAcceptingReport(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		t.Run(fmt.Sprintf("submit_first=%t", first), func(t *testing.T) {
+			var reads, writes, forbidden counter
+			query := tool("query_promql", "viewer", &reads, "up 1")
+			query.ReadOnly = true
+			approval := tool("propose_action", "viewer", &writes, "filed")
+			approval.FilesApproval = true
+			calls := []llm.ToolCall{call("submit_report", `{}`), call(query.Name, `{}`)}
+			if !first {
+				slices.Reverse(calls)
+			}
+			calls = append(calls, call(approval.Name, `{}`), call("private", `{}`))
+			model := script(use("", calls...), use("", call("submit_report", `{"evidence":["E1"]}`)))
+			var checked [][]Step
+			res := mustRun(t, NewMemory(nil), t.Context(), Request{
+				Kind: KindInvestigation, Model: model, Final: reportTool(&checked),
+				Tools:  []Tool{query, approval, tool("private", "admin", &forbidden, "private")},
+				Limits: Limits{MaxTurns: 2, MaxFinalRejections: 1},
+			})
+			if res.Status != StatusCompleted || !strings.Contains(string(res.Final), "E1") || len(checked) != 1 ||
+				reads.n() != 1 || writes.n() != 0 || forbidden.n() != 0 || model.calls() != 2 {
+				t.Fatalf("result %+v, reads %d, approvals %d, forbidden %d, checks %d", res, reads.n(), writes.n(), forbidden.n(), len(checked))
+			}
+			replies := toolMessages(model.request(t, 1))
+			if len(replies) != len(calls) {
+				t.Fatalf("missing replies: %+v", replies)
+			}
+			for i, c := range calls {
+				if replies[i].ToolCallID != c.ID || replies[i].IsError != (c.Name != query.Name) ||
+					(c.Name == query.Name && !strings.Contains(replies[i].Text, "[E1]")) {
+					t.Fatalf("call %+v got %+v", c, replies[i])
+				}
+			}
+		})
+	}
+}
+
+func TestEvidenceHintDoesNotInterruptClosingOrOtherRunKinds(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		limits     Limits
+		mixed      bool
+	}{
+		{"last turn", KindInvestigation, Limits{MaxTurns: 1}, true},
+		{"only closing remains", KindInvestigation, Limits{MaxTurns: 2}, false},
+		{"token threshold crossed on submission", KindInvestigation, Limits{MaxInputTokens: 12}, false},
+		{"chat", KindChat, Limits{}, true},
+		{"workflow", KindWorkflow, Limits{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads counter
+			query := tool("query_promql", "viewer", &reads, "up 1")
+			query.ReadOnly = true
+			calls := []llm.ToolCall{call("submit_report", `{}`)}
+			if tc.mixed {
+				calls = append(calls, call(query.Name, `{}`))
+			}
+			var checked [][]Step
+			res := mustRun(t, NewMemory(nil), t.Context(), Request{
+				Kind: tc.kind, Model: script(use("", calls...)), Tools: []Tool{query}, Final: reportTool(&checked), Limits: tc.limits,
+				EvidenceHint: func([]Step, json.RawMessage) string {
+					t.Error("unexpected evidence check")
+					return "more evidence"
+				},
+			})
+			if res.Status != StatusCompleted || res.Steps != 1 || reads.n() != 0 || len(checked) != 1 {
+				t.Fatalf("result %+v, reads %d, checks %d", res, reads.n(), len(checked))
+			}
+		})
 	}
 }

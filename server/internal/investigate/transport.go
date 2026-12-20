@@ -57,6 +57,15 @@ func transportFaultStart(detail incidentDetail, ruleWait time.Duration) time.Tim
 // TransportCheckName is the recorded name of the prefetch step.
 const TransportCheckName = "transport_check"
 
+// Only a verified link history can establish a change over the fault window.
+// Keep a usable point sample distinct from both missing data and a different link.
+const (
+	ObservationTransportSnapshot      = "transport_snapshot"
+	ObservationTransportCorroboration = "transport_corroboration"
+	transportInactive                 = "transport_inactive"
+	transportSummarySeparator         = " · "
+)
+
 var (
 	latencyTitle  = regexp.MustCompile(`(?i)\b(?:latency|response[ _-]?time|p(?:90|95|99|999))\b|延迟|延遲|响应时间|回應時間|请求耗时|請求耗時`)
 	latencyMetric = regexp.MustCompile(`(?:^|_)(?:latency|response_time|request_duration)(?:_|$)`)
@@ -230,11 +239,14 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 	defer cancel()
 	if m.incidents != nil && inc.ID != 0 {
 		current, err := m.incidents.Incident(ctx, inc.ID)
-		if err != nil {
-			return transportGap(path, "无法确认事件仍在触发")
-		}
-		if !transportFiring(current) {
-			return transportGap(path, "取样前事件已恢复或关闭")
+		if err != nil || !transportFiring(current) {
+			reason := "取样前事件已恢复或关闭"
+			if err != nil {
+				reason = "无法确认事件仍在触发"
+			}
+			gap := transportGap(path, reason)
+			gap.Observation = transportInactive
+			return gap
 		}
 	}
 	now := time.Now().UTC()
@@ -270,11 +282,22 @@ func (m *Module) runTransportCheck(ctx context.Context, user auth.User, inc inci
 		}
 	}
 	var observation string
+	var sampled bool
 	if target.Container != "" {
-		observation, result.Content = m.transportContainerObservation(ctx, target)
+		observation, result.Content, sampled = m.transportContainerObservation(ctx, target)
 	} else {
 		reply := m.runTransportScript(ctx, user, sample)
-		observation, result.Content = transportScriptObservation(reply), reply.Output
+		observation, sampled = transportScriptObservation(reply)
+		result.Content = reply.Output
+	}
+	if sampled && result.Observation == agent.ObservationNoData {
+		// The opening may retain only the first 256 bytes of Summary. Put the
+		// measurement and its limitation before potentially long endpoint names.
+		result.Observation = ObservationTransportSnapshot
+		result.Summary = "缺链路历史，仅旁证：" + observation + transportSummarySeparator + result.Summary
+	}
+	if result.Observation != agent.ObservationNoData && (verdict.CorroborationOnly || target.LocalPort == 0 && target.Remote == "") {
+		result.Observation = ObservationTransportCorroboration
 	}
 	if sample.Gap != "" {
 		result.Conclusion += "。\n" + path + "：另一代理实例，独立旁证，不与入口段串成同一路径"
@@ -312,17 +335,17 @@ func (m *Module) runTransportScript(ctx context.Context, user auth.User, sample 
 	return reply
 }
 
-func (m *Module) transportContainerObservation(ctx context.Context, target topology.TCPSampleTarget) (string, string) {
+func (m *Module) transportContainerObservation(ctx context.Context, target topology.TCPSampleTarget) (string, string, bool) {
 	if m.tcpContainer == nil {
-		return "当场取样缺口：Edge 容器传输检查不可用", ""
+		return "当场取样缺口：Edge 容器传输检查不可用", "", false
 	}
 	snapshot, err := m.tcpContainer(ctx, target)
 	if err != nil {
-		return "当场取样缺口：无法读取 Edge 容器连接，" + err.Error(), ""
+		return "当场取样缺口：无法读取 Edge 容器连接，" + err.Error(), "", false
 	}
 	content, _ := json.Marshal(snapshot)
 	if snapshot.RTTUnavailable != "" {
-		return fmt.Sprintf("容器内匹配 %d 条 TCP 连接，RTT 缺失：%s", snapshot.Matched, snapshot.RTTUnavailable), string(content)
+		return fmt.Sprintf("容器内匹配 %d 条 TCP 连接，RTT 缺失：%s", snapshot.Matched, snapshot.RTTUnavailable), string(content), false
 	}
 	var rtts []uint32
 	for _, sample := range snapshot.Connections {
@@ -330,12 +353,26 @@ func (m *Module) transportContainerObservation(ctx context.Context, target topol
 			rtts = append(rtts, sample.RTTUS)
 		}
 	}
-	if len(rtts) == 0 {
-		return "当场取样缺口：容器内没有匹配的已建立 TCP 连接", string(content)
+	if snapshot.Matched <= 0 || len(rtts) == 0 {
+		return "当场取样缺口：容器内没有可用的匹配连接 RTT 样本", string(content), false
 	}
 	slices.Sort(rtts)
 	return fmt.Sprintf("容器内匹配 %d 条 TCP 连接，当场采样 RTT 中位 %.3f ms（%d 条样本）",
-		snapshot.Matched, float64(rtts[(len(rtts)-1)/2])/1000, len(rtts)), string(content)
+		snapshot.Matched, float64(rtts[(len(rtts)-1)/2])/1000, len(rtts)), string(content), true
+}
+
+// transportHistoryGap keeps the point measurement on the evidence side of the report.
+func transportHistoryGap(step agent.Step) string {
+	switch step.Observation {
+	case agent.ObservationNoData, transportInactive:
+		return step.Summary
+	case ObservationTransportSnapshot, ObservationTransportCorroboration:
+		if step.Span == nil {
+			_, gap, _ := strings.Cut(step.Summary, transportSummarySeparator)
+			return gap
+		}
+	}
+	return ""
 }
 
 func transportGap(path, reason string) agent.ToolResult {
@@ -469,9 +506,28 @@ func transportTrend(path string, history []topology.TCPRTTSample, faultStart, no
 		onset.ReferenceBaseline*1000, peak*1000, quality))
 }
 
-func transportScriptObservation(reply edgeproto.SkillToolResult) string {
-	gap := func(reason string) string {
-		return "当场取样缺口：" + reason
+// A manually run transport skill returns a framed script payload. Reuse the
+// prefetch parser so a zero exit status alone never implies a measured RTT.
+func transportSkillCall(s agent.Step) (transportSample, string, bool) {
+	var a struct {
+		Skill, Tool, Host, Container string
+		Args                         transportSample
+	}
+	if s.Name != "run_skill_tool" || json.Unmarshal(s.Arguments, &a) != nil ||
+		a.Skill != "service-latency" || a.Tool != TransportCheckName {
+		return transportSample{}, "", false
+	}
+	a.Args.Host, a.Args.Container = a.Host, a.Container
+	raw := s.ResultContent()
+	if _, body, found := strings.Cut(raw, "\n\n"); found {
+		raw = body
+	}
+	return a.Args, raw, true
+}
+
+func transportScriptObservation(reply edgeproto.SkillToolResult) (string, bool) {
+	gap := func(reason string) (string, bool) {
+		return "当场取样缺口：" + reason, false
 	}
 	switch {
 	case reply.TimedOut:
@@ -518,7 +574,7 @@ func transportScriptObservation(reply edgeproto.SkillToolResult) string {
 		if data.HostBaseline != nil {
 			line += fmt.Sprintf("，同机其他连接 RTT 中位 %.3f ms（旁证）", *data.HostBaseline)
 		}
-		return line
+		return line, true
 	}
 	return gap("脚本结果缺少 RTT 观测字段")
 }

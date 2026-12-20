@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -15,11 +14,10 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// DiskUsage gives one investigation a shared scan allowance across all its callers.
-func DiskUsage(api http.Handler) agent.Tool {
+func (t *toolset) diskUsage(replay replayAnswer) agent.Tool {
+	const name = "get_disk_usage"
 	var calls atomic.Uint32
-	t := &toolset{api: api}
-	return tool("get_disk_usage", "主机", []string{"磁盘占用", "挂载点", "disk", "du"},
+	return tool(name, "主机", []string{"磁盘占用", "挂载点", "disk", "du"},
 		brief("读取告警挂载点中占用最大的目录和文件。"),
 		"在指定 Linux Edge 可见的本地挂载点读取文件元数据，按实际分配空间返回最多 10 个目录和 10 个文件。"+
 			"只扫描该挂载点，跳过其它挂载、符号链接和特殊文件，最多 8 层、5 万项，每轮调查最多调用 3 次。"+
@@ -47,6 +45,9 @@ func DiskUsage(api http.Handler) agent.Tool {
 			}
 			if calls.Add(1) > 3 {
 				return agent.ToolResult{}, userError("这轮调查的磁盘占用扫描已达 3 次上限")
+			}
+			if replay != nil {
+				return replay(name)(ctx, user, raw)
 			}
 			out := struct {
 				Host   string           `json:"host"`

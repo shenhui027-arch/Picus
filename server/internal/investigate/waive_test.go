@@ -88,7 +88,7 @@ func TestFirstCandidateRecurrenceScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			steps := []agent.Step{
 				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E1", Result: tc.cited},
-				{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E2", Targets: serviceTargetsForTest("db")},
+				{Kind: agent.StepTool, Status: agent.StepOK, Name: "query_promql", Ref: "E2", Targets: serviceTargetsForTest("db"), Result: `{"series":[{"latest":0.1}]}`},
 				{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_rca_candidates", Ref: "E5", Result: tc.top, Origin: tc.origin},
 			}
 			report := map[string]any{"root_cause": "db 的错误率升高", "object": "db", "evidence": evidence(1, "E2", "db 的错误率升高"),

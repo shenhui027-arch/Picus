@@ -468,8 +468,18 @@ func TestSkillToolNormalConclusion(t *testing.T) {
 	tool.Op = &skilltool.Operation{Name: "status"}
 	for _, output := range []string{"", "healthy\n"} {
 		result := renderToolResult("db-check", tool, "db", "", edgeproto.SkillToolResult{Output: output})
+		if (result.Observation == agent.ObservationNoData) != (output == "") {
+			t.Fatalf("observation for %q = %q", output, result.Observation)
+		}
 		if result.Conclusion == "" {
 			t.Fatalf("normal result did not get a conclusion: %q", output)
+		}
+	}
+	for _, failed := range []edgeproto.SkillToolResult{
+		{Output: "healthy", ExitCode: 1}, {Output: "partial", TimedOut: true}, {Output: "unavailable", Unavailable: "disabled"},
+	} {
+		if renderToolResult("db-check", tool, "db", "", failed).Observation != agent.ObservationNoData {
+			t.Fatalf("failed query counted as an observation: %+v", failed)
 		}
 	}
 	result := renderToolResult("db-check", tool, "db", "", edgeproto.SkillToolResult{Truncated: true})

@@ -20,7 +20,7 @@ func TestDiskUsageReadsBoundedSnapshot(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"device":{"device_id":42,"device_name":"node-1","edge_runtime":"host"},"snapshot":{"mountpoint":"/data","filesystem_type":"ext4","files":[{"path":"/data/large","allocated_bytes":4096}],"scan_limited":true}}`)
 	})
-	tool := DiskUsage(handler)
+	tool := toolNamed(t, Investigation(handler), "get_disk_usage")
 	if !tool.ReadOnly {
 		t.Fatal("disk usage must be read-only")
 	}
