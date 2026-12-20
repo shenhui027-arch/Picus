@@ -2,7 +2,7 @@
 
 [README](../README.en.md)
 
-The Edge native read-only skill tools cover 28 component catalogs and 371 read-only operations (including derivatives such as MariaDB, Percona, Valkey and OpenSearch). "Tested versions" are the versions on which every variant of every catalog operation was run against a real container and passed; versions that were not tested are not listed, and outside the verified range the model falls back to a diagnostic query (which is subject to the same read-only policy). The full coverage list, sources and exclusions are in [Skill tool boundaries](设计/技能工具边界.md) (Simplified Chinese).
+Edge ships with 33 component catalogs and 510 read-only operations. The table lists the 28 catalogs and 371 operations with complete container test records (including derivatives such as MariaDB, Percona, Valkey and OpenSearch). "Tested versions" are the versions on which every variant of every catalog operation was run against a real container and passed; versions that were not tested are not listed, and outside the verified range the model falls back to a diagnostic query (which is subject to the same read-only policy). The full coverage list, sources and exclusions are in [Skill tool boundaries](设计/技能工具边界.md) (Simplified Chinese).
 
 | Component | Operations | Tested versions | Coverage and boundary |
 |---|--:|---|---|
@@ -47,7 +47,7 @@ The Edge native read-only skill tools cover 28 component catalogs and 371 read-o
 ## Not covered yet
 
 - Doris: the test host does not meet the kernel parameter the BE needs, so the operations were not verified and are left out under the admission rule.
-- SQL Server, Oracle, MongoDB, etcd, RocketMQ: see the roadmap; they will be added after container verification.
+- The remaining 139 operations are in the catalog. Full container verification of their variants is pending. SQL Server (42), Oracle (42), MongoDB (16), etcd (10), RocketMQ (29).
 - Per-component "not covered" details (for example Grafana 9.x data source health probes, Tempo overrides before 2.7, Loki 2.9 index traffic, keepalived journald) are in [Skill tool boundaries](设计/技能工具边界.md).
 
 ## Site additions
