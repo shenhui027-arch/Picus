@@ -35,10 +35,14 @@ func (s *Service) scanLocked(ctx context.Context, d catalog.Domain, actor string
 		return 0, err
 	}
 	defer rollbackTx(ctx, tx)
-	count, err := s.scanIn(ctx, tx, d)
+	plan, err := s.planScan(ctx, tx, d)
 	if err != nil {
 		return 0, err
 	}
+	if err := plan.apply(ctx, tx, d.Dir); err != nil {
+		return 0, err
+	}
+	count := len(plan.versions)
 	if actor != "" {
 		if err := auth.AuditDetailIn(ctx, tx, actor, "catalog.reload", "catalog:"+d.Dir, map[string]any{"file_changes": count}); err != nil {
 			return 0, err
@@ -50,35 +54,47 @@ func (s *Service) scanLocked(ctx context.Context, d catalog.Domain, actor string
 	return count, nil
 }
 
-func (s *Service) scanIn(ctx context.Context, tx pgx.Tx, d catalog.Domain) (int, error) {
-	type fingerprint struct{ hash, content string }
+type fingerprint struct{ hash, content string }
+
+// Capture changes before replacing UI files, but persist them only with the edit.
+type scanPlan struct {
+	base     map[string]fingerprint
+	files    map[string][]byte
+	versions []versionRow
+}
+
+func fingerprints(ctx context.Context, tx pgx.Tx, dir string) (map[string]fingerprint, error) {
 	saved := map[string]fingerprint{}
-	rows, err := tx.Query(ctx, "SELECT path, sha256, content FROM catalog_files WHERE category=$1", d.Dir)
+	rows, err := tx.Query(ctx, "SELECT path, sha256, content FROM catalog_files WHERE category=$1", dir)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var path string
 		var fp fingerprint
 		if err := rows.Scan(&path, &fp.hash, &fp.content); err != nil {
-			return 0, err
+			return nil, err
 		}
 		saved[path] = fp
 	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
+	return saved, rows.Err()
+}
 
+func (s *Service) planScan(ctx context.Context, tx pgx.Tx, d catalog.Domain) (*scanPlan, error) {
+	saved, err := fingerprints(ctx, tx, d.Dir)
+	if err != nil {
+		return nil, err
+	}
+	plan := &scanPlan{base: maps.Clone(saved), files: make(map[string][]byte)}
 	files, err := catalog.SiteFiles(s.root, d.Dir)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count := 0
 	for _, file := range files {
 		data, err := os.ReadFile(filepath.Join(s.root, d.Dir, file.Path))
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		old, exists := saved[file.Path]
 		delete(saved, file.Path)
@@ -89,24 +105,16 @@ func (s *Service) scanIn(ctx context.Context, tx pgx.Tx, d catalog.Domain) (int,
 		if exists {
 			before = []byte(old.content)
 		}
-		n, err := s.scanFile(ctx, tx, d, file, before, data)
-		if err != nil {
-			return 0, err
-		}
-		count += n
+		s.scanFile(plan, d, file, before, data)
 	}
 	for _, path := range slices.Sorted(maps.Keys(saved)) {
 		layer := "file"
 		if strings.HasPrefix(path, "ui/") {
 			layer = "ui"
 		}
-		n, err := s.scanFile(ctx, tx, d, catalog.SiteFile{Path: path, Layer: layer}, []byte(saved[path].content), nil)
-		if err != nil {
-			return 0, err
-		}
-		count += n
+		s.scanFile(plan, d, catalog.SiteFile{Path: path, Layer: layer}, []byte(saved[path].content), nil)
 	}
-	return count, nil
+	return plan, nil
 }
 
 type entrySnapshot struct {
@@ -146,17 +154,16 @@ func snapshots(d catalog.Domain, file catalog.SiteFile, data []byte) (map[string
 	return out, nil
 }
 
-func (s *Service) scanFile(ctx context.Context, tx pgx.Tx, d catalog.Domain, file catalog.SiteFile, before, after []byte) (int, error) {
+func (s *Service) scanFile(plan *scanPlan, d catalog.Domain, file catalog.SiteFile, before, after []byte) {
 	old, oldErr := snapshots(d, file, before)
 	now, newErr := snapshots(d, file, after)
 	if err := errors.Join(oldErr, newErr); err != nil {
 		s.log.Warn("catalog file change could not be parsed", "category", d.Dir, "file", file.Path, "error", err)
-		return 0, nil
+		return
 	}
 	keys := make(map[string]entrySnapshot, len(old)+len(now))
 	maps.Copy(keys, old)
 	maps.Copy(keys, now)
-	count := 0
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		a, b := old[key], now[key]
 		// The file fingerprint is over the original bytes. Keep a version when that
@@ -165,19 +172,31 @@ func (s *Service) scanFile(ctx context.Context, tx pgx.Tx, d catalog.Domain, fil
 		if reflect.DeepEqual(a.value, b.value) && !maskedChange {
 			continue
 		}
-		latest, err := entryVersion(ctx, tx, d.Dir, key)
-		if err != nil {
-			return 0, err
-		}
-		if err := recordVersion(ctx, tx, versionRow{
-			Category: d.Dir, Key: key, Version: latest.Version + 1, Op: "file_change",
+		plan.versions = append(plan.versions, versionRow{
+			Category: d.Dir, Key: key, Op: "file_change",
 			Source: "file", Layer: file.Layer, File: file.Path, Before: a.yaml, After: b.yaml,
-		}); err != nil {
-			return 0, err
-		}
-		count++
+		})
 	}
-	return count, recordFile(ctx, tx, d.Dir, file.Path, after)
+	plan.files[file.Path] = after
+}
+
+func (p *scanPlan) apply(ctx context.Context, tx pgx.Tx, dir string) error {
+	for _, row := range p.versions {
+		latest, err := entryVersion(ctx, tx, dir, row.Key)
+		if err != nil {
+			return err
+		}
+		row.Version = latest.Version + 1
+		if err := recordVersion(ctx, tx, row); err != nil {
+			return err
+		}
+	}
+	for path, data := range p.files {
+		if err := recordFile(ctx, tx, dir, path, data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type healFile struct {
