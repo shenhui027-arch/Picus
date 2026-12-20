@@ -51,9 +51,7 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 
 ### Topology: automatic discovery, disconnects shown immediately
 
-![Call topology](docs/images/en/topology.png)
-
-![Architecture layers](docs/images/en/layers.png)
+![Service topology with request rate, CPU and memory trends in the detail panel](docs/images/en/topology.png)
 
 - **Four sources, fused automatically**: the trace service graph, Edge reports (processes, listening ports, connections, LLDP, ARP, containers), SNMP and Kubernetes. When traces and the Edge see the same middleware, it becomes one node.
 - **Disconnects show immediately**: a link not seen within its source's freshness window turns into a grey dashed line marked offline. When the source itself cannot be read (Edge offline, query failed) it is marked "cannot confirm", not falsely disconnected.
@@ -97,8 +95,6 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 - **Difference**: pages are produced on schedule by the workflow "generate page" step and brief presets, with no manual layout; the content comes from query results, not free-form model text.
 
 ### Traceable: every claim leads back to a source
-
-![AI assistant](docs/images/en/assistant.png)
 
 | | |
 |---|---|
@@ -147,27 +143,11 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 
 ## Screenshots
 
-| On-call overview (dark) | Call topology |
+| On-call overview (dark) | On-call overview (light, Simplified Chinese) |
 |---|---|
-| ![On-call overview (dark)](docs/images/en/overview.png) | ![Call topology](docs/images/en/topology.png) |
-| **Incident investigation** | **AI assistant** |
-| ![Incident investigation](docs/images/en/incident.png) | ![AI assistant](docs/images/en/assistant.png) |
+| ![On-call overview (dark)](docs/images/en/overview.png) | ![On-call overview (light, Simplified Chinese)](docs/images/overview-light.png) |
 | **Hosts and resource usage** | **Service monitoring** |
 | ![Hosts and resource usage](docs/images/en/devices.png) | ![Service monitoring](docs/images/en/services.png) |
-| **Architecture layers** | **Remote terminal** |
-| ![Architecture layers](docs/images/en/layers.png) | ![Remote terminal](docs/images/en/terminal.png) |
-| **Troubleshooting skills** | **Host security** |
-| ![Troubleshooting skills](docs/images/en/skills.png) | ![Host security](docs/images/en/security.png) |
-| **Trace waterfall** | **Sign in** |
-| ![Trace waterfall](docs/images/en/traces.png) | ![Sign in](docs/images/en/login.png) |
-| **Knowledge center** | **Workflows** |
-| ![Knowledge center](docs/images/en/knowledge.png) | ![Workflows](docs/images/en/workflows.png) |
-| **Report gallery** | **Investigation report and trends** |
-| ![Report gallery](docs/images/en/reports.png) | ![Investigation report and trends](docs/images/en/report.png) |
-| **Observability overview** | **Service APM** |
-| ![Observability overview](docs/images/en/observe.png) | ![Service APM](docs/images/en/service.png) |
-| **Alerts and incidents** | **On-call overview (light, Simplified Chinese)** |
-| ![Alerts and incidents](docs/images/en/events.png) | ![On-call overview (light, Simplified Chinese)](docs/images/overview-light.png) |
 
 [Product tour](docs/product-tour.en.md) · Screenshots show 0.1.4-rc.42 in dark and light themes. Lab data has been anonymized. Assistant conversations, terminal sessions and host security findings use synthetic examples.
 

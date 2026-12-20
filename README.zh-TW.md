@@ -51,9 +51,7 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 
 ### 拓樸：自動識別，斷開即顯示
 
-![呼叫拓樸](docs/images/zh-TW/topology.png)
-
-![分層架構](docs/images/zh-TW/layers.png)
+![呼叫拓撲與右側服務詳情，顯示請求速率、CPU 和記憶體趨勢](docs/images/zh-TW/topology.png)
 
 - **四類來源，自動融合**：呼叫鏈服務圖、Edge 回報（程序、監聽連接埠、連線、LLDP、ARP、容器）、SNMP、Kubernetes。同一個中介軟體被呼叫鏈和 Edge 同時看到，會合併成一個節點。
 - **斷開即顯示**：超過來源新鮮度視窗沒再被看到的連線立刻變成灰色虛線並標「下線」；來源本身看不了（Edge 離線、查詢失敗）時標「無法確認」，而不是誤報斷開。
@@ -97,8 +95,6 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 - **差異**：頁面由工作流的「生成頁面」步驟與簡報預設按計畫產出，不用人手排版；內容來自查詢結果，不是模型自由發揮的文字。
 
 ### 有跡可循：每個說法都能追到出處
-
-![AI 助手](docs/images/zh-TW/assistant.png)
 
 | | |
 |---|---|
@@ -147,27 +143,11 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 
 ## 截圖
 
-| 值班總覽（深色） | 呼叫拓樸 |
+| 值班總覽（深色） | 值班總覽（淺色，簡體中文） |
 |---|---|
-| ![值班總覽（深色）](docs/images/zh-TW/overview.png) | ![呼叫拓樸](docs/images/zh-TW/topology.png) |
-| **事件與 AI 調查** | **AI 助手** |
-| ![事件與 AI 調查](docs/images/zh-TW/incident.png) | ![AI 助手](docs/images/zh-TW/assistant.png) |
+| ![值班總覽（深色）](docs/images/zh-TW/overview.png) | ![值班總覽（淺色，簡體中文）](docs/images/overview-light.png) |
 | **主機與資源用量** | **服務監控** |
 | ![主機與資源用量](docs/images/zh-TW/devices.png) | ![服務監控](docs/images/zh-TW/services.png) |
-| **分層架構** | **遠端終端** |
-| ![分層架構](docs/images/zh-TW/layers.png) | ![遠端終端](docs/images/zh-TW/terminal.png) |
-| **排查技能** | **主機安全** |
-| ![排查技能](docs/images/zh-TW/skills.png) | ![主機安全](docs/images/zh-TW/security.png) |
-| **呼叫鏈瀑布圖** | **登入頁** |
-| ![呼叫鏈瀑布圖](docs/images/zh-TW/traces.png) | ![登入頁](docs/images/zh-TW/login.png) |
-| **知識中心** | **工作流程** |
-| ![知識中心](docs/images/zh-TW/knowledge.png) | ![工作流程](docs/images/zh-TW/workflows.png) |
-| **報告畫廊** | **調查報告與指標趨勢** |
-| ![報告畫廊](docs/images/zh-TW/reports.png) | ![調查報告與指標趨勢](docs/images/zh-TW/report.png) |
-| **觀測總覽** | **服務 APM** |
-| ![觀測總覽](docs/images/zh-TW/observe.png) | ![服務 APM](docs/images/zh-TW/service.png) |
-| **警報與事件** | **值班總覽（淺色，簡體中文）** |
-| ![警報與事件](docs/images/zh-TW/events.png) | ![值班總覽（淺色，簡體中文）](docs/images/overview-light.png) |
 
 [介面導覽](docs/product-tour.zh-TW.md) · 截圖取自 0.1.4-rc.42，支援深色和淺色主題。演練資料已去識別化，助手對話、終端和主機安全使用模擬範例。
 

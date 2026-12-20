@@ -31,6 +31,8 @@ Follow calls across services. Switch to architecture or deployment to check shar
 
 ![Service topology](images/en/topology.png)
 
+[View the layered architecture](images/en/layers.png)
+
 ## Service performance
 
 Compare throughput, errors, latency percentiles and Apdex over the same interval. Narrow the search to an endpoint or instance.
@@ -67,4 +69,4 @@ Start with a scheduled digest or a workflow example. Review the trigger and each
 
 ![Workflows](images/en/workflows.png)
 
-[Picus](../README.en.md) · [Supported components](components.en.md)
+[Picus](../README.en.md) · [Supported components](components.en.md) · [View the sign-in screen](images/en/login.png)

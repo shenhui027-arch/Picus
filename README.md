@@ -51,9 +51,7 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 
 ### 拓扑：自动识别，断开即显示
 
-![调用拓扑](docs/images/topology.png)
-
-![分层架构](docs/images/layers.png)
+![调用拓扑与右侧服务详情，展示请求速率、CPU 和内存趋势](docs/images/topology.png)
 
 - **四类来源，自动融合**：调用链服务图、Edge 上报（进程、监听端口、连接、LLDP、ARP、容器）、SNMP、Kubernetes。同一个中间件被调用链和 Edge 同时看到，会合并成一个节点。
 - **断开即显示**：超过来源新鲜度窗口没再被看到的连线立刻变成灰色虚线并标「下线」；来源本身看不了（Edge 离线、查询失败）时标「无法确认」，而不是误报断开。
@@ -97,8 +95,6 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 - **差异**：页面由工作流的「生成页面」步骤与简报预设按计划产出，不用人手排版；内容来自查询结果，不是模型自由发挥的文字。
 
 ### 有迹可循：每个说法都能追到出处
-
-![AI 助手](docs/images/assistant.png)
 
 | | |
 |---|---|
@@ -147,27 +143,11 @@ Picus 把一次故障处理拆成四段，每一段都有据可查。
 
 ## 截图
 
-| 值班总览（深色） | 调用拓扑 |
+| 值班总览（深色） | 值班总览（浅色） |
 |---|---|
-| ![值班总览（深色）](docs/images/overview.png) | ![调用拓扑](docs/images/topology.png) |
-| **事件与 AI 调查** | **AI 助手** |
-| ![事件与 AI 调查](docs/images/incident.png) | ![AI 助手](docs/images/assistant.png) |
+| ![值班总览（深色）](docs/images/overview.png) | ![值班总览（浅色）](docs/images/overview-light.png) |
 | **主机与资源用量** | **服务监控** |
 | ![主机与资源用量](docs/images/devices.png) | ![服务监控](docs/images/services.png) |
-| **分层架构** | **远程终端** |
-| ![分层架构](docs/images/layers.png) | ![远程终端](docs/images/terminal.png) |
-| **排查技能** | **主机安全** |
-| ![排查技能](docs/images/skills.png) | ![主机安全](docs/images/security.png) |
-| **调用链瀑布图** | **登录页** |
-| ![调用链瀑布图](docs/images/traces.png) | ![登录页](docs/images/login.png) |
-| **知识中心** | **工作流** |
-| ![知识中心](docs/images/knowledge.png) | ![工作流](docs/images/workflows.png) |
-| **报告画廊** | **调查报告与指标趋势** |
-| ![报告画廊](docs/images/reports.png) | ![调查报告与指标趋势](docs/images/report.png) |
-| **观测总览** | **服务 APM** |
-| ![观测总览](docs/images/observe.png) | ![服务 APM](docs/images/service.png) |
-| **告警与事件** | **值班总览（浅色）** |
-| ![告警与事件](docs/images/events.png) | ![值班总览（浅色）](docs/images/overview-light.png) |
 
 [界面导览](docs/界面导览.md) · 截图取自 0.1.4-rc.42，支持深色和浅色主题。演练数据已脱敏，助手对话、终端和主机安全使用合成示例。
 
