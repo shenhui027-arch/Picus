@@ -168,7 +168,7 @@ func TestPDFWordKeepsVisualLines(t *testing.T) {
 }
 
 // TestPDFChromiumType3Fonts uses a PDF printed by Edge from pandoc HTML (testdata made from
-// docs/样例文档/kafka-consumer-lag.md). Chromium embeds the body fonts as Type3 fonts whose
+// server/internal/knowledge/testdata/samples/kafka-consumer-lag.md). Chromium embeds the body fonts as Type3 fonts whose
 // /Encoding is a /Differences table of glyph names; the text is only in their ToUnicode CMaps,
 // which the PDF library ignores for such fonts ("Rebalance" came out as "6(SFCBMBODF").
 func TestPDFChromiumType3Fonts(t *testing.T) {

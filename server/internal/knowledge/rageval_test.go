@@ -669,21 +669,17 @@ func (e *vectorEnv) answerVectorScores(ctx context.Context, dq devQuery, space e
 	return strings.Join(answers, "、"), nil
 }
 
-// devCorpus is the development corpus: docs/样例文档, the test sample documents, the other Markdown
-// under docs/ as distractors (this plan's own documents excluded) and the Word and PDF test files.
+// devCorpus combines sample documents, product docs as distractors, and Word and PDF fixtures.
 func devCorpus(root string) []testFile {
 	var files []testFile
-	samples, _ := filepath.Glob(filepath.Join(root, "docs", "样例文档", "*.md"))
+	samples, _ := filepath.Glob(filepath.Join("testdata", "samples", "*.md"))
 	for _, f := range samples {
 		b, _ := os.ReadFile(f)
 		files = append(files, testFile{"samples/" + filepath.Base(f), string(b)})
 	}
 	files = append(files, sampleDocs...)
 	_ = filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") ||
-			// Evaluation write-ups quote every query word for word: in the corpus they would top every
-			// query and push the answers out (they did, after #172 added one).
-			strings.Contains(p, "向量检索与RAG升级方案") || strings.Contains(p, "检索评测") || strings.Contains(p, "rageval") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
 			return nil
 		}
 		b, _ := os.ReadFile(p)

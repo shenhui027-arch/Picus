@@ -3,7 +3,7 @@
 # of cases.json. Needs the internet; not part of the gate. The holdout split is run once, after the
 # method is settled.
 #
-#   bash docs/设计/版本追溯评测/run.sh dev
+#   bash tools/eval/trace/run.sh dev
 set -euo pipefail
 SPLIT=${1:?dev or holdout}
 MODE=${2:-}   # "far": the version in use is 3 to 4 releases before the fix and the path is a folder (dev only)
