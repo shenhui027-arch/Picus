@@ -146,7 +146,8 @@ func parseAnalyticsDays(raw string) (int, bool) {
 func parseAnalyticsLocation(raw string, fallback *time.Location) (*time.Location, string, bool) {
 	tz := strings.TrimSpace(raw)
 	if tz == "" {
-		if fallback != nil && !strings.EqualFold(fallback.String(), "local") {
+		// Local.String() may report the system zone (including UTC) on Linux.
+		if fallback != nil && fallback != time.Local && !strings.EqualFold(fallback.String(), "local") {
 			return fallback, fallback.String(), true
 		}
 		return time.UTC, "UTC", true
