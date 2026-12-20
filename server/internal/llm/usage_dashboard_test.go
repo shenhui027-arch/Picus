@@ -93,6 +93,36 @@ func TestUsageReferencePrice(t *testing.T) {
 		if err != nil || m.ReferencePrice == nil || m.InputPricePerM == nil || *m.InputPricePerM != 0 || m.OutputPricePerM != nil {
 			t.Fatalf("manual price must preserve the reference for comparison: %+v, %v", m, err)
 		}
+		d, err = testService.usageDashboard(ctx, now, f)
+		if err != nil || len(d.ByModel) != 1 || d.ByModel[0].ModelID == nil || *d.ByModel[0].ModelID != id ||
+			d.ByModel[0].InputPricePerM == nil || *d.ByModel[0].InputPricePerM != 0 || d.ByModel[0].PricingStatus != "priced" {
+			t.Fatalf("ID and unique alias should share the explicit zero tariff: %+v, %v", d.ByModel, err)
+		}
+
+		// The legacy alias is now ambiguous. Both known IDs still contribute
+		// their own costs, but neither tariff describes the whole display row.
+		_, err = testPool.Exec(ctx, `
+			WITH second AS (
+			  INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+			  SELECT provider_id, name, 'second-flash', 'USD', 2 FROM llm_models WHERE id=$1 RETURNING id, name
+			), run AS (
+			  INSERT INTO agent_runs(kind, status, model_name, model_id, started_at)
+			  SELECT 'chat', 'completed', name, id, '2097-04-15 12:00:00+00' FROM second RETURNING id, started_at
+			)
+			INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, started_at)
+			SELECT id, 1, 'model', 'ok', 1000000, started_at FROM run`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err = testService.usageDashboard(ctx, now, f)
+		if err != nil || len(d.ByModel) != 1 || d.PricingCoverage.AmbiguousTokens != 1_000_000 || d.PricingCoverage.PricedTokens != 3_000_000 {
+			t.Fatalf("same-name model coverage: %+v, %v", d.PricingCoverage, err)
+		}
+		row := d.ByModel[0]
+		if row.ModelID != nil || row.InputPricePerM != nil || row.OutputPricePerM != nil || row.PricingStatus != "partial" ||
+			row.Cost == nil || row.Cost.Currency != "USD" || row.Cost.TotalCost == nil || *row.Cost.TotalCost != 2 {
+			t.Fatalf("mixed models should retain the subtotal without a single identity or rate: %+v", row)
+		}
 	})
 }
 

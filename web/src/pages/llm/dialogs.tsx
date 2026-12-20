@@ -380,7 +380,7 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
             {priceFields.map(({ name, label }) => (
               <Field key={name} label={t(`edit.pricing.${label}`)}>
                 {control => (
-                  <Input {...control} type="number" step="any" min="0" inputMode="decimal" placeholder="—" value={prices[name]} onChange={e => setPrices({ ...prices, [name]: e.target.value })} className="font-mono tabular-nums" />
+                  <Input {...control} type="number" step="0.000001" min="0" max="999999.999999" inputMode="decimal" placeholder="—" value={prices[name]} onChange={e => setPrices({ ...prices, [name]: e.target.value })} className="font-mono tabular-nums" />
                 )}
               </Field>
             ))}

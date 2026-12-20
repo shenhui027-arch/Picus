@@ -133,7 +133,7 @@
       "cacheWrite": "Cache write",
       "hint": "No reference rates available. Enter a currency and rates to estimate costs. Missing rates stay unpriced. Thinking tokens use the output rate.",
       "currencyRequired": "Select a currency when setting any unit price",
-      "invalid": "Enter a number between 0 and 999999.999999",
+      "invalid": "Enter a rate between 0 and 999999.999999 with up to 6 decimal places",
       "clear": "Clear overrides",
       "referenceHint": "Manual rates take priority. Missing rates stay unpriced. Clear all rates and the currency, then save to restore reference rates. Thinking tokens use the output rate."
     }
@@ -185,7 +185,7 @@
     "context_invalid": "The context window must be a token count from 0 (unknown) to 100M",
     "max_output_invalid": "Max output must be a token count from 0 (unknown) to 100M",
     "prefix_check_invalid": "Thinking prefix check must be default, on or off",
-    "price_invalid": "Unit price must be a non-negative number",
+    "price_invalid": "Enter a rate between 0 and 999999.999999 with up to 6 decimal places",
     "price_currency_invalid": "Currency must be CNY, USD or EUR",
     "price_currency_required": "Select a currency when setting any unit price",
     "too_many_models": "You can add at most {{max}} models at a time",

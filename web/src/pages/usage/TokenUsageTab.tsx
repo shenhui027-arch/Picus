@@ -25,6 +25,13 @@ type LeaderSort = 'tokens' | 'runs' | 'cacheHit';
 
 const RUNS_PAGE_SIZE = 20;
 
+function formatCoverage(ratio: number) {
+  const rounded = Math.round(ratio * 100);
+  if (rounded === 100 && ratio < 1) return '<100%';
+  if (rounded === 0 && ratio > 0) return '>0%';
+  return formatPct(ratio, 0);
+}
+
 function pricedAmount(row: DashboardByModel | UsageRunItem) {
   if ('model' in row) {
     return formatCurrencyList(row.costs_by_currency)
@@ -369,7 +376,7 @@ export function TokenUsageTab({
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             {savingsSummary ? <span>{t('kpi.cacheSavings', { value: savingsSummary })}</span> : null}
             {data?.pricing_coverage.priced_ratio != null && (
-              <span>{t('kpi.coverage', { pct: formatPct(data.pricing_coverage.priced_ratio, 0) })}</span>
+              <span>{t('kpi.coverage', { pct: formatCoverage(data.pricing_coverage.priced_ratio) })}</span>
             )}
           </span>
         ) : zeroUsage || !isAdmin ? undefined : (

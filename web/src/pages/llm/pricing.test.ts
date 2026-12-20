@@ -28,6 +28,18 @@ describe('model pricing form', () => {
     });
   });
 
+  it('rejects sub-micro rates instead of rounding them to zero or a different price', () => {
+    const draft = { ...manualPrices(), price_currency: 'USD' } as const;
+    for (const raw of ['0', '0.000001', '1.000001', '999999.999999']) {
+      const result = preparePricing(matched, { ...draft, input_price_per_m: raw });
+      expect(result.error).toBeNull();
+      expect(result.patch).toMatchObject({ input_price_per_m: Number(raw) });
+    }
+    for (const raw of ['0.0000001', '1e-7', '1.1234567']) {
+      expect(preparePricing(matched, { ...draft, input_price_per_m: raw }).error).toBe('invalid');
+    }
+  });
+
   it('requires a manual currency even when a reference currency exists', () => {
     const draft = { ...manualPrices(matched), cache_write_price_per_m: '0' };
     expect(preparePricing(matched, draft).error).toBe('currencyRequired');

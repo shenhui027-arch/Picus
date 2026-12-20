@@ -491,7 +491,8 @@ func validPrice(p nullableField[float64]) bool {
 		return true
 	}
 	v := *p.Value
-	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= maxPricePerM
+	// Reject precision loss before numeric(12,6) can round a positive rate to zero.
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= maxPricePerM && math.Round(v*1e6)/1e6 == v
 }
 
 func validCurrency(c string) bool {
@@ -532,7 +533,7 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 		}
 	}
 	if !validPrice(body.InputPricePerM) || !validPrice(body.OutputPricePerM) || !validPrice(body.CacheReadPricePerM) || !validPrice(body.CacheWritePricePerM) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.price_invalid", "单价必须是大于等于 0 且不超过 999999.999999 的数字")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.price_invalid", "单价须在 0 至 999999.999999 之间，最多保留 6 位小数")
 		return
 	}
 	patch := modelPatch{

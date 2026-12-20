@@ -82,7 +82,7 @@ vi.mock('../llm/api', async importOriginal => {
 
 async function renderWithI18n(node: React.ReactElement) {
   const i18n = createInstance();
-  await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { usage: zhUsage, llm: enLlm } } });
+  await i18n.init({ lng: 'zh-CN', interpolation: { escapeValue: false }, resources: { 'zh-CN': { usage: zhUsage, llm: enLlm } } });
   const client = new QueryClient();
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
@@ -198,14 +198,18 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
     expect(html).not.toContain('$0');
   });
 
-  it('renders separated multi-currency totals when priced', async () => {
+  it.each([
+    { priced: 110_000, expected: '100%' },
+    { priced: 109_999, expected: '&lt;100%' },
+    { priced: 1, expected: '&gt;0%' },
+  ])('keeps multi-currency costs and coverage accurate for $priced priced tokens', async ({ priced, expected }) => {
     mockState.dashboard = {
       ...baseDashboard,
       costs_by_currency: [
         { currency: 'CNY', total_cost: 12.5, input_cost: 10, cache_read_cost: 1, cache_write_cost: 0, output_cost: 1.5, thinking_cost: 0, cache_savings: 2.5 },
         { currency: 'USD', total_cost: 1.25, input_cost: 1, cache_read_cost: 0.05, cache_write_cost: 0, output_cost: 0.2, thinking_cost: 0, cache_savings: null },
       ],
-      pricing_coverage: { ...baseDashboard.pricing_coverage, priced_tokens: 110_000, unpriced_tokens: 0, priced_ratio: 1 },
+      pricing_coverage: { ...baseDashboard.pricing_coverage, priced_tokens: priced, unpriced_tokens: 110_000 - priced, priced_ratio: priced / 110_000 },
     };
     const html = await renderWithI18n(
       <TokenUsageTab
@@ -223,6 +227,7 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
     );
     expect(html).toContain('¥12.50 + $1.250');
     expect(html).toContain('缓存节省 ¥2.500');
+    expect(html).toContain(`覆盖 ${expected}`);
   });
 
   it('keeps separate currencies on partially priced models and marks a known zero on the run', async () => {

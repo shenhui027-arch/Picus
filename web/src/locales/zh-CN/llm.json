@@ -133,7 +133,7 @@
       "cacheWrite": "缓存写入",
       "hint": "此模型暂无参考价。填写币种和单价后可估算费用，缺项不计价。思考 Token 按输出价计。",
       "currencyRequired": "填写任一单价时必须选择币种",
-      "invalid": "请输入大于等于 0 且不超过 999999.999999 的数字",
+      "invalid": "单价须在 0 至 999999.999999 之间，最多 6 位小数",
       "clear": "清空手填项",
       "referenceHint": "手填价优先，缺项不补。清空全部单价和币种并保存，即可恢复参考价。思考 Token 按输出价计。"
     }
@@ -184,7 +184,7 @@
     "context_invalid": "上下文窗口必须是 0（未知）到 100M 之间的 token 数",
     "max_output_invalid": "最大输出必须是 0（未知）到 100M 之间的 token 数",
     "prefix_check_invalid": "思考前缀检查只能是默认、开或关",
-    "price_invalid": "单价必须是大于等于 0 的数字",
+    "price_invalid": "单价须在 0 至 999999.999999 之间，最多 6 位小数",
     "price_currency_invalid": "币种只能是 CNY、USD 或 EUR",
     "price_currency_required": "设置任一单价时必须选择币种",
     "too_many_models": "一次最多添加 {{max}} 个模型",

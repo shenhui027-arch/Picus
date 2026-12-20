@@ -1349,8 +1349,12 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 		}
 		mr := modelCostAcc[cs.modelName]
 		if mr == nil {
-			mr = &modelCostRollup{}
+			mr = &modelCostRollup{matched: matched}
 			modelCostAcc[cs.modelName] = mr
+		} else if mr.matched != matched {
+			// ID and unique alias lookups share one index entry. A different or
+			// unresolved entry rules out a single tariff for this entire name.
+			mr.matched = nil
 		}
 		if tokTotal == 0 {
 			continue
@@ -1375,14 +1379,10 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 				userCostAcc[cs.userKey] = map[string]*currencyCostBucket{}
 			}
 			addCurrencyCost(userCostAcc[cs.userKey], res)
-			mr.matched = matched
 			mr.add(res)
 		case "unpriced":
 			cov.UnpricedTokens += tokTotal
 			unpricedSet[cs.modelName] = true
-			if matched != nil {
-				mr.matched = matched
-			}
 		case "ambiguous":
 			cov.AmbiguousTokens += tokTotal
 			ambiguousSet[cs.modelName] = true
@@ -1419,8 +1419,7 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 			row.PricingStatus = mr.status
 			if row.PricingStatus == "" {
 				row.PricingStatus = "unpriced"
-			}
-			if mr.matched != nil {
+			} else if mr.matched != nil {
 				id := mr.matched.id
 				row.ModelID = &id
 				if mr.matched.price != nil {

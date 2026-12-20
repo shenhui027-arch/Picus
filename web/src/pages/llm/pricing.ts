@@ -32,7 +32,7 @@ export function preparePricing(model: Pricing, draft: Draft) {
     const value = raw === '' ? null : Number(raw);
     if (value !== null) {
       hasRate = true;
-      if (!Number.isFinite(value) || value < 0 || value > 999_999.999999) invalid = true;
+      if (!Number.isFinite(value) || value < 0 || value > 999_999.999999 || Math.round(value * 1e6) / 1e6 !== value) invalid = true;
     }
     if ((model[name] ?? null) !== value) changed = true;
     patch[name] = value;
