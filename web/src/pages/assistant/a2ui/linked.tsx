@@ -30,17 +30,28 @@ function tableOrder(table: Json, figure: Json, bound: boolean) {
   const { col, order } = matches[0];
   if (bound) return order;
   const unit = reportUnit(typeof figure.unit === 'string' ? figure.unit : undefined, false);
-  const agrees = columns.some((_, c) => c !== col && rows.every((row, i) => {
-    const raw = row[c];
-    const value = items[order[i]].value;
-    if (typeof raw === 'number') return raw === value;
-    if (typeof raw !== 'string' || !raw.trim()) return false;
-    if (/[%％]$/.test(raw.trim())) {
-      const n = raw.trim().slice(0, -1).trim();
-      return !!n && (unit === '%' || unit === 'ratio') && Number(n) === (unit === 'ratio' ? value * 100 : value);
-    }
-    return Number(raw) === value;
-  }));
+  const agrees = columns.some((heading, c) => {
+    const name = heading.trim();
+    if (c === col || /^(?:#|rank|ranking|no\.?|index|排名|名次|序号|序號)$/i.test(name)) return false;
+    const suffix = /[(（\[]\s*([^()（）\[\]]+)\s*[)）\]]$/.exec(name)?.[1];
+    const bare = /^(?:ns|[µμu]s|ms|s|sec|seconds?|milliseconds|min|ratio|pct|percent)$/i.test(name) ? name : undefined;
+    const declared = reportUnit(suffix ?? (/[%％]$/.test(name) ? '%' : bare), false)?.replace('％', '%');
+    if (unit && declared && unit !== declared && !(unit === 'ratio' && declared === '%')) return false;
+    return rows.every((row, i) => {
+      const raw = row[c];
+      if (typeof raw !== 'number' && typeof raw !== 'string') return false;
+      const text = String(raw).trim();
+      const percent = /[%％]$/.test(text);
+      const number = percent ? text.slice(0, -1).trim() : text;
+      if (!number || (percent && unit !== '%' && unit !== 'ratio')) return false;
+      const value = items[order[i]].value;
+      if (unit === 'ratio' && (percent || declared === '%')) {
+        const scaled = value * 100;
+        return Number.isFinite(scaled) && Math.abs(Number(number) - scaled) <= Math.abs(scaled) * Number.EPSILON;
+      }
+      return Number(number) === value;
+    });
+  });
   return agrees ? order : undefined;
 }
 

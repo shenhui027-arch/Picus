@@ -73,6 +73,24 @@ it('uses the server ranking binding and ignores ambiguous, conflicting and stale
   expect(await render({ components, presentation }, [{ ...selected, step_id: 42 }, { ...selected, message_id: 14 }])).not.toContain('data-linked=');
 });
 
+it('does not infer a shared reading from rank numbers or incompatible units', async () => {
+  const ref: FollowupRef = { ...base, kind: 'component', component_id: 'top-hosts', field: 'items', rows: [0] };
+  const link = async (unit: string, title: string, metric: number[], values: number[]) => {
+    const chart = { ...bars, unit, items: items.map(({ label }, i) => ({ label, value: values[i] })) };
+    const rows = items.map(({ label }, i) => [i + 1, label, metric[i]]);
+    const detail = { ...table, rows, columns: ['rank', 'service', title] };
+    const html = await render({ components: group([chart, detail]) }, [ref]);
+    return html.match(/<output>(.*?)<\/output>/)?.[1];
+  };
+  expect([
+    await link('ms', 'Latency (ms)', [400, 900], [1, 2]),
+    await link('ms', 'Latency (s)', [4, 12], [4, 12]),
+    await link('s', 'ms', [4, 12], [4, 12]),
+    await link('ratio', 'Error rate (%)', [0.25, 0.12], [0.25, 0.12]),
+    await link('ratio', 'Error rate (%)', [25, 12], [0.25, 0.12]),
+  ]).toEqual(['', '', '', '', '0']);
+});
+
 it('projects only observed windows into compatible saved metrics of the same reply', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
