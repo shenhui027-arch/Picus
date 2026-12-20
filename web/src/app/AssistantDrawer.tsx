@@ -12,7 +12,7 @@ import { DrawerShellHeader, ErrorBoundary, lazyRetry } from './ErrorBoundary';
 const loadDockPanel = () => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel }));
 let dockPreloaded = false;
 
-export function preloadAssistantDrawer() {
+function preloadAssistantDrawer() {
   if (dockPreloaded) return;
   dockPreloaded = true;
   void i18n.loadNamespaces?.('assistant')?.catch(() => {});

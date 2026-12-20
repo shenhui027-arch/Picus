@@ -12,11 +12,11 @@ export default defineConfig({
     tailwindcss(),
     {
       name: 'preload-shell-translations',
-      // The HTML language is also i18next's fallback. Every route needs both
+      // The HTML language is also i18next's fallback. Every route needs these
       // namespaces before it can render, even when a second locale is selected.
       transformIndexHtml(_, { bundle }) {
         return Object.values(bundle ?? {}).flatMap(chunk =>
-          chunk.type === 'chunk' && /[/\\]locales[/\\]zh-CN[/\\](common|errors)\.json$/.test(chunk.facadeModuleId ?? '')
+          chunk.type === 'chunk' && /[/\\]locales[/\\]zh-CN[/\\](common|errors|ui)\.json$/.test(chunk.facadeModuleId ?? '')
             ? [{ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: '/' + chunk.fileName } }]
             : [],
         );
@@ -35,6 +35,8 @@ export default defineConfig({
             { name: 'telemetry-shared', test: /[\\/]telemetry[\\/](common|apmApi|ServiceTrend)\.tsx?$/ },
             { name: 'telemetry-links', test: /[\\/]telemetry[\\/](links|serviceContext)\.ts$/ },
             { name: 'topology-shared', test: /[\\/]topology[\\/](api|rules[\\/]api|format|motion|map[\\/]visual)\.ts$/ },
+            // Keep A2UI schema validation lazy and cacheable across catalog updates.
+            { name: 'a2ui-schema', test: /[\\/]node_modules[\\/](zod[\\/]v3|zod-to-json-schema)[\\/]/ },
             { name: 'echarts-shared', test: /[\\/]node_modules[\\/](echarts|zrender)[\\/]/, minShareCount: 3 },
           ],
         },
