@@ -42,12 +42,16 @@ func TestErrorRateFaultWindowCoverage(t *testing.T) {
 			}
 			opt := DefaultOnsetOptions()
 			opt.FaultStart, opt.FaultEnd = total.At(start), total.At(end)
-			got := DetectErrorRateOnset(failed, total, opt)
-			if got.Status != tt.status || got.Quality.LowVolume != tt.lowVolume {
-				t.Fatalf("got %s lowVolume=%t (%s), want %s lowVolume=%t", got.Status, got.Quality.LowVolume, got.Why, tt.status, tt.lowVolume)
-			}
-			if tt.ongoing && (!got.End.Equal(total.At(start-4)) || !got.DetectedAt.Before(opt.FaultStart)) {
-				t.Fatalf("lost pre-fault onset: end=%v detected=%v", got.End, got.DetectedAt)
+			for _, shift := range []time.Duration{0, total.Step} {
+				total.Start, failed.Start = t0.Add(shift), t0.Add(shift)
+				total.RateWindow, failed.RateWindow = shift, shift
+				got := DetectErrorRateOnset(failed, total, opt)
+				if got.Status != tt.status || got.Quality.LowVolume != tt.lowVolume {
+					t.Fatalf("shift %s: got %s lowVolume=%t (%s), want %s lowVolume=%t", shift, got.Status, got.Quality.LowVolume, got.Why, tt.status, tt.lowVolume)
+				}
+				if tt.ongoing && (!got.End.Equal(total.At(start-4)) || !got.DetectedAt.Before(opt.FaultStart.Add(shift))) {
+					t.Fatalf("lost pre-fault onset: end=%v detected=%v", got.End, got.DetectedAt)
+				}
 			}
 		})
 	}
