@@ -38,7 +38,7 @@ import {
 import { Monogram } from '../ui/Monogram';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
-import { AssistantDrawer, AssistantEntry, preloadAssistantDrawer } from './AssistantDrawer';
+import { AssistantDrawer, AssistantEntry } from './AssistantDrawer';
 import { CommandPalette, CommandPaletteTrigger, commandPalette, preloadCommandPalette } from './CommandPalette';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
@@ -657,50 +657,6 @@ export function AppShell({ user }: { user: User }) {
     pendingVt = null;
   }
   const suppressEnter = suppressEnterRef.current;
-
-  // Low-priority idle warmup for frequent routes, assistant drawer, and ECharts base modules.
-  useEffect(() => {
-    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') return;
-    let cancelled = false;
-    let timer: number | undefined;
-    let idleId: number | undefined;
-    const tasks: (() => void)[] = [
-      () => preloadRoute('/incidents'),
-      () => preloadRoute('/reports'),
-      () => preloadRoute('/services'),
-      () => preloadRoute('/topology'),
-      () => preloadAssistantDrawer(),
-      () => {
-        void import('../ui/chart/echartsCore')
-          .then(m => (m as { preloadEChartsBase?: () => unknown }).preloadEChartsBase?.())
-          .catch(() => {});
-      },
-    ];
-    const schedule = (fn: () => void, delayMs: number) => {
-      timer = window.setTimeout(() => {
-        if (cancelled) return;
-        if (typeof window.requestIdleCallback === 'function') {
-          idleId = window.requestIdleCallback(() => { if (!cancelled) fn(); }, { timeout: 2500 });
-        } else {
-          fn();
-        }
-      }, delayMs);
-    };
-    const runNext = (index: number) => {
-      if (cancelled || index >= tasks.length) return;
-      schedule(() => {
-        tasks[index]();
-        runNext(index + 1);
-      }, index === 0 ? 1000 : 160);
-    };
-    runNext(0);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-      if (idleId !== undefined && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
-    };
-  }, []);
 
   useEffect(() => {
     if (!site) return;
