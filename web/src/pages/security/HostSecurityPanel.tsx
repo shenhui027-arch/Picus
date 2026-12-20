@@ -133,7 +133,7 @@ export function HostSecurityPanel({ deviceId, online }: { deviceId: number; onli
             }}
           />
         ) : (
-          <div className="flex flex-col">
+          <div className="flex grow flex-col">
             <div className="border-b border-panel-2 px-4 py-2.5">
               <LevelCounts counts={counts} />
               {statusNote && <p className="m-0 mt-1.5 text-xs text-muted">{statusNote}</p>}
@@ -145,11 +145,11 @@ export function HostSecurityPanel({ deviceId, online }: { deviceId: number; onli
               <Quiet>{t('panel.clean')}</Quiet>
             ) : (
               <>
-                <ul className="m-0 flex list-none flex-col divide-y divide-panel-2/70 p-0">
+                <ul className="m-0 flex grow list-none flex-col divide-y divide-panel-2/70 p-0">
                   {items.map(item => (
                     <li
                       key={item.id}
-                      className="motion-fast relative flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-panel-2/60 has-[:focus-visible]:bg-panel-2 has-[:focus-visible]:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+                      className="motion-fast relative flex max-h-16 grow items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-panel-2/60 has-[:focus-visible]:bg-panel-2 has-[:focus-visible]:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
                       <StatusDot tone={levelTone[item.level]} size="xs" />
                       <Link

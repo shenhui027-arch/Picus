@@ -299,34 +299,36 @@ export function AiEfficacyTab({ days, tz, clampedFrom90 }: { days: AiAnalyticsDa
                 ariaLabel={t('ai.tools.title')}
                 emptyText={t('ai.empty')}
               />
-              <div className="overflow-auto" style={{ maxHeight: toolsHeight }}>
-                <TableScroll>
-                  <Table aria-label={t('ai.tools.tableLabel')} className="text-xs">
-                    <THead className="sticky top-0 z-10 bg-panel">
-                      <tr>
-                        <Th>{t('ai.tools.colTool')}</Th>
-                        <Th align="right">{t('units.calls')}</Th>
-                        <Th align="right">P95</Th>
-                        <Th align="right">{t('ai.tools.errorRate')}</Th>
-                        <Th align="right">{t('ai.tools.deniedRate')}</Th>
-                        <Th align="right">{t('ai.tools.truncatedRate')}</Th>
-                      </tr>
-                    </THead>
-                    <TBody>
-                      {(data?.top_tools ?? []).map(tl => (
-                        <Tr key={tl.tool}>
-                          <Td className="max-w-[180px] truncate font-mono">{tl.tool}</Td>
-                          <Td align="right" className="tabular-nums">{formatNumber(tl.calls)}</Td>
-                          <Td align="right" className="tabular-nums">{formatMs(tl.p95_ms)}</Td>
-                          <Td align="right" className="tabular-nums">{formatPct(tl.error_rate)}</Td>
-                          <Td align="right" className="tabular-nums">{formatPct(tl.denied_rate)}</Td>
-                          <Td align="right" className="tabular-nums">{formatPct(tl.truncated_rate)}</Td>
-                        </Tr>
-                      ))}
-                    </TBody>
-                  </Table>
-                </TableScroll>
-              </div>
+              {/* In a shared row the chart, including its toolbar, sets the scroll viewport. */}
+              <TableScroll
+                aria-label={t('ai.tools.tableLabel')}
+                className="max-h-[340px] @min-[980px]/usage:max-h-none @min-[980px]/usage:self-stretch @min-[980px]/usage:[contain:size]"
+              >
+                <Table aria-label={t('ai.tools.tableLabel')} className="text-xs">
+                  <THead className="sticky top-0 z-10 bg-panel">
+                    <tr>
+                      <Th>{t('ai.tools.colTool')}</Th>
+                      <Th align="right">{t('units.calls')}</Th>
+                      <Th align="right">P95</Th>
+                      <Th align="right">{t('ai.tools.errorRate')}</Th>
+                      <Th align="right">{t('ai.tools.deniedRate')}</Th>
+                      <Th align="right">{t('ai.tools.truncatedRate')}</Th>
+                    </tr>
+                  </THead>
+                  <TBody>
+                    {(data?.top_tools ?? []).map(tl => (
+                      <Tr key={tl.tool}>
+                        <Td className="max-w-[180px] truncate font-mono">{tl.tool}</Td>
+                        <Td align="right" className="tabular-nums">{formatNumber(tl.calls)}</Td>
+                        <Td align="right" className="tabular-nums">{formatMs(tl.p95_ms)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(tl.error_rate)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(tl.denied_rate)}</Td>
+                        <Td align="right" className="tabular-nums">{formatPct(tl.truncated_rate)}</Td>
+                      </Tr>
+                    ))}
+                  </TBody>
+                </Table>
+              </TableScroll>
             </>
           )}
         </div>

@@ -44,7 +44,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
   let body;
   if (result.isError && !result.data) {
     body = (
-      <div className="flex min-h-[120px] items-center justify-center">
+      <div className="flex min-h-[120px] flex-1 items-center justify-center">
         <EmptyState compact tone="bad" title={errorMessage(result.error)} action={<Button size="sm" onClick={() => void result.refetch()}>{t('common.retry')}</Button>} />
       </div>
     );
@@ -52,7 +52,7 @@ function MetricPanelCard({ panel, sel, range, refreshSeq, onClose }: { panel: Me
     body = <div className="px-4 pb-4 pt-3"><ChartSkeleton height={chartHeight} /></div>;
   } else if (!hasPoints) {
     body = (
-      <div className="flex min-h-[120px] items-center justify-center">
+      <div className="flex min-h-[120px] flex-1 items-center justify-center">
         <EmptyState compact title={t('metrics.noData')} />
       </div>
     );
@@ -426,7 +426,7 @@ export function MetricsPage() {
             </Panel>
           )
         ) : (
-          <div className="grid grid-cols-1 content-start items-start gap-3.5 min-[900px]:grid-cols-2">
+          <div className="grid grid-cols-1 content-start gap-3.5 min-[900px]:grid-cols-2">
             {panels.data.items.map(panel => (
               <MetricPanelCard key={panel.id} panel={panel} sel={hostMatcher(hostLabel, host)} range={range} refreshSeq={refreshSeq} />
             ))}

@@ -339,7 +339,7 @@ export function ChangesPanel({ query, scrollHeight, scrollAt, className, hint, h
           failed.length > 0 || query.isError ? <BlockError message={t('loadFailed')} retryLabel={t('retry')} onRetry={() => void query.refetch()} /> : <p role="status" className="px-4 py-4 text-[13px] text-muted">{t('changes.none')}</p>
         ) : (
           <div className="flex flex-1 flex-col">
-            <ul className="py-1.5">
+            <ul className={cx('py-1.5', scrollAt === 'max' && 'flex grow flex-col [&>li]:max-h-16 [&>li]:grow')}>
               {rows.map(({ item, key: id, gone }) => <Row key={id} change={item} here={here} timezone={timezone} arrived={arrived(id)} gone={gone} onGone={() => done(id)} />)}
             </ul>
             {hidden > 0 && (

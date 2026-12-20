@@ -322,6 +322,9 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
   const { range, seconds, setSeconds } = useTimeRange(defaultRangeSeconds);
   const picker = <TimeRangePicker seconds={seconds} onChange={setSeconds} />;
   const traced = (instance.sources ?? []).includes('traces');
+  // Without a call chart or a dependency list, keep restart history next to the resource evidence.
+  const shortOverview = !traced && (instance.dependents?.length ?? 0) <= 1;
+  const restarts = <RestartsPanel scope={{ nodeIds: [instance.id] }} />;
   // A missing host is already explicit in the overview. Keep the reason on the listening badge.
   const hostMissing = !instance.host && instance.liveness_reason === 'no_host';
   const subject = { kind: 'middleware' as const, id: String(instance.id), name: instance.name };
@@ -422,7 +425,7 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <div className="page-enter grid items-start gap-4 @[1040px]:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="page-enter grid gap-4 @[1040px]:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-4">
           <ChartWorkspace scope={`middleware:${instance.id}`}>
             <TrendScope nodeId={instance.id} title={nodeDisplayName(instance)}>
@@ -434,10 +437,11 @@ function Instance({ instance, now, crumbs, stale, onRetry }: { instance: Middlew
             </TrendScope>
           </ChartWorkspace>
           <Dependents instance={instance} />
+          {shortOverview && restarts}
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <RelatedIncidents path={`middleware/${instance.id}`} scope="middleware" />
-          <RestartsPanel scope={{ nodeIds: [instance.id] }} />
+          <RelatedIncidents path={`middleware/${instance.id}`} scope="middleware" className={shortOverview ? 'grow' : undefined} />
+          {!shortOverview && restarts}
           <MiddlewareSkillsPanel instance={instance} subject={subject} />
         </div>
       </div>

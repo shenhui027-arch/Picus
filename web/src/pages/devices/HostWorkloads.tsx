@@ -54,7 +54,7 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
   const title = t(counts.others ? 'workloads.mixedTitle' : 'workloads.title');
   const summary = options.length === 2 && <span className="flex gap-1.5 text-[13px] text-muted">{options[1].label} {options[1].count}</span>;
   return (
-    <HomePanel title={title} hint={t('workloads.hint')} action={summary} warning={data && query.isError ? t('stale') : undefined}>
+    <HomePanel className="grow" title={title} hint={t('workloads.hint')} action={summary} warning={data && query.isError ? t('stale') : undefined}>
       {data ? (
         data.state === 'not_in_topology' ? (
           <Missing>{t('workloads.notInTopology')}</Missing>
@@ -73,7 +73,8 @@ export function HostWorkloads({ deviceId, offline }: { deviceId: number; offline
               </div>
             )}
             {!shown.length && <Missing>{t('history.noMatch')}</Missing>}
-            <ScrollFade key={selected + needle} className={panelHeightClass('sm', 'max')}>
+            {/* On wide screens the adjacent incident and restart lists set the available height. */}
+            <ScrollFade key={selected + needle} className={cx(panelHeightClass('sm', 'max'), items.length > 5 && '@[840px]/host:basis-56 @[840px]/host:max-h-none')}>
               <ul>
                 {shown.map(({ node, via, stale, last_seen_at: seen }) => {
                   const why = node.reason ? reasonText(node.reason) : '';

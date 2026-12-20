@@ -126,6 +126,7 @@ export function DeployHostCard({
   card,
   fullCard,
   colIndex,
+  rowIndex,
   expandedSections,
   selectedKey,
   hoveredKey,
@@ -138,6 +139,7 @@ export function DeployHostCard({
   card: DeployCard;
   fullCard?: DeployCard;
   colIndex: number;
+  rowIndex: number;
   expandedSections: ReadonlySet<string>;
   selectedKey: string | null;
   hoveredKey: string | null;
@@ -178,12 +180,13 @@ export function DeployHostCard({
     <article
       data-deploy-card={host.id}
       data-deploy-col={colIndex}
-      className={`deploy-card ${cardToneCls} ${cardFocusCls}`}
+      style={{ gridColumn: colIndex + 1, gridRow: rowIndex + 1 }}
+      className={`deploy-card flex min-h-0 min-w-0 max-h-[clamp(16rem,100cqh,28rem)] flex-col ${cardToneCls} ${cardFocusCls}`}
     >
       <span aria-hidden className={`deploy-host-bar ${leftHealthBarClass(host)}`} />
 
       {/* Host header row */}
-      <div className="flex items-center gap-2 pb-1.5 pl-4 pr-3 pt-2.5">
+      <div className="flex shrink-0 items-center gap-2 pb-1.5 pl-4 pr-3 pt-2.5">
         <Tooltip content={t(`status.${host.status}`)}>
           <span
             aria-label={t(`status.${host.status}`)}
@@ -235,7 +238,7 @@ export function DeployHostCard({
 
       {/* Optional CPU / MEM / DISK metrics row (omitted entirely when no metrics exist) */}
       {hasAnyMetric && (
-        <div className="@container flex items-center gap-3 pb-2 pl-4 pr-3">
+        <div className="@container flex shrink-0 items-center gap-3 pb-2 pl-4 pr-3">
           {hasCpu && <HostMetricBar label={t('summary.cpu')} value={metrics!.cpu!} />}
           {hasMem && <HostMetricBar label={t('summary.memory')} value={metrics!.memory!} />}
           {hasDisk && <HostMetricBar label={t('summary.disk')} value={metrics!.disk!} />}
@@ -243,7 +246,7 @@ export function DeployHostCard({
       )}
 
       {/* Business system & dependency sections */}
-      <div className="flex flex-col gap-2.5 pb-3 pl-4 pr-3">
+      <div data-deploy-body className="ui-scroll flex min-h-0 grow flex-col gap-2.5 overflow-y-auto pb-3 pl-4 pr-3">
         {sections.map(sec => {
           const secId = `${host.id}:${sec.key}`;
           const expanded = expandedSections.has(secId);
@@ -252,7 +255,7 @@ export function DeployHostCard({
           const hiddenCount = expanded ? 0 : sec.more;
 
           return (
-            <section key={sec.key} className="border-t border-line/80 pt-2">
+            <section key={sec.key} className="shrink-0 border-t border-line/80 pt-2">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <h3 className="truncate text-[12px] font-semibold leading-4 text-fg">{sec.title}</h3>

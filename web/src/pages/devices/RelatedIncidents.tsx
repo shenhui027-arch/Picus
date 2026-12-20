@@ -109,7 +109,10 @@ export function RelatedIncidents({ path, scope, className }: { path: string; sco
       {items.length > 0 && (
         // Rows load incident translations after the response. Keep the surrounding page and its open drawers mounted.
         <Suspense fallback={<SkeletonRows rows={3} lead />}>
-          <ScrollFade key={pages.cursor} className={panelHeightClass(scope === 'host' ? 'sm' : 'lg', 'max')}>
+          <ScrollFade key={pages.cursor} className={cx(
+            panelHeightClass(scope === 'middleware' ? 'lg' : 'sm', 'max'),
+            scope === 'service' && '@[1040px]/service:basis-56 @[1040px]/service:max-h-none',
+          )}>
             <Group label={t('incidents.active')} items={active} arrived={arrived} />
             <Group label={t('incidents.ambiguous')} items={uncertain} arrived={arrived} />
             <Group label={days ? t('host.recentDays', { days }) : t('incidents.recent')} items={recent} arrived={arrived} />

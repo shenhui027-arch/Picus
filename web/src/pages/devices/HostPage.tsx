@@ -26,9 +26,10 @@ import { HostSecurityPanel } from '../security/HostSecurityPanel';
 import { RelatedIncidents } from './RelatedIncidents';
 import { DeviceStatus } from './status';
 
-const card = 'flex min-w-0 flex-col gap-3.5 rounded-[var(--radius-panel)] border border-line bg-panel p-4';
-const columns = 'grid items-start gap-4 @[840px]:grid-cols-[minmax(0,1fr)_minmax(360px,38%)]';
-const activityColumns = 'grid items-start gap-4 @[840px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]';
+// Keep one scroll owner per information card when the inventory expands.
+const card = 'ui-scroll flex min-w-0 flex-col gap-3.5 overflow-y-auto overscroll-y-contain rounded-[var(--radius-panel)] border border-line bg-panel p-4 max-h-[clamp(28rem,100dvh_-_15rem,36rem)] [&>div]:shrink-0';
+const columns = 'grid gap-4 @[840px]:grid-cols-[minmax(0,1fr)_minmax(360px,38%)]';
+const activityColumns = 'grid gap-4 @[840px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]';
 
 interface HostSnapshot {
   device: Device;
@@ -198,7 +199,7 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
       {stale && <StaleStrip onRetry={onRetryDevices} />}
       {device.machine_conflict && <MachineConflictReview device={device} isAdmin={isAdmin} />}
 
-      <Tabs value={tab} onValueChange={setTab} className="@container min-w-0" activationMode="manual">
+      <Tabs value={tab} onValueChange={setTab} className="@container/host min-w-0" activationMode="manual">
         <TabsList aria-label={t('detail.label', { name: device.name })} className="sticky top-0 z-20 -mx-[var(--page-gutter)] bg-bg/95 px-[var(--page-gutter)] backdrop-blur-sm max-sm:gap-4">
           <TabsTrigger value="overview">{t('host.overview')}</TabsTrigger>
           <TabsTrigger value="telemetry">{t('host.telemetry')}</TabsTrigger>
@@ -232,16 +233,16 @@ function Host({ device, now, recommended_edge, stale, onRetryDevices }: HostSnap
           <HostLogs host={host} range={range} />
         </TabsContent>
         <TabsContent value="activity"><HostActivity device={device} /></TabsContent>
-        <TabsContent value="info" className="grid items-start gap-4 @[840px]:grid-cols-2">
+        <TabsContent value="info" className="grid gap-4 @[840px]:grid-cols-2">
           <section aria-label={t('detail.host')} className={card}>
             <HostFactsSection device={device} timezone={timezone} />
-            <InterfacesSection device={device} />
-            <DisksSection device={device} />
+            <InterfacesSection device={device} scrollWithinCard />
+            <DisksSection device={device} scrollWithinCard />
             {!hasContainers && (containers.data || containers.isError) && (
               <ContainersPanel deviceId={device.id} timezone={timezone} offline={device.status === 'offline'} hideChart />
             )}
           </section>
-          <section aria-label={t('grants.title')} className={card}>
+          <section aria-label={t('grants.title')} className={cx(card, '[&>div:first-child]:grow [&>div:first-child>dl]:grow [&>div:first-child>dl]:content-between')}>
             <EdgeGrantsSection device={device} now={now} timezone={timezone} isAdmin={isAdmin} recommendedEdge={recommended_edge ?? ''} />
             {isAdmin && <RemoveDevice device={device} onRemoved={() => navigate('/devices', { replace: true })} />}
           </section>

@@ -307,7 +307,7 @@ function CategoryCell({ category, items, total, onOpen }: { category: Category; 
       disabled={empty}
       onClick={onOpen}
       aria-haspopup="dialog"
-      className={`motion-fast group flex min-w-0 flex-col gap-1 px-3 py-2.5 text-left transition-colors disabled:opacity-45 ${alarm ? 'bg-bad-soft/40 enabled:hover:bg-bad-soft/60' : 'enabled:hover:bg-panel-2'}`}
+      className={`motion-fast group flex min-w-0 flex-col justify-between gap-1 px-3 py-2.5 text-left transition-colors disabled:opacity-45 ${alarm ? 'bg-bad-soft/40 enabled:hover:bg-bad-soft/60' : 'enabled:hover:bg-panel-2'}`}
     >
       <span className="flex items-center gap-1.5 text-xs">
         <Icon size={12} aria-hidden className={alarm || abnormal > 0 ? 'text-bad-text' : 'text-dim'} />

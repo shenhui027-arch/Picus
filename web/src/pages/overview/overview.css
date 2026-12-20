@@ -279,6 +279,27 @@
     align-items: start;
   }
 
+  /* With both context panels present, let their content size the row.
+     The service list scrolls in the space left by the collapsible chart. */
+  .overview-observe:has(> .overview-stack > section + section) {
+    align-items: stretch;
+  }
+
+  .overview-observe:has(> .overview-stack > section + section) .overview-observe-services {
+    contain: size;
+    flex-grow: 1;
+    min-height: 280px;
+    max-height: none;
+  }
+
+  .overview-observe:has(> .overview-stack > section + section) .overview-observe-services > .relative {
+    max-height: none;
+  }
+
+  .overview-observe > .overview-stack > section + section {
+    flex-grow: 1;
+  }
+
   .overview-grid > :last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
