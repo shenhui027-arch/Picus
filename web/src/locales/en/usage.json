@@ -91,6 +91,7 @@
     "systemBadge": "System"
   },
   "pricingStatus": {
+    "partial": "Partially priced",
     "priced": "Priced",
     "unpriced": "Unpriced",
     "unmatched": "Unmatched",

@@ -15,7 +15,7 @@ import {
   computeDeltaRatio, formatCompactTokens, formatCurrencyCost, formatCurrencyList,
   formatMs, formatPct, formatSavingsList, medianOf, shortDateLabel,
   useUsageDashboard, useUsageHeatmap, useUsageRuns,
-  type UsageKind, type UsageMetric, type UsageQueryParams, type UsageSort,
+  type DashboardByModel, type UsageKind, type UsageMetric, type UsageQueryParams, type UsageRunItem, type UsageSort,
 } from './api';
 
 type OverlayMetric = 'cacheHit' | 'p95' | 'errors';
@@ -24,6 +24,14 @@ type HeatmapMetric = 'tokens' | 'calls' | 'cacheHit';
 type LeaderSort = 'tokens' | 'runs' | 'cacheHit';
 
 const RUNS_PAGE_SIZE = 20;
+
+function pricedAmount(row: DashboardByModel | UsageRunItem) {
+  if ('model' in row) {
+    return formatCurrencyList(row.costs_by_currency)
+      ?? (row.cost?.total_cost != null ? formatCurrencyCost(row.cost.total_cost, row.cost.currency) : null);
+  }
+  return row.cost != null ? formatCurrencyCost(row.cost, row.currency) : null;
+}
 
 export function TokenUsageTab({
   params,
@@ -80,6 +88,14 @@ export function TokenUsageTab({
   const actorLabel = (actorType: string, username: string) => {
     if (actorType !== 'human') return t(`actors.${actorType}`, { defaultValue: username });
     return username;
+  };
+
+  const costCell = (row: DashboardByModel | UsageRunItem) => {
+    const amount = pricedAmount(row);
+    if (amount === null) return 'model' in row ? t(`pricingStatus.${row.pricing_status}`) : '—';
+    return row.pricing_status === 'partial'
+      ? <span className="inline-flex flex-wrap items-center justify-end gap-1.5">{amount}<Badge tone="warn">{t('pricingStatus.partial')}</Badge></span>
+      : amount;
   };
 
   const kindLabel = (kind: string) => t(`kinds.${kind}`, { defaultValue: kind });
@@ -213,7 +229,12 @@ export function TokenUsageTab({
     return rows.slice(0, 10).flatMap<HorizontalBarItem>(row => {
       const key = 'model' in row ? row.model : row.key;
       const label = 'model' in row ? row.model : actorLabel(row.actor_type, row.username);
-      const detail = `${formatNumber(row.total_tokens)} Token · ${formatNumber(row.runs)} ${t('units.runs')} · ${t('metrics.cacheHit')} ${formatPct(row.cache_hit_ratio)}`;
+      let detail = `${formatNumber(row.total_tokens)} Token · ${formatNumber(row.runs)} ${t('units.runs')} · ${t('metrics.cacheHit')} ${formatPct(row.cache_hit_ratio)}`;
+      if ('model' in row) {
+        const amount = pricedAmount(row);
+        if (amount !== null) detail += ` · ${amount}`;
+        if (row.pricing_status === 'partial') detail += ` (${t('pricingStatus.partial')})`;
+      }
       if (leaderSort === 'cacheHit') {
         if (row.cache_hit_ratio === null) return [];
         return [{ key, label, detail, value: Math.round(row.cache_hit_ratio * 1000) / 10 }];
@@ -578,7 +599,7 @@ export function TokenUsageTab({
                         <Td align="right" className="tabular-nums">{formatCompactTokens(m.total_tokens)}</Td>
                         <Td align="right" className="tabular-nums">{formatPct(m.cache_hit_ratio)}</Td>
                         <Td align="right" className="tabular-nums">
-                          {m.cost?.total_cost != null ? formatCurrencyCost(m.cost.total_cost, m.cost.currency) : t(`pricingStatus.${m.pricing_status}`)}
+                          {costCell(m)}
                         </Td>
                       </Tr>
                     ))}
@@ -798,7 +819,7 @@ export function TokenUsageTab({
                       <Td align="right" className="tabular-nums font-medium">{formatCompactTokens(item.total_tokens)}</Td>
                       <Td align="right" className="tabular-nums">{formatPct(item.cache_hit_ratio)}</Td>
                       <Td align="right" className="tabular-nums">
-                        {item.cost !== null ? formatCurrencyCost(item.cost, item.currency) : '—'}
+                        {costCell(item)}
                       </Td>
                       <Td align="right" className="tabular-nums">{item.kind === 'compaction' ? '—' : formatMs(item.duration_ms)}</Td>
                       <Td align="right" className="tabular-nums">{item.kind === 'compaction' ? '—' : formatNumber(item.steps)}</Td>

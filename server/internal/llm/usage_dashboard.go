@@ -80,20 +80,20 @@ func computeModelCost(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking i
 	if !price.hasAnyRate() {
 		return ModelCostResult{}
 	}
-	res := ModelCostResult{Currency: price.Currency, Priced: true}
+	res := ModelCostResult{Currency: price.Currency}
 	var total float64
-	hasTotal := false
 	add := func(dst **float64, tokens int64, rate *float64) {
-		if rate == nil {
-			if tokens > 0 {
-				res.Partial = true
-			}
+		if tokens <= 0 {
 			return
 		}
-		v := (float64(max(0, tokens)) / 1_000_000.0) * (*rate)
+		if rate == nil {
+			res.Partial = true
+			return
+		}
+		v := (float64(tokens) / 1_000_000.0) * (*rate)
 		*dst = &v
 		total += v
-		hasTotal = true
+		res.Priced = true
 	}
 	add(&res.InputCost, uncachedIn, price.InputPerM)
 	add(&res.CacheReadCost, cacheRead, price.CacheReadPerM)
@@ -102,8 +102,10 @@ func computeModelCost(uncachedIn, cacheRead, cacheWrite, nonThinkOut, thinking i
 	add(&res.ThinkingCost, thinking, price.OutputPerM)
 	res.MissingBaseRate = (uncachedIn > 0 && price.InputPerM == nil) ||
 		((nonThinkOut > 0 || thinking > 0) && price.OutputPerM == nil)
-	if hasTotal {
+	if res.Priced {
 		res.TotalCost = &total
+	} else {
+		res.Partial = false
 	}
 	if price.InputPerM != nil && price.CacheReadPerM != nil && cacheRead > 0 {
 		savings := (float64(cacheRead) / 1_000_000.0) * (*price.InputPerM - *price.CacheReadPerM)
@@ -581,7 +583,7 @@ type dashboardModelCost struct {
 type dashboardByModel struct {
 	Model              string              `json:"model"`
 	ModelID            *int64              `json:"model_id"`
-	PricingStatus      string              `json:"pricing_status"` // priced | unpriced | unmatched | ambiguous
+	PricingStatus      string              `json:"pricing_status"` // priced | partial | unpriced | unmatched | ambiguous
 	Currency           *string             `json:"currency"`
 	InputPricePerM     *float64            `json:"input_price_per_m"`
 	OutputPricePerM    *float64            `json:"output_price_per_m"`
@@ -1339,20 +1341,25 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 		if status == "priced" {
 			res = computeModelCost(cs.uncachedIn, cs.cacheRead, cs.cacheWrite, cs.nonThinkOut, cs.thinking, matched.price)
 			pricedTok, unpricedTok = splitCostTokens(cs.uncachedIn, cs.cacheRead, cs.cacheWrite, cs.nonThinkOut, cs.thinking, matched.price)
-			if res.MissingBaseRate {
-				// Never present single-sided pricing (e.g. input only with output > 0) as complete "priced".
+			if !res.Priced {
 				status = "unpriced"
+			} else if res.Partial {
+				status = "partial"
 			}
 		}
 		mr := modelCostAcc[cs.modelName]
 		if mr == nil {
-			mr = &modelCostRollup{status: status}
+			mr = &modelCostRollup{}
 			modelCostAcc[cs.modelName] = mr
-		} else if mr.status == "priced" && status != "priced" {
+		}
+		if tokTotal == 0 {
+			continue
+		}
+		if mr.status == "" || mr.status == "priced" {
 			mr.status = status
 		}
 		switch status {
-		case "priced":
+		case "priced", "partial":
 			cov.PricedTokens += pricedTok
 			cov.UnpricedTokens += unpricedTok
 			if unpricedTok > 0 {
@@ -1410,6 +1417,9 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 		row.AvgTokensPerRun = avgPtr(row.TotalTokens-md.compactionTokens, row.Runs)
 		if mr := modelCostAcc[row.Model]; mr != nil {
 			row.PricingStatus = mr.status
+			if row.PricingStatus == "" {
+				row.PricingStatus = "unpriced"
+			}
 			if mr.matched != nil {
 				id := mr.matched.id
 				row.ModelID = &id
@@ -1423,8 +1433,13 @@ func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilt
 			costs := sortedCurrencyCosts(mr.costs)
 			if len(costs) > 0 {
 				row.CostsByCurrency = costs
+				// Separate days or model IDs may have contributed both priced and
+				// uncovered tokens to this display name. Retain the known subtotal.
+				if mr.status != "priced" {
+					row.PricingStatus = "partial"
+				}
 			}
-			if len(costs) == 1 && mr.status == "priced" {
+			if len(costs) == 1 {
 				tot := costs[0].TotalCost
 				row.Cost = &dashboardModelCost{Currency: costs[0].Currency, TotalCost: &tot, CacheSavings: costs[0].CacheSavings}
 			} else if len(costs) > 1 {
@@ -1879,22 +1894,21 @@ func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, v
 			  input_price_per_m numeric, output_price_per_m numeric,
 			  cache_read_price_per_m numeric, cache_write_price_per_m numeric)
 		), rated AS (
-			SELECT e.*, m.price_currency, m.input_price_per_m, m.output_price_per_m,
-			       m.cache_read_price_per_m, m.cache_write_price_per_m,
-			       CASE
-			         WHEN m.match_status IS DISTINCT FROM 'priced' THEN COALESCE(m.match_status, 'unmatched')
-			         WHEN (e.uncached_in > 0 AND m.input_price_per_m IS NULL)
-			           OR (e.non_think_out + e.thinking > 0 AND m.output_price_per_m IS NULL)
-			           OR (e.cache_read > 0 AND m.cache_read_price_per_m IS NULL)
-			           OR (e.cache_write > 0 AND m.cache_write_price_per_m IS NULL) THEN 'unpriced'
-			         ELSE 'priced'
-			       END AS pricing_status
+			SELECT e.*, m.*,
+			       (CASE WHEN m.input_price_per_m IS NOT NULL THEN e.uncached_in ELSE 0 END
+			      + CASE WHEN m.cache_read_price_per_m IS NOT NULL THEN e.cache_read ELSE 0 END
+			      + CASE WHEN m.cache_write_price_per_m IS NOT NULL THEN e.cache_write ELSE 0 END
+			      + CASE WHEN m.output_price_per_m IS NOT NULL THEN e.non_think_out + e.thinking ELSE 0 END) AS priced_tokens
 			  FROM entries e
 			  LEFT JOIN rates m ON m.lookup_key = CASE WHEN e.model_id > 0 THEN 'id:' || e.model_id::text ELSE 'name:' || btrim(e.model_name) END
 		), priced AS (
 			SELECT rated.*,
-			       CASE WHEN pricing_status = 'priced' THEN price_currency END AS currency,
-			       CASE WHEN pricing_status = 'priced' THEN
+			       CASE WHEN match_status IS DISTINCT FROM 'priced' THEN COALESCE(match_status, 'unmatched')
+			            WHEN priced_tokens = 0 THEN 'unpriced'
+			            WHEN priced_tokens < total_tokens THEN 'partial'
+			            ELSE 'priced' END AS pricing_status,
+			       CASE WHEN priced_tokens > 0 THEN price_currency END AS currency,
+			       CASE WHEN priced_tokens > 0 THEN
 			         (uncached_in * COALESCE(input_price_per_m, 0)
 			          + cache_read * COALESCE(cache_read_price_per_m, 0)
 			          + cache_write * COALESCE(cache_write_price_per_m, 0)

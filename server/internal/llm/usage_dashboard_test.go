@@ -96,6 +96,68 @@ func TestUsageReferencePrice(t *testing.T) {
 	})
 }
 
+func TestUsagePartialPricing(t *testing.T) {
+	inputOnly := &ModelPrice{Currency: "USD", InputPerM: f64(1)}
+	if got := computeModelCost(0, 100, 0, 0, 0, inputOnly); got.Priced || got.TotalCost != nil {
+		t.Fatalf("a rate on an unused segment cannot price a cache-only run: %+v", got)
+	}
+	if got := computeModelCost(1, 0, 0, 0, 0, &ModelPrice{Currency: "USD", InputPerM: f64(0)}); !got.Priced || got.TotalCost == nil || *got.TotalCost != 0 {
+		t.Fatalf("an explicit zero tariff must remain priced: %+v", got)
+	}
+	t.Run("same segment coverage in dashboard and paged details", func(t *testing.T) {
+		setup(t)
+		ctx := t.Context()
+		_, err := testPool.Exec(ctx, `
+			WITH provider AS (
+			  INSERT INTO llm_providers(kind, name) VALUES ('openai','partial-fixture') RETURNING id
+			)
+			INSERT INTO llm_models(provider_id, name, model, price_currency, input_price_per_m)
+			SELECT id, model, model, 'USD', rate FROM provider
+			CROSS JOIN (VALUES ('in-only',1), ('free',0)) AS prices(model, rate);
+			WITH runs AS (
+			  INSERT INTO agent_runs(kind, status, model_name, started_at)
+			  SELECT 'chat','completed',model, '2098-04-15 12:00:00+00'::timestamptz + i * interval '1 minute'
+			  FROM (VALUES (1,'in-only'),(2,'in-only'),(3,'in-only'),(4,'free')) v(i,model)
+			  RETURNING id, started_at
+			)
+			INSERT INTO agent_steps(run_id, seq, kind, status, input_tokens, cache_read_tokens, output_tokens, started_at)
+			SELECT id,1,'model','ok',inp,cached,outp,started_at
+			FROM runs JOIN (VALUES (1,2000000,1000000,500000),(2,100000,0,0),(3,2000000,2000000,0),(4,500000,0,0))
+			  v(i,inp,cached,outp) ON i = extract(minute FROM started_at AT TIME ZONE 'UTC')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2098, 4, 15, 18, 0, 0, 0, time.UTC)
+		f := usageFilter{scope: "all", includeSystem: true, loc: time.UTC, tz: "UTC", days: 7, kind: "chat"}
+		d, err := testService.usageDashboard(ctx, now, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.CostsByCurrency) != 1 || math.Abs(d.CostsByCurrency[0].TotalCost-1.1) > 1e-9 ||
+			d.PricingCoverage.PricedTokens != 1600000 || d.PricingCoverage.UnpricedTokens != 3500000 ||
+			len(d.ByModel) != 2 || d.ByModel[0].PricingStatus != "partial" || d.ByModel[0].Cost == nil ||
+			d.ByModel[0].Cost.TotalCost == nil || math.Abs(*d.ByModel[0].Cost.TotalCost-1.1) > 1e-9 {
+			t.Fatalf("unexpected amount or coverage: %+v %+v %+v", d.CostsByCurrency, d.PricingCoverage, d.ByModel)
+		}
+		for offset, want := range []struct {
+			status string
+			cost   *float64
+		}{
+			{"partial", f64(1)}, {"priced", f64(.1)}, {"priced", f64(0)}, {"unpriced", nil},
+		} {
+			page, err := testService.usageRuns(ctx, now, f, 0, "cost", 1, offset)
+			if err != nil || page.Total != 4 || len(page.Items) != 1 {
+				t.Fatalf("page %d: %+v, %v", offset, page, err)
+			}
+			got := page.Items[0]
+			if got.PricingStatus != want.status || (got.Cost == nil) != (want.cost == nil) ||
+				(got.Currency == nil) != (want.cost == nil) || got.Cost != nil && math.Abs(*got.Cost-*want.cost) > 1e-9 {
+				t.Fatalf("page %d: wrong valuation %+v", offset, got)
+			}
+		}
+	})
+}
+
 func TestUsageDashboardDrilldown(t *testing.T) {
 	setup(t)
 	ctx := t.Context()

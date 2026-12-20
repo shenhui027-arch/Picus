@@ -318,6 +318,9 @@ function invalidateLlm(client: QueryClient, withKnowledge = false) {
   void client.invalidateQueries({ queryKey: providersKey });
   void client.invalidateQueries({ queryKey: [...llmKey, 'models'] });
   void client.invalidateQueries({ queryKey: [...llmKey, 'usage'] });
+  // Pricing and model identity are resolved at query time, including for past runs.
+  void client.invalidateQueries({ queryKey: ['usage', 'dashboard'] });
+  void client.invalidateQueries({ queryKey: ['usage', 'runs'] });
   void client.invalidateQueries({ queryKey: [...llmKey, 'embedding'] });
   void client.invalidateQueries({ queryKey: [...llmKey, 'rerank'] });
   void client.invalidateQueries({ queryKey: ['assistant', 'models'] });

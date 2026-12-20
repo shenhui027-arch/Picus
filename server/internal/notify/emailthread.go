@@ -21,7 +21,7 @@ const emailRecipientLockKey = `hashtextextended('notify.email:' || lower($1::tex
 // Digests reserve a slot when queued. Ordinary mail reserves one before SMTP.
 // A retry reuses its own slot ($2); the scheduler has no delivery id and passes 0.
 const emailRecipientUsage = `SELECT count(*) FROM notify_deliveries
-	WHERE lower(recipient) = lower($1::text) AND event <> 'test'
+	WHERE lower(recipient) = lower($1::text) AND event NOT IN ('test', 'workflow')
 	AND ((status = 'sent' AND sent_at > statement_timestamp() - interval '1 hour')
 		OR (status IN ('pending', 'retrying') AND
 			(event = 'digest' OR (id <> $2 AND email_reserved_until > statement_timestamp()))))`

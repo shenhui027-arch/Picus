@@ -91,6 +91,7 @@
     "systemBadge": "系统"
   },
   "pricingStatus": {
+    "partial": "部分计价",
     "priced": "已计价",
     "unpriced": "未计价",
     "unmatched": "未匹配",

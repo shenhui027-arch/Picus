@@ -225,6 +225,37 @@ describe('TokenUsageTab & AiEfficacyTab rendering', () => {
     expect(html).toContain('缓存节省 ¥2.500');
   });
 
+  it('keeps separate currencies on partially priced models and marks a known zero on the run', async () => {
+    const costs = [
+      { currency: 'CNY', total_cost: 12.5, input_cost: 12.5, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: null },
+      { currency: 'USD', total_cost: 0, input_cost: 0, cache_read_cost: 0, cache_write_cost: 0, output_cost: 0, thinking_cost: 0, cache_savings: null },
+    ];
+    mockState.dashboard = {
+      ...baseDashboard, scope: 'self', costs_by_currency: costs,
+      by_model: [{
+        ...baseDashboard.totals, model: 'demo', model_id: null, pricing_status: 'partial',
+        currency: null, input_price_per_m: null, output_price_per_m: null, cost: null, costs_by_currency: costs,
+      }],
+    };
+    mockState.items = [{
+      id: 2, kind: 'chat', actor_type: 'human', username: 'demo', status: '', stop_reason: '',
+      title: 'Chat', model_name: 'demo', model_id: 2, started_at: '2026-12-01T00:00:00Z',
+      duration_ms: 500, steps: 1, tool_calls: 0, input_tokens: 20, output_tokens: 10,
+      cache_read_tokens: 0, cache_write_tokens: 0, thinking_tokens: 0, total_tokens: 30, cache_hit_ratio: null,
+      errors: 0, retries: 0, rate_limited: 0, cost: 0, currency: 'USD', pricing_status: 'partial', drill_url: null,
+    }];
+    const html = await renderWithI18n(
+      <TokenUsageTab
+        params={{ days: 14, tz: 'Asia/Shanghai', kind: '', model: '', user: '', includeSystem: false }}
+        metric="tokens" isAdmin={false} selectedDate="" sort="cost"
+        onSelectDate={vi.fn()} onSelectModel={vi.fn()} onSelectUser={vi.fn()} onSelectKind={vi.fn()} onChangeSort={vi.fn()}
+      />,
+    );
+    expect(mockState.bars[0].detail).toContain(`¥12.50 + $0.00 (${zhUsage.pricingStatus.partial})`);
+    const cells = [...html.matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(m => m[1].replace(/<[^>]*>/g, ''));
+    expect(cells.at(-3)).toBe(`$0.00${zhUsage.pricingStatus.partial}`);
+  });
+
   it('renders AI efficacy tab with observational MTTR note and RCA donut', async () => {
     const html = await renderWithI18n(<AiEfficacyTab days={14} tz="Asia/Shanghai" clampedFrom90={false} />);
     expect(html).toContain('观测相关性非因果');

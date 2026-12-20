@@ -106,7 +106,7 @@ export interface DashboardModelCost {
 export interface DashboardByModel {
   model: string;
   model_id: number | null;
-  pricing_status: 'priced' | 'unpriced' | 'unmatched' | 'ambiguous';
+  pricing_status: 'priced' | 'partial' | 'unpriced' | 'unmatched' | 'ambiguous';
   currency: string | null;
   input_price_per_m: number | null;
   output_price_per_m: number | null;
@@ -127,6 +127,7 @@ export interface DashboardByModel {
   p50_ms: number | null;
   p95_ms: number | null;
   cost: DashboardModelCost | null;
+  costs_by_currency?: CurrencyCost[];
 }
 
 export interface DashboardByUser {
@@ -233,7 +234,7 @@ export interface UsageRunItem {
   rate_limited: number;
   cost: number | null;
   currency: string | null;
-  pricing_status: string;
+  pricing_status: DashboardByModel['pricing_status'];
   drill_url: string | null;
   title: string;
 }

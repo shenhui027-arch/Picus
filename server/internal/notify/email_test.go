@@ -256,6 +256,39 @@ func TestDigestCannotSpendAnInFlightMailSlot(t *testing.T) {
 	})
 }
 
+func TestWorkflowMailDoesNotSpendAlertQuota(t *testing.T) {
+	smtp := newFakeSMTP(t)
+	channel := emailSetup(t, smtp, 1)
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := testService.SendTo(ctx, tx, Outgoing{
+		ChannelID: channel.ID, Title: "工作流日报", Text: "日报已生成", Actor: "admin", Origin: "workflow",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForBoth := func(event, status string) {
+		t.Helper()
+		waitFor(t, 10*time.Second, event+" "+status, func() bool {
+			var n int
+			return testPool.QueryRow(ctx, `SELECT count(DISTINCT recipient) FROM notify_deliveries
+				WHERE channel_id=$1 AND event=$2 AND status=$3`, channel.ID, event, status).Scan(&n) == nil && n == 2
+		})
+	}
+	waitForBoth("workflow", "sent")
+	commitChange(t, cycleIncident(t, "首封告警"))
+	waitForBoth("created", "sent")
+	commitChange(t, cycleIncident(t, "超限告警"))
+	waitForBoth("created", "held")
+	waitMails(t, smtp, 4) // two recipients × (one workflow + one alert)
+}
+
 // Past the hourly cap an email is held, and goes out later in one summary.
 func TestEmailRecipientCapAndDigest(t *testing.T) {
 	smtp := newFakeSMTP(t)

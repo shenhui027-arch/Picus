@@ -56,10 +56,10 @@ test_server() {
 
 # Scans every commit reachable from HEAD, so run the gate after committing. The scan reads history,
 # which lives in the primary checkout: a linked worktree's .git is only a pointer to it. The rules
-# are this checkout's .gitleaks.toml (the default rules, plus the test fixtures they may pass).
+# are this checkout's .gitleaks.toml and exact historical fixture fingerprints, even in a linked worktree.
 REPO=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-step secrets env MSYS_NO_PATHCONV=1 docker run --rm -v "$REPO:/repo" -v "$ROOT/.gitleaks.toml:/gitleaks.toml:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
-  -e 'GIT_CONFIG_VALUE_0=*' ghcr.io/gitleaks/gitleaks:v8.24.3 git --no-banner --config /gitleaks.toml --redact --log-opts="$(git rev-parse HEAD)" /repo
+step secrets env MSYS_NO_PATHCONV=1 docker run --rm -v "$REPO:/repo:ro" -v "$ROOT/.gitleaks.toml:/gitleaks.toml:ro" -v "$ROOT/.gitleaksignore:/.gitleaksignore:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
+  -e 'GIT_CONFIG_VALUE_0=*' ghcr.io/gitleaks/gitleaks:v8.24.3 git --no-banner --config /gitleaks.toml --gitleaks-ignore-path /.gitleaksignore --redact --log-opts="$(git rev-parse HEAD)" /repo
 # Two branches can each add a migration with the same version: git sees two files and no conflict,
 # and goose then refuses to start. So the versions here are checked together with those on master.
 check_migration_versions() {
