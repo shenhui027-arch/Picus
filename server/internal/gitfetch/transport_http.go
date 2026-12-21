@@ -142,13 +142,8 @@ func (f *Fetcher) upload(ctx context.Context, src Source, store storage.Storer, 
 	if err != nil {
 		return e.Received(), fetchError(src, e, err)
 	}
-	// Guard caps the response at StepBytes. Finish the transfer before opening
-	// a disk pack writer: go-git can leave tmp_pack files open on a short read.
-	pack, err := io.ReadAll(resp)
+	err = receivePack(store, resp)
 	err = errors.Join(err, resp.Close())
-	if err == nil {
-		err = packfile.UpdateObjectStorage(store, bytes.NewReader(pack))
-	}
 	if err != nil {
 		return e.Received(), fetchError(src, e, err)
 	}
@@ -172,6 +167,27 @@ func (f *Fetcher) upload(ctx context.Context, src Source, store storage.Storer, 
 	}
 	plumbing.HashesSort(shallow)
 	return e.Received(), store.SetShallow(shallow)
+}
+
+// The transport bounds the response by StepBytes. go-git's filesystem writer
+// leaves tmp_pack handles open on an indexing error. Parse the bounded bytes
+// before opening that writer, including when a short transfer ends with EOF.
+func receivePack(store storage.Storer, src io.Reader) error {
+	if _, disk := store.(*filesystem.Storage); !disk {
+		return packfile.UpdateObjectStorage(store, src)
+	}
+	pack, err := io.ReadAll(src)
+	if err != nil {
+		return err
+	}
+	parser, err := packfile.NewParser(packfile.NewScanner(bytes.NewReader(pack)))
+	if err != nil {
+		return err
+	}
+	if _, err := parser.Parse(); err != nil {
+		return err
+	}
+	return packfile.UpdateObjectStorage(store, bytes.NewReader(pack))
 }
 
 type redactedError struct {
