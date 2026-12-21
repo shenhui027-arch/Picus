@@ -531,3 +531,42 @@ func TestNonAdminUsageFilterIsolation(t *testing.T) {
 		t.Fatalf("cmpWhere did not isolate user_id: %q args=%v", cmpWhere, cmpArgs)
 	}
 }
+
+func TestBuildDashboardReport(t *testing.T) {
+	f := usageFilter{days: 2, tz: "UTC", scope: "all", includeSystem: true}
+	data := dashboardData{
+		priceIdx: buildModelPriceIndex([]Model{
+			{ID: 1, Name: "m", PriceCurrency: str("USD"), InputPricePerM: f64(2)},
+		}),
+		totals:     dashboardTotals{TotalTokens: 1_500_000},
+		prevTotals: dashboardTotals{TotalTokens: 900},
+		daily:      []dashboardDailyPoint{{Date: "2026-03-01"}, {Date: "2026-03-02", TotalTokens: 1_500_000}},
+		costSlices: []costSliceRow{
+			{dayIdx: 1, kind: "chat", userKey: "alice", modelName: "m", uncachedIn: 1_000_000, nonThinkOut: 500_000},
+		},
+		kinds:  []kindRowData{{row: dashboardByKind{Kind: "chat", Input: 1_000_000, Output: 500_000}}},
+		models: []modelRowData{{row: dashboardByModel{Model: "m", TotalTokens: 1_500_000, Runs: 2}}},
+		users:  []userRowData{{row: dashboardByUser{Key: "alice", TotalTokens: 1_500_000, Runs: 2}}},
+	}
+	d := buildDashboardReport(f, data)
+	if d.Scope != f.scope || !d.IncludeSystem || d.Days != 2 || d.TZ != f.tz || d.Totals != data.totals || d.PrevTotals != data.prevTotals {
+		t.Fatalf("wrong window or scope: %+v", d)
+	}
+	if len(d.Daily) != 2 || d.Daily[0].Date != "2026-03-01" || d.Daily[0].CostsByCurrency == nil || len(d.Daily[0].CostsByCurrency) != 0 {
+		t.Fatalf("empty day missing: %+v", d.Daily)
+	}
+	if len(d.ByKind) != 1 || len(d.ByUser) != 1 || len(d.ByModel) != 1 || d.ByModel[0].PricingStatus != "partial" ||
+		d.PricingCoverage.PricedTokens != 1_000_000 || d.PricingCoverage.UnpricedTokens != 500_000 {
+		t.Fatalf("missing dimensions or incorrect coverage: %+v", d)
+	}
+	for _, costs := range [][]CurrencyCost{d.CostsByCurrency, d.Daily[1].CostsByCurrency, d.ByKind[0].CostsByCurrency, d.ByUser[0].CostsByCurrency, d.ByModel[0].CostsByCurrency} {
+		if len(costs) != 1 || costs[0].Currency != "USD" || costs[0].TotalCost != 2 {
+			t.Fatalf("wrong subtotal: %+v", costs)
+		}
+	}
+	if len(d.ScatterUsers) != 1 || d.ScatterUsers[0].AvgTokensPerRun != 750_000 ||
+		len(d.ScatterModels) != 1 || d.ScatterModels[0].AvgTokensPerRun != 750_000 ||
+		len(d.Sankey.Links) != 3 || d.Sankey.Links[0].Value != 1_500_000 {
+		t.Fatalf("unexpected scatter or token flows: %+v %+v %+v", d.ScatterUsers, d.ScatterModels, d.Sankey)
+	}
+}
