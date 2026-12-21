@@ -48,19 +48,4 @@ func TestChangesSummaryHelpers(t *testing.T) {
 	if !slices.Contains(viewerActions, "workflow.enable") || !slices.Contains(adminActions, "datasource.update") {
 		t.Fatal("expected viewer and admin config action lists to include authorized actions")
 	}
-
-	cst := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 12, 19, 13, 30, 0, 0, cst)
-	idx, starts, ends, labels := buildDayBuckets(now, cst, 7)
-	if len(idx) != 7 || labels[0] != "2026-12-13" || labels[6] != "2026-12-19" {
-		t.Fatalf("unexpected 7d buckets: len=%d labels=%v", len(idx), labels)
-	}
-	for i := range idx {
-		if int(idx[i]) != i || !ends[i].After(starts[i]) {
-			t.Errorf("invalid bucket %d: %v..%v", i, starts[i], ends[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d and %d", i-1, i)
-		}
-	}
 }

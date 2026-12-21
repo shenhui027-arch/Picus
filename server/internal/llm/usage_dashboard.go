@@ -14,6 +14,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/timeutil"
 )
 
 const (
@@ -788,7 +789,7 @@ func (s *Service) queryWindowTotals(ctx context.Context, start, end time.Time, f
 }
 
 func (s *Service) usageDashboard(ctx context.Context, now time.Time, f usageFilter) (dashboardReport, error) {
-	idx, starts, ends, labels := buildDayBuckets(now, f.loc, f.days)
+	idx, starts, ends, labels := timeutil.DayBuckets(now, f.loc, f.days)
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 	prevStart := windowStart.AddDate(0, 0, -f.days)
 
@@ -1607,7 +1608,7 @@ func buildHourBuckets(now time.Time, loc *time.Location, days int) (dows, hours 
 	if loc == nil {
 		loc = time.UTC
 	}
-	_, dayStarts, dayEnds, _ := buildDayBuckets(now, loc, days)
+	_, dayStarts, dayEnds, _ := timeutil.DayBuckets(now, loc, days)
 	total := days * 24
 	dows = make([]int32, 0, total)
 	hours = make([]int32, 0, total)
@@ -1794,7 +1795,7 @@ func (s *Service) getUsageRunsHandler(w http.ResponseWriter, r *http.Request, us
 }
 
 func (s *Service) usageRuns(ctx context.Context, now time.Time, f usageFilter, viewerUserID int64, sortBy string, limit, offset int) (usageRunsResponse, error) {
-	_, starts, ends, _ := buildDayBuckets(now, f.loc, f.days)
+	_, starts, ends, _ := timeutil.DayBuckets(now, f.loc, f.days)
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 	if f.date != "" {
 		dayStart, err := time.ParseInLocation("2006-01-02", f.date, f.loc)

@@ -7,6 +7,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/timeutil"
 )
 
 const (
@@ -59,29 +60,6 @@ func parseAuditSummaryRange(raw string) (string, bool) {
 	}
 }
 
-// buildDayBuckets returns contiguous local calendar day boundaries ending on the day of now.
-// Passing explicit timestamptz boundaries avoids passing Go's "Local" zone name to Postgres.
-func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
-	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
-	idx = make([]int32, days)
-	starts = make([]time.Time, days)
-	ends = make([]time.Time, days)
-	labels = make([]string, days)
-	for i := range days {
-		start := todayStart.AddDate(0, 0, -(days-1)+i)
-		end := start.AddDate(0, 0, 1)
-		idx[i] = int32(i)
-		starts[i] = start
-		ends[i] = end
-		labels[i] = start.Format("2006-01-02")
-	}
-	return idx, starts, ends, labels
-}
-
 func buildAuditBuckets(now time.Time, loc *time.Location, rng string) (unit string, defs []auditBucketDef) {
 	if loc == nil {
 		loc = time.UTC
@@ -108,14 +86,14 @@ func buildAuditBuckets(now time.Time, loc *time.Location, rng string) (unit stri
 		}
 		return "1h", defs
 	case "30d":
-		_, starts, ends, labels := buildDayBuckets(now, loc, 30)
+		_, starts, ends, labels := timeutil.DayBuckets(now, loc, 30)
 		defs = make([]auditBucketDef, len(labels))
 		for i := range labels {
 			defs[i] = auditBucketDef{label: labels[i], start: starts[i], end: ends[i]}
 		}
 		return "day", defs
 	default: // "7d"
-		_, starts, ends, labels := buildDayBuckets(now, loc, 7)
+		_, starts, ends, labels := timeutil.DayBuckets(now, loc, 7)
 		defs = make([]auditBucketDef, len(labels))
 		for i := range labels {
 			defs[i] = auditBucketDef{label: labels[i], start: starts[i], end: ends[i]}

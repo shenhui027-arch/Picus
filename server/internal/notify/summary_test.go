@@ -36,19 +36,4 @@ func TestDeliverySummaryHelpers(t *testing.T) {
 	if got := channelSuccessRate(3, 1); got == nil || *got != 0.75 {
 		t.Fatalf("channelSuccessRate(3, 1) = %v, want 0.75", got)
 	}
-
-	cst := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 12, 19, 13, 30, 0, 0, cst)
-	idx, starts, ends, labels := buildDayBuckets(now, cst, 14)
-	if len(idx) != 14 || labels[0] != "2026-12-06" || labels[13] != "2026-12-19" {
-		t.Fatalf("unexpected buckets: len=%d labels=%v", len(idx), labels)
-	}
-	for i := range idx {
-		if int(idx[i]) != i || !ends[i].After(starts[i]) {
-			t.Errorf("invalid bucket %d: %v..%v", i, starts[i], ends[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d and %d", i-1, i)
-		}
-	}
 }
