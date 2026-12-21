@@ -10,8 +10,8 @@ import (
 // Exercise the two decoding modes of detail (float64) and publication (UseNumber).
 func TestBlockEditsAreAtomicAndKeepOnlyFrozenValues(t *testing.T) {
 	const frozen = `{"blocks":[
-{"type":"chart","key":"latency","state":"ok","width":"half","refs":["E4"],"takeaway":"old scope","subject":{"object":"catalog","window":"all"},"data":{"kind":"line","annotations":[{}],"series":[{"label":"p95","points":[[1000,8],[2000,10]]},{"label":"p99","points":[[1000,11],[2000,null],[3000,18]]}]}},
-{"type":"table","key":"slow","state":"ok","width":"half","refs":["E7"],"data":{"columns":[{"key":"duration"}],"rows":[{"duration":2},{"duration":null},{"duration":10}]}}
+{"type":"chart","key":"latency","state":"ok","width":"half","refs":["E4"],"takeaway":"old scope","subject":{"object":"catalog","window":"all"},"data":{"kind":"line","binding":{"tool":"query_promql","ref":"E4","start":1,"end":3},"annotations":[{}],"series":[{"label":"p95","points":[[1000,8],[2000,10]]},{"label":"p99","labels":{"picus_identity":"line-2"},"original_points":[[1000,11000],[2000,null],[3000,18000]],"points":[[1000,11],[2000,null],[3000,18]]}]}},
+{"type":"table","key":"slow","state":"ok","width":"half","refs":["E7"],"data":{"columns":[{"key":"duration"}],"rows":[{"duration":2},{"duration":null},{"duration":10},{"duration":2}],"binding":{"ref":"E7","row_keys":["first","missing","highest","tied"],"inputs":4}}}
 ]}`
 	encoded := func(s Snapshot) string {
 		raw, err := json.Marshal(s)
@@ -39,7 +39,7 @@ func TestBlockEditsAreAtomicAndKeepOnlyFrozenValues(t *testing.T) {
 			return out
 		}
 		for _, invalid := range []string{
-			`[{"key":"slow","title":"OK"},{"key":"latency","series":[99]}]`,
+			`[{"key":"slow","title":"OK","sort":{"field":"duration"}},{"key":"latency","series":[99]}]`,
 			`[{"key":"latency","series":[]}]`,
 			`[{"key":"latency","series":[1,1]}]`,
 			`[{"key":"latency","kind":"pie"}]`,
@@ -67,13 +67,61 @@ func TestBlockEditsAreAtomicAndKeepOnlyFrozenValues(t *testing.T) {
 		if chart.Key != "latency" || data["kind"] != "area" || chart.Takeaway != "" || chart.Refs[0] != "E4" || chart.Width != "full" || data["annotations"] != nil || data["window"] == nil {
 			t.Fatal(encoded(s))
 		}
+		source, _ := json.Marshal(data["binding"])
+		if string(source) != `{"end":3,"ref":"E4","start":1,"tool":"query_promql"}` {
+			t.Errorf("a display window changed the source query: %s", source)
+		}
 		lines, _ := json.Marshal(data["series"])
-		if string(lines) != `[{"label":"p99","points":[[1000,11],[2000,null]]}]` {
-			t.Fatal(string(lines))
+		if string(lines) != `[{"label":"p99","labels":{"picus_identity":"line-2"},"original_points":[[1000,11000],[2000,null]],"points":[[1000,11],[2000,null]]}]` {
+			t.Errorf("projected series: %s", lines)
 		}
 		rows, _ := json.Marshal(record(table.Data)["rows"])
-		if table.Title != "慢请求" || string(rows) != `[{"duration":10},{"duration":2},{"duration":null}]` {
-			t.Fatal(string(rows))
+		binding, _ := json.Marshal(record(table.Data)["binding"])
+		if table.Title != "慢请求" || string(rows) != `[{"duration":10},{"duration":2},{"duration":2},{"duration":null}]` ||
+			string(binding) != `{"inputs":4,"ref":"E7","row_keys":["highest","first","tied","missing"]}` {
+			t.Errorf("sorted rows: %s, binding: %s", rows, binding)
+		}
+		// Even a consumer mutating the new projection cannot overwrite the pinned version.
+		line := record(list(data["series"])[0])
+		record(data["binding"])["ref"] = "changed"
+		record(line["labels"])["picus_identity"] = "changed"
+		list(list(line["points"])[0])[1] = 0
+		list(list(line["original_points"])[0])[1] = 0
+		record(list(record(table.Data)["rows"])[0])["duration"] = 0
+		list(record(record(table.Data)["binding"])["row_keys"])[0] = "changed"
+		if initial != encoded(old) {
+			t.Fatal("projected rows, evidence keys or samples share writes with the base publication")
+		}
+	}
+}
+
+func TestBlockEditsRejectAmbiguousFrozenData(t *testing.T) {
+	from, to := int64(1000), int64(1000)
+	sortRows := BlockEdit{Sort: &EditSort{Field: "n"}}
+	crop := BlockEdit{Window: &EditWindow{FromMS: &from, ToMS: &to}}
+	for _, tc := range []struct {
+		kind string
+		data string
+		edit BlockEdit
+	}{
+		{"table", `{"columns":[{"key":"n"}],"rows":[null,{"n":1}]}`, sortRows},
+		{"table", `{"columns":[{"key":"n"}],"rows":[{"n":2},{"n":1}],"binding":{"row_keys":["a"]}}`, sortRows},
+		{"table", `{"columns":[{"key":"n"}],"rows":[{"n":2},{"n":1}],"binding":{"row_keys":["a","a"]}}`, sortRows},
+		{"chart", `{"kind":"line","series":[{"points":[[1000,1]]},{"points":[[1000,2]]}],"binding":{"row_keys":["a","b"]}}`, BlockEdit{Series: []int{1}}},
+		{"chart", `{"kind":"line","series":[{"points":[[1000,1],[2000,2]]}],"binding":{"aggregate":"avg","denominator":2}}`, crop},
+		{"chart", `{"kind":"line","series":[{"points":[[1000,1],[2000,2]],"original_points":[[1000,1000],[3000,3000]]}]}`, crop},
+	} {
+		var data map[string]any
+		if err := json.Unmarshal([]byte(tc.data), &data); err != nil {
+			t.Fatal(err)
+		}
+		tc.edit.Key = "block"
+		s := Snapshot{Blocks: []ResolvedBlock{{Key: "block", Type: tc.kind, State: "ok", Data: data}}}
+		before, _ := json.Marshal(s)
+		err := ApplyBlockEdits(&s, []BlockEdit{tc.edit}, "en")
+		after, _ := json.Marshal(s)
+		if !errors.Is(err, errInvalidEdit) || !bytes.Equal(before, after) {
+			t.Errorf("ambiguous projection accepted or leaked: %s, %v", tc.data, err)
 		}
 	}
 }
