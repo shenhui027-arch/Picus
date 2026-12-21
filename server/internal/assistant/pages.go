@@ -45,6 +45,11 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 		}
 		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
 		if d.PageID != 0 {
+			for _, selected := range t.user.references {
+				if selected.Ref.Report != nil {
+					return pages.Receipt{}, []pages.Issue{{At: "page_id", Code: "schema_invalid", Hint: "报告追问仅提供候选说明，不能直接修订已有报告。请在对话中给出建议，由用户核对后采纳。"}}, nil
+				}
+			}
 			var editable bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+conversationPublishedPages+` AND p.id = $3)`,
 				t.conversation.ID, user.ID, d.PageID).Scan(&editable); err != nil {

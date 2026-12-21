@@ -330,7 +330,7 @@ const INLINED_PROPS = [
   'stroke-linejoin',
 ];
 
-function copyComputedStylesRecursive(live: Element, target: Element): void {
+export function copyComputedStylesRecursive(live: Element, target: Element): void {
   const cs = window.getComputedStyle(live);
   if (target instanceof HTMLElement || target instanceof SVGElement) {
     for (const prop of INLINED_PROPS) {

@@ -1,4 +1,4 @@
-import { useChartMark } from '../../../../packages/ui/src/chartSelection.js';
+import { useChartMark, useChartPick } from '../../../../packages/ui/src/chartSelection.js';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -791,6 +791,9 @@ export function TableBlock({
   const siteTz = useTimezone();
   const effectiveTz = resolveEffectiveTz(exportMeta?.timezone, timezone, siteTz);
   const [expanded, setExpanded] = useState(false);
+  const origin = !staticMode && blockKey && exportMeta?.reportId && exportMeta.version
+    ? { id: exportMeta.reportId, version: exportMeta.version, key: blockKey } : undefined;
+  const pick = useChartPick('report:' + origin?.id + ':' + blockKey + ':' + origin?.version);
   const columns = data.columns ?? [];
   const rows = data.rows ?? [];
   if (columns.length === 0 || rows.length === 0) {
@@ -950,7 +953,15 @@ export function TableBlock({
           </THead>
           <TBody className="border-b border-line-strong">
             {visibleRows.map((row, rowIdx) => (
-              <Tr key={rowIdx} className="border-t border-line first:border-t-0">
+              <Tr key={rowIdx} className="border-t border-line first:border-t-0"
+                selected={origin && pick.enabled ? pick.items.some(item => item.slice?.rows.includes(rowIdx)) : undefined}
+                onClick={origin && pick.enabled ? event => {
+                  if (window.getSelection()?.toString()) return;
+                  const label = event.currentTarget.closest('[data-block-key]')?.getAttribute('aria-label') || origin.key;
+                  pick.select({ key: 'row:' + rowIdx, origin, slice: { field: 'rows', rows: [rowIdx] },
+                    label, detail: '#' + (rowIdx + 1) + ' · ' + event.currentTarget.innerText.trim().slice(0, 100) }, event.shiftKey);
+                } : undefined}
+              >
                 {columns.map(col => {
                   const val = row[col.key];
                   const isNumeric = numericCols.has(col.key);

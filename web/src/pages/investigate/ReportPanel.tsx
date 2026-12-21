@@ -777,6 +777,12 @@ function ReportView({
     return {
       sources,
       investigation: true,
+      // Use the version of the displayed snapshot, not the incident / investigation ID.
+      exportMeta: pageQuery.detail ? {
+        reportId: pageQuery.detail.id, version: pageQuery.detail.version,
+        reportTitle: pageQuery.detail.title, object: pageQuery.detail.object,
+        timezone: pageQuery.detail.snapshot.timezone,
+      } : undefined,
       timezone: pageQuery.detail?.snapshot.timezone,
       onInspectRef: (ref: string) => {
         if (evidenceByRef.has(ref)) setHighlightedRef({ ref });

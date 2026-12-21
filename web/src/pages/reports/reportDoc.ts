@@ -1,3 +1,4 @@
+import { blockQuality } from './exportPlan';
 import {
   chartWindow,
   dateParts,
@@ -1108,6 +1109,14 @@ export function buildReportDoc(
     });
   }
   for (const b of localizedBlocks) {
+    const quality = blockQuality(b);
+    if (quality.state === 'missing' || quality.partial) {
+      appendixCItems.push({
+        id: 'C-' + (appendixCItems.length + 1),
+        title: t.tr(quality.state === 'missing' ? 'blocks.missingData' : 'export.partialData'),
+        body: [b.title || t.tr('blocks.defaultTitle.' + b.type), ...(b.refs ?? [])].join(' · '),
+      });
+    }
     if (b.truncated) {
       appendixCItems.push({
         id: `C-${appendixCItems.length + 1}`,

@@ -1,3 +1,4 @@
+import { ReportRevision } from './ReportRevision';
 import { SurfaceHost } from '../../genui/host';
 import { consoleViews } from '../../app/genui/views';
 import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, Quote, RotateCcw, TriangleAlert } from 'lucide-react';
@@ -97,6 +98,15 @@ function ActionBubble({ content }: { content: string }) {
 
 function SelectionSource({ source, timezone }: { source: SelectionRef; timezone?: string }) {
   const { t } = useTranslation('assistant');
+  if (source.kind === 'report') {
+    const { id, version, key } = source.report;
+    return <a className="max-w-full truncate text-xs leading-5 text-accent-fg hover:underline"
+      href={'/reports/' + id + '/v/' + version + '?block=' + encodeURIComponent(key)}>
+      {t('followup.report', { id, version })} · {key}
+      {source.from_ms != null && source.to_ms != null ? ' · ' + formatClock(source.from_ms, timezone, true) + ' – ' + formatClock(source.to_ms, timezone, true)
+        : source.rows?.length ? ' · ' + t('followup.rowCount', { count: source.rows.length }) : ''}
+    </a>;
+  }
   if (source.kind === 'page') {
     const { label, scope, captured_ms } = source.page;
     return (
@@ -171,7 +181,7 @@ const UserMessage = memo(function UserMessage({ message, timezone, onSelect }: {
     <div className="assistant-user">
       {sources.length > 0 && (
         <div className="flex max-h-24 max-w-[85%] flex-col items-end overflow-y-auto overscroll-contain [scrollbar-width:thin] [&>span]:shrink-0">
-          {sources.map((source, i) => <SelectionSource key={source.kind === 'page' ? 'page:' + i : followupKey(source)} source={source} timezone={timezone} />)}
+          {sources.map((source, i) => <SelectionSource key={source.kind === 'page' || source.kind === 'report' ? source.kind + i : followupKey(source)} source={source} timezone={timezone} />)}
         </div>
       )}
       {isAction ? (
@@ -240,7 +250,7 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, reportRefs, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
@@ -256,6 +266,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   conversationByRef: Map<string, Step>;
   onConvertMessage?: (messageId: number) => void;
   previousUserPrompt?: string;
+  reportRefs?: SelectionRef[];
   onReusePrompt?: (prompt: string) => void;
 }) {
   const { t } = useTranslation('assistant');
@@ -310,6 +321,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             )}
           </div>
         )}
+        {message.status === 'complete' && message.content.trim() && reportRefs?.map(item => item.kind === 'report' &&
+          <ReportRevision key={JSON.stringify(item.report)} target={item.report} reply={reportRefs.length === 1 ? message.content : ''} />)}
         {pages.length > 0 && <PageArtifactList pages={pages} />}
         {notices.map((notice, index) => (
           <p key={index} className="ui-reveal m-0 text-xs text-dim">
@@ -460,10 +473,14 @@ export function MessageList({
       {shownMessages.map(({ message, key }, index) => {
         const select = conversationId && message.id !== liveId && message.status === 'complete'
           && Number.isSafeInteger(message.id) && message.id > 0 ? onSelect : undefined;
+        let reportRefs: SelectionRef[] | undefined;
         let previousUserPrompt: string | undefined;
         if (message.role === 'assistant') {
           for (let i = index - 1; i >= 0; i -= 1) {
             if (shownMessages[i].message.role === 'user') {
+              reportRefs = shownMessages[i].message.selections?.filter((item, idx, all) =>
+                item.kind === 'report' && all.findIndex(other => other.kind === 'report' &&
+                  JSON.stringify(other.report) === JSON.stringify(item.report)) === idx);
               previousUserPrompt = shownMessages[i].message.content;
               break;
             }
@@ -493,6 +510,7 @@ export function MessageList({
                   feedback={feedbackOf.get(message.id) ?? null}
                   conversationByRef={conversationByRef}
                   onConvertMessage={onConvertMessage}
+                  reportRefs={reportRefs}
                   previousUserPrompt={previousUserPrompt}
                   onReusePrompt={onReusePrompt}
                 />

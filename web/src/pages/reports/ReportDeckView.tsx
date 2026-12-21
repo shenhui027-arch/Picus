@@ -382,7 +382,7 @@ function DeckFigureCanvas({
       : undefined;
 
   return (
-    <div className={cx('report-deck-figure-canvas', hideLegend && 'is-legend-hidden')}>
+    <div data-figure-key={block.key} className={cx('report-deck-figure-canvas', hideLegend && 'is-legend-hidden')}>
       {block.type === 'chart' && chartData && (
         <ChartBlock
           data={chartData}

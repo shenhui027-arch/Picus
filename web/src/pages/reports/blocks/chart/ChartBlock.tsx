@@ -125,7 +125,7 @@ function ChartContent({
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
   const { eventLinks, selectedEvent, reading, staticMode, exportMeta } = usePageRenderContext();
   const instance = useId();
-  const pick = useChartPick('report:' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
+  const pick = useChartPick('report:' + (exportMeta?.reportId ?? '') + ':' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
   const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
   const timeline = linkedEvent ?? events[0]?.[0];
@@ -243,8 +243,11 @@ function ChartContent({
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;
   // The assistant owns its original selections and message references, including in read-only mode.
-  const selection = pickable && pick.enabled && !staticMode && !showTable && !timeSelection && !scatterSelection && !onMark
+  const origin = blockKey && exportMeta?.reportId && exportMeta.version
+    ? { id: exportMeta.reportId, version: exportMeta.version, key: blockKey } : undefined;
+  const selection = (pickable || origin) && pick.enabled && !staticMode && !showTable && !timeSelection && !scatterSelection && !onMark
     ? reportSelection(data, pick, {
+        origin,
         title: () => reportTitle(hostRef.current, kindLabel, exportMeta?.object),
         timezone, resolveSliceLabel, compiled, visuals: lineVisuals, hidden: hiddenSeries,
       })

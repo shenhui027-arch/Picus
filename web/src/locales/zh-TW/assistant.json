@@ -50,7 +50,19 @@
     "toBottom": "回到底部",
     "disclaimer": "由模型生成，結論需人工確認。"
   },
+  "revision": {
+    "review": "核對區塊說明",
+    "before": "原說明",
+    "proposal": "候選說明，可編輯",
+    "limit": "僅更新這段說明，保留資料與證據。請使用單行純文本，不含引用標記",
+    "apply": "確認並儲存新版",
+    "diff": "檢視 v{{version}} 差異",
+    "private": "僅可修訂本人有完整權限的私有會話報告。",
+    "conflict": "版本已變化，檢視最新報告",
+    "failed": "無法儲存，請核對權限和說明內容。"
+  },
   "followup": {
+    "report": "報告 #{{id}} · v{{version}}",
     "page": "頁面選區 · 未複核",
     "undo": "撤銷上次選取操作",
     "clear": "清空引用（{{count}}）",

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileCode, FileText, Printer, Ruler } from 'lucide-react';
+import { ArrowLeft, FileCode, FileText, Presentation, Printer, Ruler } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
@@ -7,7 +7,8 @@ import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { describeError, type useVersionExport } from './api';
+import { exportPlan, sameProjection } from './exportPlan';
+import { describeError, fetchVersionExport, type useVersionExport } from './api';
 import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import './print.css';
@@ -17,7 +18,7 @@ import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
 import { resolveExportTimezone } from './format';
-import { buildVersionExportDoc } from './reportDoc';
+import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { PageDetail } from './types';
@@ -62,6 +63,7 @@ export function ReportPrintView({
   const { t: tDoc } = useTranslation('reports', { i18n: docI18n ?? undefined });
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [downloadingWord, setDownloadingWord] = useState(false);
   const [prerenderedCharts, setPrerenderedCharts] = useState<Map<string, PrerenderedChart> | undefined>(undefined);
   const [renderingCharts, setRenderingCharts] = useState(false);
@@ -159,6 +161,39 @@ export function ReportPrintView({
       cancelled = true;
     };
   }, [deckChartSizing, docI18n, docLabels.resolveLabel, docLabels.resolveSliceLabel, effectiveTz, exportData, exportDoc, lang, layout, tDoc]);
+
+  const plan = useMemo(() => exportData && exportPlan(exportData), [exportData]);
+  async function output(format: 'pptx' | 'print' | 'html' | 'word') {
+    const stage = stageRef.current;
+    if (!exportData || !exportDoc || !stage || preparing) return;
+    setPreparing(true);
+    try {
+      const current = await fetchVersionExport(pageId, version);
+      if (!sameProjection(exportData, current)) {
+        await exportQuery.refetch();
+        toast({ title: t('export.changed'), tone: 'bad' });
+        return;
+      }
+      if (!stage.isConnected) return;
+      if (format === 'html') return await handleDownloadHtml();
+      if (format === 'word') return await handleDownloadWord();
+      await document.fonts.ready;
+      if (format === 'print') return window.print();
+      const { buildPptx } = await import('./reportPptx');
+      if (!stage.isConnected) return;
+      const result = await buildPptx(stage, current, effectiveTz || 'UTC');
+      const link = document.createElement('a');
+      link.download = formatExportFileName(exportDoc, 'pptx');
+      link.href = URL.createObjectURL(result.blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      toast({ title: t('export.pptxDone', { native: result.native, images: result.images }), tone: 'ok' });
+    } catch (err) {
+      toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
+    } finally {
+      setPreparing(false);
+    }
+  }
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
@@ -268,6 +303,9 @@ export function ReportPrintView({
 
           {!hasError && (
             <div className="flex flex-wrap items-center gap-2">
+              {!!plan?.affected.length && <Tooltip content={plan.affected.map(b => b.key).join(' · ')}>
+                <span tabIndex={0} className="text-xs text-warn">{t('export.affected', { count: plan.affected.length })}</span>
+              </Tooltip>}
               {layoutIssues.length > 0 && (
                 <Tooltip
                   content={
@@ -288,17 +326,24 @@ export function ReportPrintView({
               <Segmented
                 label={t('export.layoutLabel')}
                 value={layout}
-                onChange={setLayout}
+                onChange={next => { if (!preparing) setLayout(next); }}
                 options={[
                   { value: 'document', label: t('export.layoutDocument') },
                   { value: 'slides', label: t('export.layoutSlides') },
                 ]}
               />
+              {layout === 'slides' && <Tooltip content={t('export.pptxHint')}>
+                <Button variant="secondary" disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
+                  onClick={() => void output('pptx')}>
+                  {preparing ? <Spinner size={12} /> : <Presentation size={13} aria-hidden />}
+                  <span>PPTX</span>
+                </Button>
+              </Tooltip>}
               <Tooltip content={t('export.wordHint')}>
                 <Button
                   variant="secondary"
-                  disabled={!exportQuery.data || downloadingWord}
-                  onClick={() => void handleDownloadWord()}
+                  disabled={preparing || !exportQuery.data || downloadingWord}
+                  onClick={() => void output('word')}
                 >
                   {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
                   <span>{t('export.word')}</span>
@@ -307,8 +352,8 @@ export function ReportPrintView({
               <Tooltip content={t('export.htmlLightHint')}>
                 <Button
                   variant="secondary"
-                  disabled={!exportQuery.data || downloadingHtml}
-                  onClick={() => void handleDownloadHtml()}
+                  disabled={preparing || !exportQuery.data || downloadingHtml}
+                  onClick={() => void output('html')}
                 >
                   {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
                   <span>{t('export.html')}</span>
@@ -317,8 +362,8 @@ export function ReportPrintView({
               <Tooltip content={t('export.printHint')}>
                 <Button
                   variant="primary"
-                  disabled={!exportQuery.data || renderingCharts}
-                  onClick={() => window.print()}
+                  disabled={preparing || !exportQuery.data || renderingCharts}
+                  onClick={() => void output('print')}
                 >
                   {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
                   <span>{t('export.printAction')}</span>

@@ -1,0 +1,45 @@
+import { expect, it } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
+import PptxGenJS from 'pptxgenjs';
+import { addOfficeChart } from './reportPptx';
+import { editableChart, exportPlan, sameProjection } from './exportPlan';
+import type { ResolvedBlock, VersionExport } from './types';
+
+const block: ResolvedBlock = {
+  key: 'requests', title: 'Requests', type: 'chart', width: 'full', state: 'ok',
+  data: { kind: 'bar', unit: 'req/s', categories: [{ label: 'api', value: 32.07 }, { label: 'web', value: 0 }],
+    explore_url: 'https://example.invalid/forbidden' },
+};
+const report: VersionExport = {
+  id: 7, version: 2, exported_at: '2026-11-25T02:00:00Z', timezone: 'Asia/Taipei', language: 'en', status: 'done',
+  snapshot: { header: { title: 'Checkout' }, blocks: [block], sources: [] },
+};
+
+it('writes editable Office charts and an independent workbook with only plotted values', async () => {
+  const chart = editableChart(block, report.timezone)!;
+  const ppt = new PptxGenJS();
+  addOfficeChart(ppt, ppt.addSlide(), chart, { x: 1, y: 1, w: 8, h: 4 });
+  const blob = await ppt.write({ outputType: 'blob' }) as Blob;
+  const parts = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  const xlsx = unzipSync(parts['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx']);
+  expect(strFromU8(parts['ppt/charts/chart1.xml'])).toContain('<c:v>32.07</c:v>');
+  const sheet = strFromU8(xlsx['xl/worksheets/sheet1.xml']);
+  expect(sheet).toContain('<v>32.07</v>');
+  expect(sheet).toContain('<v>0</v>');
+  expect(Object.values({ ...parts, ...xlsx }).some(v => strFromU8(v).includes('example.invalid'))).toBe(false);
+});
+
+it('preserves partial coverage, nulls and unequal spacing by declining native conversion', () => {
+  const line = (points: unknown[], partial = false) => ({ ...block, data: {
+    kind: 'line', series: [{ label: 'api', points, coverage: { partial } }],
+  } });
+  const points = [[0, 0], [60000, 3], [120000, 1]];
+  expect(editableChart(line(points), 'UTC')?.data[0].values).toEqual([0, 3, 1]);
+  expect(editableChart(line([...points, [240000, 4]]), 'UTC')).toBeUndefined();
+  expect(editableChart(line([...points, [180000, null]]), 'UTC')).toBeUndefined();
+  const incomplete = line(points, true);
+  expect(editableChart(incomplete, 'UTC')).toBeUndefined();
+  expect(exportPlan({ ...report, snapshot: { ...report.snapshot, blocks: [incomplete] } }).affected).toHaveLength(1);
+  expect(sameProjection(report, { ...report, exported_at: '' })).toBe(true);
+  expect(sameProjection(report, { ...report, snapshot: { ...report.snapshot, blocks: [] } })).toBe(false);
+});

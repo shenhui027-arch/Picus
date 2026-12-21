@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 export type ChartItem = {
+  /** A pinned document can resolve selections from coordinates instead of browser samples. */
+  origin?: { id: number; version: number; key: string };
+  slice?: { field: 'rows' | 'marks' | 'series'; rows: number[] };
   key: string;
   label: string;
   detail: string;

@@ -626,6 +626,11 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 	if err := add(tx, &t); err != nil {
 		return t, err
 	}
+	if err := resolveReportSelections(t.user.references, func(id, version int64) (pages.BlockLookup, error) {
+		return pages.ReadBlockLookup(ctx, tx, user, id, version)
+	}); err != nil {
+		return t, err
+	}
 	if t.assistant, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, status, model_name) VALUES ($1, 'assistant', 'streaming', $2)
 		RETURNING `+messageColumns, id, modelName)); err != nil {
 		return t, err

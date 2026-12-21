@@ -4,13 +4,13 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChartSelectionProvider, type ChartControls } from '../../../packages/ui/src/chartSelection.js';
 import { askAboutTrends, capturePageSelection } from '../../lib/assistantDock';
-import { exceedsSelectionBudget, maxFollowups, pageAttachment } from '../../genui/selection';
+import { exceedsSelectionBudget, maxFollowups, chartAttachment } from '../../genui/selection';
 import { Button } from '../Button';
 import { IconButton } from '../IconButton';
 import { Tooltip } from '../Tooltip';
 
 function SelectionBar({ entries, clear, undo, canUndo, scope, onAsk }: ChartControls & { scope: string; onAsk?: () => void }) {
-  const attachments = useMemo(() => entries.map(entry => pageAttachment(scope, entry)), [entries, scope]);
+  const attachments = useMemo(() => entries.map(entry => chartAttachment(scope, entry)), [entries, scope]);
   const tooLarge = useMemo(() => exceedsSelectionBudget(attachments), [attachments]);
   const { t } = useTranslation(tooLarge || entries.length === maxFollowups ? ['ui', 'assistant'] : 'ui');
   const warning = tooLarge ? t('assistant:errors.selection_too_large')

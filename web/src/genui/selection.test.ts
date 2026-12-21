@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createSelection } from '../../packages/ui/src/chartSelection';
-import { exceedsSelectionBudget, maxFollowups, pageAttachment, type PageSelectionRef } from './selection';
+import { chartAttachment, exceedsSelectionBudget, maxFollowups, pageAttachment, type PageSelectionRef } from './selection';
 
 it('freezes subject, measurements and the time range at selection, supporting undo and clear', () => {
   let id = 'host-01';
@@ -31,4 +31,19 @@ it('keeps category keys distinct from time and rejects oversized batches without
   expect(exceedsSelectionBudget(Array(maxFollowups + 1).fill(ref))).toBe(true);
   expect(exceedsSelectionBudget([{ ...ref, page: { ...page, point_keys: Array(257).fill('k') } }])).toBe(true);
   expect(exceedsSelectionBudget(Array(4).fill({ ...ref, page: { ...page, detail: 'a'.repeat(13000) } }))).toBe(true);
+});
+
+it('pins report slices without trusting client samples or confusing a dated heatmap with a line', () => {
+  const origin = { id: 12, version: 3, key: 'latency' };
+  const item = { origin, key: 'any', label: 'P99', detail: 'one', samples: [{ series: 'latency', value: 999 }], range: [100, 200] as const };
+  const ref = (field: 'rows' | 'marks' | 'series') => chartAttachment('test', {
+    source: 'plot', item: { ...item, slice: { field, rows: [7] } },
+  });
+  expect(ref('series')).toMatchObject({ report: origin, rows: [7], from_ms: 100, to_ms: 200 });
+  for (const field of ['rows', 'marks'] as const) {
+    expect(ref(field)).toMatchObject({ report: origin, field, rows: [7] });
+    expect(ref(field)).not.toHaveProperty('from_ms');
+    expect(ref(field)).not.toHaveProperty('samples');
+    expect(ref(field)).not.toHaveProperty('page');
+  }
 });

@@ -517,6 +517,7 @@ export interface LogExcerptBlockData {
 }
 
 export interface PanelExportMeta {
+  reportId?: number;
   reportTitle?: string;
   object?: string;
   version?: number;

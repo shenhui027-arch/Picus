@@ -1,3 +1,5 @@
+import { askAboutTrends } from '../../../lib/assistantDock';
+import { Sparkles as AskIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import {
   BarChart3,
@@ -263,6 +265,8 @@ export function PanelMoreMenu({
   const { exportMeta, timezone, sources, refIndexMap, onInspectRef } = usePageRenderContext();
   const [exporting, setExporting] = useState(false);
 
+  const locator = exportMeta?.reportId && exportMeta.version && block.key
+    ? { id: exportMeta.reportId, version: exportMeta.version, key: block.key } : null;
   const validRefs = [...new Set((block.refs ?? []).filter(ref => ref && !ref.startsWith('workflow_step:')))];
 
   const runExport = async (format: PanelExportFormat) => {
@@ -312,6 +316,15 @@ export function PanelMoreMenu({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
+          {locator && (
+            <DropdownMenuItem className="gap-2.5 py-2" onSelect={() => askAboutTrends([{
+              kind: 'report', report: locator, key: JSON.stringify(['report', locator]),
+              label: title || block.key, detail: '#' + locator.id + ' · v' + locator.version,
+            }])}>
+              <AskIcon size={14} aria-hidden className="shrink-0 text-accent-fg" />
+              {t('ui:assistant.ask')}
+            </DropdownMenuItem>
+          )}
           {showChartToggle && onChartModeChange && (
             <>
               <DropdownMenuItem
@@ -588,6 +601,8 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
+              {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
+                <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               {(replay || coverageHint || exploreUrl || chartEvidence) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
                   {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
@@ -653,6 +668,8 @@ export function PageBlockCard({
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
+              {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
+                <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               <BlockBody
                 block={block}
                 compact={compact}

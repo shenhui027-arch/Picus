@@ -39,7 +39,31 @@ export interface PageSelectionRef {
   };
 }
 
-export type SelectionRef = PageSelectionRef | FollowupRef;
+export interface ReportSelectionRef {
+  kind: 'report';
+  field?: 'series' | 'marks' | 'rows';
+  rows?: number[];
+  from_ms?: number;
+  to_ms?: number;
+  report: { id: number; version: number; key: string };
+}
+
+export type SelectionRef = PageSelectionRef | FollowupRef | ReportSelectionRef;
+
+export function chartAttachment(scope: string, entry: Entry) {
+  const { item } = entry;
+  if (!item.origin) return pageAttachment(scope, entry);
+  const ref: ReportSelectionRef = { kind: 'report', report: item.origin };
+  if (item.slice) {
+    ref.rows = item.slice.rows;
+    ref.field = item.slice.field;
+    if (item.range && ref.field === 'series') {
+      ref.from_ms = Math.round(item.range[0]);
+      ref.to_ms = Math.round(item.range[1]);
+    }
+  }
+  return { ...ref, key: JSON.stringify(ref), label: item.label, detail: item.detail };
+}
 
 export function pageAttachment(scope: string, { source, item, capture }: Entry) {
   const time = item.axis === 'time' ? item.range : undefined;
@@ -58,10 +82,15 @@ export function pageAttachment(scope: string, { source, item, capture }: Entry) 
 }
 
 /** Reject oversize selections as a unit; never send the first N points as the complete interval. */
-export function exceedsSelectionBudget(items: readonly Pick<PageSelectionRef, 'page'>[]) {
+export function exceedsSelectionBudget(items: readonly (Pick<PageSelectionRef, 'page'> | ReportSelectionRef)[]) {
   if (items.length > maxFollowups) return true;
   let count = 0;
-  for (const { page } of items) {
+  for (const item of items) {
+    if (!('page' in item)) {
+      if ((item.rows?.length ?? 0) > 256) return true;
+      continue; // The server measures the authorized block.
+    }
+    const { page } = item;
     if ((page.point_keys?.length ?? 0) > 256 || (page.samples?.length ?? 0) > 256 ||
       (page.filters && Object.keys(page.filters).length > 16)) return true;
     const size = [...JSON.stringify(page).replace(/[<>&\u2028\u2029]/g, '000000')].length;

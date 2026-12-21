@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { maxFollowups, type PageSelectionRef } from '../genui/selection';
+import { maxFollowups, type ReportSelectionRef, type PageSelectionRef } from '../genui/selection';
 
 /**
  * The assistant drawer's state, shared between the shell (which draws the drawer) and the pages
@@ -23,8 +23,7 @@ export interface PageSubject {
   tooLong?: boolean;
 }
 
-export interface TrendAttachment {
-  page: PageSelectionRef['page'];
+export type TrendAttachment = ({ page: PageSelectionRef['page'] } | ReportSelectionRef) & {
   key: string;
   label: string;
   detail: string;

@@ -576,6 +576,11 @@ function BlockDiffCard({
     );
   }
 
+  const captionChanged = localizedBefore && localizedAfter && localizedBefore.takeaway !== localizedAfter.takeaway;
+  const withoutCaption = (block: ResolvedBlock) => JSON.stringify({
+    ...block, takeaway: undefined, interpolations: (block.interpolations ?? []).filter(i => i.at !== 'takeaway'),
+  });
+  const captionOnly = captionChanged && withoutCaption(localizedBefore) === withoutCaption(localizedAfter);
   const isChangedText =
     change.changes.includes('changed') &&
     localizedBefore?.type === 'text' &&
@@ -635,7 +640,13 @@ function BlockDiffCard({
       <DeltaPillStrip deltas={deltas} />
 
       <PageRenderContext.Provider value={renderContextValue}>
-        {isChangedText && (beforeTextBody || afterTextBody) ? (
+        {captionChanged && (
+          <div className="p-4 [overflow-wrap:anywhere]">
+            <TextBodyDiffView beforeBody={localizedBefore.takeaway || '—'} afterBody={localizedAfter.takeaway || '—'}
+              viewMode={viewMode} beforeLabel={beforeLabel} afterLabel={afterLabel} />
+          </div>
+        )}
+        {captionOnly ? null : isChangedText && (beforeTextBody || afterTextBody) ? (
           <div className="p-4">
             <TextBodyDiffView
               beforeBody={beforeTextBody}

@@ -392,6 +392,23 @@ it('keeps the sample coverage summary in the chart controls and the conclusion i
   expect(panel).not.toContain('Partial coverage</');
 });
 
+it('shows a revised caption without repeating identical report data', () => {
+  const client = new QueryClient();
+  const block = (takeaway: string): ResolvedBlock => ({
+    type: 'table', key: 'rank', width: 'full', state: 'ok', takeaway,
+    data: { columns: [{ key: 'service', label: 'Service' }], rows: [{ service: 'unchanged-api' }] },
+  });
+  client.setQueryData(['pages', 'detail', 7, 'current'], { title: 'Checkout', current_version: 3 });
+  client.setQueryData<VersionDiff>(['pages', 'diff', 7, 2, 3], {
+    from: 2, to: 3, blocks: [{ key: 'rank', changes: ['changed'], before: block('latency'), after: block('throughput') }],
+  });
+  const html = render(<Routes><Route path="/reports/:id/diff" element={<ReportDiffPage />} /></Routes>,
+    client, '/reports/7/diff?from=2&to=3');
+  expect(html).toContain('latency');
+  expect(html).toContain('throughput');
+  expect(html).not.toContain('unchanged-api');
+});
+
 it('shows both selected versions and the converted delta for a changed metric', () => {
   const client = new QueryClient();
   const stats = (value: number, unit: string): ResolvedBlock => ({

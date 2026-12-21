@@ -192,7 +192,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
   const { text: draft, selections, trends, overflow, undo, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
-  const pageRefs = useMemo(() => trends?.map(({ page }) => ({ kind: 'page' as const, page })), [trends]);
+  const pageRefs = useMemo(() => trends?.map(item => 'report' in item ? { kind: 'report' as const, report: item.report, field: item.field, rows: item.rows, from_ms: item.from_ms, to_ms: item.to_ms } : { kind: 'page' as const, page: item.page }), [trends]);
   const tooLarge = useMemo(() => pageRefs && exceedsSelectionBudget(pageRefs), [pageRefs]);
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
