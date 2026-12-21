@@ -9,6 +9,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/genui"
 )
 
 // A ranking is a single masked observation. Never join independently sampled
@@ -30,12 +31,28 @@ func bindServiceRankings(args *showUIArgs, steps []agent.Step) error {
 		if r.top < 1 || r.top > 20 {
 			return &agent.UserError{Message: "服务错误率排行仅支持前 1 至 20 名"}
 		}
-		source, ok := latestRanking(steps, r.top)
+		candidates := steps
+		if binding, ok := args.bound.Bindings[id]; ok {
+			if binding.Tool != "get_service_overview" || binding.Metric != "error_rate" {
+				return &agent.UserError{Message: "服务错误率排行需使用服务概览证据"}
+			}
+			if table, ok := r.table["id"].(string); ok && args.bound.Bindings[table].Ref != binding.Ref {
+				return &agent.UserError{Message: "服务排行和明细需引用同一证据号"}
+			}
+			candidates = nil
+			for _, step := range steps {
+				if step.Ref == binding.Ref {
+					candidates = []agent.Step{step}
+					break
+				}
+			}
+		}
+		source, ok := latestRanking(candidates, r.top)
 		if !ok || r.bar["unit"] != "%" || r.bar["query"] != nil {
-			return &agent.UserError{Message: fmt.Sprintf("服务错误率排行须先调用 get_service_overview(top_error_rate=%d)，按结果顺序用 service_label 和 error_rate×100 构建 BarList.items，unit 用 %%；无有效数据请用文字说明", r.top)}
+			return &agent.UserError{Message: fmt.Sprintf("服务错误率排行须先调用 get_service_overview(top_error_rate=%d)，BarList 和 Table 共用返回的 source 证据号，省略数据、单位、limit；无有效数据请用文字说明", r.top)}
 		}
 		if !source.matches(r) {
-			return &agent.UserError{Message: fmt.Sprintf("排行或明细与 [%s] 不一致。请仅用该快照的 service_label、status、rps、error_rate×100，按原顺序展示相同服务和百分比，不要拼接其他数据。", source.Ref)}
+			return &agent.UserError{Message: fmt.Sprintf("排行或明细与 [%s] 不一致。请用相同的 source 证据号绑定 BarList 和 Table，省略数据、单位、limit。", source.Ref)}
 		}
 		source.TableID, _ = r.table["id"].(string)
 		if args.rankings == nil {
@@ -133,8 +150,8 @@ func rankedDisplayArgs(args map[string]json.RawMessage, raw json.RawMessage) {
 	if len(groups) == 0 && len(scope) == 0 {
 		return
 	}
-	p := uiPresentation{Version: 1, Snapshots: make(map[string]uiSnapshot)}
-	if len(raw) != 0 && (json.Unmarshal(raw, &p) != nil || p.Version != 1) {
+	p := uiPresentation{Version: genui.PresentationVersion, Snapshots: make(map[string]uiSnapshot)}
+	if len(raw) != 0 && (json.Unmarshal(raw, &p) != nil || p.Version != genui.PresentationVersion) {
 		return
 	}
 	if len(p.Rankings) > 0 {

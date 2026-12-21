@@ -11,6 +11,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 	"picus/internal/telemetry"
 )
 
@@ -20,6 +21,7 @@ const (
 )
 
 type uiPresentation struct {
+	uiBindings
 	Failures       map[string]string           `json:"failures,omitempty"`
 	ScopeConflicts []string                    `json:"scope_conflicts,omitempty"`
 	Conflicts      []string                    `json:"ranking_conflicts,omitempty"`
@@ -54,7 +56,7 @@ type uiSnapshotTurn struct {
 
 func (s *showing) snapshotUI(ctx context.Context, user auth.User, args showUIArgs) (json.RawMessage, []string, error) {
 	turn := &s.metrics
-	presentation := uiPresentation{Version: 1, Rankings: args.rankings, Snapshots: make(map[string]uiSnapshot), Failures: make(map[string]string)}
+	presentation := uiPresentation{Version: genui.PresentationVersion, uiBindings: args.bound, Rankings: args.rankings, Snapshots: make(map[string]uiSnapshot), Failures: make(map[string]string)}
 	readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	type result struct {
@@ -85,7 +87,7 @@ func (s *showing) snapshotUI(ctx context.Context, user auth.User, args showUIArg
 		unit = figureUnit(kind, unit)
 		key := uiWindow{query, uiRangeSeconds(span)}
 		if turn.read == nil {
-			if s.module.metrics == nil {
+			if s.module == nil || s.module.metrics == nil {
 				return nil, nil, &agent.UserError{Message: "未连接指标数据源，请改用文字说明"}
 			}
 			read, err := s.module.metrics.SnapshotReader(user)
@@ -149,7 +151,7 @@ func (s *showing) snapshotUI(ctx context.Context, user auth.User, args showUIArg
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if len(accepted) == 0 && len(args.rankings) == 0 {
+	if len(accepted) == 0 && len(args.rankings) == 0 && len(args.bound.Bindings) == 0 {
 		return nil, nil, firstFailure
 	}
 	out, err := json.Marshal(presentation)
