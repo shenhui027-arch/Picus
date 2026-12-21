@@ -1596,7 +1596,11 @@ func rcaSaturationChange(row RCAMetric, bounded bool, fault timeRange) *rca.Chan
 	detail := "资源用量异常上升"
 	detail += fmt.Sprintf("（基线 %.3g，峰值 %.3g）", *o.Baseline, *o.Peak)
 	detail += fmt.Sprintf("，峰值占上限 %.1f%%", *o.Peak*100)
-	return &rca.Change{Kind: rca.ChangeSaturation, What: row.Metric, At: rca.Window{Start: o.Start, End: o.End}, Detail: detail, Query: row.Query}
+	return &rca.Change{Kind: rca.ChangeSaturation, What: row.Metric, At: rca.Window{Start: o.Start, End: o.End}, Detail: detail, Query: row.Query,
+		DetailMessages: []rca.Message{{Code: "change_saturation", Params: rca.Params{
+			"baseline": rca.EvidenceNumber(*o.Baseline, 'g', 3), "peak": rca.EvidenceNumber(*o.Peak, 'g', 3), "percent": rca.EvidenceNumber(*o.Peak*100, 'f', 1),
+		}}},
+	}
 }
 
 // Rolling deployments and restarts often precede an alert; old instances disappearing in the same lookback suggest replacement rather than expansion.
@@ -1648,15 +1652,18 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 				retired++
 			}
 		}
+		msg := rca.Message{Code: "change_expanded", Params: rca.Params{"previous": len(previous), "fresh": len(fresh)}}
 		detail := fmt.Sprintf("回溯期前有 %d 个实例，回溯期及故障窗内首次观测到 %d 个新实例", len(previous), len(fresh))
 		if retired > 0 {
+			msg.Code = "change_replaced"
+			msg.Params["retired"] = retired
 			detail += fmt.Sprintf("，其中 %d 个旧实例停止上报，可能是实例更替", retired)
 		} else {
 			detail += "；旧实例未见同期消失，可能是扩容"
 		}
 		changes = append(changes, rca.Change{Kind: rca.ChangeInstances, What: strings.Join(fresh, "、"),
 			At:     rca.Window{Start: first.Add(-time.Duration(step) * time.Second), End: first},
-			Detail: detail, Query: query.queryFor(name)})
+			Detail: detail, DetailMessages: []rca.Message{msg}, Query: query.queryFor(name)})
 	}
 	return changes
 }
