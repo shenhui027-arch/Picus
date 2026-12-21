@@ -1507,7 +1507,8 @@
       "zeroCaption": "{{name}} stayed at 0",
       "topCategoryCaption": "{{name}} led at {{value}}",
       "gaugeCaption": "Current utilization at {{value}}",
-      "topologyCaption": "Impact topology spans {{count}} nodes"
+      "topologyCaption": "Impact topology spans {{count}} nodes",
+      "observedCaption": "{{name}} · Incomplete coverage. Highest observed value {{value}} (n = {{count}})"
     },
     "table": {
       "prefix": "Table {{number}}",
@@ -1700,7 +1701,19 @@
     "stackCaption": "{{name}} had the largest total at {{value}}",
     "topologyLegendCenter": "Focus",
     "highestTotal": "Highest group total",
-    "lowestTotal": "Lowest group total"
+    "lowestTotal": "Lowest group total",
+    "relations": {
+      "calls": "calls",
+      "reads": "reads",
+      "writes": "writes",
+      "talks_to": "connects to",
+      "runs_on": "runs on"
+    },
+    "topologyFrom": "From node",
+    "topologyRelation": "Relation",
+    "topologyTo": "To node",
+    "topologyRelationStatus": "Relation status",
+    "topologyDirectory": "Nodes and relationships"
   },
   "fillCharts": {
     "button": "Fill in metric charts",

@@ -26,7 +26,7 @@ import {
   isRcaRanking,
   TIMELINE_VERTICAL_CAP,
   topologyLinkPath,
-  topologyShape,
+  topologyFocus, topologyShape, topologyStatus,
 } from './dashLayout';
 import { useContainerWidth, useNarrowWidth } from './useNarrowWidth';
 import { PhaseTimeline } from './PhaseTimeline';
@@ -716,6 +716,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
   const { staticMode, reading } = usePageRenderContext();
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
+  const focus = topologyFocus(data);
   const { hops, byHop, width: wideW, height: wideH, rowHeight: rowH, maxScale } = topologyShape(data);
 
   // In a narrow rail a path of three or more hops would shrink its names past reading; there it runs
@@ -788,10 +789,11 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
             const to = pos.get(edge.to);
             if (!from || !to) return null;
             const d = topologyLinkPath(from, to, vertical, vertical ? svgW : svgH);
+            const edgeStatus = topologyStatus(edge.state);
             const stroke =
-              edge.state === 'bad'
+              edgeStatus === 'bad'
                 ? 'var(--color-bad)'
-                : edge.state === 'warn'
+                : edgeStatus === 'warn'
                   ? 'var(--color-warn)'
                   : 'var(--color-topo-flow)';
             return (
@@ -800,7 +802,7 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                 d={d}
                 fill="none"
                 stroke={stroke}
-                strokeWidth={edge.state === 'bad' ? 1.8 : 1.25}
+                strokeWidth={edgeStatus === 'bad' ? 1.8 : 1.25}
                 strokeLinejoin="round"
                 strokeOpacity={0.75}
               />
@@ -812,8 +814,8 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
               ? tTopology(`kind.${node.kind}`, { defaultValue: staticMode ? t('table.values.unknown') : node.kind })
               : node.kind;
             const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
-            const bad = node.status === 'bad' || node.status === 'down';
-            const warn = node.status === 'warn' || node.status === 'degraded';
+            const status = topologyStatus(node.status);
+            const bad = status === 'bad', warn = status === 'warn';
             const fill = bad
               ? 'var(--color-bad-soft)'
               : warn
@@ -826,8 +828,8 @@ export function TopologyBlock({ data }: { data: TopologyBlockData }) {
                 : warn
                   ? 'var(--color-warn)'
                   : 'var(--color-topo-card-line)';
-            const dotColor = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : 'var(--color-ok)';
-            const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
+            const dotColor = bad ? 'var(--color-bad)' : warn ? 'var(--color-warn)' : status === 'ok' ? 'var(--color-ok)' : 'var(--color-muted)';
+            const isCenter = node === focus;
             return (
               <g key={id}>
                 <title>{`${node.name}${kindLabel ? ` (${kindLabel})` : ''}`}</title>

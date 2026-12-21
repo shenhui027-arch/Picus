@@ -1,18 +1,10 @@
-import { topologyShape } from './blocks/dashLayout';
+import { topologyFocus, topologyShape, topologyStatus } from './blocks/dashLayout';
 import type { Context } from './deckFrames';
 import { brand } from './deckTemplates';
 import { box, checkPages, measure, newPage, rule, text, type Box, type Page } from './pptxLayout';
+import { topologyRelation } from './topologyDirectory';
 import type { TopologyBlockData, TopologyEdgeLink } from './types';
 import { toneHex } from './wordStyles';
-
-export function topologyStatus(status?: string): 'ok' | 'warn' | 'bad' | 'unknown' {
-  switch (typeof status === 'string' ? status.toLowerCase() : '') {
-    case 'ok': case 'healthy': case 'normal': case 'up': return 'ok';
-    case 'warn': case 'warning': case 'degraded': case 'affected': return 'warn';
-    case 'bad': case 'down': case 'offline': case 'unhealthy': case 'error': case 'critical': return 'bad';
-    default: return 'unknown';
-  }
-}
 
 type Port = { rank: number; x: number; y: number; w: number };
 const ink = (status: ReturnType<typeof topologyStatus>) => status === 'unknown' ? brand.muted : toneHex(status);
@@ -51,12 +43,14 @@ function links(page: Page, edges: TopologyEdgeLink[], ports: Map<string, Port>) 
 
 /** Use a temporary page so every rejected graph leaves the existing slide untouched. */
 export function placeTopology(page: Page, data: TopologyBlockData, area: Box, ctx: Context): boolean {
-  const { nodes = [], edges = [], center } = data;
+  const { nodes = [], center } = data;
+  const edges = (data.edges ?? []).map(edge => ({ ...edge, relation: topologyRelation(edge.relation, ctx.t) }));
   if (nodes.length < 2 || nodes.length > 8 || !edges.length || nodes.some(n => !n.name?.trim() || n.name.trim() !== n.name)) return false;
   const ids = new Set(nodes.map(n => String(n.id)));
-  if (ids.size !== nodes.length || edges.some(e => !ids.has(e.from) || !ids.has(e.to))) return false;
-  const focus = nodes.find(n => String(n.id) === center) ?? nodes.find(n => n.name === center);
-  if (center && (!focus || !ids.has(center) && nodes.filter(n => n.name === center).length > 1)) return false;
+  if (ids.size !== nodes.length || new Set(nodes.map(n => n.name)).size !== nodes.length ||
+      edges.some(e => !ids.has(e.from) || !ids.has(e.to))) return false;
+  const focus = topologyFocus(data);
+  if (center && !focus) return false;
   const { hops, byHop, maxRows } = topologyShape(data);
   const columns = hops.map(h => byHop.get(h)!);
   const pitch = Math.min(100, (area.h - 44) / maxRows);
@@ -82,7 +76,7 @@ export function placeTopology(page: Page, data: TopologyBlockData, area: Box, ct
   const { tr } = ctx.t;
   const labels = { ok: tr('deck.topologyLegendNormal'), warn: tr('deck.topologyLegendWarn'),
     bad: tr('deck.topologyLegendBad'), unknown: tr('table.values.unknown'), focus: tr('deck.topologyLegendCenter') };
-  const states = new Set([...nodes.map(n => topologyStatus(n.status)), ...edges.map(e => topologyStatus(e.state))]);
+  const states = new Set([...nodes.map(n => topologyStatus(n.status)), ...edges.filter(e => e.state).map(e => topologyStatus(e.state))]);
   const legend = (['ok', 'warn', 'bad', 'unknown', 'focus'] as const).filter(s => s === 'focus' ? !!focus : states.has(s));
   const legendWidths = legend.map(s => Math.ceil(measure(labels[s], 15)) + 28);
   const total = legendWidths.reduce((a, b) => a + b, 0) + (legend.length - 1) * 24;

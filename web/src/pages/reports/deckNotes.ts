@@ -1,3 +1,4 @@
+import { topologyStatus } from './blocks/dashLayout';
 import type {
   ActionListBlockData,
   ChartBlockData,
@@ -10,6 +11,7 @@ import type {
   ValueRankingItem,
   WaterfallBlockData,
 } from './types';
+import { blockQuality } from './exportPlan';
 import { captionMetric, categoryLeader } from './reportDocSections';
 import { createReportTranslator, type ReportFigure, type ReportSummary, type ReportTable } from './reportDoc';
 
@@ -48,13 +50,13 @@ export function deriveFigureNotes(
 ): string[] {
   const notes: string[] = [];
   const block = fig.block;
-  if (block.state === 'missing' || block.truncated) return notes;
+  const quality = blockQuality(block);
+  if (quality.state === 'missing' || quality.partial || quality.truncated) return notes;
   for (const line of sectionLead) pushNote(notes, line, pageTitle);
   // The reading rail is optional. It may quote this figure, but it never
   // owns a neighbouring text, callout or key/value block.
   if (notes.length < 3 && (block.type === 'chart' || block.type === 'sparkline')) {
     const chart = (block.data ?? {}) as ChartBlockData;
-    if (chart.coverage?.partial) return notes;
     if (chart.highlight?.text) {
       pushNote(notes, chart.highlight.text, pageTitle);
     }
@@ -67,13 +69,12 @@ export function deriveFigureNotes(
         pageTitle,
       );
     }
-    if (chart.series && chart.series.length > 0) {
+    if (chart.series?.length && chart.time_x !== false) {
       for (const s of chart.series.slice(0, 2)) {
         if (notes.length >= 3) break;
-        if (!s.points.length || s.coverage?.partial || (chart.series.length > 1 && !s.label) ||
-            !s.points.every(([, v]) => Number.isFinite(v))) continue;
+        if ((chart.series.length > 1 && !s.label) || new Set(s.points.map(([at]) => at)).size !== s.points.length) continue;
         const peak = s.points.reduce((max, [, v]) => Math.max(max, v!), -Infinity);
-        const latest = s.points.at(-1)![1]!;
+        const latest = s.points.reduce((a, b) => b[0] > a[0] ? b : a)[1]!;
         const unit = s.unit || chart.unit;
         const name = s.label || block.subject?.metric || fig.caption;
         pushNote(
@@ -86,7 +87,7 @@ export function deriveFigureNotes(
           pageTitle,
         );
       }
-    } else if (chart.categories?.length && block.state !== 'partial') {
+    } else if (chart.categories?.length) {
       const best = categoryLeader(chart);
       if (best) pushNote(notes, t.tr(best.stacked ? 'deck.stackLeader' : 'deck.noteTopCategory', {
         name: best.label, value: captionMetric(best.value, best.unit, t), count: best.count,
@@ -96,7 +97,7 @@ export function deriveFigureNotes(
     const topo = (block.data ?? {}) as TopologyBlockData;
     const nodes = topo.nodes ?? [];
     const edges = topo.edges ?? [];
-    const abnormal = nodes.filter(n => n.status === 'bad' || n.status === 'warn' || n.highlight);
+    const abnormal = nodes.filter(n => ['bad', 'warn'].includes(topologyStatus(n.status)));
     if (abnormal.length > 0) {
       pushNote(
         notes,

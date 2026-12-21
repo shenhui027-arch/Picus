@@ -1,5 +1,6 @@
 import { chartWindow, formatExportInstant, formatMetricValue, referenceTopologyLabel } from './format';
 import { displayTable, renderFrozenFigure } from './exportFigure';
+import { blockQuality } from './exportPlan';
 import { extractEvidenceRefText } from './labels';
 import { buildSourceLine, type buildReportSources } from './reportSources';
 import { type SectionSpec, TEMPLATE_SECTIONS, type createTranslator, formatDocMetric, formatPeriodPair } from './reportDocLocalization';
@@ -28,13 +29,16 @@ export function remainingCallout(block: ResolvedBlock, shown: ReportPoint[], t: 
     interpolations: changed ? undefined : block.interpolations };
 }
 
-// Match interactive charts for numeric precision. Long duration and percentage
-// point names use the document's locale, which can differ from the UI language.
+// Use the document locale, and the same precision for chart captions and rails.
 export function captionMetric(value: number, unit: string | undefined, t: { isEn: boolean; isTraditional: boolean }) {
   const seconds = unit === 's' ? value : unit === 'ms' ? value / 1000 : unit === 'min' ? value * 60 : 0;
   if (Math.abs(seconds) >= 60) return formatDocMetric(Math.round(seconds), 's', t.isEn, '—', t.isTraditional);
-  if (unit === 'pp' || unit === 'min') return formatDocMetric(value, unit, t.isEn, '—', t.isTraditional);
-  return formatMetricValue(value, unit);
+  const compact = formatMetricValue(value, unit);
+  if (unit === 'pp' || unit === 'min' || (value !== 0 && compact === formatMetricValue(0, unit)) ||
+      (Math.abs(value) < 0.1 && value !== 0)) {
+    return formatDocMetric(Number(value.toPrecision(5)), unit, t.isEn, '—', t.isTraditional);
+  }
+  return compact;
 }
 
 // Use a single statistical definition for the caption and interpretation.
@@ -94,6 +98,26 @@ function deriveFigureCaption(
   tz: string,
 ): string {
   if (block.takeaway) return stripTrailingPunct(block.takeaway);
+  const quality = blockQuality(block);
+  if (quality.state === 'missing') return t.tr('blocks.missingData');
+  if (quality.partial || quality.truncated) {
+    // Missing intervals cannot establish a flat trend, the peak of the whole
+    // window, or continuous zero. Describe only an observed value and its scope.
+    if (block.type === 'chart' || block.type === 'sparkline') {
+      const chart = (block.data ?? {}) as ChartBlockData;
+      for (const series of chart.series ?? []) {
+        const samples = (series.points ?? []).flatMap(([at, v]) =>
+          Number.isFinite(at) && typeof v === 'number' && Number.isFinite(v) ? [v] : []);
+        if (!samples.length) continue;
+        const max = samples.reduce((a, b) => Math.max(a, b));
+        return t.tr('doc.figure.observedCaption', {
+          name: series.label || block.subject?.metric || block.title || t.tr('doc.figure.defaultCaption'),
+          count: samples.length, value: captionMetric(max, series.unit || chart.unit, t),
+        });
+      }
+    }
+    return block.title || t.tr('doc.figure.defaultCaption');
+  }
 
   if (block.type === 'topology') {
     const topo = (block.data ?? {}) as TopologyBlockData;
@@ -109,7 +133,7 @@ function deriveFigureCaption(
       });
     }
     if (chart.categories?.length) {
-      const best = block.state !== 'partial' && !block.truncated && categoryLeader(chart);
+      const best = categoryLeader(chart);
       if (!best) return block.title || t.tr('doc.figure.defaultCaption');
       return t.tr(best.stacked ? 'deck.stackCaption' : 'doc.figure.topCategoryCaption', {
         name: best.label, value: captionMetric(best.value, best.unit, t),

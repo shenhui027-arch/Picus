@@ -1,3 +1,7 @@
+import { placeHeatmap } from './deckHeatmap';
+import { placeTopology } from './deckTopology';
+import { topologyDirectory } from './topologyDirectory';
+import { numberedTopology, renderTopologyToSvg } from './topologyFigure';
 import type { ReportFigure, ReportKpi } from './reportDoc';
 import type { DeckPage } from './reportDeck';
 import { canShareChart, splitOfficeChart } from './deckCharts';
@@ -8,12 +12,12 @@ import { readingRail } from './deckReadings';
 import { brand, slots } from './deckTemplates';
 import { plain, references } from './pptxContent';
 import { toneHex } from './wordStyles';
-import type { ChartBlockData } from './types';
+import type { ChartBlockData, TopologyBlockData } from './types';
 
 function canShare(fig: ReportFigure, ctx: Context) {
   const chart = editableChart(fig.block, ctx.zone, ctx.t.lookup);
   if (chart) return canShareChart(chart);
-  if (fig.svg) return false;
+  if (fig.svg || fig.block.type === 'topology') return false;
   const data = (fig.block.data ?? {}) as ChartBlockData;
   return (data.series?.length ?? 0) <= 3 && (data.categories?.length ?? 0) <= 6 &&
     (data.series ?? []).every(s => measure(s.label || '', 14) <= 125);
@@ -34,7 +38,33 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
     text(page, tr('blocks.missingData'), main, 22, { ...muted, align: 'center' });
   } else {
     if (chart?.detailLabel && linesFor(chart.detailLabel, main.w, 16, bold).length > 5) page.overflow.push(chart.detailLabel);
-    page.items.push({ kind: 'figure', pos: main, figure: fig, chart });
+    const first = page.items.length;
+    const complete = !chart && !fig.svg && block.state === 'ok' && !quality.partial && !quality.truncated;
+    let vector = false;
+    let figure = fig;
+    if (complete && block.type === 'chart' && block.data) {
+      vector = placeHeatmap(page, block.data as ChartBlockData, main, ctx);
+    } else if (block.type === 'topology' && block.data) {
+      const data = block.data as TopologyBlockData;
+      vector = complete && placeTopology(page, data, main, ctx);
+      if (!vector) {
+        const sheet = topologyDirectory(data, ctx.t);
+        if (sheet) {
+          const key = tr('doc.figure.prefix', { number: fig.number });
+          const source = [fig.source, quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')]
+            .filter(Boolean).join('  ·  ');
+          (page.directories ??= []).push({ title: key + '   /   ' + tr('deck.topologyDirectory'), sheet, source });
+          vector = complete && placeTopology(page, numberedTopology(data), main, ctx);
+        }
+        if (!vector) {
+          const svg = renderTopologyToSvg(data, main.w, ctx.t, ctx.template.interior.scheme);
+          if (svg) figure = { ...fig, svg };
+        }
+      }
+    }
+    if (vector) {
+      (page.drawings ??= []).push({ first, end: page.items.length, pos: main, key: block.key, caption: fig.caption });
+    } else page.items.push({ kind: 'figure', pos: main, figure, chart });
   }
   text(page, fig.source, box(pos.x, pos.y + pos.h - 40, pos.w, 40), 15, { ...muted, role: 'source' }, 14);
   page.notes.push(chart?.part ? title : fig.caption, fig.source, references(block.refs));
@@ -52,7 +82,7 @@ export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }
   return group.flatMap(fig => {
     const original = editableChart(fig.block, ctx.zone, ctx.t.lookup);
     const charts = original ? splitOfficeChart(original) : [undefined];
-    const dense = original && !canShareChart(original);
+    const dense = (original && !canShareChart(original)) || fig.block.type === 'topology';
     // A peak in the first series is not a takeaway for the other groups.
     // Keep their shared subject, detail label, numeric axis and source.
     const name = charts.length > 1 ? fig.block.title || fig.block.subject?.metric || ctx.t.tr('doc.figure.defaultCaption')

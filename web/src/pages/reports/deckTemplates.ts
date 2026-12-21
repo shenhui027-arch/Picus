@@ -126,7 +126,7 @@ const covers = {
 // information hierarchies, not just alternate paper colors.
 const spectrum: Interior = {
   ...darkInterior, head: graphite, headInk: cyan, alternate: charcoal.background,
-  series: [cyan, lime, ...darkInterior.series.filter(color => color !== cyan && color !== lime)],
+  series: [cyan, lime, ...darkInterior.series.slice(2)],
   semanticInk: color => color === BRAND ? cyan : darkInterior.semanticInk(color),
 };
 

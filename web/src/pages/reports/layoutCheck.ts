@@ -31,7 +31,7 @@ function checkSlide(slide: Element, page: number, issues: LayoutIssue[]): void {
   const zoom = bounds.width / DECK_LAYOUT.width;
   const footer = bounds.top + DECK_LAYOUT.footerLineY * zoom;
   const dense = slide.getAttribute('data-slide-rhythm') === 'dense';
-  const plots = slide.querySelectorAll('.report-deck-figure-canvas, .report-deck-table-body, .report-deck-text');
+  const plots = slide.querySelectorAll('.report-deck-figure-canvas, .report-deck-drawing, .report-deck-table-body, .report-deck-text');
   const found = new Set<LayoutIssueKind>();
   const report = (target: Element, kind: LayoutIssueKind) => {
     if (!found.has(kind)) issues.push({ kind, target, page });

@@ -988,48 +988,6 @@ html.report-print-active body {
   height: 100%;
 }
 
-/* Topology inside deck canvas (fills >= 55% cleanly with status legend) */
-.report-deck-topology-stage {
-  flex: 1 1 auto;
-  align-self: stretch;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--rpt-s8);
-}
-
-.report-deck-topology-svg {
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.report-deck-topology-legend {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--rpt-s16);
-  font-size: var(--rpt-s12);
-  line-height: var(--rpt-s16);
-  color: var(--rpt-ink-body);
-  flex-shrink: 0;
-}
-
-.report-deck-topo-leg-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.report-deck-topo-glyph.is-ok { color: var(--rpt-ok); }
-.report-deck-topo-glyph.is-warn { color: var(--rpt-warn); }
-.report-deck-topo-glyph.is-bad { color: var(--rpt-bad); }
-
 /* Postmortem phase timeline bar + key nodes table */
 .report-phase-timeline.is-static {
   display: flex;

@@ -89,7 +89,8 @@ export function blockQuality(b: ResolvedBlock) {
     (received !== undefined && data?.total !== undefined && data.total > received);
   const chart = b.type === 'chart' || b.type === 'sparkline' ? b.data as ChartBlockData | undefined : undefined;
   const figure = b.type === 'table' && b.data && b.state !== 'missing' ? readFrozenFigure(b.data as TableBlockData) : undefined;
-  const partial = !!(chart?.coverage?.partial || chart?.series?.some(s => s.coverage?.partial || s.points?.some(([, n]) => n == null)) ||
+  const partial = !!(b.state === 'partial' || chart?.coverage?.partial || chart?.series?.some(s =>
+    s.coverage?.partial || !s.points?.length || s.points.some(([at, n]) => !Number.isFinite(at) || !Number.isFinite(n))) ||
     (figure?.component === 'OpsView' && figure.operation.partial));
   return { key: b.key, refs: b.refs ?? [], state: b.state, truncated, partial };
 }

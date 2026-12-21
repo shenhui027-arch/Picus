@@ -342,7 +342,7 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
   if (u === 's') return formatDurationSec(value, isEn, isTraditional);
   if (u === 'min') {
     const abs = Math.abs(value);
-    if (abs >= 60) return formatDurationSec(value * 60, isEn, isTraditional);
+    if (abs >= 60 || (abs > 0 && abs < 0.1)) return formatDurationSec(value * 60, isEn, isTraditional);
     const num = formatNum(value, isEn, { maximumFractionDigits: 1 }, isTraditional);
     return isEn ? `${num} min` : `${num} ${isTraditional ? '分鐘' : '分钟'}`;
   }
@@ -355,18 +355,24 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
       idx += 1;
     }
     const signed = value < 0 ? -v : v;
-    const num = formatNum(signed, isEn, { maximumFractionDigits: idx === 0 ? 0 : 1 }, isTraditional);
+    const num = formatNum(signed, isEn, v > 0 && v < 1 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: idx === 0 ? 0 : 1 }, isTraditional);
     const suffix = u.endsWith('/s') ? `${units[idx]}/s` : units[idx];
     return `${num} ${suffix}`;
   }
-  if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') return formatMetricValue(value, u);
+  if (u === 'ratio' || u === '%' || u === 'percent' || u === 'pct') {
+    const points = u === 'ratio' ? value * 100 : value;
+    if (points !== 0 && Math.abs(points) < 0.005) {
+      return formatNum(points, isEn, { maximumSignificantDigits: 4 }, isTraditional) + '%';
+    }
+    return formatMetricValue(value, u);
+  }
   if (u === 'pp') {
     const abs = Math.abs(value);
-    const num = formatNum(value, isEn, { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 }, isTraditional);
+    const num = formatNum(value, isEn, abs > 0 && abs < 0.005 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: abs > 0 && abs < 10 ? 2 : 1 }, isTraditional);
     return isEn ? `${num} pp` : `${num} ${isTraditional ? '個百分點' : '个百分点'}`;
   }
   if (u === 'count') {
-    return formatNum(value, isEn, { maximumFractionDigits: 0 }, isTraditional);
+    return formatNum(value, isEn, { maximumSignificantDigits: 15 }, isTraditional);
   }
   const num = formatNum(value, isEn, { maximumSignificantDigits: 15 }, isTraditional);
   return u ? `${num} ${u}` : num;

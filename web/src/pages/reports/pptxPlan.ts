@@ -100,7 +100,9 @@ export function layoutDeck(deck: Deck, choice: TemplateChoice = 'auto') {
   const appendixStarts = new Map<string, number>();
   let ordinal = 1;
   for (const [i, item] of deck.pages.entries()) {
-    const placed = content(ctx, deck, item, seen);
+    const placed = content(ctx, deck, item, seen).flatMap(p => [
+      p, ...(p.directories ?? []).flatMap(d => tables(ctx, d.title, p.title || d.title, d.sheet, d.source)),
+    ]);
     // Repeat the full text of an abbreviated region once in the reference
     // section, before the closing page. No single-sentence pages between plots.
     for (const p of placed) for (const s of p.overflow.splice(0)) extras.add(s);

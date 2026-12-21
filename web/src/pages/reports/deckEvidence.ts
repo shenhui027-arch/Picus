@@ -222,43 +222,44 @@ export function appendices(ctx: Context, deck: Deck, group: Extract<DeckPage, { 
   }
   const label = (part: AppendixPart) => tr('doc.appendix.prefix', { letter: part.appendix.letter });
   const sheet = (part: AppendixPart) => appendixSheet({ ...part.appendix, items: part.items }, ctx.t);
-  // Pack short neighbouring appendices on the same page. Actual measured
-  // heights decide which fit. Keep every section heading and reference.
+  // Related short appendices share a single native table. A separate group
+  // column preserves each addressable section, and every row shares the same
+  // grid and the same source baseline as an ungrouped evidence sheet.
+  const compact = (parts: AppendixPart[]) => {
+    const sheets = parts.map(sheet);
+    if (sheets.some(s => s.headers.length !== 3)) return;
+    const headers = sheets[0].headers.map((_, i) => [...new Set(sheets.map(s => s.headers[i]))].join(' / '));
+    const data: Sheet = {
+      headers: [tr('deck.appendixShort'), ...headers], dense: true,
+      colRatios: [19, 9, 23, 49],
+      rows: sheets.flatMap((s, j) => s.rows.map((row, k) => [
+        { text: k ? '' : label(parts[j]) + '\n' + parts[j].appendix.title, bold: true }, ...row,
+      ])),
+    };
+    const notes = parts.some(p => p.appendix.letter === 'A') ? tr('export.queryOmitted') : '';
+    const pages = tables(ctx, tr('deck.appendixShort'), ctx.doc.cover.kind, data, notes, [], 'appendix');
+    if (pages.length !== 1 || pages[0].overflow.length) return;
+    return pages[0];
+  };
   const out: Page[] = [];
-  const measured = ordinary.map(part => {
-    const extras: string[] = [];
-    const parts = tableParts(sheet(part), slots.table.full, extras);
-    return extras.length || parts.length !== 1 ? undefined : parts[0];
-  });
-  const notice = (part: AppendixPart) => part.appendix.letter === 'A' ? tr('export.queryOmitted') : '';
   for (let i = 0; i < ordinary.length;) {
     const part = ordinary[i];
-    const gap = 24, labelH = 41;
-    const total = (j: number) => (measured[j]?.pos.h ?? Infinity) + labelH;
-    let end = i + 1, used = total(i);
-    while (end < ordinary.length && used + gap + total(end) <= slots.body.h) {
-      used += gap + total(end);
+    let page: Page | undefined;
+    let end = i + 1;
+    while (end < ordinary.length) {
+      const candidate = compact(ordinary.slice(i, end + 1));
+      if (!candidate) break;
+      page = candidate;
       end++;
     }
-    if (end === i + 1) {
-      const pages = tables(ctx, part.appendix.title, label(part), sheet(part), notice(part), [], 'appendix');
+    if (page) {
+      page.appendices = ordinary.slice(i, end).map(p => p.appendix.letter);
+      out.push(page);
+    } else {
+      const notice = part.appendix.letter === 'A' ? tr('export.queryOmitted') : '';
+      const pages = tables(ctx, part.appendix.title, label(part), sheet(part), notice, [], 'appendix');
       for (const p of pages) p.appendices = [part.appendix.letter];
       out.push(...pages);
-    } else {
-      const p = heading(tr('deck.appendixShort'), ctx.doc.cover.kind, 'appendix');
-      p.appendices = ordinary.slice(i, end).map(value => value.appendix.letter);
-      const gaps = distributePixels(slots.body.h - used, ordinary.slice(i, end).map((_, k) => measured[k + i]!.rows.length - 1));
-      let y = slots.body.y;
-      for (let j = i; j < end; j++) {
-        const row = ordinary[j], table = measured[j]!;
-        const info = notice(row);
-        text(p, label(row) + '   /   ' + row.appendix.title, box(48, y, info ? 680 : 1184, 38), 20, accent);
-        if (info) text(p, info, box(740, y, 492, 38), 15, { ...muted, align: 'right', role: 'source' });
-        spread(table, { ...table.pos, y: y + labelH, h: table.pos.h + gaps[j - i] });
-        p.items.push(table);
-        y += gap + total(j);
-      }
-      out.push(p);
     }
     i = end;
   }

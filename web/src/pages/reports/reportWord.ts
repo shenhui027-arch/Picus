@@ -1,7 +1,8 @@
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 
-import { renderTopologyToSvg } from './wordFigures';
+import { renderTopologyToSvg } from './topologyFigure';
+import { topologyDirectory } from './topologyDirectory';
 import { wordFigureFallback, wordSliceLabel } from './wordFigureTable';
 import { formatUnitLabel, resolveExportTimezone } from './format';
 import {
@@ -773,6 +774,10 @@ async function buildFigureElements(
         ],
       }),
     );
+    if (fig.block.type === 'topology' && fig.block.data) {
+      const sheet = topologyDirectory(fig.block.data as TopologyBlockData, t);
+      if (sheet) out.push(buildStyledTable(docx, { ...sheet, contentWidthTwips }));
+    }
     if (legend.length > 0) {
       out.push(
         buildStyledTable(docx, {
@@ -988,7 +993,8 @@ export async function downloadReportWord(
 ): Promise<void> {
   const lang = opts?.language || data.language || 'zh-CN';
   const doc = buildVersionExportDoc(data, lang, opts?.templateKey, opts?.siteTimezone, 'docx');
-  const { lookup, isEn, isTraditional } = createReportTranslator(lang);
+  const t = createReportTranslator(lang);
+  const { lookup, isEn, isTraditional } = t;
 
   const figureMap = new Map<string, ReportFigure>();
   for (const section of doc.sections) {
@@ -1044,7 +1050,7 @@ export async function downloadReportWord(
       }
 
       if (fig.block.type === 'topology') {
-        const topoSvg = renderTopologyToSvg((fig.block.data ?? {}) as TopologyBlockData, logicalW);
+        const topoSvg = renderTopologyToSvg((fig.block.data ?? {}) as TopologyBlockData, logicalW, t);
         if (!topoSvg) return null;
         return { png: await svgToPngBlob(topoSvg.svg, topoSvg.width, topoSvg.height, 2) };
       }

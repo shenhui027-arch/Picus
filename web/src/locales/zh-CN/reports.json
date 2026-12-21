@@ -1490,7 +1490,8 @@
       "zeroCaption": "{{name}} 全程为 0",
       "topCategoryCaption": "{{name}} 最高（{{value}}）",
       "gaugeCaption": "当前水位 {{value}}",
-      "topologyCaption": "影响拓扑涉及 {{count}} 个节点"
+      "topologyCaption": "影响拓扑涉及 {{count}} 个节点",
+      "observedCaption": "{{name}} 采样不完整，{{count}} 个可用样本中最高为 {{value}}"
     },
     "table": {
       "prefix": "表 {{number}}",
@@ -1683,7 +1684,19 @@
     "stackCaption": "{{name}}合计最高（{{value}}）",
     "topologyLegendCenter": "中心对象",
     "highestTotal": "合计最高",
-    "lowestTotal": "合计最低"
+    "lowestTotal": "合计最低",
+    "relations": {
+      "calls": "调用",
+      "reads": "读取",
+      "writes": "写入",
+      "talks_to": "连接",
+      "runs_on": "部署于"
+    },
+    "topologyFrom": "起点节点",
+    "topologyRelation": "关系",
+    "topologyTo": "终点节点",
+    "topologyRelationStatus": "关系状态",
+    "topologyDirectory": "节点与关系明细"
   },
   "fillCharts": {
     "button": "补全指标图",

@@ -74,6 +74,36 @@ describe('PowerPoint table layout', () => {
     expect(parts.flatMap(p => p.rows[0].slice(1).map(c => c.text))).toEqual(headers.slice(1));
   });
 
+  it('uses the same baselines and row page breaks across horizontal panels of a wide table', () => {
+    const headers = ['Key', ...Array.from({ length: 11 }, (_, i) => 'Measure ' + i)];
+    const rows = Array.from({ length: 14 }, (_, r) => headers.map((_, c) =>
+      ({ text: !c ? 'id-' + r : c === 3 && r % 4 === 2 ? '长字段压测'.repeat(23) : r + '/' + c })));
+    const parts = tableParts({ headers, rows }, frame, []);
+    const panels = parts.filter(p => p.rows[1][0].text === 'id-0').length;
+    expect(panels).toBeGreaterThan(1);
+    expect(parts.length).toBeGreaterThan(panels);
+    for (let i = 0; i < parts.length; i += panels) {
+      const key = (p: typeof parts[number]) => p.rows.map(row => row[0].text);
+      for (const part of parts.slice(i, i + panels)) {
+        expect(key(part)).toEqual(key(parts[i]));
+        expect(part.heights).toEqual(parts[i].heights);
+        expect(part.widths[0]).toBe(parts[i].widths[0]);
+      }
+    }
+  });
+
+  it('prints a long key-only continuation only once across all horizontal panels', () => {
+    const headers = Array.from({ length: 12 }, (_, i) => 'Column ' + i);
+    const key = '业务记录说明'.repeat(88);
+    const row = headers.map((_, i) => ({ text: i ? 'x' + i : key }));
+    const parts = tableParts({ headers, rows: [row] }, { ...frame, h: 400 }, []);
+    const first = parts[0].rows[1][0].text;
+    const rest = parts.filter(p => p.rows[1][0].text !== first);
+    expect(rest.length).toBeGreaterThan(0);
+    expect([first, ...rest.map(p => p.rows[1][0].text)].join('').replaceAll('\n', '')).toBe(key);
+    expect(parts.flatMap(p => p.rows[1].slice(1).map(c => c.text).filter(Boolean))).toEqual(row.slice(1).map(c => c.text));
+  });
+
   it('retains each 302-character ID in its own native cell in the preview and appendix', async () => {
     const id = 'long-id-' + 'aX00123'.repeat(42);
     const columns = Array.from({ length: 11 }, (_, i) => ({ key: 'col' + i, label: '欄位 ' + (i + 1) }));

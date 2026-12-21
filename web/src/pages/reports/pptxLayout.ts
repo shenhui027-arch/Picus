@@ -46,6 +46,8 @@ export type Page = {
   title?: string;
   appendices?: string[];
   items: Content[];
+  directories?: { title: string; sheet: Sheet; source: string }[];
+  drawings?: { first: number; end: number; pos: Box; key: string; caption: string }[];
   notes: string[];
   overflow: string[];
 };
@@ -167,34 +169,47 @@ export function tableParts(data: Sheet, pos: Box, overflow: string[], reference?
   }));
   const headH = 20 + lineHeight * Math.max(...headers.flat().map(cell => cell.text.split('\n').length));
   const maxLines = Math.max(1, Math.floor((pos.h - headH - 18) / lineHeight));
-  const results: TablePart[] = [];
-  for (const [i, { cols, widths }] of groups.entries()) {
-    const right = cols.map(c => data.rightAlignCols?.has(c) ?? false);
-    const rows: Sheet['rows'] = [];
-    const heights: number[] = [];
-    for (const row of data.rows) {
-      const cells = cols.map((c, j) => linesFor(row[c].text, widths[j] - cellInset, size, row[c]));
-      const count = Math.max(1, ...cells.map(lines => lines.length));
-      const perChunk = Math.ceil(count / Math.ceil(count / maxLines));
-      // Carry an intact identifier on every continuation. If the identifier
-      // itself is oversized, partition it in order just like the other cells.
-      const repeatKey = cells[0].length <= maxLines;
-      for (let from = 0; from < count; from += perChunk) {
-        const lines = cells.map((cell, j) => repeatKey && j === 0 ? cell : cell.slice(from, from + perChunk));
-        heights.push(18 + Math.max(1, ...lines.map(chunk => chunk.length)) * lineHeight);
-        rows.push(cols.map((c, j) => ({ ...row[c], text: lines[j].join('\n') })));
+  // Wrap once at the actual column widths. A long value in one horizontal
+  // panel sets the same row boundary in the neighbouring panels too.
+  const widthsByColumn: number[] = [];
+  for (const { cols, widths } of groups) cols.forEach((c, j) => { widthsByColumn[c] = widths[j]; });
+  const rows: Sheet['rows'] = [];
+  const heights: number[] = [];
+  const repeatedKeys = new Set<number>();
+  const continuations = new Set<number>();
+  for (const row of data.rows) {
+    const cells = widthsByColumn.map((width, c) => linesFor(row[c].text, width - cellInset, size, row[c]));
+    const count = Math.max(1, ...cells.map(cell => cell.length));
+    const perChunk = Math.ceil(count / Math.ceil(count / maxLines));
+    const repeatKey = cells[0].length <= maxLines;
+    for (let from = 0; from < count; from += perChunk) {
+      if (from > 0) {
+        continuations.add(rows.length);
+        if (repeatKey) repeatedKeys.add(rows.length);
       }
+      const lines = cells.map((cell, c) => repeatKey && c === 0 ? cell : cell.slice(from, from + perChunk));
+      heights.push(18 + Math.max(1, ...lines.map(chunk => chunk.length)) * lineHeight);
+      rows.push(lines.map((chunk, c) => ({ ...row[c], text: chunk.join('\n') })));
     }
-    let start = 0;
-    for (const end of pageEnds(heights, pos.h - headH)) {
-      const pageHeights = [headH, ...heights.slice(start, end)];
-      const h = pageHeights.reduce((a, b) => a + b, 0);
+  }
+  const results: TablePart[] = [];
+  let start = 0;
+  for (const end of pageEnds(heights, pos.h - headH)) {
+    const h = headH + heights.slice(start, end).reduce((a, b) => a + b, 0);
+    const portion = rows.slice(start, end);
+    for (const [i, { cols, widths }] of groups.entries()) {
+      // Do not emit a sheet containing only repeated keys if another panel
+      // carries the continuation of a single unusually long cell.
+      if (groups.length > 1 && portion.every((row, k) =>
+        continuations.has(start + k) && (i > 0 || repeatedKeys.has(start + k) || !row[0].text) &&
+        cols.slice(1).every(c => !row[c].text))) continue;
       results.push({
-        kind: 'table', pos: { ...pos, h }, size, widths, heights: pageHeights, right,
-        rows: [headers[i], ...rows.slice(start, end)],
+        kind: 'table', pos: { ...pos, h }, size, widths, heights: [headH, ...heights.slice(start, end)],
+        right: cols.map(c => data.rightAlignCols?.has(c) ?? false),
+        rows: [headers[i], ...portion.map(row => cols.map(c => row[c]))],
       });
-      start = end;
     }
+    start = end;
   }
   return results;
 }

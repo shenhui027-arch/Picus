@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import type { Context } from './deckFrames';
 import { brand, selectTemplate } from './deckTemplates';
-import { placeTopology, topologyStatus } from './deckTopology';
+import { placeTopology } from './deckTopology';
+import { topologyStatus } from './blocks/dashLayout';
 import { box, checkPages, newPage, text } from './pptxLayout';
 import { buildReportDoc, createReportTranslator } from './reportDoc';
 import type { TopologyBlockData } from './types';

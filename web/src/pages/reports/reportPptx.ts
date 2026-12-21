@@ -88,7 +88,7 @@ async function addSnapshot(slide: Slide, stage: HTMLElement | null, fig: ReportF
   if (!plot?.width || !plot.height) return false;
   const scale = Math.min(pos.w / plot.width, (pos.h - 30) / plot.height);
   const w = plot.width * scale, h = plot.height * scale;
-  const blob = await svgToPngBlob(plot.svg, Math.ceil(w), Math.ceil(h), 2, fig.svg || fig.block.type === 'sparkline' ? '#ffffff' : '');
+  const blob = await svgToPngBlob(plot.svg, Math.ceil(w), Math.ceil(h), 2, (fig.svg && fig.block.type !== 'topology') || fig.block.type === 'sparkline' ? '#ffffff' : '');
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));

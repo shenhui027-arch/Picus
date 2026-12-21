@@ -2,6 +2,7 @@ import { labelVisualLength } from '../../ui/chart/buildOption';
 import { consolidateBoards, mergeShortSections, type DeckBoardCell } from './deckBoard';
 import { actionsCoveredBySummary, deriveFigureNotes, deriveTableSummaryNotes } from './deckNotes';
 import { DECK_TABLE_ROWS, heroKpis, logChunks, previewRows } from './deckRows';
+import { blockQuality } from './exportPlan';
 import { resolveExportTimezone } from './format';
 import { DECK_LAYOUT } from './layoutTokens';
 import {
@@ -135,13 +136,12 @@ function leadFigure(doc: ReportDoc): ReportFigure | undefined {
   let spark: ReportFigure | undefined;
   for (const section of doc.sections) for (const fig of section.figures) {
     const { block } = fig;
-    if (!block.data || block.state === 'missing' || block.truncated) continue;
+    if (!block.data || (block.type !== 'chart' && block.type !== 'sparkline')) continue;
+    const quality = blockQuality(block);
+    if (quality.state === 'missing' || quality.truncated || quality.partial) continue;
     const data = block.data as ChartBlockData;
-    if (data.coverage?.partial) continue;
     if (block.type === 'sparkline') spark ??= fig;
-    if (block.type === 'chart' && (!data.kind || data.kind === 'line' || data.kind === 'area') &&
-        data.series?.length && data.series.every(s => !s.coverage?.partial && s.points.length &&
-          s.points.every(([, value]) => Number.isFinite(value)))) return fig;
+    if (block.type === 'chart' && (!data.kind || data.kind === 'line' || data.kind === 'area') && data.series?.length) return fig;
   }
   return spark;
 }

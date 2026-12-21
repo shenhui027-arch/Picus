@@ -133,6 +133,8 @@ function styleInterior(p: Page, template: Template) {
   const { interior } = template;
   const masthead = mastheadStock(template, p.master);
   for (const item of p.items) {
+    // Heatmap text and fills have already been contrast-matched as pairs.
+    if ((item.kind === 'text' || item.kind === 'rule') && item.role === 'heatmap') continue;
     if (item.kind === 'text') {
       if (item.role === 'heading' || item.role === 'counter') item.color = masthead.secondary;
       else if (item.color !== brand.paper && item.color !== brand.lime) item.color = interior.semanticInk(item.color || brand.ink);

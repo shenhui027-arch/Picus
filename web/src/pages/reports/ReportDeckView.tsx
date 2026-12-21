@@ -1,8 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getExportChartTheme } from '../../ui/chart/exportTheme';
-import { layerTierTone } from '../topology/map/visual';
-import { topologyShape } from './blocks/dashLayout';
 import { usePageRenderContext } from './blocks/RichText';
 import { SparklineBlock } from './blocks/VisualBlocks';
 import { masterDesign } from './deckArtwork';
@@ -10,7 +7,7 @@ import { brand, tablePaint, type Template } from './deckTemplates';
 import { DECK_LAYOUT } from './layoutTokens';
 import { face, monoFace, type Box, type Content, type Page, type TablePart } from './pptxLayout';
 import type { PresentationPlan } from './pptxPlan';
-import type { ChartBlockData, TopologyBlockData, TopologyNodeCard } from './types';
+import type { ChartBlockData } from './types';
 
 const DECK_PAGE_CSS = `
 @page {
@@ -20,177 +17,6 @@ const DECK_PAGE_CSS = `
   color-scheme: light;
 }
 `;
-
-function clipTopoLabel(text: string, maxPx: number): string {
-  let px = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const w = text.charCodeAt(i) > 0x2e7f ? 11 : 6.5;
-    if (px + w > maxPx - 8) return `${text.slice(0, Math.max(1, i))}…`;
-    px += w;
-  }
-  return text;
-}
-
-/** High-legibility presentation topology renderer filling >= 55% of the slide panel. */
-function DeckTopologyCanvas({ data, template }: { data: TopologyBlockData; template: Template }) {
-  const palette = getExportChartTheme(template.interior.scheme);
-  const { t } = useTranslation('reports');
-  const nodes = data.nodes ?? [];
-  const edges = data.edges ?? [];
-  if (nodes.length === 0) {
-    return <p className="report-deck-muted">{t('blocks.missingData')}</p>;
-  }
-
-  const { hops, byHop, maxRows } = topologyShape(data);
-  const colW = 240;
-  const cardW = 196;
-  const cardH = 48;
-  const rowH = maxRows >= 4 ? 66 : 78;
-  const padX = 24;
-  const padY = 24;
-  const svgW = Math.max(640, hops.length * colW + padX * 2);
-  const svgH = Math.max(220, padY * 2 + maxRows * rowH);
-
-  const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
-  hops.forEach((hop, colIdx) => {
-    const list = byHop.get(hop)!;
-    const totalH = list.length * rowH;
-    const startY = (svgH - totalH) / 2 + (rowH - cardH) / 2;
-    list.forEach((node, rowIdx) => {
-      const id = String(node.id);
-      const x = padX + colIdx * colW + (colW - cardW) / 2;
-      const y = startY + rowIdx * rowH;
-      pos.set(id, { x, y, w: cardW, h: cardH, node });
-    });
-  });
-
-  return (
-    <div className="report-deck-topology-stage">
-      <svg
-        viewBox={`0 0 ${svgW} ${svgH}`}
-        role="img"
-        aria-label={t('topology.aria')}
-        className="report-deck-topology-svg"
-        preserveAspectRatio="xMidYMid meet"
-      >
-        <defs>
-          <marker id="deck-topo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.dim} />
-          </marker>
-          <marker id="deck-topo-arrow-bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.danger} />
-          </marker>
-          <marker id="deck-topo-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.warn} />
-          </marker>
-        </defs>
-
-        {edges.map((edge, idx) => {
-          const from = pos.get(edge.from);
-          const to = pos.get(edge.to);
-          if (!from || !to) return null;
-          const forward = from.x <= to.x;
-          const x1 = forward ? from.x + from.w : from.x;
-          const y1 = from.y + from.h / 2;
-          const x2 = forward ? to.x : to.x + to.w;
-          const y2 = to.y + to.h / 2;
-          const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
-          const isBad = edge.state === 'bad';
-          const isWarn = edge.state === 'warn';
-          const stroke = isBad ? palette.danger : isWarn ? palette.warn : palette.dim;
-          const marker = isBad
-            ? 'url(#deck-topo-arrow-bad)'
-            : isWarn
-              ? 'url(#deck-topo-arrow-warn)'
-              : 'url(#deck-topo-arrow)';
-          return (
-            <path
-              key={`${edge.from}-${edge.to}-${idx}`}
-              d={d}
-              fill="none"
-              stroke={stroke}
-              strokeWidth={isBad ? 2.4 : 1.75}
-              strokeDasharray={isWarn ? '6 4' : undefined}
-              markerEnd={marker}
-            />
-          );
-        })}
-
-        {[...pos.entries()].map(([id, box]) => {
-          const { node } = box;
-          const tierStyle = 'tier-' + layerTierTone(node.kind ?? 'service');
-          const bad = node.status === 'bad' || node.status === 'down';
-          const warn = node.status === 'warn' || node.status === 'degraded';
-          const fill = bad ? palette.badSoft : warn ? palette.warnSoft : palette.panel;
-          const stroke = bad ? palette.danger : node.highlight ? palette.accent : warn ? palette.warn : palette.lineStrong;
-          const healthy = node.status === 'ok' || node.status === 'healthy' || node.status === 'up';
-          const dotColor = bad ? palette.danger : warn ? palette.warn : healthy ? palette.ok : palette.muted;
-          const statusGlyph = bad ? '✕' : warn ? '▲' : healthy ? '●' : '–';
-          const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
-          return (
-            <g key={id}>
-              <rect
-                x={box.x}
-                y={box.y}
-                width={box.w}
-                height={box.h}
-                rx={8}
-                fill={fill}
-                stroke={stroke}
-                strokeWidth={isCenter || node.highlight || bad ? 2 : 1.25}
-              />
-              <rect
-                x={box.x + 12}
-                y={box.y + (box.h - 14) / 2}
-                width={14}
-                height={14}
-                rx={3}
-                fill={palette.topology[tierStyle + '-soft'] || palette.panel2}
-                stroke={palette.topology[tierStyle + '-fg'] || palette.accent}
-                strokeWidth={1.25}
-              />
-              <text
-                x={box.x + 34}
-                y={box.y + box.h / 2 + 5}
-                fill={palette.text}
-                fontSize="14"
-                fontWeight={isCenter || bad ? 600 : 500}
-              >
-                {clipTopoLabel(node.name, box.w - 64)}
-              </text>
-              <text
-                x={box.x + box.w - 14}
-                y={box.y + box.h / 2 + 4.5}
-                textAnchor="end"
-                fill={dotColor}
-                fontSize="12"
-                fontWeight={700}
-              >
-                {statusGlyph}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-
-      <div className="report-deck-topology-legend" style={{ color: palette.muted }}>
-        <span className="report-deck-topo-leg-item">
-          <span className="report-deck-topo-glyph is-ok" aria-hidden>●</span>
-          <span>{t('deck.topologyLegendNormal')}</span>
-        </span>
-        <span className="report-deck-topo-leg-item">
-          <span className="report-deck-topo-glyph is-warn" aria-hidden>▲</span>
-          <span>{t('deck.topologyLegendWarn')}</span>
-        </span>
-        <span className="report-deck-topo-leg-item">
-          <span className="report-deck-topo-glyph is-bad" aria-hidden>✕</span>
-          <span>{t('deck.topologyLegendBad')}</span>
-        </span>
-      </div>
-    </div>
-  );
-}
-
 
 function place({ x, y, w, h }: Box): CSSProperties {
   return { position: 'absolute', left: x, top: y, width: w, height: h };
@@ -224,7 +50,7 @@ function EvidenceTable({ part, actions, template }: { part: TablePart; actions: 
   </table>;
 }
 
-function Figure({ item, template }: { item: Extract<Content, { kind: 'figure' }>; template: Template }) {
+function Figure({ item }: { item: Extract<Content, { kind: 'figure' }> }) {
   const { t } = useTranslation('reports');
   const { prerenderedCharts } = usePageRenderContext();
   const { block, caption, svg } = item.figure;
@@ -233,7 +59,6 @@ function Figure({ item, template }: { item: Extract<Content, { kind: 'figure' }>
   // SVG comes only from the typed, local chart renderers. A failed split
   // cannot fall back to a different series or the original unfiltered plot.
   if (plot) return <div className="report-ssr-chart" role="img" aria-label={caption} dangerouslySetInnerHTML={{ __html: plot }} />;
-  if (block.type === 'topology') return <DeckTopologyCanvas template={template} data={(block.data ?? {}) as TopologyBlockData} />;
   if (block.type === 'sparkline') return <SparklineBlock data={(block.data ?? {}) as ChartBlockData} compact={item.pos.w < 640} />;
   return prerenderedCharts ? <span>{t('deck.figureUnavailable')}</span> : null;
 }
@@ -252,8 +77,8 @@ function Draw({ item, page, template }: { item: Content; page: Page; template: T
       </div>;
     case 'figure':
       return <div data-figure-key={item.figure.block.key} data-render-key={item.renderKey} className="report-deck-figure-canvas"
-        style={item.figure.svg || item.figure.block.type === 'sparkline' ? { ...style, color: '#' + brand.ink, background: '#' + brand.paper } : style}>
-        <Figure item={item} template={template} />
+        style={(item.figure.svg && item.figure.block.type !== 'topology') || item.figure.block.type === 'sparkline' ? { ...style, color: '#' + brand.ink, background: '#' + brand.paper } : style}>
+        <Figure item={item} />
       </div>;
     default:
       return <div aria-hidden="true" style={{ ...style, background: '#' + item.color, borderRadius: item.kind === 'event' ? '50%' : 0 }} />;
@@ -277,7 +102,18 @@ export function ReportDeckView({ plan }: { plan: PresentationPlan }) {
         data-slide-number={index + 1} data-figure-layout={page.kind === 'figure' ? page.layout : undefined}
         style={{ color: '#' + design.stock.ink, background: '#' + design.stock.background }}>
         <MasterLayer design={design} />
-        {page.items.map((item, j) => <Draw key={j} item={item} page={page} template={template} />)}
+        {page.items.map((item, j) => {
+          const group = page.drawings?.find(d => j >= d.first && j < d.end);
+          if (!group) return <Draw key={j} item={item} page={page} template={template} />;
+          if (j !== group.first) return null;
+          return <div key={j} className="report-deck-drawing" role="group" aria-label={group.caption}
+            data-figure-key={group.key} style={place(group.pos)}>
+            {page.items.slice(j, group.end).map((part, k) => {
+              const pos = { ...part.pos, x: part.pos.x - group.pos.x, y: part.pos.y - group.pos.y };
+              return <Draw key={k} item={{ ...part, pos }} page={page} template={template} />;
+            })}
+          </div>;
+        })}
       </section>;
     })}
   </div>;

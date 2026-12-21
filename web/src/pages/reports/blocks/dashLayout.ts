@@ -92,6 +92,25 @@ export function topologyLinkPath(from: TopologyBox, to: TopologyBox, vertical: b
   return `${start} L${point(x + offset, y)} L${point(x + offset, lane)} L${point(u - offset, lane)} L${point(u - offset, v)} L${end}`;
 }
 
+export function topologyFocus(data: TopologyBlockData) {
+  const center = data.center;
+  if (center == null || center === '') return;
+  const nodes = data.nodes ?? [];
+  const exact = nodes.find(n => String(n.id) === String(center));
+  if (exact) return exact;
+  const named = nodes.filter(n => n.name === center);
+  return named.length === 1 ? named[0] : undefined;
+}
+
+export function topologyStatus(status?: string): 'ok' | 'warn' | 'bad' | 'unknown' {
+  switch (typeof status === 'string' ? status.toLowerCase() : '') {
+    case 'ok': case 'healthy': case 'normal': case 'up': return 'ok';
+    case 'warn': case 'warning': case 'degraded': case 'affected': return 'warn';
+    case 'bad': case 'down': case 'offline': case 'unhealthy': case 'error': case 'critical': return 'bad';
+    default: return 'unknown';
+  }
+}
+
 export interface TopologyShape {
   /** Hop offsets relative to the centre, ascending (callers on the left, dependencies on the right). */
   hops: number[];
@@ -115,10 +134,7 @@ export function topologyShape(data: TopologyBlockData): TopologyShape {
   const edges = data.edges ?? [];
   const column = new Map<string, number>();
   if (nodes.length > 0) {
-    const centerNode =
-      nodes.find(n => String(n.id) === String(data.center)) ??
-      nodes.find(n => data.center !== undefined && n.name === data.center) ??
-      nodes[0];
+    const centerNode = topologyFocus(data) ?? nodes[0];
     column.set(String(centerNode.id), 0);
   }
   for (let pass = 0; pass < nodes.length; pass += 1) {

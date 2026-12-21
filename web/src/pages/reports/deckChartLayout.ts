@@ -8,6 +8,11 @@ import { linesFor, measure } from './pptxLayout';
 export const isRadial = (c: OfficeChart) => c.kind === 'pie' || c.kind === 'donut';
 export const isBar = (c: OfficeChart) => c.kind === 'bar' || c.kind === 'stacked_bar';
 
+function similarColors(a: string, b: string) {
+  const diff = (i: number) => parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16);
+  return Math.hypot(diff(1), diff(3), diff(5)) < 32;
+}
+
 // All measurements are in 96 dpi slide pixels. Both writers consume the same
 // colours, label policy, sizes and row geometry.
 export function chartAppearance(chart: OfficeChart, width: number, colors: readonly string[], theme: 'light' | 'dark') {
@@ -18,12 +23,19 @@ export function chartAppearance(chart: OfficeChart, width: number, colors: reado
   const bar = isBar(chart);
   const grouped = bar && seriesCount > 1;
   const count = isRadial(chart) ? n : seriesCount;
-  const palette = Array.from({ length: count }, (_, i) => {
+  // Reserve status colours before assigning the remaining categorical
+  // colours. In the dark palette an explicit info slice and the first blue
+  // swatch would otherwise be indistinguishable.
+  const fixed = Array.from({ length: count }, (_, i) => {
     const tone = isRadial(chart) ? chart.sliceTones?.[i] : chart.data[i].tone;
-    if (tone) return ink[tone];
-    const hex = colors[(chart.seriesOffset ?? 0) + i];
-    return hex && /^[\da-f]{6}$/i.test(hex) ? '#' + hex : ink.accent;
+    return tone && ink[tone];
   });
+  const reserved = fixed.filter((c): c is string => !!c);
+  const categorical = colors.filter(c => /^[\da-f]{6}$/i.test(c)).map(c => '#' + c);
+  const distinct = categorical.filter(c => !reserved.some(s => similarColors(s, c)));
+  const free = [...distinct, ...categorical.filter(c => !distinct.includes(c))];
+  let cursor = chart.seriesOffset ?? 0;
+  const palette = fixed.map(c => c || free[cursor++] || ink.accent);
   const labelSize = small ? 13 : 16;
   const valueSize = small ? 14 : grouped ? 16 : 18;
   const tickSize = chart.horizontal && chart.data[0].labels.some(s => measure(s, labelSize) > 346) ? 13 : labelSize;
