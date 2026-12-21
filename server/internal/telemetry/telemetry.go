@@ -145,6 +145,7 @@ func (m *Module) httpClient(store config.Component, next http.RoundTripper) *htt
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET "+apiPrefix+"/config", "viewer", m.config)
 	r.Handle("GET "+apiPrefix+"/apm/alert-templates", "viewer", m.apmAlertTemplates)
+	r.HandleInternal("GET "+apiPrefix+"/services/trend", "viewer", m.selectedServiceTrend)
 	routes := []struct {
 		path    string
 		handler func(http.ResponseWriter, *http.Request, auth.User)

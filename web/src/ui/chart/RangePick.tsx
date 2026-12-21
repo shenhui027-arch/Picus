@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import type { ChartItem } from '../../../packages/ui/src/chartSelection';
@@ -7,6 +7,8 @@ import { bindRangeGesture } from '../rangeGesture';
 
 interface RangePickProps {
   source: string;
+  /** The plot host must allow native vertical panning and pinch zoom. */
+  horizontalTouch?: boolean;
   title: string;
   timeZone?: string;
   unit?: string;
@@ -22,8 +24,7 @@ interface RangePickProps {
 
 /** Positioned over the plot only. Its parent keeps native clicks and hover until a drag starts. */
 export function RangePick(props: RangePickProps) {
-  const id = useId();
-  const pick = useChartPick(`${props.source}:${id}`);
+  const pick = useChartPick(props.source);
   const { t } = useTranslation('ui');
   const layer = useRef<HTMLSpanElement>(null);
   const draft = useRef<HTMLSpanElement>(null);
@@ -89,7 +90,7 @@ export function RangePick(props: RangePickProps) {
             zoom ? { label: t('chart.zoomIn'), run: () => zoom(from, to) } : undefined);
         },
       };
-    });
+    }, props.horizontalTouch);
     host.addEventListener('contextmenu', clear);
     host.addEventListener('dragstart', preventLinkDrag);
     host.addEventListener('click', blockClick, true);
@@ -99,7 +100,7 @@ export function RangePick(props: RangePickProps) {
       host.removeEventListener('dragstart', preventLinkDrag);
       host.removeEventListener('click', blockClick, true);
     };
-  }, [t]);
+  }, [t, props.horizontalTouch]);
 
   const { start, end } = props;
   const pct = (ms: number) => (ms - start) * 100 / (end - start);

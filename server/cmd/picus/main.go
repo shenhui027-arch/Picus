@@ -529,6 +529,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
 	assistantModule.UseMetrics(p.telemetry)
+	assistantModule.UsePageReads(httpapi.ReadOnly(p.telemetry, p.topology))
 	assistantModule.UsePages(p.pages)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)

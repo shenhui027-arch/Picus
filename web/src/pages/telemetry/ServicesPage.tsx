@@ -422,6 +422,10 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
           <span>{labels.p99} {p99}</span>
         </div>
         <div className="text-xs text-muted @[800px]:hidden">{labels.instances} {instances}</div>
+        {service.trend.length > 0 && <div className="mt-1 flex items-center gap-2 text-xs text-muted @[1000px]:hidden">
+          <span>{labels.errorRate}</span>
+          <ServiceTrend compact service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} />
+        </div>}
         {dependencies && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} {dependencies}</div>}
       </Td>
       <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} labels={labels} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>

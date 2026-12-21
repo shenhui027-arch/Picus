@@ -11,7 +11,8 @@ export function tracePoint(trace: TraceSummary, title: string, timezone?: string
   const sample = durationSample(trace);
   return {
     key: trace.trace_id, pointKeys: [trace.trace_id],
-    label: [title, trace.root_service].filter(Boolean).join(' · '),
+    // The replay chip keeps the label even when the private sample is unavailable.
+    label: [title, trace.root_service, /^[0-9a-f]{32}$/.test(trace.trace_id) && trace.trace_id].filter(Boolean).join(' · '),
     detail: [trace.root_name, formatDuration(trace.duration_ms), trace.trace_id].filter(Boolean).join(' · '),
     axis: 'time' as const, unit: 'ms', timezone, range: [sample.at, sample.at] as const,
     filters: { trace_id: trace.trace_id, error_count: String(trace.error_count), span_count: String(trace.span_count),
