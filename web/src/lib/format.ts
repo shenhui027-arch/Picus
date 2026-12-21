@@ -137,3 +137,16 @@ export function formatBytes(bytes: number, options?: { unitStyle?: 'iec' | 'jede
   });
   return `${formatted.startsWith('-') ? `\u2212${formatted.slice(1)}` : formatted} ${units[index]}`;
 }
+
+export function formatPercentLiteral(text: string): string {
+  const match = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*%$/.exec(text.trim());
+  return match ? (match[1].startsWith('+') ? '+' : '') + formatPercent(Number(match[1]), 'percent') : text;
+}
+
+/** Series name from the panel's `{{label}}` template; falls back to the label set when that renders empty. */
+export function seriesName(legend: string, labels: Record<string, string>): string {
+  const rendered = legend.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key: string) => labels[key] ?? '').trim();
+  if (rendered) return rendered;
+  const pairs = Object.entries(labels).map(([key, value]) => `${key}="${value}"`);
+  return `{${pairs.join(', ')}}`;
+}

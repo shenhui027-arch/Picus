@@ -10,9 +10,12 @@ import { formatSpan } from '../investigate/format';
 import { formatDuration, useTelemetryConfig } from '../telemetry/common';
 import { EvidenceReader } from './EvidenceReader';
 import { extractPrimaryQuery, extractResultFacts, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader } from './sourceLink';
+import { EvidenceFigure } from '../../genui/OperationFigure';
+import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import './evidenceDialog.css';
 
 export interface EvidenceItem {
+  operation?: unknown;
   ref: string;
   tool: string;
   args: unknown;
@@ -161,6 +164,7 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
           )}
         </div>
       )}
+      {item.operation != null && <EvidenceFigure value={item.operation} />}
       <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.args?.query : undefined} />
       {children}
       {item.conclusion && <EvidenceReader compact text={stripStepHeader(item.conclusion)} title={t('drawer.conclusion')} />}
@@ -226,7 +230,9 @@ export function EvidenceDialog({ item, onClose }: ViewerProps) {
     <Dialog open={item !== null} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent size="xl" className="investigation-dialog" title={<EvidenceTitle item={shown} />}>
         <div className="investigation-dialog-body ui-scroll">
-          <EvidenceContent key={`${shown.ref}:${shown.stepId ?? shown.at}`} item={shown} />
+          <ChartWorkspace scope={'evidence:' + shown.ref + ':' + (shown.stepId ?? shown.at)} onAsk={onClose}>
+            <EvidenceContent key={`${shown.ref}:${shown.stepId ?? shown.at}`} item={shown} />
+          </ChartWorkspace>
         </div>
       </DialogContent>
     </Dialog>

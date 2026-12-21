@@ -6,14 +6,14 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import assistant from '../../locales/en/assistant.json';
 import { TooltipProvider } from '../../ui';
-import { useA2uiReply, type A2uiReply } from './a2ui/context';
+import { useA2uiReply, type A2uiReply } from '../../genui/context';
 import { MessageList } from './MessageList';
 import type { Message, Step } from './types';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 const replies: A2uiReply[] = [];
-vi.mock('./a2ui/ShownUi', async importOriginal => ({
-  ...await importOriginal<typeof import('./a2ui/ShownUi')>(),
+vi.mock('../../genui/ShownUi', async importOriginal => ({
+  ...await importOriginal<typeof import('../../genui/ShownUi')>(),
   ShownUi() {
     replies.push(useA2uiReply());
     return null;

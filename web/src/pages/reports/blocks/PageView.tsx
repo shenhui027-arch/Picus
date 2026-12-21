@@ -19,8 +19,8 @@ import {
 } from '../labels';
 import type { PrerenderedChart } from './chart/ssrChart';
 import { actionKind, isPlainStatsBand, isSeriesRollupItems, SeriesMetricCard, StatsBlock } from './CoreBlocks';
-import { reportSvgTheme } from './chart/reportChartTheme';
-import { resolveLineSeriesVisuals, resolveQueryWindow } from './chart/buildOption';
+import { reportSvgTheme } from '../../../ui/chart/reportChartTheme';
+import { resolveLineSeriesVisuals, resolveQueryWindow } from '../../../ui/chart/buildOption';
 import { ReportOutline } from './ReportOutline';
 import { hasPhaseTimeline } from './phaseModel';
 import { isChartBlockDegraded, packDashboardBlocks, type PackedBlock } from './dashLayout';

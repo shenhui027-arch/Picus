@@ -122,7 +122,7 @@ function ResourcePlot({ nodeId, data, metric }: { nodeId: number; data: Resource
     }>
       <div className="page-enter relative h-[clamp(104px,14vh,128px)] @[700px]/resources:h-44">
         {current ? <>
-          <MetricPlot metric={metric} name={labels[metric]} points={plotPoints} formatValue={formatPlotValue} syncGroup={`resources-${nodeId}`} />
+          <MetricPlot metric={metric} unit={metric === 'memory_bytes' ? 'bytes' : 'cores'} sampleScale={unitScale} name={labels[metric]} points={plotPoints} formatValue={formatPlotValue} syncGroup={`resources-${nodeId}`} />
           <input type="range" className="peer sr-only" min={0} max={observed.length - 1}
             aria-label={labels[metric]} aria-valuetext={readout} value={cursor ?? observed.length - 1}
             onChange={e => setCursor(e.currentTarget.valueAsNumber)} onBlur={() => setCursor(null)} />

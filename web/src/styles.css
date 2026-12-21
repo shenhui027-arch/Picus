@@ -913,7 +913,7 @@ html[data-theme='light'] .picus-a2ui {
   container-type: inline-size;
 }
 .picus-a2ui-strip > * {
-  flex: 1 1 min(100%, 7rem);
+  flex: 1 1 min(100%, 9.25rem);
   min-width: 0;
 }
 .picus-a2ui-strip [data-tile] {

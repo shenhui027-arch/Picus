@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { i18n as i18nInstance } from 'i18next';
 import { formatDateTime } from '../../lib/format';
 import { timelineLine } from '../incidents/timeline';
-import { labelVisualLength } from './blocks/chart/buildOption';
+import { labelVisualLength } from '../../ui/chart/buildOption';
 import { draftRejectedDetail } from '../investigate/draftProblems';
 import { formatMetricValue } from './format';
 import type { EvidenceRowData, ResolvedHeader, SnapshotWarning } from './types';

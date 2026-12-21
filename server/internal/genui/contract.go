@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	OperationKinds      = "trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame|change"
+	ChartKinds          = "line|area|bar|stacked_bar|pie|donut|gauge|progress|heatmap|scatter|sankey"
 	CatalogID           = "https://picus.dev/a2ui/catalogs/assistant/v1.json"
 	MaxBytes            = 24 << 10
 	MaxComponents       = 80
@@ -241,7 +243,7 @@ var a2uiCatalog = map[string]uiFields{
 	"Stat":          {"label": uiTitle, "value": uiDynamicValue, "unit?": uiCaption, "hint?": uiCaption, "tone?": uiTone},
 	"Badge":         {"text": uiTitle, "tone?": uiTone},
 	"KeyValue":      {"items": uiList(1, uiFields{"label": uiText, "value": CheckCell}.check)},
-	"Chart":         {"kind": uiEnum("line|area|bar|stacked_bar|pie|donut|gauge|progress|heatmap|scatter|sankey"), "title?": uiCaption, "unit?": uiString, "query?": uiText, "range?": uiRange, "legend?": uiString, "items?": uiChartItems, "value?": uiNumber, "points?": uiPoints, "links?": uiLinks},
+	"Chart":         {"kind": uiEnum(ChartKinds), "title?": uiCaption, "unit?": uiString, "query?": uiText, "range?": uiRange, "legend?": uiString, "items?": uiChartItems, "value?": uiNumber, "points?": uiPoints, "links?": uiLinks},
 	"Sparkline":     {"label?": uiCaption, "query?": uiText, "range?": uiRange, "unit?": uiString, "tone?": uiTone, "values?": uiList(2, uiNumber)},
 	"BarList":       {"title?": uiCaption, "unit?": uiString, "query?": uiText, "range?": uiRange, "legend?": uiString, "limit?": uiInt(20), "max?": uiPositive, "tone?": uiTone, "items?": uiList(1, uiFields{"label": uiText, "value": uiNumber, "hint?": uiString, "tone?": uiTone}.check)},
 	"Grid":          {"children": uiChildren, "columns?": uiInt(4)},
@@ -253,7 +255,7 @@ var a2uiCatalog = map[string]uiFields{
 	"Topology":      {"focus?": uiText, "depth?": uiInt(3), "title?": uiString},
 	"Diagram":       {"title?": uiString, "direction?": uiEnum("LR|TB"), "nodes": uiNodes, "edges": uiEdges},
 	"Timeline":      {"title?": uiString, "incident?": uiSafeInt, "limit?": uiInt(50), "items?": uiList(1, uiFields{"time": uiText, "title": uiText, "detail?": uiString, "tone?": uiNoteTone}.check)},
-	"OpsView":       {"source": uiText, "title?": uiCaption, "kind": uiEnum("trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame|change")},
+	"OpsView":       {"source": uiText, "title?": uiCaption, "kind": uiEnum(OperationKinds)},
 	"IncidentCard":  {"incident": uiSafeInt},
 }
 

@@ -51,6 +51,7 @@
     "disclaimer": "由模型生成，結論需人工確認。"
   },
   "followup": {
+    "page": "頁面選區 · 未複核",
     "undo": "撤銷上次選取操作",
     "clear": "清空引用（{{count}}）",
     "count": "已引用 {{count}} 項",
@@ -403,6 +404,23 @@
     "issueFallback": "部分內容未滿足模板要求"
   },
   "a2ui": {
+    "ops": {
+      "trace": "呼叫鏈瀑布",
+      "logs": "日誌樣本",
+      "resources": "資源趨勢",
+      "dependencies": "依賴關係",
+      "timeline": "重啟時間線",
+      "distribution": "分佈",
+      "comparison": "指標對比",
+      "evidence": "候選依據",
+      "forecast": "預測結果",
+      "matrix": "服務指標",
+      "flame": "函式熱點",
+      "change": "變更記錄",
+      "partial": "部分結果",
+      "baseline": "基線",
+      "unavailable": "未儲存可複核的快照"
+    },
     "figure": {
       "barList": "排名",
       "timeline": "時間線",

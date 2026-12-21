@@ -16,7 +16,7 @@ import {
 } from './blocks/CoreBlocks';
 import { isRcaRanking, topologyShape } from './blocks/dashLayout';
 import { PageRenderContext, usePageRenderContext } from './blocks/RichText';
-import { labelVisualLength } from './blocks/chart/buildOption';
+import { labelVisualLength } from '../../ui/chart/buildOption';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { ChartBlock, LogExcerptBlock, RankingBlock, SparklineBlock } from './blocks/VisualBlocks';
 import { PhaseTimeline } from './blocks/PhaseTimeline';

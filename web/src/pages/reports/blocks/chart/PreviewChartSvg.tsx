@@ -18,8 +18,8 @@ import {
   resolveQueryWindow,
   sortHeatmapBuckets,
   type ChartBlockDataExt,
-} from './buildOption';
-import { classifySeries, reportSvgTheme } from './reportChartTheme';
+} from '../../../../ui/chart/buildOption';
+import { classifySeries, reportSvgTheme } from '../../../../ui/chart/reportChartTheme';
 
 function formatAxisTime(tsMs: number, timezone: string | undefined, spanMs: number): string {
   const iso = new Date(tsMs).toISOString();

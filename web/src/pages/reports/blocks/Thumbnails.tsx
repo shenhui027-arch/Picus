@@ -25,7 +25,7 @@ import type {
   TimelineBlockData,
   TopologyBlockData,
 } from '../types';
-import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from './chart/buildOption';
+import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import {
   type AnyBlock,

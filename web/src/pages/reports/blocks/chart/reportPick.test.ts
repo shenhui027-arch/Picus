@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
 import type { ChartBlockData } from '../../types';
-import { compileChartOption } from './buildOption';
+import { compileChartOption } from '../../../../ui/chart/buildOption';
 import { reportSelection } from './reportPick';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));

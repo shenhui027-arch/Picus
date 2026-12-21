@@ -39,8 +39,8 @@ const showUIDescription = "复杂回答补充界面，每轮≤3次。\n" +
 	"- Chart{kind,title?,unit?}：line|area用query；bar|stacked_bar|pie|donut用query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress用query或value；" +
 	"heatmap用query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
 	"- Sparkline{label?,query或values:[至少两个数],unit?,tone?}：趋势。BarList{title?,unit?,query或items:[{label,value,hint?}],limit?}：排行。\n" +
-	"- 优先引用同轮证据，Table、BarList、Chart(kind=bar) 写 source:E编号，省略数据、单位、limit。get_service_overview(top_error_rate=N) 用 error_rate；log_stats 可选 metric=services|levels，query_promql 即时值用 value、区间用 avg|min|max。共用 source、metric。\n" +
-	"- OpsView{kind,source:证据号,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame|change。\n" +
+	"- Table/BarList/Chart(bar)优先共用本轮source:E编号，省略数据、单位、limit。metric可选error_rate(服务排行)、services|levels(日志)、value|avg|min|max(PromQL)。\n" +
+	"- OpsView{source:E编号,kind,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame(函数热点)|change。\n" +
 	"- Topology{focus:服务名,depth?:1–3}（实时）；示意用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
 	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 分层。\n" +
 	"- IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?}或Timeline{items:[{time,title,detail?,tone?}]}。\n" +

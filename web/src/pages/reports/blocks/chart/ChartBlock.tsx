@@ -20,10 +20,10 @@ import {
   safeExploreUrl,
   type ChartCompileLabels,
   type ChartDegradedInfo,
-} from './buildOption';
+} from '../../../../ui/chart/buildOption';
 import { ChartDataTable } from './ChartDataTable';
 import { reportSelection, reportTitle } from './reportPick';
-import { reportChartTheme, type ChartMode } from './reportChartTheme';
+import { reportChartTheme, type ChartMode } from '../../../../ui/chart/reportChartTheme';
 
 function FlatMiniSparkline({
   degraded,

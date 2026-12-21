@@ -1,5 +1,5 @@
-import { compileChartOption, labelVisualLength } from './chart/buildOption';
-import { reportSvgTheme } from './chart/reportChartTheme';
+import { compileChartOption, labelVisualLength } from '../../../ui/chart/buildOption';
+import { reportSvgTheme } from '../../../ui/chart/reportChartTheme';
 import { hasPhaseTimeline } from './phaseModel';
 import type {
   ActionListBlockData,

@@ -10,8 +10,8 @@ import {
   type ChartDegradedInfo,
   type LineSeriesVisual,
   type ChartCompileLabels,
-} from './buildOption';
-import { reportChartTheme, type ChartMode, type ReportChartTheme } from './reportChartTheme';
+} from '../../../../ui/chart/buildOption';
+import { reportChartTheme, type ChartMode, type ReportChartTheme } from '../../../../ui/chart/reportChartTheme';
 
 export interface PrerenderedChart {
   svg: string;

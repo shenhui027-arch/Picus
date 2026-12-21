@@ -175,11 +175,28 @@ func TestA2UICatalogMatchesConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	var console struct {
-		CatalogID  string   `json:"catalogId"`
-		Components []string `json:"components"`
+		MaxNodes            int
+		PresentationVersion int
+		Charts              map[string]string
+		Operations          []string
+		CatalogID           string   `json:"catalogId"`
+		Components          []string `json:"components"`
 	}
 	if err := json.Unmarshal(data, &console); err != nil {
 		t.Fatal(err)
+	}
+	if console.MaxNodes != genui.MaxComponents || console.PresentationVersion != genui.PresentationVersion ||
+		!slices.Equal(console.Operations, strings.Split(genui.OperationKinds, "|")) {
+		t.Fatal("presentation capabilities differ")
+	}
+	kinds := strings.Split(genui.ChartKinds, "|")
+	if len(kinds) != len(console.Charts) {
+		t.Fatal("chart count differs")
+	}
+	for _, kind := range kinds {
+		if console.Charts[kind] == "" {
+			t.Fatalf("missing chart %q", kind)
+		}
 	}
 	slices.Sort(console.Components)
 	if !slices.Equal(console.Components, genui.ComponentNames()) {

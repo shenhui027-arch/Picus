@@ -11,7 +11,7 @@ import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toa
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
 import { exceedsSelectionBudget, maxFollowups, type SelectionRef } from '../../genui/selection';
-import { editSelections, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { editSelections, type FollowupRef, type FollowupSelection } from '../../genui/followup';
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';

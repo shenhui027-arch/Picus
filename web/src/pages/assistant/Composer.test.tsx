@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest';
 import type { TrendAttachment } from '../../lib/assistantDock';
 import assistant from '../../locales/en/assistant.json';
 import { TooltipProvider } from '../../ui';
-import type { FollowupSelection } from './a2ui/followup';
+import type { FollowupSelection } from '../../genui/followup';
 import { Composer } from './Composer';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));

@@ -2,8 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
 import { formatMetricValue, formatRelativePercent, formatScaledValue, formatSignedDelta, pickScale } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
-import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from './buildOption';
-import { classifySeries, reportChartTheme } from './reportChartTheme';
+import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from '../../../../ui/chart/buildOption';
+import { classifySeries, reportChartTheme } from '../../../../ui/chart/reportChartTheme';
 import { renderSingleChartSvg } from './ssrChart';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));

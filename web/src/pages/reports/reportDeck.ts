@@ -29,7 +29,7 @@ import {
   type ReportTable,
 } from './reportDoc';
 import { formatAbsDateTime, formatPercentLiteral, formatRelativePercent, resolveExportTimezone } from './format';
-import { labelVisualLength } from './blocks/chart/buildOption';
+import { labelVisualLength } from '../../ui/chart/buildOption';
 import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';
 import { DECK_CHART_SIZES, DECK_LAYOUT, DECK_SLOTS, isCompactChartBlock } from './layoutTokens';

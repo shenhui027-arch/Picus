@@ -12,11 +12,13 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 	"picus/internal/httpapi"
 	"picus/internal/redact"
 )
 
 type evidenceDetailStep struct {
+	Operation  json.RawMessage  `json:"operation,omitempty"`
 	Messages   *rankingMessages `json:"rca_messages,omitempty"`
 	ID         int64            `json:"id"`
 	Ref        string           `json:"ref"`
@@ -105,6 +107,10 @@ func (m *Module) evidenceDetail(w http.ResponseWriter, r *http.Request, _ auth.U
 		summary = mask(citation.Finding)
 	}
 	errorText := mask(step.Error)
+	var operation json.RawMessage
+	if availability == "full" && step.Status == agent.StepOK {
+		operation = genui.EvidenceOperation(step.Name, citation.Ref, step.StartedAt, cmp.Or(archive, result))
+	}
 	var messages *rankingMessages
 	if availability == "full" && isCandidatesCall(step) {
 		step.Presentation = json.RawMessage(mask(string(step.Presentation)))
@@ -115,7 +121,7 @@ func (m *Module) evidenceDetail(w http.ResponseWriter, r *http.Request, _ auth.U
 			ID: step.ID, Ref: step.Ref, Name: step.Name, Arguments: args,
 			StartedAt: &step.StartedAt, DurationMS: step.DurationMS, Status: cmp.Or(step.Status, "unknown"),
 			Summary: summary, Result: result, FullResult: archive, Error: errorText,
-			Concluded: step.Concluded, Redacted: redacted, Truncated: cut, Messages: messages,
+			Concluded: step.Concluded, Redacted: redacted, Truncated: cut, Messages: messages, Operation: operation,
 		},
 		"availability": availability,
 	})

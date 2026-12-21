@@ -41,7 +41,7 @@ import {
 } from '../format';
 import { useEvidenceFinding, useEvidenceToolLabel, usePageLabels } from '../labels';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './postmortemTables';
-import { labelVisualLength } from './chart/buildOption';
+import { labelVisualLength } from '../../../ui/chart/buildOption';
 import { BlockFold, InterpolatedText, RefChips, SafeMarkdown, usePageRenderContext } from './RichText';
 import type {
   ActionListBlockData,

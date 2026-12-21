@@ -1,0 +1,21 @@
+.picus-a2ui-grid[data-compact] {
+  container-type: inline-size;
+}
+@container (width < calc(37rem + 3px)) {
+  .picus-a2ui .picus-a2ui-strip:has(> :nth-child(4):last-child) > * {
+    flex-basis: min(100%, max(9.25rem, calc(50% - .5px)));
+  }
+}
+@container (width < 39.25rem) {
+  .picus-a2ui-grid[data-compact="4"]:has(> :nth-child(4):last-child) > * {
+    flex-basis: min(100%, max(9.25rem, calc(50% - .375rem)));
+  }
+}
+
+/* Align neighbouring charts and lists, including the SDK display:contents host.
+   Never stretch nested sections or a chart's internal plot coordinates. */
+.picus-a2ui .picus-a2ui-grid > div > .picus-a2ui-card,
+.picus-a2ui .picus-a2ui-grid > div > * > .picus-a2ui-card {
+  flex-grow: 1;
+  min-width: 0;
+}

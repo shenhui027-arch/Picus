@@ -26,7 +26,7 @@ import type {
   TopologyBlockData,
   WaterfallBlockData,
 } from '../types';
-import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from './chart/buildOption';
+import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
 import { topologyShape } from './dashLayout';
 import { buildPhaseTimeline, hasPhaseTimeline, type PostmortemPhase } from './phaseModel';
 import {

@@ -1,3 +1,5 @@
+import { SurfaceHost } from '../../genui/host';
+import { consoleViews } from '../../app/genui/views';
 import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, Quote, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,10 +11,10 @@ import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
 import type { SelectionRef } from '../../genui/selection';
-import { followupKey, type FollowupSelection } from './a2ui/followup';
-import { A2uiReplyContext, type A2uiReply } from './a2ui/context';
-import { parseAction } from './a2ui/format';
-import { isShowUi, ShownUi } from './a2ui/ShownUi';
+import { followupKey, type FollowupSelection } from '../../genui/followup';
+import { A2uiReplyContext, type A2uiReply } from '../../genui/context';
+import { parseAction } from '../../genui/format';
+import { isShowUi, ShownUi } from '../../genui/ShownUi';
 import type { Compaction } from './api';
 import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
@@ -286,7 +288,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         ) : (
           message.content !== '' && message.status !== 'streaming' && <div data-message-body><MarkdownBlocks body={message.content} /></div>
         )}
-        <ShownUi steps={message.steps} live={live} />
+        <SurfaceHost.Provider value={consoleViews}><ShownUi steps={message.steps} live={live} /></SurfaceHost.Provider>
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}

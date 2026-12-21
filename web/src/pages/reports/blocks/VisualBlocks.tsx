@@ -19,7 +19,7 @@ import { usePageLabels } from '../labels';
 import { layerTierTone, middleEllipsisToWidth, tierTokens } from '../../topology/map/visual';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import { reportSelection, reportTitle } from './chart/reportPick';
-import type { LineSeriesVisual } from './chart/buildOption';
+import type { LineSeriesVisual } from '../../../ui/chart/buildOption';
 import type { PrerenderedChart } from './chart/ssrChart';
 import {
   canUseTimelineRail,

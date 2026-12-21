@@ -1,10 +1,10 @@
 import type { useChartPick } from '../../../../ui/chart/useChartPick';
 import type { EChartProps } from '../../../../ui/chart/EChart';
 import { formatDateTime } from '../../../../lib/format';
-import { sampleRange } from '../../../assistant/a2ui/chartRange';
+import { sampleRange } from '../../../../ui/chart/sampleRange';
 import { cleanSeriesLabel, formatMetricValue } from '../../format';
 import type { ChartBlockData } from '../../types';
-import type { CompiledChartOption, LineSeriesVisual } from './buildOption';
+import type { CompiledChartOption, LineSeriesVisual } from '../../../../ui/chart/buildOption';
 
 type ReportPick = Pick<ReturnType<typeof useChartPick>, 'items' | 'select' | 'clear'>;
 

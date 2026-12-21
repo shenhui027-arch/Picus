@@ -1,0 +1,89 @@
+{
+  "catalogId": "https://picus.dev/a2ui/catalogs/assistant/v1.json",
+  "components": [
+    "Column",
+    "Row",
+    "List",
+    "Card",
+    "Tabs",
+    "Modal",
+    "Divider",
+    "Text",
+    "Image",
+    "Icon",
+    "Video",
+    "AudioPlayer",
+    "Button",
+    "TextField",
+    "CheckBox",
+    "ChoicePicker",
+    "Slider",
+    "DateTimeInput",
+    "Table",
+    "Stat",
+    "Badge",
+    "KeyValue",
+    "Chart",
+    "Sparkline",
+    "BarList",
+    "Grid",
+    "Section",
+    "Callout",
+    "Summary",
+    "CodeBlock",
+    "Steps",
+    "Topology",
+    "Diagram",
+    "Timeline",
+    "IncidentCard",
+    "OpsView"
+  ],
+  "presentationVersion": 1,
+  "maxNodes": 80,
+  "layouts": {
+    "compact": [
+      "Stat",
+      "Sparkline"
+    ],
+    "plot": [
+      "Chart",
+      "BarList",
+      "Diagram",
+      "Topology"
+    ],
+    "stack": [
+      "OpsView",
+      "Table",
+      "Timeline",
+      "Steps",
+      "CodeBlock"
+    ]
+  },
+  "charts": {
+    "line": "time",
+    "area": "time",
+    "bar": "category",
+    "stacked_bar": "category",
+    "pie": "slice",
+    "donut": "slice",
+    "gauge": "value",
+    "progress": "value",
+    "heatmap": "cell",
+    "scatter": "point",
+    "sankey": "link"
+  },
+  "operations": [
+    "trace",
+    "logs",
+    "resources",
+    "dependencies",
+    "timeline",
+    "distribution",
+    "comparison",
+    "evidence",
+    "forecast",
+    "matrix",
+    "flame",
+    "change"
+  ]
+}

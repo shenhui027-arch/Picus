@@ -44,7 +44,7 @@ import {
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
-import { safeExploreUrl } from './chart/buildOption';
+import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { widthCols } from './dashLayout';
 import { InterpolatedText, RefChips, referenceAction, usePageRenderContext } from './RichText';

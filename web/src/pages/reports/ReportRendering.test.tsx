@@ -18,7 +18,7 @@ import { PageView } from './blocks/PageView';
 import ChartBlock from './blocks/chart/ChartBlock';
 import { PreviewChartSvg } from './blocks/chart/PreviewChartSvg';
 import { CoverPreview } from './blocks/Thumbnails';
-import type { ChartBlockDataExt } from './blocks/chart/buildOption';
+import type { ChartBlockDataExt } from '../../ui/chart/buildOption';
 import { RankingBlock } from './blocks/VisualBlocks';
 import * as sizing from './blocks/useNarrowWidth';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';

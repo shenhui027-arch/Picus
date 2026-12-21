@@ -13,7 +13,7 @@ import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import type { ModelOption } from './api';
 import { maxFollowups } from '../../genui/selection';
-import { followupKey, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { followupKey, type FollowupRef, type FollowupSelection } from '../../genui/followup';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
