@@ -30,20 +30,19 @@ const (
 
 // showUIDescription tells the model what the tool shows and how. It is the tool's declaration, the
 // same on every turn, so it stays in the cached prefix.
-const showUIDescription = "复杂回答补充界面，每轮≤3次。\n" +
-	"- components 平铺，id 唯一，根 root，child/children 引用 id，非根各一次，展开≤80。只用真数据。同轮更新复用 panel_id，对比用不同 id。\n" +
+const showUIDescription = "每轮≤3次。components 平铺，id 唯一，根 root，child/children 引用 id，非根各一次，展开≤80。更新复用 panel_id，对比换 id。\n" +
 	"- Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 为 Button，不回传），Divider。\n" +
 	"- Text{text,variant?:body|caption}，Callout{text,title?,tone?}，Table{columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
 	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name}，Image/Video/AudioPlayer{url}（站内 /…）。tone：good|warn|bad|neutral，Summary/Callout 另有 info。\n" +
-	"- 指标快照用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?，默认 1h。来源互斥，静态不用 range/legend。≤8查询组件、4组query+range；Sparkline/gauge/progress限单序列，其余≤8。报错修正重试。\n" +
-	"- Chart{kind,title?,unit?}：line|area用query；bar|stacked_bar|pie|donut用query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress用query或value；" +
-	"heatmap用query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
-	"- Sparkline{label?,query或values:[至少两个数],unit?,tone?}：趋势。BarList{title?,unit?,query或items:[{label,value,hint?}],limit?}：排行。\n" +
-	"- Table/BarList/Chart(bar)优先共用本轮source:E编号，省略数据、单位、limit。metric可选error_rate(服务排行)、services|levels(日志)、value|avg|min|max(PromQL)。\n" +
-	"- OpsView{source:E编号,kind,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame(函数热点)|change。\n" +
-	"- Topology{focus:服务名,depth?:1–3}（实时）；示意用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
-	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 分层。\n" +
-	"- IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?}或Timeline{items:[{time,title,detail?,tone?}]}。\n" +
+	"- 来源互斥。仅query(PromQL)可带range?:15m|1h(默认)|6h|24h|7d、legend?。≤8查询组件、4组query+range，Sparkline/gauge/progress单序列，其余≤8。\n" +
+	"- Chart{kind,title?,unit?}：line|area用query；bar|stacked_bar|pie|donut用query或items:[{label,value,series?}]；gauge|progress用query或value；heatmap用query或points:[{x,y,value}]；scatter用points:[{x,y,series?}]；sankey用links:[{from,to,value}]。\n" +
+	"- Sparkline{label?,query或values:[数≥2个],unit?,tone?}，BarList{title?,unit?,query或items:[{label,value,hint?}],limit?}。\n" +
+	"- Table/BarList/KeyValue/Stat/Chart(bar|stacked_bar|pie|donut|gauge|progress)优先用本轮source:E编号，省略数据、单位、limit。metric?:error_rate(排行)、services|levels(日志)、value|avg|min|max(PromQL)。\n" +
+	"- 日志及PromQL可filter:{service或level或原标签:字符串}精确匹配，再aggregate:sum|avg|min|max|count(行数)|share(筛后占比)。Stat单值，仪表单百分数。内嵌值只作示意。\n" +
+	"- OpsView{source:E编号,kind,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame(热点)|change。\n" +
+	"- Topology实时{focus:服务名,depth?:1–3}或冻结用Diagram结构，二选一。示意Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
+	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group分层。\n" +
+	"- IncidentCard{incident:事件号}，Timeline{incident,limit?}或{items:[{time,title,detail?,tone?}]}。\n" +
 	"- Button{child,variant?:primary|borderless,action}，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
 	`value 写 {"@path":"/字段"}，初值放 data；action 写 {"event":{"name":..,"userMessage":"按钮做什么","context":{"键":{"@path":"/字段"}}}}。` +
 	"点击收到```a2ui-action 块（name、context）。改动须审批。"

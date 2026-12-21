@@ -62,14 +62,13 @@ func displayStep(s agent.Step) agent.Step {
 	delete(args, "presentation")
 	if isDisplayStep(s) {
 		if len(s.Presentation) > 0 {
-			args["presentation"] = s.Presentation
 			var p uiPresentation
-			if json.Unmarshal(s.Presentation, &p) == nil && p.Version == genui.PresentationVersion && len(p.Materialized) > 0 {
+			if json.Unmarshal(s.Presentation, &p) == nil && p.Version == genui.PresentationVersion {
 				if expanded, err := p.expand(args["components"]); err == nil {
 					args["components"] = expanded
+					p.Materialized, p.Frozen = nil, nil
+					args["presentation"], _ = json.Marshal(p)
 				}
-				p.Materialized = nil
-				args["presentation"], _ = json.Marshal(p)
 			}
 		}
 		rankedDisplayArgs(args, args["presentation"])
@@ -134,7 +133,7 @@ func (p uiPanel) identity() string {
 					leaf[k] = v
 				}
 			}
-			b, _ := json.Marshal([]any{leaf, p.args.Data, snap})
+			b, _ := json.Marshal([]any{leaf, p.args.Data, snap, p.evidence.Bindings[id]})
 			return fmt.Sprintf("single:%x", sha256.Sum256(b))
 		default:
 			return ""
@@ -158,7 +157,7 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 				continue
 			}
 		}
-		if len(p.evidence.Materialized) > 0 {
+		if len(p.evidence.Materialized) > 0 || len(p.evidence.Frozen) > 0 || len(p.evidence.Bindings) > len(p.evidence.Operations) {
 			var args map[string]json.RawMessage
 			if json.Unmarshal(s.Arguments, &args) != nil {
 				continue
@@ -172,7 +171,7 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 			if err != nil {
 				continue
 			}
-			p.evidence.Materialized = nil
+			p.evidence.Materialized, p.evidence.Frozen = nil, nil
 		}
 		if json.Unmarshal(p.step.Arguments, &p.args) != nil || len(p.args.Components) == 0 {
 			continue

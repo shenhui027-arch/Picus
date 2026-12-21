@@ -3,6 +3,8 @@ import { createContext, useContext } from 'react';
 export const SourceContext = createContext<{
   stepId: number;
   operations?: Record<string, unknown>;
+  bindings?: Record<string, unknown>;
+  rankings?: Record<string, unknown>;
   originals: ReadonlyMap<string, string>;
 } | null>(null);
 

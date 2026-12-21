@@ -3,7 +3,7 @@ import { ChartLine, ChartPie, MousePointer2, Table } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lazyRetry as lazy } from '../../app/ErrorBoundary';
-import { lastValue, snapshotSeriesName, SnapshotNote, type Snapshot } from '../../genui/evidence';
+import { lastValue, snapshotSeriesName, SnapshotNote, SourceNote, type Snapshot } from '../../genui/evidence';
 import { exactReading, reportUnit } from '../../genui/format';
 import { Button, Donut, IconButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
 import { formatDateTime } from '../../lib/format';
@@ -309,7 +309,7 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
           })}
         </dl>
       )}
-      {props.query && <SnapshotNote evidence={evidence} />}
+      {props.query ? <SnapshotNote evidence={evidence} unit={reportUnit(props.unit, scalar)} /> : <SourceNote componentId={componentId} />}
     </figure>
   );
 }
