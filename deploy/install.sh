@@ -54,6 +54,7 @@ usage() {
              [--version 版本] [--skip-checks] [--wait-timeout 秒]
   apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 或 catalog.d 后执行
   config-check [--dir 目录]                                校验主配置、固定项与现场目录，不写入配置
+  config-show | config-diff [--dir 目录]                   查看安全摘要或与运行中的配置比较
   catalog-check [--dir 目录]                               只校验 catalog.d（现场补充目录），不重启
   upgrade-check [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB]  只读核对升级文件和磁盘空间，不调用 Docker
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB] [--yes] [--wait-timeout 秒]
@@ -1956,6 +1957,25 @@ cmd_config_check() {
   say "application.yaml 和 catalog.d 校验通过。"
 }
 
+cmd_config_summary() (
+  need_install
+  proposed=$(picus_cli "$(installed_version)" "$DIR/application.yaml" config summary 2>/dev/null) ||
+    die "无法读取待应用的配置摘要，请先执行 bin/picus config check。"
+  if [ "$CMD" = config-show ]; then
+    printf '%s\n' "$proposed"
+    exit 0
+  fi
+  live=$(dc exec -T picus picus config summary 2>/dev/null) ||
+    die "无法读取运行中的配置摘要，请先确认 picus 正在运行。"
+  [ "$live" != "$proposed" ] || exit 0
+  temp=$(mktemp -d)
+  trap 'rm -f "$temp/running" "$temp/proposed"; rmdir "$temp"' EXIT
+  printf '%s\n' "$live" > "$temp/running"
+  printf '%s\n' "$proposed" > "$temp/proposed"
+  cd "$temp"
+  diff -u running proposed
+)
+
 cmd_status() {
   need_install
   say "版本：$(installed_version)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
@@ -2098,7 +2118,7 @@ case $CMD in
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
-  status | stop | config-check | catalog-check | reset-password) ALLOWED="--dir" ;;
+  status | stop | config-check | config-show | config-diff | catalog-check | reset-password) ALLOWED="--dir" ;;
   logs) ALLOWED="--dir -f --tail --since" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
   bundle) ALLOWED="--output --no-observability" ;;
@@ -2230,6 +2250,7 @@ case $CMD in
   install) cmd_install ;;
   apply) cmd_apply ;;
   config-check) cmd_config_check ;;
+  config-show | config-diff) cmd_config_summary ;;
   catalog-check)
     need_install
     check_catalog "$(installed_version)" || die "$DIR/catalog.d 有误（见上面），改正后重新执行。"

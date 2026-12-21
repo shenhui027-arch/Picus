@@ -49,12 +49,13 @@ doctor() {
 }
 bundle() (
   # No raw config, environment, credentials, application output or user logs.
-  temp=$(mktemp -d)
-  trap 'rm -f "$temp/report.txt"; rmdir "$temp"' EXIT
+  temp=$(mktemp -d ./picus-diagnostics-XXXXXX)
+  trap 'rm -f "$temp/report.txt" "$temp/archive"; rmdir "$temp"' EXIT
   trap 'exit 1' HUP INT TERM
   doctor >"$temp/report.txt" || :
-  out=$(mktemp ./picus-diagnostics-XXXXXXXX.tar.gz)
-  tar -czf "$out" -C "$temp" report.txt || { rm -f "$out"; exit 1; }
+  out=$temp.tar.gz
+  tar -czf "$temp/archive" -C "$temp" report.txt
+  ln "$temp/archive" "$out"
   printf '%s\n' "$out"
 )
 cmd=${1:-help}
