@@ -633,6 +633,11 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
     );
     const exportSvg = archToSvg(arch, baseExportOptions({ theme: 'light', ratio: '16:9' }));
 
+    for (const svg of [screenMarkup, exportSvg]) {
+      expect(svg).toContain('>Ng</text>');
+      expect(svg).toContain('>My</text>');
+    }
+
     // Both embed the exact same routed path strings from `arch.layout.routes`.
     for (const route of arch.layout.routes.values()) {
       expect(screenMarkup).toContain(route.path);

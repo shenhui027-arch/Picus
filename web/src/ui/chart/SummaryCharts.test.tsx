@@ -228,6 +228,31 @@ it('renders horizontal bar empty text and populated toolbar', async () => {
   expect(populatedHtml).toContain('aria-label="Services"');
 });
 
+it('keeps a missing heatmap sample distinct from zero when selecting cells in display order', async () => {
+  const select = vi.fn();
+  const drill = vi.fn();
+  const pick = vi.spyOn(ChartPick, 'useChartPick').mockReturnValue({ items: [], enabled: true, select, clear: vi.fn() });
+  const chart = vi.spyOn(EChartMod, 'EChart').mockImplementation(() => <div />);
+  try {
+    const cells = [{ x: 1, y: 0, value: null }, { x: 0, y: 0, value: 0 }];
+    await withUi(<MatrixHeatmapChart sourceKey="hour" xLabels={['00', '01']} yLabels={['Mon']}
+      cells={cells} ariaLabel="Latency" valueUnit="ms" onCellClick={drill} />);
+    const mark = chart.mock.calls[0][0].onMark!;
+    mark(0, 1, undefined, false);
+    expect(drill).toHaveBeenCalledWith(0, 0, cells[1]);
+    expect(select).not.toHaveBeenCalled();
+    mark(0, 0, undefined, true);
+    mark(0, 1, undefined, true);
+    expect(select.mock.calls.map(([item]) => item)).toMatchObject([
+      { key: '1:0', label: 'Mon · 01', unit: 'ms', samples: [{ series: 'Latency', value: null }] },
+      { key: '0:0', label: 'Mon · 00', unit: 'ms', samples: [{ series: 'Latency', value: 0 }] },
+    ]);
+  } finally {
+    chart.mockRestore();
+    pick.mockRestore();
+  }
+});
+
 it('renders KpiSparkCard honestly for null values and handles delta polarity', async () => {
   const missingHtml = await withUi(
     <KpiSparkCard label="Error rate" value={null} unit="%" visual={{ kind: 'spark', data: [null, null] }} />,
