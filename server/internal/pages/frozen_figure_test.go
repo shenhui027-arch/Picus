@@ -40,7 +40,8 @@ func TestFrozenFigureThroughRevisionExportAndSelection(t *testing.T) {
 	if err := json.Unmarshal(wire, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if err := updateTakeaway(&restored, key, "revised"); err != nil {
+	caption := "revised"
+	if err := ApplyBlockEdits(&restored, []BlockEdit{{Key: key, Takeaway: &caption}}, "en"); err != nil {
 		t.Fatal(err)
 	}
 	var page pageDetail

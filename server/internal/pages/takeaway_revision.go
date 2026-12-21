@@ -70,7 +70,7 @@ func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.U
 		if preview {
 			candidate := current
 			candidate.Version++
-			if err := ApplyBlockEdits(&candidate.Snapshot, edits); err != nil {
+			if err := ApplyBlockEdits(&candidate.Snapshot, edits, current.Language); err != nil {
 				return err
 			}
 			diff = compareVersions(current, candidate)
@@ -80,7 +80,7 @@ func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.U
 		if err != nil {
 			return err
 		}
-		if err := ApplyBlockEdits(&in.Snapshot, edits); err != nil {
+		if err := ApplyBlockEdits(&in.Snapshot, edits, current.Language); err != nil {
 			return err
 		}
 		in.Actor, in.CreatedBy = user.Username, &user.ID
