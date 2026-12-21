@@ -34,6 +34,7 @@ type Source struct {
 	Truncated         bool                       `json:"-"`
 	Forbidden         bool                       `json:"-"`
 	Expired           bool                       `json:"-"`
+	figure            *frozenTableFigure
 }
 
 type Snapshot struct {

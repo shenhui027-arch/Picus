@@ -16,12 +16,14 @@ import (
 
 // Freeze display values, never a JSON selector. Opaque positional keys prevent
 // duplicate or model-supplied labels from being read as report field names.
-func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[string]any, []pages.Column) {
+func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[string]any, []pages.Column, map[string]any) {
 	var labels []string
 	var rows [][]any
 	var partial bool
+	figure := map[string]any{"component": c["component"]}
 	switch c["component"] {
 	case "Table":
+		figure = nil
 		cols, _ := c["columns"].([]any)
 		for _, v := range cols {
 			label, _ := v.(string)
@@ -38,20 +40,41 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 		var op genui.Operation
 		decoder := json.NewDecoder(bytes.NewReader(p.evidence.Operations[id]))
 		decoder.UseNumber()
-		if decoder.Decode(&op) != nil || op.Kind != c["kind"] || op.Ref != c["source"] || op.Ref == "" || binding.Ref != op.Ref || binding.Tool != op.Tool || len(op.Items) == 0 {
-			return nil, nil
+		if decoder.Decode(&op) != nil || op.Kind != c["kind"] || op.Ref != c["source"] || op.Ref == "" || binding.Ref != op.Ref || binding.Tool != op.Tool {
+			return nil, nil, nil
 		}
-		if !op.Captured.IsZero() {
-			meta.CapturedAt = op.Captured.UTC().Format(time.RFC3339)
+		op, ok := genui.ReprojectOperation(op)
+		if !ok {
+			return nil, nil, nil
 		}
-		if op.TraceID != "" {
-			meta.Title = strings.TrimSpace(meta.Title + " " + op.TraceID)
-		}
+		// A report never opens the live trace. Keep the public evidence number
+		// and its captured time, without the tool's private lookup parameter.
+		op.TraceID = ""
+		figure["operation"] = op
+		meta.CapturedAt = op.Captured.UTC().Format(time.RFC3339Nano)
 		if op.Unit != "" {
 			meta.Title = strings.TrimSpace(meta.Title + " (" + op.Unit + ")")
 		}
 		partial = op.Partial
 		labels, rows = operationTable(op)
+	case "Topology", "Diagram":
+		labels = []string{"type", "id", "label", "from", "to", "details"}
+		nodes, _ := c["nodes"].([]any)
+		edges, _ := c["edges"].([]any)
+		if len(nodes) > 0 {
+			// Inspect already checked every node, edge, endpoint and optional field.
+			figure["nodes"], figure["edges"] = nodes, edges
+			if direction, ok := c["direction"].(string); ok {
+				figure["direction"] = direction
+			}
+			rows = diagramTable(nodes, edges)
+		}
+	case "Stat":
+		labels = []string{"label", "value", "unit", "tone"}
+		if uiCell("value", c["value"]) != nil {
+			return nil, nil, nil
+		}
+		rows = append(rows, []any{c["label"], c["value"], c["unit"], c["tone"]})
 	default:
 		switch c["component"] {
 		case "Timeline":
@@ -61,11 +84,11 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 		case "KeyValue":
 			labels = []string{"label", "value"}
 		default:
-			return nil, nil
+			return nil, nil, nil
 		}
 		items, _ := c["items"].([]any)
 		if len(items) == 0 {
-			return nil, nil
+			return nil, nil, nil
 		}
 		for _, v := range items {
 			m, _ := v.(map[string]any)
@@ -77,20 +100,20 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 		}
 	}
 	if len(labels) == 0 || len(labels) > 6 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	columns := make([]pages.Column, len(labels))
 	for i, label := range labels {
 		clean := literalPageText(label, 32)
 		if clean == "" {
-			return nil, nil
+			return nil, nil, nil
 		}
 		columns[i] = pages.Column{Key: fmt.Sprintf("c%d", i+1), Label: clean}
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		if len(row) != len(columns) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		item := make(map[string]any, len(row))
 		for j, v := range row {
@@ -99,7 +122,36 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 		items = append(items, item)
 	}
 	meta.Samples = len(rows)
-	return map[string]any{"kind": "table", "rows": items, "partial": partial}, columns
+	return map[string]any{"kind": "table", "rows": items, "partial": partial}, columns, figure
+}
+
+// The same ordering is used by the graph, exact report selections and all table exports.
+func diagramTable(nodes, edges []any) [][]any {
+	rows := make([][]any, 0, len(nodes)+len(edges))
+	names := make(map[string]string, len(nodes))
+	details := func(row map[string]any, keys ...string) string {
+		var fields []string
+		for _, key := range keys {
+			if value, ok := row[key]; ok {
+				fields = append(fields, fmt.Sprintf("%s=%v", key, value))
+			}
+		}
+		return strings.Join(fields, " · ")
+	}
+	for _, v := range nodes {
+		n := v.(map[string]any)
+		names[n["id"].(string)] = n["label"].(string)
+		rows = append(rows, []any{"node", n["id"], n["label"], nil, nil, details(n, "kind", "sub", "group", "status")})
+	}
+	for _, v := range edges {
+		e := v.(map[string]any)
+		path := names[e["from"].(string)] + " → " + names[e["to"].(string)]
+		if info := details(e, "dashed", "status"); info != "" {
+			path += " · " + info
+		}
+		rows = append(rows, []any{"edge", nil, e["label"], e["from"], e["to"], path})
+	}
+	return rows
 }
 
 // Preserve operational identity first. Wide records retain their remaining
@@ -133,13 +185,14 @@ func operationTable(op genui.Operation) ([]string, [][]any) {
 				continue
 			}
 			switch x := v.(type) {
-			case []any, map[string]any:
-				b, _ := json.Marshal(x)
-				v = string(b)
+			case nil, string, bool, float64:
 			case json.Number:
 				if n, err := x.Float64(); err != nil || math.Abs(n) >= 1<<53 {
 					v = x.String()
 				}
+			default:
+				b, _ := json.Marshal(x)
+				v = string(b)
 			}
 			if len(keys) > 6 && i >= 5 {
 				details = append(details, fmt.Sprintf("%s=%v", k, v))

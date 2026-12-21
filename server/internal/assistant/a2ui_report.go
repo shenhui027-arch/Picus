@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"picus/internal/genui"
 	"picus/internal/pages"
 )
 
@@ -64,10 +65,13 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			if title == "" {
 				title, _ = c["caption"].(string)
 			}
+			if title == "" && name == "Topology" {
+				title, _ = c["focus"].(string)
+			}
 			title = literalPageText(title, 32)
 			meta := &pages.SourceMeta{Kind: showUITool, Title: title, Query: snap.Query, Datasource: snap.Source, CapturedAt: panel.step.StartedAt.UTC().Format(time.RFC3339)}
 			block := pages.Block{Key: key, Title: title, Ref: ref, Pick: "frozen"}
-			var data map[string]any
+			var data, figure, link map[string]any
 			switch name {
 			case "Chart", "Sparkline", "BarList":
 				data = frozenChart(c, snap, ref)
@@ -78,18 +82,24 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			default:
 				block.Type = "table"
 				block.Title = literalPageText(title, 16)
-				data, block.Columns = panel.frozenTable(c, meta)
+				data, block.Columns, figure = panel.frozenTable(c, meta)
 			}
 			if data == nil {
 				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "图表原始数据不完整或超出报告限制，请缩小范围后重试"}
 			}
-			raw, err := json.Marshal(data)
-			if err != nil {
-				return &pages.Issue{At: "message_id", Code: "source_invalid", Hint: "图表数据无效"}
-			}
 			if binding, ok := panel.evidence.Bindings[id]; ok {
+				if op, ok := figure["operation"].(genui.Operation); ok {
+					binding.Unit = op.Unit
+				}
+				link = reportBinding(binding, c, data)
+				if block.Type == "chart" {
+					data["binding"] = link
+				}
 				meta.Datasource = binding.Tool
 				meta.Title = strings.TrimSpace(meta.Title + " [" + binding.Ref + "]")
+				if binding.Start > 0 && binding.End >= binding.Start {
+					meta.WindowStart, meta.WindowEnd = stamp(binding.Start), stamp(binding.End)
+				}
 				if len(binding.RowKeys) > 0 {
 					meta.Samples = len(binding.RowKeys)
 				}
@@ -116,7 +126,15 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 					meta.Samples += len(s.Points)
 				}
 			}
-			sources[ref] = pages.Source{Ref: ref, Kind: showUITool, MinRole: p.user.Role, OwnerID: &p.user.ID, SourceType: "conversation", SourceID: p.conversation, StepID: panel.step.ID, Meta: meta, Result: raw}
+			raw, err := json.Marshal(data)
+			if err != nil {
+				return &pages.Issue{At: "message_id", Code: "source_invalid", Hint: "图表数据无效"}
+			}
+			source := pages.Source{Ref: ref, Kind: showUITool, MinRole: p.user.Role, OwnerID: &p.user.ID, SourceType: "conversation", SourceID: p.conversation, StepID: panel.step.ID, Meta: meta, Result: raw}
+			if rows, ok := data["rows"].([]map[string]any); ok {
+				source.SetFrozenTableFigure(block.Columns, len(rows), figure, link)
+			}
+			sources[ref] = source
 			doc.Blocks = append(doc.Blocks, block)
 		}
 	}
@@ -206,7 +224,11 @@ func frozenChart(c map[string]any, snap uiSnapshot, ref string) map[string]any {
 	case "line", "area":
 		var series []map[string]any
 		for _, s := range snap.Items {
-			series = append(series, map[string]any{"label": displayLegend(legend, s.Labels), "unit": unit, "points": s.Points})
+			line := map[string]any{"label": displayLegend(legend, s.Labels), "unit": unit, "points": s.Points}
+			if identity := reportSeriesIdentity(s.Labels); identity != "" {
+				line["labels"] = map[string]string{"picus_identity": identity}
+			}
+			series = append(series, line)
 		}
 		if len(series) == 0 {
 			values, _ := c["values"].([]any)
