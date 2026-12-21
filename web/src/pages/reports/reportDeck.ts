@@ -30,10 +30,9 @@ import {
 } from './reportDoc';
 import { formatAbsDateTime, formatPercentLiteral, formatRelativePercent, resolveExportTimezone } from './format';
 import { labelVisualLength } from '../../ui/chart/buildOption';
-import { hasPhaseTimeline, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { isActionItemOverdue, isPostmortemActionItemsTable, isPostmortemDisposalTable } from './blocks/postmortemTables';
-import { DECK_CHART_SIZES, DECK_LAYOUT, DECK_SLOTS, isCompactChartBlock } from './layoutTokens';
-import { BOARD_CHART_HEIGHT, BOARD_SMALL_BODY, boardCellWidth, deckBodyHeight, packBoards, type BoardItem, type DeckBoardCell } from './deckBoard';
+import { DECK_LAYOUT, DECK_SLOTS, isCompactChartBlock } from './layoutTokens';
+import { BOARD_SMALL_BODY, deckBodyHeight, packBoards, type BoardItem, type DeckBoardCell } from './deckBoard';
 import { actionsCoveredBySummary, deriveFigureNotes, deriveTableSummaryNotes } from './deckNotes';
 
 export { actionsCoveredBySummary } from './deckNotes';
@@ -102,6 +101,8 @@ export type DeckPage =
       /** A few short facts or before/after pairs, shown as large cards instead of a near-empty table. */
       kpis?: ReportKpi[];
       appendixRef?: string;
+      completeDetails?: boolean;
+      truncated?: boolean;
       summaryNotes?: string[];
     }
   | {
@@ -145,6 +146,9 @@ export type DeckPage =
     };
 
 export interface Deck {
+  doc: ReportDoc;
+  details: Map<ReportAppendix['items'][number], ReportTable>;
+  language: string;
   pages: DeckPage[];
   /** Footer: report number, unconfirmed notice when draft/unconfirmed; page numbers are positional. */
   footer: { reportNo: string; unconfirmed: boolean; notice?: string };
@@ -176,7 +180,6 @@ const HEADED_DECK_TYPES = new Set(['table', 'ranking', 'timeline', 'action_list'
 /** Row height available to a block on a table slide, after its header, caption, phase strip or advisory note. */
 function deckRowSpace(block: ResolvedBlock, captioned: boolean): number {
   let space = deckRowBudget(HEADED_DECK_TYPES.has(block.type), captioned);
-  if (block.type === 'timeline' && hasPhaseTimeline(((block.data ?? {}) as TimelineBlockData).events ?? [])) space -= 100; // phase strip and its footnote
   if (block.type === 'action_list') space -= 28;
   return space;
 }
@@ -554,41 +557,9 @@ function sliceRowsForDeck(
   if (block.type === 'timeline') {
     const tl = data as TimelineBlockData;
     const events = tl.events ?? [];
-    const phased = hasPhaseTimeline(events);
-    const rowHeights = events.slice(0, maxRows).map(ev => {
-      const rawLabel = (ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label) ?? '';
-      return Math.max(DECK_ROW_MIN_PX, 20 + wrappedLines(rawLabel, 760) * 24);
-    });
-    // A phased timeline draws its phase strip above the rows.
-    const shownRows = estimateSlideRowLimit(rowHeights, maxRows, rowSpace);
-    const totalRows = Math.max(events.length + (tl.omitted ?? 0), typeof tl.total === 'number' ? tl.total : 0);
-    const allRowSummaries = events.map(ev => {
-      const rawLabel = ev.label_key ? t.tr(ev.label_key, ev.label_params, ev.label) : ev.label;
-      if (phased) {
-        const timeStr = formatAbsDateTime(ev.at, tz) || '—';
-        const src = t.tr(resolveEventSourceKey(ev.source));
-        return {
-          title: `${timeStr} · ${src}`,
-          body: resolvePhaseEventLabel(ev, rawLabel, key => t.tr(key)),
-        };
-      }
-      return {
-        title: t.tr(`timeline.kinds.${ev.kind}`, undefined, ev.kind),
-        body: rawLabel || ev.kind,
-      };
-    });
-    return {
-      block: {
-        ...block,
-        truncated: false,
-        data: phased
-          ? { ...tl, total: undefined }
-          : { ...tl, events: events.slice(0, shownRows), omitted: undefined, total: undefined },
-      },
-      shownRows,
-      totalRows,
-      allRowSummaries,
-    };
+    // Timeline events use their own paginated canvas, including their provenance.
+    const totalRows = Math.max(events.length + (tl.omitted ?? 0), tl.total ?? 0);
+    return { block, shownRows: events.length, totalRows, allRowSummaries: [] };
   }
 
   if (block.type === 'checklist') {
@@ -883,51 +854,6 @@ function mergeShortSections(sections: { title: string; pages: DeckPage[] }[]): v
   }
 }
 
-export function computeDeckChartSizing(deck: Deck): {
-  sizeByKey: Map<string, { width: number; height?: number }>;
-  extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
-} {
-  const sizeByKey = new Map<string, { width: number; height?: number }>();
-  const extraCharts: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[] = [];
-
-  for (const page of deck.pages) {
-    if (page.kind === 'summary' && page.leadFigure && page.leadFigure.block.type === 'chart') {
-      extraCharts.push({
-        key: `summary-lead:${page.leadFigure.block.key}`,
-        block: page.leadFigure.block,
-        width: DECK_CHART_SIZES.summaryLead.width,
-        height: DECK_CHART_SIZES.summaryLead.height,
-        compact: true,
-      });
-    }
-    if (page.kind === 'board') {
-      for (const cell of page.cells) {
-        if (cell.block.type !== 'chart') continue;
-        // Cell width minus the 20px media inset on each side; compact charts keep their natural height.
-        sizeByKey.set(cell.block.key, { width: boardCellWidth(cell.span) - 40, height: BOARD_CHART_HEIGHT });
-      }
-      continue;
-    }
-    if (page.kind !== 'figure') continue;
-    const baseSize =
-      page.layout === 'pair'
-        ? DECK_CHART_SIZES.pair
-        : page.layout === 'split'
-          ? DECK_CHART_SIZES.split
-          : page.layout === 'bottom-strip'
-            ? DECK_CHART_SIZES.bottomStrip
-            : DECK_CHART_SIZES.full;
-    for (const fig of page.figures) {
-      if (fig.block.type !== 'chart') continue;
-      sizeByKey.set(
-        fig.block.key,
-        isCompactChartBlock(fig.block) ? { width: baseSize.width } : baseSize,
-      );
-    }
-  }
-  return { sizeByKey, extraCharts };
-}
-
 /** Cuts the document into pages. Pure. */
 export function buildDeck(doc: ReportDoc, language: string, timezone?: string): Deck {
   const tz = resolveExportTimezone(doc.meta.timezone, timezone);
@@ -983,7 +909,15 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   const createNewOverflowAppendix = !hasAppB || !hasAppD;
   const overflowAppendixRef = t.tr('doc.appendix.prefix', { letter: overflowLetter });
   const overflowTableItems: ReportAppendix['items'] = [];
-  let overflowSeq = 0;
+  const details: Deck['details'] = new Map();
+  function detailRows(table: ReportTable, rows: SlicedBlockResult['allRowSummaries']) {
+    const prefix = 'T' + (table.number || details.size + 1);
+    for (const [i, row] of rows.entries()) {
+      const item = { id: prefix + '-' + (i + 1), title: row.title, body: row.body };
+      details.set(item, table);
+      overflowTableItems.push(item);
+    }
+  }
 
   const existingTableAppendixRef = (): string | undefined => {
     const appC = doc.appendices.find(a => a.letter === 'C');
@@ -1014,7 +948,8 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
       const next = section.figures[i + 1];
       const isNarrow = (fig: ReportFigure) => fig.block.width === 'half' || fig.block.width === 'one-third';
 
-      if (next && isNarrow(cur) && isNarrow(next)) {
+      const following = section.items?.[section.items.findIndex(item => item.kind === 'figure' && item.figure === cur) + 1];
+      if (next && isNarrow(cur) && isNarrow(next) && (!section.items || (following?.kind === 'figure' && following.figure === next))) {
         const title = section.title || cur.caption;
         secPages.push({
           kind: 'figure',
@@ -1063,15 +998,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
 
       let appendixRef: string | undefined;
       if (sliced.allRowSummaries.length > sliced.shownRows) {
-        overflowSeq += 1;
-        const prefix = tbl.number > 0 ? `T${tbl.number}` : `T${overflowSeq}`;
-        sliced.allRowSummaries.forEach((row, idx) => {
-          overflowTableItems.push({
-            id: `${prefix}-${idx + 1}`,
-            title: row.title,
-            body: row.body,
-          });
-        });
+        detailRows(tbl, sliced.allRowSummaries);
         appendixRef = overflowAppendixRef;
       } else if (sliced.totalRows > sliced.shownRows) {
         appendixRef = existingTableAppendixRef();
@@ -1098,7 +1025,9 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
         totalRows: sliced.totalRows,
         rowSpace: sliced.rowSpace,
         ...(tableNotes.length > 0 ? { summaryNotes: tableNotes } : {}),
-        ...(appendixRef ? { appendixRef } : {}),
+        truncated: !!tbl.block.truncated,
+        completeDetails: !tbl.block.truncated && sliced.allRowSummaries.length === sliced.totalRows,
+        ...(appendixRef && { appendixRef }),
       });
     }
 
@@ -1166,15 +1095,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
 
       let appendixRef: string | undefined;
       if (sliced.allRowSummaries.length > sliced.shownRows) {
-        overflowSeq += 1;
-        const prefix = `T${overflowSeq}`;
-        sliced.allRowSummaries.forEach((row, idx) => {
-          overflowTableItems.push({
-            id: `${prefix}-${idx + 1}`,
-            title: row.title,
-            body: row.body,
-          });
-        });
+        detailRows({ block, number: 0, caption: block.takeaway || block.title || section.title }, sliced.allRowSummaries);
         appendixRef = overflowAppendixRef;
       } else if (sliced.totalRows > sliced.shownRows) {
         appendixRef = existingTableAppendixRef();
@@ -1206,8 +1127,21 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
         totalRows: sliced.totalRows,
         rowSpace: sliced.rowSpace,
         ...(layout === 'summary' ? { summaryNotes: blockNotes } : {}),
-        ...(appendixRef ? { appendixRef } : {}),
+        truncated: !!block.truncated,
+        completeDetails: !block.truncated && sliced.allRowSummaries.length === sliced.totalRows,
+        ...(appendixRef && { appendixRef }),
       });
+    }
+
+    // The original reading order is part of the snapshot. Never join plots
+    // across an intervening table or reorder a narrative relative to a figure.
+    if (section.items) {
+      const order = new Map(section.items.map((item, index) => [
+        item.kind === 'figure' ? item.figure : item.kind === 'table' ? item.table.block.key : item.block.key, index,
+      ]));
+      const slot = (p: DeckPage) => p.kind === 'figure' ? order.get(p.figures[0]) : p.kind === 'table'
+        ? order.get(p.table.block.key) : p.kind === 'log' ? order.get(p.block.key) : undefined;
+      secPages.sort((a, b) => (slot(a) ?? Infinity) - (slot(b) ?? Infinity));
     }
 
     // d) Small blocks that would each leave a near-empty slide share board slides.
@@ -1297,6 +1231,7 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     }
   }
 
+  appendices.sort((a, b) => a.letter.localeCompare(b.letter));
   const appendixPages: DeckPage[] = [];
   const appendixStarts: { letter: string; title: string; appendixPageIndex: number }[] = [];
 
@@ -1374,12 +1309,12 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
     return {
       pages: [coverPage, summaryPage, { kind: 'agenda', rhythm: 'anchor', items: agendaItems }, ...contentPages, ...appendixPages, closingPage],
       footer,
-      timezone: tz,
+      timezone: tz, doc, details, language,
     };
   }
 
   return {
-    pages: withoutAgenda,
+    doc, details, language, pages: withoutAgenda,
     footer,
     timezone: tz,
   };

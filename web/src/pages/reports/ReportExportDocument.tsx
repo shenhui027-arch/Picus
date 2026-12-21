@@ -5,7 +5,9 @@ import { I18nextProvider, useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
 import { PageRenderContext, type RefSourceMeta } from './blocks/RichText';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
-import { buildDeck, DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
+import type { TemplateChoice } from './deckTemplates';
+import { planPptx, type PresentationPlan } from './pptxPlan';
+import { DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
 import { DECK_LAYOUT } from './layoutTokens';
 import { ReportDeckView } from './ReportDeckView';
 import { versionExportTimezone, type ExportFormat } from './exportPlan';
@@ -19,6 +21,8 @@ export function ReportExportDocument({
   format = 'pdf',
   theme = 'light',
   templateKey,
+  choice,
+  presentation,
   prerenderedCharts,
   slideScale,
   i18n: documentI18n,
@@ -30,6 +34,8 @@ export function ReportExportDocument({
   layout?: 'slides' | 'document';
   theme?: 'light' | 'dark';
   templateKey?: string;
+  choice?: TemplateChoice;
+  presentation?: PresentationPlan;
   prerenderedCharts?: Map<string, PrerenderedChart>;
   slideScale?: number;
 }) {
@@ -72,8 +78,8 @@ export function ReportExportDocument({
   );
 
   const deck = useMemo(
-    () => (layout === 'slides' ? buildDeck(reportDoc, lang, effectiveTz) : null),
-    [effectiveTz, lang, layout, reportDoc],
+    () => (layout === 'slides' ? presentation ?? planPptx(reportDoc, lang, effectiveTz, choice) : null),
+    [effectiveTz, lang, layout, reportDoc, presentation, choice],
   );
 
   const inLanguage = (node: ReactNode) =>
@@ -96,10 +102,10 @@ export function ReportExportDocument({
               height: `${Math.ceil(unscaledHeight * scale)}px`,
             } as CSSProperties}
           >
-            <ReportDeckView deck={deck} />
+            <ReportDeckView plan={deck} />
           </div>
         ) : (
-          <ReportDeckView deck={deck} />
+          <ReportDeckView plan={deck} />
         )}
       </PageRenderContext.Provider>
     );

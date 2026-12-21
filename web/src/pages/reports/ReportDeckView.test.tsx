@@ -11,7 +11,7 @@ import zhInvestigate from '../../locales/zh-CN/investigate.json';
 import zhReports from '../../locales/zh-CN/reports.json';
 import { TooltipProvider } from '../../ui';
 import { PageRenderContext } from './blocks/RichText';
-import { buildDeck } from './reportDeck';
+import { planPptx } from './pptxPlan';
 import { ReportDeckView } from './ReportDeckView';
 import { buildReportDoc } from './reportDoc';
 import type { PageSnapshot } from './types';
@@ -42,7 +42,7 @@ function makeTestI18n(lng: 'zh-CN' | 'en') {
 
 function renderDeckHtml(snapshot: PageSnapshot, templateKey: string, lng: 'zh-CN' | 'en', tz: string): string {
   const doc = buildReportDoc(snapshot, templateKey, lng, tz);
-  const deck = buildDeck(doc, lng);
+  const plan = planPptx(doc, lng, tz);
   const inst = makeTestI18n(lng);
   const qc = new QueryClient();
   return renderToStaticMarkup(
@@ -50,7 +50,7 @@ function renderDeckHtml(snapshot: PageSnapshot, templateKey: string, lng: 'zh-CN
       <QueryClientProvider client={qc}>
         <TooltipProvider>
           <PageRenderContext.Provider value={{ sources: new Map(), timezone: tz }}>
-            <ReportDeckView deck={deck} />
+            <ReportDeckView plan={plan} />
           </PageRenderContext.Provider>
         </TooltipProvider>
       </QueryClientProvider>

@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import PptxGenJS from 'pptxgenjs';
-import { addOfficeChart } from './reportPptx';
+import { addOfficeChart } from './deckCharts';
+import { brand } from './deckTemplates';
 import { editableChart, exportPlan, sameProjection } from './exportPlan';
 import type { ResolvedBlock, VersionExport } from './types';
 
@@ -18,7 +19,7 @@ const report: VersionExport = {
 it('writes editable Office charts and an independent workbook with only plotted values', async () => {
   const chart = editableChart(block, report.timezone)!;
   const ppt = new PptxGenJS();
-  addOfficeChart(ppt, ppt.addSlide(), chart, { x: 1, y: 1, w: 8, h: 4 });
+  addOfficeChart(ppt, ppt.addSlide(), chart, { x: 1, y: 1, w: 8, h: 4 }, brand.series);
   const blob = await ppt.write({ outputType: 'blob' }) as Blob;
   const parts = unzipSync(new Uint8Array(await blob.arrayBuffer()));
   const xlsx = unzipSync(parts['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx']);

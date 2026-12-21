@@ -1681,7 +1681,12 @@
     "noteTopologySummary": "{{nodes}} nodes, {{edges}} links",
     "noteAbnormalNodes": "Abnormal nodes: {{nodes}}",
     "figureSnapshot": "Chart snapshot",
-    "figureUnavailable": "Figure unavailable. See the saved report."
+    "figureUnavailable": "Figure unavailable. See the saved report.",
+    "choose": "Slide template",
+    "auto": "Auto",
+    "atlas": "Briefing",
+    "signal": "Investigation",
+    "review": "Review"
   },
   "fillCharts": {
     "button": "Fill in metric charts",

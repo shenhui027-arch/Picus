@@ -1,3 +1,5 @@
+import type { Master } from './deckTemplates';
+import type { DeckPage } from './reportDeck';
 import { DECK_LAYOUT } from './layoutTokens';
 import type { OfficeChart } from './exportPlan';
 import type { ReportFigure } from './reportDoc';
@@ -9,13 +11,14 @@ export const field = box(DECK_LAYOUT.marginX, DECK_LAYOUT.bodyY, DECK_LAYOUT.con
 export const face = 'Microsoft YaHei';
 export const monoFace = 'Consolas';
 
-type TextStyle = { color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
+export type TextStyle = { role?: 'kpi' | 'conclusion' | 'source' | 'bottom-strip' | 'footer' | 'title' | 'heading'; color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
 export type Sheet = {
   headers: string[];
   rows: StyledTableCellInput[][];
   rightAlignCols?: Set<number>;
   colRatios?: number[];
   note?: string;
+  dense?: boolean;
 };
 
 export type TablePart = {
@@ -28,22 +31,26 @@ export type TablePart = {
   size: number;
 };
 
-type Content =
+export type Content =
   | ({ kind: 'text'; text: string; pos: Box; size: number } & TextStyle)
   | { kind: 'rule'; color: string; pos: Box }
   | { kind: 'event'; color: string; pos: Box }
-  | { kind: 'figure'; pos: Box; figure: ReportFigure; chart?: OfficeChart }
+  | { kind: 'figure'; pos: Box; figure: ReportFigure; chart?: OfficeChart; renderKey?: string }
   | TablePart;
 
 export type Page = {
-  master: 'Cover' | 'Briefing' | 'Evidence' | 'Chapter';
+  master: Master;
+  kind: DeckPage['kind'];
+  layout?: 'pair' | 'split' | 'full' | 'bottom-strip' | 'timeline-h' | 'timeline-v' | 'statement' | 'metrics' | 'notes';
+  title?: string;
+  appendices?: string[];
   items: Content[];
   notes: string[];
   overflow: string[];
 };
 
 export function newPage(master: Page['master'], ...notes: string[]): Page {
-  return { master, items: [], notes: notes.filter(Boolean), overflow: [] };
+  return { master, kind: master === 'Evidence' ? 'appendix' : 'table', title: notes[0], items: [], notes: notes.filter(Boolean), overflow: [] };
 }
 
 // Work in the same 1280 × 720 units as the preview. Measure actual glyphs,
@@ -82,7 +89,7 @@ export function linesFor(text: string, width: number, size: number, style: TextS
       line = '';
       used = 0;
     }
-    for (const [word] of paragraph.matchAll(/[A-Za-z0-9_]+|\S|[ \t]+/gu)) {
+    for (const [word] of paragraph.matchAll(/\([A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+\)|(?:[A-Za-z0-9_]+(?:[./:+-][A-Za-z0-9_]+)*[%‰]?)|[^\s]\p{M}*|[ \t]+/gu)) {
       const len = measure(word, size, style);
       if (used && used + len > width) flush();
       if (len > width) {
@@ -112,6 +119,19 @@ export function text(page: Page, raw: string, pos: Box, size: number, style: Tex
     lines = linesFor(raw, pos.w, size, style);
   }
   const limit = Math.max(1, Math.floor(pos.h / (size * 1.32)));
+  // Balance two-line headlines. Keep technical labels intact and avoid
+  // starting a final line with one isolated character or punctuation mark.
+  if ((style.role === 'title' || style.role === 'conclusion') && lines.length === 2 && limit >= 2 &&
+      !raw.includes('\n') && measure(lines[1], size, style) < pos.w * .51) {
+    const target = measure(raw, size, style) / 2;
+    for (let w = target; w < pos.w; w += size / 2) {
+      const pair = linesFor(raw, w, size, style);
+      if (pair.length !== 2 || /^[，。、；：,.:;!?）)\]]/.test(pair[1])) continue;
+      if (/[A-Za-z0-9_-]$/.test(pair[0]) && /^[A-Za-z0-9_-]/.test(pair[1]) && !raw.includes(pair[0] + ' ')) continue;
+      lines = pair;
+      break;
+    }
+  }
   if (lines.length > limit) {
     if (!repeated) page.overflow.push(raw);
     lines = lines.slice(0, limit);
@@ -130,10 +150,12 @@ export function rule(page: Page, pos: Box, color: string) {
 // is printed in full on a continuation, never allowed to swallow the data.
 export function tableParts(data: Sheet, pos: Box, overflow: string[]): TablePart[] {
   const results: TablePart[] = [];
+  if (!data.headers.length || !data.rows.length) return results;
   const maxCols = Math.max(2, Math.floor(pos.w / 154));
   for (let start = 1; start < Math.max(2, data.headers.length); start += maxCols - 1) {
+    const partStart = results.length;
     const cols = [0, ...data.headers.map((_, i) => i).slice(start, start + maxCols - 1)];
-    const size = cols.length > 5 || pos.w < 700 ? 16 : 18;
+    const size = data.dense || cols.length > 5 || pos.w < 700 ? 16 : 18;
     const weights = cols.map(c => {
       if (data.colRatios) return data.colRatios[c];
       let longest = measure(data.headers[c], size, { bold: true });
@@ -157,19 +179,33 @@ export function tableParts(data: Sheet, pos: Box, overflow: string[]): TablePart
     for (const row of data.rows) {
       const cells = cols.map((c, j) => linesFor(row[c].text, widths[j] - 26, size, row[c]));
       const count = Math.max(1, ...cells.map(lines => lines.length));
-      for (let from = 0; from < count; from += maxLines) {
+      const chunks = Math.ceil(count / maxLines);
+      const linesPerChunk = Math.ceil(count / chunks);
+      for (let from = 0; from < count; from += linesPerChunk) {
         const repeat = from > 0 && cells[0].length <= maxLines;
-        const rowH = 18 + Math.max(repeat ? cells[0].length : 1, Math.min(maxLines, count - from)) * lineHeight;
+        const rowH = 18 + Math.max(repeat ? cells[0].length : 1, Math.min(linesPerChunk, count - from)) * lineHeight;
         if (!part || part.pos.h + rowH > pos.h) {
           part = { kind: 'table', pos: { ...pos, h: headH }, size, rows: [header], widths, heights: [headH], right };
           results.push(part);
         }
         part.rows.push(cols.map((c, j) => ({
           ...row[c],
-          text: repeat && j === 0 ? cells[j].join('\n') : cells[j].slice(from, from + maxLines).join('\n'),
+          text: repeat && j === 0 ? cells[j].join('\n') : cells[j].slice(from, from + linesPerChunk).join('\n'),
         })));
         part.heights.push(rowH);
         part.pos.h += rowH;
+      }
+    }
+    // Avoid an orphan row or a lone identifier tail on the last slide.
+    for (let i = results.length - 1; i > partStart; i--) {
+      const prev = results[i - 1], last = results[i];
+      while (prev.rows.length > 2 && last.rows.length + 1 < prev.rows.length) {
+        const h = prev.heights.at(-1)!;
+        if (last.pos.h + h > pos.h || Math.abs(prev.pos.h - last.pos.h - 2 * h) >= Math.abs(prev.pos.h - last.pos.h)) break;
+        last.rows.splice(1, 0, prev.rows.pop()!);
+        last.heights.splice(1, 0, prev.heights.pop()!);
+        last.pos.h += h;
+        prev.pos.h -= h;
       }
     }
   }

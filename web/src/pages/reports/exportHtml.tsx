@@ -8,9 +8,10 @@ import paletteCss from '../../../packages/ui/src/palette.css?raw';
 import reportPaletteCss from './reportPalette.css?raw';
 import { loadReportI18n } from './documentI18n';
 import exportStylesCss from './exportStyles.css?raw';
-import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
+import { resolveA4ChartSize } from './layoutTokens';
 import printCss from './print.css?raw';
-import { buildDeck, computeDeckChartSizing } from './reportDeck';
+import { chartPlacements, planPptx } from './pptxPlan';
+import type { TemplateChoice } from './deckTemplates';
 import { versionExportTimezone } from './exportPlan';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
@@ -149,7 +150,7 @@ export function buildOfflineHtml(
 export async function downloadOfflineHtml(
   data: VersionExport,
   queryClient: QueryClient,
-  opts?: { theme?: 'light' | 'dark'; layout?: 'document' | 'slides' },
+  opts?: { theme?: 'light' | 'dark'; layout?: 'document' | 'slides'; choice?: TemplateChoice },
 ): Promise<void> {
   const layout = opts?.layout ?? 'document';
   const lang = data.language || i18n.resolvedLanguage || 'zh-CN';
@@ -169,27 +170,18 @@ export async function downloadOfflineHtml(
   };
 
   const doc = buildVersionExportDoc(data, lang, undefined, siteTz, 'html');
-  const deckChartSizing =
-    layout === 'slides'
-      ? computeDeckChartSizing(buildDeck(doc, lang, effectiveTz))
-      : {
-          sizeByKey: new Map<string, { width: number; height?: number }>(),
-          extraCharts: [] as ReturnType<typeof computeDeckChartSizing>['extraCharts'],
-        };
+  const presentation = layout === 'slides' ? planPptx(doc, lang, effectiveTz, opts?.choice) : undefined;
   const a4Paired = layout === 'slides' ? undefined : a4PairedFigureKeys(doc);
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
   const figures = doc.sections.flatMap(section => section.figures.map(fig => fig.block));
-  const prerenderedCharts = await prerenderSnapshotCharts(figures, {
+  const prerenderedCharts = await prerenderSnapshotCharts(presentation ? [] : figures, {
     theme: 'light',
     mode: layout === 'slides' ? 'slide-16x9' : 'print-a4',
     timezone: effectiveTz,
     language: lang,
     resolveSliceLabel,
-    extraCharts: layout === 'slides' ? deckChartSizing.extraCharts : undefined,
-    sizeForBlock: block =>
-      layout === 'slides'
-        ? deckChartSizing.sizeByKey.get(block.key) ?? DECK_CHART_SIZES.full
-        : resolveA4ChartSize(block, a4Paired),
+    extraCharts: presentation && chartPlacements(presentation),
+    sizeForBlock: block => resolveA4ChartSize(block, a4Paired),
   });
 
   const host = document.createElement('div');
@@ -204,6 +196,7 @@ export async function downloadOfflineHtml(
                 data={data}
                 format="html"
                 layout={layout}
+                presentation={presentation}
                 theme="light"
                 prerenderedCharts={prerenderedCharts}
               />

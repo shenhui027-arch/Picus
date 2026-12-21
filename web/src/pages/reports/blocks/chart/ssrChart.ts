@@ -1,3 +1,6 @@
+import { brand } from '../../deckTemplates';
+import type { OfficeChart } from '../../exportPlan';
+import { officePreview } from '../../officePreview';
 import { escapeXml } from '../../../../lib/format';
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
 import { formatUnitLabel } from '../../format';
@@ -155,6 +158,7 @@ export async function renderSingleChartSvg(
     height?: number;
     timezone?: string;
     compact?: boolean;
+    embeddedLegend?: boolean;
     /** The report's language; annotations inside the chart are written in it. */
     language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
@@ -175,7 +179,7 @@ export async function renderSingleChartSvg(
     width: opts.width,
     height: opts.height,
     resolveSliceLabel: opts.resolveSliceLabel,
-    externalLegend: isTimeSeries,
+    externalLegend: isTimeSeries && !opts.embeddedLegend,
     exportMode: true,
     showPeakMarker: true,
     labels: opts.language ? staticChartLabels(opts.language) : undefined,
@@ -218,7 +222,7 @@ export async function prerenderSnapshotCharts(
     language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
-    extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
+    extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean; chart?: OfficeChart }[];
   },
 ): Promise<Map<string, PrerenderedChart>> {
   const map = new Map<string, PrerenderedChart>();
@@ -231,7 +235,7 @@ export async function prerenderSnapshotCharts(
   const tasks = [
     ...chartBlocks.map(block => {
       const size = opts.sizeForBlock?.(block) ?? { width: 880 };
-      return { key: block.key, block, width: size.width, height: size.height, compact: undefined as boolean | undefined };
+      return { key: block.key, block, width: size.width, height: size.height, compact: undefined, chart: undefined };
     }),
     ...extras.map(item => ({
       key: item.key,
@@ -239,11 +243,17 @@ export async function prerenderSnapshotCharts(
       width: item.width,
       height: item.height,
       compact: item.compact ?? true,
+      chart: item.chart,
     })),
   ];
 
   const rendered = await Promise.all(
     tasks.map(async task => {
+      if (task.chart && task.height) {
+        const { chart, width, height, key } = task;
+        const svg = await officePreview(chart, width, height, brand.series).catch(() => '');
+        return { key, res: svg ? { kind: chart.kind, svg, width, height, visuals: [] } : null };
+      }
       const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
         theme: opts.theme,
         mode: opts.mode,
@@ -253,7 +263,8 @@ export async function prerenderSnapshotCharts(
         timezone: opts.timezone,
         language: opts.language,
         resolveSliceLabel: opts.resolveSliceLabel,
-      });
+        embeddedLegend: !!task.height && opts.mode === 'slide-16x9',
+      }).catch(() => null);
       return { key: task.key, res };
     }),
   );

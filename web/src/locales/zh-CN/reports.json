@@ -1664,7 +1664,12 @@
     "noteTopologySummary": "涉及 {{nodes}} 个节点、{{edges}} 条调用关系",
     "noteAbnormalNodes": "异常节点：{{nodes}}",
     "figureSnapshot": "图形快照",
-    "figureUnavailable": "图形无法导出，详见固定版本报告"
+    "figureUnavailable": "图形无法导出，详见固定版本报告",
+    "choose": "演示模板",
+    "auto": "自动",
+    "atlas": "运维简报",
+    "signal": "故障调查",
+    "review": "复盘纪要"
   },
   "fillCharts": {
     "button": "补全指标图",

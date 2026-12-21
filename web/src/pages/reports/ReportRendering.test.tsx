@@ -192,15 +192,16 @@ it.each([
   const slides = render(<ReportExportDocument data={data} templateKey="incident-postmortem" layout="slides" />);
   for (const html of [editor, render(<PageView snapshot={data.snapshot} />), document, slides]) {
     expect(html).toContain('Reviewed episode');
-    // The deck shows these few facts as large cards; the other views keep the key-value list.
-    expect(html).toMatch(new RegExp(`Episode count(?:</dt><dd[^>]*>(?:<span[^>]*>)?|</div><div class="report-deck-kpi-value[^"]*">)${number}<`));
+    // The value must immediately follow its label in all four views.
+    const facts = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(facts).toContain('Episode count ' + number + ' ');
     expect(html).toContain('First alert to final recovery');
     expect(html).toContain('Episode time to detect');
     expect(html).toContain('Episode time to recover');
     if (recover !== null) expect(html).toMatch(/>5(?: min|<\/span>)/);
     if (detect !== null) expect(html).toMatch(/>3(?: min|<\/span>)/);
     if (number === 2 && span !== null) expect(html).toContain('45 min');
-    if (span === null) expect(html).toMatch(/First alert to final recovery(?:<\/dt><dd[^>]*><span[^>]*>|<\/div><div class="report-deck-kpi-value[^"]*">)(—|No reliable time point)/);
+    if (span === null) expect(facts).toMatch(/First alert to final recovery (—|No reliable time point)/);
     if (recover === null) expect(html).toContain('No reliable time point');
   }
   if (span === 2700) {
@@ -539,17 +540,26 @@ it('keeps the legacy table rows that fit one 16:9 slide and puts the full table 
   const table = pages[2][3];
   // One-line rows under a header and a numbered caption: five fit the slide body.
   expect(table).toContain('Showing 5 of 17 rows · Full list in Appendix B');
-  expect(pages.map(([, , , page]) => [...page.matchAll(/>(checkout-\d{2})<\//g)].map(([, service]) => service)))
-    .toEqual([[], [], services.slice(0, 5), services.slice(0, 8), services.slice(8, 16), services.slice(16), []]);
+  const rows = (page: string) => [...page.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)]
+    .flatMap(([, row]) => {
+      const cells = [...row.matchAll(/<td\b[^>]*>([^<]+)<\/td>/g)].map(([, value]) => value);
+      return cells.length ? [cells] : [];
+    });
+  const expected = services.map((service, index) => [service, regions[index]]);
+  expect(rows(table)).toEqual(expected.slice(0, 5));
   const appendices = pages.slice(3, -1).map(([, , , page]) => page);
+  // Orphan rows are balanced across pages. Check both original columns and row order.
+  expect(appendices.flatMap(rows)).toEqual(expected);
   for (const appendix of appendices) {
-    expect(appendix).toContain('>Appendix B<');
+    expect(appendix).toContain('Appendix B');
+    expect(rows(appendix).length).toBeGreaterThan(1);
   }
-  expect(appendices.flatMap(page => [...page.matchAll(/>Region: (zone-\d{2})<\//g)].map(([, region]) => region)))
-    .toEqual(regions);
   for (const [index, [, , pageNumber, page]] of pages.entries()) {
     expect(pageNumber).toBe(String(index + 1));
-    if (index > 0 && index < pages.length - 1) expect(page).toContain(`>RPT-7 · ${pageNumber} / ${pages.length}<`);
+    if (index > 0) {
+      expect(page).toContain('RPT-7');
+      expect(page.replace(/\s+/g, ' ')).toContain('>' + pageNumber.padStart(2, '0') + ' / ' + pages.length + '<');
+    }
   }
 });
 
@@ -590,7 +600,7 @@ it('paginates 16:9 evidence appendix entries and keeps full folded counts in bot
   const html = buildOfflineHtml('Checkout health', data.version, data.language, render(<ReportExportDocument data={data} layout="slides" />), '');
   const pages = [...html.matchAll(/<section\b[^>]*data-slide-kind="appendix"[^>]*>([\s\S]*?)<\/section>/g)]
     .map(([, page]) => page);
-  const itemIds = pages.map(page => [...page.matchAll(/<td class="report-deck-id-col">([^<]+)<\/td>/g)].map(([, id]) => id));
+  const itemIds = pages.map(page => [...page.matchAll(/<tr\b[^>]*><td\b[^>]*>([^<]+)<\/td>/g)].map(([, id]) => id));
   const normalTotal = i18n.t('reports:doc.appendix.normalFolded', { count: 9 });
   const emptyTotal = i18n.t('reports:doc.appendix.emptyFolded', { count: 14 });
 
@@ -852,7 +862,7 @@ it('keeps a finished investigation, the report choice and refutation separate fr
   const offline = buildOfflineHtml('Checkout', data.version, data.language, document, '');
   for (const html of [render(<PageView investigation status={data.status} snapshot={data.snapshot} />), document, slides, offline]) {
     for (const key of ['detail.candidate', 'doc.cover.unreviewed', 'ranking.adopted', 'ranking.excluded', 'refutation.pass', 'refutation.fail', 'refutation.unknown']) {
-      expect(html).toContain(i18n.t(`reports:${key}`));
+      expect(html.replace(/\s+/g, ' ')).toContain(i18n.t(`reports:${key}`));
     }
     expect(html).not.toContain('Stale reviewer');
     expect(html).not.toContain(i18n.t('reports:detail.confirmedCause'));

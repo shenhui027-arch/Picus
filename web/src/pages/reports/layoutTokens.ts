@@ -116,14 +116,6 @@ export const DECK_SLOTS = {
   },
 } as const;
 
-export const DECK_CHART_SIZES = {
-  full: { width: 1144, height: 304 },
-  split: { width: 760, height: 296 },
-  bottomStrip: { width: 1144, height: 220 },
-  pair: { width: 536, height: 264 },
-  summaryLead: { width: 520, height: 216 },
-} as const;
-
 export const A4_LAYOUT = {
   canvasWidthPx: 1240,
   canvasHeightPx: 1754,

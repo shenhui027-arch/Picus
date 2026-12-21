@@ -26,6 +26,7 @@ export function appendixSheet(app: ReportAppendix, { tr }: Translator): Sheet {
     source ? 'colMeta' : evidence ? 'colFinding' : 'colDetail'];
   if (window) columns.push('colWindow');
   return {
+    dense: true,
     headers: columns.map(k => tr('doc.appendix.' + k)),
     colRatios: window ? [9, 24, 38, 29] : [9, 29, 62],
     rows: app.items.map(item => [

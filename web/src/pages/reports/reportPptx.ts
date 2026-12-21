@@ -1,56 +1,36 @@
 import PptxGenJS from 'pptxgenjs';
 import { copyComputedStylesRecursive, svgToPngBlob } from './exportPanel';
-import type { OfficeChart } from './exportPlan';
-import { REPORT_PALETTE } from './layoutTokens';
+import { addOfficeChart } from './deckCharts';
+import { masterDesign, vectorData } from './deckArtwork';
+import { brand, type Master, type Template, type TemplateChoice } from './deckTemplates';
 import { buildVersionExportDoc, type ReportFigure } from './reportDoc';
 import { box, face, monoFace, type Box, type TablePart } from './pptxLayout';
 import { planPptx } from './pptxPlan';
-import { BRAND, INK_100, INK_70, LINE_STRONG, LINE_WEAK, SURFACE_SUB, WARN } from './wordStyles';
+import { INK_100, INK_70, LINE_WEAK, SURFACE_SUB, WARN } from './wordStyles';
 import type { VersionExport } from './types';
 
 type Slide = ReturnType<PptxGenJS['addSlide']>;
 const inches = (n: number) => n / 96;
 const position = ({ x, y, w, h }: Box) => box(inches(x), inches(y), inches(w), inches(h));
 
-function defineMasters(deck: PptxGenJS) {
+function defineMasters(deck: PptxGenJS, template: Template) {
   deck.theme = { headFontFace: face, bodyFontFace: face };
-  const bar = (y: number, color: string, w = 1184, h = 1) => ({
-    rect: { ...position(box(48, y, w, h)), fill: { color }, line: { transparency: 100 } },
-  });
-  for (const title of ['Cover', 'Briefing', 'Evidence', 'Chapter']) {
-    const dark = title === 'Cover' || title === 'Chapter';
+  for (const title of Object.keys(template.sheets) as Master[]) {
+    const { stock, bars, wordmark, artwork } = masterDesign(template, title);
     deck.defineSlideMaster({
-      title, margin: 0, background: { color: dark ? INK_100 : 'FFFFFF' },
+      title, margin: 0, background: { color: stock.background },
       objects: [
-        { text: { text: 'PICUS', options: {
-          ...position(box(48, dark ? 29 : 12, 95, 40)), margin: 0, fontFace: face, fontSize: dark ? 16 : 13,
-          bold: true, charSpacing: 2, color: dark ? 'FFFFFF' : title === 'Evidence' ? INK_70 : BRAND,
+        ...artwork.map(({ svg, area }) => ({ image: { ...position(area), data: vectorData(svg), altText: 'Picus' } })),
+        { text: { text: 'Picus', options: {
+          ...position(wordmark.area), margin: 0, fontFace: face, fontSize: wordmark.size * 0.75,
+          bold: true, color: stock.ink, valign: 'middle', align: 'left',
         } } },
-        ...(title === 'Cover' ? [bar(147, BRAND, 95, 6), bar(564, '485163')] :
-          title === 'Chapter' ? [bar(664, '485163')] : [bar(64, LINE_STRONG), bar(664, LINE_STRONG)]),
+        ...bars.map(({ area, color }) => ({
+          rect: { ...position(area), fill: { color }, line: { transparency: 100 } },
+        })),
       ],
     });
   }
-}
-
-export function addOfficeChart(deck: PptxGenJS, slide: Slide, chart: OfficeChart, pos: Box) {
-  const small = pos.w < 7;
-  const count = chart.data[0].values.length;
-  const tickLimit = chart.kind === 'line' ? Math.max(2, Math.floor(pos.w / 1.65)) : chart.horizontal ? 18 : 12;
-  slide.addChart(chart.kind === 'line' ? deck.ChartType.line : deck.ChartType.bar, chart.data, {
-    ...pos, chartColors: chart.data.length === 1 ? [BRAND] : REPORT_PALETTE.series.map(c => c.slice(1)),
-    barDir: chart.horizontal ? 'bar' : 'col', barGapWidthPct: 60,
-    lineDataSymbol: count <= 12 ? 'circle' : 'none', lineDataSymbolSize: 5, lineSize: small ? 2.25 : 2.75,
-    showLegend: chart.data.length > 1, legendPos: 'b', legendFontFace: face, legendFontSize: 11, legendColor: INK_70,
-    catAxisLabelFontSize: small ? 9 : 11, catAxisLabelFontFace: face, catAxisLabelColor: INK_70,
-    catAxisLabelFrequency: String(Math.ceil(count / tickLimit)), catAxisLabelPos: 'low',
-    catAxisLineColor: LINE_STRONG, catAxisMajorTickMark: 'none', catGridLine: { style: 'none' },
-    valAxisLabelFontSize: small ? 9 : 11, valAxisLabelFontFace: face, valAxisLabelColor: INK_70,
-    valAxisLineShow: false, valAxisMajorTickMark: 'none', valGridLine: { color: LINE_WEAK, size: 0.7, style: 'solid' },
-    showValAxisTitle: !!chart.unit, valAxisTitle: chart.unit, valAxisTitleFontSize: 11, valAxisTitleFontFace: face,
-    valAxisTitleColor: INK_70, showValue: chart.kind === 'bar' && count <= (small ? 5 : 10),
-    dataLabelPosition: 'outEnd', dataLabelFormatCode: 'General', dataLabelColor: INK_100, dataLabelFontBold: true,
-  });
 }
 
 function addTable(slide: Slide, part: TablePart) {
@@ -113,14 +93,14 @@ async function addSnapshot(slide: Slide, stage: HTMLElement | null, fig: ReportF
   return true;
 }
 
-export async function buildPptx(stage: HTMLElement | null, version: VersionExport, zone: string, language = version.language || 'zh-CN') {
+export async function buildPptx(stage: HTMLElement | null, version: VersionExport, zone: string, language = version.language || 'zh-CN', choice?: TemplateChoice) {
   const doc = buildVersionExportDoc(version, language, undefined, zone, 'pptx');
-  const { pages, t } = planPptx(doc, language, zone);
+  const { pages, t, template } = planPptx(doc, language, zone, choice);
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
   deck.author = deck.company = 'Picus';
   deck.title = doc.cover.fullTitle || doc.cover.title;
-  defineMasters(deck);
+  defineMasters(deck, template);
   let native = 0, images = 0, unavailable = 0;
   for (const page of pages) {
     const slide = deck.addSlide({ masterName: page.master });
@@ -139,7 +119,7 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
       } else if (item.kind === 'table') {
         addTable(slide, item);
       } else if (item.chart) {
-        addOfficeChart(deck, slide, item.chart, pos);
+        addOfficeChart(deck, slide, item.chart, pos, brand.series);
         native++;
       } else {
         const rendered = await addSnapshot(slide, stage, item.figure, item.pos).catch(() => false);
@@ -154,5 +134,5 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
     }
     slide.addNotes(page.notes.join('\n'));
   }
-  return { blob: await deck.write({ outputType: 'blob', compression: true }) as Blob, native, images, unavailable };
+  return { pages: pages.length, template: template.id, blob: await deck.write({ outputType: 'blob', compression: true }) as Blob, native, images, unavailable };
 }

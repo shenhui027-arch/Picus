@@ -143,6 +143,7 @@ export interface ReportAppendix {
 }
 
 export interface ReportMeta {
+  purpose?: 'review' | 'investigation';
   manifest?: ReturnType<typeof exportPlan>;
   header: string;
   footer: string;
@@ -719,6 +720,8 @@ export function buildReportDoc(
   ];
 
   const meta: ReportMeta = {
+    ...(resolvedKey === 'incident-postmortem' ? { purpose: 'review' as const }
+      : investigation ? { purpose: 'investigation' as const } : {}),
     ...(manifest && { manifest }),
     header: `${shortHeaderTitle} · ${classification} · ${effectiveStatus}`,
     footer: footerParts.join(' · '),

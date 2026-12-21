@@ -1664,7 +1664,12 @@
     "noteTopologySummary": "涉及 {{nodes}} 個節點、{{edges}} 條呼叫關係",
     "noteAbnormalNodes": "異常節點：{{nodes}}",
     "figureSnapshot": "圖形快照",
-    "figureUnavailable": "圖形無法匯出，詳見固定版本報告"
+    "figureUnavailable": "圖形無法匯出，詳見固定版本報告",
+    "choose": "演示模板",
+    "auto": "自動",
+    "atlas": "維運簡報",
+    "signal": "故障調查",
+    "review": "復盤紀要"
   },
   "fillCharts": {
     "button": "補全指標圖",
