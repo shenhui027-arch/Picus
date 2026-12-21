@@ -164,7 +164,7 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
           )}
         </div>
       )}
-      {item.operation != null && <EvidenceFigure value={item.operation} />}
+      {item.operation != null && <EvidenceFigure value={item.operation} timezone={timezone} />}
       <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.args?.query : undefined} />
       {children}
       {item.conclusion && <EvidenceReader compact text={stripStepHeader(item.conclusion)} title={t('drawer.conclusion')} />}

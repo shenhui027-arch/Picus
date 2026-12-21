@@ -554,7 +554,13 @@
       "moved": "↕{{count}} 移動"
     },
     "emptyFiltered": "當前篩選條件下沒有對應的變更積木塊",
-    "unchangedParagraphs": "{{count}} 段內容未變"
+    "unchangedParagraphs": "{{count}} 段內容未變",
+    "layoutChange": "版式調整",
+    "chartChange": "圖表類型",
+    "seriesChange": "系列變化",
+    "rangeChange": "時段變化",
+    "tableOrder": "行順序",
+    "layoutOnly": "僅調整顯示方式，資料未改變"
   },
   "subscription": {
     "subscribe": "訂閱",
@@ -644,7 +650,13 @@
     "versionLabel": "版本",
     "exportedAtLabel": "匯出時間",
     "timezoneLabel": "時區",
-    "loadFailed": "匯出資料讀取失敗"
+    "loadFailed": "匯出資料讀取失敗",
+    "staticFigure": "靜態圖，明細見表格",
+    "tableFallback": "圖形已簡化為表格",
+    "omitted": "未匯出",
+    "imageMissing": "影像生成失敗，已保留圖注和可用資料",
+    "queryOmitted": "匯出檔案不包含查詢原文",
+    "partial": "僅包含有權檢視的內容"
   },
   "share": {
     "title": "可見範圍與分享",
@@ -1467,7 +1479,7 @@
     "figure": {
       "prefix": "圖 {{number}}",
       "sourcePrefix": "來源：{{source}}",
-      "appendixRef": "查詢見附錄 {{id}}",
+      "appendixRef": "來源見附錄 {{id}}",
       "timezoneNote": "時間為 {{tz}}",
       "stepNote": "步長 {{step}}",
       "defaultCaption": "關鍵指標變化趨勢",
@@ -1650,7 +1662,9 @@
     "noteThreshold": "閾值 {{value}}",
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 項",
     "noteTopologySummary": "涉及 {{nodes}} 個節點、{{edges}} 條呼叫關係",
-    "noteAbnormalNodes": "異常節點：{{nodes}}"
+    "noteAbnormalNodes": "異常節點：{{nodes}}",
+    "figureSnapshot": "圖形快照",
+    "figureUnavailable": "圖形無法匯出，詳見固定版本報告"
   },
   "fillCharts": {
     "button": "補全指標圖",

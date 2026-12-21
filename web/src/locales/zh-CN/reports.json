@@ -554,7 +554,13 @@
       "moved": "↕{{count}} 移动"
     },
     "emptyFiltered": "当前筛选条件下没有对应的变更积木块",
-    "unchangedParagraphs": "{{count}} 段内容未变"
+    "unchangedParagraphs": "{{count}} 段内容未变",
+    "layoutChange": "版式调整",
+    "chartChange": "图表类型",
+    "seriesChange": "系列变化",
+    "rangeChange": "时段变化",
+    "tableOrder": "行顺序",
+    "layoutOnly": "仅调整显示方式，数据未改变"
   },
   "subscription": {
     "subscribe": "订阅",
@@ -644,7 +650,13 @@
     "versionLabel": "版本",
     "exportedAtLabel": "导出时间",
     "timezoneLabel": "时区",
-    "loadFailed": "导出数据读取失败"
+    "loadFailed": "导出数据读取失败",
+    "staticFigure": "静态图，明细见表格",
+    "tableFallback": "图形已简化为表格",
+    "omitted": "未导出",
+    "imageMissing": "图像生成失败，已保留图注和可用数据",
+    "queryOmitted": "导出文件不包含查询原文",
+    "partial": "仅包含有权查看的内容"
   },
   "share": {
     "title": "可见范围与分享",
@@ -1467,7 +1479,7 @@
     "figure": {
       "prefix": "图 {{number}}",
       "sourcePrefix": "来源：{{source}}",
-      "appendixRef": "查询见附录 {{id}}",
+      "appendixRef": "来源见附录 {{id}}",
       "timezoneNote": "时间为 {{tz}}",
       "stepNote": "步长 {{step}}",
       "defaultCaption": "关键指标变化趋势",
@@ -1650,7 +1662,9 @@
     "noteThreshold": "阈值 {{value}}",
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 项",
     "noteTopologySummary": "涉及 {{nodes}} 个节点、{{edges}} 条调用关系",
-    "noteAbnormalNodes": "异常节点：{{nodes}}"
+    "noteAbnormalNodes": "异常节点：{{nodes}}",
+    "figureSnapshot": "图形快照",
+    "figureUnavailable": "图形无法导出，详见固定版本报告"
   },
   "fillCharts": {
     "button": "补全指标图",

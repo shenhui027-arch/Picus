@@ -40,6 +40,8 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("PUT "+base+"/{id}/subscription", "viewer", s.subscription)
 	r.Handle("DELETE "+base+"/{id}/subscription", "viewer", s.unsubscribe)
 	r.Handle("POST "+base+"/{id}/takeaway", "viewer", s.reviseTakeaway)
+	r.Handle("POST "+base+"/{id}/revisions/preview", "viewer", s.reviseBlocks(true))
+	r.Handle("POST "+base+"/{id}/revisions", "viewer", s.reviseBlocks(false))
 	r.Handle("PATCH "+base+"/{id}/visibility", "viewer", s.visibility)
 	r.Handle("DELETE "+base+"/{id}", "viewer", s.remove)
 	r.Handle("POST "+base+"/{id}/restore", "admin", s.restore)

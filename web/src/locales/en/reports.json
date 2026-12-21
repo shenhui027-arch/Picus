@@ -559,7 +559,13 @@
       "moved": "↕{{count}} moved"
     },
     "emptyFiltered": "No blocks match this change filter",
-    "unchangedParagraphs": "Unchanged paragraphs ({{count}})"
+    "unchangedParagraphs": "Unchanged paragraphs ({{count}})",
+    "layoutChange": "Layout",
+    "chartChange": "Chart type",
+    "seriesChange": "Series",
+    "rangeChange": "Time range",
+    "tableOrder": "Row order",
+    "layoutOnly": "Only the presentation changed. The data is unchanged."
   },
   "subscription": {
     "subscribe": "Subscribe",
@@ -649,7 +655,13 @@
     "versionLabel": "Version",
     "exportedAtLabel": "Exported at",
     "timezoneLabel": "Timezone",
-    "loadFailed": "Could not load export snapshot"
+    "loadFailed": "Could not load export snapshot",
+    "staticFigure": "Static figure with tabulated data",
+    "tableFallback": "Figure shown as a table",
+    "omitted": "Omitted from export",
+    "imageMissing": "Image unavailable. Caption and available data retained.",
+    "queryOmitted": "Query text is excluded from exports.",
+    "partial": "Only content you can access is included."
   },
   "share": {
     "title": "Visibility & Sharing",
@@ -1484,7 +1496,7 @@
     "figure": {
       "prefix": "Figure {{number}}",
       "sourcePrefix": "Source: {{source}}",
-      "appendixRef": "Query in Appendix {{id}}",
+      "appendixRef": "Source in Appendix {{id}}",
       "timezoneNote": "Time in {{tz}}",
       "stepNote": "Step {{step}}",
       "defaultCaption": "Observed metric trend",
@@ -1667,7 +1679,9 @@
     "noteThreshold": "Threshold {{value}}",
     "noteTopCategory": "{{name}} led at {{value}} ({{count}} total)",
     "noteTopologySummary": "{{nodes}} nodes, {{edges}} links",
-    "noteAbnormalNodes": "Abnormal nodes: {{nodes}}"
+    "noteAbnormalNodes": "Abnormal nodes: {{nodes}}",
+    "figureSnapshot": "Chart snapshot",
+    "figureUnavailable": "Figure unavailable. See the saved report."
   },
   "fillCharts": {
     "button": "Fill in metric charts",

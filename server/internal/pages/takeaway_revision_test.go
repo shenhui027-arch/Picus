@@ -6,6 +6,9 @@ import (
 )
 
 func TestTakeawayOnlyChangesSelectedCaption(t *testing.T) {
+	updateTakeaway := func(s *Snapshot, key, text string) error {
+		return ApplyBlockEdits(s, []BlockEdit{{Key: key, Takeaway: &text}})
+	}
 	p := pageDetail{Snapshot: Snapshot{Blocks: []ResolvedBlock{
 		{Key: "a", Takeaway: "old", Refs: []string{"E3"}, Data: 42, Interpolations: []Interpolation{{At: "takeaway"}, {At: "title"}}},
 		{Key: "b", Takeaway: "unchanged"},

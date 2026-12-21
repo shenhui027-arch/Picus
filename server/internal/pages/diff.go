@@ -116,7 +116,7 @@ func diffContent(value any, interpolations []Interpolation, block bool) any {
 		entry := interpolations[i]
 		at := strings.TrimPrefix(entry.At, "header.")
 		path := strings.FieldsFunc(at, func(r rune) bool { return r == '.' || r == '[' || r == ']' })
-		if block && at != "title" {
+		if block && at != "title" && at != "takeaway" {
 			path = append([]string{"data"}, path...)
 		}
 		replaceDiffText(obj, path, entry)

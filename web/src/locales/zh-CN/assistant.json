@@ -51,15 +51,45 @@
     "disclaimer": "由模型生成，结论需人工确认。"
   },
   "revision": {
-    "review": "核对区块说明",
+    "review": "核对报告修订",
     "before": "原说明",
     "proposal": "候选说明，可编辑",
-    "limit": "仅更新这段说明，保留数据与证据。请使用单行纯文本，不含引用标记",
+    "limit": "标题与说明使用单行纯文本，说明限 240 字。筛选后请核对说明与数据是否一致。",
     "apply": "确认并保存新版",
     "diff": "查看 v{{version}} 差异",
     "private": "仅可修订本人有完整权限的私有会话报告。",
     "conflict": "版本已变化，查看最新报告",
-    "failed": "无法保存，请核对权限和说明内容。"
+    "failed": "无法应用，请核对区块、数据范围和权限。",
+    "title": "标题",
+    "width": "区块宽度",
+    "kind": "图表类型",
+    "sort": "按列排序",
+    "asc": "升序",
+    "desc": "降序",
+    "clearSort": "取消排序",
+    "restore": "还原",
+    "move": "移至 {{key}} 前",
+    "unchanged": "留空保留原文",
+    "invalidProposal": "建议与选中的区块或版本不匹配。请重新选择，或在这里手动编辑。",
+    "preview": "预览修改",
+    "previewHint": "以下为确认后将保存的修改。原版本与证据将保留。",
+    "back": "继续编辑",
+    "series": "保留的系列",
+    "window": "筛选时段",
+    "widths": {
+      "full": "整行",
+      "half": "二分之一",
+      "two-thirds": "三分之二",
+      "one-third": "三分之一"
+    },
+    "kinds": {
+      "line": "折线图",
+      "area": "面积图",
+      "pie": "饼图",
+      "donut": "环图",
+      "progress": "进度条",
+      "gauge": "仪表盘"
+    }
   },
   "followup": {
     "report": "报告 #{{id}} · v{{version}}",
@@ -344,7 +374,14 @@
     "noMatch": "没有匹配的会话",
     "recentFailed": "最近会话读取失败：{{error}}",
     "expand": "在独立页面打开",
-    "close": "关闭"
+    "close": "关闭",
+    "analysis": "临时分析",
+    "chat": "对话",
+    "sources": "查看来源",
+    "previousAnalysis": "上一次分析",
+    "nextAnalysis": "下一次分析",
+    "backToPage": "返回业务页",
+    "sourceGroups": "{{groups}} 个来源组 · {{count}} 条引用"
   },
   "subject": {
     "remove": "不带上这个对象",
@@ -431,7 +468,31 @@
       "change": "变更记录",
       "partial": "部分结果",
       "baseline": "基线",
-      "unavailable": "未保存可复核的快照"
+      "unavailable": "未保存可复核的快照",
+      "current": "当前值",
+      "delta": "变化量",
+      "self": "自身",
+      "total": "总计",
+      "minimum": "最小值",
+      "maximum": "最大值",
+      "average": "均值",
+      "latest": "最新值",
+      "samples": "样本",
+      "missing": "缺测",
+      "errorRate": "错误率",
+      "status": "状态",
+      "service": "服务",
+      "searchLogs": "筛选日志",
+      "noMatches": "没有匹配的日志",
+      "offset": "起始偏移",
+      "interval": "预测区间",
+      "supports": "支持依据",
+      "against": "相反依据",
+      "downtime": "中断时长",
+      "first": "首个值",
+      "requests": "请求数",
+      "sampleKeys": "用左右方向键查看样本",
+      "percentagePoints": "百分点"
     },
     "figure": {
       "barList": "排名",
@@ -503,6 +564,19 @@
       "duration": "持续",
       "alerts": "告警",
       "assignee": "处理人"
+    },
+    "provenance": {
+      "model": "AI 示意 · 未核验",
+      "unit": "单位未核验",
+      "unavailable": "来源无法核验",
+      "denominator": "分母 {{value}}",
+      "sum": "合计",
+      "avg": "均值",
+      "min": "最小值",
+      "max": "最大值",
+      "count": "行数",
+      "share": "占比",
+      "filtered": "已筛选"
     }
   }
 }

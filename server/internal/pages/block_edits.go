@@ -1,0 +1,311 @@
+package pages
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"reflect"
+	"slices"
+	"strings"
+
+	"picus/internal/redact"
+)
+
+// A proposal addresses an existing block of a pinned version. There is no slot
+// for caller-supplied data, provenance, HTML, actions, or arbitrary JSON paths.
+type BlockEdit struct {
+	Key      string      `json:"key"`
+	Title    *string     `json:"title,omitempty"`
+	Takeaway *string     `json:"takeaway,omitempty"`
+	Width    *string     `json:"width,omitempty"`
+	Kind     *string     `json:"kind,omitempty"`
+	Series   []int       `json:"series,omitempty"`
+	Window   *EditWindow `json:"window,omitempty"`
+	Sort     *EditSort   `json:"sort,omitempty"`
+	Before   *string     `json:"before,omitempty"`
+}
+
+type EditWindow struct {
+	FromMS *int64 `json:"from_ms"`
+	ToMS   *int64 `json:"to_ms"`
+}
+
+type EditSort struct {
+	Field string `json:"field"`
+	Desc  bool   `json:"desc"`
+}
+
+var errInvalidEdit = errors.New("invalid report edit")
+
+// ApplyBlockEdits is shared by dry run and commit. Every mutation is
+// copy-on-write, including nested arrays, so a rejected batch changes nothing.
+func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit) error {
+	if len(edits) == 0 || len(edits) > pageBlockLimit {
+		return errInvalidEdit
+	}
+	blocks := slices.Clone(snapshot.Blocks)
+	assignSnapshotKeys(blocks)
+	seen := map[string]bool{}
+	for _, edit := range edits {
+		if seen[edit.Key] || strings.TrimSpace(edit.Key) == "" {
+			return errInvalidEdit
+		}
+		seen[edit.Key] = true
+		i := slices.IndexFunc(blocks, func(b ResolvedBlock) bool { return b.Key == edit.Key })
+		if i < 0 {
+			return errNotFound
+		}
+		original := blocks[i]
+		if original.State == "hidden" {
+			return errForbidden
+		}
+		if err := edit.apply(&blocks[i]); err != nil {
+			return err
+		}
+		if edit.Before != nil {
+			j := slices.IndexFunc(blocks, func(b ResolvedBlock) bool { return b.Key == *edit.Before })
+			if j < 0 || i == j {
+				return errInvalidEdit
+			}
+			if i < j {
+				j--
+			}
+			b := blocks[i]
+			blocks = slices.Insert(slices.Delete(blocks, i, i+1), j, b)
+		} else if reflect.DeepEqual(original, blocks[i]) {
+			return errRevisionConflict
+		}
+	}
+	if reflect.DeepEqual(blocks, snapshot.Blocks) {
+		return errRevisionConflict
+	}
+	snapshot.Blocks = blocks
+	return nil
+}
+
+func (e BlockEdit) apply(b *ResolvedBlock) error {
+	if e.Takeaway == nil && e.Title == nil && e.Kind == nil && e.Width == nil && e.Sort == nil && e.Series == nil && e.Window == nil && e.Before == nil {
+		return errInvalidEdit
+	}
+	replace := func(at string, value *string, limit int, dst *string) error {
+		if value == nil {
+			return nil
+		}
+		text, hits := redact.String(strings.TrimSpace(*value))
+		if hits != 0 || text == "" || !validDraftText(text, limit) || strings.ContainsAny(text, "{}[]") {
+			return errInvalidEdit
+		}
+		if *dst != text {
+			*dst = text
+			b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(it Interpolation) bool { return it.At == at })
+		}
+		return nil
+	}
+	if err := replace("title", e.Title, blockTitleLimit(b.Type, "en"), &b.Title); err != nil {
+		return err
+	}
+	if e.Title != nil {
+		b.TitleKey, b.TitleParams = "", nil
+	}
+	if err := replace("takeaway", e.Takeaway, headerSummaryLimit, &b.Takeaway); err != nil {
+		return err
+	}
+	if e.Width != nil {
+		if !oneOf(*e.Width, "full", "half", "two-thirds", "one-third") {
+			return errInvalidEdit
+		}
+		b.Width = *e.Width
+	}
+	if e.Sort == nil && e.Kind == nil && e.Series == nil && e.Window == nil {
+		return nil
+	}
+	if b.State != "ok" {
+		return errInvalidEdit
+	}
+	data := maps.Clone(record(b.Data))
+	if data == nil {
+		return errInvalidEdit
+	}
+	b.Data = data
+	if e.Sort != nil {
+		if b.Type != "table" || e.Kind != nil || e.Series != nil || e.Window != nil || data["figure"] != nil {
+			return errInvalidEdit
+		}
+		return e.Sort.apply(data)
+	}
+	if b.Type != "chart" {
+		return errInvalidEdit
+	}
+	kind := cmp.Or(str(data["kind"]), "line")
+	if e.Kind != nil {
+		target := *e.Kind
+		switch {
+		case oneOf(kind, "line", "area") && oneOf(target, "line", "area"):
+			if target == "area" && len(list(data["axis_units"])) > 1 {
+				return errInvalidEdit
+			}
+		case oneOf(kind, "pie", "donut") && oneOf(target, "pie", "donut"):
+		case oneOf(kind, "gauge", "progress") && oneOf(target, "gauge", "progress"):
+		default:
+			return errInvalidEdit
+		}
+		data["kind"] = target
+	}
+	if e.Series == nil && e.Window == nil {
+		return nil
+	}
+	if !oneOf(kind, "line", "area") || len(list(data["axis_units"])) > 1 && e.Series != nil {
+		return errInvalidEdit
+	}
+	if err := e.projectSeries(data); err != nil {
+		return err
+	}
+	// Takeaways and whole-window annotations describe the original selection.
+	// Keep them on the old version, never present them as a new statistic.
+	if e.Takeaway == nil {
+		b.Takeaway = ""
+	}
+	b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(i Interpolation) bool { return i.At == "takeaway" })
+	if data["partial"] == true {
+		b.Truncated = true
+	}
+	if e.Window != nil && b.Subject != nil {
+		subject := *b.Subject
+		subject.Window = chartTime(float64(*e.Window.FromMS)) + " – " + chartTime(float64(*e.Window.ToMS))
+		b.Subject = &subject
+	}
+	return nil
+}
+
+func editNumber(v any) (float64, bool) {
+	if n, ok := v.(json.Number); ok {
+		f, err := n.Float64()
+		return f, err == nil && !math.IsInf(f, 0) && !math.IsNaN(f)
+	}
+	return numberValue(v)
+}
+
+func (s EditSort) apply(data map[string]any) error {
+	if s.Field == "" || !slices.ContainsFunc(list(data["columns"]), func(col any) bool { return str(record(col)["key"]) == s.Field }) {
+		return errInvalidEdit
+	}
+	rows := slices.Clone(list(data["rows"]))
+	if len(rows) == 0 {
+		return errInvalidEdit
+	}
+	slices.SortStableFunc(rows, func(left, right any) int {
+		a, b := record(left)[s.Field], record(right)[s.Field]
+		if a == nil || b == nil {
+			return cmp.Compare(boolInt(a == nil), boolInt(b == nil))
+		}
+		x, xok := editNumber(a)
+		y, yok := editNumber(b)
+		diff := 0
+		switch {
+		case xok && yok:
+			diff = cmp.Compare(x, y)
+		case xok != yok:
+			diff = cmp.Compare(boolInt(yok), boolInt(xok))
+		default:
+			diff = strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
+		}
+		if s.Desc {
+			return -diff
+		}
+		return diff
+	})
+	data["rows"] = rows
+	return nil
+}
+
+func (e BlockEdit) projectSeries(data map[string]any) error {
+	lines := list(data["series"])
+	indices := e.Series
+	if indices == nil {
+		indices = make([]int, len(lines))
+		for i := range lines {
+			indices[i] = i
+		}
+	}
+	if len(indices) == 0 || len(indices) > len(lines) {
+		return errInvalidEdit
+	}
+	out := make([]any, 0, len(indices))
+	seen := map[int]bool{}
+	samples := 0
+	first, last := math.Inf(1), math.Inf(-1)
+	if w := e.Window; w != nil {
+		if data["time_x"] == false || w.FromMS == nil || w.ToMS == nil || *w.FromMS < 0 || *w.ToMS < *w.FromMS || *w.ToMS > 253402300799999 {
+			return errInvalidEdit
+		}
+	}
+	for _, i := range indices {
+		if i < 0 || i >= len(lines) || seen[i] || record(lines[i]) == nil {
+			return errInvalidEdit
+		}
+		seen[i] = true
+		line := maps.Clone(record(lines[i]))
+		if w := e.Window; w != nil {
+			points := make([]any, 0)
+			for _, raw := range list(line["points"]) {
+				p := list(raw)
+				if len(p) != 2 {
+					return errInvalidEdit
+				}
+				x, ok := editNumber(p[0])
+				if !ok {
+					return errInvalidEdit
+				}
+				first, last = min(first, x), max(last, x)
+				if x >= float64(*w.FromMS) && x <= float64(*w.ToMS) {
+					points = append(points, raw)
+					if p[1] != nil {
+						samples++
+					}
+				}
+			}
+			line["points"] = points
+			if trueValue(record(line["coverage"])["partial"]) {
+				data["partial"] = true
+			}
+			delete(line, "coverage")
+		}
+		out = append(out, line)
+	}
+	if w := e.Window; w != nil {
+		// A view may narrow an existing query window, never extend it.
+		window := record(data["window"])
+		if start, ok := timestamp(window["start"]); ok {
+			first = start
+		}
+		if end, ok := timestamp(window["end"]); ok {
+			last = end
+		}
+		if pair := list(data["window"]); len(pair) == 2 {
+			if start, ok := editNumber(pair[0]); ok {
+				first = start
+			}
+			if end, ok := editNumber(pair[1]); ok {
+				last = end
+			}
+		}
+		if samples == 0 || float64(*w.FromMS) < first || float64(*w.ToMS) > last {
+			return errInvalidEdit
+		}
+		data["window"] = map[string]any{"start": chartTime(float64(*w.FromMS)), "end": chartTime(float64(*w.ToMS))}
+		delete(data, "annotations")
+	}
+	data["series"] = out
+	// Preserve the fact that the source itself was incomplete.
+	if coverage := record(data["coverage"]); coverage != nil {
+		if n, _ := editNumber(coverage["partial"]); n > 0 {
+			data["partial"] = true
+		}
+	}
+	delete(data, "coverage")
+	delete(data, "highlight")
+	return nil
+}

@@ -367,6 +367,7 @@ export interface TableColumn {
 }
 
 export interface TableBlockData {
+  figure?: unknown;
   columns?: TableColumn[];
   rows?: Record<string, unknown>[];
   total?: number;
@@ -564,6 +565,7 @@ export interface PageSubscription {
 }
 
 export interface VersionExport {
+  partial?: boolean;
   id: number;
   version: number;
   published_at?: string;
