@@ -1,9 +1,41 @@
-import { chartWindow, formatExportInstant, referenceTopologyLabel } from './format';
+import { chartWindow, formatExportInstant, formatMetricValue, referenceTopologyLabel } from './format';
 import { displayTable, renderFrozenFigure } from './exportFigure';
+import { extractEvidenceRefText } from './labels';
 import { buildSourceLine, type buildReportSources } from './reportSources';
 import { type SectionSpec, TEMPLATE_SECTIONS, type createTranslator, formatDocMetric, formatPeriodPair } from './reportDocLocalization';
-import type { ReportFigure, ReportMeta, ReportSection, ReportSectionItem, ReportTable } from './reportDoc';
-import type { ChartBlockData, RankingBlockData, ResolvedBlock, TopologyBlockData } from './types';
+import type { ReportFigure, ReportMeta, ReportPoint, ReportSection, ReportSectionItem, ReportTable } from './reportDoc';
+import type { CalloutBlockData, ChartBlockData, RankingBlockData, ResolvedBlock, TopologyBlockData } from './types';
+
+// A matching heading says nothing about the other points or their citations.
+export function remainingCallout(block: ResolvedBlock, shown: ReportPoint[], t: ReturnType<typeof createTranslator>) {
+  if (block.state === 'missing') return block;
+  const repeated = (text: string) => {
+    const point = extractEvidenceRefText(text.trim());
+    return shown.some(other => other.text.trim() === point.text &&
+      (!point.refs || point.refs.every(ref => other.refs?.includes(ref))));
+  };
+  const data = (block.data ?? {}) as CalloutBlockData;
+  const points = (data.points ?? []).filter(text => text.trim() && !repeated(text));
+  const title = block.title?.trim() ?? '';
+  const generic = t.tr('blocks.defaultTitle.callout');
+  const keepTitle = title && title !== generic && title !== t.tr('pages.conclusion.title') && !repeated(title);
+  const takeaway = block.takeaway && !repeated(block.takeaway) ? block.takeaway : undefined;
+  if (!keepTitle && !points.length && !takeaway) return;
+  // Interpolation offsets refer to the original strings and indices.
+  const heading = keepTitle ? title : generic;
+  const changed = heading !== block.title || points.length !== (data.points?.length ?? 0) || takeaway !== block.takeaway;
+  return { ...block, title: heading, data: { tone: data.tone, points }, takeaway,
+    interpolations: changed ? undefined : block.interpolations };
+}
+
+// Match interactive charts for numeric precision. Long duration and percentage
+// point names use the document's locale, which can differ from the UI language.
+function captionMetric(value: number, unit: string | undefined, t: ReturnType<typeof createTranslator>) {
+  const seconds = unit === 's' ? value : unit === 'ms' ? value / 1000 : unit === 'min' ? value * 60 : 0;
+  if (Math.abs(seconds) >= 60) return formatDocMetric(Math.round(seconds), 's', t.isEn, '—', t.isTraditional);
+  if (unit === 'pp' || unit === 'min') return formatDocMetric(value, unit, t.isEn, '—', t.isTraditional);
+  return formatMetricValue(value, unit);
+}
 
 function stripTrailingPunct(text: string): string {
   return text.replace(/[。.;；!！]+$/g, '').trim();
@@ -39,7 +71,7 @@ function deriveFigureCaption(
     const chart = (block.data ?? {}) as ChartBlockData;
     if (chart.field && chart.field.state !== 'missing' && typeof chart.field.value === 'number') {
       return t.tr('doc.figure.gaugeCaption', {
-        value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn, '—', t.isTraditional),
+        value: captionMetric(chart.field.value, chart.field.unit || chart.unit, t),
       });
     }
     if (chart.categories && chart.categories.length > 0) {
@@ -49,7 +81,7 @@ function deriveFigureCaption(
       }
       return t.tr('doc.figure.topCategoryCaption', {
         name: best.label,
-        value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
+        value: captionMetric(best.value, best.unit || chart.unit, t),
       });
     }
     if (chart.series && chart.series.length > 0) {
@@ -72,10 +104,12 @@ function deriveFigureCaption(
         }
         const denom = Math.max(Math.abs(maxPt[1]), Math.abs(minPt[1]));
         if (denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
-          const range = `${formatDocMetric(minPt[1], unit, t.isEn, '—', t.isTraditional)}–${formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional)}`;
+          const low = captionMetric(minPt[1], unit, t);
+          const high = captionMetric(maxPt[1], unit, t);
+          const range = low === high ? low : `${low}–${high}`;
           return t.tr('doc.figure.flatCaption', { name, range });
         }
-        const valText = formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional);
+        const valText = captionMetric(maxPt[1], unit, t);
         const timeText = formatExportInstant(maxPt[0], tz);
         return timeText
           ? t.tr('doc.figure.peakAtCaption', { name, value: valText, time: timeText })

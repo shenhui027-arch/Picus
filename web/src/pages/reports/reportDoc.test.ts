@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { formatMetricValue } from './format';
 import { buildReportDoc, buildVersionExportDoc, formatExportFileName, prepareDocTimelineEvents, TEMPLATE_SECTIONS } from './reportDoc';
 import type { PageSnapshot } from './types';
 
@@ -308,6 +309,88 @@ describe('reportDoc', () => {
       expect(TEMPLATE_SECTIONS[key]).toBeDefined();
       expect(TEMPLATE_SECTIONS[key].length).toBeGreaterThan(0);
     }
+  });
+
+  it.each(['zh-CN', 'zh-TW', 'en'])('keeps uncovered callout details, tones and citations in %s without reviving hidden content', language => {
+    const snapshot: PageSnapshot = {
+      header: {
+        title: 'Checkout', summary: 'Cache pressure', points: ['Heap growth [E1]', 'Retry rate', 'Latency [E1]'],
+        recommendations: [{ text: 'Verify the cache' }],
+      },
+      sources: [{ ref: 'E1', kind: 'query_promql', min_role: 'viewer' }],
+      warnings: [{ at: 'header.summary', code: 'number_unverified', hint: 'PRIVATE_HINT' }],
+      blocks: [
+        { type: 'callout', key: 'PRIVATE_BLOCK', title: 'PRIVATE_TITLE', state: 'hidden', width: 'full', data: { points: ['PRIVATE_BODY'] } },
+        { type: 'callout', key: 'denied', refs: ['E89'], title: 'PRIVATE_REF', state: 'ok', width: 'full', data: { points: ['PRIVATE_ROW'] } },
+        { type: 'callout', key: 'risk', width: 'full', state: 'ok', title: 'New risk', refs: ['E1'],
+          data: { tone: 'bad', debug: 'PRIVATE_METADATA', points: ['Cache pressure', 'Heap growth [E1]', 'Retry rate', 'Latency [E1]', 'No downstream samples PRIVATE_HINT'] } },
+        { type: 'callout', key: 'conclusion', width: 'full', state: 'ok', title: 'Cache pressure',
+          data: { tone: 'warn', points: ['Verify the cache', 'Check the replicas', 'number_unverified'] } },
+        { type: 'callout', key: 'gaps', width: 'full', state: 'ok', title_key: 'pages.conclusion.insufficient_evidence',
+          data: { tone: 'warn', points: ['Extend the observation window'] } },
+        { type: 'callout', key: 'summary', width: 'full', state: 'ok', title: 'Cache pressure', data: { points: ['Latency [E1]'] } },
+      ],
+    };
+    const before = structuredClone(snapshot);
+    const doc = buildVersionExportDoc({ id: 8, status: 'published', version: 3, language, timezone: 'UTC', partial: true,
+      exported_at: '2026-11-24T00:00:00Z', snapshot }, language);
+    expect(doc.summary.points.map(point => point.text)).toEqual(['Heap growth', 'Retry rate', 'Latency']);
+    const blocks = doc.sections.flatMap(s => s.blocks);
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]).toMatchObject({ title: 'New risk', refs: ['E1'], data: { tone: 'bad', points: ['No downstream samples'] } });
+    expect(blocks[1]).toMatchObject({ data: { tone: 'warn', points: ['Check the replicas'] } });
+    expect(blocks[1].title).not.toBe('Cache pressure');
+    expect(blocks[2]).toMatchObject({ title: language === 'en' ? 'Insufficient evidence' : language === 'zh-TW' ? '證據不足' : '证据不足',
+      data: { points: ['Extend the observation window'] } });
+    expect(doc.appendices.find(a => a.letter === 'C')?.items).toHaveLength(2);
+    expect(JSON.stringify(doc)).not.toMatch(/PRIVATE_|number_unverified|E89/);
+    expect(snapshot).toEqual(before);
+  });
+
+  it('uses the first visible point as a fallback and retains the independent title and every remaining point', () => {
+    const doc = buildVersionExportDoc({
+      id: 8, status: 'published', version: 3, language: 'en', timezone: 'UTC', partial: true,
+      object: 'PRIVATE_OBJECT', exported_at: '2026-11-24T00:00:00Z',
+      snapshot: {
+        header: { title: 'PRIVATE_HEADER', summary: 'PRIVATE_SUMMARY', refs: ['E9'] },
+        sources: [],
+        blocks: [
+          { type: 'callout', key: 'hidden', state: 'hidden', width: 'full', title: 'PRIVATE_TITLE', data: { points: ['PRIVATE_TEXT'] } },
+          { type: 'callout', key: 'conclusion', state: 'ok', width: 'full', title: 'Unverified hypothesis',
+            data: { tone: 'warn', points: ['Timeouts increased', 'No trace', 'Check capacity', 'Inspect retries'] } },
+        ],
+      },
+    }, 'en', 'general-analysis');
+    expect(doc.summary.conclusion).toBe('Timeouts increased');
+    expect(doc.sections.flatMap(s => s.blocks)).toMatchObject([{ title: 'Unverified hypothesis',
+      data: { tone: 'warn', points: ['No trace', 'Check capacity', 'Inspect retries'] } }]);
+    expect(JSON.stringify(doc)).not.toContain('PRIVATE_');
+  });
+
+  it.each(['zh-CN', 'zh-TW', 'en'])('formats derived captions in %s and keeps every original chart sample', language => {
+    const peak = 31.969938421452067;
+    const points = [[1000, 0], [2000, null], [3000, peak]];
+    const raw = [
+      { kind: 'line', series: [{ label: 'Requests', unit: 'req/s', points }] },
+      { kind: 'line', series: [{ label: 'Delay', unit: 'ms', points: [[1000, peak], [2000, peak + 0.001]] }] },
+      { kind: 'bar', categories: [{ label: 'checkout', value: peak, unit: 'ms' }] },
+      { kind: 'gauge', field: { state: 'ok', value: peak / 100, unit: 'ratio' } },
+      { kind: 'line', series: [{ label: 'Duration', unit: 's', points: [[1000, 0], [2000, 120.00000002]] }] },
+    ];
+    const snapshot: PageSnapshot = { header: { title: 'Latency' }, sources: [],
+      blocks: raw.map((data, i) => ({ type: 'chart', state: 'ok', width: 'full', key: 'trend-' + i, data })) };
+    const before = structuredClone(snapshot);
+    const doc = buildReportDoc(snapshot, 'general-analysis', language, 'UTC');
+    const figures = doc.sections.flatMap(section => section.figures);
+    expect(figures[0].caption).toContain(formatMetricValue(peak, 'req/s'));
+    expect(figures[1].caption).toContain(formatMetricValue(peak, 'ms'));
+    expect(figures[1].caption).not.toContain('–');
+    expect(figures[2].caption).toContain(formatMetricValue(peak, 'ms'));
+    expect(figures[3].caption).toContain('31.97%');
+    expect(figures[4].caption).toContain(language === 'en' ? '2 min' : language === 'zh-TW' ? '2 分鐘' : '2 分钟');
+    expect(JSON.stringify([doc.summary.points, doc.meta.figures])).not.toContain('31.969938');
+    figures.forEach(({ block }, index) => expect(block.data).toMatchObject(before.blocks[index].data as object));
+    expect(snapshot).toEqual(before);
   });
 
   it('uses only the frozen investigation review and keeps rejected or inconclusive findings out of the review queue', () => {
