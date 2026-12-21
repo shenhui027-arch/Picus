@@ -54,7 +54,7 @@ it('only enables a saved table, projects the correct draft and mounts a single p
   await i18n.init({ lng: 'en', resources: { en: { assistant: { a2ui: { rankingMismatch: 'ranking warning' } } } } });
   const rows = Array.from({ length: 22 }, (_, i) => ['service-' + i, i ? null : '95.11%']);
   const onSelect = vi.fn();
-  const render = (componentId: string, step = 7) => {
+  const render = (componentId: string, step = 7, title?: string, caption?: string) => {
     const reply = {
       historical: true, messageId: 11, onSelect,
       selections: [{ ref: { message_id: 11, step_id: step, kind: 'table' as const, component_id: 'raw-table', rows: [0, 20] }, label: 'selected' }],
@@ -64,14 +64,19 @@ it('only enables a saved table, projects the correct draft and mounts a single p
         <TooltipProvider>
           <A2uiReplyContext.Provider value={reply}>
             <RankingWarnings.Provider value={new Set(['_picus_0'])}>
-              <TableView componentId={componentId} rows={rows} columns={['Service', 'Rate (%)']} caption="Status" />
+              <TableView componentId={componentId} rows={rows} columns={['Service', 'Rate (%)']} title={title} caption={caption} />
             </RankingWarnings.Provider>
           </A2uiReplyContext.Provider>
         </TooltipProvider>
       </I18nextProvider>,
     );
   };
-  const html = render('_picus_0');
+  const html = render('_picus_0', 7, 'Service details');
+  expect(html).toContain('<table aria-label="Service details"');
+  expect(html).toContain('>Service details</button>');
+  expect(render('_picus_0', 7, undefined, 'Status')).toContain('<table aria-label="Status"');
+  expect(render('_picus_0', 7, 'Service details', 'Last five minutes')).toContain('>Last five minutes</span>');
+  expect(render('_picus_0', 7, 'Status', 'Status').match(/>Status</g)).toHaveLength(1);
   expect(html.match(/role="checkbox"/g)).toHaveLength(tablePageSize);
   expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
   expect(html).toContain('ranking warning');

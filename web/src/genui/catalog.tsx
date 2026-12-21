@@ -71,6 +71,7 @@ const TableApi = {
   schema: z.object({
     columns: z.array(z.string()).min(1),
     rows: z.array(z.array(cell)),
+    title: CommonSchemas.DynamicString.optional(),
     caption: CommonSchemas.DynamicString.optional(),
   }),
 };

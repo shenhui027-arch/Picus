@@ -20,7 +20,7 @@ type uiBindings struct {
 
 func bindFields(c map[string]json.RawMessage, d genui.Dataset) (map[string]json.RawMessage, genui.Binding, error) {
 	var b genui.Binding
-	for _, k := range []string{"query", "items", "rows", "columns", "unit", "value", "max", "limit", "points", "links", "values", "data", "range", "legend", "denominator", "window"} {
+	for _, k := range []string{"query", "items", "rows", "columns", "value", "max", "limit", "points", "links", "values", "data", "range", "legend", "denominator", "window"} {
 		if _, ok := c[k]; ok {
 			return nil, b, fmt.Errorf("source 与 %s 不能同时使用", k)
 		}
@@ -52,6 +52,17 @@ func bindFields(c map[string]json.RawMessage, d genui.Dataset) (map[string]json.
 	props, b, err := d.Bind(name, kind, aggregate, filter)
 	if err != nil {
 		return nil, b, err
+	}
+	// A supplied unit can only confirm the server's final display unit. Never
+	// use it to infer a missing unit, rescale a value or change an aggregate.
+	if raw, ok := c["unit"]; ok {
+		if d.Unit == "" {
+			return nil, b, fmt.Errorf("证据未提供单位，请省略 unit，不要根据查询名或标题推断单位")
+		}
+		var unit string
+		if json.Unmarshal(raw, &unit) != nil || unit == "" || unit != d.Unit || unit != props["unit"] {
+			return nil, b, fmt.Errorf("unit 与证据的展示单位不一致或无法核验，请省略 unit")
+		}
 	}
 	fields := make(map[string]json.RawMessage, len(props))
 	for k, v := range props {
@@ -102,7 +113,7 @@ func (b *uiBindings) resolve(c map[string]json.RawMessage, step agent.Step, id, 
 }
 
 func applyBoundFields(part, props map[string]json.RawMessage) {
-	for _, key := range []string{"source", "metric", "filter", "aggregate"} {
+	for _, key := range []string{"source", "metric", "filter", "aggregate", "unit"} {
 		delete(part, key)
 	}
 	for key, value := range props {

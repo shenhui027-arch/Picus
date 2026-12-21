@@ -14,6 +14,7 @@ interface TableProps {
   componentId: string;
   columns: string[];
   rows: TableCell[][];
+  title?: string;
   caption?: string;
 }
 
@@ -86,7 +87,7 @@ function useTableDisplay({ componentId, columns, rows }: TableProps, selected: n
   return { search, setSearch, query, setQuery, sort, toggleSort, setPage, comparing, setComparing, indices, current, shown, numeric };
 }
 
-function useMessageRows({ componentId, rows, caption }: TableProps) {
+function useMessageRows({ componentId, rows }: TableProps, heading?: string) {
   const { t, i18n } = useTranslation('assistant');
   const { messageId, selections, onSelect } = useA2uiReply();
   const source = useSource(componentId);
@@ -110,7 +111,7 @@ function useMessageRows({ componentId, rows, caption }: TableProps) {
     const examples = ids?.slice(0, 3).map(id => String(rows[id][0] ?? '').trim()).filter(Boolean);
     onSelect({
       ref: { message_id: messageId, step_id: source.step_id, component_id: source.component_id, kind: 'table', ...(ids && { rows: ids }) },
-      label: caption ? `${caption} · ${label}` : label,
+      label: heading ? `${heading} · ${label}` : label,
       detail: examples?.length ? examples.join(i18n.language.startsWith('zh') ? '、' : ', ') +
         (ids && ids.length > examples.length ? '…' : '') : undefined,
     }, ref);
@@ -121,11 +122,12 @@ function useMessageRows({ componentId, rows, caption }: TableProps) {
 }
 
 export function TableView(props: TableProps) {
-  const { componentId, columns, rows, caption } = props;
+  const { componentId, columns, rows, title, caption } = props;
+  const heading = title || caption;
   const { t, i18n } = useTranslation('assistant');
   const linked = useLinkedRows(componentId);
   const mismatch = useContext(RankingWarnings).has(componentId);
-  const { canAsk, scope, own, selected, whole, atLimit, commit } = useMessageRows(props);
+  const { canAsk, scope, own, selected, whole, atLimit, commit } = useMessageRows(props, heading);
   const { search, setSearch, query, setQuery, sort, toggleSort, setPage, comparing, setComparing, indices, current, shown, numeric } =
     useTableDisplay(props, selected, i18n.language);
   const { body, preview, overflow, choose, cancel, keyDown } =
@@ -133,13 +135,13 @@ export function TableView(props: TableProps) {
 
   return (
     <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel} onKeyDown={keyDown}>
-      {(caption || mismatch || overflow || search || rows.length > tablePageSize || own) && (
+      {(heading || mismatch || overflow || search || rows.length > tablePageSize || own) && (
         <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium">
-          {caption && (canAsk
+          {heading && (canAsk
             ? <Tooltip content={t('a2ui.table.gesture')}>
-                <button type="button" aria-pressed={whole} className="min-w-0 rounded px-1 text-left [overflow-wrap:anywhere] hover:text-accent-fg aria-pressed:text-accent-fg" onClick={() => commit()}>{caption}</button>
+                <button type="button" aria-pressed={whole} className="min-w-0 rounded px-1 text-left [overflow-wrap:anywhere] hover:text-accent-fg aria-pressed:text-accent-fg" onClick={() => commit()}>{heading}</button>
               </Tooltip>
-            : <span className="px-1 [overflow-wrap:anywhere]">{caption}</span>)}
+            : <span className="px-1 [overflow-wrap:anywhere]">{heading}</span>)}
           <span className="flex-1" />
           {selected.length > 0 && (
             <Button size="sm" variant="ghost" aria-pressed={comparing} onClick={() => { setComparing(!comparing); setPage(1); }}>
@@ -152,6 +154,7 @@ export function TableView(props: TableProps) {
             </IconButton>
           )}
           {own && <IconButton label={t('a2ui.table.clear')} onClick={() => commit([])}><X size={14} aria-hidden /></IconButton>}
+          {caption && caption !== heading && <span className="basis-full px-1 text-xs font-normal text-muted [overflow-wrap:anywhere]">{caption}</span>}
           {search && !comparing && <SearchBox className="basis-full" value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
             onChange={value => { setQuery(value); setPage(1); }} />}
           {mismatch && <span className="basis-full px-1 text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
@@ -159,7 +162,7 @@ export function TableView(props: TableProps) {
         </div>
       )}
       <div className="overflow-x-auto overscroll-x-contain">
-        <table aria-label={caption || t('a2ui.table.all', { count: rows.length })} className="w-full border-collapse text-[13px] leading-5">
+        <table aria-label={heading || t('a2ui.table.all', { count: rows.length })} className="w-full border-collapse text-[13px] leading-5">
           <thead className="bg-panel-2/60">
             <tr>
               {canAsk && <th scope="col" className="w-9 pl-1">
