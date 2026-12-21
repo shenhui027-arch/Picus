@@ -9,6 +9,7 @@ import { Badge, CopyButton, Expand, Table, TableScroll, TBody, Td, Th, THead, To
 import { cx } from '../../../ui/cx';
 import { useChartPick } from '../../../ui/chart/useChartPick';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
+import { evidenceRows } from '../../investigate/rcaMessages';
 import { hasMixedEvidence } from '../../investigate/RcaEvidence';
 import { formatSpan } from '../../investigate/format';
 import { rcaVerdictNote, rcaVerdictText } from '../../investigate/rcaVerdict';
@@ -37,7 +38,6 @@ import type {
   LogExcerptBlockData,
   RankingBlockData,
   RcaCandidateItem,
-  RcaSupportItem,
   TimelineBlockData,
   TimelineEvent,
   TopologyBlockData,
@@ -58,10 +58,6 @@ const seriesStrokes = [
 ];
 
 const rcaDims = ['strength', 'trace', 'order', 'change', 'log'] as const;
-
-function asSupport(item: RcaSupportItem | string): RcaSupportItem {
-  return typeof item === 'string' ? { text: item } : item;
-}
 
 function signalRank(item: RcaCandidateItem, signal: string) {
   const rank = item.ranks?.[signal];
@@ -176,8 +172,8 @@ function RcaCandidateRow({
 
   const reasonParts = extractInlineRefs(item.reason ?? '');
   const mergedRefs = [...new Set([...(item.refs ?? []), ...reasonParts.refs])];
-  const supports = (item.supports ?? []).map(asSupport);
-  const against = (item.against ?? []).map(asSupport);
+  const supports = evidenceRows(tInv, item, 'supports', item.rca_messages);
+  const against = evidenceRows(tInv, item, 'against', item.rca_messages);
   const onsetValid = Boolean(item.onset?.start && !Number.isNaN(Date.parse(item.onset.start)));
   const onsetStr = onsetValid
     ? formatDateTime(item.onset!.start!, timezone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

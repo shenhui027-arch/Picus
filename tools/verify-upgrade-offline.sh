@@ -90,7 +90,7 @@ setup_package() {
   for file in install.sh application.template.yaml compose.yaml compose.release.yaml compose.external-observability.yaml compose.datadir.yaml; do
     cp "$repo/deploy/$file" "$pkg/"
   done
-  cp -R "$repo/deploy/config" "$repo/deploy/catalog.d" "$pkg/"
+  cp -R "$repo/deploy/config" "$repo/deploy/catalog.d" "$repo/deploy/bin" "$pkg/"
   rm -rf "$pkg/config/rules/tests" "$pkg/config/rules/pack/src" "$pkg/config/dev"
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/VERSION"
   printf '%s\n' "$VERIFY_VERSION" > "$pkg/EDGE_VERSION"

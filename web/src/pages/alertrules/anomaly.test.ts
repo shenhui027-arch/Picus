@@ -18,6 +18,7 @@ const {
   anomalyCatalogHref,
   buildAnomalyToggleValue,
   isAnomaly,
+  localizeAnomalyRule,
   matchesRuleSearch,
   ruleMetricsHref,
 } = await import('./api');
@@ -118,6 +119,47 @@ describe('anomaly alert rules helpers', () => {
     expect(matchesRuleSearch(rule, 'svc_latency')).toBe(true);
     expect(matchesRuleSearch(rule, 'anomalysvclatency')).toBe(true);
     expect(matchesRuleSearch(rule, 'nonexistent')).toBe(false);
+  });
+
+  it('localizes built-in anomaly previews without changing rules, templates, or site annotations', async () => {
+    const { default: en } = await import('../../locales/en/alertrules.json');
+    const { default: tw } = await import('../../locales/zh-TW/alertrules.json');
+    const i18n = createInstance();
+    await i18n.init({
+      lng: 'en', fallbackLng: false, interpolation: { escapeValue: false },
+      resources: { en: { alertrules: en }, 'zh-TW': { alertrules: tw } },
+    });
+    const t = i18n.getFixedT('en', 'alertrules');
+    const rule = sampleAnomalyRule({ annotations: { summary: 'original summary', description: 'original description' } });
+    rule.anomaly!.rule = 'service_entry_latency_p99';
+    const original = structuredClone(rule);
+    const display = localizeAnomalyRule(rule, t);
+    expect(matchesRuleSearch(display, 'entry P99')).toBe(true);
+    expect(display.annotations.summary).toBe('Service entry P99 latency for {{ $labels.service }} exceeds the baseline');
+    expect(display.annotations.description).toContain('{{ $value | printf "%.3g" }}');
+    expect(display.annotations.description).toContain('q0.95 × 1.5');
+    expect(display.annotations.description).toContain('last week');
+    expect(rule).toEqual(original);
+
+    const growth = sampleAnomalyRule({
+      annotations: rule.annotations,
+      anomaly: {
+        ...rule.anomaly!, rule: 'process_resident_memory_growth', category: 'growth', by: ['instance'],
+        growth: { window: '6h', start_window: '15m', day_window: '1h', min_rise_ratio: 0.2, max_gap: '1d12h' },
+      },
+    });
+    const preview = localizeAnomalyRule(growth, i18n.getFixedT('zh-TW', 'alertrules'));
+    expect(preview.annotations.summary).toBe('{{ $labels.instance }} 程序常駐記憶體持續增長');
+    expect(preview.annotations.description).toContain('{{ if ne $value $value }}');
+    expect(preview.annotations.description).toContain('1d12h');
+
+    const untouched: Rule[] = [
+      sampleAnomalyRule(),
+      { ...rule, source: 'custom' },
+      { ...rule, catalog_layers: ['builtin', 'file'] },
+      { ...rule, catalog_layers: ['builtin', 'ui'] },
+    ];
+    for (const item of untouched) expect(localizeAnomalyRule(item, t)).toBe(item);
   });
 
   it('translates alertrules.anomaly_invalid and keeps anomaly locale keys synchronized across zh-CN, en, zh-TW', async () => {

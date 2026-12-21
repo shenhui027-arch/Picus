@@ -263,6 +263,43 @@ func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 			return
 		}
 	}
+	if (q.Tool == candidatesTool || len(q.IDs) > 0) && slices.ContainsFunc(page.Items, isCandidatesCall) {
+		// The latest fixed-window call can reuse A after an intervening B.
+		// Resolve its exact source inside this run, without returning reasoning.
+		if q.Tool == candidatesTool && q.IDs == nil && q.Limit == 1 && len(page.Items) == 1 && page.Items[0].Origin != "" {
+			var sourceID int64
+			err := m.pool.QueryRow(r.Context(), `SELECT COALESCE((SELECT id FROM agent_steps
+    WHERE run_id = $1 AND ref = $2 AND name = $3 AND kind = 'tool' AND status = 'ok'
+      AND seq < $4 ORDER BY seq DESC LIMIT 1), 0)`, *runID, page.Items[0].Origin, candidatesTool, page.Items[0].Seq).Scan(&sourceID)
+			if err != nil {
+				httpapi.Fail(m.log, w, r, err)
+				return
+			}
+			if sourceID != 0 {
+				source, err := m.runner.FindSteps(r.Context(), *runID, agent.StepQuery{IDs: []int64{sourceID}})
+				if err != nil {
+					httpapi.Fail(m.log, w, r, err)
+					return
+				}
+				if len(source.Items) == 1 {
+					page.Items = source.Items
+				}
+			}
+		}
+		type candidateStep struct {
+			agent.Step
+			Messages *rankingMessages `json:"rca_messages,omitempty"`
+		}
+		items := make([]candidateStep, len(page.Items))
+		for i, step := range page.Items {
+			items[i] = candidateStep{step, candidateMessages(step)}
+		}
+		httpapi.WriteJSON(w, http.StatusOK, struct {
+			agent.StepPage
+			Items []candidateStep `json:"items"`
+		}{page, items})
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, page)
 }
 

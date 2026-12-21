@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/timeutil"
 )
 
 var (
@@ -924,29 +925,6 @@ type stats struct {
 	lastImportedAt                                              *time.Time
 }
 
-// buildDayBuckets returns contiguous local calendar day boundaries ending on the day of now.
-// Passing explicit timestamptz boundaries avoids passing Go's "Local" zone name to Postgres.
-func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
-	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
-	idx = make([]int32, days)
-	starts = make([]time.Time, days)
-	ends = make([]time.Time, days)
-	labels = make([]string, days)
-	for i := range days {
-		start := todayStart.AddDate(0, 0, -(days-1)+i)
-		end := start.AddDate(0, 0, 1)
-		idx[i] = int32(i)
-		starts[i] = start
-		ends[i] = end
-		labels[i] = start.Format("2006-01-02")
-	}
-	return idx, starts, ends, labels
-}
-
 // stats counts documents; addedSince counts imports from weekStart, needsReview documents
 // updated before staleBefore, and daily buckets cover the trailing days ending at now.
 func (s *store) stats(ctx context.Context, weekStart, staleBefore, now time.Time, loc *time.Location, days int) (stats, error) {
@@ -987,7 +965,7 @@ func (s *store) stats(ctx context.Context, weekStart, staleBefore, now time.Time
 		return stats{}, err
 	}
 
-	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
+	idx, starts, ends, labels := timeutil.DayBuckets(now, loc, days)
 	windowStart := starts[0]
 	err = s.pool.QueryRow(ctx, `
 		SELECT

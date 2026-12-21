@@ -138,7 +138,7 @@ if [ -z "$FORCE_REBUILD" ]; then
         [ ! -e "$DIST/$bundle" ] && [ ! -L "$DIST/$bundle" ] ||
           platform_conflict "已有离线镜像包缺少发布记录"
         # Bundle from the original tarball after verifying its digest.
-        tar -xzf "$PLATFORM_ARCHIVE" -C "$WORK"
+        tar -xzf - -C "$WORK" < "$PLATFORM_ARCHIVE"
         sh "$WORK/$NAME/install.sh" bundle --output "$WORK/$bundle"
         jq --arg digest "$(file_digest "$WORK/$bundle")" '.bundle_digest = $digest' "$PLATFORM_RECORD" > "$WORK/platform.json"
         publish_bundle
@@ -168,7 +168,8 @@ RECORD_INPUT=$RECORD
 if [ -z "$ALLOW_DIRTY" ]; then
   mkdir "$WORK/source"
   git archive --format=tar -o "$WORK/source.tar" "$BUILD_COMMIT"
-  tar -xf "$WORK/source.tar" -C "$WORK/source"
+  # Pass archives on stdin so GNU tar never treats a Windows drive letter as a remote host.
+  tar -xf - -C "$WORK/source" < "$WORK/source.tar"
   rm "$WORK/source.tar"
   cd "$WORK/source"
   if [ -z "${PICUS_EDGE_RECORD:-}" ]; then RECORD_INPUT=deploy/edge/release.json; fi
@@ -407,7 +408,9 @@ OUT=$WORK/$NAME
 mkdir -p "$OUT/images"
 cp deploy/install.sh deploy/application.template.yaml deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
   deploy/compose.datadir.yaml "$OUT/"
-chmod 755 "$OUT/install.sh"
+cp LICENSE "$OUT/"
+cp -R deploy/bin "$OUT/bin"
+chmod 755 "$OUT/install.sh" "$OUT/bin/picus" "$OUT/bin/"*.sh
 cp -R deploy/config "$OUT/config"
 # The site catalog directory: README and commented-out examples. install.sh never overwrites a site's file.
 cp -R deploy/catalog.d "$OUT/catalog.d"

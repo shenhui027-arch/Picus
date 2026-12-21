@@ -18,21 +18,22 @@ type Source struct {
 	MinRole string `json:"min_role"`
 	// Meta is what the appendix shows about where the data came from (报告体系重设计 §8.2). It
 	// passes the same masking and role filter as the block that cites the source.
-	Meta       *SourceMeta     `json:"meta,omitempty"`
-	SourceType string          `json:"source_type,omitempty"`
-	SourceID   int64           `json:"source_id,omitempty"`
-	StepID     int64           `json:"step_id,omitempty"`
-	OwnerID    *int64          `json:"owner_id,omitempty"`
-	Summary    string          `json:"-"`
-	State      string          `json:"-"`
-	Result     json.RawMessage `json:"-"`
-	Object     string          `json:"-"`
-	Metric     string          `json:"-"`
-	Unit       string          `json:"-"`
-	Observed   bool            `json:"-"`
-	Truncated  bool            `json:"-"`
-	Forbidden  bool            `json:"-"`
-	Expired    bool            `json:"-"`
+	Meta              *SourceMeta                `json:"meta,omitempty"`
+	SourceType        string                     `json:"source_type,omitempty"`
+	SourceID          int64                      `json:"source_id,omitempty"`
+	StepID            int64                      `json:"step_id,omitempty"`
+	OwnerID           *int64                     `json:"owner_id,omitempty"`
+	CandidateMessages map[string]json.RawMessage `json:"-"`
+	Summary           string                     `json:"-"`
+	State             string                     `json:"-"`
+	Result            json.RawMessage            `json:"-"`
+	Object            string                     `json:"-"`
+	Metric            string                     `json:"-"`
+	Unit              string                     `json:"-"`
+	Observed          bool                       `json:"-"`
+	Truncated         bool                       `json:"-"`
+	Forbidden         bool                       `json:"-"`
+	Expired           bool                       `json:"-"`
 }
 
 type Snapshot struct {

@@ -423,6 +423,7 @@ export interface RcaSupportItem {
 }
 
 export interface RcaCandidateItem {
+  rca_messages?: import('../investigate/rcaMessages').CandidateMessages;
   id?: string;
   object?: string;
   kind?: string;

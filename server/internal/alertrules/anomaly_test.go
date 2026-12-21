@@ -584,7 +584,7 @@ func TestAnomalyListed(t *testing.T) {
 		t.Fatalf("list is missing %s", growthRule)
 	}
 	growth := items[growthIndex].Anomaly
-	wantGrowth := AnomalyGrowth{Window: "6h", StartWindow: "15m", DayWindow: "1h", MinRiseRatio: 0.2}
+	wantGrowth := AnomalyGrowth{Window: "6h", StartWindow: "15m", DayWindow: "1h", MaxGap: "1d12h", MinRiseRatio: 0.2}
 	if growth == nil || growth.Category != "growth" || growth.Mode != anomaly.ModeShadow || growth.Growth == nil || *growth.Growth != wantGrowth {
 		t.Fatalf("listed growth rule = %+v, want growth params %+v", growth, wantGrowth)
 	}

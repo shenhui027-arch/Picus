@@ -1016,7 +1016,7 @@ func TestDocumentSectionPagesJoinAtAnySize(t *testing.T) {
 	}
 }
 
-func TestBuildDayBucketsAndParseStatsDays(t *testing.T) {
+func TestParseStatsDays(t *testing.T) {
 	cases := []struct {
 		raw  string
 		days int
@@ -1035,24 +1035,6 @@ func TestBuildDayBucketsAndParseStatsDays(t *testing.T) {
 		days, ok := parseStatsDays(tc.raw)
 		if days != tc.days || ok != tc.ok {
 			t.Errorf("parseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
-		}
-	}
-
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 12, 19, 13, 30, 0, 0, loc)
-	idx, starts, ends, labels := buildDayBuckets(now, loc, 14)
-	if len(idx) != 14 || len(starts) != 14 || len(ends) != 14 || len(labels) != 14 {
-		t.Fatalf("unexpected bucket lengths: %d %d %d %d", len(idx), len(starts), len(ends), len(labels))
-	}
-	if labels[0] != "2026-12-06" || labels[13] != "2026-12-19" {
-		t.Fatalf("labels bounds = %s..%s, want 2026-12-06..2026-12-19", labels[0], labels[13])
-	}
-	for i := range idx {
-		if int(idx[i]) != i {
-			t.Errorf("idx[%d] = %d", i, idx[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d end %v and bucket %d start %v", i-1, ends[i-1], i, starts[i])
 		}
 	}
 }

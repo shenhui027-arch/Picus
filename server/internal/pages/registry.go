@@ -446,6 +446,9 @@ func ranking(b Block, s Source, data map[string]any) (any, bool, string, error) 
 			continue
 		}
 		dst := choose(row, "id", "object", "kind", "neutral_signals", "supports", "against", "onset", "first_failure", "change")
+		if messages := s.CandidateMessages[id]; len(messages) > 0 {
+			dst["rca_messages"] = messages
+		}
 		var sum float64
 		coverage := 0
 		ranks := make(map[string]*float64, len(rankDimensions))

@@ -2,7 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { escapeXml } from '../../../lib/format';
 import type { MapStatus } from './api';
-import type { ArchLayout, ArchRow } from './archModel';
+import type { ArchLayout } from './archLayout';
+import type { ArchRow } from './archModel';
 export { archExportPages } from './archExportPages';
 import {
   ARCH_FONT_SANS,
@@ -17,7 +18,7 @@ import {
   layoutFoldedChips,
   pickExportLabels,
 } from './archTheme';
-import { ArchSvg } from './ArchView';
+import { ArchSvg } from './ArchSvg';
 import { estimateTextWidth, statusDotShape } from './visual';
 
 /** Export panel choices (§5.5 导出). */

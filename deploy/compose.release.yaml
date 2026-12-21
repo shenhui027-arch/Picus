@@ -22,6 +22,8 @@ services:
       - -ec
       - |
         install -o picus -g picus -m 600 /src/application.yaml /etc/picus/application.yaml
+        chown picus:picus /var/log/picus
+        chmod 700 /var/log/picus
         mkdir -p /src/catalog.d /etc/picus/catalog.d
         for category in /src/catalog.d/*/; do
           [ -d "$$category" ] || continue
@@ -37,6 +39,7 @@ services:
         find /src/catalog.d ! -type l -exec chmod o+rX {} +
     volumes:
       - ./application.yaml:/src/application.yaml:ro
+      - ./logs/picus:/var/log/picus:z
       - ./catalog.d:/src/catalog.d:z
       - picus-config:/etc/picus
   picus:
@@ -44,6 +47,7 @@ services:
     build: !reset null
     volumes:
       - picus-config:/etc/picus:ro
+      - ./logs/picus:/var/log/picus:z
       - ./catalog.d:/etc/picus/catalog.d:z
     depends_on:
       picus-config:

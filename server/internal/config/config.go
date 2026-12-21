@@ -1,6 +1,7 @@
 // Package config reads the server's settings from application.yaml.
 //
-// The file is the only place runtime settings come from: the server reads no environment variables.
+// Runtime settings come from the file. Native installations supply their installation
+// directory via PICUS_NATIVE_HOME to resolve the paths otherwise provided by the image.
 // Keys are checked strictly, so a misspelt key is an error naming it instead of a silently ignored line.
 // docs/部署.md lists every key with its default.
 package config
@@ -38,6 +39,7 @@ type Config struct {
 	Retired []string `yaml:"-"`
 
 	Server      Server      `yaml:"server"`
+	Logging     Logging     `yaml:"logging"`
 	Database    Database    `yaml:"database"`
 	Security    Security    `yaml:"security"`
 	Datasources Datasources `yaml:"datasources"`
@@ -534,6 +536,7 @@ func Defaults() Config {
 		Datasources: Datasources{Loki: LokiSource{ServiceLabels: DefaultLokiServiceLabels()}},
 		APM:         APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:      Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
+		Logging:     defaultLogging(),
 		Database:    Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3, TCPRTTMaxRows: DefaultTCPRTTMaxRows,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
@@ -583,6 +586,9 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("读取配置文件失败：%w", err)
 	}
 	cfg, err := Parse(data)
+	if err == nil {
+		err = configureNative(&cfg, os.Getenv("PICUS_NATIVE_HOME"))
+	}
 	if err != nil {
 		return Config{}, fmt.Errorf("配置文件 %s：%w", path, err)
 	}
@@ -740,6 +746,7 @@ var (
 func (c *Config) finish(bundledDeclared bool) error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	c.Logging.check(bad)
 	c.Catalog.check(bad)
 	c.Alerting.check(bad)
 	c.Notifications.Email.check(bad)

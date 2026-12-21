@@ -99,6 +99,7 @@ type AnomalyGrowth struct {
 	Window       string  `json:"window"` // Prometheus duration, e.g. 6h
 	StartWindow  string  `json:"start_window"`
 	DayWindow    string  `json:"day_window"`
+	MaxGap       string  `json:"max_gap"`
 	MinRiseRatio float64 `json:"min_rise_ratio"`
 }
 
@@ -259,7 +260,7 @@ func (s *Service) listedAnomalies(ctx context.Context, pack *anomaly.Pack, group
 			g := p.Growth
 			params.Growth = &AnomalyGrowth{
 				Window: g.Window.String(), StartWindow: g.StartWindow.String(),
-				DayWindow: g.DayWindow.String(), MinRiseRatio: g.MinRiseRatio,
+				DayWindow: g.DayWindow.String(), MaxGap: g.MaxGap.String(), MinRiseRatio: g.MinRiseRatio,
 			}
 		}
 		for _, part := range []string{anomaly.PartValue, anomaly.PartVolume, anomaly.PartBaseline, anomaly.PartBaselineW,

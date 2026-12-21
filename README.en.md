@@ -306,8 +306,9 @@ The following limitations apply to **0.1.4**.
 
 **0.1.4** is the release baseline for the platform and Edge. The following work is planned for later versions, with no release dates assigned.
 
+**v0.1.5 is in development.** It standardizes `bin/picus`, `conf/` and `logs/` and adds native Linux and systemd deployment. New investigations show supporting evidence, counterevidence and exclusions in the selected UI language. Logs, observations and historical records without structured messages retain their original text. Built-in anomaly rules use localized names and annotations. Local overrides retain their original wording.
+
 - **Investigation cost**. Reduce repeated context and redundant tool output to reserve more of the budget for key evidence.
-- **Multi-language rule packs**: add Traditional Chinese and English names and annotations to the built-in anomaly rule packs.
 - **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).
 - **Platform history & MCP write integration**: record Kubernetes workload version transitions under recent changes, and support approval-gated external MCP write tools in workflows and incident investigations.
 

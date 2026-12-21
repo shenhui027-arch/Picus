@@ -53,6 +53,8 @@ usage() {
              [--no-observability] [--registry 前缀] [--bundle 离线镜像包] [--project 项目名]
              [--version 版本] [--skip-checks] [--wait-timeout 秒]
   apply      [--dir 目录] [--wait-timeout 秒]               改完 application.yaml 或 catalog.d 后执行
+  config-check [--dir 目录]                                校验主配置、固定项与现场目录，不写入配置
+  config-show | config-diff [--dir 目录]                   查看安全摘要或与运行中的配置比较
   catalog-check [--dir 目录]                               只校验 catalog.d（现场补充目录），不重启
   upgrade-check [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB]  只读核对升级文件和磁盘空间，不调用 Docker
   upgrade    [--dir 目录] [--bundle 离线镜像包] [--min-free-mib MiB] [--yes] [--wait-timeout 秒]
@@ -62,11 +64,12 @@ usage() {
   backup     [--dir 目录] [--to 备份目录] [--keep 个数]
   restore    <备份目录> [--full] [--dir 目录] [--yes] [--no-safety-backup] [--wait-timeout 秒]
              不加 --full：只恢复数据库（原地回退）；--full：完整换机恢复，数据库、平台数据卷、catalog.d 一起还原并验证
-  status     [--dir 目录]                                    检查服务，未就绪时返回非零退出码
-  logs       [--dir 目录] [-f] [服务名]
+  status     [服务名] [--dir 目录]                            检查服务，未就绪时返回非零退出码
+  logs       [--dir 目录] [-f] [--tail 行数|all] [--since 时间] [服务名]
   reset-password [--dir 目录] [用户名]                    忘了口令时用：给该用户（默认 admin）一个临时口令，登录后必须改
-  start      [--dir 目录] [--wait-timeout 秒]
-  stop       [--dir 目录]
+  start      [服务名] [--dir 目录] [--wait-timeout 秒]
+  restart    [服务名] [--dir 目录] [--wait-timeout 秒]
+  stop       [服务名] [--dir 目录]
   uninstall  [--dir 目录] [--yes] [--purge [--confirm-purge 项目名]]
   bundle     [--output 文件] [--no-observability]            在能联网的机器上运行
   help
@@ -119,12 +122,15 @@ picus_cli() {
   v=$1 f=$2 cat=${CATALOG_SRC:-$DIR/catalog.d}
   shift 2
   case $v in sha256:*) ;; *) v=picus/picus:$v ;; esac
-  if [ -d "$cat" ]; then
-    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" -v "$cat:/etc/picus/catalog.d:ro,z" \
-      "$v" "$@"
-  else
-    docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "$v" "$@"
-  fi
+  # Inspection must neither pull images nor change the site's SELinux labels.
+  case $CMD in
+    config-check | config-show | config-diff | logs) mount_mode=ro ;;
+    *) mount_mode=ro,z ;;
+  esac
+  set -- "$v" "$@"
+  if [ -d "$cat" ]; then set -- -v "$cat:/etc/picus/catalog.d:$mount_mode" "$@"; fi
+  if [ "$mount_mode" = ro ]; then set -- --pull never "$@"; fi
+  docker run --rm --network none --user 0 -v "$f:/etc/picus/application.yaml:ro" "$@"
 }
 
 database_host() {
@@ -258,6 +264,7 @@ check_dir() {  # check_dir [install]
 need_install() {
   [ -f "$DIR/application.yaml" ] || die "$DIR 下没有 application.yaml：这里还没有安装 Picus（用 --dir 指定安装目录）。"
   check_dir
+  check_layout
 }
 
 need_version() {
@@ -343,21 +350,26 @@ check_services() {
   fi
   pending=""
   for s in $expected; do
-    printf '%s\n' "$running" | grep -Fqx "$s" || pending="$pending $s"
+    if ! printf '%s\n' "$running" | grep -Fqx "$s"; then
+      pending="$pending $s"
+    else
+      case $s in
+        postgres) pg_healthy || pending="$pending postgres" ;;
+        picus) picus_healthy || pending="$pending picus" ;;
+      esac
+    fi
   done
-  case " $pending " in *" postgres "*) ;; *) pg_healthy || pending="$pending postgres" ;; esac
-  case " $pending " in *" picus "*) ;; *) picus_healthy || pending="$pending picus" ;; esac
   return 0
 }
 
 wait_healthy() {
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
-  expected_services || return 1
+  if [ -z "${1:-}" ]; then expected_services || return 1; fi
   say "等待服务就绪（最长 $WAIT_TIMEOUT 秒）……"
   while :; do
     check_services || return 1
     if [ -z "$pending" ]; then
-      say "平台健康检查通过，所有常驻服务都在运行。"
+      if [ -n "${1:-}" ]; then say "$1 已就绪。"; else say "平台健康检查通过，所有常驻服务都在运行。"; fi
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -483,6 +495,99 @@ config_notice() {
   say "注意：原来的 config/ 已另存为 $CONFIG_KEPT。Prometheus 抓取目标等修改不会自动合并，请对照副本重新应用，然后执行 sh $DIR/install.sh start。"
 }
 
+# Keep the v0.1.4 files authoritative. Compose resolves mounts relative to
+# them, and backups/restore and rollback of older releases use these paths.
+CLI_FILES='picus start.sh stop.sh restart.sh status.sh'
+COMPOSE_FILES='compose.yaml compose.release.yaml compose.datadir.yaml compose.external-observability.yaml'
+
+layout_link() { # action relative-name relative-target
+  if [ -L "$DIR/$2" ]; then
+    [ "$(readlink "$DIR/$2")" = "$3" ] || die "$DIR/$2 的链接目标有误，请先核对。"
+    if [ "$1" = remove ]; then rm "$DIR/$2"; fi
+  elif [ -e "$DIR/$2" ]; then
+    die "$DIR/$2 已有独立文件或目录，不能覆盖。请核对与 $3 的差异后恢复链接。"
+  elif [ "$1" = create ]; then
+    ln -s "$3" "$DIR/$2"
+  fi
+}
+
+layout_links() {
+  layout_link "$1" conf/application.yaml ../application.yaml
+  layout_link "$1" conf/application.example.yaml ../application.template.yaml
+  layout_link "$1" conf/catalog.d ../catalog.d
+  layout_link "$1" conf/observability ../config
+  layout_link "$1" run/compose.env ../.compose.env
+  for name in $COMPOSE_FILES; do layout_link "$1" "lib/compose/$name" "../../$name"; done
+}
+
+check_layout() {
+  uid=$(id -u)
+  for entry in bin conf lib lib/compose run logs logs/picus; do
+    path=$DIR/$entry
+    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -d "$path" ]; } || die "目录冲突：$path"
+    if [ -d "$path" ] && [ "$entry" != logs/picus ]; then
+      owner_mode=$(ls -ldn "$path" | awk '{print $3 ":" $1}')
+      case $owner_mode in
+        *:?????w* | *:????????w*) die "$path 对其他用户可写，不能安装。" ;;
+        "$uid":*) ;;
+        *) die "$path 属主与安装用户不同。" ;;
+      esac
+    fi
+  done
+  for entry in application.yaml application.template.yaml config catalog.d .compose.env $COMPOSE_FILES logs/.picus-layout lib/.picus-cli; do
+    [ ! -L "$DIR/$entry" ] || die "安装路径不能是符号链接：$DIR/$entry"
+  done
+  for marker in logs/.picus-layout:picus-logs-v1 lib/.picus-cli:picus-cli-v1; do
+    path=$DIR/${marker%:*}
+    if [ -e "$path" ]; then
+      [ -f "$path" ] && grep -Fxq "${marker#*:}" "$path" || die "目录标识不正确：$path"
+    fi
+  done
+  if [ -d "$DIR/logs/picus" ] && [ ! -f "$DIR/logs/.picus-layout" ]; then
+    die "$DIR/logs/picus 已存在且不属于当前安装，请先核对。"
+  fi
+  for name in $CLI_FILES; do
+    dest=$DIR/bin/$name
+    [ ! -L "$dest" ] && [ ! -e "$dest.tmp" ] && [ ! -L "$dest.tmp" ] ||
+      die "管理命令目标冲突：$dest"
+    if [ -e "$dest" ]; then
+      [ -f "$dest" ] && { [ -f "$DIR/lib/.picus-cli" ] || { [ "$DIR" = "$PKG" ] && [ "$CMD" = install ]; }; } ||
+        die "$dest 已存在，不能覆盖。"
+    fi
+  done
+  layout_links check
+}
+
+check_cli() { # source directory
+  [ -d "$1/bin" ] && [ ! -L "$1/bin" ] || die "缺少可用的管理命令目录：$1/bin"
+  for name in $CLI_FILES; do
+    [ -f "$1/bin/$name" ] && [ ! -L "$1/bin/$name" ] || die "管理命令缺失或为链接：$1/bin/$name"
+  done
+}
+
+install_layout() { # package or previous snapshot
+  mkdir -p "$DIR/bin" "$DIR/conf" "$DIR/lib/compose" "$DIR/run" "$DIR/logs"
+  if [ ! -e "$DIR/lib/.picus-cli" ]; then (set -C; echo picus-cli-v1 > "$DIR/lib/.picus-cli"); fi
+  if [ ! -d "$DIR/logs/picus" ]; then
+    if [ ! -e "$DIR/logs/.picus-layout" ]; then (set -C; echo picus-logs-v1 > "$DIR/logs/.picus-layout"); fi
+    (umask 027; mkdir "$DIR/logs/picus")
+  fi
+  layout_links create
+  for name in $CLI_FILES; do
+    if [ "$1" != "$DIR" ]; then put_file "$1/bin/$name" "$DIR/bin/$name"; fi
+    chmod 755 "$DIR/bin/$name"
+  done
+}
+
+remove_layout() {
+  [ -f "$DIR/lib/.picus-cli" ] || return 0
+  layout_links remove
+  for name in $CLI_FILES; do rm -f "$DIR/bin/$name"; done
+  rm "$DIR/lib/.picus-cli"
+  # Leave unrelated files, operator logs and their ownership marker intact.
+  for entry in bin conf lib/compose lib run; do rmdir "$DIR/$entry" 2>/dev/null || :; done
+}
+
 # Release files that live in the install directory, so later commands run from there. application.yaml is
 # the installation's own and is never replaced; the template next to it lists every key of this version.
 copy_release() {  # copy_release keep|replace: what to do with an existing config/
@@ -499,6 +604,7 @@ copy_release() {  # copy_release keep|replace: what to do with an existing confi
       replace_config "$PKG/config"
     fi
   fi
+  install_layout "$PKG"
   printf '%s\n' "$VERSION" > "$DIR/VERSION"
 }
 
@@ -1085,6 +1191,8 @@ cmd_install() {
   need_version
   mkdir -p "$DIR"
   check_dir install
+  check_layout
+  check_cli "$PKG"
   if [ -f "$DIR/application.yaml" ]; then
     HAVE_CONFIG=1
   fi
@@ -1349,6 +1457,8 @@ upgrade_backup_hashes() (
 check_upgrade_files() {
   need_version
   need_install
+  check_cli "$PKG"
+  if [ -f "$DIR/lib/.picus-cli" ]; then check_cli "$DIR"; fi
   if [ "$CMD" = upgrade-check ]; then
     [ ! -e "$DIR/.restore.lock" ] && [ ! -e "$DIR/.restore-progress" ] ||
       die "发现恢复锁或未完成的恢复记录，请核实恢复状态后再预检。"
@@ -1463,10 +1573,14 @@ cmd_upgrade() {
   # previous/ is what rollback needs: the old files, the old version and the backup taken just now.
   rm -rf "$DIR/previous.tmp"
   mkdir "$DIR/previous.tmp"
-  for f in "$DIR/install.sh" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
+  for f in "$DIR/install.sh" "$DIR/application.template.yaml" "$DIR"/compose*.yaml "$DIR/config" "$DIR/application.yaml" "$DIR/EDGE_VERSION" "$ENVF"; do
     [ ! -e "$f" ] || cp -pR "$f" "$DIR/previous.tmp/"
   done
   # catalog.d exactly as it is, or the record that there is none: rollback puts back either state.
+  if [ -f "$DIR/lib/.picus-cli" ]; then
+    mkdir "$DIR/previous.tmp/bin"
+    for name in $CLI_FILES; do cp -p "$DIR/bin/$name" "$DIR/previous.tmp/bin/"; done
+  fi
   if [ -d "$DIR/catalog.d" ]; then
     cp -R "$DIR/catalog.d" "$DIR/previous.tmp/catalog.d"
   else
@@ -1501,6 +1615,8 @@ $rollback_note"
 
 check_rollback_files() {
   prev=$DIR/previous
+  [ ! -L "$prev" ] || die "回退目录不能是符号链接。"
+  if [ -d "$prev/bin" ] || [ -L "$prev/bin" ]; then check_cli "$prev"; fi
   for f in BACKUP VERSION install.sh application.yaml .compose.env; do
     [ -f "$prev/$f" ] || die "没有可回退的升级：$prev 不存在或不完整（只有 upgrade 之后才能 rollback，且只能回退一次）。"
   done
@@ -1676,6 +1792,8 @@ cmd_rollback() {
     die "回退失败：数据和文件已换回 $to，但 picus 容器运行的镜像是 ${now_image:-未知}，不是升级前的 $prev_image。"
   [ -z "$rollback_db" ] || finish_restore
   printf '%s\n' "$to" > "$DIR/VERSION"
+  if [ -f "$prev/application.template.yaml" ]; then put_file "$prev/application.template.yaml" "$DIR/application.template.yaml"; fi
+  if [ -d "$prev/bin" ]; then install_layout "$prev"; else remove_layout; fi
   put_file "$prev/install.sh" "$DIR/install.sh"
   FAIL_HINT=""
   # One upgrade, one rollback: keep the upgrade backup for rotation and remove previous/.
@@ -1766,6 +1884,98 @@ $undo"
   say "已从 $src 完整恢复，验证通过。访问地址：$(access_url)"
 }
 
+# A targeted command acts only on an existing long-running service in
+# this installation. Disabled profiles, jobs and option-like names cannot
+# accidentally activate another part of the stack.
+select_service() {
+  expected_services || exit 1
+  printf '%s\n' "$expected" | grep -Fxq -- "$POS" || bad_usage "不是已启用的常驻服务：$POS"
+  expected=$POS
+}
+
+cmd_service() {
+  need_install
+  select_service
+  case $CMD in
+    status)
+      dc ps -a "$POS"
+      check_services || exit 1
+      [ -z "$pending" ] || die "$POS 未就绪。"
+      ;;
+    stop) dc stop "$POS" ;;
+    start | restart)
+      [ -n "$(dc ps -aq "$POS")" ] || die "没有 $POS 容器，请先启动整个服务栈。"
+      if [ "$CMD" = start ]; then dc start "$POS"; else dc restart --no-deps "$POS"; fi
+      wait_healthy "$POS" || exit 1
+      ;;
+  esac
+}
+
+cmd_logs() {
+  need_install
+  if [ -n "$POS" ]; then
+    names=$(dc config --services) || die "无法读取 Compose 服务清单。"
+    printf '%s\n' "$names" | grep -Fxq -- "$POS" || bad_usage "未知服务：$POS"
+  fi
+  if [ "$POS" = picus ] && [ -d "$DIR/logs/picus" ]; then
+    # Read the actual running configuration first. After stop, use the
+    # installed version's config reader. Older releases only have stdout.
+    file_logging=$(dc exec -T picus picus config get logging.file.enabled 2>/dev/null ||
+      picus_cli "$(installed_version)" "$DIR/application.yaml" config get logging.file.enabled 2>/dev/null || :)
+    if [ "$file_logging" = true ]; then
+      [ -z "$SINCE" ] || bad_usage "文件日志不支持 --since，请使用 --tail。"
+      if [ "$TAIL" = all ]; then set -- -n +1; else set -- -n "$TAIL"; fi
+      [ -z "$FOLLOW" ] || set -- "$@" -F
+      # Never follow a link created by the service as root on the host.
+      docker run --rm --pull never --network none --entrypoint tail \
+        -v "$DIR/logs/picus:/var/log/picus:ro" "picus/picus:$(installed_version)" "$@" /var/log/picus/picus.log
+      return
+    fi
+  fi
+  set -- --tail "$TAIL"
+  [ -z "$SINCE" ] || set -- "$@" --since "$SINCE"
+  [ -z "$FOLLOW" ] || set -- "$@" -f
+  [ -z "$POS" ] || set -- "$@" "$POS"
+  dc logs "$@"
+}
+
+cmd_config_check() {
+  need_install
+  current=$(installed_version)
+  # Keep secrets out of stdout/stderr and do not stage a new env file.
+  next=$(picus_cli "$current" "$DIR/application.yaml" config compose-env --version "$current" 2>/dev/null) ||
+    die "无法验证 application.yaml，请检查配置和本地平台镜像。"
+  for pair in $FIXED; do
+    key=${pair%%:*}
+    if [ -f "$ENVF" ] && [ "$(env_get "$key")" != "$(printf '%s\n' "$next" | env_get "$key" -)" ]; then
+      die "配置项 ${pair#*:} 仅首次安装时可设置。"
+    fi
+  done
+  if [ -d "$DIR/catalog.d" ]; then
+    picus_cli "$current" "$DIR/application.yaml" catalog check >/dev/null 2>&1 || die "catalog.d 校验失败。"
+  fi
+  say "application.yaml 和 catalog.d 校验通过。"
+}
+
+cmd_config_summary() (
+  need_install
+  proposed=$(picus_cli "$(installed_version)" "$DIR/application.yaml" config summary 2>/dev/null) ||
+    die "无法读取待应用的配置摘要，请先执行 bin/picus config check。"
+  if [ "$CMD" = config-show ]; then
+    printf '%s\n' "$proposed"
+    exit 0
+  fi
+  live=$(dc exec -T picus picus config summary 2>/dev/null) ||
+    die "无法读取运行中的配置摘要，请先确认 picus 正在运行。"
+  [ "$live" != "$proposed" ] || exit 0
+  temp=$(mktemp -d)
+  trap 'rm -f "$temp/running" "$temp/proposed"; rmdir "$temp"' EXIT
+  printf '%s\n' "$live" > "$temp/running"
+  printf '%s\n' "$proposed" > "$temp/proposed"
+  cd "$temp"
+  diff -u running proposed
+)
+
 cmd_status() {
   need_install
   say "版本：$(installed_version)    项目：$(env_get COMPOSE_PROJECT_NAME)    安装目录：$DIR"
@@ -1817,6 +2027,7 @@ cmd_uninstall() {
       done
     fi
     release_catalog_ui_for_purge
+    remove_layout
     rm -rf "$DIR/application.yaml" "$DIR/catalog.d" "$DIR/application.template.yaml" "$DIR"/.compose.env* "$DIR"/compose*.yaml "$DIR/config" \
       "$DIR"/config.bak-* "$DIR"/catalog.d.bak-* "$DIR/VERSION" "$DIR/EDGE_VERSION" "$DIR/previous"
     say "已彻底删除。备份仍在 $DIR/backups，不需要时请手工删除。"
@@ -1900,15 +2111,15 @@ CMD=${1:-help}
 [ $# -eq 0 ] || shift
 case $CMD in
   install) ALLOWED="--dir --port --grafana-port --otlp-grpc-port --otlp-http-port --data-dir --no-observability --registry --bundle --project --version --skip-checks --wait-timeout" ;;
-  apply | start) ALLOWED="--dir --wait-timeout" ;;
+  apply | start | restart) ALLOWED="--dir --wait-timeout" ;;
   upgrade-check) ALLOWED="--dir --bundle --min-free-mib" ;;
   upgrade) ALLOWED="--dir --bundle --min-free-mib --yes --wait-timeout" ;;
   rollback-check) ALLOWED="--dir" ;;
   rollback) ALLOWED="--dir --yes --wait-timeout" ;;
   backup) ALLOWED="--dir --to --keep" ;;
   restore) ALLOWED="--dir --full --yes --no-safety-backup --wait-timeout" ;;
-  status | stop | catalog-check | reset-password) ALLOWED="--dir" ;;
-  logs) ALLOWED="--dir -f" ;;
+  status | stop | config-check | config-show | config-diff | catalog-check | reset-password) ALLOWED="--dir" ;;
+  logs) ALLOWED="--dir -f --tail --since" ;;
   uninstall) ALLOWED="--dir --yes --purge --confirm-purge" ;;
   bundle) ALLOWED="--output --no-observability" ;;
   help | -h | --help) usage; exit 0 ;;
@@ -1919,6 +2130,7 @@ OPT_DIR="" PORT="" GRAFANA_PORT="" OTLP_GRPC_PORT="" OTLP_HTTP_PORT="" DATA_ROOT
 BUNDLE="" VERSION="" SKIP_CHECKS="" YES="" TO="" NO_SAFETY="" FOLLOW="" PURGE="" CONFIRM_PURGE=""
 OUTPUT="" POS="" HAVE_CONFIG="" KEEP="" CONFIG_KEPT="" WAIT_TIMEOUT=300 FULL="" CATALOG_SRC="" CATALOG_KEPT=""
 RESTORED_COUNTS="" EXPECTED_SKILLS=0 VERIFY_FAILED="" MIN_FREE_MIB=1024
+TAIL=200 SINCE=""
 unset PROJECT
 while [ $# -gt 0 ]; do
   case $1 in
@@ -1942,6 +2154,11 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || bad_usage "$1 需要一个参数"
       case $1 in
         --dir) OPT_DIR=$2 ;;
+        --tail) TAIL=$2 ;;
+        --since)
+          case $2 in '' | -* | *[!a-zA-Z0-9.+:-]*) bad_usage "--since 应为相对时长或时间戳。" ;; esac
+          SINCE=$2
+          ;;
         --port) PORT=$2 ;;
         --grafana-port) GRAFANA_PORT=$2 ;;
         --otlp-grpc-port) OTLP_GRPC_PORT=$2 ;;
@@ -1976,7 +2193,13 @@ check_text() {
   esac
 }
 
-case $CMD in restore | logs) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
+case $TAIL in all) ;; '' | *[!0-9]*) bad_usage "--tail 应为非负整数或 all。" ;; esac
+case $CMD in
+  logs | start | stop | restart | status)
+    case $POS in *[!a-zA-Z0-9._-]*) bad_usage '服务名无效。' ;; esac
+    ;;
+esac
+case $CMD in restore | logs | start | stop | restart | status | reset-password) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
 [ -z "$CONFIRM_PURGE" ] || [ -n "$PURGE" ] || bad_usage "--confirm-purge 要和 --purge 一起用"
 check_bind --port "$PORT"
 check_bind --grafana-port "$GRAFANA_PORT"
@@ -2019,8 +2242,15 @@ case $DIR in /*) ;; *) DIR=$PWD/$DIR ;; esac
 ENVF=$DIR/.compose.env
 
 case $CMD in
+  status | start | stop | restart)
+    if [ -n "$POS" ]; then cmd_service; exit 0; fi
+    ;;
+esac
+case $CMD in
   install) cmd_install ;;
   apply) cmd_apply ;;
+  config-check) cmd_config_check ;;
+  config-show | config-diff) cmd_config_summary ;;
   catalog-check)
     need_install
     check_catalog "$(installed_version)" || die "$DIR/catalog.d 有误（见上面），改正后重新执行。"
@@ -2037,16 +2267,11 @@ case $CMD in
     picus_healthy || die "平台没有在运行，先执行 sh $DIR/install.sh start。"
     dc exec -T picus picus users reset-password "${POS:-admin}" || exit 1
     ;;
-  logs)
-    need_install
-    set -- --tail 200
-    [ -z "$FOLLOW" ] || set -- "$@" -f
-    [ -z "$POS" ] || set -- "$@" "$POS"
-    dc logs "$@"
-    ;;
-  start)
+  logs) cmd_logs ;;
+  start | restart)
     need_install
     refresh_config
+    if [ "$CMD" = restart ]; then dc config -q; dc stop; fi
     up
     wait_healthy || exit 1
     say "访问地址：$(access_url)"

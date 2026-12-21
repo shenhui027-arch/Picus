@@ -3,6 +3,8 @@ package incidents
 import (
 	"testing"
 	"time"
+
+	"picus/internal/timeutil"
 )
 
 func TestSummaryDaysAndBuckets(t *testing.T) {
@@ -37,24 +39,7 @@ func TestSummaryDaysAndBuckets(t *testing.T) {
 
 	cst := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 12, 19, 13, 30, 0, 0, cst)
-	idx, starts, ends, labels := buildDayBuckets(now, cst, 14)
-	if len(idx) != 14 || len(starts) != 14 || len(ends) != 14 || len(labels) != 14 {
-		t.Fatalf("unexpected bucket lengths: %d %d %d %d", len(idx), len(starts), len(ends), len(labels))
-	}
-	if labels[0] != "2026-12-06" || labels[13] != "2026-12-19" {
-		t.Fatalf("labels bounds = %s..%s, want 2026-12-06..2026-12-19", labels[0], labels[13])
-	}
-	for i := range idx {
-		if int(idx[i]) != i {
-			t.Errorf("idx[%d] = %d", i, idx[i])
-		}
-		if !ends[i].After(starts[i]) {
-			t.Errorf("bucket %d end %v not after start %v", i, ends[i], starts[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d end %v and bucket %d start %v", i-1, ends[i-1], i, starts[i])
-		}
-	}
+	_, starts, ends, _ := timeutil.DayBuckets(now, cst, 14)
 
 	dows, hours, slotStarts, slotEnds := buildWeekHourSlots(starts, ends, cst)
 	if len(dows) != 14*24 || len(hours) != 14*24 || len(slotStarts) != 14*24 || len(slotEnds) != 14*24 {

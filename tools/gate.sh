@@ -13,6 +13,7 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/picus-gate-logs.XXXXXX") || exit 2
 step() {  # step <name> <command...>
   local name=$1; shift; local start; start=$(date +%s)
   if "$@" > "$LOGS/${name//\//_}.log" 2>&1; then
+    if [ "$name" = quality ]; then cat "$LOGS/quality.log"; fi
     echo "PASS $name $(( $(date +%s) - start ))s"
   else
     echo "FAIL $name $(( $(date +%s) - start ))s"; tail -30 "$LOGS/${name//\//_}.log"; FAILS=$((FAILS + 1))
@@ -75,6 +76,10 @@ check_migration_versions() {
 }
 step server/migrations check_migration_versions
 step server/test-db start_test_db
+# Findings are advisory. A broken checker is a gate failure like any other.
+# shellcheck source=tools/quality.sh
+. tools/quality.sh
+step quality quality_check go_in_docker 'cd /repo && go run tools/quality.go' -i
 step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
 step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.
@@ -161,6 +166,12 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
 
 # During a --data-dir upgrade, the data directories exist before Compose starts the containers.
 step deploy/upgrade-offline env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
+step deploy/operations env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/test_ops_cli.sh && sh tools/test_layout015.sh'
+if command -v python3 >/dev/null; then
+  step deploy/native python3 -B tools/test_native_release.py
+else
+  step deploy/native python -B tools/test_native_release.py
+fi
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool "$PROM_IMAGE" test rules platform_test.yml host_test.yml service_test.yml middleware_test.yml datastores_test.yml trend_test.yml
 

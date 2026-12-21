@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { catalogKeys, patchOver, type CatalogEntry, type Layer } from '../../lib/catalog';
@@ -28,7 +29,7 @@ export interface AnomalyInfo {
   volume_min: number | null;
   new_normal_after?: string;
   /** Growth rules only (category growth). */
-  growth?: { window: string; start_window: string; day_window: string; min_rise_ratio: number };
+  growth?: { window: string; start_window: string; day_window: string; max_gap?: string; min_rise_ratio: number };
   records: Record<string, string>;
   /** `shadow`: alerts are only counted, no incident opens. */
   mode?: 'active' | 'shadow' | string;
@@ -99,6 +100,37 @@ export function isUnsaved(rule: Pick<Rule, 'source' | 'catalog_source'>): boolea
 /** Whether a rule comes from the anomaly detection pack with its metadata intact. */
 export function isAnomaly(rule: Pick<Rule, 'source' | 'anomaly'>): rule is Pick<Rule, 'source'> & { anomaly: AnomalyInfo } {
   return rule.source === 'anomaly' && !!rule.anomaly;
+}
+
+/** Localize only the display copy. A site file or UI layer can replace each annotation independently. */
+export function localizeAnomalyRule(rule: Rule, t: TFunction<'alertrules'>): Rule {
+  if (!isAnomaly(rule) || rule.catalog_layers.length !== 1 || rule.catalog_layers[0] !== 'builtin') return rule;
+  const a = rule.anomaly;
+  const title = t(`anomaly.builtinTitles.${a.rule}`, { defaultValue: '' });
+  if (!title) return rule;
+
+  const annotations = { ...rule.annotations };
+  const growth = a.category === 'growth';
+  if (annotations.summary && a.by[0]) {
+    annotations.summary = t(growth ? 'anomaly.growthSummary' : 'anomaly.baselineSummary', {
+      title, label: `{{ $labels.${a.by[0]} }}`,
+    });
+  }
+  if (annotations.description) {
+    // Preserve the Prometheus template expressions and the resolved thresholds in the preview.
+    const values = { title, value: '{{ $value | printf "%.3g" }}', duration: rule.for, ratio: a.ratio, floor: a.absolute_min };
+    if (!growth) {
+      annotations.description = t('anomaly.baselineDescription', {
+        ...values, quantile: a.quantile, weekly: a.weekly ? t('anomaly.weeklyClause') : '',
+      });
+    } else if (a.growth?.max_gap) {
+      annotations.description = t('anomaly.growthDescription', {
+        ...values, window: a.growth.window, rise: a.growth.min_rise_ratio, gap: a.growth.max_gap,
+        ifMissing: '{{ if ne $value $value }}', otherwise: '{{ else }}', end: '{{ end }}',
+      });
+    }
+  }
+  return { ...rule, anomaly: { ...a, title }, annotations };
 }
 
 export interface SeverityLevel {

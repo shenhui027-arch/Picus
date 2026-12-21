@@ -2,7 +2,6 @@ package hostsec
 
 import (
 	"testing"
-	"time"
 
 	"picus/internal/hostrules"
 )
@@ -23,21 +22,6 @@ func TestHostsecStatsHelpers(t *testing.T) {
 		days, ok := parseStatsDays(tc.raw)
 		if days != tc.days || ok != tc.ok {
 			t.Errorf("parseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
-		}
-	}
-
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 12, 19, 13, 30, 0, 0, loc)
-	idx, starts, ends, labels := buildDayBuckets(now, loc, 14)
-	if len(idx) != 14 || labels[0] != "2026-12-06" || labels[13] != "2026-12-19" {
-		t.Fatalf("unexpected buckets: len=%d %s..%s", len(idx), labels[0], labels[len(labels)-1])
-	}
-	for i := range idx {
-		if int(idx[i]) != i {
-			t.Errorf("idx[%d] = %d", i, idx[i])
-		}
-		if i > 0 && !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d and %d", i-1, i)
 		}
 	}
 

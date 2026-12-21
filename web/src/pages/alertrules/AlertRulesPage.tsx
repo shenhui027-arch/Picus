@@ -13,7 +13,7 @@ import {
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
-import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
+import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, localizeAnomalyRule, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
 import { AnomalyCategoryBadge, AnomalyFormBadge, DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { ShadowBadge } from './AnomalyNoiseCard';
@@ -104,7 +104,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   }, [location, navigate]);
 
   const data = rules.data;
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const items = useMemo(() => data?.items.map(rule => localizeAnomalyRule(rule, t)) ?? [], [data, t]);
   const canWrite = canEdit && !!data?.editable;
   const canToggleAnomaly = isAdmin && canEditAnomaly && !!data?.editable;
   const open = items.find(rule => rule.key === openKey) ?? null;

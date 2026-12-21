@@ -1,0 +1,26 @@
+[Unit]
+Description=Picus native platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@UNIT@
+Group=@UNIT@
+WorkingDirectory=@HOME@
+Environment=PICUS_NATIVE_HOME=@HOME@
+ExecStartPre=@HOME@/bin/picus-server config check --config @HOME@/conf/application.yaml
+ExecStart=@HOME@/bin/picus-server --config @HOME@/conf/application.yaml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

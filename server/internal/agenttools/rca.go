@@ -1275,6 +1275,7 @@ type rcaRecurringOutput struct {
 }
 
 type rcaCandidateOutput struct {
+	presentation   rcaCandidatePresentation
 	ID             string              `json:"id"`
 	Object         string              `json:"object"`
 	Kind           string              `json:"kind"`
@@ -1289,10 +1290,11 @@ type rcaCandidateOutput struct {
 }
 
 type rcaExcludedOutput struct {
-	Object string `json:"object"`
-	Kind   string `json:"kind"`
-	Rule   string `json:"rule"`
-	Reason string `json:"reason"`
+	messages []rca.Message
+	Object   string `json:"object"`
+	Kind     string `json:"kind"`
+	Rule     string `json:"rule"`
+	Reason   string `json:"reason"`
 }
 
 type rcaElevatedOutput struct {
@@ -1614,7 +1616,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		return agent.ToolResult{}, err
 	}
 	if out.Verdict == rca.VerdictInsufficientEvidence {
-		return fault.withSpan(result(out, fmt.Sprintf("证据不足，%d 项盲区", len(out.BlindSpots))))
+		return fault.withSpan(out.result(fmt.Sprintf("证据不足，%d 项盲区", len(out.BlindSpots))))
 	}
 	label := "根因候选"
 	if out.Verdict == rca.VerdictInsufficientBaseline {
@@ -1625,7 +1627,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	if len(out.Candidates) > 0 {
 		summary += "；排序是调查起点"
 	}
-	return fault.withSpan(result(out, summary))
+	return fault.withSpan(out.result(summary))
 }
 
 // The longest history retains the most complete recurrence evidence; recurrence is context, not proof of cause.
@@ -1773,6 +1775,10 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 				row.NeutralSignals = append(row.NeutralSignals, rank.Signal)
 			}
 		}
+		row.presentation = rcaCandidatePresentation{ID: row.ID, Supports: [][]rca.Message{}, Against: [][]rca.Message{}}
+		if c.Change.TrafficOrigin != "" {
+			row.presentation.ChangeWhat = []rca.Message{{Code: "traffic_source", Params: rca.Params{"origin": c.Change.TrafficOrigin}}}
+		}
 		supports, supportLayer := rcaEvidenceWithoutLayer(c.Supports)
 		rankOf := func(signal string) float64 {
 			for _, rank := range c.Ranks {
@@ -1807,14 +1813,9 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 			}
 			return a.Strength > b.Strength
 		})
-		if supportLayer != "" {
-			if len(supports) == 0 {
-				supports = append(supports, rca.Evidence{Signal: "change", Text: supportLayer})
-			} else {
-				supports[0].Text = supportLayer + supports[0].Text
-			}
-		}
+		supports = rcaPrefixLayer(supports, supportLayer)
 		for _, e := range supports {
+			row.presentation.Supports = append(row.presentation.Supports, e.Messages)
 			refs := make([]string, len(e.TemplateIDs))
 			for i, id := range e.TemplateIDs {
 				refs[i] = sampleRefs[id]
@@ -1828,6 +1829,7 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 		if insufficientBaseline {
 			// Keep the baseline warning ahead of reordered or prefixed counter-evidence.
 			row.Against = append(row.Against, againstRows[0].Text)
+			row.presentation.Against = append(row.presentation.Against, againstRows[0].Messages)
 			againstRows = againstRows[1:]
 		}
 		against, againstLayer := rcaEvidenceWithoutLayer(againstRows)
@@ -1848,20 +1850,15 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window, s
 		sort.SliceStable(against, func(i, j int) bool {
 			return againstPriority(against[i].Signal) < againstPriority(against[j].Signal)
 		})
-		if againstLayer != "" {
-			if len(against) == 0 {
-				against = append(against, rca.Evidence{Signal: "change", Text: againstLayer})
-			} else {
-				against[0].Text = againstLayer + against[0].Text
-			}
-		}
+		against = rcaPrefixLayer(against, againstLayer)
 		for _, e := range against {
 			row.Against = append(row.Against, e.Text)
+			row.presentation.Against = append(row.presentation.Against, e.Messages)
 		}
 		out.Candidates = append(out.Candidates, row)
 	}
 	for _, e := range answer.Excluded {
-		out.Excluded = append(out.Excluded, rcaExcludedOutput{e.Object, e.Kind, e.Rule, e.Reason})
+		out.Excluded = append(out.Excluded, rcaExcludedOutput{Object: e.Object, Kind: e.Kind, Rule: e.Rule, Reason: e.Reason, messages: e.Messages})
 	}
 	for _, e := range answer.Elevated {
 		out.Elevated = append(out.Elevated, rcaElevatedOutput{e.Object, e.Kind, e.Metric, e.Baseline})
@@ -1888,22 +1885,6 @@ func rcaElevatedNote(rows []rcaElevatedOutput) string {
 		return ""
 	}
 	return "与自身历史相比不显著，但 " + strings.Join(details, "、") + "，可能是故障已持续占据基线；这不是根因结论，需要看指标的历史。"
-}
-
-// Layer metadata prefixes real evidence without consuming a protected evidence slot.
-func rcaEvidenceWithoutLayer(rows []rca.Evidence) ([]rca.Evidence, string) {
-	kept := make([]rca.Evidence, 0, len(rows))
-	layer := ""
-	for _, row := range rows {
-		if row.Signal == "change" && strings.HasPrefix(row.Text, "状态变化优先：") {
-			layer = "状态变化优先：变化不晚于依赖它的对象的症状；"
-		} else if row.Signal == "change" && strings.HasPrefix(row.Text, "未见状态变化：") {
-			layer = "未见状态变化：排在有状态变化的候选之后；"
-		} else {
-			kept = append(kept, row)
-		}
-	}
-	return kept, layer
 }
 
 func rcaCompactBlindSpots(notes []string) []string {
@@ -2000,12 +1981,13 @@ func (out *rcaCandidatesOutput) fit() error {
 	shorten := func(limit int) bool {
 		changed := false
 		cut := func(text string) string {
-			value := clip(text, limit)
+			value := rcaClipEvidence(text, limit, clip)
 			changed = changed || value != text
 			return value
 		}
 		for i := range out.Candidates {
 			c := &out.Candidates[i]
+			c.presentation.limit = limit
 			c.Change.What = cut(c.Change.What)
 			c.Change.Detail = cut(c.Change.Detail)
 			if c.FirstFailure != nil {

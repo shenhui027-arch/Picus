@@ -1199,14 +1199,21 @@ func (m *Module) completePageSteps(ctx context.Context, steps []agent.Step, out 
 	}
 	steps = slices.Clone(steps)
 	for i, s := range steps {
-		if s.ID <= 0 || s.FullResult != "" || !wanted[s.Ref] && !wantedIDs[s.ID] {
+		if s.ID <= 0 || !wanted[s.Ref] && !wantedIDs[s.ID] {
 			continue
 		}
-		if !s.HasResultArchive() && (s.Name != "query_promql" || json.Valid([]byte(s.ResultContent()))) {
+		needPresentation := isCandidatesCall(s) && len(s.Presentation) == 0
+		needResult := s.FullResult == "" && (s.HasResultArchive() || s.Name == "query_promql" && !json.Valid([]byte(s.ResultContent())))
+		if !needPresentation && !needResult {
 			continue
 		}
 		if full, err := reader.Step(ctx, s.ID); err == nil {
-			steps[i].FullResult = full.FullResult
+			if needResult {
+				steps[i].FullResult = full.FullResult
+			}
+			if needPresentation {
+				steps[i].Presentation = full.Presentation
+			}
 		}
 	}
 	return steps

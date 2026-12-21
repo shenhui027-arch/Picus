@@ -1,4 +1,5 @@
-import { layoutArch, type ArchBlock, type ArchLayout, type ArchModel } from './archModel';
+import { layoutArch, type ArchLayout } from './archLayout';
+import type { ArchBlock, ArchModel } from './archModel';
 
 function countRepresentedComponents(model: ArchModel): number {
   let count = 0;

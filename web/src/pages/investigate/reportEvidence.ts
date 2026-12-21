@@ -4,10 +4,11 @@ import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
 import type { EvidenceItem } from '../evidence/EvidenceDrawer';
 import type { Evidence } from './api';
+import type { RankingMessages } from './rcaMessages';
 
 export interface EvidenceRecord {
   step: Pick<Step, 'id' | 'ref' | 'name' | 'arguments' | 'duration_ms' | 'status' | 'summary' |
-    'result' | 'full_result' | 'concluded' | 'redacted' | 'truncated'> & { started_at?: string; error?: string };
+    'result' | 'full_result' | 'concluded' | 'redacted' | 'truncated'> & { started_at?: string; error?: string; rca_messages?: RankingMessages };
   availability: 'full' | 'truncated' | 'summary';
 }
 

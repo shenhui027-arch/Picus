@@ -6,6 +6,7 @@ import { incidentReportsQuery } from '../incidents/detailQueries';
 import type { Coded } from '../../lib/coded';
 import type { StepThinking } from '../assistant/api';
 import type { Retry, Step } from '../assistant/types';
+import type { RankingMessages } from './rcaMessages';
 
 export type ReportStatus = 'queued' | 'investigating' | 'awaiting_review' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
@@ -214,7 +215,7 @@ export function useReport(id: number | null) {
 
 /** Some steps of an investigation, in the order they were taken; `total` counts all of them, `has_more` says older ones remain. */
 interface StepPage {
-  items: Step[];
+  items: (Step & { rca_messages?: RankingMessages })[];
   total: number;
   has_more: boolean;
 }

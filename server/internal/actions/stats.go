@@ -10,6 +10,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/timeutil"
 )
 
 type dailyStat struct {
@@ -103,29 +104,6 @@ func parseStatsDays(raw string) (int, bool) {
 	}
 }
 
-// buildDayBuckets returns contiguous local calendar day boundaries ending on the day of now.
-// Passing explicit timestamptz boundaries avoids passing Go's "Local" zone name to Postgres.
-func buildDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
-	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
-	idx = make([]int32, days)
-	starts = make([]time.Time, days)
-	ends = make([]time.Time, days)
-	labels = make([]string, days)
-	for i := range days {
-		start := todayStart.AddDate(0, 0, -(days-1)+i)
-		end := start.AddDate(0, 0, 1)
-		idx[i] = int32(i)
-		starts[i] = start
-		ends[i] = end
-		labels[i] = start.Format("2006-01-02")
-	}
-	return idx, starts, ends, labels
-}
-
 func initialSourceMap(isAdmin bool) map[string]int {
 	out := map[string]int{
 		"manual":     0,
@@ -177,7 +155,7 @@ func (m *Module) loadStats(ctx context.Context, now time.Time, loc *time.Locatio
 }
 
 func loadStatsSnapshot(ctx context.Context, tx pgx.Tx, now time.Time, loc *time.Location, days int, isAdmin bool) (statsResponse, error) {
-	idx, starts, ends, labels := buildDayBuckets(now, loc, days)
+	idx, starts, ends, labels := timeutil.DayBuckets(now, loc, days)
 	daily := make([]dailyStat, days)
 	for i, label := range labels {
 		daily[i].Date = label

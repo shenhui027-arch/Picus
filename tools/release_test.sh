@@ -5,7 +5,9 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
 mkdir "$work/bin" "$work/dist" "$work/source" "$work/source/dist"
-export PICUS_EDGE_DIST=$work/dist
+# Match release.sh on Git Bash, where GNU tar interprets a drive prefix as a remote host.
+PICUS_EDGE_DIST=$(cd "$work/dist" && { pwd -W 2>/dev/null || pwd -P; })
+export PICUS_EDGE_DIST
 export TEST_REPO=$work/source TEST_COMMIT=commit-a TEST_ARCH=amd64 TEST_CALLS=$work/calls
 cat > "$work/bin/git" <<'SH'
 #!/bin/sh
@@ -51,7 +53,7 @@ sha256sum "$bundle" > "$bundle.sha256"
 sha256sum "$edge" > "$edge.sha256"
 SH
 (cd "$platform" && sha256sum VERSION install.sh "edge/$edge_tar" > SHA256SUMS)
-tar -C "$PICUS_EDGE_DIST" -czf "$archive" "${platform##*/}"
+tar -C "$PICUS_EDGE_DIST" -czf - "${platform##*/}" > "$archive"
 digest() {
   sum=$(sha256sum < "$1")
   printf 'sha256:%s\n' "${sum%% *}"
