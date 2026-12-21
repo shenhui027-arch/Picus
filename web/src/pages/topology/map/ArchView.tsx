@@ -34,6 +34,7 @@ import {
   layoutFoldedChips,
   type PlacedChipRect,
 } from './archTheme';
+import { useEdgeSelection } from './edgeSelection';
 import { computeFitViewport } from './mapViewport';
 import { MapLegend, MapZoom } from './MapControls';
 import { CoveragePopover } from './CoveragePopover';
@@ -114,6 +115,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
   const [transform, setTransform] = useState<{ x: number; y: number; zoom: number }>({ x: 0, y: 0, zoom: 1 });
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
+  const edgeSelection = useEdgeSelection(map);
   const compByKey = useMemo(() => new Map(map.components.map(c => [c.key, c])), [map.components]);
   const orphanKeys = useMemo(() => new Set(map.orphans.map(o => o.key)), [map.orphans]);
 
@@ -635,6 +637,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
             >
               <ArchSvg
                 arch={arch}
+                edgeSelection={edgeSelection}
                 theme="screen"
                 showStatus={showStatus}
                 showProtocols={showProtocols}

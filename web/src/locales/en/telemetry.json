@@ -463,6 +463,8 @@
       "failedInSample_one": "{{count}} with failures in this sample",
       "failedInSample_other": "{{count}} with failures in this sample",
       "slowestInSample": "Slowest in sample",
+      "pickSlowest": "Select this slow request · {{trace}}",
+      "pickPoint": "Shift + click to select · Click for details",
       "logScale": "log scale",
       "window": "{{from, number}}–{{to, number}}",
       "p95": "P95",

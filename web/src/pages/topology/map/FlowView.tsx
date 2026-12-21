@@ -77,6 +77,7 @@ import {
   type FlowCanvasEdge,
   type FlowCanvasNode,
 } from './FlowNodes';
+import { useEdgeSelection } from './edgeSelection';
 import { useFlowElements } from './useFlowElements';
 
 export const ZOOM_DETAIL_MID = 0.85;
@@ -551,7 +552,9 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return crumbs.length > 1 && !map.links.some(l => l.to === activeEntry && l.from !== activeEntry);
   }, [activeEntry, crumbs, rawCompByKey, projection.sysEntrySet, map.links]);
 
+  const edgeSelection = useEdgeSelection(map, editing);
   const { flowNodes, flowEdges, linkByEdgeId } = useFlowElements({
+    edgeSelection,
     layoutPlan, rawCompByKey, projection, stableStructure, collapsedSystems, newKeys,
     showDeployDots, hosts: map.hosts, pathSelection, focusKey,
     hoveredNodeKey: hovered?.kind === 'node' ? hovered.key : undefined,

@@ -2,6 +2,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, IconButton, Tooltip } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { tracePoint, useTraceSelection } from './traceSelection';
 import { formatDuration } from './common';
 import { durationPercentiles, durationScale, TraceScatter } from './TraceScatter';
 import type { TraceSummary } from './tracesApi';
@@ -27,7 +29,13 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
   const { t } = useTranslation('telemetry');
   const [collapsed, setCollapsed] = useState(false);
   const failed = traces.filter(trace => trace.error_count > 0).length;
-  const slowest = Math.max(0, ...traces.map(trace => trace.duration_ms));
+  const pick = useTraceSelection();
+  const timezone = useTimezone();
+  const slowest = traces.reduce<TraceSummary | undefined>((best, trace) =>
+    !best || trace.duration_ms > best.duration_ms ? trace : best, undefined);
+  const selected = pick.items.some(item => item.key === slowest?.trace_id);
+  const label = t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest');
+  const duration = slowest && <>{label} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest.duration_ms)}</b></>;
   const pct = durationPercentiles(traces);
   return (
     <section aria-label={t('traces.overview.chart')} className={`motion-base ui-reveal transition-opacity ${dimmed ? 'opacity-60' : ''}`}>
@@ -47,9 +55,24 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
           )
         )}
         {failed > 0 && <Badge tone="bad">{t(truncated ? 'traces.overview.failedInSample' : 'traces.overview.failed', { count: failed })}</Badge>}
-        {traces.length > 0 && (
-          <span>{t(truncated ? 'traces.overview.slowestInSample' : 'traces.overview.slowest')} <b className="font-semibold tabular-nums text-fg">{formatDuration(slowest)}</b></span>
-        )}
+        {slowest && (pick.enabled && slowest.trace_id ? (
+          <Tooltip content={t('traces.overview.pickSlowest', { trace: slowest.trace_id })}>
+            <button type="button" aria-pressed={selected} disabled={dimmed}
+              className="motion-fast -mx-1 rounded px-1 py-0.5 transition-colors hover:bg-panel-2 aria-pressed:bg-accent-soft aria-pressed:text-accent-fg"
+              onClick={event => pick.select(tracePoint(slowest, label, timezone), event.shiftKey || selected)}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && selected) { event.stopPropagation(); pick.clear(); }
+              }}
+              onContextMenu={event => {
+                if (event.altKey && selected) {
+                  event.preventDefault();
+                  pick.select(tracePoint(slowest, label, timezone), true);
+                }
+              }}>
+              {duration}
+            </button>
+          </Tooltip>
+        ) : <span>{duration}</span>)}
         <span className="ml-auto flex flex-wrap items-center gap-3 text-xs text-dim">
           {!collapsed && durationScale(traces) === 'log' && <span className="ui-reveal">{t('traces.overview.logScale')}</span>}
           {!collapsed && pct && (

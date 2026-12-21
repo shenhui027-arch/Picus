@@ -1,4 +1,5 @@
 import { useContext, useMemo } from 'react';
+import type { EdgeSelection } from './edgeSelection';
 import type { MapStatus } from './api';
 import { LINKED_ROWS, type ArchBlock, type ArchRow } from './archModel';
 import type { ArchLayout } from './archLayout';
@@ -210,6 +211,7 @@ function renderStatusDot(status: MapStatus, cx: number, cy: number, pal: ArchThe
  * `theme` picks the token set; exports pass 'light' or 'dark' and no handlers.
  */
 export function ArchSvg({
+  edgeSelection,
   arch,
   theme,
   showStatus,
@@ -221,6 +223,7 @@ export function ArchSvg({
   onFocusKey,
   onSelect,
 }: {
+  edgeSelection?: EdgeSelection;
   arch: ArchLayout;
   theme: 'screen' | 'light' | 'dark';
   showStatus: boolean;
@@ -629,6 +632,7 @@ export function ArchSvg({
         const route = arch.layout.routes.get(id);
         if (!route || !route.path) return null;
 
+        const target = edgeSelection?.(link.via);
         const linkKey = `link:${id}`;
         const lit = !highlight
           ? true
@@ -659,13 +663,16 @@ export function ArchSvg({
         return (
           <g
             key={id}
-            opacity={lit ? 1 : 0.25}
+            {...target}
+            onFocus={target ? () => onFocusKey?.(linkKey) : undefined}
+            onBlur={target ? () => onFocusKey?.(null) : undefined}
+            opacity={lit || target?.['aria-pressed'] ? 1 : 0.25}
             style={interactive ? { cursor: 'pointer', transition: 'opacity var(--motion-fast) var(--ease-smooth)' } : undefined}
             onMouseEnter={onHover ? () => onHover(linkKey) : undefined}
             onMouseLeave={onHover ? () => onHover(null) : undefined}
           >
             {onHover && (
-              <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />
+              <path d={route.path} fill="none" stroke={target?.['aria-pressed'] ? pal.accent : 'transparent'} strokeOpacity={0.24} strokeWidth={12} />
             )}
             <path
               d={route.path}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next';
 import { useTimezone } from '../../lib/session';
 import { RangePick } from '../../ui/chart/RangePick';
+import { durationSample, tracePoint, useTraceSelection } from './traceSelection';
 import { formatDuration, formatTime } from './common';
 import type { TraceSummary } from './tracesApi';
 
@@ -124,6 +125,7 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
 }) {
   const { t } = useTranslation('telemetry');
   const timeZone = useTimezone();
+  const pick = useTraceSelection();
   const hostRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -168,7 +170,7 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
   return (
     <div ref={hostRef} className="relative w-full cursor-crosshair select-none" style={{ height }}>
       {width > 0 && (
-        <svg width={width} height={height} role="img" aria-label={t('traces.overview.chart')} className="block">
+        <svg width={width} height={height} role="group" aria-label={t('traces.overview.chart')} className="block">
           {layout.bars.map((bar, index) =>
             bar.total === 0 ? null : (
               <g key={index} className="pointer-events-none">
@@ -222,7 +224,12 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
           {ordered.map(point => {
             const id = point.trace.trace_id;
             const failed = point.trace.error_count > 0;
-            const lit = id === activeId;
+            const selected = pick.items.some(item => item.key === id);
+            const lit = id === activeId || selected;
+            const activate = (shift: boolean) => {
+              if (pick.enabled && id && shift) pick.select(tracePoint(point.trace, t('traces.title'), timeZone), true);
+              else onSelect(id);
+            };
             const entry = point.trace.root_service || point.trace.root_name
               ? `${point.trace.root_service} · ${point.trace.root_name}`
               : t('traces.list.rootPending');
@@ -238,15 +245,27 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
                 onMouseLeave={() => onActive?.(null)}
                 onFocus={() => onActive?.(id)}
                 onBlur={() => onActive?.(null)}
-                onClick={() => onSelect(id)}
+                aria-pressed={pick.enabled ? selected : undefined}
+                data-chart-point-picked={selected || undefined}
+                aria-keyshortcuts={pick.enabled ? 'Shift+Enter Shift+Space' : undefined}
+                onClick={event => activate(event.shiftKey)}
+                onContextMenu={event => {
+                  if (!event.altKey || !selected) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  pick.select(tracePoint(point.trace, t('traces.title'), timeZone), true);
+                }}
                 onKeyDown={event => {
+                  if (event.key === 'Escape' && selected) { event.stopPropagation(); pick.clear(); }
+                  if (event.repeat) return;
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    onSelect(id);
+                    activate(event.shiftKey);
                   }
                 }}
               >
                 {/* A wider invisible target: the smallest dots are hard to hit. */}
+                {selected && <circle cx={point.x} cy={point.y} r={point.r + 5} fill="none" className="stroke-accent-fg" strokeWidth={1.5} />}
                 <circle cx={point.x} cy={point.y} r={Math.max(point.r + 3, 9)} fill="transparent" />
                 <circle
                   cx={point.x}
@@ -262,7 +281,9 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
         </svg>
       )}
       {width > 0 && traces.length > 0 && (
-        <RangePick source="trace-scatter" title={t('traces.overview.chart')} timeZone={timeZone}
+        <RangePick source="trace-scatter" unit="ms"
+          samples={(from: number, to: number) => traces.filter(trace => trace.start >= from && trace.start <= to).map(durationSample)}
+          title={t('traces.overview.chart')} timeZone={timeZone}
           start={layout.span[0]} end={layout.span[1]} zoom={onBrush}
           style={{ left: plot.left, top: plot.top, width: plot.right - plot.left, height: strip.top + strip.height - plot.top }}
           summarize={(from, to) => {
@@ -295,6 +316,7 @@ export function TraceScatter({ traces, height = 260, activeId, onActive, onSelec
             <span>{formatTime(active.trace.start, timeZone, 'time')}</span>
             <span>{t('traces.detail.spans', { count: active.trace.span_count })}</span>
           </div>
+          {pick.enabled && <div className="mt-1 text-muted">{t('traces.overview.pickPoint')}</div>}
         </div>
       )}
     </div>
