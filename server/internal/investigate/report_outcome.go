@@ -1,7 +1,6 @@
 package investigate
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
