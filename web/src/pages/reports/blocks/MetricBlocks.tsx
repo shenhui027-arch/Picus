@@ -170,7 +170,9 @@ function KpiSparkline({ points, color, title, unit, zone }: { title?: string; un
       <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
     {title && maxT > minT && <RangePick source={'kpi:' + title} title={title} timeZone={zone} start={minT} end={maxT}
-      style={{ inset: 0 }} summarize={(from, to) => {
+      style={{ inset: 0 }} unit={unit}
+      samples={(from, to) => valid.filter(([at]) => at >= from && at <= to).map(([at, value]) => ({ at, value, series: title }))}
+      summarize={(from, to) => {
         const selected = valid.filter(([at]) => at >= from && at <= to).map(([, value]) => value);
         if (!selected.length) return '';
         return `n=${selected.length} · min=${formatMetricValue(Math.min(...selected), unit)} · max=${formatMetricValue(Math.max(...selected), unit)}`;

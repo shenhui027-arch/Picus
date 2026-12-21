@@ -5,7 +5,7 @@ import { exceedsSelectionBudget, maxFollowups, pageAttachment, type PageSelectio
 it('freezes subject, measurements and the time range at selection, supporting undo and clear', () => {
   let id = 'host-01';
   const store = createSelection(maxFollowups, () => ({ captured_ms: 42, subject: { kind: 'device', id, name: id } }));
-  const samples = [{ at: 1000, value: 0, series: 'latency' }];
+  const samples = [{ at: 1000.25, value: 0, series: 'latency' }];
   store.select('chart', { key: 'span', label: 'Latency', detail: 'p95', axis: 'time', range: [1000, 2000], unit: 'ms', samples });
   samples[0].value = 50;
   id = 'host-02';

@@ -229,6 +229,14 @@ export function LatencyHeatmap({
         <RangePick source={`latency:${subject ?? ''}`} title={[subject, t('apm.charts.heatmap')].filter(Boolean).join(' · ')}
           style={pad} timeZone={timeZone} start={grid.columns[0].start * 1000} end={grid.columns.at(-1)!.end * 1000}
           step={stepSec * 1000} zoom={onZoom && ((from, to) => onZoom({ start: from / 1000, end: to / 1000 }))}
+          unit="count"
+          samples={(from, to) => grid.rows.flatMap(row => {
+            const series = row.maxMs == null ? '>' + row.minMs + ' ms' : row.minMs + '–' + row.maxMs + ' ms';
+            return row.counts.flatMap((value, i) => {
+              const at = Math.round(grid.columns[i].end * 1000);
+              return at > Math.round(from) && at <= Math.round(to) ? [{ at, value, series }] : [];
+            });
+          })}
           summarize={(from, to) => {
             const first = Math.round((from / 1000 - grid.columns[0].start) / stepSec);
             const last = Math.round((to / 1000 - grid.columns[0].start) / stepSec);

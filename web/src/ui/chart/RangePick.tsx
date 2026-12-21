@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
+import type { ChartItem } from '../../../packages/ui/src/chartSelection';
 import { useChartPick } from './useChartPick';
 import { bindRangeGesture } from '../rangeGesture';
 
@@ -14,6 +15,7 @@ interface RangePickProps {
   end: number;
   style: CSSProperties;
   summarize: (from: number, to: number) => string;
+  samples?: (from: number, to: number) => ChartItem['samples'];
   zoom?: (from: number, to: number) => void;
   step?: number;
 }
@@ -35,6 +37,7 @@ export function RangePick(props: RangePickProps) {
     let dragged = false;
     const clear = (event: MouseEvent) => {
       if (!event.altKey || !latest.current.pick.enabled) return;
+      if (event.target instanceof Element && event.target.closest('[data-chart-point-picked]')) return;
       event.preventDefault();
       event.stopPropagation();
       latest.current.pick.clear();
@@ -81,7 +84,8 @@ export function RangePick(props: RangePickProps) {
           const clock = (ms: number) => formatDateTime(ms, zone, { timeStyle: 'medium' });
           const label = `${view.title} · ${clock(from)} – ${clock(to)}`;
           const detail = [`${view.title} · ${location.pathname}`, `${formatDateTime(from, zone)} – ${formatDateTime(to, zone)} ${zone}`, summary].join('\n');
-          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to], axis: 'time', timezone: zone, unit: view.unit, filters: view.filters }, down.shiftKey,
+          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to], axis: 'time', timezone: zone, unit: view.unit,
+            filters: view.filters, samples: view.samples?.(from, to) }, down.shiftKey,
             zoom ? { label: t('chart.zoomIn'), run: () => zoom(from, to) } : undefined);
         },
       };
