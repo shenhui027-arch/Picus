@@ -282,7 +282,7 @@ func (p *exportProjection) field(row map[string]any) map[string]any {
 }
 
 func (p *exportProjection) fieldDetails(view, row map[string]any) {
-	if privateExportField.MatchString(str(row["label"])) {
+	if isPrivateExportField(str(row["label"])) {
 		view["value"], view["state"] = nil, "missing"
 		p.truncated = true
 		return
@@ -299,5 +299,11 @@ func (p *exportProjection) fieldDetails(view, row map[string]any) {
 }
 
 var privateExportField = regexp.MustCompile("(?i)password|passwd|passphrase|credential|cookie|secret|token|authorization|api.?key|access.?key|private.?key|promql|logql|traceql|" +
-	"^(?:pwd|auth|args?|arguments?|params?|parameters?|command|request_id|raw|raw_.*|query|query_text|selector|sql|url|href|path|__proto__|constructor|prototype)$|" +
+	"^(?:pwd|auth|args?|arguments?|tool_args|params?|parameters?|command|request_id|raw|raw_.*|query|query_text|selector|sql|url|explore_url|href|path|__proto__|constructor|prototype)$|" +
 	"密码|密碼|密钥|密鑰|凭据|憑據|口令|令牌|查询原文|查詢原文")
+
+// Match only field names, not the displayed values of ordinary columns.
+// Keep the compatibility filter in web/src/pages/reports/exportPlan.ts in sync.
+func isPrivateExportField(name string) bool {
+	return privateExportField.MatchString(strings.TrimSpace(name))
+}

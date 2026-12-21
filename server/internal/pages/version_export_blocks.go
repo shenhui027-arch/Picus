@@ -20,7 +20,7 @@ func (p *exportProjection) block(kind string, src map[string]any) any {
 		})
 	case "kv":
 		p.rows(dst, src, "pairs", "key label_key", func(view, row map[string]any) {
-			if privateExportField.MatchString(str(row["key"])) {
+			if isPrivateExportField(str(row["key"])) {
 				p.truncated = true
 				return
 			}
