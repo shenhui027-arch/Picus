@@ -68,17 +68,6 @@ type deviceRuleLevelCount struct {
 	count    int
 }
 
-func parseStatsDays(raw string) (int, bool) {
-	switch raw {
-	case "", "14":
-		return 14, true
-	case "30":
-		return 30, true
-	default:
-		return 0, false
-	}
-}
-
 func aggregateCategoryCounts(rows []ruleLevelCount) []categorySeverity {
 	byCat := make(map[string]*levelCounts, len(hostrules.Categories))
 	out := make([]categorySeverity, len(hostrules.Categories))
@@ -192,7 +181,7 @@ func computeComplianceScore(c complianceSummary) *float64 {
 }
 
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	days, ok := parseStatsDays(r.URL.Query().Get("days"))
+	days, ok := timeutil.ParseStatsDays(r.URL.Query().Get("days"))
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "host_security.bad_query", "days 参数只能是 14 或 30")
 		return

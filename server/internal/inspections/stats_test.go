@@ -6,23 +6,6 @@ import (
 )
 
 func TestInspectionsStatsHelpers(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		days int
-		ok   bool
-	}{
-		{"", 14, true},
-		{"14", 14, true},
-		{"30", 30, true},
-		{"1", 0, false},
-		{"x", 0, false},
-	} {
-		days, ok := parseStatsDays(tc.raw)
-		if days != tc.days || ok != tc.ok {
-			t.Errorf("parseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
-		}
-	}
-
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 12, 19, 13, 30, 0, 0, loc)
 

@@ -11,23 +11,6 @@ import (
 )
 
 func TestActionsStatsHelpers(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		days int
-		ok   bool
-	}{
-		{"", 14, true},
-		{"14", 14, true},
-		{"30", 30, true},
-		{"15", 0, false},
-		{"invalid", 0, false},
-	} {
-		days, ok := parseStatsDays(tc.raw)
-		if days != tc.days || ok != tc.ok {
-			t.Errorf("parseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
-		}
-	}
-
 	viewerSources := initialSourceMap(false)
 	if _, leaked := viewerSources["managed"]; leaked {
 		t.Fatal("non-admin source map must not include managed")

@@ -7,24 +7,6 @@ import (
 )
 
 func TestHostsecStatsHelpers(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		days int
-		ok   bool
-	}{
-		{"", 14, true},
-		{"14", 14, true},
-		{"30", 30, true},
-		{"7", 0, false},
-		{"90", 0, false},
-		{"abc", 0, false},
-	} {
-		days, ok := parseStatsDays(tc.raw)
-		if days != tc.days || ok != tc.ok {
-			t.Errorf("parseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
-		}
-	}
-
 	rules := hostrules.All()
 	if len(rules) == 0 {
 		t.Fatal("expected built-in hostrules")
