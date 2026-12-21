@@ -363,8 +363,7 @@ describe('reportWord', () => {
     expect(rows).toContainEqual(['Ratio', '1', '32.07%']);
     expect(rows).toContainEqual(['Ratio', '2', '0.00%']);
     for (const key of ['export.imageMissing', 'blocks.truncated', 'export.partialData', 'blocks.missingData']) expect(xml).toContain(tr(key));
-    expect(xml.match(/PRIVATE_\w+|America\/Los_Angeles/g)).toBeNull();
-    expect(rows.flat().some(cell => cell.includes('1970-01-01'))).toBe(false);
+    expect(xml.match(/PRIVATE_\w+|America\/Los_Angeles|1970-01-01/g)).toBeNull();
     expect([...entries.keys()].some(key => key.startsWith('word/media/'))).toBe(false);
   });
 
