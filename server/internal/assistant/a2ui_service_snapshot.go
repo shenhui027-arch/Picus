@@ -31,13 +31,13 @@ func bindServiceRankings(args *showUIArgs, steps []agent.Step) error {
 		if r.top < 1 || r.top > 20 {
 			return &agent.UserError{Message: "服务错误率排行仅支持前 1 至 20 名"}
 		}
+		if !r.sameSource(args.bound, nil) {
+			return &agent.UserError{Message: "服务排行、明细和错误率对比需引用同一证据号、时间窗和服务顺序"}
+		}
 		candidates := steps
 		if binding, ok := args.bound.Bindings[id]; ok {
 			if binding.Tool != "get_service_overview" || binding.Metric != "error_rate" {
 				return &agent.UserError{Message: "服务错误率排行需使用服务概览证据"}
-			}
-			if table, ok := r.table["id"].(string); ok && args.bound.Bindings[table].Ref != binding.Ref {
-				return &agent.UserError{Message: "服务排行和明细需引用同一证据号"}
 			}
 			candidates = nil
 			for _, step := range steps {
@@ -193,7 +193,7 @@ func applyRankedRows(components []map[string]any, p uiPresentation) {
 	for _, r := range serviceRankings(components) {
 		id, _ := r.bar["id"].(string)
 		snap, ok := p.Rankings[id]
-		if !ok || len(snap.Rows) == 0 {
+		if !ok || len(snap.Rows) == 0 || !r.sameSource(p.uiBindings, p.Rankings) {
 			continue
 		}
 		items := make([]any, len(snap.Rows))
@@ -209,6 +209,6 @@ func applyRankedRows(components []map[string]any, p uiPresentation) {
 				}
 			}
 		}
-		r.bar["items"], r.bar["limit"] = items, float64(len(items))
+		r.bar["items"], r.bar["limit"] = items, float64(r.top)
 	}
 }
