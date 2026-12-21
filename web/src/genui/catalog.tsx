@@ -1,27 +1,25 @@
-import { formatPercentLiteral } from '../lib/format';
 import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react';
 import { Catalog } from '@a2ui/web_core';
 import { BASIC_FUNCTIONS } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
-import { Info } from 'lucide-react';
 import { z } from 'zod';
 import { Badge as UiBadge, type Tone as UiTone } from '../ui/Badge';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 import { TextMarkdown } from './markdown';
-import { figureTarget, useFigureRows } from './figureTarget';
+import { figureTarget } from './figureTarget';
 import { useFigureSelection } from './useFigureSelection';
 import { OperationView } from './OperationView';
 import { operationKinds } from './OperationFigure';
 import { TableView } from './TableView';
-import { Tooltip } from '../ui/Tooltip';
-import { chartRanges, EvidenceContext, SnapshotSlot } from './evidence';
+import { chartRanges, EvidenceContext, SnapshotSlot, SourceNote } from './evidence';
 import { chartKinds, hostView } from './host';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
 import { LayoutContext } from './context';
 import { IconView } from './icons';
-import { catalogId, statReading } from './format';
+import { catalogId } from './format';
+import { KeyValueView, StatView } from './ScalarViews';
+import { diagramSchema } from './diagramData';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -43,14 +41,6 @@ const tones = z.enum(['good', 'warn', 'bad', 'neutral']).optional();
 type Tone = z.infer<typeof tones>;
 
 const uiTone = (tone: Tone): UiTone => (tone === 'good' ? 'ok' : tone === 'warn' ? 'warn' : tone === 'bad' ? 'bad' : 'neutral');
-
-const toneDot: Record<NonNullable<Tone>, string> = { good: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', neutral: 'bg-line-strong' };
-
-const display = (value: unknown): string => {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value).trim();
-};
 
 const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
@@ -85,9 +75,13 @@ const TableApi = {
   }),
 };
 
-const Table = createComponentImplementation(TableApi, ({ props, context }) => (
-  <TableView {...props} componentId={referenceId(context)} />
-));
+const Table = createComponentImplementation(TableApi, ({ props, context }) => {
+  const componentId = referenceId(context);
+  return <div className="flex min-w-0 flex-col gap-1">
+    <TableView {...props} componentId={componentId} />
+    <SourceNote componentId={componentId} />
+  </div>;
+});
 
 const StatApi = {
   name: 'Stat',
@@ -100,28 +94,10 @@ const StatApi = {
   }),
 };
 
-// The figure itself stays in the text color; its tone is a dot by the label, so a row of figures reads calmly.
 const Stat = createComponentImplementation(StatApi, ({ props, context }) => {
-  const choice = useFigureSelection(referenceId(context), props.label);
-  const hint = props.hint?.trim();
-  const { reading, suffix } = statReading(display(props.value), props.unit);
-  const tile = (
-    <div data-tile tabIndex={hint ? 0 : undefined} {...figureTarget(choice)}
-      className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 picus-a2ui-card px-3 py-2.5 focus-visible:-outline-offset-2">
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-        {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
-        {hint && <Info size={13} aria-hidden className="ml-auto shrink-0 text-dim" />}
-      </span>
-      <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
-        {reading}
-        {suffix && <span className="ml-1 text-[13px] font-normal tracking-normal text-muted">{suffix}</span>}
-      </span>
-    </div>
-  );
-  return hint ? (
-    <Tooltip content={<span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{hint}</span>}>{tile}</Tooltip>
-  ) : tile;
+  const componentId = referenceId(context);
+  return <StatView componentId={componentId} label={props.label ?? ''} value={props.value} unit={props.unit}
+    hint={props.hint} tone={props.tone} source={<SourceNote componentId={componentId} />} />;
 });
 
 const BadgeApi = {
@@ -142,18 +118,11 @@ const KeyValueApi = {
 };
 
 const KeyValue = createComponentImplementation(KeyValueApi, ({ props, context }) => {
-  const { t } = useTranslation('assistant');
-  const target = useFigureRows(referenceId(context), t('a2ui.figure.keyValue'), 'items', props.items.map((_, i) => i));
-  return (
-    <dl {...target.frame} className="m-0 grid grid-cols-[minmax(0,30%)_minmax(0,1fr)] gap-x-4 divide-y divide-line picus-a2ui-card px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
-      {props.items.map((item, index) => (
-        <div key={index} {...target.row(index)} className="col-span-full grid grid-cols-subgrid items-baseline py-2">
-          <dt className="text-muted">{item.label}</dt>
-          <dd className="m-0 text-fg tabular-nums">{formatPercentLiteral(display(item.value)) || '—'}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+  const componentId = referenceId(context);
+  return <div className="flex min-w-0 flex-col gap-1">
+    <KeyValueView {...props} componentId={componentId} />
+    <SourceNote componentId={componentId} />
+  </div>;
 });
 
 const IconApi = {
@@ -299,8 +268,6 @@ const StepsApi = {
 
 const Steps = createComponentImplementation(StepsApi, ({ props, context }) => <StepsView componentId={referenceId(context)} items={props.items} />);
 
-const graphStatus = z.enum(['ok', 'warn', 'bad', 'unknown']).optional();
-
 /** Live cards are the only A2UI panels that fetch data while reading a reply. */
 function WhenVisible({ children }: { children: ReactNode }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -316,22 +283,19 @@ function WhenVisible({ children }: { children: ReactNode }) {
   return visible ? children : <div ref={frame} aria-busy className="min-h-24 rounded-xl bg-bg/45" />;
 }
 
-const TopologyApi = {
-  name: 'Topology',
-  schema: z.object({ focus: z.string().optional(), depth: z.number().int().min(1).max(3).optional(), title: z.string().optional() }),
-};
-
-const Topology = createComponentImplementation(TopologyApi, ({ props, context }) => <WhenVisible><TopologyView componentId={referenceId(context)} {...props} /></WhenVisible>);
-
 const DiagramApi = {
   name: 'Diagram',
-  schema: z.object({
-    title: z.string().optional(),
-    direction: z.enum(['LR', 'TB']).optional(),
-    nodes: z.array(z.object({ id: z.string(), label: z.string(), kind: z.string().optional(), sub: z.string().optional(), group: z.string().optional(), status: graphStatus })),
-    edges: z.array(z.object({ from: z.string(), to: z.string(), label: z.string().optional(), dashed: z.boolean().optional(), status: graphStatus })),
-  }),
+  schema: diagramSchema,
 };
+
+const TopologyApi = {
+  name: 'Topology',
+  schema: DiagramApi.schema.partial().extend({ focus: z.string().optional(), depth: z.number().int().min(1).max(3).optional() }),
+};
+
+const Topology = createComponentImplementation(TopologyApi, ({ props, context }) => props.nodes && props.edges
+  ? <DiagramView componentId={referenceId(context)} nodes={props.nodes} edges={props.edges} direction={props.direction} title={props.title} />
+  : <WhenVisible><TopologyView componentId={referenceId(context)} {...props} /></WhenVisible>);
 
 const Diagram = createComponentImplementation(DiagramApi, ({ props, context }) => <DiagramView componentId={referenceId(context)} {...props} />);
 

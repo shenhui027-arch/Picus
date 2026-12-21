@@ -12,7 +12,7 @@ it('restores static nodes and edges only in the order of the authorized report r
       nodes: [{ id: 'a', label: 'Gateway' }, { id: 'b', label: 'DB' }], edges: [{ from: 'a', to: 'b', label: 'write' }] },
   };
   expect(readFrozenFigure(data)).toEqual(data.figure);
-  expect(readFrozenFigure({ ...data, rows: data.rows.toReversed() })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, rows: [...data.rows].reverse() })).toBeUndefined();
   expect(readFrozenFigure({ ...data, columns: data.columns.slice(1) })).toBeUndefined();
   data.figure.edges[0].to = 'a';
   expect(readFrozenFigure(data)).toBeUndefined();
@@ -26,6 +26,7 @@ it('keeps an operation tied to the complete column projection and rejects hidden
   };
   expect(readFrozenFigure(data)).toEqual(data.figure);
   expect(readFrozenFigure({ ...data, columns: data.columns.slice(1) })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, rows: [{ c1: 'masked', c2: 0 }] })).toBeUndefined();
   Object.assign(data.figure.operation.items[0], { secret: 'hidden' });
   expect(readFrozenFigure(data)).toBeUndefined();
   expect(readFrozenFigure({ columns: data.columns, rows: data.rows })).toBeUndefined();

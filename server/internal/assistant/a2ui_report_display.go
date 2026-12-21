@@ -9,7 +9,7 @@ import (
 // In particular incident-backed Timeline and live Topology are never refetched.
 func freezeFigure(name string, props map[string]any) bool {
 	switch name {
-	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps":
+	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps", "Diagram", "Topology", "Stat":
 		return true
 	case "Timeline":
 		return props["items"] != nil
@@ -41,11 +41,11 @@ func (p uiPanel) reportFigures() []map[string]any {
 		}
 		c := maps.Clone(node.props)
 		c["id"], c["component"] = id, node.name
-		for _, key := range []string{"title", "label", "caption"} {
+		for _, key := range []string{"title", "label", "caption", "unit", "value"} {
 			if binding, ok := c[key].(map[string]any); ok {
-				path, _ := binding["@path"].(string)
-				v, _ := resolveUIPath(p.args.Data, base, path)
-				c[key], _ = v.(string)
+				if path, ok := binding["@path"].(string); ok {
+					c[key], _ = resolveUIPath(p.args.Data, base, path)
+				}
 			}
 		}
 		figures = append(figures, c)

@@ -252,7 +252,7 @@ var a2uiCatalog = map[string]uiFields{
 	"Summary":       {"title": uiTitle, "text?": uiCaption, "status?": uiCaption, "tone?": uiNoteTone, "children?": uiChildren},
 	"CodeBlock":     {"code": uiTitle, "language?": uiString, "title?": uiCaption},
 	"Steps":         {"items": uiList(1, uiFields{"title": uiText, "detail?": uiString, "state?": uiEnum("done|current|pending|failed")}.check)},
-	"Topology":      {"focus?": uiText, "depth?": uiInt(3), "title?": uiString},
+	"Topology":      {"focus?": uiText, "depth?": uiInt(3), "title?": uiString, "direction?": uiEnum("LR|TB"), "nodes?": uiNodes, "edges?": uiEdges},
 	"Diagram":       {"title?": uiString, "direction?": uiEnum("LR|TB"), "nodes": uiNodes, "edges": uiEdges},
 	"Timeline":      {"title?": uiString, "incident?": uiSafeInt, "limit?": uiInt(50), "items?": uiList(1, uiFields{"time": uiText, "title": uiText, "detail?": uiString, "tone?": uiNoteTone}.check)},
 	"OpsView":       {"source": uiText, "title?": uiCaption, "kind": uiEnum(OperationKinds)},
