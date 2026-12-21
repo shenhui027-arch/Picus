@@ -4,6 +4,7 @@ import { DECK_LAYOUT } from './layoutTokens';
 import type { OfficeChart } from './exportPlan';
 import type { ReportFigure } from './reportDoc';
 import { INK_100, type StyledTableCellInput } from './wordStyles';
+import { cellInset, pageEnds, tableGrid } from './deckTableLayout';
 
 export type Box = { x: number; y: number; w: number; h: number };
 export const box = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h });
@@ -146,67 +147,53 @@ export function rule(page: Page, pos: Box, color: string) {
   page.items.push({ kind: 'rule', pos, color });
 }
 
-// Repeat the identifying column when a table is too wide. A very long heading
-// is printed in full on a continuation, never allowed to swallow the data.
-export function tableParts(data: Sheet, pos: Box, overflow: string[]): TablePart[] {
+// Only use a complete sheet for measurement. A shorter preview owns all
+// displayed values, styles and column labels, including continuation pages.
+export function tableParts(data: Sheet, pos: Box, overflow: string[], reference?: Sheet): TablePart[] {
+  if (!data.headers.length || !data.rows.length) return [];
+  const basis = reference && reference.headers.length === data.headers.length &&
+    reference.headers.every((label, i) => label === data.headers[i]) ? reference : data;
+  const { size, groups } = tableGrid(basis, pos.w, measure);
+  const lineHeight = Math.ceil(size * 1.58);
+  const deferred = new Set<number>();
+  const headers = groups.map(({ cols, widths }) => cols.map((c, j) => {
+    const label = data.headers[c];
+    const lines = linesFor(label, widths[j] - cellInset, size, { bold: true });
+    if (lines.length <= 3) return { text: lines.join('\n'), bold: true };
+    // A long heading is printed in full on a continuation, once per column.
+    if (!deferred.has(c)) overflow.push('#' + (c + 1) + '  ' + label);
+    deferred.add(c);
+    return { text: '#' + (c + 1), bold: true };
+  }));
+  const headH = 20 + lineHeight * Math.max(...headers.flat().map(cell => cell.text.split('\n').length));
+  const maxLines = Math.max(1, Math.floor((pos.h - headH - 18) / lineHeight));
   const results: TablePart[] = [];
-  if (!data.headers.length || !data.rows.length) return results;
-  const maxCols = Math.max(2, Math.floor(pos.w / 154));
-  for (let start = 1; start < Math.max(2, data.headers.length); start += maxCols - 1) {
-    const partStart = results.length;
-    const cols = [0, ...data.headers.map((_, i) => i).slice(start, start + maxCols - 1)];
-    const size = data.dense || cols.length > 5 || pos.w < 700 ? 16 : 18;
-    const weights = cols.map(c => {
-      if (data.colRatios) return data.colRatios[c];
-      let longest = measure(data.headers[c], size, { bold: true });
-      for (const row of data.rows) longest = Math.max(longest, measure(row[c].text, size, row[c]));
-      return Math.min(460, Math.max(80, longest));
-    });
-    const sum = weights.reduce((s, w) => s + w, 0);
-    const base = Math.min(90, pos.w / cols.length / 2);
-    const widths = weights.map(w => base + (pos.w - base * cols.length) * w / sum);
-    const header = cols.map((c, j) => {
-      const label = data.headers[c];
-      const lines = linesFor(label, widths[j] - 26, size, { bold: true });
-      if (lines.length > 3) overflow.push('#' + (c + 1) + '  ' + label);
-      return { text: lines.length > 3 ? '#' + (c + 1) : lines.join('\n'), bold: true };
-    });
-    const lineHeight = Math.ceil(size * 1.58);
-    const headH = 20 + lineHeight * Math.max(...header.map(cell => cell.text.split('\n').length));
-    const maxLines = Math.max(1, Math.floor((pos.h - headH - 18) / lineHeight));
+  for (const [i, { cols, widths }] of groups.entries()) {
     const right = cols.map(c => data.rightAlignCols?.has(c) ?? false);
-    let part: TablePart | undefined;
+    const rows: Sheet['rows'] = [];
+    const heights: number[] = [];
     for (const row of data.rows) {
-      const cells = cols.map((c, j) => linesFor(row[c].text, widths[j] - 26, size, row[c]));
+      const cells = cols.map((c, j) => linesFor(row[c].text, widths[j] - cellInset, size, row[c]));
       const count = Math.max(1, ...cells.map(lines => lines.length));
-      const chunks = Math.ceil(count / maxLines);
-      const linesPerChunk = Math.ceil(count / chunks);
-      for (let from = 0; from < count; from += linesPerChunk) {
-        const repeat = from > 0 && cells[0].length <= maxLines;
-        const rowH = 18 + Math.max(repeat ? cells[0].length : 1, Math.min(linesPerChunk, count - from)) * lineHeight;
-        if (!part || part.pos.h + rowH > pos.h) {
-          part = { kind: 'table', pos: { ...pos, h: headH }, size, rows: [header], widths, heights: [headH], right };
-          results.push(part);
-        }
-        part.rows.push(cols.map((c, j) => ({
-          ...row[c],
-          text: repeat && j === 0 ? cells[j].join('\n') : cells[j].slice(from, from + linesPerChunk).join('\n'),
-        })));
-        part.heights.push(rowH);
-        part.pos.h += rowH;
+      const perChunk = Math.ceil(count / Math.ceil(count / maxLines));
+      // Carry an intact identifier on every continuation. If the identifier
+      // itself is oversized, partition it in order just like the other cells.
+      const repeatKey = cells[0].length <= maxLines;
+      for (let from = 0; from < count; from += perChunk) {
+        const lines = cells.map((cell, j) => repeatKey && j === 0 ? cell : cell.slice(from, from + perChunk));
+        heights.push(18 + Math.max(1, ...lines.map(chunk => chunk.length)) * lineHeight);
+        rows.push(cols.map((c, j) => ({ ...row[c], text: lines[j].join('\n') })));
       }
     }
-    // Avoid an orphan row or a lone identifier tail on the last slide.
-    for (let i = results.length - 1; i > partStart; i--) {
-      const prev = results[i - 1], last = results[i];
-      while (prev.rows.length > 2 && last.rows.length + 1 < prev.rows.length) {
-        const h = prev.heights.at(-1)!;
-        if (last.pos.h + h > pos.h || Math.abs(prev.pos.h - last.pos.h - 2 * h) >= Math.abs(prev.pos.h - last.pos.h)) break;
-        last.rows.splice(1, 0, prev.rows.pop()!);
-        last.heights.splice(1, 0, prev.heights.pop()!);
-        last.pos.h += h;
-        prev.pos.h -= h;
-      }
+    let start = 0;
+    for (const end of pageEnds(heights, pos.h - headH)) {
+      const pageHeights = [headH, ...heights.slice(start, end)];
+      const h = pageHeights.reduce((a, b) => a + b, 0);
+      results.push({
+        kind: 'table', pos: { ...pos, h }, size, widths, heights: pageHeights, right,
+        rows: [headers[i], ...rows.slice(start, end)],
+      });
+      start = end;
     }
   }
   return results;
