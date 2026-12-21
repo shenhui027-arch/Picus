@@ -2,6 +2,7 @@ import { resolveChartKind } from './blocks/coverBlocks';
 import { blockQuality, editableChart } from './exportPlan';
 import { cleanSeriesLabel, formatExportInstant } from './format';
 import { formatDocMetric, type createReportTranslator } from './reportDoc';
+import { topologyDirectory } from './topologyDirectory';
 import type { ChartBlockData, ResolvedBlock, TopologyBlockData } from './types';
 import { buildStyledTable, type DocxFileChild, type DocxModule, INK_70 } from './wordStyles';
 
@@ -32,15 +33,7 @@ function chartTable(block: ResolvedBlock, t: Translator, zone: string) {
   const from = tr('chart.table.from');
   const to = tr('chart.table.to');
   if (!block.data || block.state === 'missing' || block.state === 'hidden') return;
-  if (block.type === 'topology') {
-    const topology = block.data as TopologyBlockData;
-    const names = new Map(topology.nodes?.map(node => [String(node.id), text(node.name)]));
-    const edges = (topology.edges ?? []).filter(edge => names.has(edge.from) && names.has(edge.to));
-    const rows = edges.map(edge => [names.get(edge.from)!, names.get(edge.to)!]);
-    const linked = new Set(edges.flatMap(edge => [edge.from, edge.to]));
-    for (const [id, name] of names) if (!linked.has(id)) rows.push([name, '—']);
-    return sheet([from, to], rows, []);
-  }
+  if (block.type === 'topology') return topologyDirectory(block.data as TopologyBlockData, t);
   if (block.type !== 'chart' && block.type !== 'sparkline') return;
   const chart = block.data as ChartBlockData;
   const time = chart.time_x === false ? '#' : tr('chart.table.time') + ' (' + zone + ')';
@@ -103,6 +96,8 @@ function chartTable(block: ResolvedBlock, t: Translator, zone: string) {
     }
   }
 }
+
+export { topologyDirectory };
 
 export function wordFigureFallback(docx: DocxModule, block: ResolvedBlock, t: Translator, zone: string, contentWidthTwips: number) {
   const { tr } = t;
