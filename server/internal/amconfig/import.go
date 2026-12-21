@@ -208,22 +208,6 @@ func Import(input string, existing []ChannelRef) (*ImportResult, error) {
 	report := func(kind, name, action, reason string) {
 		out.Report = append(out.Report, ReportItem{Kind: kind, Name: name, Action: action, Reason: reason})
 	}
-	var hasHiddenSecret func(any) bool
-	hasHiddenSecret = func(value any) bool {
-		switch value := value.(type) {
-		case *yaml.Node:
-			return value.Value == redactedSecret
-		case []any:
-			return slices.ContainsFunc(value, hasHiddenSecret)
-		case map[string]any:
-			for _, child := range value {
-				if hasHiddenSecret(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
 	residual := make(map[string]any)
 	channelNames := map[string]bool{"*": true}
 	for _, channel := range existing {
@@ -550,4 +534,20 @@ func policyMatchers(equal map[string]string, regex config.MatchRegexps, modern c
 		out = append(out, alertpolicy.Matcher{Label: matcher.Name, Op: matcher.Type.String(), Value: matcher.Value})
 	}
 	return out
+}
+
+func hasHiddenSecret(value any) bool {
+	switch value := value.(type) {
+	case *yaml.Node:
+		return value.Value == redactedSecret
+	case []any:
+		return slices.ContainsFunc(value, hasHiddenSecret)
+	case map[string]any:
+		for _, child := range value {
+			if hasHiddenSecret(child) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -210,90 +210,7 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 			return fmt.Errorf("query incident summary totals: %w", err)
 		}
 
-		dailyRows, err := tx.Query(ctx, `
-			WITH days(i, s, e) AS (
-				SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
-			),
-			inc_started_agg AS (
-				SELECT d.i,
-				       count(*) FILTER (WHERE i.severity = 'P1')::int AS p1,
-				       count(*) FILTER (WHERE i.severity = 'P2')::int AS p2,
-				       count(*) FILTER (WHERE i.severity = 'P3')::int AS p3,
-				       count(*) FILTER (WHERE i.severity = 'P4')::int AS p4
-				FROM incidents i
-				JOIN days d ON i.started_at >= d.s AND i.started_at < d.e
-				WHERE i.started_at >= $4 AND i.started_at < $5
-				GROUP BY d.i
-			),
-			inc_resolved_agg AS (
-				SELECT d.i,
-				       AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.started_at))) AS avg_mttr
-				FROM incidents i
-				JOIN days d ON i.resolved_at >= d.s AND i.resolved_at < d.e
-				WHERE i.resolved_at IS NOT NULL
-				  AND i.resolved_at >= $4 AND i.resolved_at < $5
-				  AND i.resolved_at >= i.started_at
-				GROUP BY d.i
-			),
-			gen_agg AS (
-				SELECT d.i, count(*)::int AS cnt
-				FROM incident_alert_generations g
-				JOIN days d ON g.received_at >= d.s AND g.received_at < d.e
-				WHERE g.received_at >= $4 AND g.received_at < $5
-				GROUP BY d.i
-			),
-			sup_agg AS (
-				SELECT d.i, count(*)::int AS cnt
-				FROM incident_alerts a
-				JOIN days d ON a.suppressed_at >= d.s AND a.suppressed_at < d.e
-				WHERE a.suppressed_at IS NOT NULL
-				  AND a.suppressed_at >= $4 AND a.suppressed_at < $5
-				GROUP BY d.i
-			),
-			cyc_agg AS (
-				SELECT d.i, count(*)::int AS cnt
-				FROM incident_alert_cycles c
-				JOIN days d ON c.opened_at >= d.s AND c.opened_at < d.e
-				WHERE c.opened_at >= $4 AND c.opened_at < $5
-				GROUP BY d.i
-			)
-			SELECT
-				d.i,
-				COALESCE(sa.p1, 0),
-				COALESCE(sa.p2, 0),
-				COALESCE(sa.p3, 0),
-				COALESCE(sa.p4, 0),
-				ra.avg_mttr,
-				COALESCE(ga.cnt, 0),
-				COALESCE(sua.cnt, 0),
-				COALESCE(ca.cnt, 0)
-			FROM days d
-			LEFT JOIN inc_started_agg sa ON sa.i = d.i
-			LEFT JOIN inc_resolved_agg ra ON ra.i = d.i
-			LEFT JOIN gen_agg ga ON ga.i = d.i
-			LEFT JOIN sup_agg sua ON sua.i = d.i
-			LEFT JOIN cyc_agg ca ON ca.i = d.i
-			ORDER BY d.i ASC`,
-			idx, starts, ends, windowStart, windowEnd,
-		)
-		if err != nil {
-			return fmt.Errorf("query incident daily summary: %w", err)
-		}
-		defer dailyRows.Close()
-		for dailyRows.Next() {
-			var i int
-			var pt IncidentDailyPoint
-			var alertPt AlertStormPoint
-			if err := dailyRows.Scan(&i, &pt.P1, &pt.P2, &pt.P3, &pt.P4, &pt.AvgMTTRSeconds,
-				&alertPt.Triggered, &alertPt.Suppressed, &alertPt.Cycles); err != nil {
-				return fmt.Errorf("scan incident daily summary: %w", err)
-			}
-			pt.Date = labels[i]
-			alertPt.Date = labels[i]
-			out.Daily = append(out.Daily, pt)
-			out.AlertsDaily = append(out.AlertsDaily, alertPt)
-		}
-		if err := dailyRows.Err(); err != nil {
+		if err := out.loadDaily(ctx, tx, idx, starts, ends, labels); err != nil {
 			return err
 		}
 
@@ -521,4 +438,92 @@ func (s *Service) querySummary(ctx context.Context, now time.Time, loc *time.Loc
 		return nil
 	})
 	return out, err
+}
+
+func (out *IncidentSummary) loadDaily(ctx context.Context, tx pgx.Tx, idx []int32, starts, ends []time.Time, labels []string) error {
+	windowStart, windowEnd := starts[0], ends[len(ends)-1]
+	dailyRows, err := tx.Query(ctx, `
+			WITH days(i, s, e) AS (
+				SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+			),
+			inc_started_agg AS (
+				SELECT d.i,
+				       count(*) FILTER (WHERE i.severity = 'P1')::int AS p1,
+				       count(*) FILTER (WHERE i.severity = 'P2')::int AS p2,
+				       count(*) FILTER (WHERE i.severity = 'P3')::int AS p3,
+				       count(*) FILTER (WHERE i.severity = 'P4')::int AS p4
+				FROM incidents i
+				JOIN days d ON i.started_at >= d.s AND i.started_at < d.e
+				WHERE i.started_at >= $4 AND i.started_at < $5
+				GROUP BY d.i
+			),
+			inc_resolved_agg AS (
+				SELECT d.i,
+				       AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.started_at))) AS avg_mttr
+				FROM incidents i
+				JOIN days d ON i.resolved_at >= d.s AND i.resolved_at < d.e
+				WHERE i.resolved_at IS NOT NULL
+				  AND i.resolved_at >= $4 AND i.resolved_at < $5
+				  AND i.resolved_at >= i.started_at
+				GROUP BY d.i
+			),
+			gen_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alert_generations g
+				JOIN days d ON g.received_at >= d.s AND g.received_at < d.e
+				WHERE g.received_at >= $4 AND g.received_at < $5
+				GROUP BY d.i
+			),
+			sup_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alerts a
+				JOIN days d ON a.suppressed_at >= d.s AND a.suppressed_at < d.e
+				WHERE a.suppressed_at IS NOT NULL
+				  AND a.suppressed_at >= $4 AND a.suppressed_at < $5
+				GROUP BY d.i
+			),
+			cyc_agg AS (
+				SELECT d.i, count(*)::int AS cnt
+				FROM incident_alert_cycles c
+				JOIN days d ON c.opened_at >= d.s AND c.opened_at < d.e
+				WHERE c.opened_at >= $4 AND c.opened_at < $5
+				GROUP BY d.i
+			)
+			SELECT
+				d.i,
+				COALESCE(sa.p1, 0),
+				COALESCE(sa.p2, 0),
+				COALESCE(sa.p3, 0),
+				COALESCE(sa.p4, 0),
+				ra.avg_mttr,
+				COALESCE(ga.cnt, 0),
+				COALESCE(sua.cnt, 0),
+				COALESCE(ca.cnt, 0)
+			FROM days d
+			LEFT JOIN inc_started_agg sa ON sa.i = d.i
+			LEFT JOIN inc_resolved_agg ra ON ra.i = d.i
+			LEFT JOIN gen_agg ga ON ga.i = d.i
+			LEFT JOIN sup_agg sua ON sua.i = d.i
+			LEFT JOIN cyc_agg ca ON ca.i = d.i
+			ORDER BY d.i ASC`,
+		idx, starts, ends, windowStart, windowEnd,
+	)
+	if err != nil {
+		return fmt.Errorf("query incident daily summary: %w", err)
+	}
+	defer dailyRows.Close()
+	for dailyRows.Next() {
+		var i int
+		var pt IncidentDailyPoint
+		var alertPt AlertStormPoint
+		if err := dailyRows.Scan(&i, &pt.P1, &pt.P2, &pt.P3, &pt.P4, &pt.AvgMTTRSeconds,
+			&alertPt.Triggered, &alertPt.Suppressed, &alertPt.Cycles); err != nil {
+			return fmt.Errorf("scan incident daily summary: %w", err)
+		}
+		pt.Date = labels[i]
+		alertPt.Date = labels[i]
+		out.Daily = append(out.Daily, pt)
+		out.AlertsDaily = append(out.AlertsDaily, alertPt)
+	}
+	return dailyRows.Err()
 }
