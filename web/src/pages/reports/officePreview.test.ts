@@ -3,7 +3,7 @@ import { getExportChartTheme } from '../../ui/chart/exportTheme';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import type { ResolvedBlock } from './types';
 import { splitOfficeChart } from './deckCharts';
-import type { OfficeChart } from './exportPlan';
+import { editableChart, type OfficeChart } from './exportPlan';
 import { REPORT_PALETTE } from './layoutTokens';
 import { measure } from './pptxLayout';
 import { officePreview } from './officePreview';
@@ -18,7 +18,57 @@ function textPosition(svg: string, label: string) {
   return { x: Number(coords[1]), y: Number(coords[2]) };
 }
 
+const project = (data: object) => editableChart({
+  key: 'chart', title: 'Breakdown', type: 'chart', width: 'full', state: 'ok', data,
+}, 'UTC')!;
+
 describe('PowerPoint chart preview', () => {
+  it('renders complete circular charts with readable names and unscaled measurements in both slide sizes', async () => {
+    const ink = getExportChartTheme('dark');
+    const slices = [{ label: 'Ready', key: 'pass', value: 5040 }, { label: 'B & C', value: 0 },
+      { label: '<script>', key: 'warn', value: 15 }, { label: 'Dropped', key: 'fail', value: 1 }];
+    for (const kind of ['pie', 'donut']) {
+      const chart = project({ kind, unit: 'count', slices });
+      for (const [width, height] of [[540, 216], [1184, 370]]) {
+        const svg = await officePreview(chart, width, height, colors, 'dark');
+        expect(svg).not.toMatch(/NaN|Infinity|<script>| count</);
+        expect(svg).toContain('>B &amp; C<');
+        expect(svg).toContain('>&lt;script&gt;<');
+        expect(svg).toContain('>5,040<');
+        expect(svg).toContain('>0<');
+        for (const swatch of [ink.ok, ink.warn, ink.danger]) expect(svg.toLowerCase()).toContain(swatch.toLowerCase());
+        const points = Array.from(svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*text-anchor="end"/g),
+          m => ({ x: Number(m[1]), y: Number(m[2]) }));
+        expect(points).toHaveLength(slices.length);
+        expect(points.every(({ x, y }, i) => x < width && x > width / 2 && y < height && y - (points[i - 1]?.y ?? 0) > 18)).toBe(true);
+      }
+    }
+  });
+
+  it('keeps area fill, grouped columns, stacked totals and scatter markers distinct', async () => {
+    const svg = (data: object) => officePreview(project(data), 1184, 370, colors);
+    const area = await svg({ kind: 'area', unit: 's',
+      series: [{ label: 'worker', points: [[0, 12], [60000, 25], [120000, 10]] }] });
+    expect(area).toContain('fill-opacity="0.58"');
+    expect(area).toContain('>s<');
+    const categories = ['A', 'B'].flatMap(label => [{ label, series: 'read', value: 24.7 }, { label, series: 'write', value: 12.1 }]);
+    const grouped = await svg({ kind: 'bar', categories });
+    const stacked = await svg({ kind: 'stacked_bar', categories });
+    for (const s of [grouped, stacked]) {
+      for (const label of ['A', 'B', 'read', 'write']) expect(s).toContain('>' + label + '<');
+      expect(s.match(/ecmeta_ssr_type="chart"/g)).toHaveLength(4);
+    }
+    expect(grouped).toContain('>24.7<');
+    expect(grouped).toContain('>12.1<');
+    expect(stacked).toContain('>40<');
+    const xy = await svg({ kind: 'scatter', points: [
+      { series: 'edge', x: 0, y: 0 }, { series: 'edge', x: 4, y: 1 }, { series: 'edge', x: 4.5, y: 2 },
+    ] });
+    const markers = Array.from(xy.matchAll(/matrix\([^,]+,0,0,[^,]+,([\d.]+),[\d.]+\)"[^>]*ecmeta_series_index=/g), m => Number(m[1]));
+    expect(markers).toHaveLength(3);
+    expect((markers[1] - markers[0]) / (markers[2] - markers[1])).toBeCloseTo(8, 2);
+  });
+
   it('renders every horizontal category in source order with identical axis bounds on each part', async () => {
     const labels = Array.from({ length: 22 }, (_, i) => 'checkout-service-production-east-02-pod-' + i);
     const parts = splitOfficeChart({ kind: 'bar', unit: 'req/s',
@@ -109,7 +159,7 @@ describe('PowerPoint chart preview', () => {
     const ticks = Array.from(svg.matchAll(/>(-?[\d.]+E\+[\d]+)</g), m => m[1]);
     expect(ticks.length).toBeGreaterThan(2);
     expect(new Set(ticks).size).toBe(ticks.length);
-    const unit = textPosition(svg, 'bytes');
+    const unit = textPosition(svg, 'B');
     for (const label of ticks) {
       expect(textPosition(svg, label).x - measure(label, 14)).toBeGreaterThan(unit.x + 6);
     }

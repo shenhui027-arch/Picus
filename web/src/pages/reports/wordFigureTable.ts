@@ -1,5 +1,6 @@
 import { resolveChartKind } from './blocks/coverBlocks';
-import { blockQuality, editableChart } from './exportPlan';
+import { blockQuality } from './exportPlan';
+import { chartSliceLabel } from './deckChartData';
 import { cleanSeriesLabel, formatExportInstant } from './format';
 import { formatDocMetric, type createReportTranslator } from './reportDoc';
 import type { ChartBlockData, ResolvedBlock, TopologyBlockData } from './types';
@@ -7,10 +8,7 @@ import { buildStyledTable, type DocxFileChild, type DocxModule, INK_70 } from '.
 
 type Translator = ReturnType<typeof createReportTranslator>;
 
-export function wordSliceLabel(lookup: Translator['lookup'], key?: string, label?: string) {
-  const inspection = key && ['pass', 'warn', 'fail', 'nodata'].includes(key) ? lookup('pages.inspection.' + key) : undefined;
-  return inspection || (key && lookup('table.values.' + key)) || label || '—';
-}
+export { chartSliceLabel as wordSliceLabel } from './deckChartData';
 
 // The Word table uses only the visible dimensions of the projected chart.
 // Never flatten an arbitrary payload or expose lookup keys, tag maps or URLs.
@@ -44,18 +42,8 @@ function chartTable(block: ResolvedBlock, t: Translator, zone: string) {
   if (block.type !== 'chart' && block.type !== 'sparkline') return;
   const chart = block.data as ChartBlockData;
   const time = chart.time_x === false ? '#' : tr('chart.table.time') + ' (' + zone + ')';
-  const office = editableChart(block, zone);
-  if (office) {
-    const bar = office.kind === 'bar';
-    return sheet(bar ? [category, reading] : [series, time, reading], office.data.flatMap((s, i) =>
-      s.values.map((v, j) => [
-        ...(bar ? [] : [seriesName(s.name, office.unit, i)]),
-        text(s.labels[j]), value(v, office.unit),
-      ])));
-  }
-
-  // Uneven timestamps, gaps, mixed axes and ordinal sparklines cannot be
-  // represented by an Office worksheet. Keep each original point in order.
+  // Use source rows directly. A grouped PowerPoint worksheet pivots them
+  // by series, which would drop the series label or reorder Word evidence.
   switch (resolveChartKind(block, chart)) {
     case 'line':
     case 'area':
@@ -76,7 +64,7 @@ function chartTable(block: ResolvedBlock, t: Translator, zone: string) {
     case 'pie':
     case 'donut':
       return sheet([category, reading], (chart.slices ?? []).map(s =>
-        [wordSliceLabel(lookup, s.key, text(s.label)), value(s.value, s.unit || chart.unit)]));
+        [chartSliceLabel(lookup, s.key, text(s.label)), value(s.value, s.unit || chart.unit)]));
     case 'sankey':
       return sheet([from, to, reading], (chart.links ?? []).map(link =>
         [text(link.from), text(link.to), value(link.value, chart.unit)]));

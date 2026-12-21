@@ -3,7 +3,7 @@ import PptxGenJS from 'pptxgenjs';
 import { describe, expect, it } from 'vitest';
 import { getExportChartTheme } from '../../ui/chart/exportTheme';
 import { addOfficeChart, canShareChart, splitOfficeChart } from './deckCharts';
-import type { OfficeChart } from './exportPlan';
+import { editableChart, type OfficeChart } from './exportPlan';
 import { REPORT_PALETTE } from './layoutTokens';
 
 const colors = [...REPORT_PALETTE.series, REPORT_PALETTE.text, REPORT_PALETTE.muted].map(c => c.slice(1));
@@ -30,7 +30,91 @@ async function encode(parts: OfficeChart[], theme: 'light' | 'dark' = 'light') {
   };
 }
 
+const project = (data: object) => editableChart({
+  key: 'volume', title: 'Volume', type: 'chart', width: 'full', state: 'ok', data,
+}, 'UTC', key => key === 'pages.inspection.pass' ? 'Passed' : undefined)!;
+
 describe('native PowerPoint charts', () => {
+  it('embeds native area, grouped column, stacked bar and XY charts with all series and the original worksheet values', async () => {
+    const categories = ['edge', 'worker'].flatMap((label, i) => [
+      { label, series: 'served', value: i ? 0 : 31.401 },
+      { label, series: 'rejected', value: i ? 11 : 0.1 + 0.2, semantic: 'error' },
+    ]);
+    const area = project({ kind: 'area', unit: 'ms', series: [{ label: 'delay', points: [[0, 11], [1000, 12.001]] }] });
+    const vertical = project({ kind: 'bar', orientation: 'vertical', categories });
+    const stacked = project({ kind: 'stacked_bar', orientation: 'horizontal', categories });
+    const scatter = project({ kind: 'scatter', unit: 'ms', points: [
+      { series: 'one', x: -1.25, y: 3 }, { series: 'one', x: 0, y: 0 },
+      { series: 'two', x: -1.25, y: 5 }, { series: 'two', x: 0, y: 6.25 },
+    ] });
+    const source = [area, vertical, stacked, scatter];
+    const before = structuredClone(source);
+    const { charts, sheets, books } = await encode(source, 'dark');
+    expect(source).toEqual(before);
+    expect(charts[0]).toContain('<c:areaChart>');
+    expect(charts[0]).toContain('<c:v>12.001</c:v>');
+    expect(charts[0]).toContain('<a:alpha val="58000"/>');
+    expect(charts[1]).toContain('<c:barDir val="col"/>');
+    expect(charts[1]).toContain('<c:grouping val="clustered"/>');
+    expect(charts[2]).toContain('<c:barDir val="bar"/>');
+    expect(charts[2]).toContain('<c:grouping val="stacked"/>');
+    expect(charts[2]).toContain('<c:overlap val="100"/>');
+    for (const i of [1, 2]) {
+      expect(charts[i].match(/<c:ser>/g)).toHaveLength(2);
+      expect(charts[i]).toContain('<c:legend>');
+      expect(charts[i]).toContain(getExportChartTheme('dark').danger.slice(1).toUpperCase());
+      expect(charts[i]).toContain('<c:v>0.30000000000000004</c:v>');
+      expect(sheets[i]).toContain('<c r="C2"><v>0.30000000000000004</v></c>');
+      expect(sheets[i]).toContain('<c r="B3"><v>0</v></c>');
+      expect(books[i]).toContain('>rejected<');
+    }
+    expect(charts[3]).toContain('<c:scatterChart>');
+    expect(charts[3].match(/<c:xVal>/g)).toHaveLength(2);
+    expect(charts[3]).toContain('<a:ln><a:noFill/></a:ln>');
+    expect(charts[3]).toContain('Sheet1!$A$2:$A$3');
+    expect(charts[3]).toContain('Sheet1!$C$2:$C$3');
+    expect(sheets[3]).toContain('<c r="A2"><v>-1.25</v></c>');
+    expect(sheets[3]).toContain('<c r="B3"><v>0</v></c>');
+    expect(sheets[3]).toContain('<c r="C3"><v>6.25</v></c>');
+  });
+
+  it('keeps all pie and donut slices in one chart, with localized, editable keys even when the measure is zero', async () => {
+    const slices = [{ key: 'pass', label: 'pass', value: 41 }, { label: 'B & C', value: 0 }, { label: 'Other', value: 1.75 }];
+    const parts = ['pie', 'donut'].flatMap(kind => splitOfficeChart(project({ kind, slices, unit: 'ms' })));
+    const { charts, slides, sheets, books } = await encode(parts);
+    expect(charts).toHaveLength(2);
+    expect(charts[0]).toContain('<c:pieChart>');
+    expect(charts[1]).toContain('<c:doughnutChart>');
+    expect(charts[1]).toContain('<c:holeSize val="64"/>');
+    for (const [i, xml] of charts.entries()) {
+      expect(xml.match(/<c:dPt>/g)).toHaveLength(3);
+      expect(xml).toContain(getExportChartTheme('light').ok.slice(1).toUpperCase());
+      expect(xml).toContain('Sheet1!$B$2:$B$4');
+      expect(books[i]).toContain('>Passed<');
+      expect(books[i]).toContain('>B &amp; C<');
+      expect(sheets[i]).toContain('<c r="B3"><v>0</v></c>');
+      expect(slides[i]).toContain('>0 ms<');
+      expect(slides[i]).toContain('>1.75 ms<');
+      expect(slides[i]).not.toContain('<p:pic>');
+    }
+  });
+
+  it('preserves series and uses separate positive and negative totals for every page of a dense stack', () => {
+    const categories = Array.from({ length: 22 }, (_, i) => [22, 18, -16, -12].map((value, j) => ({
+      label: 'node-' + i, series: 'queue-' + j, value: i === 0 ? value : value / 2,
+    }))).flat();
+    const parts = splitOfficeChart(project({ kind: 'stacked_bar', orientation: 'vertical', categories }));
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(part.data).toHaveLength(4);
+      expect(part.axis).toEqual(parts[0].axis);
+      expect(part.axis!.max).toBeGreaterThanOrEqual(40);
+      expect(part.axis!.min).toBeLessThanOrEqual(-28);
+      expect(part.horizontal).toBe(false);
+    }
+    expect(parts.flatMap(c => c.data[0].labels)).toEqual([...new Set(categories.map(c => c.label))]);
+  });
+
   it('preserves every category, value and unit in source order, with one common scale and a label on every bar', async () => {
     const labels = Array.from({ length: 22 }, (_, i) => 'checkout-service-production-east-02-pod-' + i);
     const chart = bar(labels);
