@@ -29,9 +29,11 @@ export type TrendAttachment = ({ page: PageSelectionRef['page'] } | ReportSelect
   detail: string;
 }
 
-export type DockPrompt = { seq: number; text: string } | { seq: number; trends: TrendAttachment[] };
+type TrendPrompt = { seq: number; trends: TrendAttachment[]; onAccepted?: () => void };
+export type DockPrompt = { seq: number; text: string } | TrendPrompt;
 
 interface DockState {
+  session: number;
   open: boolean;
   /** The object a message would carry: the one a quick question named, else the page's; null once removed. */
   subject: PageSubject | null;
@@ -84,23 +86,30 @@ let prompt: DockState['prompt'] = null;
 let seq = 0;
 let shownKey = '';
 let conversation = storedConversation();
-let snapshot: DockState = { open, subject: null, prompt, conversation };
+let session = 0;
+const waiting: TrendPrompt[] = [];
+let snapshot: DockState = { session, open, subject: null, prompt, conversation };
 const listeners = new Set<() => void>();
 
 function publish() {
   const candidate = asked ?? registered[registered.length - 1] ?? null;
   const entry = candidate && candidate.key !== dismissed ? candidate : null;
   const subject = entry?.subject ?? null;
-  const same = snapshot.open === open && snapshot.prompt === prompt && snapshot.conversation === conversation && shownKey === (entry?.key ?? '')
+  const same = snapshot.session === session && snapshot.open === open && snapshot.prompt === prompt && snapshot.conversation === conversation && shownKey === (entry?.key ?? '')
     && snapshot.subject?.name === subject?.name && snapshot.subject?.range?.from === subject?.range?.from && snapshot.subject?.range?.to === subject?.range?.to;
   if (same) return;
   shownKey = entry?.key ?? '';
-  snapshot = { open, subject, prompt, conversation };
+  snapshot = { session, open, subject, prompt, conversation };
   listeners.forEach(listener => listener());
 }
 
-function setConversation(id: string | undefined) {
+function discardTransfers() {
+  waiting.length = 0;
   if (prompt && 'trends' in prompt) prompt = null;
+}
+
+function setConversation(id: string | undefined) {
+  discardTransfers();
   conversation = id;
   try {
     if (id === undefined) sessionStorage.removeItem(dockStorageKey);
@@ -118,7 +127,7 @@ function subscribe(listener: () => void) {
 
 /** The drawer's state; for the shell. */
 export function useAssistantDock(): DockState {
-  return useSyncExternalStore(subscribe, () => snapshot);
+  return useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
 }
 
 // Freeze the actual page subject when the gesture completes, before polling, navigation or a
@@ -140,12 +149,12 @@ export const assistantDock = {
     publish();
   },
   close() {
-    if (prompt && 'trends' in prompt) prompt = null;
+    discardTransfers();
     open = false;
     publish();
   },
   toggle() {
-    if (open && prompt && 'trends' in prompt) prompt = null;
+    if (open) discardTransfers();
     open = !open;
     publish();
   },
@@ -163,12 +172,12 @@ export const assistantDock = {
   },
   /** Opens a conversation in the drawer (undefined: a blank new one); kept for the tab. */
   setConversation,
-  /** Discard the one-shot handoff once its conversation has taken it, including on remount. */
-  takeTrends(request: DockPrompt, id: string | undefined) {
-    if (prompt !== request || id !== conversation || !('trends' in request)) return;
-    prompt = null;
+  /** Only a committed draft owns a batch. Closing or switching away leaves the page selection intact. */
+  finishTrends(request: TrendPrompt, id: string | undefined, accepted: boolean) {
+    if (!open || prompt !== request || id !== conversation) return;
+    prompt = waiting.shift() ?? null;
     publish();
-    return request.trends;
+    if (accepted) request.onAccepted?.();
   },
   /** A conversation was deleted: the drawer lets go of it if it holds it. */
   forgetConversation(id: string) {
@@ -176,7 +185,9 @@ export const assistantDock = {
   },
   /** Signing out: the next person starts with a closed drawer and no conversation in it. What pages declare stays theirs to undo. */
   reset() {
+    session++;
     open = false;
+    registered = [];
     asked = null;
     dismissed = '';
     prompt = null;
@@ -193,21 +204,26 @@ export function askAssistant(options: { subject?: PageSubject; question?: string
     asked = entryOf(options.subject);
     dismissed = '';
   }
-  if (options.question) prompt = { seq: ++seq, text: options.question };
+  if (options.question) {
+    discardTransfers();
+    prompt = { seq: ++seq, text: options.question };
+  }
   open = true;
   publish();
 }
 
 /** Queue only explicit chart selections, including clicks made while the drawer chunk is loading. */
-export function askAboutTrends(items: TrendAttachment[]) {
+export function askAboutTrends(items: TrendAttachment[], onAccepted?: () => void) {
   if (!items.length) return;
-  const pending = new Map(prompt && 'trends' in prompt ? prompt.trends.map(item => [item.key, item]) : []);
+  const pending = new Map<string, TrendAttachment>();
   for (const item of items) {
     pending.set(item.key, { ...item });
     if (pending.size > maxFollowups) break; // Keep one extra so the composer can signal overflow.
   }
   asked = null;
-  prompt = { seq: ++seq, trends: [...pending.values()] };
+  const request = { seq: ++seq, trends: [...pending.values()], onAccepted };
+  if (prompt && 'trends' in prompt) waiting.push(request);
+  else prompt = request;
   open = true;
   publish();
 }
