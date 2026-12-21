@@ -225,7 +225,11 @@ func (m Message) contextPrefix(fallback *pageContext) string {
 			// The selected text is already in the masked data. Never echo the
 			// original quote a second time in the metadata sent to the model.
 			items[i].Ref.Quote = nil
-			hasPage = hasPage || items[i].Ref.Page != nil
+			if items[i].Ref.Page != nil {
+				hasPage = true
+				// Keep the trust discriminator. The masked data already includes all page metadata.
+				items[i].Ref.Page = nil
+			}
 		}
 		refs = items
 	} else if m.Selection != nil && len(m.selectedData) > 0 {
