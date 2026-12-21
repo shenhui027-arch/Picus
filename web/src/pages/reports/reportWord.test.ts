@@ -1,6 +1,6 @@
 import { REPORT_PALETTE } from './layoutTokens';
 import { describe, expect, it, vi } from 'vitest';
-import { buildReportDoc } from './reportDoc';
+import { buildReportDoc, buildVersionExportDoc, createReportTranslator } from './reportDoc';
 import { buildReportDocx, readPngDimensions } from './reportWord';
 import type { PageSnapshot } from './types';
 
@@ -310,6 +310,85 @@ describe('reportWord', () => {
     for (const text of ['序列', '当前', '峰值', '均值', '165 ms', '3.42 s', '1.22 s']) {
       expect(documentXml).toContain(text);
     }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'])('keeps native Word rows for unavailable figures with visible measurements only (%s)', async language => {
+    const start = Date.parse('2026-12-10T00:00:15Z');
+    const snapshot: PageSnapshot = {
+      timezone: 'Asia/Taipei', header: { title: 'Checkout' },
+      sources: [{ ref: 'E7', kind: 'query_promql', min_role: 'viewer', meta: { query: 'PRIVATE_QUERY' } }],
+      blocks: [
+        { type: 'chart', key: 'regular', width: 'full', state: 'ok', refs: ['E7'], data: {
+          kind: 'line', unit: 'ms', explore_url: 'PRIVATE_URL', query: 'PRIVATE_QUERY', series: [
+            { label: 'P99', labels: { host: 'PRIVATE_HOST' }, points: [[start, 380], [start + 60000, 158]] },
+          ],
+        } },
+        { type: 'chart', key: 'bars', width: 'full', state: 'ok', refs: ['E7'], data: {
+          kind: 'bar', unit: 'req/s', categories: [{ label: 'East', value: 85.75 }, { label: 'West', value: 56.125, key: 'PRIVATE_KEY' }],
+        } },
+        { type: 'chart', key: 'sparse', width: 'full', state: 'ok', truncated: true, data: {
+          kind: 'area', series: [{ label: 'P95', unit: 'ms', points: [[start, 0], [start + 18125, null], [start + 190000, 41.9]] }],
+        } },
+        { type: 'sparkline', key: 'ordinal', width: 'full', state: 'ok', data: {
+          time_x: false, series: [{ label: 'Ratio', unit: 'ratio', points: [[0, 0.3207], [1, 0]] }],
+        } },
+        { type: 'chart', key: 'missing', width: 'full', state: 'missing', data: {
+          kind: 'bar', categories: [{ label: 'PRIVATE_HISTORICAL', value: 899 }] },
+        },
+      ],
+    };
+    const doc = buildVersionExportDoc({ id: 7, version: 2, language, status: 'published', snapshot, partial: true,
+      timezone: 'America/Los_Angeles', exported_at: '2026-12-10T00:06:15Z' }, language, undefined, 'UTC', 'docx');
+    const blob = await buildReportDocx(doc, {
+      language, timezone: 'America/Los_Angeles',
+      renderFigure: async key => {
+        if (key === 'bars') throw new Error('PRIVATE_TOOL_ARGUMENTS');
+        if (key === 'sparse') return {
+          png: new Blob(['PRIVATE_NOT_AN_IMAGE']),
+          legend: [{ name: 'PRIVATE_LEGEND', last: '999', peak: '999', avg: '999' }],
+        };
+        return null;
+      },
+    });
+    const entries = await unpackDocxEntries(blob);
+    const xml = new TextDecoder().decode(entries.get('word/document.xml'));
+    const { tr } = createReportTranslator(language);
+    const rows = [...xml.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)].map(row =>
+      [...row[1].matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/g)].map(cell => cell[1]));
+    expect(rows).toContainEqual(['P99', '2026-12-10 08:01:15', '158 ms']);
+    expect(rows).toContainEqual(['West', '56.125 req/s']);
+    expect(rows).toContainEqual(['P95', '2026-12-10 08:00:33.125', tr('blocks.missingShort')]);
+    expect(rows).toContainEqual(['P95', '2026-12-10 08:00:15', '0 ms']);
+    expect(rows).toContainEqual(['P95', '2026-12-10 08:03:25', '41.9 ms']);
+    expect(rows).toContainEqual(['Ratio', '1', '32.07%']);
+    expect(rows).toContainEqual(['Ratio', '2', '0.00%']);
+    for (const key of ['export.imageMissing', 'blocks.truncated', 'export.partialData', 'blocks.missingData']) expect(xml).toContain(tr(key));
+    expect(xml.match(/PRIVATE_\w+|America\/Los_Angeles/g)).toBeNull();
+    expect(rows.flat().some(cell => cell.includes('1970-01-01'))).toBe(false);
+    expect([...entries.keys()].some(key => key.startsWith('word/media/'))).toBe(false);
+  });
+
+  it('uses the active chart dimensions and omits private fields from non-native figure tables', async () => {
+    const raw = [
+      { kind: 'stacked_bar', categories: [{ label: 'Checkout', series: 'APAC', value: 10.25, unit: 'req/s' }] },
+      { kind: 'donut', slices: [{ label: 'Payment', value: 3.25 }, { key: 'PRIVATE_LOOKUP_KEY', value: 6.75 }] },
+      { kind: 'sankey', links: [{ from: 'Gateway', to: 'Inventory', value: 7.125, raw: 'PRIVATE_LINK' }] },
+      { kind: 'heatmap', time_x: true, points: [{ x: Date.parse('2026-12-10T00:00:17Z'), y: '50–100', value: 8 }] },
+      { kind: 'scatter', unit: 'ms', points: [{ label: 'Batch', x: 2.25, y: 9.125 }] },
+      { kind: 'gauge', unit: 'ratio', field: { state: 'ok', value: 0.0375, original_value: 'PRIVATE_ORIGINAL' },
+        threshold: { state: 'ok', value: 0.01 }, categories: [{ label: 'PRIVATE_UNUSED', value: 2 }] },
+    ];
+    const doc = buildReportDoc({
+      header: { title: 'Review' }, sources: [], timezone: 'UTC',
+      blocks: raw.map((data, i) => ({ key: 'chart-' + i, type: 'chart', state: 'ok', width: 'full', data })),
+    }, 'general-analysis', 'en', 'UTC');
+    const blob = await buildReportDocx(doc, { language: 'en', renderFigure: async () => null });
+    const xml = new TextDecoder().decode((await unpackDocxEntries(blob)).get('word/document.xml'));
+    const tables = [...xml.matchAll(/<w:tbl>([\s\S]*?)<\/w:tbl>/g)].map(match => match[1]).join('');
+    const cells = [...tables.matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/g)].map(match => match[1]);
+    for (const text of ['Checkout', 'APAC', '10.25 req/s', 'Payment', '3.25', '6.75', 'Gateway', 'Inventory', '7.125',
+      '2026-12-10 00:00:17', '50–100', '8', 'Batch', '2.25', '9.125 ms', '3.75%', '1.00%']) expect(cells, text).toContain(text);
+    expect(xml.match(/PRIVATE_\w+/g)).toBeNull();
   });
 
   it('produces English .docx cleanly without Chinese text when renderFigure returns null', async () => {
