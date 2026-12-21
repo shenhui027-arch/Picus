@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, GitCompareArrows, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import { TraceComparePanel } from './TraceComparePanel';
 import { TraceListEmpty } from './TraceListEmpty';
 import { TraceDetailPanel } from './TraceDetail';
 import { TraceOverview } from './TraceOverview';
+import { tracePoint, useTraceSelection } from './traceSelection';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, traceSearchSizes, type TraceSummary } from './tracesApi';
 
 type TraceSort = 'priority' | 'slowest' | 'newest';
@@ -616,6 +617,8 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
   timeZone: string | undefined;
 }) {
   const { t } = useTranslation('telemetry');
+  const pick = useTraceSelection();
+  const picked = useMemo(() => new Set(pick.items.map(item => item.key)), [pick.items]);
   // The trace under the pointer, in the list or in the overview: each lights the other's mark.
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -635,7 +638,7 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
   }, [onSelect]);
 
   return (
-      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:overflow-y-auto md:px-7">
+      <div inert={open} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-4 md:px-7 [body:has([data-chart-actions])_&]:pb-20">
         {!listAlone && (
           <div className="min-w-0 shrink-0">
             {isPending ? (
@@ -707,12 +710,25 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
                   const isBase = compareBaseline?.trace_id === trace.trace_id;
                   const called = (trace.services ?? []).filter(name => name !== trace.root_service);
                   const root = trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : t('traces.list.rootPending');
+                  const canPick = pick.enabled && !!trace.trace_id;
+                  const checked = picked.has(trace.trace_id);
+                  const toggle = () => {
+                    if (!refreshing) pick.select(tracePoint(trace, t('traces.title'), timeZone), true);
+                  };
                   const rowHandlers = {
-                    onClick: () => handleSelect(trace.trace_id),
+                    onClick: (event: MouseEvent) => {
+                      if (event.shiftKey && canPick) toggle();
+                      else handleSelect(trace.trace_id);
+                    },
+                    onContextMenu: (event: MouseEvent) => {
+                      if (!event.altKey || !checked) return;
+                      event.preventDefault();
+                      toggle();
+                    },
                     onMouseEnter: () => setHoveredId(trace.trace_id),
                     onMouseLeave: () => setHoveredId(null),
                   };
-                  const state = `${selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
+                  const state = `${checked ? 'bg-accent-soft' : selected ? 'bg-selected' : hoveredId === trace.trace_id ? 'bg-panel-2/70' : ''} ${isBase ? 'ring-1 ring-inset ring-accent-fg' : ''}`;
                   const compare = (
                     <Tooltip content={compareBaseline ? t('traces.compare.withThis') : t('traces.compare.pickFirst')}>
                       <button
@@ -745,12 +761,19 @@ const TraceBrowseBody = memo(function TraceBrowseBody({
                       <div {...rowHandlers} className={`motion-fast group relative grid min-h-9 cursor-pointer items-center gap-x-4 px-4 py-1.5 transition-colors hover:bg-panel-2/70 ${wideCols} ${state}`}>
                         <span className="hidden text-[11px] tabular-nums text-dim md:block">{formatTime(trace.start, timeZone, 'time')}</span>
                         <span className="flex min-w-0 items-center gap-2">
-                          <Tooltip content={root}>
+                          {canPick && <label className="-m-1 flex size-6 shrink-0 cursor-pointer items-center justify-center" onClick={event => event.stopPropagation()}>
+                            <input type="checkbox" checked={checked} disabled={refreshing} onChange={toggle}
+                              aria-label={`${t('traces.title')} · ${trace.trace_id}`}
+                              className="size-4 cursor-pointer accent-accent-fg disabled:cursor-default" />
+                          </label>}
+                          <Tooltip content={canPick ? <>{root}<br />{t('traces.overview.pickPoint')}</> : root}>
                             <button
                               type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                handleSelect(trace.trace_id);
+                              aria-keyshortcuts={canPick ? 'Shift+Enter Shift+Space' : undefined}
+                              onKeyDown={event => {
+                                if (!canPick || !event.shiftKey || (event.key !== 'Enter' && event.key !== ' ')) return;
+                                event.preventDefault();
+                                if (!event.repeat) toggle();
                               }}
                               className="min-w-0 truncate text-left font-mono text-xs font-semibold text-fg transition-colors hover:text-accent-fg"
                             >

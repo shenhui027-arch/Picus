@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
 import { ChartWorkspace } from '../ui/chart/ChartWorkspace';
-import { useAssistantDock } from '../lib/assistantDock';
+import { assistantDock, useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { useConversations } from '../pages/assistant/conversationsQuery';
 import { paneFold } from '../pages/assistant/paneFold';
@@ -645,7 +645,16 @@ export function AppShell({ user }: { user: User }) {
   };
   const showPasswordBanner = Boolean(user.initial_password && !passwordNoticeDismissed);
   const showPasswordDot = Boolean(user.initial_password && passwordNoticeDismissed);
-  // Key by top-level module segment so sub-route transitions keep shared layouts and ChartWorkspace mounted.
+  const { session } = useAssistantDock();
+  const account = useRef(user.id);
+  const changedAccount = account.current !== user.id;
+  useLayoutEffect(() => {
+    if (account.current === user.id) return;
+    account.current = user.id;
+    assistantDock.reset();
+  }, [user.id]);
+  const workspaceKey = `${user.id}:${session}`;
+  // Only the page animation and route content remount when the top-level module changes.
   const routeKey = topRouteKey(pathname);
   const resetKey = `${pathname}${search}`;
   const previousPath = useRef(pathname);
@@ -714,18 +723,18 @@ export function AppShell({ user }: { user: User }) {
         )}
         {/* Keep the desktop gutter stable so scrolling and non-scrolling pages share one content width. */}
         <main ref={content} className={reportDetail ? 'app-page-stage min-w-0 flex-1' : 'app-page-stage ui-scroll min-h-0 min-w-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable]'}>
-          <div
-            key={routeKey}
-            data-vt-nav={suppressEnter ? '' : undefined}
-            className={`${suppressEnter ? '' : 'page-enter '}${reportDetail ? 'print:animate-none' : 'h-full'}`}
-          >
-            <ErrorBoundary resetKey={resetKey}>
-              <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>
-            </ErrorBoundary>
-          </div>
+          <ChartWorkspace key={workspaceKey} scope={pathname}>
+            <div
+              key={routeKey}
+              data-vt-nav={suppressEnter ? '' : undefined}
+              className={`${suppressEnter ? '' : 'page-enter '}${reportDetail ? 'print:animate-none' : 'h-full'}`}
+            >
+              <ErrorBoundary resetKey={resetKey}><Outlet /></ErrorBoundary>
+            </div>
+          </ChartWorkspace>
         </main>
       </div>
-      <AssistantDrawer documentScroll={reportDetail} />
+      {!changedAccount && <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} />}
       <CommandPalette user={user} />
     </div>
   );
