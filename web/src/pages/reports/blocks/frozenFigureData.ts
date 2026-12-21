@@ -4,7 +4,7 @@ import { diagramSchema, validDiagramLinks } from '../../../genui/diagramData';
 import { isObject } from '../../../genui/format';
 import type { DiagramProps, TimelineItem } from '../../../genui/host';
 import type { StepItem } from '../../../genui/layout';
-import { readOperation, type Operation } from '../../../genui/OperationFigure';
+import { readOperation, type Operation } from '../../../genui/OperationFigureData';
 import type { TableBlockData } from '../types';
 
 export type FrozenFigure =

@@ -44,10 +44,13 @@ export function StatView(props: {
   ) : tile;
 }
 
-export function KeyValueView(props: { componentId: string; items: { label: string; value: unknown }[] }) {
+export function KeyValueView(props: {
+  componentId: string; items: { label: string; value: unknown }[]; linkedRows?: ReadonlySet<number>;
+}) {
   const { t } = useTranslation('assistant');
   const target = useFigureRows(props.componentId, t('a2ui.figure.keyValue'), 'items', props.items.map((_, i) => i));
-  const linked = useLinkedRows(props.componentId);
+  const local = useLinkedRows(props.componentId);
+  const linked = props.linkedRows ?? local;
   return (
     <dl {...target.frame} className="m-0 grid grid-cols-[fit-content(65%)_minmax(0,1fr)] gap-x-4 divide-y divide-line picus-a2ui-card px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
       {props.items.map((item, index) => (
