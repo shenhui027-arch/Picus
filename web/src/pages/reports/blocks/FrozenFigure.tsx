@@ -12,6 +12,7 @@ import { useChartPick } from '../../../ui/chart/useChartPick';
 import type { ResolvedBlock } from '../types';
 import type { FrozenFigure } from './frozenFigureData';
 import { frozenFigureSelection } from './frozenFigureSelection';
+import { useReportLinks } from './LinkedReport';
 import { usePageRenderContext } from './RichText';
 
 const originals = new Map<string, string>();
@@ -23,7 +24,9 @@ function FrozenOperation({ op, id, timezone }: { op: Operation; id: string; time
   return <OperationFigure {...props} />;
 }
 
-function Display({ figure, id, timezone }: { figure: FrozenFigure; id: string; timezone?: string }) {
+function Display({ figure, id, timezone, linkedRows }: {
+  figure: FrozenFigure; id: string; timezone?: string; linkedRows?: ReadonlySet<number>;
+}) {
   switch (figure.component) {
     case 'Topology':
     case 'Diagram':
@@ -36,7 +39,7 @@ function Display({ figure, id, timezone }: { figure: FrozenFigure; id: string; t
     case 'Steps':
       return <StepsView componentId={id} items={figure.items} />;
     case 'KeyValue':
-      return <KeyValueView componentId={id} items={figure.items} />;
+      return <KeyValueView componentId={id} items={figure.items} linkedRows={linkedRows} />;
     case 'Stat':
       return <StatView componentId={id} label={figure.label} value={figure.value} unit={figure.unit} tone={figure.tone} />;
   }
@@ -50,6 +53,7 @@ export function FrozenFigureBlock({ block, figure, staticMode }: {
   const { reportId, version } = page.exportMeta ?? {};
   const timezone = page.timezone || page.exportMeta?.timezone;
   const pick = useChartPick('report:' + reportId + ':' + block.key + ':' + version);
+  const { rows: linkedRows } = useReportLinks(staticMode || page.staticMode ? undefined : block.key, pick.items);
   const nodeCount = 'nodes' in figure ? figure.nodes.length : 0;
   const label = block.title || (figure.component === 'OpsView' ? t('a2ui.ops.' + figure.operation.kind)
     : nodeCount ? t('a2ui.sketch') : figure.component === 'Stat' ? figure.label
@@ -63,7 +67,7 @@ export function FrozenFigureBlock({ block, figure, staticMode }: {
     <SourceContext.Provider value={source}>
       <A2uiReplyContext.Provider value={{ ...selection, timezone }}>
         <div className="picus-a2ui flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere] [&_.picus-a2ui-card]:border-0 [&_.picus-a2ui-card]:bg-transparent [&_.picus-a2ui-card]:p-0 [&_.picus-op]:border-0 [&_.picus-op]:p-0">
-          <Display figure={figure} id={block.key} timezone={timezone} />
+          <Display figure={figure} id={block.key} timezone={timezone} linkedRows={linkedRows} />
           {!nodeCount && figure.component !== 'OpsView' && <SourceNote componentId={block.key} />}
         </div>
       </A2uiReplyContext.Provider>
