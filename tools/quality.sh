@@ -8,16 +8,16 @@ quality_check() (
   ref_id=$(git rev-parse --verify --quiet --end-of-options "$ref^{commit}") || {
     status=$?
     [ "$status" -eq 1 ] || return "$status"
-    echo "WARN quality 基线 $ref 不可用，未比较代码增量。可用 PICUS_QUALITY_BASE 指定本地提交。"
-    return 0
+    echo "WARN quality 基线 $ref 不可用，改用 HEAD。可用 PICUS_QUALITY_BASE 指定本地提交。"
+    ref_id=$(git rev-parse --verify HEAD) || return 1
   }
   base=$ref_id
   if [ -z "${PICUS_QUALITY_BASE:-}" ]; then
     base=$(git merge-base "$ref_id" HEAD) || {
       status=$?
       [ "$status" -eq 1 ] || return "$status"
-      echo "WARN quality $ref 与 HEAD 找不到共同祖先，未比较代码增量。请检查浅克隆历史。"
-      return 0
+      echo "WARN quality $ref 与 HEAD 找不到共同祖先，改用 HEAD。请检查浅克隆历史。"
+      base=$(git rev-parse --verify HEAD) || return 1
     }
     ref='merge-base(master,HEAD)'
   fi
