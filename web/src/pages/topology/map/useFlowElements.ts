@@ -5,13 +5,16 @@ import { formatCompactRps } from '../format';
 import type { MapComponent, MapLink, MapStatus, MapView } from './api';
 import type { buildFlowLayout, FlowProjection } from './flowModel';
 import { cardHandles, linkMetricsText, type FlowCanvasEdge, type FlowCanvasNode } from './FlowNodes';
+import type { EdgeSelection } from './edgeSelection';
 import type { PathSelection } from './pathMode';
 import { edgeWidthByTraffic, flowEdgeStyle, STATUS_RANK } from './visual';
 
 export function useFlowElements({
+  edgeSelection,
   layoutPlan, rawCompByKey, projection, stableStructure, collapsedSystems, newKeys,
   showDeployDots, hosts, pathSelection, focusKey, hoveredNodeKey,
 }: {
+  edgeSelection?: EdgeSelection;
   layoutPlan: ReturnType<typeof buildFlowLayout>;
   rawCompByKey: ReadonlyMap<string, MapComponent>;
   projection: FlowProjection;
@@ -353,6 +356,7 @@ export function useFlowElements({
           onPath,
           label: metricLabel || undefined,
           errorLabel,
+          target: edgeSelection?.(agg.items),
           aggregateCount: agg.items.length > 1 ? agg.items.length : undefined,
         },
       };
@@ -368,7 +372,7 @@ export function useFlowElements({
     }
 
     return { baseEdges: edges, linkByEdgeId: byId, reveals };
-  }, [projection.visibleLinks, layoutPlan, pathSelection, focusKey, rawCompByKey, stableStructure.hubKeys]);
+  }, [edgeSelection, projection.visibleLinks, layoutPlan, pathSelection, focusKey, rawCompByKey, stableStructure.hubKeys]);
 
   // Only replace short stubs and add folded links touching the hovered card.
   const revealed = hoveredNodeKey !== undefined ? reveals.get(hoveredNodeKey) : undefined;
