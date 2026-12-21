@@ -8,7 +8,7 @@ import {
 } from './format';
 import { cleanReportConclusion, extractEvidenceRefText, investigationVerdictKey } from './labels';
 import { buildKpis, buildRecommendations, formatEvidenceFindingPure } from './reportDocFacts';
-import { buildReportSources } from './reportSources';
+import { buildReportSources, buildSourceLine } from './reportSources';
 import { buildDocSections, remainingCallout } from './reportDocSections';
 import type {
   CalloutBlockData,
@@ -108,7 +108,7 @@ export interface ReportKpi {
 export type ReportSectionItem =
   | { kind: 'figure'; figure: ReportFigure }
   | { kind: 'table'; table: ReportTable }
-  | { kind: 'block'; block: ResolvedBlock };
+  | { kind: 'block'; block: ResolvedBlock; source?: string };
 
 export interface ReportSection {
   navigationTitle?: string; // The report template's label spans all figures in this section.
@@ -397,6 +397,12 @@ export function buildReportDoc(
 
   // 3. Build numbered sections with continuous Figure N and Table N numbering.
   const { sections, metaFigures, metaTables } = buildDocSections(bodyBlocks, resolvedKey, sourceRefToEntry, t, tz);
+  // Retain the public citation for unnumbered blocks without exporting the source registry.
+  for (const section of sections) for (const item of section.items ?? []) {
+    if (item.kind === 'block' && item.block.refs?.length) {
+      item.source = buildSourceLine(item.block.refs, sourceRefToEntry, t, tz);
+    }
+  }
 
   // 4. Cover fields.
   const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
