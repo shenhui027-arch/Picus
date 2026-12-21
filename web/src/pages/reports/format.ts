@@ -226,6 +226,17 @@ export function formatAbsDateTime(input: string | number | Date | undefined, tz 
   return p ? `${p.date} ${p.time}` : '';
 }
 
+// Do not collapse adjacent samples or a short observation window to the same minute.
+export function formatExportInstant(input: string | number | Date | undefined, tz: string): string {
+  const minute = formatAbsDateTime(input, tz);
+  if (!minute || input === undefined) return '';
+  const date = input instanceof Date ? input : new Date(input);
+  const second = date.getUTCSeconds();
+  const ms = date.getUTCMilliseconds();
+  if (!second && !ms) return minute;
+  return minute + ':' + String(second).padStart(2, '0') + (ms ? '.' + String(ms).padStart(3, '0') : '');
+}
+
 export function referenceTopologyLabel(
   block: ResolvedBlock,
   sourceMeta: (ref: string) => SnapshotSource['meta'],

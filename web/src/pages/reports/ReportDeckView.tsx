@@ -383,6 +383,7 @@ function DeckFigureCanvas({
 
   return (
     <div data-figure-key={block.key} className={cx('report-deck-figure-canvas', hideLegend && 'is-legend-hidden')}>
+      {fig.svg && <div className="report-ssr-chart report-frozen-figure" role="img" aria-label={fig.caption} dangerouslySetInnerHTML={{ __html: fig.svg.svg }} />}
       {block.type === 'chart' && chartData && (
         <ChartBlock
           data={chartData}
@@ -633,7 +634,6 @@ function DeckActionListTable({ data }: { data: ActionListBlockData }) {
                 </td>
                 <td>
                   <div className="report-deck-action-cell-title">{item.title}</div>
-                  {item.command && <code className="report-deck-query">{item.command}</code>}
                 </td>
               </tr>
             );
@@ -707,12 +707,11 @@ function DeckBlockBody({
   return null;
 }
 
-/** One appendix as a table. Columns no row fills (window, query) are left out. */
+/** One appendix as a table. Empty window columns are left out. */
 function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; items: ReportAppendix['items'] }) {
   const { t } = useTranslation('reports');
   if (appendix.letter === 'A') {
     const showWindow = items.some(item => Boolean(item.window));
-    const showQuery = items.some(item => Boolean(item.query));
     return (
       <table className="report-deck-table report-deck-appendix-table">
         <thead>
@@ -720,7 +719,6 @@ function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; item
             <th className="report-deck-id-col">{t('doc.appendix.colId')}</th>
             <th>{t('doc.appendix.colSource')}</th>
             {showWindow && <th className="report-deck-window-col">{t('doc.appendix.colWindow')}</th>}
-            {showQuery && <th>{t('doc.appendix.colQuery')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -734,15 +732,6 @@ function DeckAppendixTable({ appendix, items }: { appendix: ReportAppendix; item
                 )}
               </td>
               {showWindow && <td className="report-deck-window-col">{item.window || '—'}</td>}
-              {showQuery && (
-                <td>
-                  {item.query ? (
-                    <code className="report-deck-query">{item.query}</code>
-                  ) : (
-                    <span className="report-deck-muted">—</span>
-                  )}
-                </td>
-              )}
             </tr>
           ))}
         </tbody>
@@ -780,7 +769,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
   const { t } = useTranslation('reports');
   const parentCtx = usePageRenderContext();
   const siteTz = useTimezone();
-  const effectiveTz = resolveExportTimezone(parentCtx.timezone, deck.timezone, siteTz);
+  const effectiveTz = resolveExportTimezone(deck.timezone, parentCtx.timezone, siteTz);
 
   const staticCtx = useMemo(
     () => ({
@@ -1422,9 +1411,7 @@ export function ReportDeckView({ deck }: { deck: Deck }) {
               footer={deck.footer}
             >
               <div className="report-deck-appendix-body">
-                {page.appendix.letter === 'A' && page.items.some(item => item.query) && page.items.some(item => !item.query) && (
-                  <p className="report-deck-appendix-note">{t('doc.appendix.noQueryNote')}</p>
-                )}
+                {page.appendix.letter === 'A' && <p className="report-deck-appendix-note">{t('export.queryOmitted')}</p>}
                 <DeckAppendixTable appendix={page.appendix} items={page.items} />
                 {(page.more ?? []).map(part => (
                   <section key={part.appendix.letter} className="report-deck-appendix-part">

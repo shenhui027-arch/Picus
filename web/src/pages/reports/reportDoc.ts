@@ -1,38 +1,31 @@
-import { blockQuality } from './exportPlan';
+import { blockQuality, exportPlan, projectExportBlock, type ExportFormat } from './exportPlan';
 import {
   chartWindow,
   dateParts,
   evidenceBreakdown,
-  formatAbsDateTime,
-  referenceTopologyLabel,
+  formatExportInstant,
   resolveExportTimezone,
 } from './format';
 import { cleanReportConclusion, extractEvidenceRefText, investigationVerdictKey } from './labels';
-import { POSTMORTEM_TIMING_PICKS } from './blocks/postmortemTables';
+import { buildKpis, buildRecommendations, formatEvidenceFindingPure } from './reportDocFacts';
+import { buildReportSources } from './reportSources';
+import { buildDocSections } from './reportDocSections';
 import type {
-  ActionListBlockData,
   CalloutBlockData,
   ChartBlockData,
   ChecklistBlockData,
   EvidenceBlockData,
-  EvidenceRowData,
   KvBlockData,
   PageSnapshot,
-  RankingBlockData,
   ResolvedBlock,
-  ResolvedField,
-  SnapshotSource,
   StatsBlockData,
-  TopologyBlockData,
+  TableBlockData,
   VersionExport,
 } from './types';
 import {
-  type SectionSpec,
-  TEMPLATE_SECTIONS,
   type PageSnapshotExt,
   KNOWN_TEMPLATE_KEYS,
   createTranslator,
-  formatDurationSec,
   formatDocMetric,
   formatPeriodPair,
   localizeBlocksPure,
@@ -64,7 +57,8 @@ export interface ReportDoc {
 
 export interface ReportCover {
   kind: string; // report type label, e.g. 事件报告 / 健康日报
-  title: string; // the conclusion, compressed (≤ 30 chars)
+  title: string; // Short title for bounded slide and running-header slots.
+  fullTitle?: string;
   object: string; // what the report is about
   period?: { start: string; end: string };
   reportNo: string;
@@ -127,10 +121,11 @@ export interface ReportSection {
 }
 
 export interface ReportFigure {
+  svg?: { svg: string; width: number; height: number };
   number: number; // 图 N, numbered across the document
   caption: string; // assertive takeaway
   subcaption?: string; // object · metric · window
-  source: string; // "来源：Prometheus · 查询见附录 A-3"
+  source: string; // "来源：Prometheus · 来源见附录 A-3"
   block: ResolvedBlock; // the chart block to render
 }
 
@@ -144,10 +139,11 @@ export interface ReportTable {
 export interface ReportAppendix {
   letter: 'A' | 'B' | 'C' | 'D';
   title: string; // A 数据来源与口径 · B 证据清单 · C 局限与未确认项 · D 调查过程/修订记录
-  items: { id: string; title: string; body: string; query?: string; window?: string; refs?: string[] }[]; // id: "A-1"
+  items: { id: string; title: string; body: string; window?: string; refs?: string[] }[]; // id: "A-1"
 }
 
 export interface ReportMeta {
+  manifest?: ReturnType<typeof exportPlan>;
   header: string;
   footer: string;
   aiUnconfirmed: boolean;
@@ -155,10 +151,6 @@ export interface ReportMeta {
   timezone?: string;
   figures: { number: number; caption: string }[];
   tables: { number: number; caption: string }[];
-}
-
-function stripTrailingPunct(text: string): string {
-  return text.replace(/[。.;；!！]+$/g, '').trim();
 }
 
 function compressTitle(raw: string, maxChars: number): string {
@@ -181,146 +173,6 @@ function compressTitle(raw: string, maxChars: number): string {
   if (bestSentence >= 8) return clean.slice(0, bestSentence).trim();
   if (bestClause >= 8) return clean.slice(0, bestClause).trim();
   return `${clean.slice(0, maxChars - 1).trim()}…`;
-}
-
-function isFigureBlock(block: ResolvedBlock): boolean {
-  return block.type === 'chart' || block.type === 'sparkline' || block.type === 'topology';
-}
-
-function isTableBlock(block: ResolvedBlock): boolean {
-  if (block.type === 'table' || block.type === 'comparison') return true;
-  if (block.type === 'ranking') {
-    const items = ((block.data ?? {}) as RankingBlockData).items ?? [];
-    return items.length > 0;
-  }
-  return false;
-}
-
-function deriveFigureCaption(
-  block: ResolvedBlock,
-  t: ReturnType<typeof createTranslator>,
-  tz: string,
-): string {
-  if (block.takeaway) return stripTrailingPunct(block.takeaway);
-
-  if (block.type === 'topology') {
-    const topo = (block.data ?? {}) as TopologyBlockData;
-    const count = topo.nodes?.length ?? 0;
-    if (count > 0) return t.tr('doc.figure.topologyCaption', { count });
-  }
-
-  if (block.type === 'chart' || block.type === 'sparkline') {
-    const chart = (block.data ?? {}) as ChartBlockData;
-    if (chart.field && chart.field.state !== 'missing' && typeof chart.field.value === 'number') {
-      return t.tr('doc.figure.gaugeCaption', {
-        value: formatDocMetric(chart.field.value, chart.field.unit || chart.unit, t.isEn, '—', t.isTraditional),
-      });
-    }
-    if (chart.categories && chart.categories.length > 0) {
-      let best = chart.categories[0];
-      for (const c of chart.categories) {
-        if (c.value > best.value) best = c;
-      }
-      return t.tr('doc.figure.topCategoryCaption', {
-        name: best.label,
-        value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
-      });
-    }
-    if (chart.series && chart.series.length > 0) {
-      const s0 = chart.series.find(series => series.points.some(([, value]) => Number.isFinite(value)));
-      if (!s0) return block.title || t.tr('blocks.missingData');
-      const valid = s0.points.filter(
-        (pt): pt is [number, number] => typeof pt[0] === 'number' && typeof pt[1] === 'number' && Number.isFinite(pt[1]),
-      );
-      const name = s0.label || block.subject?.metric || block.title || t.tr('doc.figure.defaultCaption');
-      const unit = s0.unit || chart.unit;
-      if (valid.length > 0) {
-        let minPt = valid[0];
-        let maxPt = valid[0];
-        for (const pt of valid) {
-          if (pt[1] < minPt[1]) minPt = pt;
-          if (pt[1] > maxPt[1]) maxPt = pt;
-        }
-        if (valid.every(([, v]) => v === 0)) {
-          return t.tr('doc.figure.zeroCaption', { name });
-        }
-        const denom = Math.max(Math.abs(maxPt[1]), Math.abs(minPt[1]));
-        if (denom > 0 && (maxPt[1] - minPt[1]) / denom < 0.05) {
-          const range = `${formatDocMetric(minPt[1], unit, t.isEn, '—', t.isTraditional)}–${formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional)}`;
-          return t.tr('doc.figure.flatCaption', { name, range });
-        }
-        const valText = formatDocMetric(maxPt[1], unit, t.isEn, '—', t.isTraditional);
-        const timeText = formatAbsDateTime(maxPt[0], tz);
-        return timeText
-          ? t.tr('doc.figure.peakAtCaption', { name, value: valText, time: timeText })
-          : t.tr('doc.figure.peakCaption', { name, value: valText });
-      }
-    }
-  }
-
-  return block.title || t.tr('doc.figure.defaultCaption');
-}
-
-function buildFigureSubcaption(block: ResolvedBlock, tz: string): string | undefined {
-  const parts: string[] = [];
-  if (block.subject) {
-    if (block.subject.metric) parts.push(block.subject.metric);
-    if (block.subject.object) parts.push(block.subject.object);
-    const [start, end] = block.subject.window?.split(' – ') ?? [];
-    const window = formatPeriodPair(start, end, tz);
-    if (window) parts.push(`${window.start}–${window.end}`);
-  } else if (block.type === 'chart' || block.type === 'sparkline') {
-    const window = chartWindow((block.data as ChartBlockData | undefined)?.window);
-    if (window) {
-      const p = formatPeriodPair(new Date(window[0]).toISOString(), new Date(window[1]).toISOString(), tz);
-      if (p) parts.push(`${p.start}–${p.end}`);
-    }
-  }
-  return parts.length > 0 ? parts.join(' · ') : undefined;
-}
-
-function datasourceDisplayName(src: SnapshotSource, t: ReturnType<typeof createTranslator>): string {
-  const ds = src.meta?.datasource?.toLowerCase();
-  if (ds === 'prometheus') return t.tr('doc.appendix.datasources.prometheus');
-  if (ds === 'loki') return t.tr('doc.appendix.datasources.loki');
-  if (ds === 'tempo') return t.tr('doc.appendix.datasources.tempo');
-  if (ds === 'edge') return t.tr('doc.appendix.datasources.edge');
-  if (ds === 'platform') return t.tr('doc.appendix.datasources.platform');
-  if (src.meta?.datasource) return src.meta.datasource;
-  if (src.kind === 'query_promql') return t.tr('doc.appendix.datasources.prometheus');
-  if (src.kind.includes('log')) return t.tr('doc.appendix.datasources.loki');
-  if (src.kind.includes('trace')) return t.tr('doc.appendix.datasources.tempo');
-  if (src.kind === 'get_restarts') return t.tr('doc.appendix.datasources.edge');
-  return t.toolLabel(src.kind);
-}
-
-function buildSourceLine(
-  refs: string[] | undefined,
-  sourceMap: Map<string, { id: string; src: SnapshotSource }>,
-  t: ReturnType<typeof createTranslator>,
-  tz: string,
-): string {
-  const seenDs: string[] = [];
-  const appendixIds: string[] = [];
-  let stepSec: number | undefined;
-  for (const ref of refs ?? []) {
-    const entry = sourceMap.get(ref);
-    if (!entry) continue;
-    const ds = datasourceDisplayName(entry.src, t);
-    if (ds && !seenDs.includes(ds)) seenDs.push(ds);
-    if (!appendixIds.includes(entry.id)) appendixIds.push(entry.id);
-    if (!stepSec && entry.src.meta?.step_seconds) stepSec = entry.src.meta.step_seconds;
-  }
-  const sourceLabel = seenDs.length > 0 ? seenDs.join(' · ') : t.tr('table.values.unknown');
-  const parts: string[] = [t.tr('doc.figure.sourcePrefix', { source: sourceLabel })];
-  if (stepSec && stepSec > 0) {
-    parts.push(t.tr('doc.figure.stepNote', { step: formatDurationSec(stepSec, t.isEn) }));
-  }
-  parts.push(t.tr('doc.figure.timezoneNote', { tz }));
-  if (appendixIds.length > 0) {
-    parts.push(t.tr('doc.figure.appendixRef', { id: appendixIds.join(', ') }));
-  }
-  return parts.join(' · ');
 }
 
 function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string): string {
@@ -353,201 +205,6 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
   return `${prefix}-0001`;
 }
 
-function kpiToneFromField(item: ResolvedField): ReportKpi['tone'] {
-  if (item.state === 'missing' || item.value === null || item.value === undefined) return 'neutral';
-  if (item.pick === 'gap_count' || item.pick === 'gaps') {
-    return typeof item.value === 'number' && item.value > 0 ? 'warn' : 'ok';
-  }
-  if (item.pick === 'series.delta' && typeof item.value === 'number') {
-    if (item.value === 0) return 'neutral';
-    if (item.polarity === 'lower_better') return item.value > 0 ? 'bad' : 'ok';
-    if (item.polarity === 'higher_better') return item.value > 0 ? 'ok' : 'bad';
-  }
-  return 'neutral';
-}
-
-function buildKpis(
-  kpiBlocks: ResolvedBlock[],
-  t: ReturnType<typeof createTranslator>,
-): ReportKpi[] {
-  const kpis: ReportKpi[] = [];
-  for (const block of kpiBlocks) {
-    const items = ((block.data ?? {}) as StatsBlockData).items ?? [];
-    if (items.length === 0) continue;
-
-    // Single-series rollup stats block -> collapse into one KPI with peak & avg comparison.
-    const last = items.find(i => i.pick === 'series.last');
-    const rollup = items.some(i => i.pick === 'series.max' || i.pick === 'series.avg' || i.pick === 'series.delta');
-    if (last && rollup && !items.some(i => i.compare)) {
-      const peak = items.find(i => i.pick === 'series.max');
-      const avg = items.find(i => i.pick === 'series.avg');
-      const delta = items.find(i => i.pick === 'series.delta');
-      // The series is the subject; "latest" is only which point of it the number is.
-      const label = block.title || last.label || t.tr('blocks.defaultTitle.stats');
-      const missing = last.state === 'missing' || last.value === null || last.value === undefined;
-      const value = missing ? '—' : formatDocMetric(last.value, last.unit, t.isEn, '—', t.isTraditional);
-      let compare = t.tr('doc.kpi.compareNone');
-      if (missing) {
-        compare = t.tr('doc.kpi.compareMissing');
-      } else if (peak && avg && typeof peak.value === 'number' && typeof avg.value === 'number') {
-        compare = t.tr('doc.kpi.comparePeakAvg', {
-          peak: formatDocMetric(peak.value, peak.unit || last.unit, t.isEn, '—', t.isTraditional),
-          avg: formatDocMetric(avg.value, avg.unit || last.unit, t.isEn, '—', t.isTraditional),
-        });
-      } else if (delta && typeof delta.value === 'number') {
-        const sign = delta.value > 0 ? '+' : delta.value < 0 ? '' : '';
-        compare = t.tr('doc.kpi.compareChange', {
-          value: `${sign}${formatDocMetric(delta.value, delta.unit || last.unit, t.isEn, '—', t.isTraditional)}`,
-        });
-      }
-      kpis.push({ label, value, compare, tone: kpiToneFromField(delta ?? last) });
-      continue;
-    }
-
-    for (const item of items) {
-      if (kpis.length >= 4) break;
-      if (item.pick === 'metric_threshold' && items.some(i => (
-        i.pick === 'metric_peak' && i.compare?.kind === 'threshold' && i.compare.ref === item.ref &&
-        i.state !== 'missing' && i.value != null
-      ))) continue;
-      const missing = item.state === 'missing' || item.value === null || item.value === undefined;
-      const label = item.label || block.title || t.tr('blocks.defaultTitle.stats');
-      const value = missing ? '—' : POSTMORTEM_TIMING_PICKS.has(item.pick) && typeof item.value === 'number'
-        ? formatDurationSec(item.value, t.isEn, t.isTraditional)
-        : formatDocMetric(item.value, item.unit, t.isEn, '—', t.isTraditional);
-      let compare = t.tr('doc.kpi.compareNone');
-      let tone = kpiToneFromField(item);
-      if (missing) {
-        compare = POSTMORTEM_TIMING_PICKS.has(item.pick)
-          ? t.tr('pages.postmortem.noReliableTime')
-          : t.tr('doc.kpi.compareMissing');
-      } else if (item.compare) {
-        if (item.compare.kind === 'threshold') {
-          compare = t.tr('doc.kpi.compareThreshold', {
-            value: formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn, '—', t.isTraditional),
-          });
-        } else {
-          const cmpLabel = t.tr(
-            item.compare.label_key || `kpiCompare.${item.compare.kind}`,
-            undefined,
-            item.compare.kind,
-          );
-          compare = `${cmpLabel} ${formatDocMetric(item.compare.value, item.compare.unit || item.unit, t.isEn, '—', t.isTraditional)}`;
-        }
-        const resolvedTone = item.compare.tone;
-        if (
-          resolvedTone === 'ok' &&
-          item.polarity === 'lower_better' &&
-          typeof item.value === 'number' &&
-          item.value > 0 &&
-          item.compare.kind !== 'threshold' &&
-          item.compare.kind !== 'target'
-        ) {
-          tone = 'neutral';
-        } else {
-          tone = resolvedTone === 'bad' || resolvedTone === 'ok' || resolvedTone === 'warn' ? resolvedTone : 'neutral';
-        }
-      } else if (item.pick === 'detect_seconds') {
-        compare = t.tr('pages.postmortem.detectHint');
-      } else if (item.pick === 'recover_seconds') {
-        compare = t.tr('pages.postmortem.recoverHint');
-      } else if (item.pick === 'duration_seconds') {
-        compare =
-          item.label_key === 'pages.postmortem.durationFromDetect'
-            ? t.tr('pages.postmortem.durationFrom.detected')
-            : t.tr('pages.postmortem.durationFrom.onset');
-      } else if (item.pick === 'incident_duration_seconds') {
-        compare = t.tr('doc.kpi.comparePeriod');
-      }
-      kpis.push({ label, value, compare, tone });
-    }
-    if (kpis.length >= 4) break;
-  }
-  return kpis.slice(0, 4);
-}
-
-type RecommendationRisk = ReportSummary['recommendations'][number]['risk'];
-
-function mapRecommendationRisk(rawKind?: string): RecommendationRisk {
-  switch ((rawKind ?? '').trim().toLowerCase()) {
-    case 'read_only':
-    case 'readonly':
-      return 'read_only';
-    case 'approval':
-      return 'approval';
-    case 'ticket':
-      return 'ticket';
-    case 'immediate':
-      return 'immediate';
-    case 'follow_up':
-      return 'follow_up';
-    case 'prevent':
-      return 'prevent';
-    case 'manual':
-      return 'manual';
-    default:
-      return 'follow_up';
-  }
-}
-
-function buildRecommendations(
-  snapshot: PageSnapshotExt,
-  allBlocks: ResolvedBlock[],
-): ReportSummary['recommendations'] {
-  const recs: ReportSummary['recommendations'] = [];
-  for (const r of snapshot.header.recommendations ?? []) {
-    if (!r.text?.trim()) continue;
-    recs.push({
-      text: r.text.trim(),
-      risk: mapRecommendationRisk(r.kind),
-      ...(r.owner ? { owner: r.owner } : {}),
-      ...(r.due ? { due: r.due } : {}),
-    });
-    if (recs.length >= 3) return recs;
-  }
-  for (const b of allBlocks) {
-    if (b.type !== 'action_list' || !b.data) continue;
-    const items = (b.data as ActionListBlockData).items ?? [];
-    for (const item of items) {
-      const text = item.title?.trim();
-      if (!text || recs.some(rec => rec.text === text)) continue;
-      recs.push({ text, risk: mapRecommendationRisk(item.kind) });
-      if (recs.length >= 3) return recs;
-    }
-  }
-  return recs;
-}
-
-function formatEvidenceFindingPure(
-  row: EvidenceRowData,
-  t: ReturnType<typeof createTranslator>,
-): string {
-  if (row.finding_key) {
-    const finding = t.resolveLabel(row.finding_key, row.finding, row.finding_params);
-    if (finding) return finding;
-  } else if (row.finding) {
-    return row.finding;
-  }
-  if (row.observation) {
-    const { label_key, label, label_params, value, unit, pick } = row.observation;
-    return t.tr(pick === 'series.last' ? 'evidence.latest' : 'evidence.observation', {
-      label: t.resolveLabel(label_key, label, label_params),
-      value: formatDocMetric(value, unit, t.isEn, '—', t.isTraditional),
-    });
-  }
-  if (row.observed_counts) {
-    const parts: string[] = [];
-    for (const key of ['series', 'logLines', 'errorLines', 'traces', 'errorTraces', 'restarts']) {
-      const val = row.observed_counts[key];
-      if (val !== undefined) {
-        parts.push(t.tr(`evidence.counts.${key}`, { count: val, value: formatDocMetric(val, 'count', t.isEn, '—', t.isTraditional) }));
-      }
-    }
-    if (parts.length > 0) return parts.join(' · ');
-  }
-  return row.summary || t.tr(row.state === 'empty' ? 'blocks.missingData' : 'evidence.noFinding');
-}
-
 /* ---------- Main pure builder ---------- */
 
 export function buildVersionExportDoc(
@@ -555,7 +212,9 @@ export function buildVersionExportDoc(
   language: string,
   templateKey?: string,
   siteTimezone?: string,
+  format: ExportFormat = 'pdf',
 ): ReportDoc {
+  const manifest = exportPlan(data, format, siteTimezone);
   const { snapshot, id, status, object, version } = data;
   const resolvedKey = inferTemplateKey(snapshot, templateKey || data.template_key || '');
   const prefix =
@@ -574,8 +233,9 @@ export function buildVersionExportDoc(
     enrichedSnapshot,
     resolvedKey,
     language,
-    resolveExportTimezone(data.timezone, snapshot.timezone, siteTimezone),
+    manifest.zone,
     data.published_at,
+    manifest,
   );
 }
 
@@ -586,44 +246,17 @@ export function buildReportDoc(
   language: string,
   timezone: string,
   publishedAt?: string,
+  manifest?: ReportMeta['manifest'],
 ): ReportDoc {
   const snap = snapshot as PageSnapshotExt;
-  const tz = resolveExportTimezone(timezone, snap.timezone);
+  const tz = resolveExportTimezone(snap.timezone, timezone);
   const t = createTranslator(language, tz);
   const resolvedKey = inferTemplateKey(snap, templateKey);
 
-  const localizedBlocks = localizeBlocksPure(snap.blocks ?? [], snap, t);
+  const localizedBlocks = localizeBlocksPure((snap.blocks ?? []).map(projectExportBlock), snap, t);
 
   // 1. Appendix A: 1:1 with snapshot.sources (built first so figures/tables can cite A-N).
-  const sourceRefToEntry = new Map<string, { id: string; src: SnapshotSource }>();
-  const appendixAItems: ReportAppendix['items'] = (snap.sources ?? []).map((src, idx) => {
-    const id = `A-${idx + 1}`;
-    sourceRefToEntry.set(src.ref, { id, src });
-    const ds = datasourceDisplayName(src, t);
-    const meta = src.meta;
-    const title = meta?.title && meta.title !== src.kind ? `${ds} · ${meta.title}` : `${ds} · ${t.toolLabel(src.kind)}`;
-    const period = formatPeriodPair(meta?.window_start, meta?.window_end, tz);
-    const windowStr = period ? `${period.start}–${period.end}` : undefined;
-    const bodyParts: string[] = [t.toolLabel(src.kind)];
-    if (meta?.step_seconds && meta.step_seconds > 0) {
-      bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn) }));
-    }
-    if (meta?.samples !== undefined && meta.samples >= 0) {
-      bodyParts.push(t.tr('doc.appendix.samplesLabel', { count: meta.samples }));
-    }
-    if (meta?.fetched_at) {
-      const fetched = formatAbsDateTime(meta.fetched_at, tz);
-      if (fetched) bodyParts.push(t.tr('doc.appendix.fetchedLabel', { time: `${fetched} (${tz})` }));
-    }
-    return {
-      id,
-      title: /^(?:m\d+:)?E\d+$/.test(src.ref) ? [src.ref, title].join(' · ') : title,
-      body: bodyParts.join(' · '),
-      query: meta?.query || undefined,
-      window: windowStr,
-      refs: [src.ref],
-    };
-  });
+  const { sourceRefToEntry, appendixAItems } = buildReportSources(snap, t, tz);
 
   // 2. Partition blocks into summary KPIs, appendices (B/C/D), and body candidates.
   // The template's catalog blurb ("what this report covers") is not a finding: it never stands in for a conclusion.
@@ -681,102 +314,7 @@ export function buildReportDoc(
   }
 
   // 3. Build numbered sections with continuous Figure N and Table N numbering.
-  const specs = TEMPLATE_SECTIONS[resolvedKey] ?? TEMPLATE_SECTIONS['general-analysis'];
-  const blockByKey = new Map<string, ResolvedBlock>();
-  for (const b of bodyBlocks) {
-    blockByKey.set(b.key, b);
-  }
-
-  const usedKeys = new Set<string>();
-  const sectionGroups: { spec: SectionSpec; blocks: ResolvedBlock[] }[] = [];
-  for (const spec of specs) {
-    const matched: ResolvedBlock[] = [];
-    for (const k of spec.blockKeys) {
-      const b = blockByKey.get(k);
-      if (b && !usedKeys.has(b.key)) {
-        usedKeys.add(b.key);
-        matched.push(b);
-      }
-    }
-    if (matched.length > 0) {
-      sectionGroups.push({ spec, blocks: matched });
-    }
-  }
-
-  const leftover = bodyBlocks.filter(b => !usedKeys.has(b.key));
-  if (leftover.length > 0) {
-    sectionGroups.push({
-      spec: {
-        number: String(sectionGroups.length + 1),
-        titleKey: sectionGroups.length === 0 ? 'doc.sections.keyFindings' : 'doc.sections.additionalContext',
-        blockKeys: leftover.map(b => b.key),
-      },
-      blocks: leftover,
-    });
-  }
-
-  let figSeq = 0;
-  let tblSeq = 0;
-  const metaFigures: ReportMeta['figures'] = [];
-  const metaTables: ReportMeta['tables'] = [];
-
-  const sections: ReportSection[] = sectionGroups.map((group, idx) => {
-    const number = String(idx + 1);
-    const figures: ReportFigure[] = [];
-    const tables: ReportTable[] = [];
-    const otherBlocks: ResolvedBlock[] = [];
-    const items: ReportSectionItem[] = [];
-    const lead: string[] = [];
-
-    for (const block of group.blocks) {
-      if (isFigureBlock(block)) {
-        figSeq += 1;
-        const reference = referenceTopologyLabel(block, ref => sourceRefToEntry.get(ref)?.src.meta, t.tr, tz);
-        const caption = reference?.title ?? deriveFigureCaption(block, t, tz);
-        const subcaption = reference?.note ?? buildFigureSubcaption(block, tz);
-        const source = buildSourceLine(block.refs, sourceRefToEntry, t, tz);
-        const figure: ReportFigure = { number: figSeq, caption, subcaption, source, block };
-        figures.push(figure);
-        items.push({ kind: 'figure', figure });
-        metaFigures.push({ number: figSeq, caption });
-      } else if (isTableBlock(block)) {
-        tblSeq += 1;
-        const caption = block.takeaway
-          ? stripTrailingPunct(block.takeaway)
-          : block.title || t.tr('doc.table.defaultCaption');
-        const source = (block.refs?.length ?? 0) > 0 ? buildSourceLine(block.refs, sourceRefToEntry, t, tz) : undefined;
-        const table: ReportTable = { number: tblSeq, caption, source, block };
-        tables.push(table);
-        items.push({ kind: 'table', table });
-        metaTables.push({ number: tblSeq, caption });
-      } else {
-        otherBlocks.push(block);
-        items.push({ kind: 'block', block });
-      }
-    }
-
-    const takeawayTitle = group.blocks.find(b => b.takeaway)?.takeaway;
-    const title = takeawayTitle
-      ? stripTrailingPunct(takeawayTitle)
-      : t.tr(group.spec.titleKey);
-
-    if (figures.length > 0 && figures[0].subcaption) {
-      // Keep lead concise (<= 3 sentences) when section contains narrative or multi-block context.
-      if (group.blocks.some(b => b.type === 'timeline') && figures.length > 0) {
-        lead.push(figures[0].caption);
-      }
-    }
-
-    return {
-      number,
-      title,
-      lead: lead.slice(0, 3),
-      figures,
-      tables,
-      blocks: otherBlocks,
-      items,
-    };
-  });
+  const { sections, metaFigures, metaTables } = buildDocSections(bodyBlocks, resolvedKey, sourceRefToEntry, t, tz);
 
   // 4. Cover fields.
   const kind = t.tr(`doc.kinds.${resolvedKey}`, undefined, t.tr(`templates.titles.${resolvedKey}`, undefined, t.tr('doc.kinds.default')));
@@ -823,7 +361,8 @@ export function buildReportDoc(
   const rawHeadline = cleanReportConclusion(snap.header.headline ?? '', snap.warnings).trim();
 
   // The cover names the report; conclusions belong on the summary page, not in the title.
-  const coverTitle = compressTitle(meaningfulHeaderTitle || kind, t.isEn ? 72 : 30);
+  const fullTitle = meaningfulHeaderTitle || kind;
+  const coverTitle = compressTitle(fullTitle, t.isEn ? 72 : 30);
 
   const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
   const kvObject = ((impactKv?.data as KvBlockData | undefined)?.pairs ?? []).find(
@@ -871,8 +410,8 @@ export function buildReportDoc(
   const period = formatPeriodPair(periodStart, periodEnd, tz);
 
   const generatedIso = snap.header.generated_at;
-  const generatedStamp = formatAbsDateTime(generatedIso, tz);
-  const publishedStamp = generatedStamp ? '' : formatAbsDateTime(publishedAt, tz);
+  const generatedStamp = formatExportInstant(generatedIso, tz);
+  const publishedStamp = generatedStamp ? '' : formatExportInstant(publishedAt, tz);
   const timestamp: ReportCover['timestamp'] = {
     kind: publishedStamp ? 'published' : 'generated',
     value: `${generatedStamp || publishedStamp || t.tr('table.values.unknown')} (${tz})`,
@@ -887,7 +426,7 @@ export function buildReportDoc(
   const reviewLabel = review ? t.tr(`doc.cover.review.${review}`) : undefined;
   const confirmed = review ? review === 'confirmed' : lowerStatus === 'confirmed' && !isInconclusive;
   const confirmedBy = confirmed ? snap.header.confirmed_by?.trim() || undefined : undefined;
-  const confirmedStamp = confirmed ? formatAbsDateTime(snap.header.confirmed_at, tz) : '';
+  const confirmedStamp = confirmed ? formatExportInstant(snap.header.confirmed_at, tz) : '';
   const confirmedAt = confirmedStamp ? `${confirmedStamp} (${tz})` : undefined;
   const generatedBy = snap.header.generated_by?.trim() || t.tr('doc.cover.generatedByDefault');
   const classification = t.classificationLabel(snap.header.classification);
@@ -912,6 +451,7 @@ export function buildReportDoc(
   const cover: ReportCover = {
     kind,
     title: coverTitle,
+    ...(coverTitle !== fullTitle && { fullTitle }),
     object: coverObject,
     ...(period ? { period } : {}),
     reportNo,
@@ -1076,6 +616,9 @@ export function buildReportDoc(
   }
 
   const appendixCItems: ReportAppendix['items'] = [];
+  if (manifest?.partial) {
+    appendixCItems.push({ id: 'C-1', title: t.tr('doc.appendix.warningTitle'), body: t.tr('export.partial') });
+  }
   if (footerNotice) {
     appendixCItems.push({
       id: `C-${appendixCItems.length + 1}`,
@@ -1108,16 +651,30 @@ export function buildReportDoc(
       body: msg,
     });
   }
-  for (const b of localizedBlocks) {
-    const quality = blockQuality(b);
+  for (const [index, b] of localizedBlocks.entries()) {
+    const quality = manifest?.blocks[index] ?? blockQuality(b);
+    const source = snap.blocks[index];
+    const refs = (b.refs ?? []).map(ref => sourceRefToEntry.get(ref)?.publicRef).filter(Boolean);
+    const label = [b.title || t.tr('blocks.defaultTitle.' + b.type), ...refs].join(' · ');
+    if (b.type === 'table' && b.state !== 'missing' && (source.data as TableBlockData | undefined)?.figure) {
+      const image = sections.some(section => section.figures.some(fig => fig.block === b && fig.svg));
+      appendixCItems.push({
+        id: 'C-' + (appendixCItems.length + 1),
+        title: t.tr(image ? 'export.staticFigure' : 'export.tableFallback'),
+        body: label,
+      });
+    }
+    if (manifest?.issues.some(issue => issue.blockKey === b.key && issue.issue === 'private')) {
+      appendixCItems.push({ id: 'C-' + (appendixCItems.length + 1), title: t.tr('export.omitted'), body: label });
+    }
     if (quality.state === 'missing' || quality.partial) {
       appendixCItems.push({
         id: 'C-' + (appendixCItems.length + 1),
         title: t.tr(quality.state === 'missing' ? 'blocks.missingData' : 'export.partialData'),
-        body: [b.title || t.tr('blocks.defaultTitle.' + b.type), ...(b.refs ?? [])].join(' · '),
+        body: label,
       });
     }
-    if (b.truncated) {
+    if (quality.truncated) {
       appendixCItems.push({
         id: `C-${appendixCItems.length + 1}`,
         title: t.tr('doc.appendix.truncatedTitle'),
@@ -1162,6 +719,7 @@ export function buildReportDoc(
   ];
 
   const meta: ReportMeta = {
+    ...(manifest && { manifest }),
     header: `${shortHeaderTitle} · ${classification} · ${effectiveStatus}`,
     footer: footerParts.join(' · '),
     aiUnconfirmed: Boolean(footerNotice),

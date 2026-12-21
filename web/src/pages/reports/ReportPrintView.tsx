@@ -7,9 +7,8 @@ import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { exportPlan, sameProjection } from './exportPlan';
+import { sameProjection, versionExportTimezone } from './exportPlan';
 import { describeError, fetchVersionExport, type useVersionExport } from './api';
-import { localizeSnapshotBlocks } from './blocks/PageView';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import './print.css';
 import { useReportI18n } from './documentI18n';
@@ -17,7 +16,6 @@ import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
-import { resolveExportTimezone } from './format';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
@@ -60,12 +58,15 @@ export function ReportPrintView({
     exportQuery.data ? exportQuery.data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN' : undefined,
   );
   const docLabels = usePageLabels(undefined, docI18n ?? undefined);
-  const { t: tDoc } = useTranslation('reports', { i18n: docI18n ?? undefined });
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [downloadingWord, setDownloadingWord] = useState(false);
-  const [prerenderedCharts, setPrerenderedCharts] = useState<Map<string, PrerenderedChart> | undefined>(undefined);
+  const [rendered, setRendered] = useState<{
+    doc: ReturnType<typeof buildVersionExportDoc>;
+    layout: typeof layout;
+    charts: Map<string, PrerenderedChart>;
+  }>();
   const [renderingCharts, setRenderingCharts] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [slideScale, setSlideScale] = useState(1);
@@ -99,7 +100,7 @@ export function ReportPrintView({
   const exportData = exportQuery.isSuccess ? exportQuery.data : undefined;
   const lang = exportData?.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
   const effectiveTz = exportData
-    ? resolveExportTimezone(exportData.timezone, exportData.snapshot.timezone, siteTz)
+    ? versionExportTimezone(exportData, siteTz)
     : siteTz;
 
   const exportDoc = useMemo(
@@ -119,23 +120,18 @@ export function ReportPrintView({
   }, [effectiveTz, exportDoc, lang, layout]);
 
   useEffect(() => {
-    if (!exportData || !docI18n) {
-      setPrerenderedCharts(undefined);
+    if (!exportDoc || !docI18n) {
+      setRendered(undefined);
       return;
     }
     let cancelled = false;
     setRenderingCharts(true);
-    const localized = localizeSnapshotBlocks(
-      exportData.snapshot.blocks ?? [],
-      exportData.snapshot.warnings,
-      docLabels.resolveLabel,
-      tDoc,
-    );
+    const figures = exportDoc.sections.flatMap(section => section.figures.map(fig => fig.block));
     const chartMode = layout === 'slides' ? 'slide-16x9' : 'print-a4';
     const a4Paired = layout !== 'slides' && exportDoc ? a4PairedFigureKeys(exportDoc) : undefined;
     void import('./blocks/chart/ssrChart')
       .then(({ prerenderSnapshotCharts }) =>
-        prerenderSnapshotCharts(localized, {
+        prerenderSnapshotCharts(figures, {
           theme: 'light',
           mode: chartMode,
           timezone: effectiveTz,
@@ -149,10 +145,10 @@ export function ReportPrintView({
         }),
       )
       .then(map => {
-        if (!cancelled) setPrerenderedCharts(map);
+        if (!cancelled) setRendered({ doc: exportDoc, layout, charts: map });
       })
       .catch(() => {
-        if (!cancelled) setPrerenderedCharts(new Map());
+        if (!cancelled) setRendered({ doc: exportDoc, layout, charts: new Map() });
       })
       .finally(() => {
         if (!cancelled) setRenderingCharts(false);
@@ -160,9 +156,10 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizing, docI18n, docLabels.resolveLabel, docLabels.resolveSliceLabel, effectiveTz, exportData, exportDoc, lang, layout, tDoc]);
+  }, [deckChartSizing, docI18n, docLabels.resolveSliceLabel, effectiveTz, exportDoc, lang, layout]);
 
-  const plan = useMemo(() => exportData && exportPlan(exportData), [exportData]);
+  const prerenderedCharts = rendered?.doc === exportDoc && rendered?.layout === layout ? rendered.charts : undefined;
+  const plan = exportDoc?.meta.manifest;
   async function output(format: 'pptx' | 'print' | 'html' | 'word') {
     const stage = stageRef.current;
     if (!exportData || !exportDoc || !stage || preparing) return;
@@ -181,13 +178,16 @@ export function ReportPrintView({
       if (format === 'print') return window.print();
       const { buildPptx } = await import('./reportPptx');
       if (!stage.isConnected) return;
-      const result = await buildPptx(stage, current, effectiveTz || 'UTC');
+      const result = await buildPptx(stage, current, effectiveTz || 'UTC', lang);
       const link = document.createElement('a');
       link.download = formatExportFileName(exportDoc, 'pptx');
       link.href = URL.createObjectURL(result.blob);
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-      toast({ title: t('export.pptxDone', { native: result.native, images: result.images }), tone: 'ok' });
+      const done = t('export.pptxDone', { native: result.native, images: result.images });
+      toast(result.unavailable
+        ? { title: done + ' · ' + t('deck.figureUnavailable'), tone: 'warn' }
+        : { title: done, tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
     } finally {
@@ -215,6 +215,7 @@ export function ReportPrintView({
     try {
       const { downloadReportWord } = await import('./reportWord');
       await downloadReportWord(exportQuery.data, {
+        siteTimezone: siteTz,
         language: exportQuery.data.language || i18n.resolvedLanguage || i18n.language,
       });
       toast({ title: t('export.wordDownloaded'), tone: 'ok' });
@@ -303,6 +304,7 @@ export function ReportPrintView({
 
           {!hasError && (
             <div className="flex flex-wrap items-center gap-2">
+              {plan?.partial && <span className="text-xs text-warn">{t('export.partial')}</span>}
               {!!plan?.affected.length && <Tooltip content={plan.affected.map(b => b.key).join(' · ')}>
                 <span tabIndex={0} className="text-xs text-warn">{t('export.affected', { count: plan.affected.length })}</span>
               </Tooltip>}
@@ -362,7 +364,7 @@ export function ReportPrintView({
               <Tooltip content={t('export.printHint')}>
                 <Button
                   variant="primary"
-                  disabled={preparing || !exportQuery.data || renderingCharts}
+                  disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
                   onClick={() => void output('print')}
                 >
                   {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}

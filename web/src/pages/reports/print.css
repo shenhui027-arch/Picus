@@ -902,14 +902,11 @@ html.report-print-active body {
   margin-top: 1pt;
 }
 
-.report-doc-query {
+.report-doc .report-frozen-figure svg {
   display: block;
-  font-family: var(--font-mono);
-  font-size: var(--rpt-a4-foot-pt);
-  line-height: 11pt;
-  color: var(--rpt-ink);
-  white-space: pre-wrap;
-  word-break: break-all;
+  width: 100%;
+  height: auto;
+  max-height: 155mm;
 }
 
 .report-doc-appendix-note {
@@ -2432,16 +2429,6 @@ html.report-print-active body {
   font-size: var(--rpt-s12);
   line-height: var(--rpt-s16);
   color: var(--rpt-ink-body);
-}
-
-.report-deck-query {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--rpt-s12);
-  line-height: var(--rpt-s16);
-  color: var(--rpt-ink);
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 
 .report-deck-appendix-part {

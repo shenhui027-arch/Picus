@@ -1,5 +1,44 @@
-import type { ChartBlockData, ResolvedBlock, VersionExport } from './types';
-import { formatAbsDateTime } from './format';
+import type { ActionListBlockData, ChartBlockData, ResolvedBlock, TableBlockData, VersionExport } from './types';
+import { readFrozenFigure } from './blocks/frozenFigureData';
+import { formatExportInstant, resolveExportTimezone } from './format';
+
+export function versionExportTimezone(data: VersionExport, siteTimezone?: string) {
+  return resolveExportTimezone(data.snapshot.timezone, data.timezone, siteTimezone);
+}
+
+const privateColumn = /^(?:query|query_text|promql|logql|traceql|arguments|tool_args|raw_result|explore_url|command|credentials?|password|token|authorization)$/i;
+
+// Older snapshots may contain drill-down targets and cells outside the public columns.
+export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
+  if (block.state === 'missing') return { ...block, data: undefined, takeaway: undefined };
+  if (!block.data) return block;
+  if (block.type === 'action_list') {
+    const { items } = block.data as ActionListBlockData;
+    return { ...block, data: { items: items?.map(({ kind, title, refs }) => ({ kind, title, refs })) } };
+  }
+  if (block.type === 'table') {
+    const table = block.data as TableBlockData;
+    const columns = (table.columns ?? []).filter(col => !privateColumn.test(col.key) && !privateColumn.test(col.label ?? '')).map(({ key, label }) => ({ key, label }));
+    const rows = (table.rows ?? []).map(row => Object.fromEntries(columns.map(({ key }) => {
+      const value = Object.hasOwn(row, key) ? row[key] : null;
+      return [key, typeof value === 'string' || typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value)) ? value : null];
+    })));
+    const figure = columns.length === table.columns?.length ? readFrozenFigure(table) : undefined;
+    return { ...block, data: { columns, rows, total: table.total, ...(figure && { figure }) } };
+  }
+  if (block.type === 'chart' || block.type === 'sparkline') {
+    const { window, annotations, kind, unit, scale, orientation, palette, axis_units, time_x, stack, threshold,
+      thresholds, highlight, coverage, series, categories, slices, field, points, links, nodes } = block.data as ChartBlockData;
+    return { ...block, data: {
+      window, annotations, kind, unit, scale, orientation, palette, axis_units, time_x, stack, threshold,
+      thresholds, highlight, coverage, categories, slices, field, points, links, nodes,
+      series: series?.map(({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage }) =>
+        ({ label, label_key, label_params, points, unit, axis, semantic, polarity, coverage })),
+    } };
+  }
+  return block;
+}
 
 export type OfficeChart = {
   kind: 'line' | 'bar';
@@ -31,7 +70,7 @@ export function editableChart(block: ResolvedBlock, zone: string): OfficeChart |
   if (!points || points.length < 2 || points.length > 1000) return;
   const step = points[1][0] - points[0][0];
   if (step < 1000 || !points.every(([at], i) => at === points[0][0] + step * i)) return;
-  const labels = points.map(([at]) => formatAbsDateTime(at, zone));
+  const labels = points.map(([at]) => formatExportInstant(at, zone));
   if (labels.includes('') || new Set(labels).size !== labels.length) return;
   const data: OfficeChart['data'] = [];
   for (const s of series) {
@@ -46,19 +85,63 @@ export function editableChart(block: ResolvedBlock, zone: string): OfficeChart |
   return { kind: 'line', unit, data };
 }
 
-// Deliberately contains no query arguments, raw results, or links.
+export type ExportFormat = 'pdf' | 'docx' | 'html' | 'pptx';
+export type ExportIssue = {
+  blockKey: string;
+  format: ExportFormat;
+  issue: 'missing' | 'truncated' | 'partial' | 'interactive' | 'unsupported' | 'private' | 'restricted';
+  handling: 'marked' | 'static' | 'table' | 'omitted';
+};
+
 export function blockQuality(b: ResolvedBlock) {
-  return {
-    key: b.key, refs: b.refs ?? [], state: b.state, truncated: !!b.truncated,
-    partial: b.type === 'chart' && !!((b.data as ChartBlockData | undefined)?.coverage?.partial ||
-      (b.data as ChartBlockData | undefined)?.series?.some(s => s.coverage?.partial)),
-  };
+  const data = b.data as { total?: number; rows?: unknown[]; items?: unknown[]; omitted?: number } | undefined;
+  const received = b.type === 'table' ? data?.rows?.length : b.type === 'ranking' ? data?.items?.length : undefined;
+  const truncated = !!b.truncated || !!data?.omitted ||
+    (received !== undefined && data?.total !== undefined && data.total > received);
+  const chart = b.type === 'chart' || b.type === 'sparkline' ? b.data as ChartBlockData | undefined : undefined;
+  const figure = b.type === 'table' && b.data && b.state !== 'missing' ? readFrozenFigure(b.data as TableBlockData) : undefined;
+  const partial = !!(chart?.coverage?.partial || chart?.series?.some(s => s.coverage?.partial || s.points?.some(([, n]) => n == null)) ||
+    (figure?.component === 'OpsView' && figure.operation.partial));
+  return { key: b.key, refs: b.refs ?? [], state: b.state, truncated, partial };
 }
 
-export function exportPlan(data: VersionExport) {
+// A verification manifest carries references and observation times, not tool
+// arguments, raw results or drill-down links.
+export function exportPlan(data: VersionExport, format: ExportFormat = 'pdf', siteTimezone?: string) {
+  const zone = versionExportTimezone(data, siteTimezone);
   const blocks = data.snapshot.blocks.map(blockQuality);
+  const issues: ExportIssue[] = [];
+  if (data.partial) issues.push({ format, blockKey: '', issue: 'restricted', handling: 'omitted' });
+  data.snapshot.blocks.forEach((block, i) => {
+    const b = blocks[i];
+    const add = (issue: ExportIssue['issue'], handling: ExportIssue['handling']) =>
+      issues.push({ blockKey: b.key, format, issue, handling });
+    if (b.state === 'missing') { add('missing', 'marked'); return; }
+    if (b.truncated) add('truncated', 'marked');
+    if (b.partial) add('partial', 'marked');
+    if (block.type === 'table' && block.data) {
+      const table = block.data as TableBlockData;
+      const restricted = table.columns?.some(c => privateColumn.test(c.key) || privateColumn.test(c.label ?? ''));
+      if (restricted) add('private', 'omitted');
+      if (table.figure) {
+        const figure = readFrozenFigure(table);
+        if (!restricted && figure && ['OpsView', 'Diagram', 'Topology'].includes(figure.component)) add('interactive', 'static');
+        else add('unsupported', 'table');
+      }
+    }
+    if (block.type === 'action_list' && (block.data as ActionListBlockData | undefined)?.items?.some(item => item.command || item.path)) {
+      add('private', 'omitted');
+    }
+    if (['chart', 'sparkline', 'topology'].includes(block.type) && !(format === 'pptx' && editableChart(block, zone))) {
+      add('interactive', 'static');
+    }
+  });
   return {
-    id: data.id, version: data.version, published: data.published_at, zone: data.timezone,
+    format, id: data.id, version: data.version, published: data.published_at, zone, language: data.language, partial: !!data.partial,
+    sources: (data.snapshot.sources ?? []).map(({ ref, meta }) => ({
+      ref, captured: meta?.captured_at ?? meta?.fetched_at, start: meta?.window_start, end: meta?.window_end,
+    })),
+    excluded: ['query', 'tool_arguments', 'private_metadata'], issues,
     blocks, affected: blocks.filter(b => b.state === 'missing' || b.truncated || b.partial),
   };
 }
@@ -66,7 +149,7 @@ export function exportPlan(data: VersionExport) {
 // Ignore the clock of export itself. A changed snapshot (including a newly
 // hidden block) must never be combined with previously rendered slide DOM.
 export function sameProjection(a: VersionExport, b: VersionExport) {
-  return a.id === b.id && a.version === b.version && a.language === b.language &&
+  return a.id === b.id && a.version === b.version && a.language === b.language && !!a.partial === !!b.partial &&
     a.timezone === b.timezone && a.status === b.status && a.template_key === b.template_key &&
     a.object === b.object && a.published_at === b.published_at &&
     JSON.stringify(a.snapshot) === JSON.stringify(b.snapshot);

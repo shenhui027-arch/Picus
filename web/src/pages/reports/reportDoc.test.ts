@@ -387,12 +387,13 @@ describe('reportDoc', () => {
     expect(allFigures[1].source).toContain('附录 A-1');
     expect(allFigures[1].source).toContain('Asia/Shanghai');
 
-    // Appendix A has exact 1:1 entries with snapshot.sources and preserves masked query
+    // Appendix A has exact 1:1 entries with snapshot.sources and excludes query text
     const appA = doc.appendices.find(a => a.letter === 'A');
     expect(appA).toBeDefined();
     expect(appA!.items).toHaveLength(snap.sources.length);
     expect(appA!.items.map(i => i.id)).toEqual(['A-1', 'A-2', 'A-3']);
-    expect(appA!.items[0].query).toContain('[REDACTED]');
+    expect(JSON.stringify(appA)).not.toContain('[REDACTED]');
+    expect(JSON.stringify(appA)).not.toContain('histogram_quantile');
     expect(appA!.items[0].window).toContain('Asia/Shanghai');
 
     // Appendices B, C, D present
