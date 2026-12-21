@@ -12,20 +12,14 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Download, Maximize2, Minus, Plus, SlidersHorizontal } from 'lucide-react';
+import { Download, SlidersHorizontal } from 'lucide-react';
 import {
   Button,
   EmptyState,
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Switch,
-  Tooltip,
   useKept,
 } from '../../../ui';
 import { reasonText } from '../format';
@@ -56,7 +50,9 @@ import {
   type PlacedChipRect,
 } from './archTheme';
 import { computeFitViewport } from './FlowView';
-import { HostLegend } from './HostLegend';
+import { MapLegend, MapZoom } from './MapControls';
+import { CoveragePopover } from './CoveragePopover';
+import { SystemPicker } from './MapFilters';
 import { HealthFocus } from './HealthFocus';
 import { estimateTextWidth, middleEllipsisToWidth, statusDotClass, statusDotShape, summarizeMapHealth } from './visual';
 
@@ -109,7 +105,6 @@ export function fitArchViewport(
   return computeFitViewport(viewport, bounds, FIT_PADDING, { min: zoom, max: 1 });
 }
 
-const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const round = (v: number) => Math.round(v * 10) / 10;
 const pt = (p: { x: number; y: number }) => `${round(p.x)},${round(p.y)}`;
 
@@ -1394,7 +1389,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
     }
   };
 
-  // Abnormal summary (including link statuses) & unknown health list (unified toolbar with FlowView).
+  // Summarize abnormal components and links, excluding orphans.
   const healthSummary = useMemo(
     () =>
       summarizeMapHealth(
@@ -1403,10 +1398,6 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
         map.coverage,
       ),
     [map.components, map.links, map.coverage, orphanKeys],
-  );
-  const unknownComps = useMemo(
-    () => map.components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name)),
-    [map.components],
   );
   const summaryFocusKey = healthSummary.primaryCompKey
     ?? (healthSummary.primaryLink
@@ -1470,20 +1461,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
       <div className="picus-arch flex h-full min-h-[420px] w-full min-w-0 flex-col overflow-hidden">
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
-          <Select value={selectedSystem} onValueChange={setSelectedSystem}>
-            <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
-                <span className="truncate"><SelectValue /></span>
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('filter.all')}</SelectItem>
-              {map.systems.map(sys => (
-                <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
 
           {showStatus && summaryFocusKey && summaryFocusName ? (
             <HealthFocus summary={healthSummary} name={summaryFocusName} onClick={() => handleSelectKey(summaryFocusKey)} />
@@ -1494,49 +1472,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
             </span>
           ) : null}
 
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg"
-              >
-                <Activity size={13} aria-hidden className="text-dim" />
-                <span className="tabular-nums">
-                  {t('map.coverage', { withHealth: map.coverage.with_health, total: map.coverage.total })}
-                </span>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-fg">{t('map.coverageTitle')}</span>
-                <span className="font-mono text-[11px] tabular-nums text-dim">
-                  {map.coverage.with_health}/{map.coverage.total}
-                </span>
-              </div>
-              {unknownComps.length === 0 ? (
-                <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
-              ) : (
-                <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
-                  {unknownComps.map(comp => (
-                    <li key={comp.key}>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectKey(comp.key)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
-                      >
-                        <span className="min-w-0 flex-1 truncate font-mono text-fg" title={comp.fullName}>{comp.name}</span>
-                        <span className="shrink-0 text-[11px] text-dim">
-                          {comp.reason
-                            ? reasonText(comp.reason)
-                            : t('map.coverageUnknown')}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </PopoverContent>
-          </Popover>
+          <CoveragePopover view="arch" coverage={map.coverage} components={map.components} onSelect={handleSelectKey} />
 
           {arch.model.orphanCount > 0 && (
             <span className="text-xs text-muted">{labels.orphanCount(arch.model.orphanCount)}</span>
@@ -1752,99 +1688,8 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
 
           {/* Legend & Zoom Controls */}
           <div ref={controlsRef} className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
-                >
-                  <SlidersHorizontal size={13} aria-hidden />
-                  <span>{t('legend.title')}</span>
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" side="top" className="max-h-[var(--radix-popover-content-available-height)] w-[256px] overflow-y-auto p-3 text-xs">
-                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
-                </div>
-                <div className="mb-2 h-px bg-line" />
-                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
-                    <span>{t('map.legendSync')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
-                    <span>{t('map.legendAsync')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
-                    <span>{t('map.legendTcp')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <span className="inline-flex w-[28px] justify-center font-mono text-[10px] font-semibold text-muted">×N</span>
-                    <span>{t('arch.legendInstances')}</span>
-                  </li>
-                </ul>
-                <div className="my-2 h-px bg-line" />
-                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                  {([
-                    ['access', 'access'],
-                    ['app', 'app'],
-                    ['mw', 'middleware'],
-                    ['data', 'data'],
-                  ] as const).map(([tone, rowKey]) => (
-                    <span key={tone} className="inline-flex items-center gap-1.5">
-                      <span
-                        aria-hidden
-                        className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
-                        style={{
-                          borderColor: `var(--color-topo-tier-${tone}-fg)`,
-                          backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
-                        }}
-                      />
-                      <span>{t(`arch.tiers.${rowKey}`)}</span>
-                    </span>
-                  ))}
-                </div>
-                <HostLegend hosts={map.hosts} />
-              </PopoverContent>
-            </Popover>
-
-            <div className="flex h-8 overflow-hidden rounded-lg border border-line-strong bg-panel">
-              <Tooltip content={t('canvas.zoomOut')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.zoomOut')}
-                  onClick={() => adjustZoom(1 / 1.15)}
-                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Minus size={14} aria-hidden />
-                </button>
-              </Tooltip>
-              <Tooltip content={t('canvas.fit')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.fit')}
-                  onClick={() => fitToViewport()}
-                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Maximize2 size={13} aria-hidden />
-                </button>
-              </Tooltip>
-              <Tooltip content={t('canvas.zoomIn')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.zoomIn')}
-                  onClick={() => adjustZoom(1.15)}
-                  className="motion-fast grid h-full w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Plus size={14} aria-hidden />
-                </button>
-              </Tooltip>
-            </div>
+            <MapLegend view="arch" hosts={map.hosts} />
+            <MapZoom onZoomOut={() => adjustZoom(1 / 1.15)} onFit={() => fitToViewport()} onZoomIn={() => adjustZoom(1.15)} />
           </div>
         </div>
 

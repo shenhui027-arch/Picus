@@ -12,28 +12,17 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import {
-  Activity,
   ChevronDown,
   ChevronUp,
   EyeOff,
   Search,
   Server,
-  SlidersHorizontal,
 } from 'lucide-react';
 import {
   Button,
   EmptyState,
   IconButton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Switch,
-  ToggleChips,
 } from '../../../ui';
 import { useGraph } from '../api';
 import { reasonText } from '../format';
@@ -41,7 +30,9 @@ import { goneState } from '../labels';
 import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
 import { DeployHostCard } from './DeployHostCard';
-import { HostLegend } from './HostLegend';
+import { MapLegend } from './MapControls';
+import { CoveragePopover } from './CoveragePopover';
+import { ALL_KINDS, DisplayOptions, type ComponentKind, SystemPicker } from './MapFilters';
 import { HealthFocus } from './HealthFocus';
 import {
   routeDeployUnitLinks,
@@ -59,9 +50,6 @@ import {
 } from './deployModel';
 import { STATUS_RANK, summarizeMapHealth } from './visual';
 
-type ComponentKind = MapComponent['kind'];
-
-const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function toMapStatus(raw: string | undefined): MapStatus {
@@ -431,7 +419,7 @@ export function DeployView({
     });
   }, [hoveredKey, showHoverLinks, columns, expandedSections, containerWidth]);
 
-  // Unified status summary & coverage popover (aligned with FlowView & ArchView).
+  // Unified status summary (aligned with FlowView & ArchView).
   const healthSummary = useMemo(() => {
     const base = summarizeMapHealth(map.components, map.links, map.coverage);
     const badHosts = hosts.filter(h => h.status === 'bad' || h.status === 'warn').sort(
@@ -448,11 +436,6 @@ export function DeployView({
       primaryHost: topHost,
     };
   }, [map.components, map.links, map.coverage, hosts]);
-
-  const unknownComps = useMemo(
-    () => map.components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name)),
-    [map.components],
-  );
 
   const summaryFocusCompKey = healthSummary.primaryCompKey
     ?? (healthSummary.primaryLink
@@ -601,20 +584,7 @@ export function DeployView({
     <div className="picus-deploy flex h-full min-h-[420px] w-full min-w-0 flex-col">
       {/* Unified Toolbar (§5.1) */}
       <div className="relative z-30 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
-        <Select value={selectedSystem} onValueChange={setSelectedSystem}>
-          <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
-              <span className="truncate"><SelectValue /></span>
-            </span>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('filter.all')}</SelectItem>
-            {map.systems.map(sys => (
-              <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
 
         {/* Host & component search combobox */}
         <div className="relative w-[220px] max-sm:min-w-0 max-sm:flex-[1_1_140px]">
@@ -678,111 +648,47 @@ export function DeployView({
         )}
 
         {/* Health coverage indicator (§4.5) */}
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg"
-            >
-              <Activity size={13} aria-hidden className="text-dim" />
-              <span className="tabular-nums">
-                {t('map.coverage', { withHealth: map.coverage.with_health, total: map.coverage.total })}
-              </span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-fg">{t('map.coverageTitle')}</span>
-              <span className="font-mono text-[11px] tabular-nums text-dim">
-                {map.coverage.with_health}/{map.coverage.total}
-              </span>
-            </div>
-            {unknownComps.length === 0 ? (
-              <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
-            ) : (
-              <ul className="m-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0">
-                {unknownComps.map(comp => (
-                  <li key={comp.key}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCompKey(comp.key)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-fg" title={comp.fullName}>{comp.name}</span>
-                      <span className="shrink-0 text-[11px] text-dim">
-                        {comp.reason
-                          ? reasonText(comp.reason)
-                          : t('map.coverageUnknown')}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </PopoverContent>
-        </Popover>
+        <CoveragePopover view="deploy" coverage={map.coverage} components={map.components} onSelect={handleSelectCompKey} />
 
         {/* Display options (kind filters folded inside) */}
         <div className="ml-auto flex items-center gap-2">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="secondary">
-                <SlidersHorizontal size={14} aria-hidden />
-                <span className="max-sm:sr-only">{t('filter.displayOptions')}</span>
-                {displayOverrides > 0 && (
-                  <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
-                    {displayOverrides}
-                  </span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="flex w-[248px] flex-col gap-2.5 p-3">
-              <div className="text-[11px] font-medium text-dim">{t('map.kindFilter')}</div>
-              <ToggleChips<ComponentKind>
-                size="sm"
-                aria-label={t('map.kindFilter')}
-                value={[...enabledKinds]}
-                onChange={next => {
-                  if (next.length > 0) setEnabledKinds(new Set(next));
-                }}
-                options={ALL_KINDS.map(kind => ({
-                  value: kind,
-                  label: t(`kind.${kind}`),
-                }))}
+          <DisplayOptions
+            enabledKinds={enabledKinds}
+            setEnabledKinds={setEnabledKinds}
+            displayOverrides={displayOverrides}
+            width="w-[248px]"
+          >
+            <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+              <label htmlFor={offlineSwitchId} className="cursor-pointer select-none text-fg">
+                {t('deploy.showOfflineHosts')}
+              </label>
+              <Switch
+                id={offlineSwitchId}
+                checked={showOfflineHosts}
+                onCheckedChange={setShowOfflineHosts}
               />
-              <div className="h-px bg-line" />
-              <span className="inline-flex items-center justify-between gap-2 text-[13px]">
-                <label htmlFor={offlineSwitchId} className="cursor-pointer select-none text-fg">
-                  {t('deploy.showOfflineHosts')}
-                </label>
-                <Switch
-                  id={offlineSwitchId}
-                  checked={showOfflineHosts}
-                  onCheckedChange={setShowOfflineHosts}
-                />
-              </span>
-              <span className="inline-flex items-center justify-between gap-2 text-[13px]">
-                <label htmlFor={abnormalSwitchId} className="cursor-pointer select-none text-fg">
-                  {t('deploy.onlyAbnormal')}
-                </label>
-                <Switch
-                  id={abnormalSwitchId}
-                  checked={onlyAbnormal}
-                  onCheckedChange={setOnlyAbnormal}
-                />
-              </span>
-              <span className="inline-flex items-center justify-between gap-2 text-[13px]">
-                <label htmlFor={hoverLinksSwitchId} className="cursor-pointer select-none text-fg">
-                  {t('deploy.showHoverLinks')}
-                </label>
-                <Switch
-                  id={hoverLinksSwitchId}
-                  checked={showHoverLinks}
-                  onCheckedChange={setShowHoverLinks}
-                />
-              </span>
-            </PopoverContent>
-          </Popover>
+            </span>
+            <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+              <label htmlFor={abnormalSwitchId} className="cursor-pointer select-none text-fg">
+                {t('deploy.onlyAbnormal')}
+              </label>
+              <Switch
+                id={abnormalSwitchId}
+                checked={onlyAbnormal}
+                onCheckedChange={setOnlyAbnormal}
+              />
+            </span>
+            <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+              <label htmlFor={hoverLinksSwitchId} className="cursor-pointer select-none text-fg">
+                {t('deploy.showHoverLinks')}
+              </label>
+              <Switch
+                id={hoverLinksSwitchId}
+                checked={showHoverLinks}
+                onCheckedChange={setShowHoverLinks}
+              />
+            </span>
+          </DisplayOptions>
         </div>
       </div>
 
@@ -1083,52 +989,7 @@ export function DeployView({
 
         {/* Legend popover (bottom-right) */}
         <div className="col-start-2 row-start-2 my-2 mr-4 self-center">
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
-              >
-                <SlidersHorizontal size={13} aria-hidden />
-                <span>{t('legend.title')}</span>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[256px] overflow-y-auto overscroll-contain p-3">
-              <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
-                <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
-              </div>
-              <div className="mb-2 h-px bg-line" />
-              <div className="mb-2 flex items-center gap-2 text-xs text-muted">
-                <span aria-hidden className="h-3.5 w-[3px] shrink-0 rounded-r bg-ok" />
-                <span>{t('deploy.legendHostHealth')}</span>
-              </div>
-              <div className="mb-2 h-px bg-line" />
-              <div className="grid grid-cols-2 gap-1.5 text-xs text-muted not-last:mb-2">
-                {([
-                  ['access', 'access'],
-                  ['app', 'app'],
-                  ['mw', 'middleware'],
-                  ['data', 'data'],
-                ] as const).map(([tone, rowKey]) => (
-                  <span key={tone} className="inline-flex items-center gap-1.5">
-                    <span
-                      aria-hidden
-                      className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
-                      style={{
-                        borderColor: `var(--color-topo-tier-${tone}-fg)`,
-                        backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
-                      }}
-                    />
-                    <span>{t(`arch.tiers.${rowKey}`)}</span>
-                  </span>
-                ))}
-              </div>
-              <HostLegend hosts={map.hosts} />
-            </PopoverContent>
-          </Popover>
+          <MapLegend view="deploy" hosts={map.hosts} />
         </div>
       </div>
     </div>

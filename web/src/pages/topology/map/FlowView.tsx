@@ -32,34 +32,20 @@ import {
 import '@xyflow/react/dist/base.css';
 import { useColorMode } from '../../../ui/useColorMode';
 import {
-  Activity,
   Undo2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   EyeOff,
   GitBranch,
-  Maximize2,
-  Minus,
-  Plus,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
   Button,
   IconButton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   StatusDot,
   Switch,
-  ToggleChips,
   Tooltip,
 } from '../../../ui';
 import { formatPercent } from '../../../lib/format';
@@ -74,10 +60,12 @@ import type { MapComponent, MapLink, MapOrphan, MapStatus, MapSystem, MapView } 
 import { UserBadge } from './ComponentBadge';
 import { ComponentCard } from './ComponentCard';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
-import { HostLegend } from './HostLegend';
+import { MapLegend, MapZoom } from './MapControls';
+import { CoveragePopover } from './CoveragePopover';
+import { ALL_KINDS, DisplayOptions, type ComponentKind, SystemPicker } from './MapFilters';
 import { HealthFocus } from './HealthFocus';
 import { layoutLayered, type LayeredLink, type LayeredNode } from './layoutLayered';
-import { Pagination } from '../../../../packages/ui/src/data.js';
+import { ComponentList } from './ComponentList';
 import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   CARD_HEIGHT,
@@ -98,10 +86,8 @@ import {
   USER_W,
 } from './visual';
 
-type ComponentKind = MapComponent['kind'];
 type OrphanReason = MapOrphan['reason'] | 'links_not_shown';
 
-const ALL_KINDS: ComponentKind[] = ['service', 'middleware', 'external', 'workload'];
 const ORPHAN_REASONS: OrphanReason[] = ['links_not_shown', 'not_traced', 'no_traffic', 'unresolved_peer', 'client_only', 'infra_only'];
 
 interface FlowActions {
@@ -941,104 +927,6 @@ function componentTechLine(
   }
   return parts.join(' · ');
 }
-
-// Radix registers closed options too. Populate the full list on first focus for
-// keyboard typeahead, or on open for pointer users. Keep it mounted thereafter.
-const SystemPicker = memo(function SystemPicker({ systems, value, onChange }: {
-  systems: MapSystem[]; value: string; onChange: (value: string) => void;
-}) {
-  const { t } = useTranslation('topology');
-  const [ready, setReady] = useState(false);
-  const options = ready ? systems : systems.filter(sys => sys.id === value);
-  return (
-    <Select value={value} onValueChange={onChange} onOpenChange={open => { if (open) setReady(true); }}>
-      <SelectTrigger onFocus={() => setReady(true)} aria-label={t('filter.application')} className="w-auto! max-w-[220px] border-line bg-panel">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 text-dim">{t('map.systemLabel')}</span>
-          <span className="truncate"><SelectValue /></span>
-        </span>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">{t('filter.all')}</SelectItem>
-        {options.map(sys => (
-          <SelectItem key={sys.id} value={sys.id}>{sys.name}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-});
-
-const COMPONENT_PAGE_SIZE = 20;
-
-function ComponentList({ items, label, detail, onSelect, scroll }: {
-  items: MapComponent[];
-  label: string;
-  detail: (comp: MapComponent) => string | undefined;
-  onSelect: (comp: MapComponent) => void;
-  scroll?: boolean;
-}) {
-  const { t } = useTranslation('ui');
-  const [requested, setRequested] = useState(1);
-  const pages = Math.ceil(items.length / COMPONENT_PAGE_SIZE);
-  const page = Math.min(requested, pages);
-  const first = useRef<HTMLButtonElement>(null);
-  const focusFirst = useRef(false);
-  useLayoutEffect(() => {
-    if (focusFirst.current) {
-      focusFirst.current = false;
-      first.current?.focus();
-    }
-  }, [page]);
-  return (
-    <>
-      <ul className={scroll ? 'm-0 flex max-h-60 list-none flex-col gap-1 overflow-y-auto p-0' : 'm-0 flex list-none flex-col gap-0.5 p-0'}>
-        {items.slice((page - 1) * COMPONENT_PAGE_SIZE, page * COMPONENT_PAGE_SIZE).map((comp, i) => (
-          <li key={comp.key}>
-            <button
-              ref={i === 0 ? first : undefined}
-              type="button"
-              title={comp.fullName ?? comp.name}
-              onClick={() => onSelect(comp)}
-              className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-panel-2"
-            >
-              <span className="min-w-0 flex-1 truncate text-fg">{comp.name}</span>
-              <span className="max-w-1/2 truncate text-[11px] text-dim">{detail(comp)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {pages > 1 && (
-        <Pagination
-          aria-label={label}
-          page={page}
-          pageCount={pages}
-          previousLabel={t('pagination.previous')}
-          nextLabel={t('pagination.next')}
-          onPageChange={next => {
-            focusFirst.current = true;
-            setRequested(next);
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-const CoverageList = memo(function CoverageList({ components, onSelect }: { components: MapComponent[]; onSelect: (key: string) => void }) {
-  const { t } = useTranslation('topology');
-  const unknownComps = useMemo(() => components.filter(c => c.status === 'unknown').sort((a, b) => compare(a.name, b.name)), [components]);
-  return unknownComps.length === 0 ? (
-    <p className="text-xs text-muted">{t('map.coverageAllKnown')}</p>
-  ) : (
-    <ComponentList
-      scroll
-      items={unknownComps}
-      label={t('map.coverageTitle')}
-      onSelect={comp => onSelect(comp.key)}
-      detail={comp => comp.reason ? reasonText(comp.reason) : t('map.coverageUnknown')}
-    />
-  );
-});
 
 // Rank before limiting so an exact hit cannot disappear behind partial matches.
 export function matchFlowComponents(
@@ -2135,7 +2023,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       <div className="flex h-full min-h-[420px] w-full min-w-0 flex-col">
         {/* Unified Flow Toolbar (§5.1) */}
         <div className="relative z-30 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2.5">
-          <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} />
+          <SystemPicker systems={map.systems} value={selectedSystem} onChange={setSelectedSystem} deferOptions />
 
           {/* Component search combobox */}
           <div className="relative w-[210px] max-sm:min-w-0 max-sm:flex-[1_1_116px]">
@@ -2220,72 +2108,29 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
           )}
 
           {/* Health coverage indicator (§4.5) */}
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-fg max-sm:order-2"
-              >
-                <Activity size={13} aria-hidden className="text-dim" />
-                <span className="tabular-nums">
-                  {t('map.coverage', { withHealth: map.coverage.with_health, total: map.coverage.total })}
-                </span>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-fg">{t('map.coverageTitle')}</span>
-                <span className="font-mono text-[11px] tabular-nums text-dim">
-                  {map.coverage.with_health}/{map.coverage.total}
-                </span>
-              </div>
-              <CoverageList components={map.components} onSelect={handleSelectKey} />
-            </PopoverContent>
-          </Popover>
+          <CoveragePopover view="flow" coverage={map.coverage} components={map.components} onSelect={handleSelectKey} />
 
           {/* Display options */}
           <div className="ml-auto flex items-center gap-2">
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="secondary">
-                  <SlidersHorizontal size={14} aria-hidden />
-                  <span className="max-sm:sr-only">{t('filter.displayOptions')}</span>
-                  {displayOverrides > 0 && (
-                    <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-text">
-                      {displayOverrides}
-                    </span>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="flex w-[240px] flex-col gap-2.5 p-3">
-                <div className="text-[11px] font-medium text-dim">{t('map.kindFilter')}</div>
-                <ToggleChips<ComponentKind>
-                  size="sm"
-                  aria-label={t('map.kindFilter')}
-                  value={[...enabledKinds]}
-                  onChange={next => {
-                    if (next.length > 0) setEnabledKinds(new Set(next));
-                  }}
-                  options={ALL_KINDS.map(kind => ({
-                    value: kind,
-                    label: t(`kind.${kind}`),
-                  }))}
-                />
-                <div className="h-px bg-line" />
-                <span className="inline-flex items-center justify-between gap-2 text-[13px]">
-                  <label htmlFor={weakSwitchId} className="cursor-pointer select-none text-fg">
-                    {t('map.showWeakLinks')}
-                  </label>
-                  <Switch id={weakSwitchId} checked={showWeak} onCheckedChange={setShowWeak} />
-                </span>
-                <span className="inline-flex items-center justify-between gap-2 text-[13px]">
-                  <label htmlFor={deploySwitchId} className="cursor-pointer select-none text-fg">
-                    {t('map.showDeployDots')}
-                  </label>
-                  <Switch id={deploySwitchId} checked={showDeployDots} onCheckedChange={setShowDeployDots} />
-                </span>
-              </PopoverContent>
-            </Popover>
+            <DisplayOptions
+              enabledKinds={enabledKinds}
+              setEnabledKinds={setEnabledKinds}
+              displayOverrides={displayOverrides}
+              width="w-[240px]"
+            >
+              <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+                <label htmlFor={weakSwitchId} className="cursor-pointer select-none text-fg">
+                  {t('map.showWeakLinks')}
+                </label>
+                <Switch id={weakSwitchId} checked={showWeak} onCheckedChange={setShowWeak} />
+              </span>
+              <span className="inline-flex items-center justify-between gap-2 text-[13px]">
+                <label htmlFor={deploySwitchId} className="cursor-pointer select-none text-fg">
+                  {t('map.showDeployDots')}
+                </label>
+                <Switch id={deploySwitchId} checked={showDeployDots} onCheckedChange={setShowDeployDots} />
+              </span>
+            </DisplayOptions>
           </div>
         </div>
 
@@ -2640,119 +2485,32 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
                 <span className="max-[460px]:sr-only">{t('canvas.restoreView')}</span>
               </button>
             )}
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="motion-fast inline-flex h-8 items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-2.5 text-xs text-muted transition-colors hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg"
-                >
-                  <SlidersHorizontal size={13} aria-hidden />
-                  <span>{t('legend.title')}</span>
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" side="top" className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[264px] overflow-y-auto overscroll-contain p-3">
-                <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs text-muted">
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-ok" />{t('legend.healthOk')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-warn" />{t('legend.healthWarn')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-bad" />{t('legend.healthBad')}</span>
-                  <span className="inline-flex items-center gap-1.5"><span aria-hidden className="flow-dot-unknown" />{t('map.legendUnknown')}</span>
-                </div>
-                <div className="mb-2 h-px bg-line" />
-                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-muted">
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" /></svg>
-                    <span>{t('map.legendSync')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge)" strokeWidth="1.6" strokeDasharray="8 4" /></svg>
-                    <span>{t('map.legendAsync')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <svg aria-hidden width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="var(--color-topo-edge-weak)" strokeWidth="1.4" strokeDasharray="2 4" /></svg>
-                    <span>{t('map.legendTcp')}</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <span className="inline-flex w-[28px] justify-center font-mono text-[11px] font-semibold text-muted">◀ 5</span>
-                    <span>{t('map.legendHub')}</span>
-                  </li>
-                </ul>
-                <div className="my-2 h-px bg-line" />
-                <div className="grid grid-cols-2 gap-1.5 text-xs text-muted not-last:mb-2">
-                  {([
-                    ['access', 'access'],
-                    ['app', 'app'],
-                    ['mw', 'middleware'],
-                    ['data', 'data'],
-                  ] as const).map(([tone, rowKey]) => (
-                    <span key={tone} className="inline-flex items-center gap-1.5">
-                      <span
-                        aria-hidden
-                        className="size-2.5 shrink-0 rounded-[3px] border-[1.5px]"
-                        style={{
-                          borderColor: `var(--color-topo-tier-${tone}-fg)`,
-                          backgroundColor: `var(--color-topo-tier-${tone}-soft)`,
-                        }}
-                      />
-                      <span>{t(`arch.tiers.${rowKey}`)}</span>
-                    </span>
-                  ))}
-                </div>
-                <HostLegend hosts={map.hosts} />
-              </PopoverContent>
-            </Popover>
-
-            <div className="flex h-8 overflow-hidden rounded-lg border border-line-strong bg-panel">
-              <Tooltip content={t('canvas.zoomOut')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.zoomOut')}
-                  onClick={() => {
-                    userInteractedRef.current = true;
-                    setLocatedKey(null);
-                    void flow.zoomOut(viewMotion());
-                  }}
-                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Minus size={14} aria-hidden />
-                </button>
-              </Tooltip>
-              <Tooltip content={t('canvas.fit')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.fit')}
-                  onClick={() => {
-                    userInteractedRef.current = true;
-                    setLocatedKey(null);
-                    fitFlowViewport(
-                      flow,
-                      viewportSize,
-                      layoutPlan.bounds,
-                      fitPadding,
-                      motionMs('slow'),
-                      null,
-                      true,
-                    );
-                  }}
-                  className="motion-fast grid h-full w-8 place-items-center border-r border-line text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Maximize2 size={13} aria-hidden />
-                </button>
-              </Tooltip>
-              <Tooltip content={t('canvas.zoomIn')}>
-                <button
-                  type="button"
-                  aria-label={t('canvas.zoomIn')}
-                  onClick={() => {
-                    userInteractedRef.current = true;
-                    setLocatedKey(null);
-                    void flow.zoomIn(viewMotion());
-                  }}
-                  className="motion-fast grid h-full w-8 place-items-center text-fg transition-colors hover:bg-panel-2"
-                >
-                  <Plus size={14} aria-hidden />
-                </button>
-              </Tooltip>
-            </div>
+            <MapLegend view="flow" hosts={map.hosts} />
+            <MapZoom
+              onZoomOut={() => {
+                userInteractedRef.current = true;
+                setLocatedKey(null);
+                void flow.zoomOut(viewMotion());
+              }}
+              onFit={() => {
+                userInteractedRef.current = true;
+                setLocatedKey(null);
+                fitFlowViewport(
+                  flow,
+                  viewportSize,
+                  layoutPlan.bounds,
+                  fitPadding,
+                  motionMs('slow'),
+                  null,
+                  true,
+                );
+              }}
+              onZoomIn={() => {
+                userInteractedRef.current = true;
+                setLocatedKey(null);
+                void flow.zoomIn(viewMotion());
+              }}
+            />
           </div>
         </div>
       </div>
