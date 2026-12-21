@@ -19,6 +19,7 @@ import {
   sortHeatmapBuckets,
   type ChartBlockDataExt,
 } from '../../../../ui/chart/buildOption';
+import { GaugeBar } from './GaugeBar';
 import { classifySeries, reportSvgTheme } from '../../../../ui/chart/reportChartTheme';
 
 function formatAxisTime(tsMs: number, timezone: string | undefined, spanMs: number): string {
@@ -814,47 +815,7 @@ export function PreviewChartSvg({
     );
   }
 
-  /** §3.6: Gauge/progress replaced with a horizontal Bullet Bar. */
-  if (kind === 'gauge' || kind === 'progress') {
-    const val = typeof data.field?.value === 'number' ? data.field.value : null;
-    const unit = data.field?.unit || data.unit;
-    const pct = val === null ? 0 : Math.max(0, Math.min(100, unit === 'ratio' ? val * 100 : val));
-    const thrVal =
-      data.threshold && data.threshold.state === 'ok' && typeof data.threshold.value === 'number'
-        ? data.threshold.value
-        : null;
-    const thrPct = thrVal === null ? null : unit === 'ratio' ? thrVal * 100 : thrVal;
-    const badMark = thrPct ?? 90;
-    const warnMark = thrPct !== null ? thrPct * 0.85 : 80;
-    let barColor = rt.colors.categorical[0];
-    if (pct >= badMark) barColor = rt.colors.bad;
-    else if (pct >= warnMark) barColor = rt.colors.warn;
-
-    const markers = thrPct !== null ? [thrPct] : [80, 90];
-    return (
-      <div className="flex flex-col gap-2 py-2">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xl font-semibold tabular-nums text-fg">
-            {val === null ? '—' : formatMetricValue(val, unit)}
-          </span>
-          <span className="text-[11px] tabular-nums text-dim">
-            {markers.map(m => formatPercent(m, 'percent')).join(' / ')}
-          </span>
-        </div>
-        <div className="relative h-3 w-full bg-panel-2">
-          <div className="h-full" style={{ width: `${pct}%`, background: barColor }} />
-          {markers.map(m => (
-            <span
-              key={m}
-              aria-hidden
-              className="absolute top-0 bottom-0 w-px"
-              style={{ left: `${Math.min(100, Math.max(0, m))}%`, background: m >= badMark ? rt.colors.bad : rt.colors.warn }}
-            />
-          ))}
-        </div>
-      </div>
-    );
-  }
+  if (kind === 'gauge' || kind === 'progress') return <GaugeBar data={data} />;
 
   if (kind === 'heatmap') {
     const pts = data.points ?? [];
