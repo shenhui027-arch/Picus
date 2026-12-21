@@ -56,6 +56,18 @@ function renderDocHtml(snapshot: PageSnapshot, templateKey: string, lng: 'zh-CN'
   );
 }
 
+it('prints all three summary points and the remaining warning or advice once in the document body', () => {
+  const html = renderDocHtml({
+    header: { title: 'Review', summary: 'Traffic rose', points: ['First finding', 'Second finding', 'Third finding'] },
+    sources: [],
+    blocks: [{ type: 'callout', key: 'conclusion', width: 'full', state: 'ok', title: 'Traffic rose',
+      data: { tone: 'warn', points: ['First finding', 'Second finding', 'Third finding', 'No baseline', 'Inspect replicas'] } }],
+  }, 'general-analysis', 'en', 'UTC');
+  for (const text of ['Traffic rose', 'First finding', 'Second finding', 'Third finding', 'No baseline', 'Inspect replicas']) {
+    expect(html.split(text).length - 1, text).toBe(1);
+  }
+});
+
 function sampleSnapshot(): PageSnapshot {
   const t0 = Date.parse('2026-11-25T13:45:00Z');
   const t1 = Date.parse('2026-11-25T13:55:00Z');

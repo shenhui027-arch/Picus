@@ -9,7 +9,7 @@ import {
 import { cleanReportConclusion, extractEvidenceRefText, investigationVerdictKey } from './labels';
 import { buildKpis, buildRecommendations, formatEvidenceFindingPure } from './reportDocFacts';
 import { buildReportSources } from './reportSources';
-import { buildDocSections } from './reportDocSections';
+import { buildDocSections, remainingCallout } from './reportDocSections';
 import type {
   CalloutBlockData,
   ChartBlockData,
@@ -206,6 +206,16 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
   return `${prefix}-0001`;
 }
 
+// Older snapshots can still carry placeholders for blocks the reader cannot see.
+// Keep the same visible order in the document, its quality notes and its manifest.
+function visibleSnapshot(snapshot: PageSnapshot, partial?: boolean) {
+  const allowed = partial ? new Set(snapshot.sources.map(source => source.ref)) : undefined;
+  const visible = (refs?: string[]) => !allowed || !refs || refs.every(ref => allowed.has(ref));
+  const blocks = (snapshot.blocks ?? []).filter(block => block.state !== 'hidden' && visible(block.refs));
+  const headerVisible = visible(snapshot.header.refs);
+  return { headerVisible, snapshot: { ...snapshot, header: headerVisible ? snapshot.header : { title: '' }, blocks } };
+}
+
 /* ---------- Main pure builder ---------- */
 
 export function buildVersionExportDoc(
@@ -215,8 +225,9 @@ export function buildVersionExportDoc(
   siteTimezone?: string,
   format: ExportFormat = 'pdf',
 ): ReportDoc {
-  const manifest = exportPlan(data, format, siteTimezone);
-  const { snapshot, id, status, object, version } = data;
+  const { snapshot, headerVisible } = visibleSnapshot(data.snapshot, data.partial);
+  const manifest = exportPlan({ ...data, snapshot }, format, siteTimezone);
+  const { id, status, object, version } = data;
   const resolvedKey = inferTemplateKey(snapshot, templateKey || data.template_key || '');
   const prefix =
     resolvedKey === 'incident-postmortem' ? 'PM' : resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
@@ -226,7 +237,7 @@ export function buildVersionExportDoc(
       ...snapshot.header,
       report_no: snapshot.header.report_no || (id > 0 ? `${prefix}-${id}` : undefined),
       status,
-      object,
+      object: headerVisible ? object : undefined,
       version,
     },
   };
@@ -249,7 +260,7 @@ export function buildReportDoc(
   publishedAt?: string,
   manifest?: ReportMeta['manifest'],
 ): ReportDoc {
-  const snap = snapshot as PageSnapshotExt;
+  const snap = (manifest ? snapshot : visibleSnapshot(snapshot).snapshot) as PageSnapshotExt;
   const tz = resolveExportTimezone(snap.timezone, timezone);
   const t = createTranslator(language, tz);
   const resolvedKey = inferTemplateKey(snap, templateKey);
@@ -267,64 +278,14 @@ export function buildReportDoc(
     snap.warnings,
   ).trim();
   const rawSummary = headerSummary && headerSummary !== catalogSummary ? headerSummary : '';
-  const kpiBlocks: ResolvedBlock[] = [];
-  const evidenceBlocks: ResolvedBlock[] = [];
-  const gapBlocks: ResolvedBlock[] = [];
-  const processBlocks: ResolvedBlock[] = [];
-  const bodyBlocks: ResolvedBlock[] = [];
-
-  let skippedPrimaryCallout = false;
-  let acceptLeadingStats = true;
-  for (const block of localizedBlocks) {
-    if (block.type === 'evidence') {
-      evidenceBlocks.push(block);
-      acceptLeadingStats = false;
-      continue;
-    }
-    if (block.key === 'gaps') {
-      gapBlocks.push(block);
-      acceptLeadingStats = false;
-      continue;
-    }
-    if (block.key === 'process') {
-      processBlocks.push(block);
-      acceptLeadingStats = false;
-      continue;
-    }
-    if (
-      !skippedPrimaryCallout &&
-      block.type === 'callout' &&
-      (block.key === 'conclusion' || block.key === 'summary' || block.key === 'urgency' || rawSummary.length > 0)
-    ) {
-      skippedPrimaryCallout = true;
-      continue;
-    }
-    const isPrimaryStatsKey =
-      block.type === 'stats' &&
-      (block.key === 'metrics' ||
-        block.key === 'counts' ||
-        block.key === 'quantiles' ||
-        block.key === 'severity' ||
-        /-metrics-\d+$/.test(block.key));
-    if (block.type === 'stats' && (acceptLeadingStats || isPrimaryStatsKey)) {
-      kpiBlocks.push(block);
-      continue;
-    }
-    acceptLeadingStats = false;
-    bodyBlocks.push(block);
-  }
-
-  // 3. Build numbered sections with continuous Figure N and Table N numbering.
-  const { sections, metaFigures, metaTables } = buildDocSections(bodyBlocks, resolvedKey, sourceRefToEntry, t, tz);
-
-  // 4. Cover fields.
+  // Select the displayed conclusion before deciding which callout details the body still needs.
   const kind = t.tr(`doc.kinds.${resolvedKey}`, undefined, t.tr(`templates.titles.${resolvedKey}`, undefined, t.tr('doc.kinds.default')));
   const investigation = resolvedKey === 'rca-investigation' || (resolvedKey !== 'incident-postmortem' && Boolean(snap.header.verdict));
   const lowerStatus = snap.header.status?.trim().toLowerCase() ?? '';
   const isInconclusive = lowerStatus === 'inconclusive' || snap.header.verdict === 'inconclusive';
 
-  const firstCallout = localizedBlocks.find(b => b.type === 'callout');
-  const calloutPts = ((firstCallout?.data as CalloutBlockData | undefined)?.points ?? []);
+  const firstCallout = localizedBlocks.find(b => b.type === 'callout' && b.state !== 'missing');
+  const calloutPoint = (firstCallout?.data as CalloutBlockData | undefined)?.points?.find(point => point.trim());
   const rawCalloutTitle = firstCallout?.title?.trim() ?? '';
   const meaningfulCalloutTitle =
     rawCalloutTitle &&
@@ -365,6 +326,75 @@ export function buildReportDoc(
   const fullTitle = meaningfulHeaderTitle || kind;
   const coverTitle = compressTitle(fullTitle, t.isEn ? 72 : 30);
 
+  const conclusionText =
+    rawSummary ||
+    rawHeadline ||
+    calloutPoint ||
+    calloutConclusion ||
+    coverTitle;
+
+  const points: ReportPoint[] = [];
+  for (const rawPt of snap.header.points ?? []) {
+    const cleaned = cleanReportConclusion(rawPt, snap.warnings).trim();
+    const point = extractEvidenceRefText(cleaned);
+    if (point.text) points.push(point);
+    if (points.length >= 3) break;
+  }
+  const recommendations = buildRecommendations(snap, localizedBlocks);
+  const shown = [extractEvidenceRefText(conclusionText), ...points, ...recommendations.map(r => extractEvidenceRefText(r.text))];
+  if (calloutConclusion === conclusionText && meaningfulCalloutTitle) shown.push({ text: meaningfulCalloutTitle });
+  if (snap.header.impact?.trim()) shown.push(extractEvidenceRefText(snap.header.impact.trim()));
+
+  const kpiBlocks: ResolvedBlock[] = [];
+  const evidenceBlocks: ResolvedBlock[] = [];
+  const gapBlocks: ResolvedBlock[] = [];
+  const processBlocks: ResolvedBlock[] = [];
+  const bodyBlocks: ResolvedBlock[] = [];
+
+  let acceptLeadingStats = true;
+  for (const block of localizedBlocks) {
+    if (block.type === 'evidence') {
+      evidenceBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (block.key === 'gaps' && block.type === 'checklist') {
+      gapBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (block.key === 'process' && block.type === 'stats') {
+      processBlocks.push(block);
+      acceptLeadingStats = false;
+      continue;
+    }
+    if (block.type === 'callout') {
+      const remaining = remainingCallout(block, shown, t);
+      if (remaining) {
+        bodyBlocks.push(remaining);
+        acceptLeadingStats = false;
+      }
+      continue;
+    }
+    const isPrimaryStatsKey =
+      block.type === 'stats' &&
+      (block.key === 'metrics' ||
+        block.key === 'counts' ||
+        block.key === 'quantiles' ||
+        block.key === 'severity' ||
+        /-metrics-\d+$/.test(block.key));
+    if (block.type === 'stats' && (acceptLeadingStats || isPrimaryStatsKey)) {
+      kpiBlocks.push(block);
+      continue;
+    }
+    acceptLeadingStats = false;
+    bodyBlocks.push(block);
+  }
+
+  // 3. Build numbered sections with continuous Figure N and Table N numbering.
+  const { sections, metaFigures, metaTables } = buildDocSections(bodyBlocks, resolvedKey, sourceRefToEntry, t, tz);
+
+  // 4. Cover fields.
   const impactKv = bodyBlocks.find(b => b.key === 'impact' && b.type === 'kv');
   const kvObject = ((impactKv?.data as KvBlockData | undefined)?.pairs ?? []).find(
     p => p.field?.pick === 'object',
@@ -467,20 +497,6 @@ export function buildReportDoc(
   };
 
   // 5. Executive Summary.
-  const conclusionText =
-    rawSummary ||
-    rawHeadline ||
-    calloutPts[0] ||
-    calloutConclusion ||
-    coverTitle;
-
-  const points: ReportPoint[] = [];
-  for (const rawPt of snap.header.points ?? []) {
-    const cleaned = cleanReportConclusion(rawPt, snap.warnings).trim();
-    const point = extractEvidenceRefText(cleaned);
-    if (point.text) points.push(point);
-    if (points.length >= 3) break;
-  }
   if (points.length === 0) {
     for (const fig of sections.flatMap(section => section.figures)) {
       if (points.length >= 3) break;
@@ -515,8 +531,6 @@ export function buildReportDoc(
     }
     impact = parts.length > 0 ? parts.join(' · ') : t.tr('doc.summary.impactUnknown');
   }
-
-  const recommendations = buildRecommendations(snap, localizedBlocks);
 
   // Keep limitations visible on the cover even when the findings are grouped in the appendix.
   const evidenceReview: string[] = [];
