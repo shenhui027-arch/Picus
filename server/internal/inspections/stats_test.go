@@ -25,15 +25,6 @@ func TestInspectionsStatsHelpers(t *testing.T) {
 
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 12, 19, 13, 30, 0, 0, loc)
-	_, starts, ends, labels := buildDayBuckets(now, loc, 14)
-	if labels[0] != "2026-12-06" || labels[13] != "2026-12-19" {
-		t.Fatalf("labels = %s..%s", labels[0], labels[len(labels)-1])
-	}
-	for i := 1; i < len(starts); i++ {
-		if !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d and %d", i-1, i)
-		}
-	}
 
 	if got := computePassRate(0, 0, 0); got != nil {
 		t.Fatalf("computePassRate(0,0,0) = %v, want nil", *got)

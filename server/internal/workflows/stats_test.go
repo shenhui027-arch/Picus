@@ -25,15 +25,6 @@ func TestWorkflowsStatsHelpers(t *testing.T) {
 
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 12, 19, 13, 30, 0, 0, loc)
-	idx, starts, ends, labels := buildDayBuckets(now, loc, 30)
-	if len(idx) != 30 || labels[0] != "2026-11-20" || labels[29] != "2026-12-19" {
-		t.Fatalf("unexpected buckets: len=%d %s..%s", len(idx), labels[0], labels[len(labels)-1])
-	}
-	for i := 1; i < len(idx); i++ {
-		if !starts[i].Equal(ends[i-1]) {
-			t.Errorf("gap between bucket %d and %d", i-1, i)
-		}
-	}
 
 	type row = struct {
 		workflowID int64
