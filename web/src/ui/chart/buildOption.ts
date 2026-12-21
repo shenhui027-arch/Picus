@@ -1,6 +1,6 @@
 import { formatNumber, formatPercent } from '../../lib/format';
 import type { ChartTheme } from './theme';
-import { formatMetricValue, formatScaledValue } from './metricFormat';
+import { formatMetricValue, formatScaledValue, formatUnitLabel } from './metricFormat';
 import type { ChartBlockData, ChartKind } from './chartData';
 import { pickScale, type ReportChartTheme } from './reportChartTheme';
 import {
@@ -235,6 +235,30 @@ function buildPieOption(
   };
 }
 
+// Compact axis labels can round a small observation to zero or hide the
+// entire range. In that case keep the source unit and its significant digits
+// for both the legend and tooltips, including ratios displayed as percentages.
+function heatmapFormatter(values: number[], min: number, max: number, unit: string) {
+  const scale = pickScale(values, unit);
+  const compact = (value: number) => formatScaledValue(value, scale, true);
+  const halfStep = 0.5 * 10 ** -scale.digits;
+  const roundsToZero = values.some(n => n !== 0 && Math.abs(n / scale.divisor) < halfStep);
+  if (!roundsToZero && (min === max || compact(min) !== compact(max))) return compact;
+
+  const ratio = unit.trim() === 'ratio';
+  const suffix = formatUnitLabel(unit);
+  return (value: number) => {
+    const magnitude = Math.abs(value);
+    const reading = formatNumber(value, {
+      style: ratio ? 'percent' : 'decimal', maximumSignificantDigits: 17,
+      notation: (magnitude > 0 && magnitude < 1e-7) || magnitude >= 1e12 ? 'scientific' : 'standard',
+      useGrouping: magnitude >= 10_000,
+    }).replace(/^-/, '−');
+    if (ratio || !suffix) return reading;
+    return reading + (suffix === '%' ? '' : ' ') + suffix;
+  };
+}
+
 function buildHeatmapOption(
   data: ChartBlockData,
   theme: ChartTheme | ReportChartTheme,
@@ -278,8 +302,8 @@ function buildHeatmapOption(
   }
   if (matrixData.length === 0) return null;
   const minVal = Math.min(...vals);
-  const maxVal = Math.max(...vals, minVal + 1e-6);
-  const scale = pickScale(vals, data.unit ?? '');
+  const maxVal = Math.max(...vals);
+  const label = heatmapFormatter(vals, minVal, maxVal, data.unit ?? '');
 
   return {
     timeCategories: isTimeX ? xs.map(Number) : undefined,
@@ -296,7 +320,7 @@ function buildHeatmapOption(
             formatter: (raw: unknown) => {
               const item = raw as { value?: [number, number, number] };
               const [xi, yi, val] = item.value ?? [0, 0, 0];
-              const formatted = formatScaledValue(val, scale, true);
+              const formatted = label(val);
               return `${safeRichText(formatX(xs[xi] ?? ''))} · ${safeRichText(sortedYs[yi] ?? '')}\n${safeRichText(formatted)}`;
             },
           },
@@ -335,9 +359,13 @@ function buildHeatmapOption(
         orient: 'horizontal',
         left: 'center',
         bottom: 0,
-        itemWidth: 10,
-        itemHeight: 112,
-        text: [formatScaledValue(maxVal, scale, true), formatScaledValue(minVal, scale, true)],
+        ...(minVal === maxVal ? {
+          type: 'piecewise',
+          pieces: [{ value: minVal, label: label(minVal), color: rt.colors.sequential[0] }],
+          selectedMode: false, itemWidth: 12, itemHeight: 12,
+        } : {
+          text: [label(maxVal), label(minVal)], itemWidth: 10, itemHeight: 112,
+        }),
         textStyle: { color: rt.colors.muted, fontFamily: rt.fontFamily, fontSize: rt.fontSize.annotation },
         inRange: {
           color: rt.colors.sequential,
