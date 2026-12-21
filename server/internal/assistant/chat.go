@@ -323,7 +323,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	pagePrefix := turn.user.contextPrefix(opts.Context)
+	pagePrefix := m.pageSelectionPrefix(ctx, asker, turn.user, opts.Context)
 	if selected != nil {
 		content += pageTemplateNote(*selected)
 	}
