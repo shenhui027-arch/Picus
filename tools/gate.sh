@@ -13,6 +13,7 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/picus-gate-logs.XXXXXX") || exit 2
 step() {  # step <name> <command...>
   local name=$1; shift; local start; start=$(date +%s)
   if "$@" > "$LOGS/${name//\//_}.log" 2>&1; then
+    if [ "$name" = quality ]; then cat "$LOGS/quality.log"; fi
     echo "PASS $name $(( $(date +%s) - start ))s"
   else
     echo "FAIL $name $(( $(date +%s) - start ))s"; tail -30 "$LOGS/${name//\//_}.log"; FAILS=$((FAILS + 1))
@@ -75,6 +76,10 @@ check_migration_versions() {
 }
 step server/migrations check_migration_versions
 step server/test-db start_test_db
+# Findings are advisory. A broken checker is a gate failure like any other.
+# shellcheck source=tools/quality.sh
+. tools/quality.sh
+step quality quality_check go_in_docker 'cd /repo && go run tools/quality.go' -i
 step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
 step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.
