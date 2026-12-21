@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"picus/internal/rca"
+	"picus/internal/redact"
 )
 
 func TestRCAPresentationFollowsBudgetAndOrdering(t *testing.T) {
@@ -102,5 +103,43 @@ func TestRCAPresentationWithoutCandidates(t *testing.T) {
 		if e.Object != "other" || e.Rule != "unrelated" || len(e.Messages) != 1 || e.Messages[0].Code != "excluded_unrelated" {
 			t.Fatalf("unrelated exclusion lost: %+v", e)
 		}
+	}
+}
+
+func TestRCAPresentationRedaction(t *testing.T) {
+	const sample = "<password>synthetic-test-value</password>"
+	for _, tc := range []struct {
+		name, value   string
+		clipped, omit bool
+	}{
+		{"xml", sample, false, false},
+		{"xml across cut", strings.Repeat("界", rcaBriefRunes-14) + sample + strings.Repeat("x", rcaCandidatesLimit), true, false},
+		{"nul", "before\x00after", false, true},
+		{"literal escape", `before\u0000after`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := toolset{now: func() time.Time { return time.Time{} }}
+			candidate := rca.Candidate{Object: "api", Supports: []rca.Evidence{{Signal: "log", Text: tc.value, Messages: []rca.Message{{Code: "log_new", Params: rca.Params{"template": tc.value}}}}}}
+			out := ts.rcaCandidates(rca.Result{Verdict: rca.VerdictCandidates, Candidates: []rca.Candidate{candidate}}, rca.Input{}, window{}, nil)
+			if err := out.fit(); err != nil {
+				t.Fatal(err)
+			}
+			res, err := out.result("summary")
+			if err != nil || res.Content == "" || (len(res.Presentation) == 0) != tc.omit {
+				t.Fatalf("unexpected result err=%v, presentation bytes=%d", err, len(res.Presentation))
+			}
+			if tc.omit {
+				return
+			}
+			for _, raw := range []string{res.Content, string(res.Presentation)} {
+				masked, _ := redact.String(raw)
+				if !json.Valid([]byte(masked)) || strings.Contains(masked, "synt") || strings.Contains(masked, "[RED…") {
+					t.Fatal("invalid JSON or unsafe clipping around an XML credential")
+				}
+				if !tc.clipped && tc.value == sample && !strings.Contains(masked, redact.Placeholder) {
+					t.Fatal("missing mask")
+				}
+			}
+		})
 	}
 }

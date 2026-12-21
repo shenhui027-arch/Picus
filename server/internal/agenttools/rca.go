@@ -1981,7 +1981,7 @@ func (out *rcaCandidatesOutput) fit() error {
 	shorten := func(limit int) bool {
 		changed := false
 		cut := func(text string) string {
-			value := clip(text, limit)
+			value := rcaClipEvidence(text, limit, clip)
 			changed = changed || value != text
 			return value
 		}

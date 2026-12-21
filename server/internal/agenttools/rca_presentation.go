@@ -1,13 +1,14 @@
 package agenttools
 
 import (
-	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/rca"
+	"picus/internal/redact"
 	"picus/internal/textutil"
 )
 
@@ -57,8 +58,17 @@ func (out *rcaCandidatesOutput) result(summary string) (agent.ToolResult, error)
 		}
 		data.Candidates = append(data.Candidates, p)
 	}
-	res.Presentation, err = json.Marshal(data)
-	return res, err
+	// Use the same encoding as Content so the engine can recognize XML
+	// credentials before storing the step. jsonb cannot represent U+0000.
+	presentation, err := marshal(data)
+	if err != nil {
+		return res, err
+	}
+	if strings.Contains(presentation, `\u0000`) && strings.Contains(strings.ReplaceAll(presentation, `\\`, ""), `\u0000`) {
+		return res, nil
+	}
+	res.Presentation = []byte(presentation)
+	return res, nil
 }
 
 // Keep large log samples and lists of services bounded when fit shortened
@@ -70,13 +80,13 @@ func rcaBriefMessages(row []rca.Message, limit int) []rca.Message {
 		for key, value := range params {
 			switch v := value.(type) {
 			case string:
-				params[key] = textutil.ClipRunes(v, limit)
+				params[key] = rcaClipEvidence(v, limit, textutil.ClipRunes)
 			case []string:
 				remaining := limit
 				for n, name := range v {
 					size := utf8.RuneCountInString(name)
 					if size > remaining {
-						params[key] = append(v[:n:n], textutil.ClipRunes(name, remaining))
+						params[key] = append(v[:n:n], rcaClipEvidence(name, remaining, textutil.ClipRunes))
 						break
 					}
 					remaining = max(0, remaining-size-1)
@@ -86,6 +96,20 @@ func rcaBriefMessages(row []rca.Message, limit int) []rca.Message {
 		brief[j].Params = params
 	}
 	return brief
+}
+
+// Cut only after masking. A cut through an XML value can remove the closing
+// tag that the engine's redactor needs. Leave existing placeholders intact.
+func rcaClipEvidence(value string, limit int, cut func(string, int) string) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	masked, _ := redact.String(value)
+	prefix := textutil.CutRunes(masked, limit)
+	if i := strings.LastIndexByte(prefix, '['); i >= 0 && len(prefix)-i < len(redact.Placeholder) && strings.HasPrefix(masked[i:], redact.Placeholder) {
+		limit = utf8.RuneCountInString(prefix[:i])
+	}
+	return cut(masked, limit)
 }
 
 // Layer metadata prefixes real evidence without consuming a protected slot.
