@@ -122,3 +122,13 @@ it('distinguishes permission changes, missing data, truncated rows and fallback 
   ]);
   expect(JSON.stringify(manifest)).not.toMatch(/PRIVATE_|QAPROMCANARY|HIDDENQAFIELD/);
 });
+
+it('uses the report language for collection intervals in both citations and the source appendix', () => {
+  const data = version();
+  data.language = 'zh-TW';
+  data.snapshot.sources[0].meta!.step_seconds = 60;
+  const doc = buildVersionExportDoc(data, data.language, undefined, 'UTC', 'pptx');
+  const source = doc.appendices.find(a => a.letter === 'A')!.items[0].body;
+  expect(source).toContain('1 分鐘');
+  expect(doc.sections.flatMap(s => s.figures)[0].source).toContain('1 分鐘');
+});
