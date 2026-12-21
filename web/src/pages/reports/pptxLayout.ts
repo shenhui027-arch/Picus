@@ -12,7 +12,7 @@ export const field = box(DECK_LAYOUT.marginX, DECK_LAYOUT.bodyY, DECK_LAYOUT.con
 export const face = 'Microsoft YaHei';
 export const monoFace = 'Consolas';
 
-export type TextStyle = { role?: 'kpi' | 'conclusion' | 'source' | 'bottom-strip' | 'footer' | 'title' | 'heading' | 'counter'; color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
+export type TextStyle = { role?: 'kpi' | 'conclusion' | 'source' | 'bottom-strip' | 'footer' | 'title' | 'heading' | 'counter' | 'heatmap'; color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
 export type Sheet = {
   headers: string[];
   rows: StyledTableCellInput[][];
@@ -34,7 +34,7 @@ export type TablePart = {
 
 export type Content =
   | ({ kind: 'text'; text: string; pos: Box; size: number } & TextStyle)
-  | { kind: 'rule'; color: string; pos: Box }
+  | { kind: 'rule'; color: string; pos: Box; role?: 'heatmap' }
   | { kind: 'event'; color: string; pos: Box }
   | { kind: 'figure'; pos: Box; figure: ReportFigure; chart?: OfficeChart; renderKey?: string }
   | TablePart;
