@@ -43,6 +43,7 @@ case " $* " in
   *' logs '*) echo 'docker output' ;;
   *' ps --status running --services '*) echo grafana ;;
   *' ps -aq '*) echo grafana-id ;;
+  *' exec -T picus wget '*|*' exec -T picus picus users reset-password '*) exit 0 ;;
   *' exec -T '*|*' ps -q '*) exit 1 ;;
 esac
 DOCKER
@@ -61,6 +62,8 @@ run status grafana
 run start grafana
 run restart grafana
 run stop grafana
+run reset-password operator
+grep -q 'users reset-password operator$' "$activity"
 grep -q 'restart --no-deps grafana$' "$activity"
 reject start picus-config
 reject stop unknown

@@ -2199,7 +2199,7 @@ case $CMD in
     case $POS in *[!a-zA-Z0-9._-]*) bad_usage '服务名无效。' ;; esac
     ;;
 esac
-case $CMD in restore | logs | start | stop | restart | status) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
+case $CMD in restore | logs | start | stop | restart | status | reset-password) ;; *) [ -z "$POS" ] || bad_usage "$CMD 不接受参数 $POS" ;; esac
 [ -z "$CONFIRM_PURGE" ] || [ -n "$PURGE" ] || bad_usage "--confirm-purge 要和 --purge 一起用"
 check_bind --port "$PORT"
 check_bind --grafana-port "$GRAFANA_PORT"

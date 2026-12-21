@@ -74,7 +74,7 @@ SOURCE=$VERIFY_WORK/source
 mkdir "$SOURCE"
 GIT_METADATA=$(git rev-parse --absolute-git-dir)
 # Keep local source edits, without copying the checkout's Git files, caches or build outputs.
-git ls-files -z --cached --others --exclude-standard -- .dockerignore deploy server tools web |
+git ls-files -z --cached --others --exclude-standard -- .dockerignore LICENSE deploy server tools web |
   while IFS= read -r -d '' path; do
     if [[ -f $path || -L $path ]]; then printf '%s\0' "$path"; fi
   done | tar --null -T - -cf - | tar -xf - -C "$SOURCE"
@@ -236,6 +236,7 @@ test "$(psql_a 'select n from verify_marker')" = 42
 
 say "A: upgrade to the next version, which migrates the database"
 in_a "sh $PKG_NEXT/install.sh upgrade --yes"
+in_a 'cd /opt/picus && bin/picus doctor && bin/picus config diff && bin/picus logs --tail 1 picus >/dev/null'
 in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
 test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = t
 psql_a "update verify_marker set n = 44"

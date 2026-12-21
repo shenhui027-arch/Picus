@@ -112,7 +112,7 @@ def build(src):
             return f
 
         archive = Path(tmp) / output.name
-        with tarfile.open(archive, "w:gz") as files:
+        with tarfile.open(archive, "w:gz", compresslevel=4) as files:
             files.add(root, arcname=name, filter=permissions)
         sha = digest(archive)
         os.link(archive, output)

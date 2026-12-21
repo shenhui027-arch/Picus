@@ -40,11 +40,11 @@ touch 'candidate pkg/SHA256SUMS'
 check upgrade-check --min-free-mib 2048
 "$cli" rollback check; check rollback-check
 if "$cli" status --dir /other 2>/dev/null; then exit 1; fi
-if "$cli" doctor; then exit 1; fi
+if "$cli" doctor >doctor.txt; then exit 1; fi
 archive=$("$cli" support-bundle)
 tar xzf "$archive"
-grep -F '[FAIL] config-check' report.txt
-grep -F '[OK] status' report.txt
+grep -Fq '[FAIL] config-check' report.txt
+grep -Fq '[OK] status' report.txt
 if grep -F 'private-' report.txt; then exit 1; fi
 touch "$home/NATIVE"
 if "$cli" upgrade 'candidate pkg' 2>/dev/null; then exit 1; fi

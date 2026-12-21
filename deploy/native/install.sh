@@ -131,7 +131,7 @@ case "$cmd" in
     next=$(mktemp "$home/run/summary.XXXXXX")
     trap 'rm -f "$next"' EXIT
     summary > "$next"
-    diff -u "$snapshot" "$next" || [ "$?" = 1 ]
+    diff -u "$snapshot" "$next"
     ;;
   catalog-check) server catalog check --config "$config" ;;
   stop) systemctl stop "$service" ;;
@@ -166,7 +166,8 @@ case "$cmd" in
   logs)
     if [ "$(get logging.file.enabled 2>/dev/null || true)" = true ]; then
       [ -z "$since" ] || die "文件日志不支持 --since"
-      runuser -u "$unit" -- tail -n "$tail" $follow "$home/logs/picus/picus.log"
+      # Reopen by name when rotation replaces the file.
+      runuser -u "$unit" -- tail -n "$tail" ${follow:+-F} "$home/logs/picus/picus.log"
     else
       set -- --no-pager -u "$service" -n "$tail"
       if [ -n "$since" ]; then
