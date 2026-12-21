@@ -16,7 +16,7 @@ import {
   useChartHost,
 } from './chartUtils';
 import type { EChartsCoreOption } from './echartsCore';
-import { InteractiveChartFrame } from './SummaryCharts';
+import { InteractiveChartFrame } from './InteractiveChartFrame';
 import { useChartPick } from './useChartPick';
 
 export interface FunnelStage {
