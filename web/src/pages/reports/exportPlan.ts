@@ -1,6 +1,9 @@
 import type { ActionListBlockData, ChartBlockData, KvBlockData, KvPair, ResolvedBlock, TableBlockData, VersionExport } from './types';
 import { readFrozenFigure } from './blocks/frozenFigureData';
-import { formatExportInstant, resolveExportTimezone } from './format';
+import { resolveExportTimezone } from './format';
+import { editableChart } from './deckChartData';
+
+export { editableChart, type OfficeChart } from './deckChartData';
 
 export function versionExportTimezone(data: VersionExport, siteTimezone?: string) {
   return resolveExportTimezone(data.snapshot.timezone, data.timezone, siteTimezone);
@@ -69,55 +72,6 @@ export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
     } };
   }
   return block;
-}
-
-export type OfficeChart = {
-  kind: 'line' | 'bar';
-  unit: string;
-  horizontal?: boolean;
-  axis?: { min: number; max: number; step: number };
-  seriesOffset?: number;
-  part?: { index: number; count: number };
-  detailLabel?: string;
-  data: { name: string; labels: string[]; values: number[] }[];
-};
-
-// Never convert a time gap into zero, space uneven samples equally, discard
-// thresholds, or silently turn ratio data into percentage points.
-export function editableChart(block: ResolvedBlock, zone: string): OfficeChart | undefined {
-  if (block.type !== 'chart' || !block.data || block.truncated || block.state === 'missing') return;
-  const d = block.data as ChartBlockData;
-  if (d.stack || d.axis_units || d.annotations?.length || d.highlight || d.threshold ||
-      d.thresholds?.length || d.coverage?.partial || d.scale || d.palette === 'signals') return;
-  const categories = d.categories ?? [];
-  const series = d.series ?? [];
-  const units = new Set([...categories, ...series].map(s => s.unit || d.unit || ''));
-  const unit = units.values().next().value ?? '';
-  if (units.size !== 1 || unit === 'ratio' || unit === 'fraction') return;
-  if (d.kind === 'bar' && !series.length && categories.length && categories.length <= 32 &&
-      categories.every(c => c.label && !c.series && !c.semantic && Number.isFinite(c.value))) {
-    return { kind: 'bar', horizontal: d.orientation === 'horizontal', unit, data: [{
-      name: block.title || block.key, labels: categories.map(c => c.label), values: categories.map(c => c.value),
-    }] };
-  }
-  if (d.kind !== 'line' || d.time_x === false || !series.length || series.length > 8 || categories.length) return;
-  const points = series[0].points;
-  if (!points || points.length < 2 || points.length > 1000) return;
-  const step = points[1][0] - points[0][0];
-  if (step < 1000 || !points.every(([at], i) => at === points[0][0] + step * i)) return;
-  const labels = points.map(([at]) => formatExportInstant(at, zone));
-  if (labels.includes('') || new Set(labels).size !== labels.length) return;
-  const data: OfficeChart['data'] = [];
-  for (const s of series) {
-    if (!s.label || s.axis || s.semantic || s.coverage?.partial || s.points?.length !== points.length) return;
-    const values: number[] = [];
-    for (const [i, [at, value]] of s.points.entries()) {
-      if (at !== points[i][0] || value == null || !Number.isFinite(value)) return;
-      values.push(value);
-    }
-    data.push({ name: s.label, labels: [...labels], values });
-  }
-  return { kind: 'line', unit, data };
 }
 
 export type ExportFormat = 'pdf' | 'docx' | 'html' | 'pptx';
