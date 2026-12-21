@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { edgeLabelChoices, fitPill } from './FlowEdge';
-import { computeFitViewport } from './FlowView';
+import { computeFitViewport } from './mapViewport';
 
 it('shortens an edge label to what fits between the cards, then drops it', () => {
   const choices = edgeLabelChoices({ onPath: true, label: '41/s · P95 76ms', errorLabel: '7.00%' });

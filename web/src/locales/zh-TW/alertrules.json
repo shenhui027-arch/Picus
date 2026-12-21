@@ -184,6 +184,23 @@
     "servicePlaceholder": "服務名，如 checkout"
   },
   "anomaly": {
+    "builtinTitles": {
+      "service_entry_latency_p99": "服務入口 P99 延遲",
+      "service_entry_error_ratio": "服務入口錯誤率",
+      "host_load_per_core": "主機每核負載",
+      "container_cpu_throttling": "容器 CPU 限流比例",
+      "kafka_consumer_lag": "Kafka 消費組積壓",
+      "process_resident_memory_growth": "程序常駐記憶體",
+      "container_memory_growth": "容器工作集記憶體",
+      "process_open_fds_growth": "程序開啟的檔案描述符數",
+      "mysql_connections_growth": "MySQL 連線數",
+      "postgresql_connections_growth": "PostgreSQL 連線數"
+    },
+    "baselineSummary": "{{label}} {{title}}偏離基線",
+    "growthSummary": "{{label}} {{title}}持續增長",
+    "baselineDescription": "{{title}}當前為 {{value}}，已持續 {{duration}} 高於基線上界（日基線 q{{quantile}} × {{ratio}}{{weekly}}）且超過下限 {{floor}}。",
+    "weeklyClause": "，上週同時段樣本充足時也納入基線上界",
+    "growthDescription": "{{title}}{{ifMissing}}當前無樣本{{otherwise}}當前為 {{value}}{{end}}。{{window}} 視窗內的趨勢向上，漲幅超過起點的 {{rise}} 倍且超過下限 {{floor}}，當前值高於昨日同時段的 {{ratio}} 倍，持續 {{duration}} 後告警。回落到本輪參考值或更低時恢復，連續缺樣達 {{gap}} 則結束本輪。",
     "badge": "異常檢測",
     "params": "檢測參數",
     "readonly": "參數在目錄「異常檢測參數」「異常檢測規則」中維護，這裡只讀",

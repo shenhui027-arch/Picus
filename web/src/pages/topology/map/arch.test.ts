@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MapComponent, MapLink, MapSystem, MapView } from './api';
 import { archExportPages, archToDrawio, archToSvg, type ArchExportOptions } from './archExport';
-import { buildArchModel, layoutArch, rowOf } from './archModel';
-import { ArchSvg, fitArchViewport, OVERFLOW_PREVIEW_LIMIT, revealArchSelection, sliceOverflowPreview } from './ArchView';
+import { layoutArch } from './archLayout';
+import { buildArchModel, rowOf } from './archModel';
+import { ArchSvg } from './ArchSvg';
+import { fitArchViewport, OVERFLOW_PREVIEW_LIMIT, revealArchSelection, sliceOverflowPreview } from './ArchView';
 import { ARCH_CARD_FONT_SIZE, archPalette, foldedOverflowMembers, layoutFoldedChips } from './archTheme';
 import { PendingPill } from '../TopologyPage';
 
