@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/timeutil"
 )
 
 const (
@@ -162,23 +163,6 @@ func parseAnalyticsLocation(raw string, fallback *time.Location) (*time.Location
 	return loc, loc.String(), true
 }
 
-func buildAnalyticsDayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, starts, ends []time.Time, labels []string) {
-	localNow := now.In(loc)
-	todayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
-	idx = make([]int32, days)
-	starts = make([]time.Time, days)
-	ends = make([]time.Time, days)
-	labels = make([]string, days)
-	for i := range days {
-		st := todayStart.AddDate(0, 0, -(days-1)+i)
-		idx[i] = int32(i)
-		starts[i] = st
-		ends[i] = st.AddDate(0, 0, 1)
-		labels[i] = st.Format("2006-01-02")
-	}
-	return idx, starts, ends, labels
-}
-
 func ratioOpt(num, den int64) *float64 {
 	if den <= 0 {
 		return nil
@@ -207,7 +191,7 @@ func (m *Module) getAnalytics(w http.ResponseWriter, r *http.Request, _ auth.Use
 }
 
 func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Location, tz string, days int) (analyticsResponse, error) {
-	idx, starts, ends, labels := buildAnalyticsDayBuckets(now, loc, days)
+	idx, starts, ends, labels := timeutil.DayBuckets(now, loc, days)
 	windowStart, windowEnd := starts[0], ends[len(ends)-1]
 
 	resp := analyticsResponse{

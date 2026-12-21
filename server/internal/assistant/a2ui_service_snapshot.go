@@ -78,12 +78,28 @@ func latestRanking(steps []agent.Step, top int) (uiServiceRanking, bool) {
 			continue
 		}
 		var result agenttools.ServiceErrorRanking
-		if json.Unmarshal([]byte(step.ResultContent()), &result) != nil || result.TopErrorRate != top || len(result.Services) == 0 || len(result.Services) > top || result.RateWindowSec <= 0 {
+		var raw struct {
+			Services []struct {
+				Rate *float64 `json:"error_rate"`
+			}
+		}
+		body := []byte(step.ResultContent())
+		if step.Observation != "" || json.Unmarshal(body, &result) != nil || json.Unmarshal(body, &raw) != nil || result.TopErrorRate != top || len(result.Services) == 0 || len(result.Services) > top || result.RateWindowSec <= 0 || len(result.Warnings) != 0 {
 			break
 		}
-		end, err := time.Parse(time.RFC3339, result.Window.End)
-		if err != nil {
+		start, e1 := time.Parse(time.RFC3339, result.Window.Start)
+		end, e2 := time.Parse(time.RFC3339, result.Window.End)
+		if e1 != nil || e2 != nil || end.Unix()-start.Unix() != int64(result.RateWindowSec) ||
+			step.Span != nil && (!start.Equal(step.Span.Start) || !end.Equal(step.Span.End)) {
 			break
+		}
+		seen := make(map[string]bool)
+		for j, row := range result.Services {
+			if raw.Services[j].Rate == nil || row.ErrorRate < 0 || row.ErrorRate > 1 || row.RPS <= 0 ||
+				strings.TrimSpace(row.ServiceLabel) == "" || seen[row.ServiceLabel] || j > 0 && row.ErrorRate > result.Services[j-1].ErrorRate {
+				return uiServiceRanking{}, false
+			}
+			seen[row.ServiceLabel] = true
 		}
 		return uiServiceRanking{Ref: step.Ref, End: end.Unix(), Seconds: result.RateWindowSec, Rows: result.Services}, true
 	}

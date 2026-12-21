@@ -89,7 +89,11 @@ function Surface({ panel, views, catalog }: { panel: Panel; views?: PanelViews; 
       }));
     });
     processor.processMessages(surfaceMessages(render) as unknown as ProcessableMessagePayload);
-    return { processor, interactive, snapshots, warnings, modes, names, source: { stepId: id, originals, operations: args.presentation?.operations } };
+    const source = {
+      stepId: id, originals, operations: args.presentation?.operations,
+      bindings: args.presentation?.bindings, rankings: args.presentation?.service_rankings,
+    };
+    return { processor, interactive, snapshots, warnings, modes, names, source };
   }, [catalog, id, json]);
 
   const display = useMemo(() => views && new Map([...views].map(([id, state]) => [names.get(id) ?? id, state])), [views, names]);

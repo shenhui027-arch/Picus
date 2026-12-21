@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type uiPresentation struct {
 }
 
 type uiSnapshot struct {
+	Denominator  *float64                `json:"denominator,omitempty"`
 	BucketReduce string                  `json:"bucket_reduce,omitempty"`
 	Start        int64                   `json:"start"`
 	End          int64                   `json:"end"`
@@ -57,6 +59,9 @@ type uiSnapshotTurn struct {
 func (s *showing) snapshotUI(ctx context.Context, user auth.User, args showUIArgs) (json.RawMessage, []string, error) {
 	turn := &s.metrics
 	presentation := uiPresentation{Version: genui.PresentationVersion, uiBindings: args.bound, Rankings: args.rankings, Snapshots: make(map[string]uiSnapshot), Failures: make(map[string]string)}
+	if len(presentation.Frozen) != 0 {
+		presentation.Materialized = nil
+	}
 	readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	type result struct {
@@ -146,6 +151,10 @@ func (s *showing) snapshotUI(ctx context.Context, user auth.User, args showUIArg
 			// Rendering policy belongs to the figure, never to the cached raw series.
 			snapshot.BucketReduce = "last"
 		}
+		if kind == "pie" || kind == "donut" {
+			total := snapshotTotal(snapshot)
+			snapshot.Denominator = &total
+		}
 		presentation.Snapshots[id] = snapshot
 	}
 	if err := ctx.Err(); err != nil {
@@ -196,7 +205,6 @@ func validateSnapshotSeries(name, kind, legend string, snap uiSnapshot) error {
 	pie := kind == "pie" || kind == "donut"
 	current := pie || name == "BarList" || kind == "bar" || kind == "stacked_bar" || kind == "gauge" || kind == "progress"
 	labels := map[string]bool{}
-	positive := false
 	for _, series := range snap.Items {
 		label := displayLegend(legend, series.Labels)
 		if labels[label] {
@@ -218,10 +226,21 @@ func validateSnapshotSeries(name, kind, legend string, snap uiSnapshot) error {
 		if pie && value < 0 {
 			return fmt.Errorf("饼图不能包含负数，请换用柱状图")
 		}
-		positive = positive || value > 0
 	}
-	if pie && !positive {
-		return fmt.Errorf("各项均为零，无法计算占比，请换用柱状图")
+	if pie {
+		total := snapshotTotal(snap)
+		if total <= 0 || math.IsInf(total, 0) || math.IsNaN(total) || snap.Denominator != nil && *snap.Denominator != total {
+			return fmt.Errorf("各项总和无效，无法计算占比，请换用柱状图")
+		}
 	}
 	return nil
+}
+
+// Only called after every series has a numeric observation at the same endpoint.
+func snapshotTotal(snap uiSnapshot) float64 {
+	var total float64
+	for _, series := range snap.Items {
+		total += series.Points[len(series.Points)-1][1].(float64)
+	}
+	return total
 }

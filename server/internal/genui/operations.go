@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/prometheus/prometheus/promql/parser"
 )
 
 // A projection is a frozen view of an authorized result. The model chooses a
@@ -25,10 +27,13 @@ type Operation struct {
 var operationFields = map[string]string{
 	"spans":      "span_id parent_id service operation offset_ms duration_ms status",
 	"lines":      "time level service trace_id line",
-	"services":   "name service_label namespace environment deployment_environment status rps error_rate",
+	"services":   "name service_label namespace environment deployment_environment status rps error_rate p99_seconds instances",
 	"edges":      "from_id from to_id to relation state",
 	"series":     "first last min max avg points null_points omitted_data_gaps",
-	"items":      "id name time at object form reason downtime_seconds started_at ended_at value current baseline metric service status level trace_id line",
+	"restarts":   "id name time at object form reason downtime_seconds started_at ended_at down_at up_at host object_key precision trigger",
+	"instant":    "time value",
+	"baseline":   "current baseline metric change_ratio samples",
+	"heatmap":    "upper_ms",
 	"hotspots":   "name self total",
 	"candidates": "id object kind",
 }
@@ -75,11 +80,10 @@ func operationSources(kind, tool string, data map[string]any) []string {
 		if kind == "comparison" && data["view"] == "baseline" {
 			return []string{"items"}
 		}
-	case "query_promql":
-		query, _ := data["query"].(string)
-		if kind == "forecast" && !strings.Contains(query, "predict_linear(") {
-			return nil
+		if kind == "distribution" && data["view"] == "latency" {
+			return []string{"heatmap"}
 		}
+	case "query_promql":
 		if slices.Contains([]string{"resources", "distribution", "comparison", "forecast", "matrix"}, kind) {
 			if data["mode"] == "range" {
 				return []string{"series"}
@@ -100,7 +104,7 @@ func operationRow(field string, row map[string]any) map[string]any {
 	}
 	for _, key := range strings.Fields(keys) {
 		switch v := row[key].(type) {
-		case json.Number, bool:
+		case json.Number, float64, bool:
 			out[key] = v
 		case string:
 			if v != "" {
@@ -108,24 +112,28 @@ func operationRow(field string, row map[string]any) map[string]any {
 			}
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
 	if operationFields[field] == "" {
-		out["type"] = field
-	}
-	if labels, ok := row["labels"].(map[string]any); ok && (field == "series" || field == "items") {
-		// Keep full series identity, including environment and namespace.
-		out["labels"] = labels
-	}
-	if field == "series" {
-		for _, key := range []string{"samples", "data_gaps", "changes"} {
-			if a, ok := row[key].([]any); ok {
-				out[key] = a
-			}
+		if len(out) > 0 {
+			out["type"] = field
 		}
 	}
 	return out
+}
+
+// A selector or comment containing "predict_linear(" is not a prediction.
+func predictionQuery(query string) bool {
+	expr, err := parser.ParseExpr(query)
+	if err != nil {
+		return false
+	}
+	found := false
+	parser.Inspect(expr, func(n parser.Node, _ []parser.Node) error {
+		if call, ok := n.(*parser.Call); ok && call.Func.Name == "predict_linear" {
+			found = true
+		}
+		return nil
+	})
+	return found
 }
 
 func ProjectOperation(kind, tool, ref string, at time.Time, raw string) (json.RawMessage, error) {
@@ -139,9 +147,16 @@ func ProjectOperation(kind, tool, ref string, at time.Time, raw string) (json.Ra
 	if dec.Decode(&data) != nil {
 		return nil, invalid
 	}
+	query, _ := data["query"].(string)
+	if kind == "forecast" && !predictionQuery(query) {
+		return nil, invalid
+	}
 	op := Operation{Kind: kind, Tool: tool, Ref: ref, Captured: at.UTC()}
 	op.TraceID, _ = data["trace_id"].(string)
 	op.Unit, _ = data["unit"].(string)
+	if tool == "query_apm" && kind == "comparison" {
+		op.Unit = "" // Different baseline metrics never share a default scale.
+	}
 	op.Partial = data["partial"] == true || data["search_limit_reached"] == true || data["has_more"] == true || data["truncated"] == true
 	for _, key := range []string{"omitted_spans", "omitted_series", "omitted", "lines_clipped"} {
 		if n, ok := data[key].(json.Number); ok && n != "0" {
@@ -156,7 +171,7 @@ func ProjectOperation(kind, tool, ref string, at time.Time, raw string) (json.Ra
 				op.Partial = true
 				break
 			}
-			next := operationRow(field, row)
+			next := projectedRow(op, field, row)
 			if len(next) == 0 {
 				op.Partial = true
 				continue
@@ -183,7 +198,7 @@ func EvidenceOperation(tool, ref string, at time.Time, raw string) json.RawMessa
 		if json.Unmarshal([]byte(raw), &data) != nil {
 			return nil
 		}
-		kind = map[string]string{"profiles": "flame", "trace-logs": "logs", "baseline": "comparison"}[data.View]
+		kind = map[string]string{"profiles": "flame", "trace-logs": "logs", "baseline": "comparison", "latency": "distribution"}[data.View]
 	}
 	if kind == "" {
 		return nil

@@ -1,8 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
-import { formatDateTime } from '../lib/format';
-import { seriesName } from '../lib/format';
+import { formatDateTime, seriesName } from '../lib/format';
 import { useA2uiReply } from './context';
 import { SourceContext } from './source';
 import type { Json, UiArgs } from './format';
@@ -14,6 +13,7 @@ const snapshot = z.object({
   end: z.number().int().max(8_640_000_000_000),
   query: z.string().trim().min(1),
   bucket_reduce: z.literal('last').optional(),
+  denominator: z.number().positive().finite().optional(),
   source: z.string().trim().min(1),
   items: z.array(z.object({
     labels: z.record(z.string()),
@@ -45,7 +45,7 @@ export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
   const names = new Set<string>();
   const pie = c.kind === 'pie' || c.kind === 'donut';
   const current = pie || c.component === 'BarList' || ['bar', 'stacked_bar', 'gauge', 'progress'].includes(String(c.kind));
-  let positive = false;
+  let total = 0;
   for (const { labels, points } of result.items) {
     const label = snapshotSeriesName(typeof c.legend === 'string' ? c.legend : '', labels);
     if (names.has(label)) return;
@@ -53,12 +53,12 @@ export function readSnapshot(args: UiArgs, c: Json): Snapshot | undefined {
     if (current) {
       const [at, value] = points[points.length - 1];
       if (at !== result.end * 1000 || value === null || (pie && value < 0)) return;
-      positive ||= value > 0;
+      if (pie) total += value;
     }
     if (!points.some(([, v]) => v !== null)) return;
     if (points.some(([t], i) => t < result.start * 1000 || t > result.end * 1000 || (i > 0 && t <= points[i - 1][0]))) return;
   }
-  if (pie && !positive) return;
+  if (pie && (!Number.isFinite(total) || total <= 0 || result.denominator !== undefined && total !== result.denominator)) return;
   return result;
 }
 
@@ -76,7 +76,56 @@ export function SnapshotSlot({ id, title, children }: { id: string; title?: stri
   );
 }
 
-export function SnapshotNote({ evidence }: { evidence?: Snapshot }) {
+const seconds = z.number().int().positive().max(8_640_000_000_000);
+const reference = z.string().regex(/^E[1-9]\d*$/);
+const binding = z.object({
+  ref: reference, tool: z.enum(['get_service_overview', 'log_stats', 'query_promql']),
+  metric: z.string().min(1), start: seconds, end: seconds, origin: z.enum(['source', 'derived']),
+  filter: z.record(z.string()).optional(), filtered: z.boolean().optional(),
+  aggregate: z.enum(['sum', 'avg', 'min', 'max', 'count', 'share']).optional(),
+  inputs: z.number().int().positive(), denominator: z.number().positive().finite().optional(),
+  row_keys: z.array(z.string().min(1)).min(1),
+}).refine(b => b.end >= b.start && new Set(b.row_keys).size === b.row_keys.length &&
+  (b.aggregate !== 'share' && b.aggregate !== 'avg' || b.denominator !== undefined));
+const ranking = z.object({ ref: reference, end: seconds, seconds, table_id: z.string().optional(), rows: z.array(z.unknown()).min(1) });
+
+// Only server projections can identify a source. An E-number in a model's
+// caption or hint is ordinary text, even when a matching tool step exists.
+export function SourceNote({ componentId }: { componentId: string }) {
+  const source = useContext(SourceContext);
+  const { t } = useTranslation(['assistant', 'reports']);
+  const { timezone } = useA2uiReply();
+  if (!source) return null;
+  const id = source.originals.get(componentId) ?? componentId;
+  const raw = source.bindings && Object.hasOwn(source.bindings, id) ? source.bindings[id] : undefined;
+  const bound = binding.safeParse(raw);
+  const date = (s: number) => formatDateTime(s * 1000, timezone, { dateStyle: 'short', timeStyle: 'medium' });
+  const tool = (name: string) => t(`reports:evidence.tools.${name}`, { defaultValue: name });
+  const parts: string[] = [];
+  if (bound.success) {
+    const b = bound.data;
+    const metric = ['avg', 'min', 'max'].includes(b.metric) ? t(`a2ui.provenance.${b.metric}`)
+      : t(`reports:pages.slots.${b.metric}`, { defaultValue: b.metric });
+    parts.push(`[${b.ref}] ${tool(b.tool)}`);
+    if (b.metric !== 'value') parts.push(metric);
+    if (b.filter || b.filtered) parts.push(t('a2ui.provenance.filtered'));
+    if (b.aggregate) parts.push(t(`a2ui.provenance.${b.aggregate}`));
+    if (b.denominator !== undefined) parts.push(t('a2ui.provenance.denominator', { value: b.denominator }));
+    parts.push(b.start === b.end ? date(b.end) : `${date(b.start)} – ${date(b.end)}`);
+  } else {
+    for (const [key, value] of Object.entries(source.rankings ?? {})) {
+      const result = ranking.safeParse(value);
+      if (!result.success || (key !== id && result.data.table_id !== id)) continue;
+      const { ref, end, seconds } = result.data;
+      parts.push(t('a2ui.snapshot', { source: `[${ref}] ${tool('get_service_overview')}`, start: date(end - seconds), end: date(end) }));
+      break;
+    }
+    if (!parts.length) parts.push(t(raw === undefined ? 'a2ui.provenance.model' : 'a2ui.provenance.unavailable'));
+  }
+  return <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{parts.join(' · ')}</span>;
+}
+
+export function SnapshotNote({ evidence, unit }: { evidence?: Snapshot; unit?: string }) {
   const { t } = useTranslation('assistant');
   const { timezone } = useA2uiReply();
   if (!evidence) return <p className="m-0 py-2 text-xs text-muted">{t('a2ui.noSnapshot')}</p>;
@@ -84,6 +133,8 @@ export function SnapshotNote({ evidence }: { evidence?: Snapshot }) {
   return (
     <span className="text-xs break-words text-dim">
       {t('a2ui.snapshot', { source: evidence.source, start: date(evidence.start), end: date(evidence.end) })}
+      {evidence.denominator !== undefined && <> · {t('a2ui.provenance.denominator', { value: evidence.denominator })}</>}
+      {unit?.trim() && <> · {t('a2ui.provenance.unit')}</>}
     </span>
   );
 }

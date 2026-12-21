@@ -96,7 +96,7 @@ it('uses the incident node IDs even when a different failure is more severe', ()
   expect(pickIncidentHit(components, [123, 99, 42])).toEqual({ node: 99, key: 'warehouse' });
 });
 
-it('renders every orphan reason the server can send without crashing', () => {
+it('counts every server-supplied orphan reason in the collapsed tray', () => {
   const reasons: MapOrphan['reason'][] = ['no_traffic', 'not_traced', 'infra_only', 'unresolved_peer', 'client_only'];
   const map: MapView = {
     systems: [{ id: 'sys', name: 'shop', derived: true, entry_ids: ['entry'] }],
@@ -116,7 +116,10 @@ it('renders every orphan reason the server can send without crashing', () => {
         </QueryClientProvider>
       </MemoryRouter>,
     );
-  expect(render).not.toThrow();
+  const html = render();
+  expect(html).toContain('aria-label="flow.unobservedExpand"');
+  expect(html.replace(/<[^>]+>/g, '')).toContain(`map.orphanTitle${reasons.length}`);
+  expect(html).not.toContain('orphan-no_traffic');
 });
 
 it('keeps hidden links separate from observed orphan reasons without losing components', () => {

@@ -11,7 +11,7 @@ import { lastValue } from './evidence';
 import { formatClock, formatNumber, formatPercent } from '../lib/format';
 import { useA2uiReply } from './context';
 import { exactReading, reportUnit, statReading } from './format';
-import { chartRanges, snapshotSeriesName, SnapshotNote, type Snapshot } from './evidence';
+import { chartRanges, snapshotSeriesName, SnapshotNote, SourceNote, type Snapshot } from './evidence';
 
 /** Status tones as the model writes them, and their ink. */
 export type FigureTone = 'good' | 'warn' | 'bad' | 'neutral';
@@ -255,7 +255,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
         ) : latest !== undefined && <span className="text-xs text-dim">{t('a2ui.singleValue')}</span>}
       </div>
       {empty && <span role="status" className="text-xs text-warn">{t('a2ui.period.empty')}</span>}
-      {props.query && <SnapshotNote evidence={evidence} />}
+      {props.query ? <SnapshotNote evidence={evidence} unit={unit} /> : <SourceNote componentId={componentId} />}
     </div>
   );
 }
@@ -343,7 +343,7 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
         </ol>
       )}
       {total > rows.length && <span className="text-xs text-dim">{t('a2ui.topRows', { shown: rows.length, total })}</span>}
-      {props.query && <SnapshotNote evidence={evidence} />}
+      {props.query ? <SnapshotNote evidence={evidence} unit={unit} /> : <SourceNote componentId={componentId} />}
     </div>
   );
 }
