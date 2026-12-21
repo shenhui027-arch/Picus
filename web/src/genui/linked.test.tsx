@@ -143,4 +143,6 @@ it('keeps legacy tables separate when distinct sections have equal values', asyn
     { id: 'west', component: 'Section', title: 'West', children: [bars.id] },
   ];
   expect(await render({ components: [...group(sections), table, bars] }, [selected])).not.toContain('data-linked=');
+  const scoped = { ...table, columns: [...table.columns, 'Cluster'], rows: table.rows.map(row => [...row, 'east']) };
+  expect(await render({ components: group([scoped, bars]) }, [selected])).not.toContain('data-linked=');
 });

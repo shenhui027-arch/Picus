@@ -1,16 +1,13 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { sampleTimes, selectedSpans } from '../ui/chart/sampleRange';
-import type { Snapshot } from './evidence';
 import { useA2uiReply } from './context';
 import type { FollowupRef, FollowupSelection } from './followup';
 import { isObject, reportUnit, type Json } from './format';
+import { boundFigure, rowFigure, timeFigure, type LinkFigure } from './linkedData';
+import { LinkedReply, useLinkedProjection } from './linkedSession';
 import type { Panel } from './panels';
 import { useSource } from './source';
 
-type Span = [number, number];
-type Links = { rows: Set<number>; ranges: Span[] };
-const empty: Links = { rows: new Set(), ranges: [] };
-const LinkedContext = createContext(new Map<string, Links>());
+const LinkedContext = createContext<{ figures: Map<string, LinkFigure>; local: LinkFigure[] }>({ figures: new Map(), local: [] });
 const key = (step: number, id: string) => step + ':' + id;
 
 // A server-bound ranking names its table. Older static figures must agree on a
@@ -56,36 +53,6 @@ function tableOrder(table: Json, figure: Json, bound: boolean) {
   return agrees ? order : undefined;
 }
 
-type BoundRows = {
-  step: number;
-  id: string;
-  dataset: string;
-  keys: string[];
-  selected: Set<string>;
-};
-
-// Bindings address saved rows before sorting or filtering. Treat a damaged binding
-// as unavailable, never as permission to infer identity from display text.
-function boundRows(step: number, node: Json, binding: unknown, refs: FollowupRef[]): BoundRows | undefined {
-  if (!isObject(binding)) return;
-  const { tool, ref, row_keys: keys } = binding;
-  const id = String(node.id);
-  const table = node.component === 'Table';
-  const rows = table ? node.rows : node.items;
-  if (typeof tool !== 'string' || !tool.trim() || typeof ref !== 'string' || !ref.trim()
-    || !Array.isArray(rows) || !Array.isArray(keys) || !keys.length || keys.length !== rows.length
-    || !keys.every(k => typeof k === 'string' && k.trim()) || new Set(keys).size !== keys.length) return;
-  const selected = new Set<string>();
-  for (const origin of refs) {
-    if (origin.component_id !== id || !origin.rows?.length) continue;
-    if (table ? origin.kind !== 'table' : origin.kind !== 'component' || origin.field !== 'items') continue;
-    if (origin.rows.every(i => Number.isInteger(i) && i >= 0 && i < keys.length)) {
-      for (const i of origin.rows) selected.add(keys[i]);
-    }
-  }
-  return { step, id, dataset: JSON.stringify([tool, ref]), keys, selected };
-}
-
 // Legacy panels have no stable row keys. Never infer a join across sections,
 // cards or tabs, even if a second environment reports the exact same readings.
 function readingGroups(nodes: Json[]) {
@@ -104,124 +71,98 @@ function readingGroups(nodes: Json[]) {
   return groups;
 }
 
-// Matching time alone is not enough when two dashboards share a data source
-// but explicitly name different tenants, clusters, namespaces or environments.
-function metricScope(snapshot: Snapshot) {
-  const labels = new Map<string, Set<string>>();
-  for (const { labels: series } of snapshot.items) {
-    for (const name of ['tenant', 'cluster', 'namespace', 'environment', 'deployment_environment']) {
-      if (!series[name]) continue;
-      const values = labels.get(name) ?? new Set<string>();
-      values.add(series[name]);
-      labels.set(name, values);
+function rowRefs(refs: FollowupRef[], id: string, table: boolean) {
+  return refs.flatMap(ref => ref.component_id === id &&
+    (table ? ref.kind === 'table' : ref.kind === 'component' && ref.field === 'items') ? ref.rows ?? [] : []);
+}
+
+// Preserve old one-panel comparisons only when the entire reading is unambiguous.
+// A scope or object-id column cannot be recovered from the old chart's display label.
+function legacyFigures(panel: Panel, scope: string, local: FollowupRef[], blocked: Set<string>, figures: Map<string, LinkFigure>) {
+  const { args, id: step } = panel;
+  const bindings = args.presentation?.bindings ?? {};
+  const groups = readingGroups(args.components);
+  const available = args.components.filter(c => !blocked.has(String(c.id)) && !Object.hasOwn(bindings, String(c.id)));
+  const tables = available.filter(c => c.component === 'Table' && Array.isArray(c.columns) &&
+    !c.columns.some(name => /cluster|tenant|namespace|environment|\benv\b|\bid\b|_id$|集群|叢集|環境|环境|租户|租戶|命名空間|命名空间/i.test(name)));
+  const rankings = args.presentation?.service_rankings;
+  const reserved = new Set(Object.values(rankings ?? {}).filter(isObject).map(entry => entry.table_id));
+  for (const c of available) {
+    const id = String(c.id);
+    if (c.query || !Array.isArray(c.items) ||
+      !(c.component === 'BarList' || (c.component === 'Chart' && ['bar', 'stacked_bar', 'pie', 'donut'].includes(String(c.kind))))) continue;
+    const ranking = rankings && Object.hasOwn(rankings, id) ? rankings[id] : undefined;
+    const matches = tables.flatMap(table => {
+      if (ranking === undefined ? reserved.has(table.id) : !isObject(ranking) || ranking.table_id !== table.id) return [];
+      if (ranking === undefined && groups.get(id) !== groups.get(String(table.id))) return [];
+      const order = tableOrder(table, c, ranking !== undefined);
+      return order ? [{ tableId: String(table.id), order }] : [];
+    });
+    if (matches.length !== 1) continue;
+    const { tableId, order } = matches[0];
+    const dataset = JSON.stringify(['local', scope, step, tableId]);
+    const keys = order.map((_, index) => String(index));
+    const inverse: string[] = [];
+    order.forEach((item, row) => { inverse[item] = keys[row]; });
+    for (const [node, ids] of [[tableId, keys], [id, inverse]] as const) {
+      const address = key(step, node);
+      figures.set(address, rowFigure(scope + ':' + address, dataset, ids, rowRefs(local, node, node === tableId)));
     }
   }
-  return labels;
 }
 
-function metricWindow(snapshot: Snapshot, ranges: Span[]) {
-  return {
-    source: snapshot.source, scope: metricScope(snapshot), ranges,
-    times: new Set(sampleTimes(snapshot)),
-    ticks: [...new Set(snapshot.items.flatMap(item => item.points.map(([at]) => at)))].sort((a, b) => a - b),
-  };
-}
-
-function linkedFigures(panels: Panel[], selections: FollowupSelection[], messageId: number) {
-  const result = new Map<string, Links>();
-  const target = (step: number, id: string) => {
-    const k = key(step, id);
-    const links = result.get(k) ?? { rows: new Set<number>(), ranges: [] as Span[] };
-    result.set(k, links);
-    return links;
-  };
-  const refs = selections.map(s => s.ref).filter(ref => ref.message_id === messageId);
-  if (!refs.length) return result;
-  const bound: BoundRows[] = [];
-  const metrics = new Map<string, ReturnType<typeof metricWindow>>();
-  for (const { args, evidence, id: step, invalid } of panels) {
+function linkedFigures(panels: Panel[], selections: FollowupSelection[] | undefined, messageId?: number) {
+  const figures = new Map<string, LinkFigure>();
+  if (!messageId) return { figures, local: [] };
+  const scope = 'message:' + messageId;
+  const refs = (selections ?? []).map(s => s.ref).filter(ref => ref.message_id === messageId);
+  for (const panel of panels) {
+    const { args, evidence, id: step, invalid } = panel;
     if (invalid) continue;
     const local = refs.filter(ref => ref.step_id === step);
     const blocked = new Set([...(args.presentation?.ranking_conflicts ?? []), ...(args.presentation?.scope_conflicts ?? []),
       ...Object.keys(args.presentation?.failures ?? {})]);
     const bindings = args.presentation?.bindings ?? {};
-    const groups = readingGroups(args.components);
-    const tables = args.components.filter(c => c.component === 'Table' && !blocked.has(String(c.id)) && !Object.hasOwn(bindings, String(c.id)));
-    const rankings = args.presentation?.service_rankings;
-    const reserved = new Set(Object.values(rankings ?? {}).filter(isObject).map(entry => entry.table_id));
+    if (local.length) legacyFigures(panel, scope, local, blocked, figures);
     for (const c of args.components) {
       const id = String(c.id);
       if (blocked.has(id)) continue;
+      const address = key(step, id);
+      const token = scope + ':' + address;
       if (Object.hasOwn(bindings, id)) {
-        const rows = boundRows(step, c, bindings[id], local);
-        if (rows) bound.push(rows);
+        const table = c.component === 'Table';
+        const rows = table ? c.rows : c.items;
+        if (!Array.isArray(rows)) continue;
+        const bound = boundFigure(scope, token, bindings[id], rows.length, rowRefs(local, id, table));
+        if (bound) figures.set(address, bound);
         continue;
       }
       const snapshot = evidence.get(id);
-      if (snapshot && (c.component === 'Sparkline' || (c.component === 'Chart' && ['line', 'area', 'heatmap'].includes(String(c.kind))))) {
-        metrics.set(key(step, id), metricWindow(snapshot, target(step, id).ranges));
-      }
-      if (!local.length || c.query || !Array.isArray(c.items) ||
-        !(c.component === 'BarList' || (c.component === 'Chart' && ['bar', 'stacked_bar', 'pie', 'donut'].includes(String(c.kind))))) continue;
-      const ranking = rankings && Object.hasOwn(rankings, id) ? rankings[id] : undefined;
-      const matches = tables.flatMap(table => {
-        if (ranking === undefined ? reserved.has(table.id) : !isObject(ranking) || ranking.table_id !== table.id) return [];
-        if (ranking === undefined && groups.get(id) !== groups.get(String(table.id))) return [];
-        const order = tableOrder(table, c, ranking !== undefined);
-        return order ? [{ tableId: String(table.id), order }] : [];
-      });
-      if (matches.length !== 1) continue;
-      const { tableId, order } = matches[0];
-      for (const ref of local) {
-        if (ref.kind === 'table' && ref.component_id === tableId) {
-          for (const row of ref.rows ?? []) if (order[row] != null) target(step, id).rows.add(order[row]);
-        } else if (ref.kind === 'component' && ref.component_id === id && ref.field === 'items') {
-          const selected = new Set(ref.rows);
-          order.forEach((item, row) => { if (selected.has(item)) target(step, tableId).rows.add(row); });
-        }
-      }
+      if (!snapshot || !(c.component === 'Sparkline' ||
+        (c.component === 'Chart' && ['line', 'area', 'heatmap'].includes(String(c.kind))))) continue;
+      const periods = local.flatMap(ref => ref.kind === 'chart' && ref.component_id === id &&
+        ref.from_ms != null && ref.to_ms != null ? [[ref.from_ms, ref.to_ms] as [number, number]] : []);
+      const figure = timeFigure(scope, token, snapshot.source, snapshot.items, periods);
+      if (figure) figures.set(address, figure);
     }
   }
-  for (const origin of bound) {
-    if (!origin.selected.size) continue;
-    for (const peer of bound) {
-      if (peer === origin || peer.dataset !== origin.dataset) continue;
-      peer.keys.forEach((row, index) => {
-        if (origin.selected.has(row)) target(peer.step, peer.id).rows.add(index);
-      });
-    }
-  }
-  for (const { kind, step_id, component_id, from_ms, to_ms } of refs) {
-    if (kind !== 'chart' || !step_id || !component_id || from_ms == null || to_ms == null) continue;
-    const origin = metrics.get(key(step_id, component_id));
-    if (!origin || !origin.times.has(from_ms) || !origin.times.has(to_ms)) continue;
-    for (const peer of metrics.values()) {
-      if (peer === origin || peer.source !== origin.source) continue;
-      if ([...peer.scope].some(([k, values]) => {
-        const other = origin.scope.get(k);
-        return other && ![...values].some(v => other.has(v));
-      })) continue;
-      // A missing sample breaks a highlight. Never paint a continuous band across a known gap.
-      const window = peer.ticks.filter(at => at >= from_ms && at <= to_ms);
-      for (const [start, end] of selectedSpans(window, peer.times)) {
-        if (!peer.ranges.some(([a, b]) => a === start && b === end)) peer.ranges.push([start, end]);
-      }
-    }
-  }
-  return result;
+  return { figures, local: [...figures.values()].filter(figure => figure.selected) };
 }
 
 export function LinkedFigures({ panels, children }: { panels: Panel[]; children: ReactNode }) {
   const { messageId, selections } = useA2uiReply();
-  const links = useMemo(() => messageId && selections?.length
-    ? linkedFigures(panels, selections, messageId) : new Map<string, Links>(), [panels, selections, messageId]);
-  return <LinkedContext.Provider value={links}>{children}</LinkedContext.Provider>;
+  const value = useMemo(() => linkedFigures(panels, selections, messageId), [panels, selections, messageId]);
+  return (
+    <LinkedReply messageId={messageId}>
+      <LinkedContext.Provider value={value}>{children}</LinkedContext.Provider>
+    </LinkedReply>
+  );
 }
 
 export function useLinkedFigure(componentId: string) {
   const source = useSource(componentId);
-  const links = useContext(LinkedContext);
-  return (source && links.get(key(source.step_id, source.component_id))) ?? empty;
+  const { figures, local } = useContext(LinkedContext);
+  return useLinkedProjection(source && figures.get(key(source.step_id, source.component_id)), local);
 }
 
 export function useLinkedRows(componentId: string): ReadonlySet<number> {

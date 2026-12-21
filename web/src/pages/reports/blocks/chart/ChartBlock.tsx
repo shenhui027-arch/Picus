@@ -13,6 +13,7 @@ import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { useContainerWidth } from '../useNarrowWidth';
 import { usePageRenderContext } from '../RichText';
+import { useReportLinks } from '../LinkedReport';
 import {
   compileChartOption,
   NARROW_CHART_WIDTH,
@@ -116,7 +117,7 @@ function ChartContent({
   timeSelection,
   scatterSelection,
   onMark,
-  highlightedRows,
+  highlightedRows: externalRows,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
@@ -140,6 +141,12 @@ function ChartContent({
   const narrow = width > 0 && width < NARROW_CHART_WIDTH;
 
   const showTable = viewMode ? viewMode === 'table' : localTable;
+  const links = useReportLinks(showTable || staticMode || hiddenSeries.size ? undefined : blockKey, pick.items);
+  const highlightedRows = useMemo(() => {
+    if (externalRows || !blockKey || staticMode) return externalRows;
+    const selected = pick.items.flatMap(item => item.slice?.field === 'marks' ? item.slice.rows : []);
+    return selected.length ? new Set([...links.rows, ...selected]) : links.rows;
+  }, [externalRows, blockKey, staticMode, pick.items, links.rows]);
   const toggleTable = () => {
     if (onViewModeChange) {
       onViewModeChange(showTable ? 'chart' : 'table');
@@ -252,6 +259,7 @@ function ChartContent({
         timezone, resolveSliceLabel, compiled, visuals: lineVisuals, hidden: hiddenSeries,
       })
     : undefined;
+  if (selection?.timeSelection && links.ranges.length) selection.timeSelection.linkedRanges = links.ranges;
   const summaryWindow = degraded?.window;
   const Summary = selection?.timeSelection && summaryWindow ? 'button' : 'div';
   const summaryProps = Summary === 'button' && summaryWindow ? {
