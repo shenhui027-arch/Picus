@@ -110,15 +110,14 @@ func main() {
 	path := flags.String("config", config.DefaultPath, "配置文件 application.yaml 的路径")
 	reconcile := flags.Bool("reconcile-restore", false, "只处理恢复标记，不迁移数据库或启动服务")
 	_ = flags.Parse(os.Args[1:])
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	var err error
 	if *reconcile {
 		err = reconcileBeforeRollback(*path)
 	} else {
-		err = run(log, *path)
+		err = run(*path)
 	}
 	if err != nil {
-		log.Error("picus stopped", "error", err)
+		jsonLogger(os.Stderr, slog.LevelInfo).Error("picus stopped", "error", err)
 		os.Exit(1)
 	}
 }
@@ -203,13 +202,19 @@ func startAlertSettlementWithWait(ctx context.Context, log *slog.Logger, settle 
 	}()
 }
 
-func run(log *slog.Logger, path string) error {
+func run(path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
+	log, closeLog, err := platformLogger(cfg.Logging)
+	if err != nil {
+		return fmt.Errorf("初始化平台日志：%w", err)
+	}
+	defer closeLog()
+	slog.SetDefault(log)
 	for _, key := range cfg.Retired {
-		log.Warn("配置项已不再使用，已忽略", "key", key, "config", path)
+		log.Warn("配置项已不再使用，已忽略", "setting", key, "config", path)
 	}
 	// Built-in catalogs plus the site's catalog.d: one bad file stops the start, naming file and field.
 	warnings, err := catalog.ActivateWithWarnings(cfg.Catalog.Dir)
