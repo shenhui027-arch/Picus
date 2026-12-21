@@ -1,14 +1,17 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronRight, Minus, MoveVertical, Plus } from 'lucide-react';
+import { hashKey } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { dayKey, formatClock } from '../../lib/format';
 import { Badge, Expand, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { localizeSnapshotBlocks, PageBlockCard } from './blocks/PageView';
 import { PageRenderContext } from './blocks/RichText';
 import { extractBlockMetricDeltas, isMovedOnlyChange, type MetricDelta, type MetricDeltaTone } from './diffMetrics';
 import { diffPointList } from './diffText';
+import { chartWindow } from './format';
 import { usePageLabels } from './labels';
-import type { BlockChange, BlockChangeKind, CalloutBlockData, ResolvedBlock, TextBlockData } from './types';
+import type { BlockChange, BlockChangeKind, CalloutBlockData, ChartBlockData, ResolvedBlock, TableBlockData, TextBlockData } from './types';
 import { type DiffViewMode, PointListDiffView, TextBodyDiffView } from './DiffTextViews';
 
 const changeBadgeTone: Record<BlockChangeKind, Tone> = {
@@ -171,6 +174,69 @@ function MovedOnlyBlockRow({
   );
 }
 
+// The title, caption and width have their own diff. Rendering identical panels
+// below it would imply that the underlying observations changed too.
+function contentKey(block: ResolvedBlock) {
+  return hashKey([{
+    ...block, title: undefined, title_key: undefined, title_params: undefined, width: undefined, takeaway: undefined,
+    interpolations: (block.interpolations ?? []).filter(i => i.at !== 'takeaway' && i.at !== 'title'),
+  }]);
+}
+
+function rowOrderChanged(before: TableBlockData, after: TableBlockData) {
+  if (!before.rows?.length || before.rows.length !== after.rows?.length) return false;
+  const left = before.rows.map(row => hashKey([row]));
+  const right = after.rows.map(row => hashKey([row]));
+  if (left.every((row, i) => row === right[i])) return false;
+  left.sort();
+  right.sort();
+  return left.every((row, i) => row === right[i]);
+}
+
+function DisplayChanges({ before, after, timezone }: { before: ResolvedBlock; after: ResolvedBlock; timezone?: string }) {
+  const { t } = useTranslation('reports');
+  const { t: assistant } = useTranslation('assistant');
+  const changes: [string, string, string][] = [];
+  if (before.width !== after.width) {
+    const width = (b: ResolvedBlock) => assistant('revision.widths.' + b.width, { defaultValue: b.width || '—' });
+    changes.push([t('diff.layoutChange'), width(before), width(after)]);
+  }
+  if (before.type === 'chart' && after.type === 'chart' && before.data && after.data) {
+    const left = before.data as ChartBlockData;
+    const right = after.data as ChartBlockData;
+    const kind = (chart: ChartBlockData) => t('chart.kinds.' + (chart.kind ?? 'line'), { defaultValue: chart.kind ?? 'line' });
+    const series = (chart: ChartBlockData) => chart.series?.map((s, i) => s.label || '#' + (i + 1)).join(' · ') || '—';
+    const range = (chart: ChartBlockData) => {
+      const window = chartWindow(chart.window);
+      if (!window) return '—';
+      const [from, to] = window;
+      const crossDay = dayKey(from, timezone) !== dayKey(to, timezone);
+      return formatClock(from, timezone, true) + ' – ' + formatClock(to, timezone, crossDay);
+    };
+    for (const [label, format] of [[t('diff.chartChange'), kind], [t('diff.seriesChange'), series], [t('diff.rangeChange'), range]] as const) {
+      const from = format(left);
+      const to = format(right);
+      if (from !== to) changes.push([label, from, to]);
+    }
+  }
+  const reordered = before.type === 'table' && after.type === 'table' && before.data && after.data &&
+    rowOrderChanged(before.data as TableBlockData, after.data as TableBlockData);
+  if (!changes.length && !reordered) return null;
+  return <div className="grid gap-1.5 border-b border-line px-4 py-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
+    {changes.map(([label, from, to]) => (
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2" key={label}>
+        <span className="text-muted">{label}</span>
+        <span className="min-w-0 tabular-nums">
+          <del className="text-bad-text no-underline">{from}</del>
+          <ArrowRight className="mx-1.5 inline text-dim" size={14} aria-hidden />
+          <ins className="text-ok no-underline">{to}</ins>
+        </span>
+      </div>
+    ))}
+    {reordered === true && <span className="text-muted">{t('diff.tableOrder')} · {t('diff.badges.changed')}</span>}
+  </div>;
+}
+
 export function BlockDiffCard({
   change,
   from,
@@ -203,8 +269,15 @@ export function BlockDiffCard({
 
   const deltas = useMemo(() => {
     if (!localizedBefore || !localizedAfter || !change.changes.includes('changed')) return [];
-    return extractBlockMetricDeltas(localizedBefore, localizedAfter, resolveLabel, t);
-  }, [change.changes, localizedAfter, localizedBefore, resolveLabel, t]);
+    const values = extractBlockMetricDeltas(localizedBefore, localizedAfter, resolveLabel, t);
+    if (previousIssue || localizedBefore.type !== 'chart' || localizedAfter.type !== 'chart') return values;
+    // A filtered-out series did not fall to zero. Narrowing the observation
+    // window can also move the last point without changing a single sample.
+    const left = chartWindow((localizedBefore.data as ChartBlockData | undefined)?.window);
+    const right = chartWindow((localizedAfter.data as ChartBlockData | undefined)?.window);
+    const sameRange = left?.[0] === right?.[0] && left?.[1] === right?.[1];
+    return values.filter(d => !d.key.startsWith('series-') || (sameRange && d.kind === 'changed'));
+  }, [change.changes, localizedAfter, localizedBefore, previousIssue, resolveLabel, t]);
 
   const sample: ResolvedBlock | undefined = localizedAfter ?? localizedBefore;
   const heading =
@@ -215,7 +288,8 @@ export function BlockDiffCard({
     : '';
   const primary = primaryChangeKind(change.changes);
   const movedPos =
-    change.before_index !== undefined && change.after_index !== undefined
+    change.changes.includes('moved') && change.before_index !== undefined && change.after_index !== undefined &&
+    change.before_index !== change.after_index
       ? t('diff.movedFromTo', { from: change.before_index + 1, to: change.after_index + 1 })
       : null;
 
@@ -239,10 +313,9 @@ export function BlockDiffCard({
   }
 
   const captionChanged = localizedBefore && localizedAfter && localizedBefore.takeaway !== localizedAfter.takeaway;
-  const withoutCaption = (block: ResolvedBlock) => JSON.stringify({
-    ...block, takeaway: undefined, interpolations: (block.interpolations ?? []).filter(i => i.at !== 'takeaway'),
-  });
-  const captionOnly = captionChanged && withoutCaption(localizedBefore) === withoutCaption(localizedAfter);
+  const presentationOnly = localizedBefore && localizedAfter &&
+    (captionChanged || localizedBefore.title !== localizedAfter.title || localizedBefore.width !== localizedAfter.width) &&
+    contentKey(localizedBefore) === contentKey(localizedAfter);
   const isChangedText =
     change.changes.includes('changed') &&
     localizedBefore?.type === 'text' &&
@@ -299,7 +372,10 @@ export function BlockDiffCard({
         </div>
       </div>
 
-      <DeltaPillStrip deltas={deltas} />
+      {localizedBefore && localizedAfter && (
+        <DisplayChanges before={localizedBefore} after={localizedAfter} timezone={timezone} />
+      )}
+      {!presentationOnly && <DeltaPillStrip deltas={deltas} />}
 
       <PageRenderContext.Provider value={renderContextValue}>
         {captionChanged && (
@@ -308,7 +384,7 @@ export function BlockDiffCard({
               viewMode={viewMode} beforeLabel={beforeLabel} afterLabel={afterLabel} />
           </div>
         )}
-        {captionOnly ? null : isChangedText && (beforeTextBody || afterTextBody) ? (
+        {presentationOnly ? null : isChangedText && (beforeTextBody || afterTextBody) ? (
           <div className="p-4">
             <TextBodyDiffView
               beforeBody={beforeTextBody}
