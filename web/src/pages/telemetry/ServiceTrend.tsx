@@ -172,7 +172,10 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   const identity = [service.name, service.namespace, service.environment].filter(Boolean).join(' · ');
   const selection = (
     <RangePick source={`service-errors:${identity}`} title={`${identity} · ${t('traffic.errorRate')}`} timeZone={timeZone}
-      start={chart.start} end={chart.end} style={{ inset: '0 2px' }}
+      start={chart.start} end={chart.end} style={{ inset: '0 2px' }} unit="ratio"
+      filters={{ service: service.name, namespace: service.namespace ?? '', environment: service.environment ?? '' }}
+      samples={(from, to) => samples.filter(([ms]) => ms >= from && ms <= to)
+        .map(([at, value]) => ({ at, value, series: 'errorRate' }))}
       summarize={(from, to) => {
         const values = samples.filter(([ms]) => ms >= from && ms <= to).map(([, v]) => v);
         if (!values.length) return '';

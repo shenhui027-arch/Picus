@@ -49,7 +49,7 @@ export function pageAttachment(scope: string, { source, item, capture }: Entry) 
     timezone: item.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
     from_ms: time && Math.round(time[0]), to_ms: time && Math.round(time[1]),
     point_keys: item.pointKeys ?? (item.key ? [item.key] : undefined),
-    samples: item.samples,
+    samples: item.samples?.map(sample => sample.at == null ? sample : { ...sample, at: Math.round(sample.at) }),
   };
   return {
     key: JSON.stringify([scope, source, capture?.subject, item.key, item.filters]),

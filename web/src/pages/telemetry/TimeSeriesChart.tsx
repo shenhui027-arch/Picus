@@ -351,6 +351,9 @@ export function TimeSeriesChart({
         {overlay && createPortal(
           <RangePick source={`series:${subject ?? ''}:${title}`} title={[subject, title].filter(Boolean).join(' · ')} timeZone={timeZone} style={{ inset: 0 }}
             start={range.start * 1000} end={range.end * 1000}
+            samples={(from, to) => series.flatMap((item, i) => hiddenIndices.has(i) ? [] : item.points
+              .filter(([ms]) => ms >= from && ms <= to)
+              .map(([at, value]) => ({ at, value, series: item.name || title, unit: item.axis === 'y2' && y2Unit ? y2Unit : unit })))}
             zoom={onZoom && ((from, to) => onZoom({ start: Math.floor(from / 1000), end: Math.ceil(to / 1000) }))}
             summarize={(from, to) => {
               const lines: string[] = [];
