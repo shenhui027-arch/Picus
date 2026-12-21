@@ -192,12 +192,21 @@ func (s EditSort) apply(data map[string]any) error {
 	if s.Field == "" || !slices.ContainsFunc(list(data["columns"]), func(col any) bool { return str(record(col)["key"]) == s.Field }) {
 		return errInvalidEdit
 	}
-	rows := slices.Clone(list(data["rows"]))
+	rows := list(data["rows"])
 	if len(rows) == 0 {
 		return errInvalidEdit
 	}
-	slices.SortStableFunc(rows, func(left, right any) int {
-		a, b := record(left)[s.Field], record(right)[s.Field]
+	// Equal values and missing cells cannot identify a row. Sort its original
+	// index once, then apply that permutation to both the cells and their keys.
+	order := make([]int, len(rows))
+	for i := range order {
+		if record(rows[i]) == nil {
+			return errInvalidEdit
+		}
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(left, right int) int {
+		a, b := record(rows[left])[s.Field], record(rows[right])[s.Field]
 		if a == nil || b == nil {
 			return cmp.Compare(boolInt(a == nil), boolInt(b == nil))
 		}
@@ -217,11 +226,44 @@ func (s EditSort) apply(data map[string]any) error {
 		}
 		return diff
 	})
-	data["rows"] = rows
+	binding := record(data["binding"])
+	if raw, bound := binding["row_keys"]; bound {
+		keys := list(raw)
+		if len(keys) != len(rows) {
+			return errInvalidEdit
+		}
+		ordered := make([]any, len(keys))
+		seen := make(map[string]bool, len(keys))
+		for i, src := range order {
+			key := str(keys[src])
+			if strings.TrimSpace(key) == "" || seen[key] {
+				return errInvalidEdit
+			}
+			seen[key] = true
+			ordered[i] = key
+		}
+		binding = maps.Clone(binding)
+		binding["row_keys"] = ordered
+		data["binding"] = binding
+	}
+	sorted := make([]any, len(rows))
+	for i, src := range order {
+		sorted[i] = maps.Clone(record(rows[src]))
+	}
+	data["rows"] = sorted
 	return nil
 }
 
 func (e BlockEdit) projectSeries(data map[string]any) error {
+	// Time series carry their own identities in labels. A discrete row key
+	// or aggregate cannot be reinterpreted as a series or a narrower window.
+	binding := record(data["binding"])
+	if binding["row_keys"] != nil || binding["aggregate"] != nil || binding["denominator"] != nil {
+		return errInvalidEdit
+	}
+	if binding != nil {
+		data["binding"] = maps.Clone(binding)
+	}
 	lines := list(data["series"])
 	indices := e.Series
 	if indices == nil {
@@ -248,9 +290,21 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 		}
 		seen[i] = true
 		line := maps.Clone(record(lines[i]))
+		if labels := record(line["labels"]); labels != nil {
+			line["labels"] = maps.Clone(labels)
+		}
 		if w := e.Window; w != nil {
-			points := make([]any, 0)
-			for _, raw := range list(line["points"]) {
+			rawPoints := list(line["points"])
+			originals := list(line["original_points"])
+			if line["original_points"] != nil && (originals == nil || len(originals) != len(rawPoints)) {
+				return errInvalidEdit
+			}
+			points := make([]any, 0, len(rawPoints))
+			var selectedOriginals []any
+			if originals != nil {
+				selectedOriginals = make([]any, 0, len(originals))
+			}
+			for j, raw := range rawPoints {
 				p := list(raw)
 				if len(p) != 2 {
 					return errInvalidEdit
@@ -259,15 +313,33 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 				if !ok {
 					return errInvalidEdit
 				}
+				// Unit-normalized version comparisons read original_points. Keep
+				// exactly the displayed timestamps, including any gap markers.
+				var original []any
+				if originals != nil {
+					original = list(originals[j])
+					if len(original) != 2 || (original[1] == nil) != (p[1] == nil) {
+						return errInvalidEdit
+					}
+					if at, ok := editNumber(original[0]); !ok || at != x {
+						return errInvalidEdit
+					}
+				}
 				first, last = min(first, x), max(last, x)
 				if x >= float64(*w.FromMS) && x <= float64(*w.ToMS) {
-					points = append(points, raw)
+					points = append(points, slices.Clone(p))
+					if original != nil {
+						selectedOriginals = append(selectedOriginals, slices.Clone(original))
+					}
 					if p[1] != nil {
 						samples++
 					}
 				}
 			}
 			line["points"] = points
+			if originals != nil {
+				line["original_points"] = selectedOriginals
+			}
 			if trueValue(record(line["coverage"])["partial"]) {
 				data["partial"] = true
 			}
