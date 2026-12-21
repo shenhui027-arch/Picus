@@ -64,22 +64,11 @@ func SubtypeFamily(subtype string) string {
 func FromMetrics(in MetricsInput) Observation {
 	b := newBuilder(SourceMetrics, "")
 	components := catalog.Active()
-	normalize := func(name string) string {
-		name = strings.TrimSpace(name)
-		if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
-			name = name[1 : len(name)-1]
-		}
-		if ip, ok := parseIP(name); ok {
-			return ip.String()
-		}
-		host, _ := normHostname(name)
-		return host
-	}
 	byAlias := map[string]*MetricsHost{}
 	for i := range in.Hosts {
 		host := &in.Hosts[i]
 		for _, alias := range host.Aliases {
-			if name := normalize(alias); name != "" {
+			if name := metricHostName(alias); name != "" {
 				if prior, found := byAlias[name]; found && prior != host {
 					byAlias[name] = nil // shared by more than one host
 				} else {
@@ -88,23 +77,11 @@ func FromMetrics(in MetricsInput) Observation {
 			}
 		}
 	}
-	splitEndpoint := func(address string) (string, int) {
-		name, rawPort, err := net.SplitHostPort(address)
-		if err != nil {
-			return "", 0
-		}
-		port, err := strconv.ParseUint(rawPort, 10, 16)
-		if err != nil || port == 0 {
-			return "", 0
-		}
-		return name, int(port)
-	}
 	endpoint := func(address string) (*MetricsHost, int) {
 		name, port := splitEndpoint(address)
-		return byAlias[normalize(name)], port
+		return byAlias[metricHostName(name)], port
 	}
 
-	type targetEndpoint struct{ address, probe string }
 	targetEndpoints := make([]targetEndpoint, len(in.Targets))
 	byTarget := map[[2]string]targetEndpoint{}
 	ambiguousTargets := map[[2]string]bool{}
@@ -120,7 +97,7 @@ func FromMetrics(in MetricsInput) Observation {
 					port = "443"
 				}
 			}
-			name := normalize(u.Hostname())
+			name := metricHostName(u.Hostname())
 			if name == "" {
 				name = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 			}
@@ -139,105 +116,7 @@ func FromMetrics(in MetricsInput) Observation {
 		byTarget[key] = at
 	}
 
-	instancesAt := func(host *MetricsHost, container, family string, port int) []*MetricsInstance {
-		var matches []*MetricsInstance
-		for i := range host.Instances {
-			instance := &host.Instances[i]
-			ports := instance.Ports
-			if container == "" {
-				// A host address reaches only sockets visible in the host namespace.
-				if instance.Inside {
-					continue
-				}
-			} else {
-				if instance.ContainerID != container {
-					continue
-				}
-				if len(instance.ContainerPorts) > 0 {
-					ports = instance.ContainerPorts
-				}
-			}
-			if (family == "" || components.ProtocolFamily(instance.Subtype) == family) &&
-				(port == 0 || slices.Contains(ports, port)) {
-				matches = append(matches, instance)
-			}
-		}
-		return matches
-	}
-	watchedInstances := func(host *MetricsHost, process, family string) []*MetricsInstance {
-		matches := instancesAt(host, "", family, 0)
-		if len(matches) < 2 {
-			return matches
-		}
-		watches := host.Watches[process]
-		var watched []*MetricsInstance
-		for _, instance := range matches {
-			if slices.Contains(watches, instance.Key) {
-				watched = append(watched, instance)
-			}
-		}
-		// Loopback connections can be missing from the observed watches.
-		if len(watched) > 0 {
-			return watched
-		}
-		return matches
-	}
-	instanceOnHost := func(host *MetricsHost, family string, port int) (*MetricsHost, *MetricsInstance) {
-		if host == nil || family == "" {
-			return nil, nil
-		}
-		if port == 0 {
-			ports := components.DefaultPorts(family)
-			if len(ports) != 1 {
-				return nil, nil
-			}
-			port = ports[0]
-		}
-		matches := instancesAt(host, "", family, port)
-		if len(matches) != 1 {
-			return nil, nil
-		}
-		return host, matches[0]
-	}
-	peer := func(name, family string, port int) (*MetricsHost, *MetricsInstance) {
-		return instanceOnHost(byAlias[normalize(name)], family, port)
-	}
-	parseProbe := func(probe string) (string, int) {
-		probe = strings.TrimSpace(probe)
-		var name, rawPort string
-		if strings.Contains(probe, "://") {
-			u, err := url.Parse(probe)
-			if err != nil || u.Hostname() == "" {
-				return "", 0
-			}
-			name, rawPort = u.Hostname(), u.Port()
-		} else {
-			probe = probe[strings.LastIndexByte(probe, '@')+1:]
-			probe, _, _ = strings.Cut(probe, "/")
-			var err error
-			name, rawPort, err = net.SplitHostPort(probe)
-			if err != nil {
-				return probe, 0
-			}
-		}
-		if rawPort == "" {
-			return name, 0
-		}
-		port, err := strconv.ParseUint(rawPort, 10, 16)
-		if err != nil {
-			return "", 0
-		}
-		return name, int(port)
-	}
-	probeInstance := func(exporter *MetricsHost, probe, family string) (*MetricsHost, *MetricsInstance) {
-		name, port := parseProbe(probe)
-		hostname := normalize(name)
-		ip, isIP := parseIP(hostname)
-		if strings.EqualFold(strings.TrimSuffix(name, "."), "localhost") || (isIP && ip.IsLoopback()) {
-			return instanceOnHost(exporter, family, port)
-		}
-		return instanceOnHost(byAlias[hostname], family, port)
-	}
+	resolver := metricResolver{components: components, byAlias: byAlias, byTarget: byTarget}
 
 	hostNode := func(host *MetricsHost) string {
 		ref := "host:" + strconv.FormatInt(host.DeviceID, 10)
@@ -270,7 +149,7 @@ func FromMetrics(in MetricsInput) Observation {
 	}
 
 	scrapeNode := func(host *MetricsHost, container string, port int, job, instance, probe string) (ref string, ambiguous bool) {
-		switch matches := instancesAt(host, container, "", port); len(matches) {
+		switch matches := resolver.instancesAt(host, container, "", port); len(matches) {
 		case 0:
 		case 1:
 			m := matches[0]
@@ -310,8 +189,8 @@ func FromMetrics(in MetricsInput) Observation {
 			var watched *MetricsInstance
 			if probe != "" {
 				// A probe's labels describe its target even if that target cannot be resolved.
-				instanceHost, watched = probeInstance(host, probe, family)
-			} else if matches := watchedInstances(host, process, family); len(matches) == 1 {
+				instanceHost, watched = resolver.probeInstance(host, probe, family)
+			} else if matches := resolver.watchedInstances(host, process, family); len(matches) == 1 {
 				watched = matches[0]
 			}
 			if watched != nil {
@@ -359,107 +238,9 @@ func FromMetrics(in MetricsInput) Observation {
 			}
 		}
 	}
-	// A loopback probe needs the exporter's host even when Prometheus scrapes it by a container alias.
-	scrapeHost := func(name string) (*MetricsHost, *MetricsContainer, bool) {
-		ip, isIP := parseIP(name)
-		if name == "localhost" || (isIP && ip.IsLoopback()) {
-			return promHost, nil, true
-		}
-		hostname := normalize(name)
-		if host, known := byAlias[hostname]; known {
-			return host, nil, false
-		}
-		if promHost == nil || hostname == "" || isIP || strings.ContainsAny(hostname, ".:/") {
-			return nil, nil, false
-		}
-		var container *MetricsContainer
-		for i := range promHost.Containers {
-			c := &promHost.Containers[i]
-			if !strings.EqualFold(c.Name, hostname) && !slices.Contains(c.Aliases, hostname) {
-				continue
-			}
-			if promContainer != "" && !slices.ContainsFunc(c.Networks, func(network string) bool {
-				return network != "" && slices.Contains(promNetworks, network)
-			}) {
-				continue
-			}
-			if container != nil {
-				return nil, nil, false
-			}
-			container = c
-		}
-		if container == nil {
-			return nil, nil, false
-		}
-		return promHost, container, false
-	}
-	uniqueMatch := func(matches []*MetricsInstance, match func(*MetricsInstance) bool) *MetricsInstance {
-		var found *MetricsInstance
-		for _, candidate := range matches {
-			if !match(candidate) {
-				continue
-			}
-			if found != nil {
-				return nil
-			}
-			found = candidate
-		}
-		return found
-	}
-	subject := func(r ExporterRelationIn, rule catalog.RelationRule) (*MetricsHost, *MetricsInstance) {
-		at, found := byTarget[[2]string{r.Job, r.Instance}]
-		if !found {
-			at.address = r.Instance
-		}
-		name, port := splitEndpoint(at.address)
-		host := byAlias[normalize(name)]
-		family := components.ProtocolFamily(rule.Family)
-		if at.probe != "" {
-			exporter, _, _ := scrapeHost(name)
-			if probeHost, instance := probeInstance(exporter, at.probe, family); instance != nil {
-				return probeHost, instance
-			}
-		}
-		if host == nil {
-			return nil, nil
-		}
-		var instance *MetricsInstance
-		for _, listener := range host.Listeners {
-			if listener.Port != port {
-				continue
-			}
-			var matches []*MetricsInstance
-			switch listener.Role {
-			case RoleCollector:
-				matches = watchedInstances(host, listener.Process, family)
-			case RoleMiddleware:
-				matches = instancesAt(host, "", "", port)
-			}
-			var candidate *MetricsInstance
-			switch len(matches) {
-			case 0:
-				continue
-			case 1:
-				candidate = matches[0]
-			default:
-				// Replicas usually use the primary's service port, so a single match can identify the subject.
-				if rule.Kind == "replication" && r.PeerPort > 0 {
-					candidate = uniqueMatch(matches, func(m *MetricsInstance) bool { return slices.Contains(m.Ports, r.PeerPort) })
-				}
-				if candidate == nil {
-					candidate = uniqueMatch(matches, func(m *MetricsInstance) bool { return components.RoleFamily(m.Subtype) == rule.Family })
-				}
-				if candidate == nil {
-					return nil, nil
-				}
-			}
-			if instance != nil && instance != candidate {
-				return nil, nil
-			}
-			instance = candidate
-		}
-		return host, instance
-	}
+	resolver.promHost = promHost
+	resolver.promContainer = promContainer
+	resolver.promNetworks = promNetworks
 
 	unmatched := 0
 	type clusterKey struct{ family, job string }
@@ -479,7 +260,7 @@ func FromMetrics(in MetricsInput) Observation {
 			via = rule.Kind
 		}
 		if rule.Kind == "membership" {
-			host, instance := peer(r.PeerHost, rule.Family, r.PeerPort)
+			host, instance := resolver.peer(r.PeerHost, rule.Family, r.PeerPort)
 			if instance == nil || r.Job == "" {
 				unmatched++
 				continue
@@ -493,7 +274,7 @@ func FromMetrics(in MetricsInput) Observation {
 			}
 			continue
 		}
-		fromHost, from := subject(r, rule)
+		fromHost, from := resolver.subject(r, rule)
 		if from == nil {
 			unmatched++
 			continue
@@ -506,7 +287,7 @@ func FromMetrics(in MetricsInput) Observation {
 			relation = Monitors
 			detail["group"] = r.Name
 		}
-		toHost, to := peer(r.PeerHost, family, r.PeerPort)
+		toHost, to := resolver.peer(r.PeerHost, family, r.PeerPort)
 		if to == nil {
 			unmatched++
 			continue
@@ -529,7 +310,7 @@ func FromMetrics(in MetricsInput) Observation {
 		for i, target := range in.Targets {
 			at := targetEndpoints[i]
 			name, port := splitEndpoint(at.address)
-			host, container, local := scrapeHost(name)
+			host, container, local := resolver.scrapeHost(name)
 			if host == nil {
 				unmatched++
 				continue
@@ -564,4 +345,248 @@ func FromMetrics(in MetricsInput) Observation {
 		b.note("metrics_unmatched", map[string]any{"count": unmatched})
 	}
 	return b.finish()
+}
+
+type targetEndpoint struct{ address, probe string }
+
+type metricResolver struct {
+	components    *catalog.Catalog
+	byAlias       map[string]*MetricsHost
+	byTarget      map[[2]string]targetEndpoint
+	promHost      *MetricsHost
+	promContainer string
+	promNetworks  []string
+}
+
+func metricHostName(name string) string {
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		name = name[1 : len(name)-1]
+	}
+	if ip, ok := parseIP(name); ok {
+		return ip.String()
+	}
+	host, _ := normHostname(name)
+	return host
+}
+
+func splitEndpoint(address string) (string, int) {
+	name, rawPort, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", 0
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil || port == 0 {
+		return "", 0
+	}
+	return name, int(port)
+}
+
+func (m *metricResolver) instancesAt(host *MetricsHost, container, family string, port int) []*MetricsInstance {
+	var matches []*MetricsInstance
+	for i := range host.Instances {
+		instance := &host.Instances[i]
+		ports := instance.Ports
+		if container == "" {
+			// A host address reaches only sockets visible in the host namespace.
+			if instance.Inside {
+				continue
+			}
+		} else {
+			if instance.ContainerID != container {
+				continue
+			}
+			if len(instance.ContainerPorts) > 0 {
+				ports = instance.ContainerPorts
+			}
+		}
+		if (family == "" || m.components.ProtocolFamily(instance.Subtype) == family) &&
+			(port == 0 || slices.Contains(ports, port)) {
+			matches = append(matches, instance)
+		}
+	}
+	return matches
+}
+
+func (m *metricResolver) watchedInstances(host *MetricsHost, process, family string) []*MetricsInstance {
+	matches := m.instancesAt(host, "", family, 0)
+	if len(matches) < 2 {
+		return matches
+	}
+	watches := host.Watches[process]
+	var watched []*MetricsInstance
+	for _, instance := range matches {
+		if slices.Contains(watches, instance.Key) {
+			watched = append(watched, instance)
+		}
+	}
+	// Loopback connections can be missing from the observed watches.
+	if len(watched) > 0 {
+		return watched
+	}
+	return matches
+}
+
+func (m *metricResolver) instanceOnHost(host *MetricsHost, family string, port int) (*MetricsHost, *MetricsInstance) {
+	if host == nil || family == "" {
+		return nil, nil
+	}
+	if port == 0 {
+		ports := m.components.DefaultPorts(family)
+		if len(ports) != 1 {
+			return nil, nil
+		}
+		port = ports[0]
+	}
+	matches := m.instancesAt(host, "", family, port)
+	if len(matches) != 1 {
+		return nil, nil
+	}
+	return host, matches[0]
+}
+
+func (m *metricResolver) peer(name, family string, port int) (*MetricsHost, *MetricsInstance) {
+	return m.instanceOnHost(m.byAlias[metricHostName(name)], family, port)
+}
+
+func parseProbe(probe string) (string, int) {
+	probe = strings.TrimSpace(probe)
+	var name, rawPort string
+	if strings.Contains(probe, "://") {
+		u, err := url.Parse(probe)
+		if err != nil || u.Hostname() == "" {
+			return "", 0
+		}
+		name, rawPort = u.Hostname(), u.Port()
+	} else {
+		probe = probe[strings.LastIndexByte(probe, '@')+1:]
+		probe, _, _ = strings.Cut(probe, "/")
+		var err error
+		name, rawPort, err = net.SplitHostPort(probe)
+		if err != nil {
+			return probe, 0
+		}
+	}
+	if rawPort == "" {
+		return name, 0
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil {
+		return "", 0
+	}
+	return name, int(port)
+}
+
+func (m *metricResolver) probeInstance(exporter *MetricsHost, probe, family string) (*MetricsHost, *MetricsInstance) {
+	name, port := parseProbe(probe)
+	hostname := metricHostName(name)
+	ip, isIP := parseIP(hostname)
+	if strings.EqualFold(strings.TrimSuffix(name, "."), "localhost") || (isIP && ip.IsLoopback()) {
+		return m.instanceOnHost(exporter, family, port)
+	}
+	return m.instanceOnHost(m.byAlias[hostname], family, port)
+}
+
+// A loopback probe needs the exporter's host even when Prometheus scrapes it by a container alias.
+func (m *metricResolver) scrapeHost(name string) (*MetricsHost, *MetricsContainer, bool) {
+	ip, isIP := parseIP(name)
+	if name == "localhost" || (isIP && ip.IsLoopback()) {
+		return m.promHost, nil, true
+	}
+	hostname := metricHostName(name)
+	if host, known := m.byAlias[hostname]; known {
+		return host, nil, false
+	}
+	if m.promHost == nil || hostname == "" || isIP || strings.ContainsAny(hostname, ".:/") {
+		return nil, nil, false
+	}
+	var container *MetricsContainer
+	for i := range m.promHost.Containers {
+		c := &m.promHost.Containers[i]
+		if !strings.EqualFold(c.Name, hostname) && !slices.Contains(c.Aliases, hostname) {
+			continue
+		}
+		if m.promContainer != "" && !slices.ContainsFunc(c.Networks, func(network string) bool {
+			return network != "" && slices.Contains(m.promNetworks, network)
+		}) {
+			continue
+		}
+		if container != nil {
+			return nil, nil, false
+		}
+		container = c
+	}
+	if container == nil {
+		return nil, nil, false
+	}
+	return m.promHost, container, false
+}
+
+func uniqueMatch(matches []*MetricsInstance, match func(*MetricsInstance) bool) *MetricsInstance {
+	var found *MetricsInstance
+	for _, candidate := range matches {
+		if !match(candidate) {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = candidate
+	}
+	return found
+}
+
+func (m *metricResolver) subject(r ExporterRelationIn, rule catalog.RelationRule) (*MetricsHost, *MetricsInstance) {
+	at, found := m.byTarget[[2]string{r.Job, r.Instance}]
+	if !found {
+		at.address = r.Instance
+	}
+	name, port := splitEndpoint(at.address)
+	host := m.byAlias[metricHostName(name)]
+	family := m.components.ProtocolFamily(rule.Family)
+	if at.probe != "" {
+		exporter, _, _ := m.scrapeHost(name)
+		if probeHost, instance := m.probeInstance(exporter, at.probe, family); instance != nil {
+			return probeHost, instance
+		}
+	}
+	if host == nil {
+		return nil, nil
+	}
+	var instance *MetricsInstance
+	for _, listener := range host.Listeners {
+		if listener.Port != port {
+			continue
+		}
+		var matches []*MetricsInstance
+		switch listener.Role {
+		case RoleCollector:
+			matches = m.watchedInstances(host, listener.Process, family)
+		case RoleMiddleware:
+			matches = m.instancesAt(host, "", "", port)
+		}
+		var candidate *MetricsInstance
+		switch len(matches) {
+		case 0:
+			continue
+		case 1:
+			candidate = matches[0]
+		default:
+			// Replicas usually use the primary's service port, so a single match can identify the subject.
+			if rule.Kind == "replication" && r.PeerPort > 0 {
+				candidate = uniqueMatch(matches, func(instance *MetricsInstance) bool { return slices.Contains(instance.Ports, r.PeerPort) })
+			}
+			if candidate == nil {
+				candidate = uniqueMatch(matches, func(instance *MetricsInstance) bool { return m.components.RoleFamily(instance.Subtype) == rule.Family })
+			}
+			if candidate == nil {
+				return nil, nil
+			}
+		}
+		if instance != nil && instance != candidate {
+			return nil, nil
+		}
+		instance = candidate
+	}
+	return host, instance
 }
