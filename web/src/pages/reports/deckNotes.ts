@@ -12,7 +12,7 @@ import type {
   WaterfallBlockData,
 } from './types';
 import { blockQuality } from './exportPlan';
-import { captionMetric, categoryLeader } from './reportDocSections';
+import { captionMetric, categoryReadings } from './reportDocSections';
 import { createReportTranslator, type ReportFigure, type ReportSummary, type ReportTable } from './reportDoc';
 
 function normTitle(text: string): string {
@@ -88,10 +88,12 @@ export function deriveFigureNotes(
         );
       }
     } else if (chart.categories?.length) {
-      const best = categoryLeader(chart);
-      if (best) pushNote(notes, t.tr(best.stacked ? 'deck.stackLeader' : 'deck.noteTopCategory', {
-        name: best.label, value: captionMetric(best.value, best.unit, t), count: best.count,
-      }), pageTitle);
+      const pair = categoryReadings(chart, t);
+      if (pair) {
+        const { high, low } = pair;
+        pushNote(notes, high.note, pageTitle);
+        if ((high.ties > 1 || low.ties > 1) && high.reading !== low.reading) pushNote(notes, low.note, pageTitle);
+      }
     }
   } else if (notes.length < 3 && block.type === 'topology') {
     const topo = (block.data ?? {}) as TopologyBlockData;

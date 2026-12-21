@@ -41,14 +41,29 @@ export function captionMetric(value: number, unit: string | undefined, t: { isEn
   return compact;
 }
 
+type ReadingLocale = Pick<ReturnType<typeof createTranslator>, 'isEn' | 'isTraditional' | 'tr'>;
+
+// Compare totals of the supplied decimals, not binary addition noise
+// (e.g. 0.1 + 0.2 versus 0.3). Never use a tolerance to invent a tie.
+function stackTotal(cells: Map<string, number>) {
+  const parts = [...cells.values()].map(value => {
+    const [number, exponent = '0'] = String(value).split('e');
+    const [whole, fraction = ''] = number.split('.');
+    return { digits: whole + fraction, power: Number(exponent) - fraction.length };
+  });
+  const base = parts.reduce((min, p) => Math.min(min, p.power), Infinity);
+  const total = parts.reduce((sum, p) => sum + Number(p.digits + 'e' + (p.power - base)), 0);
+  return Number.isSafeInteger(total) ? Number(total + 'e' + base) : NaN;
+}
+
 // Use a single statistical definition for the caption and interpretation.
 // A stack compares complete totals, a grouped plot compares named cells.
-export function categoryExtremes(chart: ChartBlockData) {
+export function categoryExtremes(chart: ChartBlockData, t?: ReadingLocale) {
   const rows = chart.categories;
-  if (!rows?.length || chart.coverage?.partial || rows.some(r => !r.label || !Number.isFinite(r.value))) return;
+  if (!rows?.length || chart.coverage?.partial || rows.some(r => typeof r?.label !== 'string' || !r.label.trim() ||
+      (r.series && (typeof r.series !== 'string' || !r.series.trim())) || !Number.isFinite(r.value))) return;
   const unit = rows[0].unit || chart.unit;
   if (rows.some(r => (r.unit || chart.unit) !== unit)) return;
-  const stacked = chart.kind === 'stacked_bar' || chart.stack;
   const groups = new Map<string, Map<string, number>>();
   const names = new Set<string>();
   for (const row of rows) {
@@ -60,19 +75,51 @@ export function categoryExtremes(chart: ChartBlockData) {
     names.add(name);
   }
   if (names.size > 1 && (names.has('') || [...groups.values()].some(cells => cells.size !== names.size))) return;
-  if (stacked && rows.some(row => row.value < 0)) return;
+  const stack = chart.kind === 'stacked_bar' || !!chart.stack;
+  if (stack && rows.some(row => row.value < 0)) return;
+  const stacked = stack && names.size > 1;
   const values = stacked ? [...groups].map(([label, cells]) =>
-    ({ label, value: [...cells.values()].reduce((n, v) => n + v, 0) }))
-    : rows.map(row => ({ label: [row.label, row.series].filter(Boolean).join(' · '), value: row.value }));
+    ({ label, series: '', value: stackTotal(cells) }))
+    : rows;
   if (values.some(s => !Number.isFinite(s.value))) return;
-  const high = values.reduce((a, b) => b.value > a.value ? b : a);
-  const low = values.reduce((a, b) => b.value < a.value ? b : a);
-  const scope = { count: groups.size, unit, stacked: !!stacked && names.size > 1 };
-  return { high: { ...high, ...scope }, low: { ...low, ...scope } };
+  const list = new Intl.ListFormat(t?.isEn ? 'en' : t?.isTraditional ? 'zh-TW' : 'zh-CN');
+  function owners(value: number) {
+    // Compare observations, never rounded display strings. Only collapse a
+    // shared category when every tied cell belongs to that category.
+    const hits = values.filter(v => v.value === value);
+    const shared = hits.length > 1 && hits.every(v => v.label === hits[0].label);
+    const label = shared ? hits[0].label + ' · ' + list.format(hits.map(v => v.series!))
+      : list.format(hits.map(v => [v.label, v.series].filter(Boolean).join(' · ')));
+    return { label, value, unit, stacked, count: groups.size, ties: hits.length };
+  }
+  return {
+    high: owners(values.reduce((a, b) => Math.max(a, b.value), -Infinity)),
+    low: owners(values.reduce((a, b) => Math.min(a, b.value), Infinity)),
+  };
 }
 
-export function categoryLeader(chart: ChartBlockData) {
-  return categoryExtremes(chart)?.high;
+export function categoryReadings(chart: ChartBlockData, t: ReadingLocale) {
+  const pair = categoryExtremes(chart, t);
+  if (!pair) return;
+  const reading = (item: typeof pair.high, high: boolean) => {
+    const { label, stacked, count, ties } = item;
+    const value = captionMetric(item.value, item.unit, t);
+    const heading = t.tr(stacked ? (high ? 'deck.highestTotal' : 'deck.lowestTotal')
+      : (high ? 'deck.highestCategory' : 'deck.lowestCategory'));
+    const compact = ties > 1 ? t.tr(stacked ? 'deck.tiedGroups' : 'deck.tiedReadings', { count: ties }) : '';
+    const detail = compact && (ties > 4 || label.length > 48) ? compact : label;
+    const equal = compact && pair.high.value === pair.low.value;
+    const summary = equal ? [detail, detail !== compact && compact, value].filter(Boolean).join(' · ')
+      : [heading, detail, value].join(' · ');
+    const params = { name: label, value, count };
+    return {
+      ...item, heading, compact, reading: value,
+      caption: !high || equal || detail !== label ? summary
+        : t.tr(stacked ? 'deck.stackCaption' : 'doc.figure.topCategoryCaption', params),
+      note: !high || compact ? summary : t.tr(stacked ? 'deck.stackLeader' : 'deck.noteTopCategory', params),
+    };
+  };
+  return { high: reading(pair.high, true), low: reading(pair.low, false) };
 }
 
 function stripTrailingPunct(text: string): string {
@@ -133,11 +180,7 @@ function deriveFigureCaption(
       });
     }
     if (chart.categories?.length) {
-      const best = categoryLeader(chart);
-      if (!best) return block.title || t.tr('doc.figure.defaultCaption');
-      return t.tr(best.stacked ? 'deck.stackCaption' : 'doc.figure.topCategoryCaption', {
-        name: best.label, value: captionMetric(best.value, best.unit, t),
-      });
+      return categoryReadings(chart, t)?.high.caption || block.title || t.tr('doc.figure.defaultCaption');
     }
     if (chart.series && chart.series.length > 0) {
       const s0 = chart.series.find(series => series.points.some(([, value]) => Number.isFinite(value)));
