@@ -4,7 +4,8 @@ import { Button, Dialog, DialogContent, DialogFooter, Segmented, Switch, toast }
 import type { MapView } from './api';
 import type { ArchExportOptions } from './archExport';
 import { archExportPages } from './archExportPages';
-import { buildArchModel, layoutArch } from './archModel';
+import { layoutArch } from './archLayout';
+import { buildArchModel } from './archModel';
 
 function buildArchFilename(
   prefix: string,
