@@ -52,6 +52,8 @@ export type DeckPage =
       title: string;
       section: string;
       table: ReportTable;
+      /** Use the same column measurements as the detailed appendix. */
+      completeTable?: ReportTable;
       shownRows: number;
       totalRows: number;
       /** A few short key-value facts can use the metric layout. */
@@ -188,7 +190,10 @@ function summary(doc: ReportDoc, t: Translator, recommendations: string[]): Deck
 
 function contentOf(section: ReportSection, t: Translator, zone: string, skip: Set<ResolvedBlock>,
   linkDetails: (table: ReportTable, received: number, complete: boolean) => string): Chapter {
-  const label = section.number + ' ' + section.title;
+  // The source finding belongs to its figure. Navigation names the subject
+  // of the whole section, including other figures with different takeaways.
+  const navigation = section.navigationTitle || section.title;
+  const label = section.number + '   /   ' + navigation;
   const items = readingOrder(section);
   const pages: DeckPage[] = [];
   const narrow = (fig: ReportFigure) => fig.block.width === 'half' || fig.block.width === 'one-third';
@@ -198,7 +203,7 @@ function contentOf(section: ReportSection, t: Translator, zone: string, skip: Se
     if (item.kind === 'figure') {
       const { figure } = item, next = items[i + 1];
       if (narrow(figure) && next?.kind === 'figure' && narrow(next.figure)) {
-        pages.push({ kind: 'figure', rhythm: 'dense', layout: 'pair', title: section.title || figure.caption,
+        pages.push({ kind: 'figure', rhythm: 'dense', layout: 'pair', title: navigation || figure.caption,
           section: label, figures: [figure, next.figure], notes: [] });
         i++;
       } else {
@@ -227,7 +232,7 @@ function contentOf(section: ReportSection, t: Translator, zone: string, skip: Se
     }
 
     const title = caption || section.title;
-    const { received, incomplete, ...preview } = previewRows(table);
+    const { received, incomplete, ...preview } = previewRows(table, t, zone);
     const hasDetails = received > preview.shownRows;
     const kpis = !incomplete && !hasDetails ? heroKpis(table, t, zone) : undefined;
     // Compute findings on the received table, never on the first few rows.
@@ -235,10 +240,11 @@ function contentOf(section: ReportSection, t: Translator, zone: string, skip: Se
       ? [] : deriveTableSummaryNotes(table, title, section.lead, preview.totalRows, t);
     pages.push({ kind: 'table', rhythm: 'dense', title, section: label, ...preview,
       layout: notes.length ? 'summary' : 'full', kpis, summaryNotes: notes.length ? notes : undefined,
+      completeTable: hasDetails ? table : undefined,
       appendixRef: hasDetails ? linkDetails(table, received, preview.completeDetails) : undefined });
   }
-  return { number: section.number, title: section.title, description: section.lead[0],
-    pages: consolidateBoards(pages, section.title || label, label) };
+  return { number: section.number, title: navigation, description: section.lead[0],
+    pages: consolidateBoards(pages, navigation || label, label) };
 }
 
 // Each overflow table has one stable reference to its original structured
@@ -296,7 +302,13 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
   const agenda: AgendaEntry[] = [];
   for (const { number, title, description, pages: body } of chapters) {
     agenda.push({ number, title, page: pages.length + (body.length ? 2 : 1) });
-    if (dividers) pages.push({ kind: 'section', rhythm: 'anchor', number, title, description });
+    // A section page earns its space only when it introduces a substantial
+    // chapter and adds information beyond the first evidence headline.
+    const repeats = (value: string) => body.some(p => 'title' in p && p.title.trim() === value.trim());
+    const hasLead = description && description.trim() !== title.trim() && !repeats(description);
+    if (dividers && ((body.length >= 5 && !repeats(title)) || (body.length >= 3 && hasLead))) {
+      pages.push({ kind: 'section', rhythm: 'anchor', number, title, description });
+    }
     pages.push(...body);
   }
   if (actions.full.length) {

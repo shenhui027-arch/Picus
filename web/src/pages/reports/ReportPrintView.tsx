@@ -16,7 +16,8 @@ import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { chartPlacements, planPptx } from './pptxPlan';
-import { deckStyles, selectTemplate, type TemplateChoice } from './deckTemplates';
+import type { TemplateChoice } from './deckTemplates';
+import { DeckTemplatePicker } from './DeckTemplatePicker';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
@@ -326,20 +327,8 @@ export function ReportPrintView({
                   { value: 'slides', label: t('export.layoutSlides') },
                 ]}
               />
-              {layout === 'slides' && <Segmented<TemplateChoice>
-                label={t('deck.choose')}
-                value={choice}
-                onChange={next => { if (!preparing) setChoice(next); }}
-                options={[{ value: 'auto', label: t('deck.auto') },
-                  ...deckStyles.map(value => {
-                    const { background, accent } = selectTemplate(undefined, value).sheets.Cover;
-                    return { value, label: <span className="inline-flex items-center gap-1.5">
-                      <span aria-hidden="true" className="hidden h-3 w-4 rounded-[2px] border border-line sm:inline-block"
-                        style={{ background: '#' + background, boxShadow: 'inset -5px 0 #' + accent }} />
-                      {t('deck.' + value)}
-                    </span> };
-                  })]}
-              />}
+              {layout === 'slides' && <DeckTemplatePicker choice={choice} disabled={preparing}
+                purpose={exportDoc?.meta.purpose} onChange={setChoice} />}
               {layout === 'slides' && <Tooltip content={t('export.pptxHint')}>
                 <Button variant="secondary" disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
                   onClick={() => void output('pptx')}>

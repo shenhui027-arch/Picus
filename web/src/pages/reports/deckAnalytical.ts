@@ -79,7 +79,7 @@ function columns(data: Sheet) {
   }
 }
 
-function comparison(p: Page, ctx: Context, items: ComparisonItem[], data: Sheet) {
+function comparison(p: Page, items: ComparisonItem[], data: Sheet) {
   if (items.length < 2 || items.length > 6 || items.length !== data.rows.length || data.headers.length !== 4) return;
   const axis = comparisonScale(items);
   const layout = columns(data);
@@ -87,9 +87,9 @@ function comparison(p: Page, ctx: Context, items: ComparisonItem[], data: Sheet)
   const { start, end, label, fields, size } = layout;
   const { pairs, min, max, relative } = axis;
   const project = (n: number) => start + (end - start) * ((n - min) / (max - min));
-  const step = Math.min(128, 336 / items.length);
-  const top = 396 - step * items.length / 2, bottom = top + step * items.length;
-  const secondary = ctx.template.sheets.Briefing.secondary;
+  const top = 228, bottom = 576;
+  const step = (bottom - top) / items.length;
+  const secondary = brand.muted;
   p.layout = 'comparison';
   text(p, data.headers[0], box(48, top - 48, label, 40), 17, muted);
   fields.forEach(({ x, w }, i) => {
@@ -120,7 +120,7 @@ function comparison(p: Page, ctx: Context, items: ComparisonItem[], data: Sheet)
     const [a, b] = pair.map(project);
     const ink = relative ? row[3].color || brand.cobalt : brand.cobalt;
     rule(p, box(start, mid - 1, end - start, 2), brand.line);
-    if (a !== b) rule(p, box(Math.min(a, b), mid - 3, Math.abs(a - b), 6), ctx.template.interior.semanticInk(ink));
+    if (a !== b) rule(p, box(Math.min(a, b), mid - 3, Math.abs(a - b), 6), ink);
     // A tall tick remains visible behind the dot even when both values coincide.
     rule(p, box(a - 2, mid - 14, 4, 28), secondary);
     p.items.push({ kind: 'event', pos: box(b - 8, mid - 8, 16, 16), color: ink });
@@ -187,7 +187,7 @@ function scorecard(p: Page, ctx: Context, card: ScorecardBlockData, data: Sheet)
     text(p, value.text, box(end + 32, y + 4, 120, step - 8), 23, { ...right, ...bold, color: scoreInk(n) }, 18);
     if (n == null) return;
     rule(p, box(start, mid - 7, end - start, 14), brand.line);
-    if (n > 0) rule(p, box(start, mid - 7, (end - start) * n / 100, 14), ctx.template.interior.semanticInk(scoreInk(n)));
+    if (n > 0) rule(p, box(start, mid - 7, (end - start) * n / 100, 14), scoreInk(n));
   });
   return p;
 }
@@ -199,7 +199,7 @@ export function analyticalPage(ctx: Context, table: ReportTable, data: Sheet, ti
       data.rows.some(row => row.length !== data.headers.length || row.some(cell => !cell.text.trim()))) return;
   const page = heading(title, section);
   const result = block.type === 'comparison'
-    ? comparison(page, ctx, (block.data as ComparisonBlockData).items ?? [], data)
+    ? comparison(page, (block.data as ComparisonBlockData).items ?? [], data)
     : scorecard(page, ctx, block.data as ScorecardBlockData, data);
   if (!result) return;
   const caption = [data.note, source].filter(Boolean).join('  ·  ');

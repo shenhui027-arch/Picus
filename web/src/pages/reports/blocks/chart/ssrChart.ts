@@ -166,7 +166,7 @@ export async function renderSingleChartSvg(
   },
 ): Promise<PrerenderedChart | null> {
   const mode: ChartMode = opts.mode ?? (opts.theme === 'dark' ? 'screen-dark' : 'print-a4');
-  const chartTheme = reportChartTheme(mode);
+  const chartTheme = reportChartTheme(mode, undefined, opts.theme);
   const kind = data.kind ?? 'line';
   const isTimeSeries = kind === 'line' || kind === 'area';
   const visuals = isTimeSeries
@@ -254,7 +254,7 @@ export async function prerenderSnapshotCharts(
         return { key, res: svg ? { kind: chart.kind, svg, width, height, visuals: [] } : null };
       }
       const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
-        theme: opts.theme,
+        theme: 'deckTheme' in task && task.deckTheme ? task.deckTheme : opts.theme,
         mode: opts.mode,
         width: task.width,
         height: task.height,

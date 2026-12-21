@@ -215,7 +215,10 @@ export function checkPages(pages: Page[]) {
       occupied.push(item.pos);
       if (item.kind === 'text' && item.text.split('\n').some(line => measure(line, item.size, item) > w + 1)) fail('text overflow');
       if (item.kind === 'table' && (item.rows.some(row => row.length !== item.widths.length) ||
-          item.rows.length !== item.heights.length || Math.abs(item.heights.reduce((a, b) => a + b, 0) - h) > 0.1)) fail('table geometry');
+          item.rows.length !== item.heights.length ||
+          [...item.widths, ...item.heights].some(n => !Number.isFinite(n) || n <= 0) ||
+          Math.abs(item.widths.reduce((a, b) => a + b, 0) - w) > 0.01 ||
+          Math.abs(item.heights.reduce((a, b) => a + b, 0) - h) > 0.01)) fail('table geometry');
     }
     if (!occupied.length) fail('empty slide');
   }

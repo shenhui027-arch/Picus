@@ -1,4 +1,4 @@
-import { formatExportInstant, formatMetricValue, parseSafeInlineMarkdown } from './format';
+import { formatExportInstant, formatMetricValue, formatScore, parseSafeInlineMarkdown } from './format';
 import { isPostmortemPhase, resolveEventSourceKey, resolvePhaseEventLabel } from './blocks/phaseModel';
 import { createReportTranslator, type ReportAppendix, type ReportSummary, type ReportTable } from './reportDoc';
 import type {
@@ -87,7 +87,7 @@ export function blockSheet(table: ReportTable, t: Translator, zone: string): She
     return {
       headers: labels, rightAlignCols: new Set([1]),
       rows: [
-        [{ text: tr('blocks.defaultTitle.scorecard') }, { text: score.score == null ? tr('scorecard.insufficient') : score.score + ' / 100', bold: true }],
+        [{ text: tr('blocks.defaultTitle.scorecard') }, { text: formatScore(score.score, tr('scorecard.insufficient')), bold: true }],
         ...(score.dimensions ?? []).map(row => [
           { text: lookup('scorecard.dimensions.' + row.key) ?? row.key },
           { text: row.score == null ? '—' : formatMetricValue(row.score, '%') },

@@ -10,7 +10,7 @@ import { createReportTranslator, type ReportDoc, type ReportTable } from './repo
 export type PresentationPlan = ReturnType<typeof layoutDeck>;
 
 function agenda(ctx: Context, items: Extract<DeckPage, { kind: 'agenda' }>['items']) {
-  const count = Math.ceil(items.length / 6);
+  const count = Math.ceil(items.length / 8);
   const each = Math.ceil(items.length / count);
   return Array.from({ length: count }, (_, i) => {
     const p = heading(ctx.t.tr('deck.agendaTitle'), ctx.doc.cover.kind, 'agenda');
@@ -44,9 +44,10 @@ function agenda(ctx: Context, items: Extract<DeckPage, { kind: 'agenda' }>['item
       const right = slot.x + slot.w;
       if (pattern === 'columns') {
         rule(p, box(slot.x, y + 2, slot.w, 2), brand.line);
-        text(p, number, box(slot.x, y + 10, slot.w - 94, 53), 26, accent, 16);
-        text(p, plain(title), box(slot.x, y + 64, slot.w, h - 78), 26, bold, 16, true);
-        text(p, leaf, box(right - 92, y + 10, 92, 53), 18, { ...muted, align: 'right' });
+        const cap = Math.min(53, Math.round(h * .32));
+        text(p, number, box(slot.x, y + 8, slot.w - 94, cap), 26, accent, 16);
+        text(p, plain(title), box(slot.x, y + cap + 10, slot.w, h - cap - 18), 26, bold, 16, true);
+        text(p, leaf, box(right - 92, y + 8, 92, cap), 18, { ...muted, align: 'right' });
       } else {
         const ordinal = pattern === 'rail' ? 76 : 106;
         text(p, number, box(slot.x, y, ordinal, h - 2), 27, accent, 15);

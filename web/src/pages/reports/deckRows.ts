@@ -1,3 +1,5 @@
+import { slots } from './deckTemplates';
+import { tableParts } from './pptxLayout';
 import { labelVisualLength } from '../../ui/chart/buildOption';
 import { blockSheet, type Translator } from './pptxContent';
 import type { ReportKpi, ReportTable } from './reportDoc';
@@ -18,7 +20,7 @@ type Rows = Partial<Record<'rows' | 'items' | 'pairs' | 'events' | 'points', unk
   total?: number; omitted?: number; partial?: boolean;
 };
 
-export function previewRows(table: ReportTable) {
+export function previewRows(table: ReportTable, t: Translator, zone: string) {
   const { block } = table;
   const missing = block.state === 'missing';
   const data = (missing ? {} : block.data ?? {}) as Rows;
@@ -27,7 +29,11 @@ export function previewRows(table: ReportTable) {
   const rows = preview ? data[preview[0]] : block.type === 'timeline' ? data.events
     : block.type === 'callout' ? data.points : undefined;
   const received = missing ? 0 : rows?.length ?? (preview || block.type === 'timeline' ? 0 : 1);
-  const shownRows = preview ? Math.min(received, preview[1]) : received;
+  // A whole table that fits a standard sheet needs no second copy in the appendix.
+  const candidate = block.type === 'table' && received > previews.table[1] && received <= DECK_TABLE_ROWS
+    ? blockSheet(table, t, zone) : null;
+  const showTable = candidate && tableParts(candidate, slots.table.full, []).length === 1;
+  const shownRows = preview && !showTable ? Math.min(received, preview[1]) : received;
   const totalRows = Math.max(received + (data.omitted ?? 0), data.total ?? 0, received);
   const truncated = !!block.truncated || totalRows > received;
   const hasDetails = shownRows < received;

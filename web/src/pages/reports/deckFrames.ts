@@ -142,6 +142,7 @@ function styleInterior(p: Page, template: Template) {
       if (item.color === brand.line) item.color = interior.line;
       else if (item.color === brand.surface) item.color = interior.panel;
       else if (item.color === brand.cobalt) item.color = template.sheets[p.master].accent;
+      else if (item.color !== brand.graphite) item.color = interior.semanticInk(item.color);
     }
   }
 }

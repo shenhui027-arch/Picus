@@ -4,45 +4,51 @@ import { editableChart, blockQuality } from './exportPlan';
 import { canShareChart } from './deckCharts';
 import { box, linesFor, rule, tableParts, text, type Box, type Page, type Sheet, type TablePart } from './pptxLayout';
 import { references, timelineRows, blockSheet, appendixSheet, narrative } from './pptxContent';
-import { accent, bold, counter, heading, inset, muted, prose, type Context } from './deckFrames';
+import { accent, bold, counter, heading, muted, prose, type Context } from './deckFrames';
 import { brand, slots } from './deckTemplates';
 import { figures, placeFigure, metrics } from './deckFigures';
+import { plotTracks } from './deckTracks';
+import { analyticalPage } from './deckAnalytical';
+import { distributePixels } from './deckTableLayout';
 import { WARN } from './wordStyles';
 
-function spread(part: TablePart, area: Box, maxExtra = 40) {
-  const rows = part.rows.length - 1;
-  const gap = Math.max(0, Math.min(maxExtra, (area.h - part.pos.h) / rows));
-  for (let i = 1; i <= rows; i++) part.heights[i] += gap;
-  part.pos.h += rows * gap;
-  part.pos.y += Math.max(0, (area.h - part.pos.h) / 2);
+// All tables share the same top and caption baselines. Row expansion
+// happens on the pixel grid, so the final rule never drifts between media.
+function spread(part: TablePart, area: Box) {
+  const count = part.rows.length - 1;
+  const spare = Math.max(0, area.h - part.pos.h);
+  const gaps = distributePixels(spare, Array(count).fill(1));
+  part.pos.y = area.y;
+  part.pos.h += spare;
+  for (let i = 0; i < count; i++) part.heights[i + 1] += gaps[i];
 }
 
 export function tables(ctx: Context, title: string, section: string, data: Sheet, source = '',
-  notes: string[] = [], kind: Page['kind'] = 'table') {
+  notes: string[] = [], kind: Page['kind'] = 'table', complete?: Sheet) {
   const caption = [data.note, source].filter(Boolean).join('  ·  ');
   const extras: string[] = [];
-  const split = notes.length > 0 && data.headers.length <= 5 && data.rows.length <= 5;
-  const area = split ? slots.table.split[0] : slots.table.full;
-  const body = { ...area, h: area.h - (caption ? 61 : 0) - (!split && notes.length ? 56 : 0) };
-  const parts = tableParts(data, body, extras);
+  const frame = slots.table.full;
+  const parts = tableParts(data, frame, extras, complete);
   return parts.map((part, i) => {
     const page = heading(title, section, kind, i > 0);
-    page.layout = split ? 'split' : 'full';
+    page.layout = 'full';
     if (i === 0) page.overflow.push(...extras);
-    spread(part, body, kind === 'appendix' ? 23 : 44);
+    spread(part, frame);
     page.items.push(part);
     counter(page, i + 1, parts.length);
-    if (split) {
-      const r = slots.table.split[1];
-      const bounds = box(r.x, part.pos.y, r.w, Math.max(170, part.pos.h));
-      rule(page, bounds, brand.surface);
-      const inner = inset(bounds, 20, 14);
-      text(page, ctx.t.tr('deck.summaryPanelTitle'), box(inner.x, inner.y, inner.w, 35), 17, accent);
-      text(page, notes.join('\n'), box(inner.x, inner.y + 44, inner.w, inner.h - 44), 23, bold, 16);
-    } else if (notes.length) {
-      text(page, notes.join('  ·  '), box(48, body.y + body.h + 4, 1184, 50), 19, bold, 15);
-    }
-    if (caption) text(page, caption, box(48, 588, 1184, 52), 16, { color: data.note ? WARN : brand.muted, role: 'source' }, 14);
+    // Caption and optional derived reading share the same reserved footer.
+    // Never move a row to an extra sheet just to repeat a value below it.
+    const dock = slots.table.source;
+    const detail = notes.join('  ·  ');
+    const sourceStyle = { color: data.note ? WARN : brand.muted, role: 'source' } as const;
+    const fits = (value: string, width: number) => linesFor(value, width, 15, bold).length <= 2;
+    const noteWidth = caption ? 544 : dock.w;
+    if (detail && fits(detail, noteWidth - 32) && (!caption || fits(caption, dock.w - noteWidth - 28))) {
+      rule(page, box(dock.x, dock.y, noteWidth, dock.h), brand.surface);
+      text(page, detail, box(dock.x + 16, dock.y, noteWidth - 32, dock.h), 17, bold, 15);
+      if (caption) text(page, caption, box(dock.x + noteWidth + 28, dock.y, dock.w - noteWidth - 28, dock.h),
+        16, { ...sourceStyle, align: 'right' }, 14);
+    } else if (caption) text(page, caption, dock, 16, sourceStyle, 14);
     page.notes.push(...notes, caption, ctx.t.tr('deck.tableRowsCount', { count: data.rows.length }));
     return page;
   });
@@ -73,7 +79,7 @@ function timeline(ctx: Context, table: ReportTable, section: string, source: str
       text(p, event.body, horizontal ? box(x - 8, 355, step - 24, 183) : box(344, y - step / 2 + 3, 888, step - 6), 21, {}, 16);
     });
     const note = [ctx.t.tr('doc.figure.timezoneNote', { tz: ctx.zone }), source].filter(Boolean).join('  ·  ');
-    text(p, note, box(48, 600, 1184, 47), 16, { ...muted, role: 'source' });
+    text(p, note, slots.table.source, 16, { ...muted, role: 'source' });
     p.notes.push(note);
     return p;
   });
@@ -94,6 +100,21 @@ export function blockPages(ctx: Context, item: Extract<DeckPage, { kind: 'table'
     if (pages.length) return pages;
   }
   const data = blockSheet(table, t, zone);
+  if (data && !item.truncated && (block.type === 'ranking' || block.type === 'waterfall')) {
+    const page = heading(title, section);
+    if (plotTracks(page, ctx, block, data, slots.table.full)) {
+      page.notes.push(...item.summaryNotes ?? [], source);
+      text(page, source, slots.table.source, 16, { ...muted, role: 'source' }, 14);
+      if (!page.overflow.length) return [page];
+    }
+  }
+  if (data && !item.appendixRef && !item.truncated && !quality.partial && !quality.truncated && quality.state !== 'missing') {
+    const analytical = analyticalPage(ctx, table, data, title, section, source);
+    if (analytical) {
+      analytical.notes.push(...item.summaryNotes ?? []);
+      return [analytical];
+    }
+  }
   if (block.type === 'comparison' && data?.rows.length === 1 && !item.appendixRef) {
     const [label, before, after, change] = data.rows[0];
     const frame = slots.comparison;
@@ -110,17 +131,20 @@ export function blockPages(ctx: Context, item: Extract<DeckPage, { kind: 'table'
       text(p, value.text, box(x + pad, y + 72, w - 2 * pad, h - 85), [53, 58, 30][j],
         { bold: j !== 0, color: value.color || brand.ink, role: 'kpi' }, 18);
     });
-    text(p, source, box(48, 578, 1184, 60), 16, { ...muted, role: 'source' });
+    text(p, source, slots.table.source, 16, { ...muted, role: 'source' });
     return [p];
   }
   if (block.type !== 'comparison' && item.kpis?.length && !item.appendixRef) {
     const p = heading(title, section);
     p.layout = 'metrics';
     metrics(p, item.kpis, box(48, 253, 1184, 230));
-    text(p, source, box(48, 578, 1184, 60), 16, { ...muted, role: 'source' });
+    text(p, source, slots.table.source, 16, { ...muted, role: 'source' });
     return [p];
   }
-  if (data?.rows.length) return tables(ctx, title, section, data, source, item.summaryNotes?.slice(0, 2));
+  if (data?.rows.length) {
+    const complete = item.completeTable && blockSheet(item.completeTable, t, zone);
+    return tables(ctx, title, section, data, source, item.summaryNotes?.slice(0, 2), 'table', complete || undefined);
+  }
   const paragraphs = narrative(block, t, zone).filter(value => value.trim());
   if (!paragraphs.length) paragraphs.push(t.tr('blocks.missingData'));
   if (source) paragraphs.push(source);
@@ -137,7 +161,7 @@ export function board(ctx: Context, item: Extract<DeckPage, { kind: 'board' }>) 
     const { block, figure } = cell;
     const area = box(48 + (cell.col - 1) * col, 176 + (cell.row - 1) * pitch, col * cell.span - 24, pitch * cell.rowSpan - 20);
     if (figure) {
-      const chart = editableChart(figure.block, ctx.zone);
+      const chart = editableChart(figure.block, ctx.zone, ctx.t.lookup);
       if (area.h < 300 || area.w < 536 || (chart && !canShareChart(chart))) return false;
       placeFigure(p, figure, area, ctx, '', chart);
       return true;
@@ -145,14 +169,18 @@ export function board(ctx: Context, item: Extract<DeckPage, { kind: 'board' }>) 
     const table = cell.table || { block, caption: cell.title, number: 0 };
     const sheet = blockSheet(table, ctx.t, ctx.zone);
     const source = [cell.source || references(block.refs), sheet?.note].filter(Boolean).join('  ·  ');
-    const body = box(area.x, area.y + 48, area.w, area.h - 48 - (source ? 44 : 0));
+    // Every cell in a row reserves the same space for its heading and
+    // citations, including cells without a source note.
+    const body = box(area.x, area.y + 48, area.w, area.h - 92);
     if (body.h < 116) return false;
     text(p, cell.title, box(area.x, area.y, area.w, 44), 20, accent, 16);
     if (sheet?.rows.length) {
-      const parts = tableParts(sheet, body, p.overflow);
-      if (parts.length !== 1 || parts[0].pos.h > body.h) return false;
-      spread(parts[0], body, 26);
-      p.items.push(parts[0]);
+      if (!plotTracks(p, ctx, block, sheet, body)) {
+        const parts = tableParts(sheet, body, p.overflow);
+        if (parts.length !== 1 || parts[0].pos.h > body.h) return false;
+        spread(parts[0], body);
+        p.items.push(parts[0]);
+      }
     } else {
       const value = narrative(block, ctx.t, ctx.zone).join('\n');
       if (!value) return false;
@@ -219,13 +247,14 @@ export function appendices(ctx: Context, deck: Deck, group: Extract<DeckPage, { 
     } else {
       const p = heading(tr('deck.appendixShort'), ctx.doc.cover.kind, 'appendix');
       p.appendices = ordinary.slice(i, end).map(value => value.appendix.letter);
-      let y = slots.body.y + (slots.body.h - used) / 2;
+      const gaps = distributePixels(slots.body.h - used, ordinary.slice(i, end).map((_, k) => measured[k + i]!.rows.length - 1));
+      let y = slots.body.y;
       for (let j = i; j < end; j++) {
         const row = ordinary[j], table = measured[j]!;
         const info = notice(row);
         text(p, label(row) + '   /   ' + row.appendix.title, box(48, y, info ? 680 : 1184, 38), 20, accent);
         if (info) text(p, info, box(740, y, 492, 38), 15, { ...muted, align: 'right', role: 'source' });
-        table.pos.y = y + labelH;
+        spread(table, { ...table.pos, y: y + labelH, h: table.pos.h + gaps[j - i] });
         p.items.push(table);
         y += gap + total(j);
       }

@@ -1,12 +1,13 @@
 import { useMemo, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { layerTierTone, tierTokens } from '../topology/map/visual';
+import { getExportChartTheme } from '../../ui/chart/exportTheme';
+import { layerTierTone } from '../topology/map/visual';
 import { topologyShape } from './blocks/dashLayout';
 import { usePageRenderContext } from './blocks/RichText';
 import { SparklineBlock } from './blocks/VisualBlocks';
 import { masterDesign } from './deckArtwork';
 import { brand, tablePaint, type Template } from './deckTemplates';
-import { DECK_LAYOUT, REPORT_PALETTE } from './layoutTokens';
+import { DECK_LAYOUT } from './layoutTokens';
 import { face, monoFace, type Box, type Content, type Page, type TablePart } from './pptxLayout';
 import type { PresentationPlan } from './pptxPlan';
 import type { ChartBlockData, TopologyBlockData, TopologyNodeCard } from './types';
@@ -31,7 +32,8 @@ function clipTopoLabel(text: string, maxPx: number): string {
 }
 
 /** High-legibility presentation topology renderer filling >= 55% of the slide panel. */
-function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
+function DeckTopologyCanvas({ data, template }: { data: TopologyBlockData; template: Template }) {
+  const palette = getExportChartTheme(template.interior.scheme);
   const { t } = useTranslation('reports');
   const nodes = data.nodes ?? [];
   const edges = data.edges ?? [];
@@ -73,13 +75,13 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
       >
         <defs>
           <marker id="deck-topo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.dim} />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.dim} />
           </marker>
           <marker id="deck-topo-arrow-bad" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.danger} />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.danger} />
           </marker>
           <marker id="deck-topo-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill={REPORT_PALETTE.warn} />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={palette.warn} />
           </marker>
         </defs>
 
@@ -95,7 +97,7 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
           const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
           const isBad = edge.state === 'bad';
           const isWarn = edge.state === 'warn';
-          const stroke = isBad ? REPORT_PALETTE.danger : isWarn ? REPORT_PALETTE.warn : REPORT_PALETTE.dim;
+          const stroke = isBad ? palette.danger : isWarn ? palette.warn : palette.dim;
           const marker = isBad
             ? 'url(#deck-topo-arrow-bad)'
             : isWarn
@@ -116,13 +118,14 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
 
         {[...pos.entries()].map(([id, box]) => {
           const { node } = box;
-          const tierStyle = tierTokens(layerTierTone(node.kind ?? 'service'));
+          const tierStyle = 'tier-' + layerTierTone(node.kind ?? 'service');
           const bad = node.status === 'bad' || node.status === 'down';
           const warn = node.status === 'warn' || node.status === 'degraded';
-          const fill = bad ? REPORT_PALETTE.badSoft : warn ? REPORT_PALETTE.warnSoft : '#FFFFFF';
-          const stroke = bad ? REPORT_PALETTE.danger : node.highlight ? REPORT_PALETTE.accent : warn ? REPORT_PALETTE.warn : REPORT_PALETTE.lineStrong;
-          const dotColor = bad ? REPORT_PALETTE.danger : warn ? REPORT_PALETTE.warn : REPORT_PALETTE.ok;
-          const statusGlyph = bad ? '✕' : warn ? '▲' : '●';
+          const fill = bad ? palette.badSoft : warn ? palette.warnSoft : palette.panel;
+          const stroke = bad ? palette.danger : node.highlight ? palette.accent : warn ? palette.warn : palette.lineStrong;
+          const healthy = node.status === 'ok' || node.status === 'healthy' || node.status === 'up';
+          const dotColor = bad ? palette.danger : warn ? palette.warn : healthy ? palette.ok : palette.muted;
+          const statusGlyph = bad ? '✕' : warn ? '▲' : healthy ? '●' : '–';
           const isCenter = id === String(data.center) || (Boolean(data.center) && node.name === data.center);
           return (
             <g key={id}>
@@ -142,14 +145,14 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
                 width={14}
                 height={14}
                 rx={3}
-                fill={tierStyle.soft}
-                stroke={tierStyle.fg}
+                fill={palette.topology[tierStyle + '-soft'] || palette.panel2}
+                stroke={palette.topology[tierStyle + '-fg'] || palette.accent}
                 strokeWidth={1.25}
               />
               <text
                 x={box.x + 34}
                 y={box.y + box.h / 2 + 5}
-                fill={REPORT_PALETTE.text}
+                fill={palette.text}
                 fontSize="14"
                 fontWeight={isCenter || bad ? 600 : 500}
               >
@@ -170,7 +173,7 @@ function DeckTopologyCanvas({ data }: { data: TopologyBlockData }) {
         })}
       </svg>
 
-      <div className="report-deck-topology-legend">
+      <div className="report-deck-topology-legend" style={{ color: palette.muted }}>
         <span className="report-deck-topo-leg-item">
           <span className="report-deck-topo-glyph is-ok" aria-hidden>●</span>
           <span>{t('deck.topologyLegendNormal')}</span>
@@ -221,7 +224,7 @@ function EvidenceTable({ part, actions, template }: { part: TablePart; actions: 
   </table>;
 }
 
-function Figure({ item }: { item: Extract<Content, { kind: 'figure' }> }) {
+function Figure({ item, template }: { item: Extract<Content, { kind: 'figure' }>; template: Template }) {
   const { t } = useTranslation('reports');
   const { prerenderedCharts } = usePageRenderContext();
   const { block, caption, svg } = item.figure;
@@ -230,7 +233,7 @@ function Figure({ item }: { item: Extract<Content, { kind: 'figure' }> }) {
   // SVG comes only from the typed, local chart renderers. A failed split
   // cannot fall back to a different series or the original unfiltered plot.
   if (plot) return <div className="report-ssr-chart" role="img" aria-label={caption} dangerouslySetInnerHTML={{ __html: plot }} />;
-  if (block.type === 'topology') return <DeckTopologyCanvas data={(block.data ?? {}) as TopologyBlockData} />;
+  if (block.type === 'topology') return <DeckTopologyCanvas template={template} data={(block.data ?? {}) as TopologyBlockData} />;
   if (block.type === 'sparkline') return <SparklineBlock data={(block.data ?? {}) as ChartBlockData} compact={item.pos.w < 640} />;
   return prerenderedCharts ? <span>{t('deck.figureUnavailable')}</span> : null;
 }
@@ -249,8 +252,8 @@ function Draw({ item, page, template }: { item: Content; page: Page; template: T
       </div>;
     case 'figure':
       return <div data-figure-key={item.figure.block.key} data-render-key={item.renderKey} className="report-deck-figure-canvas"
-        style={item.chart ? style : { ...style, color: '#' + brand.ink, background: '#' + brand.paper }}>
-        <Figure item={item} />
+        style={item.figure.svg || item.figure.block.type === 'sparkline' ? { ...style, color: '#' + brand.ink, background: '#' + brand.paper } : style}>
+        <Figure item={item} template={template} />
       </div>;
     default:
       return <div aria-hidden="true" style={{ ...style, background: '#' + item.color, borderRadius: item.kind === 'event' ? '50%' : 0 }} />;

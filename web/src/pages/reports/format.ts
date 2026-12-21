@@ -1,6 +1,26 @@
+import { formatNumber } from '../../lib/format';
+import { formatSignedDelta } from '../../ui/chart/metricFormat';
 export * from '../../ui/chart/metricFormat';
 import type { EvidenceBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
 
+
+// The relative change is a percent. The difference of two rates is in
+// percentage points, including legacy rate aliases emitted by older pages.
+export function formatChangeAmount(delta: number, rawUnit?: string, pp = 'pp') {
+  const unit = (rawUnit ?? '').trim();
+  if (!['ratio', '%', 'pct', 'percent', 'pp'].includes(unit)) return formatSignedDelta(delta, unit);
+  const points = unit === 'ratio' ? delta * 100 : delta;
+  const magnitude = Math.abs(points);
+  const sign = points > 0 ? '+' : points < 0 ? '−' : '';
+  if (magnitude > 0 && magnitude < .01) return (points < 0 ? '>−' : '<+') + '0.01 ' + pp;
+  const amount = formatNumber(magnitude, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return sign + amount + ' ' + pp;
+}
+
+export function formatScore(score: number | null | undefined, missing: string) {
+  return typeof score === 'number' && Number.isFinite(score)
+    ? formatNumber(score, { maximumFractionDigits: 2 }) + ' / 100' : missing;
+}
 
 export function positiveId(raw?: string | null) {
   if (!raw || !/^[1-9]\d*$/.test(raw)) return null;

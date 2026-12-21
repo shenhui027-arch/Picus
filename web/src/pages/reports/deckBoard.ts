@@ -182,6 +182,9 @@ function boardItems(page: DeckPage): BoardItem[] {
   if (page.kind === 'board') return page.cells;
   if (page.kind === 'table' && !page.appendixRef && !page.truncated && page.shownRows === page.totalRows) {
     const { table } = page;
+    // These subjects have their own quantitative scales. A dashboard cell
+    // would strip the comparison markers and turn them into plain rows.
+    if (['comparison', 'scorecard'].includes(table.block.type)) return [];
     if ((deckBodyHeight(table.block, 12) ?? Infinity) <= BOARD_SMALL_BODY) {
       return [{ block: table.block, title: table.caption || page.title, table, source: table.source }];
     }

@@ -4,13 +4,14 @@ import { canShareChart, splitOfficeChart } from './deckCharts';
 import { blockQuality, editableChart, type OfficeChart } from './exportPlan';
 import { box, linesFor, measure, rule, text, type Box, type Page } from './pptxLayout';
 import { accent, bold, counter, heading, inset, muted, type Context } from './deckFrames';
+import { readingRail } from './deckReadings';
 import { brand, slots } from './deckTemplates';
 import { plain, references } from './pptxContent';
 import { toneHex } from './wordStyles';
 import type { ChartBlockData } from './types';
 
-function canShare(fig: ReportFigure, zone: string) {
-  const chart = editableChart(fig.block, zone);
+function canShare(fig: ReportFigure, ctx: Context) {
+  const chart = editableChart(fig.block, ctx.zone, ctx.t.lookup);
   if (chart) return canShareChart(chart);
   if (fig.svg) return false;
   const data = (fig.block.data ?? {}) as ChartBlockData;
@@ -22,8 +23,10 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   const { tr } = ctx.t;
   const { block } = fig;
   const quality = blockQuality(block);
-  const label = chart?.part ? '' : fig.caption;
-  const caption = [tr('doc.figure.prefix', { number: fig.number }), label !== title && label,
+  const type = block.type === 'chart' ? ctx.t.lookup('chart.kinds.' + ((block.data as ChartBlockData | undefined)?.kind || 'line')) : '';
+  const label = chart?.part ? '' : [fig.caption, block.title, block.subject?.metric, type]
+    .find(name => name?.trim() && name.trim() !== title.trim() && name.trim() !== fig.subcaption);
+  const caption = [tr('doc.figure.prefix', { number: fig.number }), label,
     fig.subcaption, quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')].filter(Boolean).join('  ·  ');
   text(page, caption, box(pos.x, pos.y, pos.w, 44), 17, accent, 15);
   const main = box(pos.x, pos.y + 48, pos.w, pos.h - 92);
@@ -39,15 +42,15 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
 
 export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }>) {
   const { title, section, notes, figures: group } = item;
-  if (group.length === 2 && group.every(f => canShare(f, ctx.zone))) {
+  if (group.length === 2 && group.every(f => canShare(f, ctx))) {
     const page = heading(title, section, 'figure');
     page.layout = 'pair';
-    group.forEach((fig, i) => placeFigure(page, fig, slots.chart.pair[i], ctx, '', editableChart(fig.block, ctx.zone)));
+    group.forEach((fig, i) => placeFigure(page, fig, slots.chart.pair[i], ctx, '', editableChart(fig.block, ctx.zone, ctx.t.lookup)));
     rule(page, box(640, 176, 1, 464), brand.line);
     return [page];
   }
   return group.flatMap(fig => {
-    const original = editableChart(fig.block, ctx.zone);
+    const original = editableChart(fig.block, ctx.zone, ctx.t.lookup);
     const charts = original ? splitOfficeChart(original) : [undefined];
     const dense = original && !canShareChart(original);
     // A peak in the first series is not a takeaway for the other groups.
@@ -57,12 +60,14 @@ export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }
     return charts.map((chart, index) => {
       const page = heading(name, section, 'figure', index > 0);
       counter(page, index + 1, charts.length);
-      const aside = !dense && notes.length > 2;
+      const rail = chart && !dense && group.length === 1 ? readingRail(ctx, fig, chart, notes, name) : undefined;
+      const aside = !dense && (rail?.kind === 'split' || notes.length > 2);
       const strip = notes.length > 0 && !aside && !dense;
       page.layout = aside ? 'split' : strip ? 'bottom-strip' : 'full';
       placeFigure(page, fig, aside ? slots.chart.split[0] : strip ? slots.chart.strip : slots.chart.full, ctx, name, chart);
       const label = ctx.t.tr('deck.readingNotes');
-      if (aside) {
+      if (rail) rail.draw(page);
+      else if (aside) {
         const panel = slots.chart.split[1];
         rule(page, panel, brand.surface);
         const r = inset(panel, 24);
@@ -108,11 +113,41 @@ export function metrics(page: Page, stats: ReportKpi[], area: Box, column = fals
   });
 }
 
+// The subject, the readings and the plot are independent inputs. These
+// arrangements are only used when every fact can stay on the summary.
+function featuredSummary(page: Page, ctx: Context, lead: ReportFigure, headline: string, facts: string[], stats: ReportKpi[]) {
+  const mode = ctx.template.summary;
+  const chart = editableChart(lead.block, ctx.zone, ctx.t.lookup);
+  if (!chart || (mode !== 'focus' && mode !== 'report') || stats.length < 2 || stats.length > 4 || facts.length > 4) return false;
+  const frame = slots.overview[mode];
+  const focus = mode === 'focus';
+  const area = focus ? frame.lead : slots.overview.report.text;
+  const cols = focus && facts.length > 1 ? 2 : 1;
+  const h = focus ? 104 : area.h;
+  const w = (area.w + 20) / cols - 20;
+  const pitch = h / Math.max(1, Math.ceil(facts.length / cols));
+  if (linesFor(headline, frame.lead.w, 29, bold).length > 2 ||
+      facts.some(f => linesFor(f, w - 17, 16).length * 22 > pitch - 5)) return false;
+  text(page, headline, frame.lead, focus ? 31 : 36, { ...bold, role: 'conclusion' }, 27);
+  const top = focus ? 640 - h : area.y;
+  facts.forEach((f, i) => {
+    const x = area.x + (i % cols) * (w + 20);
+    const y = top + Math.floor(i / cols) * pitch;
+    rule(page, box(x, y, w, 1), brand.line);
+    rule(page, box(x, y + pitch / 2 - 3, 6, 6), brand.cobalt);
+    text(page, f, box(x + 17, y + 3, w - 17, pitch - 5), 19, muted, 16);
+  });
+  const plot = focus && facts.length ? { ...frame.chart, h: top - frame.chart.y - 5 } : frame.chart;
+  placeFigure(page, lead, plot, ctx, '', chart);
+  metrics(page, stats, frame.stats, focus);
+  return true;
+}
+
 export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' }>) {
   const { doc, t: { tr }, template } = ctx;
   const s = doc.summary;
   const page = heading(tr('doc.summary.title'), doc.cover.kind, 'summary');
-  const lead = item.leadFigure && canShare(item.leadFigure, ctx.zone) ? item.leadFigure : undefined;
+  const lead = item.leadFigure && canShare(item.leadFigure, ctx) ? item.leadFigure : undefined;
   const points = s.points.map(point => [plain(point.text), point.figureNumber ? tr('doc.figure.prefix', { number: point.figureNumber })
     : references(point.refs)].filter(Boolean).join('  ·  '));
   const facts = [...new Set([item.conclusion, ...points, s.impact && tr('doc.summary.impact') + '  ·  ' + s.impact, s.evidenceReview, s.openGap]
@@ -136,6 +171,7 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
       return page;
     }
   }
+  if (lead && featuredSummary(page, ctx, lead, headline, facts, stats)) return page;
   const brief = slots.overview.brief;
   if (template.summary === 'brief' && lead && stats.length >= 2 && stats.length <= 4 &&
       linesFor(headline, brief.lead.w, 29, bold).length <= 2 && facts.length <= 4 &&
@@ -156,7 +192,7 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
       text(page, fact, box(left + 18, top, pitchX - 32, pitchY), 18, muted, 15);
     });
     const frame = facts.length ? brief.chart : box(x, y, w, 640 - y);
-    placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone));
+    placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone, ctx.t.lookup));
     return page;
   }
   const column = template.summary === 'column' && item.kpis.length >= 2 &&
@@ -169,7 +205,7 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
     body.h = 640 - body.y;
   } else {
     const frame = item.kpis.length ? layout.chart : box(672, 176, 560, 464);
-    placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone));
+    placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone, ctx.t.lookup));
   }
   // In the investigation template the lead plot takes the lower right.
   // Compact facts above it share a row, instead of becoming isolated footnotes.

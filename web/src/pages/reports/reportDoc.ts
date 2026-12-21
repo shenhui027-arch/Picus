@@ -111,6 +111,7 @@ export type ReportSectionItem =
   | { kind: 'block'; block: ResolvedBlock };
 
 export interface ReportSection {
+  navigationTitle?: string; // The report template's label spans all figures in this section.
   number: string; // "1", "1.1"
   title: string; // an assertion, not a noun
   lead: string[]; // ≤ 3 sentences

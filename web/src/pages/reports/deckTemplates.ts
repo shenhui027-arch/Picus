@@ -6,7 +6,7 @@ import { BAD, BRAND, INK_100, INK_50, INK_70, LINE_WEAK, OK, SURFACE_SUB, WARN }
 
 // This registry is the only template input. No markup, file names, arbitrary
 // colors, coordinates or type sizes are ever accepted from a report.
-export const deckStyles = ['atlas', 'signal', 'review'] as const;
+export const deckStyles = ['atlas', 'signal', 'review', 'pulse', 'folio'] as const;
 export type DeckStyle = typeof deckStyles[number];
 export type TemplateChoice = DeckStyle | 'auto';
 export type Master = 'Cover' | 'Chapter' | 'Closing' | 'Briefing' | 'Evidence';
@@ -37,6 +37,8 @@ const charcoal: Stock = { background: hex(PRESENTATION_DARK_THEME.bg), ink: ligh
   accent: lime, line: hex(PRESENTATION_DARK_THEME.lineStrong) };
 const cobalt: Stock = { background: BRAND, ink: white, secondary: blue[0], accent: white, line: blue[2] };
 const cool: Stock = { background: SURFACE_SUB, ink: INK_100, secondary: INK_70, accent: BRAND, line: hex(REPORT_PALETTE.lineStrong) };
+const cyan = hex(dark.info);
+const night: Stock = { ...charcoal, accent: cyan };
 const page: Stock = { ...cool, background: white };
 
 // The theme belongs to the selected template. A console theme switch cannot
@@ -75,11 +77,11 @@ export type Template = {
   id: DeckStyle;
   sheets: Record<Master, Stock>;
   interior: Interior;
-  graphic: 'planes' | 'orbit' | 'contour';
-  masthead: 'line' | 'index' | 'band';
+  graphic: 'planes' | 'orbit' | 'contour' | 'frequency' | 'aperture';
+  masthead: 'line' | 'index' | 'band' | 'meter' | 'ledger';
   cover: { label: Box; headline: Box; detail: Box; notice: Box; art: Box; size: number };
   agenda: 'list' | 'rail' | 'columns';
-  summary: 'column' | 'row' | 'brief';
+  summary: 'column' | 'row' | 'brief' | 'focus' | 'report';
   timeline: 'horizontal' | 'vertical';
 };
 
@@ -106,13 +108,35 @@ const covers = {
     label: box(56, 125, 683, 44), headline: box(54, 179, 680, 222),
     detail: box(56, 415, 680, 78), notice: box(56, 506, 680, 52), art: box(741, 86, 496, 462), size: 61,
   },
+  pulse: {
+    label: box(56, 156, 695, 42), headline: box(54, 205, 696, 212),
+    detail: box(56, 436, 690, 73), notice: box(56, 510, 690, 49), art: box(748, 85, 532, 493), size: 57,
+  },
+  folio: {
+    label: box(56, 154, 658, 42), headline: box(54, 213, 662, 196),
+    detail: box(56, 426, 659, 74), notice: box(56, 506, 660, 49), art: box(762, 100, 464, 464), size: 56,
+  },
   review: {
     label: box(56, 124, 1104, 42), headline: box(54, 185, 1136, 186),
     detail: box(56, 385, 1080, 64), notice: box(56, 456, 866, 60), art: box(0, 381, 1280, 216), size: 64,
   },
 } satisfies Record<string, Template['cover']>;
 
+// The dark performance and white editorial templates have different
+// information hierarchies, not just alternate paper colors.
+const spectrum: Interior = {
+  ...darkInterior, head: graphite, headInk: cyan, alternate: charcoal.background,
+  series: [cyan, lime, ...darkInterior.series.filter(color => color !== cyan && color !== lime)],
+  semanticInk: color => color === BRAND ? cyan : darkInterior.semanticInk(color),
+};
+
 const collection: Record<DeckStyle, Template> = {
+  pulse: { id: 'pulse', graphic: 'frequency', cover: covers.pulse, masthead: 'meter', agenda: 'columns', summary: 'focus',
+    timeline: 'vertical', interior: spectrum,
+    sheets: { Cover: night, Chapter: night, Closing: night, Briefing: night, Evidence: night } },
+  folio: { id: 'folio', graphic: 'aperture', cover: covers.folio, masthead: 'ledger', agenda: 'list', summary: 'report',
+    timeline: 'horizontal', interior: { ...paper, head: white, headInk: BRAND, alternate: white },
+    sheets: { Cover: page, Chapter: cool, Closing: page, Briefing: page, Evidence: page } },
   atlas: { id: 'atlas', graphic: 'planes', cover: covers.landscape, interior: paper, masthead: 'line', agenda: 'list', summary: 'row', timeline: 'horizontal',
     sheets: { Cover: cool, Chapter: cobalt, Closing: cool, Briefing: page, Evidence: page } },
   signal: { id: 'signal', graphic: 'orbit', cover: covers.report, interior: darkInterior, masthead: 'index', agenda: 'rail', summary: 'column', timeline: 'vertical',
@@ -150,12 +174,18 @@ export const slots = {
     after: box(510, 270, 410, 232), change: box(956, 270, 276, 232) },
   chart: { full: box(x, y, width, bodyHeight), pair: side(half, pairGap),
     split: side(800, DECK_LAYOUT.gutter), strip: box(x, y, width, 362), notes: box(x, 550, width, 90) },
-  table: { full: box(x, y, width, bodyHeight), split: side(856, DECK_LAYOUT.gutter) },
+  table: {
+    full: box(x, y, width, 400),
+    source: box(x, 588, width, 52),
+  },
   overview: {
     row: { stats: box(x, y, width, 116), text: box(x, 312, 584, 328), chart: box(672, 312, 560, 328) },
     brief: { lead: box(x, y, width, 85), stats: box(x, 276, 431, 364),
       text: box(516, 276, 716, 94), chart: box(516, 378, 716, 262) },
     article: { lead: box(x, 187, 547, 410), text: box(652, 187, 580, 410) },
+    focus: { lead: box(x, y, 808, 84), chart: box(x, 272, 808, 368), stats: box(888, y, 344, bodyHeight) },
+    report: { lead: box(x, y, width, 80), stats: box(x, 518, width, 122),
+      text: box(x, 266, 455, 228), chart: box(541, 258, 691, 248) },
     column: { stats: box(x, y, 306, 464), text: box(390, y, 842, 138), chart: box(390, 326, 842, 314) },
   },
   footer: { ref: box(x, footerLineY + 6, 494, 42), status: box(554, footerLineY + 6, 523, 42),

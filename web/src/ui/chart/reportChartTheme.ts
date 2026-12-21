@@ -89,8 +89,8 @@ function resolveColorStyle(mode: ChartMode, doc?: Document): CSSStyleDeclaration
 }
 
 /** Returns the theme for a mode. Colours read from CSS custom properties when a document is given, else the built-in light/dark values. */
-export function reportChartTheme(mode: ChartMode, doc?: Document): ReportChartTheme {
-  const isDark = mode === 'screen-dark';
+export function reportChartTheme(mode: ChartMode, doc?: Document, slideScheme?: 'light' | 'dark'): ReportChartTheme {
+  const isDark = mode === 'screen-dark' || (mode === 'slide-16x9' && slideScheme === 'dark');
   const base = isDark ? DARK_COLORS : LIGHT_COLORS;
   const style = resolveColorStyle(mode, doc);
   const rootStyle = doc && typeof getComputedStyle === 'function' ? getComputedStyle(doc.documentElement) : null;

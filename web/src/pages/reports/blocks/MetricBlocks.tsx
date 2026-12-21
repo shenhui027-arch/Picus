@@ -7,7 +7,7 @@ import { dayKey, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
 import { Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
-import { formatMetricValue, formatRelativePercent, formatSignedDelta, splitMetricValue } from '../format';
+import { formatMetricValue, formatRelativePercent, formatChangeAmount, splitMetricValue } from '../format';
 import { usePageLabels } from '../labels';
 import { POSTMORTEM_KPI_PICKS, POSTMORTEM_TIMING_PICKS } from './postmortemTables';
 import { RefChips, usePageRenderContext, type RefSourceMeta } from './RichText';
@@ -42,21 +42,6 @@ function compareToneClass(tone?: string): string {
 
 export function resolveEffectiveTz(exportTz?: string, pageTz?: string, siteTz?: string): string {
   return exportTz || pageTz || siteTz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
-function formatSignedDeltaWithPp(delta: number, rawUnit: string | undefined, t: TFunction<'reports'>): string {
-  const u = (rawUnit ?? '').trim();
-  const isPct = u === 'ratio' || u === '%' || u === 'pp';
-  const val = u === 'ratio' ? delta * 100 : delta;
-  const unit = isPct ? 'pp' : u;
-  let text = formatSignedDelta(val, unit);
-  if (unit === 'pp') {
-    const ppUnit = t('kpiCompare.ppUnit');
-    if (ppUnit && ppUnit !== 'kpiCompare.ppUnit') {
-      text = text.replace(/ pp$/, ppUnit === 'pp' ? ' pp' : ` ${ppUnit}`);
-    }
-  }
-  return text;
 }
 
 function kpiValueColorClass(item: ResolvedField | undefined, missing: boolean, isWarnGap = false): string {
@@ -94,7 +79,7 @@ function formatCompareLine(
     };
   }
   const deltaUnit = compare.delta_unit || compare.unit || item.unit;
-  const deltaText = formatSignedDeltaWithPp(compare.delta, deltaUnit, t);
+  const deltaText = formatChangeAmount(compare.delta, deltaUnit, t('kpiCompare.ppUnit'));
   let suffix = '';
   if (
     compare.kind === 'threshold' &&
@@ -638,7 +623,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
                   <Arrow size={13} aria-hidden />
                   {item.change !== undefined
                     ? formatRelativePercent(item.change)
-                    : formatSignedDeltaWithPp(item.delta!, item.after.unit || item.before.unit, t)}
+                    : formatChangeAmount(item.delta!, item.after.unit || item.before.unit, t('kpiCompare.ppUnit'))}
                 </span>
               )}
             </div>
@@ -653,7 +638,7 @@ export function ComparisonBlock({ data }: { data: ComparisonBlockData }) {
             </div>
             {!missing && item.change !== undefined && (
               <span className="text-[12px] leading-4 tabular-nums lining-nums text-dim">
-                {`${t('blocks.delta')} ${formatSignedDeltaWithPp(item.delta!, item.after.unit || item.before.unit, t)}`}
+                {`${t('blocks.delta')} ${formatChangeAmount(item.delta!, item.after.unit || item.before.unit, t('kpiCompare.ppUnit'))}`}
               </span>
             )}
           </div>

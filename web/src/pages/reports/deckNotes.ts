@@ -10,7 +10,8 @@ import type {
   ValueRankingItem,
   WaterfallBlockData,
 } from './types';
-import { createReportTranslator, formatDocMetric, type ReportFigure, type ReportSummary, type ReportTable } from './reportDoc';
+import { captionMetric, categoryLeader } from './reportDocSections';
+import { createReportTranslator, type ReportFigure, type ReportSummary, type ReportTable } from './reportDoc';
 
 function normTitle(text: string): string {
   return text.replace(/[。.;；!！\s]+/g, ' ').trim().toLowerCase();
@@ -61,7 +62,7 @@ export function deriveFigureNotes(
       pushNote(
         notes,
         t.tr('deck.noteThreshold', {
-          value: formatDocMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t.isEn, '—', t.isTraditional),
+          value: captionMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t),
         }),
         pageTitle,
       );
@@ -72,34 +73,24 @@ export function deriveFigureNotes(
         if (!s.points.length || s.coverage?.partial || (chart.series.length > 1 && !s.label) ||
             !s.points.every(([, v]) => Number.isFinite(v))) continue;
         const peak = s.points.reduce((max, [, v]) => Math.max(max, v!), -Infinity);
-        const latest = s.points.at(-1)![1];
+        const latest = s.points.at(-1)![1]!;
         const unit = s.unit || chart.unit;
         const name = s.label || block.subject?.metric || fig.caption;
         pushNote(
           notes,
           t.tr('deck.notePeakLatest', {
             name,
-            peak: formatDocMetric(peak, unit, t.isEn, '—', t.isTraditional),
-            latest: formatDocMetric(latest, unit, t.isEn, '—', t.isTraditional),
+            peak: captionMetric(peak, unit, t),
+            latest: captionMetric(latest, unit, t),
           }),
           pageTitle,
         );
       }
-    } else if (chart.categories?.length && chart.categories.every(c => Number.isFinite(c.value)) &&
-        new Set(chart.categories.map(c => c.unit || chart.unit)).size === 1) {
-      let best = chart.categories[0];
-      for (const c of chart.categories) {
-        if (c.value > best.value) best = c;
-      }
-      pushNote(
-        notes,
-        t.tr('deck.noteTopCategory', {
-          name: best.label,
-          value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
-          count: chart.categories.length,
-        }),
-        pageTitle,
-      );
+    } else if (chart.categories?.length && block.state !== 'partial') {
+      const best = categoryLeader(chart);
+      if (best) pushNote(notes, t.tr(best.stacked ? 'deck.stackLeader' : 'deck.noteTopCategory', {
+        name: best.label, value: captionMetric(best.value, best.unit, t), count: best.count,
+      }), pageTitle);
     }
   } else if (notes.length < 3 && block.type === 'topology') {
     const topo = (block.data ?? {}) as TopologyBlockData;
@@ -165,7 +156,7 @@ export function deriveTableSummaryNotes(
           notes,
           t.tr('deck.tableTopItem', {
             name: top.label,
-            value: formatDocMetric(top.value, top.unit, t.isEn, '—', t.isTraditional),
+            value: captionMetric(top.value, top.unit, t),
           }),
           pageTitle,
           3,
@@ -182,7 +173,7 @@ export function deriveTableSummaryNotes(
         notes,
         t.tr('deck.tableTopItem', {
           name,
-          value: formatDocMetric(slow.duration_ms, 'ms', t.isEn, '—', t.isTraditional),
+          value: captionMetric(slow.duration_ms, 'ms', t),
         }),
         pageTitle,
         3,

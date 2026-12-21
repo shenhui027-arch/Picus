@@ -461,7 +461,10 @@ describe('reportDeck (buildDeck)', () => {
     expect(slots.masthead.title.y + slots.masthead.title.h).toBeLessThan(slots.body.y);
     expect(slots.body.y + slots.body.h).toBeLessThan(DECK_LAYOUT.footerLineY);
     expect(DECK_LAYOUT.marginX * 2 + DECK_LAYOUT.contentWidth).toBe(DECK_LAYOUT.width);
-    for (const [a, b] of [slots.chart.pair, slots.chart.split, slots.table.split, slots.agenda.columns]) {
+    expect(slots.table.full).toMatchObject({ x: slots.body.x, y: slots.body.y, w: slots.body.w });
+    expect(slots.table.full.y + slots.table.full.h).toBeLessThan(slots.table.source.y);
+    expect(slots.table.source.y + slots.table.source.h).toBe(slots.body.y + slots.body.h);
+    for (const [a, b] of [slots.chart.pair, slots.chart.split, slots.agenda.columns]) {
       expect(a.x).toBe(slots.body.x);
       expect(a.x + a.w).toBeLessThan(b.x);
       expect(b.x + b.w).toBe(slots.body.x + slots.body.w);

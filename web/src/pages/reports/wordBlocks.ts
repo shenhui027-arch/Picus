@@ -4,7 +4,8 @@ import {
   formatExportInstant,
   formatMetricValue,
   formatRelativePercent,
-  formatSignedDelta,
+  formatChangeAmount,
+  formatScore,
 } from './format';
 import { createReportTranslator, prepareDocTimelineEvents, type ReportTable } from './reportDoc';
 import type {
@@ -200,12 +201,12 @@ export function formatTableBlockForWord(
         item.after.state === 'missing' || item.after.value === null || item.after.value === undefined
           ? '—'
           : formatMetricValue(item.after.value, item.after.unit, '—');
-      const missingDelta = item.state === 'missing' || item.delta === undefined;
-      const deltaText = missingDelta
-        ? tr('blocks.unknown')
-        : item.change !== undefined
-          ? `${formatRelativePercent(item.change)} (${formatSignedDelta(item.delta!, item.after.unit || item.before.unit)})`
-          : formatSignedDelta(item.delta!, item.after.unit || item.before.unit);
+      const missingDelta = item.state === 'missing' || !Number.isFinite(item.delta) ||
+        item.before.state === 'missing' || item.after.state === 'missing';
+      const amount = missingDelta ? tr('blocks.unknown')
+        : formatChangeAmount(item.delta!, item.after.unit || item.before.unit, tr('kpiCompare.ppUnit'));
+      const deltaText = !missingDelta && Number.isFinite(item.change)
+        ? formatRelativePercent(item.change!) + ' (' + amount + ')' : amount;
       return [
         { text: label },
         { text: beforeText, color: INK_70 },
@@ -541,7 +542,7 @@ export function buildBlockElements(
 
   if (block.type === 'scorecard') {
     const sc = data as ScorecardBlockData;
-    const scoreText = typeof sc.score === 'number' && !Number.isNaN(sc.score) ? `${Math.round(sc.score)} / 100` : tr('scorecard.insufficient');
+    const scoreText = formatScore(sc.score, tr('scorecard.insufficient'));
     out.push(
       new docx.Paragraph({
         spacing: { before: 20, after: 60 },

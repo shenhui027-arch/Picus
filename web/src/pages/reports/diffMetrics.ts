@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { formatMetricValue, formatRelativePercent, formatSignedDelta } from './format';
+import { formatMetricValue, formatRelativePercent, formatChangeAmount } from './format';
 import type {
   BlockChange,
   ChartBlockData,
@@ -173,14 +173,7 @@ function compareNumericValues(
     return null;
   }
 
-  let deltaText: string;
-  if (targetUnit === 'ratio') {
-    deltaText = formatSignedDelta(delta * 100, 'pp');
-  } else if (targetUnit === '%') {
-    deltaText = formatSignedDelta(delta, 'pp');
-  } else {
-    deltaText = formatSignedDelta(delta, targetUnit);
-  }
+  const deltaText = formatChangeAmount(delta, targetUnit);
 
   const percentText =
     Math.abs(conv.value) > eps ? formatRelativePercent(delta / Math.abs(conv.value)) : undefined;

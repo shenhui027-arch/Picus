@@ -27,7 +27,7 @@ function pair(label: string, from: number, to: number, unit = 'ms'): ComparisonI
 }
 
 function render(type: ResolvedBlock['type'], data: unknown, style: DeckStyle = 'atlas', source = 'Table 1 · E1') {
-  const language = { atlas: 'en', signal: 'zh-CN', review: 'zh-TW' }[style];
+  const language = { atlas: 'en', signal: 'zh-CN', review: 'zh-TW', pulse: 'en', folio: 'zh-CN' }[style];
   const ctx: Context = { doc, zone, t: createReportTranslator(language), template: selectTemplate(undefined, style) };
   const table: ReportTable = { number: 1, caption: 'Checkout', block: { key: 'block', type, state: 'ok', width: 'full', data } };
   const sheet = blockSheet(table, ctx.t, zone)!;

@@ -873,7 +873,8 @@
       "disk_usage": "磁碟佔用",
       "postmortem": "事件復盤",
       "postmortem_actions": "復盤改進措施",
-      "postmortem_disposal": "復盤處置記錄"
+      "postmortem_disposal": "復盤處置記錄",
+      "health": "基礎設施健康度"
     },
     "counts": {
       "series": "{{value}} 條指標序列",
@@ -1669,7 +1670,20 @@
     "auto": "自動",
     "atlas": "維運簡報",
     "signal": "故障調查",
-    "review": "復盤紀要"
+    "review": "復盤紀要",
+    "pulse": "效能透視",
+    "folio": "運營月報",
+    "spanAxis": "相對起點（毫秒）",
+    "windowLast": "末次取樣",
+    "windowHigh": "窗內峰值",
+    "windowFirst": "首次取樣",
+    "highestCategory": "最高值",
+    "lowestCategory": "最低值",
+    "stackLeader": "{{name}}合計最高（{{value}}），共 {{count}} 組",
+    "stackCaption": "{{name}}合計最高（{{value}}）",
+    "topologyLegendCenter": "中心物件",
+    "highestTotal": "合計最高",
+    "lowestTotal": "合計最低"
   },
   "fillCharts": {
     "button": "補全指標圖",

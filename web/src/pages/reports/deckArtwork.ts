@@ -40,6 +40,37 @@ function contour(color: string) {
       ' S 1152 ' + n(11 + t * 190) + ' 1318 ' + n(54 + t * 110) + '"/>') + '</g>');
 }
 
+// Parametric linework only. No report fields are interpolated into the
+// master art. The cover remains available offline in the native layout.
+function frequency(color: string) {
+  const curve = (depth: number, t: number) => {
+    const s = t * 2 - 1;
+    const fade = Math.pow(Math.sin(t * Math.PI), .72);
+    const crest = 146 * Math.cos(4.3 * s - depth * 2.7) + 39 * Math.sin(9.6 * s + depth * 5);
+    return n(259 + depth * 144 - fade * (crest + 46));
+  };
+  return svg('532 493', '<g fill="none" stroke="#' + color + '">' +
+    repeat(53, (d, i) => '<path opacity="' + n(.25 + .69 * (1 - d)) + '" stroke-width="' +
+      (i % 13 ? 1.15 : 2.4) + '" d="' +
+      repeat(81, (t, j) => (j ? 'L' : 'M') + n(t * 545) + ' ' + curve(d, t)) + '"/>') +
+    repeat(28, t => '<path opacity=".16" stroke-width=".85" d="' +
+      repeat(27, (d, j) => (j ? 'L' : 'M') + n(t * 545) + ' ' + curve(d, t)) + '"/>') + '</g>');
+}
+
+function aperture(color: string) {
+  // Concentric annular shutters with repeated optical registration marks.
+  return svg('464 464', '<g transform="translate(232 232)">' +
+    '<circle r="229" fill="#' + brand.surface + '"/>' +
+    repeat(11, (t, i) => {
+      const r = 217 - 17 * i;
+      const angle = -87 + t * 190;
+      const arc = r * (1.68 + t * .42);
+      return '<circle r="' + r + '" fill="none" stroke-width="15" stroke="#' + (i > 6 ? color : brand.ink) +
+        '" stroke-dasharray="' + n(arc) + ' ' + n(Math.PI * r - arc) + '" transform="rotate(' + n(angle) + ')"/>';
+    }) +
+    '<circle r="18" fill="#' + color + '"/></g>');
+}
+
 function artwork(template: Template, master: Master): Artwork[] {
   const { ink, accent } = mastheadStock(template, master);
   const anchor = master === 'Cover' || master === 'Chapter' || master === 'Closing';
@@ -47,7 +78,7 @@ function artwork(template: Template, master: Master): Artwork[] {
     '"/><path fill="#' + (ink === accent ? brand.lime : accent) + '" d="' + picusCrest + '"/>');
   const layers = [{ svg: mark, area: anchor ? box(55, 39, 36, 36) : box(48, 20, 24, 24) }];
   if (!anchor) return layers;
-  const art = { planes, orbit, contour }[template.graphic](accent);
+  const art = { planes, orbit, contour, frequency, aperture }[template.graphic](accent);
   layers.push({ svg: art, area: master === 'Cover' ? template.cover.art :
     template.graphic === 'contour' ? box(0, 432, 1280, 216) : box(822, 126, 388, 380) });
   return layers;
@@ -65,9 +96,16 @@ export function masterDesign(template: Template, title: Master) {
   const anchor = title !== 'Briefing' && title !== 'Evidence';
   const bars = [{ area: title === 'Cover' ? box(56, 596, 1168, 1) : box(48, 664, 1184, 1), color: stock.line }];
   const masthead = mastheadStock(template, title);
+  if (title === 'Cover' && template.masthead === 'ledger') {
+    bars.push({ area: box(56, 101, 1168, 3), color: stock.ink });
+  }
   if (!anchor) {
     if (template.masthead === 'band') bars.push({ area: box(0, 0, 1280, 63), color: masthead.background });
     else bars.push({ area: box(48, 63, 1184, 1), color: stock.line });
+    if (template.masthead === 'meter') {
+      for (let i = 0; i < 9; i++) bars.push({ area: box(48 + i * 12, 60, 8, 4), color: i < 6 ? stock.accent : stock.line });
+    }
+    if (template.masthead === 'ledger') bars.push({ area: box(48, 62, 1184, 2), color: stock.ink });
     if (template.masthead === 'index') bars.push({ area: box(48, 60, 84, 4), color: stock.accent });
   }
   return { stock, bars, artwork: artwork(template, title),

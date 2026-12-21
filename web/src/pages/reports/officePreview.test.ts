@@ -107,7 +107,7 @@ describe('PowerPoint chart preview', () => {
     expect(svg).toContain('viewBox="0 0 536 216"');
   });
 
-  it('uses the assigned deck colours only for Office charts and retains a light sparse-series fallback', async () => {
+  it('uses the selected deck palette for native and sparse-series plots independently of the console', async () => {
     const ink = getExportChartTheme('dark');
     const light = getExportChartTheme('light');
     const block: ResolvedBlock = { key: 'traffic', title: 'Traffic', state: 'ok', type: 'chart', width: 'full',
@@ -127,8 +127,8 @@ describe('PowerPoint chart preview', () => {
     expect(dark).toContain('>ms<');
     expect(result.get('default-dark')!.svg.toLowerCase()).toContain(ink.series[0].toLowerCase());
     expect(result.get('light')!.svg.toLowerCase()).toContain(light.bg.toLowerCase());
-    expect(result.get('static')!.svg.toLowerCase()).toContain(light.series[0].toLowerCase());
-    expect(result.get('static')!.svg.toLowerCase()).not.toContain(ink.bg.toLowerCase());
+    expect(result.get('static')!.svg.toLowerCase()).toContain(ink.series[0].toLowerCase());
+    expect(result.get('static')!.svg.toLowerCase()).not.toContain(light.series[0].toLowerCase());
   });
 
   it('renders tiny shared ticks and compact decimal labels without changing the original values', async () => {

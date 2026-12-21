@@ -873,7 +873,8 @@
       "disk_usage": "磁盘占用",
       "postmortem": "事件复盘",
       "postmortem_actions": "复盘改进措施",
-      "postmortem_disposal": "复盘处置记录"
+      "postmortem_disposal": "复盘处置记录",
+      "health": "基础设施健康度"
     },
     "counts": {
       "series": "{{value}} 条指标序列",
@@ -1669,7 +1670,20 @@
     "auto": "自动",
     "atlas": "运维简报",
     "signal": "故障调查",
-    "review": "复盘纪要"
+    "review": "复盘纪要",
+    "pulse": "性能透视",
+    "folio": "运营月报",
+    "spanAxis": "相对起点（毫秒）",
+    "windowLast": "末次采样",
+    "windowHigh": "窗内峰值",
+    "windowFirst": "首次采样",
+    "highestCategory": "最高值",
+    "lowestCategory": "最低值",
+    "stackLeader": "{{name}}合计最高（{{value}}），共 {{count}} 组",
+    "stackCaption": "{{name}}合计最高（{{value}}）",
+    "topologyLegendCenter": "中心对象",
+    "highestTotal": "合计最高",
+    "lowestTotal": "合计最低"
   },
   "fillCharts": {
     "button": "补全指标图",

@@ -878,7 +878,8 @@
       "disk_usage": "Disk usage",
       "postmortem": "Incident postmortem",
       "postmortem_actions": "Postmortem actions",
-      "postmortem_disposal": "Postmortem response record"
+      "postmortem_disposal": "Postmortem response record",
+      "health": "Infrastructure health"
     },
     "counts": {
       "series_one": "{{value}} metric series",
@@ -1686,7 +1687,20 @@
     "auto": "Auto",
     "atlas": "Briefing",
     "signal": "Investigation",
-    "review": "Review"
+    "review": "Review",
+    "pulse": "Performance",
+    "folio": "Monthly review",
+    "spanAxis": "Offset from start (ms)",
+    "windowLast": "Last sample",
+    "windowHigh": "Peak",
+    "windowFirst": "First sample",
+    "highestCategory": "Maximum",
+    "lowestCategory": "Minimum",
+    "stackLeader": "{{name}} had the largest total at {{value}} across {{count}} groups",
+    "stackCaption": "{{name}} had the largest total at {{value}}",
+    "topologyLegendCenter": "Focus",
+    "highestTotal": "Highest group total",
+    "lowestTotal": "Lowest group total"
   },
   "fillCharts": {
     "button": "Fill in metric charts",

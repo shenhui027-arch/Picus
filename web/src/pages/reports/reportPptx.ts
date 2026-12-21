@@ -2,7 +2,7 @@ import PptxGenJS from 'pptxgenjs';
 import { copyComputedStylesRecursive, svgToPngBlob } from './exportPanel';
 import { addOfficeChart } from './deckCharts';
 import { masterDesign, vectorData } from './deckArtwork';
-import { brand, tablePaint, type Master, type Template, type TemplateChoice } from './deckTemplates';
+import { tablePaint, type Master, type Template, type TemplateChoice } from './deckTemplates';
 import { buildVersionExportDoc, type ReportFigure } from './reportDoc';
 import { box, face, monoFace, type Box, type TablePart } from './pptxLayout';
 import { planPptx } from './pptxPlan';
@@ -49,7 +49,7 @@ function addTable(slide: Slide, part: TablePart, template: Template) {
     }));
   });
   slide.addTable(rows, {
-    ...position(part.pos), autoPage: false, margin: [0.035, 0.1, 0.035, 0.1], valign: 'middle',
+    ...position(part.pos), autoPage: false, margin: [inches(3), inches(10), inches(3), inches(10)], valign: 'middle',
     fontSize: part.size * 0.75, fontFace: face, colW: part.widths.map(inches), rowH: part.heights.map(inches),
     border: [none, none, { type: 'solid', pt: 0.6, color: template.interior.line }, none],
   });
@@ -88,7 +88,7 @@ async function addSnapshot(slide: Slide, stage: HTMLElement | null, fig: ReportF
   if (!plot?.width || !plot.height) return false;
   const scale = Math.min(pos.w / plot.width, (pos.h - 30) / plot.height);
   const w = plot.width * scale, h = plot.height * scale;
-  const blob = await svgToPngBlob(plot.svg, Math.ceil(w), Math.ceil(h), 2);
+  const blob = await svgToPngBlob(plot.svg, Math.ceil(w), Math.ceil(h), 2, fig.svg || fig.block.type === 'sparkline' ? '#ffffff' : '');
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -126,11 +126,6 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
         addOfficeChart(deck, slide, item.chart, pos, template.interior.series, template.interior.scheme);
         native++;
       } else {
-        if (template.interior.scheme === 'dark') {
-          slide.addShape(deck.ShapeType.rect, {
-            ...pos, h: pos.h - inches(30), fill: { color: brand.paper }, line: { transparency: 100 },
-          });
-        }
         const rendered = await addSnapshot(slide, stage, item.figure, item.pos).catch(() => false);
         if (rendered) images++;
         else unavailable++;

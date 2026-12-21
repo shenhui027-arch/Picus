@@ -30,11 +30,45 @@ export function remainingCallout(block: ResolvedBlock, shown: ReportPoint[], t: 
 
 // Match interactive charts for numeric precision. Long duration and percentage
 // point names use the document's locale, which can differ from the UI language.
-function captionMetric(value: number, unit: string | undefined, t: ReturnType<typeof createTranslator>) {
+export function captionMetric(value: number, unit: string | undefined, t: { isEn: boolean; isTraditional: boolean }) {
   const seconds = unit === 's' ? value : unit === 'ms' ? value / 1000 : unit === 'min' ? value * 60 : 0;
   if (Math.abs(seconds) >= 60) return formatDocMetric(Math.round(seconds), 's', t.isEn, '—', t.isTraditional);
   if (unit === 'pp' || unit === 'min') return formatDocMetric(value, unit, t.isEn, '—', t.isTraditional);
   return formatMetricValue(value, unit);
+}
+
+// Use a single statistical definition for the caption and interpretation.
+// A stack compares complete totals, a grouped plot compares named cells.
+export function categoryExtremes(chart: ChartBlockData) {
+  const rows = chart.categories;
+  if (!rows?.length || chart.coverage?.partial || rows.some(r => !r.label || !Number.isFinite(r.value))) return;
+  const unit = rows[0].unit || chart.unit;
+  if (rows.some(r => (r.unit || chart.unit) !== unit)) return;
+  const stacked = chart.kind === 'stacked_bar' || chart.stack;
+  const groups = new Map<string, Map<string, number>>();
+  const names = new Set<string>();
+  for (const row of rows) {
+    const label = row.label, name = row.series || '';
+    let cells = groups.get(label);
+    if (!cells) groups.set(label, cells = new Map());
+    if (cells.has(name)) return;
+    cells.set(name, row.value);
+    names.add(name);
+  }
+  if (names.size > 1 && (names.has('') || [...groups.values()].some(cells => cells.size !== names.size))) return;
+  if (stacked && rows.some(row => row.value < 0)) return;
+  const values = stacked ? [...groups].map(([label, cells]) =>
+    ({ label, value: [...cells.values()].reduce((n, v) => n + v, 0) }))
+    : rows.map(row => ({ label: [row.label, row.series].filter(Boolean).join(' · '), value: row.value }));
+  if (values.some(s => !Number.isFinite(s.value))) return;
+  const high = values.reduce((a, b) => b.value > a.value ? b : a);
+  const low = values.reduce((a, b) => b.value < a.value ? b : a);
+  const scope = { count: groups.size, unit, stacked: !!stacked && names.size > 1 };
+  return { high: { ...high, ...scope }, low: { ...low, ...scope } };
+}
+
+export function categoryLeader(chart: ChartBlockData) {
+  return categoryExtremes(chart)?.high;
 }
 
 function stripTrailingPunct(text: string): string {
@@ -74,14 +108,11 @@ function deriveFigureCaption(
         value: captionMetric(chart.field.value, chart.field.unit || chart.unit, t),
       });
     }
-    if (chart.categories && chart.categories.length > 0) {
-      let best = chart.categories[0];
-      for (const c of chart.categories) {
-        if (c.value > best.value) best = c;
-      }
-      return t.tr('doc.figure.topCategoryCaption', {
-        name: best.label,
-        value: captionMetric(best.value, best.unit || chart.unit, t),
+    if (chart.categories?.length) {
+      const best = block.state !== 'partial' && !block.truncated && categoryLeader(chart);
+      if (!best) return block.title || t.tr('doc.figure.defaultCaption');
+      return t.tr(best.stacked ? 'deck.stackCaption' : 'doc.figure.topCategoryCaption', {
+        name: best.label, value: captionMetric(best.value, best.unit, t),
       });
     }
     if (chart.series && chart.series.length > 0) {
@@ -238,6 +269,7 @@ export function buildDocSections(
     return {
       number,
       title,
+      navigationTitle: t.tr(group.spec.titleKey),
       lead: lead.slice(0, 3),
       figures,
       tables,

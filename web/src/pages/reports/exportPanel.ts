@@ -83,7 +83,7 @@ function svgToDataUrl(svgMarkup: string): string {
   return `data:image/svg+xml;base64,${btoa(binary)}`;
 }
 
-export async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale: number = 2): Promise<Blob> {
+export async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale = 2, background = '#ffffff'): Promise<Blob> {
   const dataUrl = svgToDataUrl(svgMarkup);
   const img = new Image();
   img.decoding = 'async';
@@ -99,8 +99,10 @@ export async function svgToPngBlob(svgMarkup: string, width: number, height: num
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   return new Promise<Blob>((resolve, reject) => {
