@@ -1,6 +1,7 @@
 // Package config reads the server's settings from application.yaml.
 //
-// The file is the only place runtime settings come from: the server reads no environment variables.
+// Runtime settings come from the file. Native installations supply their installation
+// directory via PICUS_NATIVE_HOME to resolve the paths otherwise provided by the image.
 // Keys are checked strictly, so a misspelt key is an error naming it instead of a silently ignored line.
 // docs/部署.md lists every key with its default.
 package config
@@ -583,6 +584,9 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("读取配置文件失败：%w", err)
 	}
 	cfg, err := Parse(data)
+	if err == nil {
+		err = configureNative(&cfg, os.Getenv("PICUS_NATIVE_HOME"))
+	}
 	if err != nil {
 		return Config{}, fmt.Errorf("配置文件 %s：%w", path, err)
 	}

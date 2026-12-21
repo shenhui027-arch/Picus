@@ -1,0 +1,132 @@
+#!/bin/sh
+# Operator commands use the installed backend, never a second Compose project.
+set -eu
+umask 077
+unset CDPATH
+self=$(readlink -f "$0")
+home=$(cd "$(dirname "$self")/.." && pwd -P)
+backend=$home/install.sh
+mode=compose
+if [ -f "$home/NATIVE" ]; then mode=native; fi
+fail() { printf 'picus: %s\n' "$*" >&2; exit 2; }
+help() {
+  cat <<'EOF'
+用法：bin/picus 命令 [选项]
+  version | doctor | support-bundle
+  start | stop | restart | status             整站操作，Compose 可指定单个服务
+  logs [-f] [--tail N] [--since 时间] [服务]   查看日志，文件模式不支持 --since
+  config check | show | diff | apply         校验、查看安全摘要、对比、应用
+  edge status | start | stop | restart | logs  管理本机已安装的 systemd Edge
+EOF
+  if [ "$mode" = compose ]; then
+    cat <<'EOF'
+  backup [list] | restore <备份目录> [--full]
+  upgrade [check] <解压后的可信发布目录> [选项]
+  rollback [check] | catalog-check | reset-password [用户名]
+  其他原有选项见 install.sh help。安装目录由 bin/picus 的实际路径确定。
+EOF
+  fi
+}
+call() { sh "$backend" "$@" --dir "$home"; }
+version() {
+  printf 'Picus %s (%s)\n' "$(cat "$home/VERSION")" "$mode"
+  if [ -s "$home/EDGE_VERSION" ]; then printf 'Bundled Edge %s\n' "$(cat "$home/EDGE_VERSION")"; fi
+}
+doctor() {
+  result=0
+  version
+  for check in config-check status; do
+    if call "$check" >/dev/null 2>&1; then
+      printf '[OK] %s\n' "$check"
+    else
+      printf '[FAIL] %s\n' "$check"
+      result=1
+    fi
+  done
+  # Do not expose paths, hostnames or the mount source in support bundles.
+  df -Pk "$home" | awk 'END {print "installation filesystem: free KiB=" $(NF-2) ", used=" $(NF-1)}'
+  return "$result"
+}
+bundle() (
+  # No raw config, environment, credentials, application output or user logs.
+  temp=$(mktemp -d)
+  trap 'rm -f "$temp/report.txt"; rmdir "$temp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  doctor >"$temp/report.txt" || :
+  out=$(mktemp ./picus-diagnostics-XXXXXXXX.tar.gz)
+  tar -czf "$out" -C "$temp" report.txt || { rm -f "$out"; exit 1; }
+  printf '%s\n' "$out"
+)
+cmd=${1:-help}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$cmd" in
+  help|-h|--help) help; exit 0 ;;
+  version|--version|doctor|support-bundle)
+    [ "$#" -eq 0 ] || fail "$cmd 不接受额外参数"
+    case "$cmd" in
+      doctor) doctor ;;
+      support-bundle) bundle ;;
+      *) version ;;
+    esac
+    exit ;;
+  edge)
+    case ${1:-} in
+      status|start|stop|restart)
+        [ "$#" -eq 1 ] || fail "edge $1 不接受额外参数"
+        exec systemctl --no-pager "$1" picus-edge.service ;;
+      logs)
+        shift
+        follow='' count=200 since=''
+        while [ "$#" -gt 0 ]; do
+          case $1 in
+            -f) follow=-f ;;
+            --tail) shift; count=${1:-}; case "$count" in ''|*[!0-9]*) fail '--tail 需要行数';; esac ;;
+            --since) shift; since=${1:?--since 需要时间} ;;
+            *) fail 'edge logs [-f] [--tail N] [--since 时间]' ;;
+          esac
+          shift
+        done
+        set -- --no-pager -u picus-edge.service -n "$count"
+        if [ -n "$follow" ]; then set -- "$@" -f; fi
+        if [ -n "$since" ]; then set -- "$@" "--since=$since"; fi
+        exec journalctl "$@" ;;
+      *) fail 'edge status|start|stop|restart|logs' ;;
+    esac ;;
+esac
+
+for arg do
+  case "$arg" in --dir|--dir=*) fail '请直接运行目标安装目录下的 bin/picus' ;; esac
+done
+case "$cmd" in
+  config)
+    case ${1:-} in
+      check|show|diff) cmd=config-$1 ;;
+      apply) cmd=apply ;;
+      *) fail 'config check|show|diff|apply' ;;
+    esac
+    shift ;;
+  start|stop|restart|status|logs|apply) ;;
+  *)
+    [ "$mode" = compose ] || fail "原生模式不支持 $cmd，请使用 help 查看命令"
+    case "$cmd" in
+      upgrade)
+        if [ "${1:-}" = check ]; then cmd=upgrade-check; shift; fi
+        [ -n "${1:-}" ] && [ -f "$1/install.sh" ] && [ -f "$1/SHA256SUMS" ] && [ ! -e "$1/NATIVE" ] ||
+          fail '请指定可信的已解压平台发布目录'
+        backend=$(cd "$1" && pwd -P)/install.sh
+        shift ;;
+      rollback)
+        if [ "${1:-}" = check ]; then cmd=rollback-check; shift; fi ;;
+      backup)
+        if [ "${1:-}" = list ]; then
+          [ "$#" -eq 1 ] || fail 'backup list 不接受额外参数'
+          for path in "$home/backups"/picus-backup-* "$home/backups/upgrade"/picus-backup-*; do
+            if [ -d "$path" ]; then printf '%s\n' "$path"; fi
+          done
+          exit 0
+        fi ;;
+      restore|catalog-check|reset-password|rollback-check) ;;
+      *) fail "未知命令 $cmd，请使用 help 查看命令" ;;
+    esac ;;
+esac
+exec sh "$backend" "$cmd" "$@" --dir "$home"

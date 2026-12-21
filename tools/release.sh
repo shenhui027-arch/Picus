@@ -407,7 +407,9 @@ OUT=$WORK/$NAME
 mkdir -p "$OUT/images"
 cp deploy/install.sh deploy/application.template.yaml deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
   deploy/compose.datadir.yaml "$OUT/"
-chmod 755 "$OUT/install.sh"
+cp LICENSE "$OUT/"
+cp -R deploy/bin "$OUT/bin"
+chmod 755 "$OUT/install.sh" "$OUT/bin/picus" "$OUT/bin/"*.sh
 cp -R deploy/config "$OUT/config"
 # The site catalog directory: README and commented-out examples. install.sh never overwrites a site's file.
 cp -R deploy/catalog.d "$OUT/catalog.d"

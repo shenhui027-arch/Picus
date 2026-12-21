@@ -14,11 +14,12 @@ import (
 // configCommand serves install.sh, which reads application.yaml only through this binary:
 //
 //	picus config check [--config FILE]                       check the file
+//	picus config summary [--config FILE]                     non-secret operational settings
 //	picus config compose-env --version V [--config FILE]     print the env file the compose files read
 //	picus config get KEY [--config FILE]                      print one value, defaults applied
 func configCommand(args []string, stdout, stderr io.Writer) int {
 	usage := func() int {
-		fmt.Fprintln(stderr, "用法：picus config check|compose-env|get [--config 文件] [--version 版本] [配置项]")
+		fmt.Fprintln(stderr, "用法：picus config check|summary|compose-env|get [--config 文件] [--version 版本] [配置项]")
 		return 2
 	}
 	if len(args) == 0 {
@@ -43,6 +44,13 @@ func configCommand(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case sub == "check" && flags.NArg() == 0:
 		fmt.Fprintln(stdout, "配置有效")
+	case sub == "summary" && flags.NArg() == 0:
+		// Only include operational fields. Never serialize the full configuration
+		// and try to guess which user-defined values need redaction.
+		fmt.Fprintf(stdout, "deploy.ports.http=%q\ndeploy.observability.bundled=%t\n", cfg.Deploy.Ports.HTTP, cfg.Deploy.Observability.Bundled)
+		fmt.Fprintf(stdout, "database.port=%d\ndatabase.max_conns=%d\nserver.cookie_secure=%t\n", cfg.Database.Port, cfg.Database.MaxConns, cfg.Server.CookieSecure)
+		fmt.Fprintf(stdout, "logging.level=%q\nlogging.file.enabled=%t\nlogging.file.max_size_mb=%d\nlogging.file.max_backups=%d\nlogging.file.max_age_days=%d\nlogging.file.compress=%t\n",
+			cfg.Logging.Level, cfg.Logging.File.Enabled, cfg.Logging.File.MaxSizeMB, cfg.Logging.File.MaxBackups, cfg.Logging.File.MaxAgeDays, cfg.Logging.File.Compress)
 	case sub == "compose-env" && flags.NArg() == 0:
 		env, err := cfg.ComposeEnv(*version)
 		if err != nil {

@@ -15,6 +15,7 @@ server/internal/web/dist/*
 .env.local
 data/
 bin/
+!deploy/bin/
 /dist/
 /_dist/
 rageval-out*
