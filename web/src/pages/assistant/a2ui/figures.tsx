@@ -315,14 +315,15 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
       {props.title && <span className="text-[13px] font-medium text-fg">{props.title}</span>}
       {rows.length > 0 && (
         <ol className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
-          {rows.map((row, index) => {
+          {rows.map(row => {
+            const mark = target.row(row.sourceIndex);
             const tone = row.tone ?? props.tone ?? 'neutral';
             const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
             return (
-              <Tooltip key={index} content={
+              <Tooltip key={row.sourceIndex} content={
                 <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
-                <li tabIndex={0} {...target.row(row.sourceIndex)} data-linked={linked.has(row.sourceIndex) || undefined}
+                <li tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
                   className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="truncate text-fg">{row.label}</span>
                   <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">

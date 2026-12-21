@@ -24,7 +24,7 @@ function figureKey({ args, evidence }: Panel): string | undefined {
   const { id, ...figure } = nodes[nodes.length - 1];
   if (!['Chart', 'Sparkline', 'BarList'].includes(String(figure.component))) return;
   if (figure.query && !evidence.has(String(id))) return;
-  return hashKey([figure, args.data, args.presentation?.snapshots[String(id)]]);
+  return hashKey([figure, args.data, args.presentation?.snapshots[String(id)], args.presentation?.bindings?.[String(id)]]);
 }
 
 /** Project a reply's immutable steps into visible panels. The original steps remain available for audit. */

@@ -139,6 +139,16 @@ function layoutSurface(args: UiArgs) {
     const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'
       : children.length && children.every(child => child === 'compact') ? 'compact' : 'flow';
     modes.set(id, mode);
+    // A full-width table must not turn an adjacent row of small figures into a
+    // stack. Keep compounds full-width and pack only neighbouring leaf figures.
+    if (mode === 'stack' && components[i].component === 'Grid') {
+      for (const [index, child] of children.entries()) {
+        if (child !== 'compact' && child !== 'smallPlot' && child !== 'plot') continue;
+        if (children[index - 1] !== child && children[index + 1] !== child) continue;
+        const key = String(ids[index]);
+        if (!modes.has(key)) modes.set(key, child);
+      }
+    }
     const group = !!template || children.length > 1;
     footprint.set(id, plots && group ? 'stack' : mode === 'compact' ? 'flow' : mode);
   }

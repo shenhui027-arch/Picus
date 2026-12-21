@@ -94,15 +94,15 @@ it('does not infer a shared reading from rank numbers or incompatible units', as
 it('projects only observed windows into compatible saved metrics of the same reply', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
-  const metric = (id: number, source: string, points: (number | null)[][]) => {
+  const metric = (id: number, source: string, points: (number | null)[][], cluster = 'prod') => {
     const query = 'metric' + id;
     return step(id, {
       components: [{ id: 'root', component: 'Sparkline', query, range: '15m' }],
-      presentation: { version: 1, snapshots: { root: { start: 0, end: 900, query, source, items: [{ labels: {}, points }] } } },
+      presentation: { version: 1, snapshots: { root: { start: 0, end: 900, query, source, items: [{ labels: { cluster }, points }] } } },
     });
   };
   const points = [[0, 1], [90000, 4], [180000, 8], [900000, 3]];
-  const panels = projectPanels([metric(41, 'A', points), metric(42, 'A', points), metric(43, 'B', points),
+  const panels = projectPanels([metric(41, 'A', points), metric(42, 'A', points), metric(43, 'B', points), metric(45, 'A', points, 'test'),
     metric(44, 'A', [[0, 1], [90000, null], [900000, 2]])], fullCatalog);
   const ref: FollowupRef = { ...base, component_id: 'root', kind: 'chart', from_ms: 90000, to_ms: 180000 };
   const html = renderToStaticMarkup(
@@ -120,4 +120,27 @@ it('projects only observed windows into compatible saved metrics of the same rep
   );
   expect(html.match(/data-linked="true"/g)).toHaveLength(1);
   expect(html).toMatch(/data-linked="true"[^>]*left:10%;width:10%/);
+});
+
+it('joins saved object keys in original order, rejecting damaged or unrelated bindings', async () => {
+  const binding = { ref: 'E4', tool: 'query', row_keys: ['host:1', 'host:2'] };
+  const project = (other: typeof binding) => render({
+    components: group([table, bars, donut]),
+    presentation: { version: 1, snapshots: {}, bindings: { detail: binding, 'top-hosts': other } },
+  }, [selected]);
+  // Localized labels can differ. Only the overlapping object is linked, never the unbound donut.
+  const html = await project({ ...binding, row_keys: ['host:3', 'host:1'] });
+  expect(html).toMatch(/data-figure-target="1"[^>]*data-linked="true"/);
+  expect(html.match(/data-linked="true"/g)).toHaveLength(1);
+  for (const patch of [{ ref: 'E5' }, { tool: 'query_other' }, { row_keys: ['host:1'] }, { row_keys: ['host:1', 'host:1'] }]) {
+    expect(await project({ ...binding, ...patch })).not.toContain('data-linked=');
+  }
+});
+
+it('keeps legacy tables separate when distinct sections have equal values', async () => {
+  const sections = [
+    { id: 'east', component: 'Section', title: 'East', children: [table.id] },
+    { id: 'west', component: 'Section', title: 'West', children: [bars.id] },
+  ];
+  expect(await render({ components: [...group(sections), table, bars] }, [selected])).not.toContain('data-linked=');
 });
