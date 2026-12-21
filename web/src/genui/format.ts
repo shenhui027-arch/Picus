@@ -145,6 +145,7 @@ export function uiText(args: UiArgs): string {
         if (cell(c.text)) lines.push(cell(c.text));
         break;
       case 'Chart':
+      case 'Topology':
       case 'Diagram':
       case 'Section':
         if (cell(c.title)) lines.push(cell(c.title));

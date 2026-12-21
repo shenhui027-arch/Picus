@@ -42,7 +42,7 @@ var errInvalidEdit = errors.New("invalid report edit")
 
 // ApplyBlockEdits is shared by dry run and commit. Every mutation is
 // copy-on-write, including nested arrays, so a rejected batch changes nothing.
-func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit) error {
+func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) error {
 	if len(edits) == 0 || len(edits) > pageBlockLimit {
 		return errInvalidEdit
 	}
@@ -62,7 +62,7 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit) error {
 		if original.State == "hidden" {
 			return errForbidden
 		}
-		if err := edit.apply(&blocks[i]); err != nil {
+		if err := edit.apply(&blocks[i], language); err != nil {
 			return err
 		}
 		if edit.Before != nil {
@@ -86,7 +86,7 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit) error {
 	return nil
 }
 
-func (e BlockEdit) apply(b *ResolvedBlock) error {
+func (e BlockEdit) apply(b *ResolvedBlock, language string) error {
 	if e.Takeaway == nil && e.Title == nil && e.Kind == nil && e.Width == nil && e.Sort == nil && e.Series == nil && e.Window == nil && e.Before == nil {
 		return errInvalidEdit
 	}
@@ -104,7 +104,7 @@ func (e BlockEdit) apply(b *ResolvedBlock) error {
 		}
 		return nil
 	}
-	if err := replace("title", e.Title, blockTitleLimit(b.Type, "en"), &b.Title); err != nil {
+	if err := replace("title", e.Title, blockTitleLimit(b.Type, language), &b.Title); err != nil {
 		return err
 	}
 	if e.Title != nil {

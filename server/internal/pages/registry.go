@@ -594,6 +594,15 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	}
 	raw := list(data[key])
 	total := len(raw)
+	view := s.figure
+	if view != nil && (s.Kind != "show_ui" || b.Pick != "frozen" || b.Sort != nil || b.Limit != 0 ||
+		!slices.Equal(view.columns, b.Columns) || view.rows != total) {
+		// A restricted or reordered table cannot inherit the original figure or its row identities.
+		view = nil
+	}
+	if view != nil && view.display != nil && total == 0 {
+		return nil, false, "missing", nil
+	}
 	if s.Kind == "brief_month_actions" {
 		if n, ok := numberValue(data["total"]); ok && n > float64(total) && float64(int(n)) == n {
 			total = int(n)
@@ -620,7 +629,13 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 			case float64, bool:
 				item[col.Key] = v
 			case string:
-				item[col.Key] = truncate(v, 360)
+				if view != nil && view.display != nil {
+					// Structured displays are already bounded by the panel and evidence limits.
+					// Clipping a detail would give an exact selection different data from the figure.
+					item[col.Key] = v
+				} else {
+					item[col.Key] = truncate(v, 360)
+				}
 				if s.Kind == "show_ui" && item[col.Key] != v {
 					sourceClipped = true
 				}
@@ -649,7 +664,18 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 		})
 	}
 	length := min(len(items), cmp.Or(b.Limit, 20))
-	return map[string]any{"columns": b.Columns, "rows": items[:length], "total": total}, sourceClipped || length < total, resultState(length), nil
+	out := map[string]any{"columns": b.Columns, "total": total}
+	if view != nil {
+		if view.display != nil {
+			out["figure"] = view.display
+			length = len(items)
+		}
+		if view.binding != nil && length == total {
+			out["binding"] = view.binding
+		}
+	}
+	out["rows"] = items[:length]
+	return out, sourceClipped || length < total, resultState(length), nil
 }
 
 func boolInt(ok bool) int {

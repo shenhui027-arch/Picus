@@ -220,6 +220,14 @@ func (n uiNode) check() error {
 				return fmt.Errorf("%s.rows[%d] 必须与 columns 一样有 %d 列", n.path, i, width)
 			}
 		}
+	case "Topology":
+		if c["nodes"] == nil && c["edges"] == nil && c["direction"] == nil {
+			return nil
+		}
+		if c["nodes"] == nil || c["edges"] == nil || c["focus"] != nil || c["depth"] != nil {
+			return fmt.Errorf("%s 静态拓扑必须同时提供 nodes 和 edges，不能混用实时 focus 或 depth", n.path)
+		}
+		fallthrough
 	case "Diagram":
 		nodes := c["nodes"].([]any)
 		if len(nodes) > 30 {

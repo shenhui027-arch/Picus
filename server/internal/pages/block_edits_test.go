@@ -51,12 +51,12 @@ func TestBlockEditsAreAtomicAndKeepOnlyFrozenValues(t *testing.T) {
 			`[{"key":"slow","sort":{"field":"hidden","desc":true}}]`,
 			`[{"key":"slow","before":"slow"}]`,
 		} {
-			if err := ApplyBlockEdits(&s, edits(invalid)); !errors.Is(err, errInvalidEdit) || encoded(s) != initial {
+			if err := ApplyBlockEdits(&s, edits(invalid), "en"); !errors.Is(err, errInvalidEdit) || encoded(s) != initial {
 				t.Fatalf("invalid edit accepted or leaked: %q, %v", invalid, err)
 			}
 		}
 		batch := edits(`[{"key":"latency","kind":"area","series":[1],"window":{"from_ms":1000,"to_ms":2000},"width":"full"},{"key":"slow","sort":{"field":"duration","desc":true},"before":"latency","title":"慢请求"}]`)
-		if err := ApplyBlockEdits(&s, batch); err != nil {
+		if err := ApplyBlockEdits(&s, batch, "en"); err != nil {
 			t.Fatal(err)
 		}
 		if initial != encoded(old) {

@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -49,10 +50,11 @@ func ReadBlockLookup(ctx context.Context, db pageQuerier, user auth.User, id, ve
 func (p *pageDetail) lookupBlock(key string, part BlockSlice) (any, bool) {
 	for _, b := range p.Snapshot.Blocks {
 		if b.Key == key && !p.hiddenBlocks[key] {
+			data := record(b.Data)
 			scoped := part.Field != ""
-			if !scoped && b.Type == "table" && len(list(record(b.Data)["rows"])) > 0 {
+			if !scoped && b.Type == "table" && len(list(data["rows"])) > 0 {
 				part.Field = "rows"
-				for i := range list(record(b.Data)["rows"]) {
+				for i := range list(data["rows"]) {
 					part.Rows = append(part.Rows, i)
 				}
 			}
@@ -62,6 +64,15 @@ func (p *pageDetail) lookupBlock(key string, part BlockSlice) (any, bool) {
 				if !ok {
 					return nil, false
 				}
+			}
+			if data["binding"] != nil {
+				// Never send row identities, filters or lookup metadata as part of a question.
+				view := maps.Clone(record(b.Data))
+				delete(view, "binding")
+				if binding := p.sliceBinding(b, record(data["binding"])); binding != nil {
+					view["binding"] = binding
+				}
+				b.Data = view
 			}
 			if scoped {
 				// Whole-block annotations and summaries are not interval statistics.
