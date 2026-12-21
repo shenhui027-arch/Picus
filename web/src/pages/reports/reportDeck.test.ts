@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { A4_LAYOUT, DECK_LAYOUT, DECK_SLOTS, REPORT_SPACE } from './layoutTokens';
-import { actionsCoveredBySummary, buildDeck, DECK_LOG_LINES, DECK_TABLE_ROWS, shouldUseSectionDividers } from './reportDeck';
+import { buildDeck, shouldUseSectionDividers } from './reportDeck';
+import { DECK_LOG_LINES, DECK_TABLE_ROWS } from './deckRows';
+import { packBoards } from './deckBoard';
+import { actionsCoveredBySummary } from './deckNotes';
+import { layoutDeck } from './pptxPlan';
 import { buildReportDoc } from './reportDoc';
 import type { PageSnapshot } from './types';
 
@@ -105,6 +109,17 @@ function contentBlockCount(page: ReturnType<typeof buildDeck>['pages'][number]):
     return page.cells.length;
   }
   return 1;
+}
+
+function visibleText(pages: ReturnType<typeof layoutDeck>['pages']) {
+  return pages.flatMap(page => page.items.flatMap(item => item.kind === 'text' ? [item.text]
+    : item.kind === 'table' ? item.rows.flat().map(cell => cell.text) : [])).join('\n');
+}
+
+function scenario(blocks: PageSnapshot['blocks'], language = 'en') {
+  const snapshot = makeBaseSnapshot({ header: { title: 'Evidence review' }, sources: [], blocks });
+  const doc = buildReportDoc(snapshot, 'general-analysis', language, 'America/Chicago');
+  return buildDeck(doc, language, 'UTC');
 }
 
 describe('reportDeck (buildDeck)', () => {
@@ -221,9 +236,14 @@ describe('reportDeck (buildDeck)', () => {
     const appBPages = deck.pages.filter(
       (p): p is Extract<typeof p, { kind: 'appendix' }> => p.kind === 'appendix' && p.appendix.letter === 'B',
     );
-    expect(appBPages.length).toBe(2);
-    const totalAppBItems = appBPages.reduce((acc, p) => acc + p.items.length, 0);
-    expect(totalAppBItems).toBe(12);
+    expect(appBPages).toHaveLength(1);
+    expect(appBPages[0].items).toHaveLength(1);
+    expect(deck.details.get(appBPages[0].items[0])).toBe(doc.sections[0].tables[0]);
+    const appendix = layoutDeck(deck).pages.filter(page => page.appendices?.includes('B'));
+    expect(appendix.length).toBeGreaterThan(1);
+    const serviceIds = appendix.flatMap(page => page.items.flatMap(item =>
+      item.kind === 'table' ? item.rows.slice(1).map(row => row[0].text) : []));
+    expect(serviceIds).toEqual(rows.map(r => r.service));
   });
 
   it('inserts an agenda page after summary only when deck reaches >= 8 pages', () => {
@@ -632,7 +652,7 @@ describe('reportDeck (buildDeck)', () => {
       state: 'ok' as const,
       data: { items },
     });
-    const recs = ['核查库存服务锁竞争与下游超时配置（只读）'];
+    const recs = [{ text: '核查库存服务锁竞争与下游超时配置', risk: 'read_only' as const }];
     expect(actionsCoveredBySummary(block([{ kind: 'read_only', title: '核查库存服务锁竞争与下游超时配置' }]), recs)).toBe(true);
     expect(
       actionsCoveredBySummary(
@@ -651,5 +671,139 @@ describe('reportDeck (buildDeck)', () => {
       ),
     ).toBe(false);
     expect(actionsCoveredBySummary(block([]), recs)).toBe(false);
+    expect(actionsCoveredBySummary(block([{ kind: 'read_only', title: '库存服务' }]), recs)).toBe(false);
+    expect(actionsCoveredBySummary(block([{ kind: 'approval', title: recs[0].text }]), recs)).toBe(false);
+    expect(actionsCoveredBySummary({ ...block([{ kind: 'read_only', title: recs[0].text }]), truncated: true }, recs)).toBe(false);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'])('keeps every interleaved callout, paragraph and figure in source order (%s)', language => {
+    const points = Array.from({ length: 13 }, (_, i) => 'observation-' + String(i).padStart(2, '0'));
+    const plot = (key: string) => ({
+      key, type: 'chart' as const, state: 'ok', width: 'half' as const,
+      data: { kind: 'line', unit: 'ms', series: [{ label: key, points: [[1000, 25], [2000, 92]] }] },
+    });
+    const deck = scenario([
+      plot('first-plot'),
+      { type: 'callout', key: 'observations', title: 'Observations', state: 'ok', width: 'full', data: { points } },
+      { type: 'text', key: 'context', title: 'Context', state: 'ok', width: 'full',
+        data: { body: 'First remark\nSecond remark\nThird remark\nFourth remark' } },
+      plot('last-plot'),
+    ], language);
+    const sequence = deck.pages.flatMap(page => page.kind === 'figure' ? page.figures.map(f => f.block.key)
+      : page.kind === 'table' ? [page.table.block.key] : []);
+    expect(sequence).toEqual(['first-plot', 'observations', 'context', 'last-plot']);
+    const text = visibleText(layoutDeck(deck).pages.filter(p => p.kind === 'table'));
+    expect(text.match(/observation-\d{2}/g)).toEqual(points);
+    expect(text).toContain('Fourth remark');
+  });
+
+  it('passes long text to the compositor verbatim and balances the lines of a continuous paragraph', () => {
+    const body = '原始标点。连续句子！'.repeat(99) + '正文结束';
+    const deck = scenario([{ type: 'text', key: 'discussion', title: 'Discussion', state: 'ok', width: 'full', data: { body } }]);
+    const narrative = deck.pages.filter(p => p.kind === 'table');
+    expect(narrative).toHaveLength(1);
+    expect(narrative[0].table.block.data).toEqual({ body });
+    const pages = layoutDeck(deck).pages.filter(p => p.kind === 'table');
+    expect(pages.length).toBeGreaterThan(1);
+    const chunks = pages.map(page => page.items.flatMap(x => x.kind === 'text' && !x.role ? [x.text] : []).join(''));
+    expect(chunks.join('').replaceAll('\n', '')).toBe(body);
+    expect(chunks.at(-1)!.split('\n').length).toBeGreaterThan(1);
+  });
+
+  it('shows both short actions with their risks and owners, but never repeats a referenced action as a closing note', () => {
+    const snap = makeBaseSnapshot({ blocks: [{
+      type: 'action_list', key: 'actions', state: 'ok', width: 'full',
+      data: { items: [{ kind: 'approval', title: '清理 node-2 netem 规则' }, { kind: 'read_only', title: '核对链路抓包确认恢复' }] },
+    }] });
+    const deck = buildDeck(buildReportDoc(snap, 'general-analysis', 'zh-CN', 'Asia/Shanghai'), 'zh-CN');
+    const closing = visibleText(layoutDeck(deck).pages.filter(p => p.kind === 'closing'));
+    expect(closing).toContain('清理 node-2 netem 规则');
+    expect(closing).toContain('oncall');
+    expect(closing).toContain('需审批');
+    expect(closing).toContain('核对链路抓包确认恢复');
+    expect(closing).toContain('只读');
+    expect(deck.pages.some(p => p.kind === 'table' && p.table.block.type === 'action_list')).toBe(false);
+
+    const detailed = scenario([{ type: 'action_list', key: 'operations', state: 'ok', width: 'full',
+      data: { items: [{ title: 'Check the active links', kind: 'read_only', refs: ['E7'] }] } }]);
+    const text = visibleText(layoutDeck(detailed).pages);
+    expect(text.match(/Check the active links/g)).toHaveLength(1);
+    expect(text).toContain('E7');
+  });
+
+  it('keeps a partial table bound to the actual rows, local time and precise appendix page without promising a full list', () => {
+    const rows = Array.from({ length: 36 }, (_, i) => ({
+      service: 'service-' + String(i).padStart(2, '0'), at: Date.parse('2026-11-25T13:45:00.321Z') + i * 1000,
+    }));
+    const deck = scenario([{ type: 'table', key: 'services', title: 'Services', state: 'ok', width: 'full',
+      data: { columns: [{ key: 'service' }, { key: 'at' }], rows, total: 90 } }]);
+    expect(deck.timezone).toBe('Asia/Shanghai');
+    expect(deck.pages.find(p => p.kind === 'table')).toMatchObject({ shownRows: 5, totalRows: 90, completeDetails: false });
+    const pages = layoutDeck(deck).pages;
+    const text = visibleText(pages);
+    expect(text).not.toMatch(/Full list in|Full Data Tables/);
+    expect(text).toContain('21:45:00.321');
+    const appendix = pages.filter(page => page.appendices?.includes('B'));
+    expect(visibleText(appendix).match(/service-\d\d/g)).toEqual(rows.map(r => r.service));
+    const first = pages.indexOf(appendix[0]) + 1;
+    const agenda = pages.find(page => page.kind === 'agenda')!;
+    const label = agenda.items.find(i => i.kind === 'text' && i.text === 'B')!;
+    expect(agenda.items.some(i => i.kind === 'text' && i.pos.y === label.pos.y &&
+      i.align === 'right' && Number(i.text) === first)).toBe(true);
+  });
+
+  it('derives a ranking finding from the complete input and never reports an earlier value as the latest sample', () => {
+    const items = Array.from({ length: 9 }, (_, i) => ({ label: 'target-' + i, value: i + 1, unit: 'ms' }));
+    const deck = scenario([
+      { type: 'ranking', key: 'targets', title: 'Targets', state: 'ok', width: 'full', data: { items } },
+      { type: 'chart', key: 'latencies', title: 'Latency', state: 'ok', width: 'full', data: {
+        kind: 'line', unit: 'ms', series: [{ label: 'Latency', points: [[1000, 37], [2000, null]] }],
+      } },
+    ]);
+    expect(deck.pages.find(p => p.kind === 'table')?.summaryNotes?.join(' ')).toContain('target-8');
+    expect(deck.pages.find(p => p.kind === 'figure')?.notes).toEqual([]);
+    expect(deck.pages.find(p => p.kind === 'summary')?.leadFigure).toBeUndefined();
+  });
+
+  it('leaves comparison values, units and deltas to the change layout and never surfaces stale missing values', () => {
+    const field = (value: number, state = 'ok') => ({ ref: 'E1', value, state, unit: 'ms', pick: 'metric_peak' });
+    const deck = scenario([{ type: 'comparison', key: 'comparison', title: 'Before and after', state: 'ok', width: 'full',
+      data: { items: [
+        { label: 'Gateway', before: field(152), after: field(156), delta: 4, change: 4 / 152, tone: 'bad', state: 'ok' },
+        { label: 'Cache', before: field(76123, 'missing'), after: field(48), state: 'missing' },
+      ] },
+    }]);
+    expect(deck.pages.find(p => p.kind === 'table')?.kpis).toBeUndefined();
+    const text = visibleText(layoutDeck(deck).pages.filter(p => p.kind === 'table'));
+    expect(text).toContain('152 ms');
+    expect(text).toContain('156 ms');
+    expect(text).toContain('+4 ms');
+    expect(text).toContain('48 ms');
+    expect(text).not.toContain('76123');
+  });
+
+  it('retains the original bindings when adjacent folded blocks share a source key', () => {
+    const entries = ['alpha', 'beta', 'gamma'].map((title, index) => ({
+      title, block: {
+        key: 'shared-source', type: 'kv' as const, title, width: 'half' as const, fold: index === 0, state: 'ok',
+        data: { pairs: [{ key: 'service', text: title }] },
+      },
+    }));
+    const order = packBoards(entries).flatMap(page => Array.isArray(page) ? page.map(cell => cell.block) : [page.block]);
+    expect(order).toHaveLength(entries.length);
+    order.forEach((block, i) => expect(block).toBe(entries[i].block));
+  });
+
+  it('keeps missing content unavailable, without treating an incomplete log excerpt as a complete board', () => {
+    const deck = scenario([
+      { type: 'log_excerpt', key: 'short-log', title: 'Logs', state: 'ok', width: 'full',
+        data: { total: 45, lines: [{ index: 1, line: 'Visible event' }] } },
+      { type: 'text', key: 'previous', title: 'Old sample', state: 'missing', width: 'full',
+        data: { body: 'STALE_DATA' } },
+    ]);
+    expect(deck.pages.find(p => p.kind === 'log')?.block.truncated).toBe(true);
+    const text = visibleText(layoutDeck(deck).pages);
+    expect(text).toContain('Visible event');
+    expect(text).not.toContain('STALE_DATA');
   });
 });

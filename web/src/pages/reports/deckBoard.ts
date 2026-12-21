@@ -1,7 +1,8 @@
 import { estimateBodyHeight, isRcaRanking, packDashboardBlocks, textLines } from './blocks/dashLayout';
 import { DECK_LAYOUT, isCompactChartBlock } from './layoutTokens';
 import type { ReportFigure, ReportTable } from './reportDoc';
-import type { LogExcerptBlockData, RankingBlockData, RcaCandidateItem, ResolvedBlock, TableBlockData, TimelineBlockData, WaterfallBlockData } from './types';
+import type { DeckPage } from './reportDeck';
+import type { CalloutBlockData, LogExcerptBlockData, RankingBlockData, RcaCandidateItem, ResolvedBlock, TableBlockData, TimelineBlockData, WaterfallBlockData } from './types';
 
 /**
  * Board slides: several small blocks share one 16:9 content field instead of each taking a
@@ -11,12 +12,7 @@ import type { LogExcerptBlockData, RankingBlockData, RcaCandidateItem, ResolvedB
  */
 
 /** One block on a board slide. `row`/`col`/`span`/`rowSpan` are 1-based grid placement. */
-export interface DeckBoardCell {
-  block: ResolvedBlock;
-  title: string;
-  figure?: ReportFigure;
-  table?: ReportTable;
-  source?: string;
+export interface DeckBoardCell extends BoardItem {
   row: number;
   col: number;
   span: number;
@@ -33,9 +29,9 @@ export interface BoardItem {
 }
 
 /** Caption line plus panel padding around a cell body. */
-export const BOARD_CELL_CHROME = 80;
+const BOARD_CELL_CHROME = 80;
 /** A slide whose body is estimated at or under this height is a board candidate. */
-export const BOARD_SMALL_BODY = 220;
+const BOARD_SMALL_BODY = 220;
 /** Body heights on a slide run larger than the canvas estimates (15px text, roomier rows). */
 const DECK_TEXT_SCALE = 1.3;
 const TABLE_HEAD = 52;
@@ -43,7 +39,7 @@ const TABLE_ROW = 48;
 const LOG_LINE = 24;
 const LOG_MAX_LINES = 6;
 /** Plot height of a compact chart (pie, donut, short bar) in a board cell. */
-export const BOARD_CHART_HEIGHT = 200;
+const BOARD_CHART_HEIGHT = 200;
 const TIMELINE_EVENT = 52;
 const TIMELINE_MAX_EVENTS = 5;
 
@@ -65,7 +61,7 @@ const BOARD_TYPES = new Set([
 
 /** Estimated body height of a block on a slide at a column span, or null when it should keep its own slide. */
 export function deckBodyHeight(block: ResolvedBlock, span: number): number | null {
-  if (!BOARD_TYPES.has(block.type)) return null;
+  if (block.truncated || block.state === 'missing' || !BOARD_TYPES.has(block.type)) return null;
   const data = block.data ?? {};
   // Slides render a three-column table, without the interactive ranking's expanded evidence.
   if (block.type === 'ranking' && isRcaRanking(data as RankingBlockData)) {
@@ -92,8 +88,10 @@ export function deckBodyHeight(block: ResolvedBlock, span: number): number | nul
     }
     case 'scorecard':
       return 180;
-    case 'callout':
-      return 72;
+    case 'callout': {
+      const points = (data as CalloutBlockData).points ?? [];
+      return 24 + points.reduce((h, point) => h + 28 * textLines(point, boardCellWidth(span) - 40), 0);
+    }
     case 'chart':
       return isCompactChartBlock(block) ? BOARD_CHART_HEIGHT : null;
     default: {
@@ -112,17 +110,18 @@ function halvable(block: ResolvedBlock): boolean {
 /** Packs board items into board slides (cell lists); a slide that would hold a single item returns that item instead. */
 export function packBoards(items: BoardItem[]): (DeckBoardCell[] | BoardItem)[] {
   if (items.length < 2) return items;
-  const byKey = new Map(items.map(item => [item.block.key, item]));
-  // A slide is wide and short: a small full-width block would leave a thin stripe, so it takes half a row.
-  const packed = packDashboardBlocks(
-    items.map(item =>
-      item.block.width === 'full' && halvable(item.block)
-        ? { ...item.block, width: 'half' as const }
-        : item.block,
-    ),
-    undefined,
-    { width: DECK_LAYOUT.contentWidth },
-  );
+  // The dashboard may look ahead to fill a gap. A fixed report must keep its
+  // reading order, even when blocks are folded or share an evidence key.
+  const blocks = items.map(({ block }) => ({
+    ...block, fold: false, width: block.width === 'full' && halvable(block) ? 'half' as const : block.width,
+  }));
+  const packed = packDashboardBlocks(blocks, undefined, { width: DECK_LAYOUT.contentWidth });
+  if (packed.some((cell, i) => cell.block !== blocks[i])) {
+    if (items.length === 2) return items;
+    const ordered: (DeckBoardCell[] | BoardItem)[] = [];
+    for (let i = 0; i < items.length; i += 2) ordered.push(...packBoards(items.slice(i, i + 2)));
+    return ordered;
+  }
 
   // Group grid rows into units that cannot be split (a card spanning two rows ties them together).
   const rowHeights = new Map<number, number>();
@@ -159,20 +158,16 @@ export function packBoards(items: BoardItem[]): (DeckBoardCell[] | BoardItem)[] 
   if (current.length > 0) slides.push(current);
 
   const out: (DeckBoardCell[] | BoardItem)[] = [];
+  let index = 0;
   for (const slideRows of slides) {
     const first = slideRows[0];
-    const cells = packed
-      .filter(cell => slideRows.includes(cell.row))
-      .map(cell => {
-        const item = byKey.get(cell.block.key)!;
-        return { ...item, row: cell.row - first + 1, col: cell.col, span: cell.span, rowSpan: cell.rowSpan };
-      });
-    if (cells.length === 1) {
-      const { block, title, figure, table, source } = cells[0];
-      out.push({ block, title, ...(figure ? { figure } : {}), ...(table ? { table } : {}), ...(source ? { source } : {}) });
-    } else {
-      out.push(cells);
+    const cells: DeckBoardCell[] = [];
+    const start = index;
+    while (index < packed.length && packed[index].row <= slideRows.at(-1)!) {
+      const { row, col, span, rowSpan } = packed[index];
+      cells.push({ ...items[index++], row: row - first + 1, col, span, rowSpan });
     }
+    out.push(cells.length === 1 ? items[start] : cells);
   }
   return out;
 }
@@ -181,4 +176,58 @@ export function packBoards(items: BoardItem[]): (DeckBoardCell[] | BoardItem)[] 
 export function boardCellWidth(span: number): number {
   const col = (DECK_LAYOUT.contentWidth - DECK_LAYOUT.gutter * 11) / 12;
   return Math.round(col * span + DECK_LAYOUT.gutter * (span - 1));
+}
+
+function boardItems(page: DeckPage): BoardItem[] {
+  if (page.kind === 'board') return page.cells;
+  if (page.kind === 'table' && !page.appendixRef && !page.truncated && page.shownRows === page.totalRows) {
+    const { table } = page;
+    if ((deckBodyHeight(table.block, 12) ?? Infinity) <= BOARD_SMALL_BODY) {
+      return [{ block: table.block, title: table.caption || page.title, table, source: table.source }];
+    }
+  }
+  if (page.kind === 'log' && !page.part && (deckBodyHeight(page.block, 12) ?? Infinity) <= BOARD_SMALL_BODY) {
+    return [{ block: page.block, title: page.title, source: page.source }];
+  }
+  if (page.kind === 'figure' && page.figures.length === 1) {
+    const [figure] = page.figures;
+    if (isCompactChartBlock(figure.block)) return [{ block: figure.block, title: figure.caption, figure, source: figure.source }];
+  }
+  return [];
+}
+
+export function consolidateBoards(pages: DeckPage[], title: string, section: string): DeckPage[] {
+  const out: DeckPage[] = [];
+  const run = new Map<BoardItem, DeckPage>();
+  function flush() {
+    for (const packed of packBoards([...run.keys()])) {
+      out.push(Array.isArray(packed) ? { kind: 'board', rhythm: 'dense', title, section, cells: packed } : run.get(packed)!);
+    }
+    run.clear();
+  }
+  for (const page of pages) {
+    const items = boardItems(page);
+    if (items.length === 1) run.set(items[0], page);
+    else { flush(); out.push(page); }
+  }
+  flush();
+  return out;
+}
+
+// A folded section retains its own agenda entry pointing at the shared page.
+export function mergeShortSections(sections: { title: string; pages: DeckPage[] }[]) {
+  for (let i = 1; i < sections.length; i++) {
+    const prev = sections[i - 1], current = sections[i];
+    const last = prev.pages.at(-1);
+    if (!last || current.pages.length !== 1 || !('section' in last)) continue;
+    const before = boardItems(last), after = boardItems(current.pages[0]);
+    if (!before.length || !after.length) continue;
+    const packed = packBoards([...before, ...after]);
+    if (packed.length !== 1 || !Array.isArray(packed[0])) continue;
+    prev.pages[prev.pages.length - 1] = {
+      kind: 'board', rhythm: 'dense', title: last.title + ' · ' + current.title,
+      section: last.section, cells: packed[0],
+    };
+    current.pages = [];
+  }
 }
