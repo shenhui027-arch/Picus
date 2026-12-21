@@ -17,20 +17,21 @@ import (
 )
 
 type evidenceDetailStep struct {
-	ID         int64           `json:"id"`
-	Ref        string          `json:"ref"`
-	Name       string          `json:"name"`
-	Arguments  json.RawMessage `json:"arguments"`
-	StartedAt  *time.Time      `json:"started_at,omitempty"`
-	DurationMS int64           `json:"duration_ms"`
-	Status     string          `json:"status"`
-	Summary    string          `json:"summary"`
-	Result     string          `json:"result"`
-	FullResult string          `json:"full_result,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Concluded  bool            `json:"concluded"`
-	Redacted   int             `json:"redacted,omitempty"`
-	Truncated  bool            `json:"truncated"`
+	Messages   *rankingMessages `json:"rca_messages,omitempty"`
+	ID         int64            `json:"id"`
+	Ref        string           `json:"ref"`
+	Name       string           `json:"name"`
+	Arguments  json.RawMessage  `json:"arguments"`
+	StartedAt  *time.Time       `json:"started_at,omitempty"`
+	DurationMS int64            `json:"duration_ms"`
+	Status     string           `json:"status"`
+	Summary    string           `json:"summary"`
+	Result     string           `json:"result"`
+	FullResult string           `json:"full_result,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	Concluded  bool             `json:"concluded"`
+	Redacted   int              `json:"redacted,omitempty"`
+	Truncated  bool             `json:"truncated"`
 }
 
 func (m *Module) evidenceDetail(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -104,12 +105,17 @@ func (m *Module) evidenceDetail(w http.ResponseWriter, r *http.Request, _ auth.U
 		summary = mask(citation.Finding)
 	}
 	errorText := mask(step.Error)
+	var messages *rankingMessages
+	if availability == "full" && isCandidatesCall(step) {
+		step.Presentation = json.RawMessage(mask(string(step.Presentation)))
+		messages = candidateMessages(step)
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"step": evidenceDetailStep{
 			ID: step.ID, Ref: step.Ref, Name: step.Name, Arguments: args,
 			StartedAt: &step.StartedAt, DurationMS: step.DurationMS, Status: cmp.Or(step.Status, "unknown"),
 			Summary: summary, Result: result, FullResult: archive, Error: errorText,
-			Concluded: step.Concluded, Redacted: redacted, Truncated: cut,
+			Concluded: step.Concluded, Redacted: redacted, Truncated: cut, Messages: messages,
 		},
 		"availability": availability,
 	})

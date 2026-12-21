@@ -231,8 +231,9 @@ func TestAlgorithmOnlyKeepsCandidateEvidence(t *testing.T) {
 		Name: candidatesTool, MinRole: "viewer", ReadOnly: true, Source: "builtin", Schema: json.RawMessage(`{"type":"object"}`),
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{
-				Content: `{"verdict":"ranked","candidates":[{"id":"C1","object":"pool","supports":[{"text":"` + basis + `"}]}]}`,
-				Summary: "pool ranks first",
+				Content:      `{"verdict":"ranked","candidates":[{"id":"C1","object":"pool","supports":[{"text":"` + basis + `"}]}]}`,
+				Summary:      "pool ranks first",
+				Presentation: json.RawMessage(`{"kind":"rca_evidence","version":1,"candidates":[{"id":"C1","supports":[[{"code":"trace_only"}]]}]}`),
 			}, nil
 		},
 	}}}
@@ -246,6 +247,14 @@ func TestAlgorithmOnlyKeepsCandidateEvidence(t *testing.T) {
 		t.Fatalf("candidate evidence = %+v, err = %v", steps, err)
 	}
 	pageAPI := httpapi.ReadOnly(p)
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps?tool=get_rca_candidates&limit=1", r.ID), nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "trace_only") || strings.Contains(steps[0].Result, "trace_only") {
+		t.Fatalf("RCA messages must be limited to display: %s", body)
+	}
+	status, body = api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/evidence/%d", r.ID, steps[0].ID), nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "trace_only") {
+		t.Fatalf("evidence detail missing presentation: %s", body)
+	}
 	resp := readInvestigationPage(t, pageAPI, fmt.Sprintf("/api/v1/pages?source=report&source_id=%d", r.ID))
 	var gallery struct {
 		Items []struct {
@@ -258,8 +267,20 @@ func TestAlgorithmOnlyKeepsCandidateEvidence(t *testing.T) {
 		t.Fatalf("page summary mode: %d %s", resp.Code, resp.Body)
 	}
 	resp = readInvestigationPage(t, pageAPI, fmt.Sprintf("/api/v1/pages/%d", gallery.Items[0].ID))
-	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"mode":"algorithm_only"`) {
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"mode":"algorithm_only"`) || !strings.Contains(resp.Body.String(), "trace_only") {
 		t.Fatalf("page detail mode: %d %s", resp.Code, resp.Body)
+	}
+	// A cached call must point back to A, even with a successful B in between.
+	_, err = testPool.Exec(t.Context(), `INSERT INTO agent_steps
+ (run_id, seq, kind, name, status, ref, origin, result, started_at) VALUES
+ ($1, $2, 'tool', $3, 'ok', 'E998', '', '{}', now()),
+ ($1, $4, 'tool', $3, 'ok', 'E999', $5, 'cached', now())`, *r.RunID, steps[0].Seq+1, candidatesTool, steps[0].Seq+2, steps[0].Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body = api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps?tool=get_rca_candidates&limit=1", r.ID), nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "trace_only") || !strings.Contains(string(body), basis) {
+		t.Fatalf("cached ranking missing source: %s", body)
 	}
 }
 

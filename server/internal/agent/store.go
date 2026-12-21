@@ -192,14 +192,15 @@ func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 // only the sentence the model was given and the detail is what people read: for the few steps a page
 // asks for by ID or tool; a list of a whole run leaves it for Step, as one row is opened.
 func (e *Engine) listSteps(ctx context.Context, detail bool, where string, args ...any) ([]Step, error) {
-	full := "''"
+	full, display := "''", "NULL::jsonb"
 	if detail {
+		display = stepPresentationColumn
 		full = "CASE WHEN concluded THEN COALESCE(full_result, '') ELSE '' END"
 	}
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
-		        `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea,
+		        `+full+`, `+stepUsageColumns+`, NULL::text, NULL::bytea, `+display+`,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps `+where, args...)
 	if err != nil {
@@ -301,7 +302,7 @@ func ReadSummaries(ctx context.Context, q interface {
 	rows, err := q.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated, concluded, approval,
 		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
-		        '', `+stepUsageColumns+`, NULL::text, NULL::bytea,
+		        '', `+stepUsageColumns+`, NULL::text, NULL::bytea, NULL::jsonb,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
 	if err != nil {
@@ -334,7 +335,7 @@ func ReadStep(ctx context.Context, q interface {
 	s, err := scanStep(q.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated, concluded, approval,
 		        status, error, ref, origin, observation, span_start, span_end, targets, started_at, duration_ms,
-		        COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state,
+		        COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state, `+stepPresentationColumn+`,
 		        (reasoning_text IS NOT NULL OR reasoning_state IS NOT NULL)
 		   FROM agent_steps WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -345,6 +346,10 @@ func ReadStep(ctx context.Context, q interface {
 	}
 	return s, nil
 }
+
+// Only the masked RCA sidecar belongs to detailed investigation reads. The
+// assistant owns its own presentation data and loads it under a separate policy.
+const stepPresentationColumn = `CASE WHEN kind = 'tool' AND status = 'ok' AND name = 'get_rca_candidates' THEN presentation END`
 
 // stepUsageColumns are the usage columns of a step and its retries, in the order scanStep reads them.
 const stepUsageColumns = `stop_reason, stop_reason_raw, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, context_parts, tool_calls, retries, redacted`
@@ -361,7 +366,7 @@ func scanStep(row pgx.Row) (Step, error) {
 		&s.Result, &s.Truncated, &s.Concluded, &s.Approval, &s.Status, &s.Error, &s.Ref, &s.Origin, &s.Observation,
 		&spanStart, &spanEnd, &targets, &s.StartedAt, &s.DurationMS, &s.FullResult,
 		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens,
-		&contextParts, &u.ToolCalls, &s.Retries, &s.Redacted, &reasoningText, &reasoningState, &s.Thought)
+		&contextParts, &u.ToolCalls, &s.Retries, &s.Redacted, &reasoningText, &reasoningState, &s.Presentation, &s.Thought)
 	if err != nil {
 		return s, err
 	}

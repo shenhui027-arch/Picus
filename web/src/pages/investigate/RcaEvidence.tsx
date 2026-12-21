@@ -11,11 +11,12 @@ import type { Step } from '../assistant/types';
 import { extractInlineRefs } from '../reports/format';
 import type { Report } from './api';
 import { InvestigateRefChips } from './EvidenceChips';
+import { evidenceRows, evidenceText, type CandidateMessages, type RankingMessages } from './rcaMessages';
 import { parseStep } from './LogEvidence';
 import { rcaVerdictNote, rcaVerdictText, type RcaVerdictData } from './rcaVerdict';
 import { Truncated } from './Truncated';
 
-interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
+interface Support { localized?: boolean; signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
 
 interface Candidate {
   id?: string;
@@ -163,7 +164,8 @@ function Fold({ title, count, children }: { title: string; count: number; childr
 function Evidence({ item, against }: { item: Support; against: boolean }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const siteTimes = useSiteTimes();
-  const parsed = extractInlineRefs(siteTimes(item.text) ?? '');
+  // Structured observations can contain literal [E3] strings from application logs.
+  const parsed = item.localized ? { clean: item.text, refs: [] } : extractInlineRefs(siteTimes(item.text) ?? '');
   return (
     <li className="flex items-start gap-2 text-xs leading-5">
       <Badge tone={against ? 'warn' : 'neutral'}>{against ? t('against') : t('supports')}</Badge>
@@ -179,11 +181,12 @@ function Evidence({ item, against }: { item: Support; against: boolean }) {
   );
 }
 
-function changeText(candidate: Candidate, t: Translate): string | null {
+function changeText(candidate: Candidate, t: Translate, messages?: CandidateMessages): string | null {
   const change = candidate.change;
   if (!change || (!change.kind && !change.what)) return null;
   const kind = change.kind ? t(`change.${change.kind}`, { defaultValue: change.kind }) : '';
-  return [kind, change.what].filter(Boolean).join(' · ');
+  const what = messages && messages.id === candidate.id ? evidenceText(t, messages.change_what) : undefined;
+  return [kind, what ?? change.what].filter(Boolean).join(' · ');
 }
 
 function candidateBarScore(candidate: Candidate): { coverage: number; bar: number | null } {
@@ -203,6 +206,7 @@ function candidateBarScore(candidate: Candidate): { coverage: number; bar: numbe
 function CandidateRow({
   index,
   candidate,
+  messages,
   selected,
   tentative,
   maxBar,
@@ -211,6 +215,7 @@ function CandidateRow({
 }: {
   index: number;
   candidate: Candidate;
+  messages?: CandidateMessages;
   selected: boolean;
   tentative: boolean;
   maxBar: number;
@@ -221,13 +226,15 @@ function CandidateRow({
   const at = useAt();
   const [open, setOpen] = useState(selected);
   const firstText = placeText(candidate.first_failure);
-  const change = changeText(candidate, t);
+  const change = changeText(candidate, t, messages);
   const onset = at(candidate.onset?.start);
-  const asSupport = (item: Support | string): Support => (typeof item === 'string' ? { text: item } : item);
-  const unique = (items: Support[]) =>
-    items.filter((item, i) => item.text !== reason && items.findIndex(other => other.text === item.text) === i);
-  const supports = unique((candidate.supports ?? []).map(asSupport));
-  const against = unique((candidate.against ?? []).map(asSupport));
+  const unique = (side: 'supports' | 'against') => {
+    const originals = (candidate[side] ?? []).map(row => typeof row === 'string' ? row : row.text);
+    return evidenceRows(t, candidate, side, messages).filter((_, i) =>
+      originals[i] !== reason && originals.indexOf(originals[i]) === i);
+  };
+  const supports = unique('supports');
+  const against = unique('against');
   const neutral = new Set(candidate.neutral_signals ?? []);
 
   const { coverage, bar } = candidateBarScore(candidate);
@@ -364,10 +371,18 @@ function Lines({ items }: { items: string[] }) {
 }
 
 /** The folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */
-export function RcaScope({ data }: { data: Pick<CandidatesData, 'affected' | 'excluded' | 'blind_spots'> }) {
+export function RcaScope({ data, messages }: {
+  data: Pick<CandidatesData, 'affected' | 'excluded' | 'blind_spots'>;
+  messages?: RankingMessages['excluded'];
+}) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const affected = data.affected ?? [];
   const excluded = data.excluded ?? [];
+  const reason = (item: (typeof excluded)[number], i: number) => {
+    const row = messages?.[i];
+    return row && row.object === item.object && row.rule === item.rule
+      ? evidenceText(t, row.messages) ?? item.reason : item.reason;
+  };
   const blind = data.blind_spots ?? [];
   if (affected.length + excluded.length + blind.length === 0) return null;
   return (
@@ -380,7 +395,7 @@ export function RcaScope({ data }: { data: Pick<CandidatesData, 'affected' | 'ex
               <li key={i} className="flex flex-wrap items-start gap-x-2 gap-y-0.5 @[480px]:flex-nowrap">
                 <span className="min-w-0 break-words"><Mono>{item.object}</Mono></span>
                 {item.rule && <Badge>{t(`rule.${item.rule}`, { defaultValue: item.rule })}</Badge>}
-                <span className="min-w-0 basis-full break-words text-muted @[480px]:basis-auto @[480px]:flex-1">{item.reason}</span>
+                <span className="min-w-0 basis-full break-words text-muted @[480px]:basis-auto @[480px]:flex-1">{reason(item, i)}</span>
               </li>
             ))}
           </ul>
@@ -414,7 +429,7 @@ export function CandidateLink({ items, onClick }: { items: Candidate[]; onClick:
 }
 
 /** In the report body, under the root cause: the 5-dimension ranked candidates, which one the report chose, and what was ruled out. */
-export function RcaCandidates({ report, data }: { report: Report; data: CandidatesData }) {
+export function RcaCandidates({ report, data, messages }: { report: Report; data: CandidatesData; messages?: RankingMessages }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
@@ -453,6 +468,7 @@ export function RcaCandidates({ report, data }: { report: Report; data: Candidat
               key={candidate.id ?? index}
               index={index}
               candidate={candidate}
+              messages={candidate.id ? messages?.candidates?.[candidate.id] : undefined}
               selected={!report.manual_root_cause && !leads && !!report.candidate && candidate.id === report.candidate}
               tentative={leads}
               maxBar={maxBar}
@@ -462,7 +478,7 @@ export function RcaCandidates({ report, data }: { report: Report; data: Candidat
           ))}
         </ol>
       )}
-      <RcaScope data={data} />
+      <RcaScope data={data} messages={messages?.excluded} />
     </div>
   );
 }
@@ -544,7 +560,7 @@ function Traces({ data }: { data: TracesData }) {
   );
 }
 
-function CandidateSummary({ data }: { data: CandidatesData }) {
+function CandidateSummary({ data, messages }: { data: CandidatesData; messages?: RankingMessages }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const candidates = data.candidates ?? [];
   if ((data.ambiguous_scope?.length ?? 0) > 0) return <ScopeConflicts items={data.ambiguous_scope} />;
@@ -566,7 +582,9 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
           <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 @[400px]:flex-nowrap">
             <span className="min-w-0 break-words"><Mono>{item.object ?? t('unknown')}</Mono></span>
             {item.kind && <Badge>{t(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>}
-            <span className="min-w-0 break-words text-muted @[400px]:flex-1">{changeText(item, t) ?? t('unknown')}</span>
+            <span className="min-w-0 break-words text-muted @[400px]:flex-1">
+              {changeText(item, t, item.id ? messages?.candidates?.[item.id] : undefined) ?? t('unknown')}
+            </span>
           </span>
         </li>
       ))}
@@ -575,11 +593,13 @@ function CandidateSummary({ data }: { data: CandidatesData }) {
 }
 
 /** For the three root-cause tools, a compact view of what they found, shown inside the step that ran them. */
-export function RcaEvidence({ step }: { step: Pick<Step, 'name' | 'status' | 'result' | 'concluded' | 'full_result'> }) {
+export function RcaEvidence({ step }: {
+  step: Pick<Step, 'name' | 'status' | 'result' | 'concluded' | 'full_result'> & { rca_messages?: RankingMessages };
+}) {
   const known = step.name === 'get_rca_candidates' || step.name === 'service_anomalies' || step.name === 'trace_error_summary';
   const data = useMemo(() => (step.status === 'ok' && known ? parseStep<CandidatesData & AnomaliesData & TracesData>(step) : null), [step, known]);
   if (!data) return null;
-  if (step.name === 'get_rca_candidates') return <CandidateSummary data={data} />;
+  if (step.name === 'get_rca_candidates') return <CandidateSummary data={data} messages={step.rca_messages} />;
   if (step.name === 'service_anomalies') return <Anomalies data={data} />;
   return <Traces data={data} />;
 }

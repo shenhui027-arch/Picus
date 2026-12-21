@@ -1211,7 +1211,7 @@ function ReportView({
                 {report.run_id !== null && (
                   candidates.isError ? (
                     <BlockError message={t('rca.loadFailed', { message: candidates.error.message })} retryLabel={t('retry')} onRetry={() => void candidates.refetch()} className="px-0 py-2" />
-                  ) : ranking && <RcaCandidates report={report} data={ranking} />
+                  ) : ranking && <RcaCandidates report={report} data={ranking} messages={candidates.data?.rca_messages} />
                 )}
 
                 {pageQuery.isError && (

@@ -94,6 +94,37 @@ func checkPageFields(args json.RawMessage, steps []agent.Step) error {
 	return nil
 }
 
+type rankingMessages struct {
+	Candidates map[string]json.RawMessage `json:"candidates,omitempty"`
+	Excluded   []json.RawMessage          `json:"excluded,omitempty"`
+}
+
+// Evidence is keyed by the candidate ID, never by its position in a sorted view.
+// Old rows and unknown versions have no presentation and retain the original text.
+func candidateMessages(step agent.Step) *rankingMessages {
+	if !isCandidatesCall(step) || len(step.Presentation) == 0 {
+		return nil
+	}
+	var display struct {
+		Kind       string
+		Version    int
+		Candidates []json.RawMessage
+		Excluded   []json.RawMessage
+	}
+	if json.Unmarshal(step.Presentation, &display) != nil || display.Kind != "rca_evidence" || display.Version != 1 {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(display.Candidates))
+	for _, raw := range display.Candidates {
+		var entry struct{ ID string }
+		if json.Unmarshal(raw, &entry) != nil || entry.ID == "" || out[entry.ID] != nil {
+			return nil
+		}
+		out[entry.ID] = raw
+	}
+	return &rankingMessages{out, display.Excluded}
+}
+
 // pageStep uses the original call after origin resolved reuse and result pages. The agent masks both
 // Result and FullResult before either is saved. A successful call alone does not mean normal.
 func pageStep(ref string, step agent.Step, reportID int64) pages.Source {
@@ -101,10 +132,15 @@ func pageStep(ref string, step agent.Step, reportID int64) pages.Source {
 	if value := step.ResultContent(); json.Valid([]byte(value)) {
 		raw = json.RawMessage(value)
 	}
+	var candidates map[string]json.RawMessage
+	if messages := candidateMessages(step); messages != nil {
+		candidates = messages.Candidates
+	}
 	return pages.Source{Ref: ref, Kind: step.Name, MinRole: "viewer", SourceType: "report",
 		SourceID: reportID, Summary: step.Summary, State: pageStepState(step, raw), Result: raw, Meta: pages.StepSourceMeta(step),
-		Observed:  step.Observation == agent.ObservationNotFound,
-		Truncated: step.Truncated && step.FullResult == ""}
+		CandidateMessages: candidates,
+		Observed:          step.Observation == agent.ObservationNotFound,
+		Truncated:         step.Truncated && step.FullResult == ""}
 }
 
 func pageStepState(step agent.Step, raw json.RawMessage) string {

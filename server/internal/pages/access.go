@@ -327,7 +327,7 @@ func thumbValue(value any, depth int) (any, bool) {
 		truncated := false
 		for k, entry := range v {
 			switch k {
-			case "body", "summary", "supports", "against", "reason", "finding", "line", "message", "command", "params", "label_params", "attributes":
+			case "body", "summary", "supports", "against", "rca_messages", "reason", "finding", "line", "message", "command", "params", "label_params", "attributes":
 				truncated = true
 			case "label_key":
 				trimmed[k] = entry
