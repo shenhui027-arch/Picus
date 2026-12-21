@@ -125,6 +125,54 @@ func TestVersionExportTableVisibleCellsAndNoClipping(t *testing.T) {
 	}
 }
 
+func TestVersionExportPrivateAliasesAndPairs(t *testing.T) {
+	var snapshot Snapshot
+	if err := json.Unmarshal([]byte(`{"sources":[{"ref":"E7","kind":"query_promql"}],"blocks":[
+		{"type":"table","key":"aliases","state":"ok","refs":["E7"],"data":{
+			"columns":[{"key":"c1","label":"Service"},{"key":"c2","label":"Query "},{"key":"c3","label":" Arguments"},
+				{"key":"c4","label":" SQL "},{"key":"c5","label":"Command "},{"key":"c6","label":"API Key"},
+				{"key":"client_secret"},{"key":"access_token"},{"key":"cookie"},{"key":"query_latency_ms","label":" SQL latency "},{"key":"role"}],
+			"rows":[{"c1":"token-service","c2":"QAZ101","c3":"QAZ102","c4":"QAZ103","c5":"QAZ104","c6":"QAZ201",
+				"client_secret":"QAZ202","access_token":"QAZ203","cookie":"QAZ204","query_latency_ms":0,"role":"viewer"}],
+			"binding":{"tool":"QAZ401"},"figure":{"component":"KeyValue","items":[{"value":"QAZ402"}]}}},
+		{"type":"table","key":"pairs","state":"ok","data":{
+			"columns":[{"key":"c1","label":"label"},{"key":"c2","label":"value"}],"figure":{"component":"KeyValue"},
+			"rows":[{"c1":"token","c2":"QAZ301"},{"c1":"Query ","c2":"QAZ302"},{"c1":"client_secret","c2":"QAZ303"},
+				{"c1":"SQL latency","c2":24.019},{"c1":"Service","c2":"token-service"}]}},
+		{"type":"table","key":"named","state":"ok","data":{
+			"columns":[{"key":"c1","label":" Name "},{"key":"c2","label":"VALUE"}],
+			"rows":[{"c1":"\u3000sql\u3000","c2":"QAZ304"},{"c1":"Query latency","c2":false}]}},
+		{"type":"kv","key":"typed","state":"ok","data":{"pairs":[{"key":" args ","text":"QAZ305"},
+			{"key":"Timing","field":{"label":" Query ","value":"QAZ306"}},{"key":"SQL latency","text":"34 ms"}]}}
+	]}`), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	before := exportWire(t, snapshot)
+	out := makeVersionExport(pageDetail{Snapshot: snapshot}, time.Now(), "UTC")
+	b := out.Snapshot.Blocks
+	wire := exportWire(t, out)
+	if strings.Contains(wire, "QAZ") || strings.Contains(wire, "binding") || len(b) != 4 {
+		t.Fatalf("private export payload: %s", wire)
+	}
+	if got := exportWire(t, record(b[0].Data)["columns"]); got != `[{"key":"c1","label":"Service"},{"key":"query_latency_ms","label":" SQL latency "},{"key":"role"}]` {
+		t.Fatalf("public columns changed: %s", got)
+	}
+	for i, block := range b {
+		if !block.Truncated || record(block.Data)["figure"] != nil {
+			t.Errorf("block %d did not signal unavailable fields or retained its figure", i)
+		}
+	}
+	for _, want := range []string{`"refs":["E7"]`, `"role":"viewer"`, `"query_latency_ms":0`, `"c2":false`,
+		`"c1":"SQL latency","c2":24.019`, `"c1":"Service","c2":"token-service"`, `"text":"34 ms"`} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("lost public data %s", want)
+		}
+	}
+	if before != exportWire(t, snapshot) {
+		t.Fatal("export changed the saved snapshot")
+	}
+}
+
 func TestVersionExportFrozenFiguresOnlyWithMatchingTable(t *testing.T) {
 	graph := map[string]any{
 		"component": "Topology", "direction": "LR", "unknown": "PRIVATE_FIGURE",

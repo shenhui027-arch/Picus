@@ -32,19 +32,27 @@ func visibleTableData(data any) map[string]any {
 
 func (p tableProjection) project(src map[string]any) map[string]any {
 	dst := p.fields(src, "total")
-	var keys, labels []string
+	var keys, labels, nameKeys, valueKeys []string
 	columns := make([]any, 0, len(list(src["columns"])))
 	for _, raw := range list(src["columns"]) {
 		column := record(raw)
 		key, label := str(column["key"]), str(column["label"])
 		if !keyPattern.MatchString(key) || slices.Contains(keys, key) || oneOf(key, "__proto__", "constructor", "prototype") ||
-			!p.interactive && (privateExportField.MatchString(key) || privateExportField.MatchString(label)) {
+			!p.interactive && (isPrivateExportField(key) || isPrivateExportField(label)) {
 			p.truncated = true
 			continue
 		}
 		columnLabel := label
 		if !p.interactive {
 			columnLabel = p.text(label)
+			// Old reports use named keys, frozen tables use c1, c2… with labels.
+			k, l := strings.ToLower(key), strings.ToLower(strings.TrimSpace(label))
+			if oneOf(k, "key", "name", "label") || oneOf(l, "key", "name", "label") {
+				nameKeys = append(nameKeys, key)
+			}
+			if k == "value" || l == "value" {
+				valueKeys = append(valueKeys, key)
+			}
 		}
 		columns = append(columns, Column{Key: key, Label: columnLabel})
 		keys, labels = append(keys, key), append(labels, label)
@@ -55,6 +63,7 @@ func (p tableProjection) project(src map[string]any) map[string]any {
 	dst["columns"] = columns
 	figure := record(src["figure"])
 	fields := strings.Join(keys, " ")
+	maskedPair := false
 	rows := make([]any, 0, len(list(src["rows"])))
 	for _, item := range list(src["rows"]) {
 		row := record(item)
@@ -87,21 +96,19 @@ func (p tableProjection) project(src map[string]any) map[string]any {
 			if _, ok := view[key]; !ok && row[key] != nil {
 				p.truncated = true
 			}
-			if labels[i] == "label" || key == "label" || key == "name" {
-				if privateExportField.MatchString(str(row[key])) {
-					for j, other := range keys {
-						if labels[j] == "value" || other == "value" {
-							view[other] = nil
-							p.truncated = true
-						}
-					}
-				}
+		}
+		if len(valueKeys) > 0 && slices.ContainsFunc(nameKeys, func(key string) bool {
+			return isPrivateExportField(str(row[key]))
+		}) {
+			for _, key := range valueKeys {
+				view[key] = nil
 			}
+			maskedPair, p.truncated = true, true
 		}
 		rows = append(rows, view)
 	}
 	dst["rows"] = rows
-	complete := len(keys) > 0 && len(keys) == len(list(src["columns"])) && len(rows) > 0
+	complete := !maskedPair && len(keys) > 0 && len(keys) == len(list(src["columns"])) && len(rows) > 0
 	if total, ok := src["total"].(json.Number); ok {
 		count, err := total.Int64()
 		complete = complete && err == nil && count == int64(len(rows))

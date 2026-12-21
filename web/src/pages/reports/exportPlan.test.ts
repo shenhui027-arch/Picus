@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import PptxGenJS from 'pptxgenjs';
 import { addOfficeChart } from './deckCharts';
 import { brand } from './deckTemplates';
-import { editableChart, exportPlan, sameProjection } from './exportPlan';
+import { editableChart, exportPlan, projectExportBlock, sameProjection } from './exportPlan';
 import type { ResolvedBlock, VersionExport } from './types';
 
 const block: ResolvedBlock = {
@@ -15,6 +15,39 @@ const report: VersionExport = {
   id: 7, version: 2, exported_at: '2026-11-25T02:00:00Z', timezone: 'Asia/Taipei', language: 'en', status: 'done',
   snapshot: { header: { title: 'Checkout' }, blocks: [block], sources: [] },
 };
+
+it('projects legacy columns and key/value rows without changing the source or hiding business metrics', () => {
+  const table = (key: string, labels: string[], cells: (string | boolean | number)[][]): ResolvedBlock => ({
+    ...block, key, type: 'table', refs: ['E7'], data: {
+      columns: labels.map((label, i) => ({ key: 'c' + (i + 1), label })),
+      rows: cells.map(values => Object.fromEntries(values.map((v, i) => ['c' + (i + 1), v]))),
+      figure: { component: 'KeyValue' }, binding: { tool: 'QAZ401' },
+    },
+  });
+  const blocks: ResolvedBlock[] = [
+    table('columns', ['Service', 'Query ', ' Arguments', ' SQL ', 'Command ', 'API Key', 'client_secret', 'access_token', 'cookie', ' SQL latency ', 'role'],
+      [['token-service', 'QAZ101', 'QAZ102', 'QAZ103', 'QAZ104', 'QAZ201', 'QAZ202', 'QAZ203', 'QAZ204', 0, 'viewer']]),
+    table('pairs', ['label', 'value'], [['token', 'QAZ301'], ['Query ', 'QAZ302'], ['client_secret', 'QAZ303'], ['SQL latency', 24.019], ['Service', 'token-service']]),
+    table('named', [' Name ', 'VALUE'], [['　sql　', 'QAZ304'], ['Query latency', false]]),
+    { ...block, type: 'kv', key: 'typed', data: { pairs: [{ key: ' args ', text: 'QAZ305' },
+      { key: 'Timing', field: { label: ' Query ', value: 'QAZ306' } }, { key: 'SQL latency', text: '34 ms' }] } },
+  ];
+  const source = { ...report, partial: true, snapshot: { ...report.snapshot, blocks } };
+  const before = JSON.stringify(source);
+  const projected = blocks.map(projectExportBlock);
+  expect(JSON.stringify(projected)).not.toMatch(/QAZ|binding|figure/);
+  expect(projected[0]).toMatchObject({ refs: ['E7'], data: {
+    columns: [{ key: 'c1', label: 'Service' }, { key: 'c10', label: ' SQL latency ' }, { key: 'c11', label: 'role' }],
+    rows: [{ c1: 'token-service', c10: 0, c11: 'viewer' }],
+  } });
+  expect(projected[1].data).toMatchObject({ rows: [{ c2: null }, { c2: null }, { c2: null }, { c2: 24.019 }, { c2: 'token-service' }] });
+  expect(projected[2].data).toMatchObject({ rows: [{ c2: null }, { c2: false }] });
+  expect(projected[3].data).toMatchObject({ pairs: [{ key: ' args ' }, { key: 'Timing' }, { key: 'SQL latency', text: '34 ms' }] });
+  const plan = exportPlan(source);
+  expect(plan.partial).toBe(true);
+  expect(plan.issues.filter(i => i.issue === 'private').map(i => i.blockKey)).toEqual(blocks.map(b => b.key));
+  expect(JSON.stringify(source)).toBe(before);
+});
 
 it('writes editable Office charts and an independent workbook with only plotted values', async () => {
   const chart = editableChart(block, report.timezone)!;

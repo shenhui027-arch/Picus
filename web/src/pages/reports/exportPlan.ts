@@ -1,4 +1,4 @@
-import type { ActionListBlockData, ChartBlockData, ResolvedBlock, TableBlockData, VersionExport } from './types';
+import type { ActionListBlockData, ChartBlockData, KvBlockData, KvPair, ResolvedBlock, TableBlockData, VersionExport } from './types';
 import { readFrozenFigure } from './blocks/frozenFigureData';
 import { formatExportInstant, resolveExportTimezone } from './format';
 
@@ -6,7 +6,32 @@ export function versionExportTimezone(data: VersionExport, siteTimezone?: string
   return resolveExportTimezone(data.snapshot.timezone, data.timezone, siteTimezone);
 }
 
-const privateColumn = /^(?:query|query_text|promql|logql|traceql|arguments|tool_args|raw_result|explore_url|command|credentials?|password|token|authorization)$/i;
+// Compatibility for older export responses. Match server/internal/pages/version_export.go
+// on field names only, preserving the original spelling and order of public cells.
+const privateField = /password|passwd|passphrase|credential|cookie|secret|token|authorization|api.?key|access.?key|private.?key|promql|logql|traceql|^(?:pwd|auth|args?|arguments?|tool_args|params?|parameters?|command|request_id|raw|raw_.*|query|query_text|selector|sql|url|explore_url|href|path|__proto__|constructor|prototype)$|密码|密碼|密钥|密鑰|凭据|憑據|口令|令牌|查询原文|查詢原文/i;
+
+function isPrivateField(name: unknown) {
+  return typeof name === 'string' && privateField.test(name.trim());
+}
+
+function privatePair(pair: KvPair) {
+  return isPrivateField(pair.key) || isPrivateField(pair.field?.label);
+}
+
+function tablePrivacy(table: TableBlockData) {
+  const source = table.columns ?? [];
+  const columns = source.filter(c => !isPrivateField(c.key) && !isPrivateField(c.label));
+  const names: string[] = [];
+  const values = new Set<string>();
+  for (const { key, label } of columns) {
+    const roles = [key, label].map(s => s?.trim().toLowerCase());
+    if (roles.some(role => role === 'label' || role === 'name' || role === 'key')) names.push(key);
+    if (roles.includes('value')) values.add(key);
+  }
+  const masked = new Set(values.size ? table.rows?.filter(row =>
+    names.some(key => Object.hasOwn(row, key) && isPrivateField(row[key]))) : []);
+  return { columns, values, masked, restricted: columns.length !== source.length || masked.size > 0 };
+}
 
 // Older snapshots may contain drill-down targets and cells outside the public columns.
 export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
@@ -16,15 +41,21 @@ export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
     const { items } = block.data as ActionListBlockData;
     return { ...block, data: { items: items?.map(({ kind, title, refs }) => ({ kind, title, refs })) } };
   }
+  if (block.type === 'kv') {
+    const { pairs } = block.data as KvBlockData;
+    return { ...block, data: { pairs: pairs?.map(pair => privatePair(pair) ? { key: pair.key, label_key: pair.label_key } : pair) } };
+  }
   if (block.type === 'table') {
     const table = block.data as TableBlockData;
-    const columns = (table.columns ?? []).filter(col => !privateColumn.test(col.key) && !privateColumn.test(col.label ?? '')).map(({ key, label }) => ({ key, label }));
+    const { columns: visible, values, masked, restricted } = tablePrivacy(table);
+    const columns = visible.map(({ key, label }) => ({ key, label }));
     const rows = (table.rows ?? []).map(row => Object.fromEntries(columns.map(({ key }) => {
+      if (masked.has(row) && values.has(key)) return [key, null];
       const value = Object.hasOwn(row, key) ? row[key] : null;
       return [key, typeof value === 'string' || typeof value === 'boolean' ||
         (typeof value === 'number' && Number.isFinite(value)) ? value : null];
     })));
-    const figure = columns.length === table.columns?.length ? readFrozenFigure(table) : undefined;
+    const figure = restricted ? undefined : readFrozenFigure(table);
     return { ...block, data: { columns, rows, total: table.total, ...(figure && { figure }) } };
   }
   if (block.type === 'chart' || block.type === 'sparkline') {
@@ -125,7 +156,7 @@ export function exportPlan(data: VersionExport, format: ExportFormat = 'pdf', si
     if (b.partial) add('partial', 'marked');
     if (block.type === 'table' && block.data) {
       const table = block.data as TableBlockData;
-      const restricted = table.columns?.some(c => privateColumn.test(c.key) || privateColumn.test(c.label ?? ''));
+      const { restricted } = tablePrivacy(table);
       if (restricted) add('private', 'omitted');
       if (table.figure) {
         const figure = readFrozenFigure(table);
@@ -133,6 +164,7 @@ export function exportPlan(data: VersionExport, format: ExportFormat = 'pdf', si
         else add('unsupported', 'table');
       }
     }
+    if (block.type === 'kv' && (block.data as KvBlockData | undefined)?.pairs?.some(privatePair)) add('private', 'omitted');
     if (block.type === 'action_list' && (block.data as ActionListBlockData | undefined)?.items?.some(item => item.command || item.path)) {
       add('private', 'omitted');
     }
