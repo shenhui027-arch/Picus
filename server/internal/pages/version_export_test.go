@@ -3,6 +3,8 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,63 @@ func exportWire(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestVersionExportPublicSourceLabels(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "locales", "zh-CN", "reports.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels struct {
+		Evidence struct{ Tools map[string]string }
+	}
+	if err := json.Unmarshal(raw, &labels); err != nil {
+		t.Fatal(err)
+	}
+	if labels.Evidence.Tools["query_incidents"] == "" {
+		t.Fatal("missing incident label")
+	}
+	snapshot := Snapshot{
+		Sources: []Source{
+			{Ref: "E1", Kind: "query_incidents", Meta: &SourceMeta{Datasource: "query_incidents", Query: "PRIVATE_QUERY"}},
+			{Ref: "E2", Kind: "query_incidents_PRIVATE_TOOL"},
+		},
+		Blocks: []ResolvedBlock{{Type: "evidence", State: "ok", Data: map[string]any{
+			"rows": []map[string]any{{"tool": "query_incidents", "ref": "E1"}, {"tool": "PRIVATE_TOOL", "ref": "E2"}},
+		}}},
+	}
+	for kind := range labels.Evidence.Tools {
+		snapshot.Sources = append(snapshot.Sources, Source{Ref: fmt.Sprintf("E%d", len(snapshot.Sources)+1), Kind: kind})
+	}
+	out := makeVersionExport(pageDetail{Snapshot: snapshot}, time.Now(), "UTC").Snapshot
+	for i, source := range snapshot.Sources[2:] {
+		if out.Sources[i+2].Kind != source.Kind {
+			t.Errorf("lost public source %q", source.Kind)
+		}
+	}
+	rows := list(record(out.Blocks[0].Data)["rows"])
+	if out.Sources[0].Meta.Datasource != "query_incidents" || record(rows[0])["tool"] != "query_incidents" ||
+		out.Sources[1].Kind != "" || record(rows[1])["tool"] != "" || strings.Contains(exportWire(t, out), "PRIVATE_") {
+		t.Fatal("export must preserve the public label without exposing a raw tool or query")
+	}
+}
+
+func TestVersionExportPreservesGenerationTime(t *testing.T) {
+	const stamp = "2026-12-21T08:00:00.123+08:00"
+	for _, c := range []struct {
+		value any
+		want  string
+	}{{stamp, stamp}, {"PRIVATE_DATE", ""}, {123, ""}, {nil, ""}} {
+		var snapshot Snapshot
+		raw := exportWire(t, map[string]any{"header": map[string]any{"generated_at": c.value}})
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		view := makeVersionExport(pageDetail{Snapshot: snapshot}, time.Now(), "UTC")
+		if got := string(view.Snapshot.Header.GeneratedAt); got != c.want {
+			t.Fatalf("generated_at = %q, want %q", got, c.want)
+		}
+	}
 }
 
 func TestVersionExportOnlyStaticAuthorizedPresentation(t *testing.T) {

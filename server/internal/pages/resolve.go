@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"picus/internal/redact"
 )
@@ -45,6 +46,26 @@ type Snapshot struct {
 	Warnings []Issue         `json:"warnings,omitempty"`
 }
 
+func snapshotTimestamp(raw string) string {
+	if _, err := time.Parse(time.RFC3339Nano, raw); err != nil {
+		return ""
+	}
+	return raw
+}
+
+// Legacy snapshots may lack a generation time or carry a non-date value.
+// Preserve the original offset when present, otherwise let the reader use published_at.
+type generationTime string
+
+func (t *generationTime) UnmarshalJSON(raw []byte) error {
+	var stamp string
+	if json.Unmarshal(raw, &stamp) != nil {
+		stamp = ""
+	}
+	*t = generationTime(snapshotTimestamp(stamp))
+	return nil
+}
+
 type ResolvedHeader struct {
 	Title          string          `json:"title"`
 	TitleKey       string          `json:"title_key,omitempty"`
@@ -63,6 +84,7 @@ type ResolvedHeader struct {
 	Recommendations []Recommendation `json:"recommendations,omitempty"`
 	Period          *Period          `json:"period,omitempty"`
 	ReportNo        string           `json:"report_no,omitempty"`
+	GeneratedAt     generationTime   `json:"generated_at,omitempty"`
 	GeneratedBy     string           `json:"generated_by,omitempty"`
 	ConfirmedBy     string           `json:"confirmed_by,omitempty"`
 	ConfirmedAt     string           `json:"confirmed_at,omitempty"` // RFC 3339

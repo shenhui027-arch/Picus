@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"picus/internal/redact"
 )
@@ -107,8 +106,8 @@ func (p *exportProjection) snapshot(s Snapshot) Snapshot {
 		view := Source{Ref: source.Ref, Kind: exportSourceKind(source.Kind)}
 		if m := source.Meta; m != nil {
 			meta := SourceMeta{
-				CapturedAt: exportTimestamp(m.CapturedAt), WindowStart: exportTimestamp(m.WindowStart), WindowEnd: exportTimestamp(m.WindowEnd),
-				FetchedAt: exportTimestamp(m.FetchedAt), StepSeconds: m.StepSeconds, Samples: m.Samples,
+				CapturedAt: snapshotTimestamp(m.CapturedAt), WindowStart: snapshotTimestamp(m.WindowStart), WindowEnd: snapshotTimestamp(m.WindowEnd),
+				FetchedAt: snapshotTimestamp(m.FetchedAt), StepSeconds: m.StepSeconds, Samples: m.Samples,
 			}
 			if oneOf(m.Kind, TopologyHistorical, TopologyReference, "show_ui") {
 				meta.Kind = m.Kind
@@ -132,17 +131,21 @@ func (p *exportProjection) snapshot(s Snapshot) Snapshot {
 	return out
 }
 
-func exportTimestamp(raw string) string {
-	if _, err := time.Parse(time.RFC3339Nano, raw); err != nil {
-		return ""
-	}
-	return raw
-}
-
 // Preserve a registered kind for translated source labels, never arbitrary
 // tool descriptions, access requirements, database IDs or replay parameters.
 func exportSourceKind(kind string) string {
-	if _, ok := scalarPicks[kind]; ok || oneOf(kind, "query_apm", "recent_changes", "query_traces", "search_traces", "approval", "propose_action", "read_only_action") {
+	// Evidence labels can name read tools that expose no block or scalar pick.
+	// Keep this list explicit: allowing a label must never enable a data binding.
+	switch kind {
+	case "query_incidents", "query_devices", "query_kube", "query_apm", "query_traces", "search_traces",
+		"trace_error_summary", "service_anomalies", "get_metric_capabilities", "get_host_security",
+		"transport_check", "tcp_info", "get_tcp_info", "disk_usage", "get_disk_usage",
+		"recent_changes", "similar_incidents", "concurrent_alerts", "search_knowledge", "read_knowledge",
+		"read_result", "run_skill_tool", "load_tools", "submit_report", "delegate",
+		"approval", "propose_action", "read_only_action", "get_action_status":
+		return kind
+	}
+	if _, ok := scalarPicks[kind]; ok {
 		return kind
 	}
 	for _, registry := range blockPicks {
@@ -157,8 +160,8 @@ func (p *exportProjection) header(h ResolvedHeader) ResolvedHeader {
 	out := ResolvedHeader{
 		Title: p.text(h.Title), TitleKey: h.TitleKey, Summary: p.text(h.Summary), SummaryKey: h.SummaryKey,
 		Verdict: h.Verdict, Tone: h.Tone, Refs: slices.Clone(h.Refs), Impact: p.text(h.Impact),
-		ReportNo: p.text(h.ReportNo), GeneratedBy: p.text(h.GeneratedBy), ConfirmedBy: p.text(h.ConfirmedBy),
-		ConfirmedAt: exportTimestamp(h.ConfirmedAt), Classification: p.text(h.Classification), Review: h.Review, FooterKey: h.FooterKey,
+		ReportNo: p.text(h.ReportNo), GeneratedAt: h.GeneratedAt, GeneratedBy: p.text(h.GeneratedBy), ConfirmedBy: p.text(h.ConfirmedBy),
+		ConfirmedAt: snapshotTimestamp(h.ConfirmedAt), Classification: p.text(h.Classification), Review: h.Review, FooterKey: h.FooterKey,
 	}
 	if h.GapCount != nil {
 		count := *h.GapCount
