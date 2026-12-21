@@ -110,7 +110,7 @@ function deriveFigureCaption(
           return t.tr('doc.figure.flatCaption', { name, range });
         }
         const valText = captionMetric(maxPt[1], unit, t);
-        const timeText = formatExportInstant(maxPt[0], tz);
+        const timeText = chart.time_x === false ? '' : formatExportInstant(maxPt[0], tz);
         return timeText
           ? t.tr('doc.figure.peakAtCaption', { name, value: valText, time: timeText })
           : t.tr('doc.figure.peakCaption', { name, value: valText });

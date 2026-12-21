@@ -2,6 +2,7 @@
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 
 import { renderTopologyToSvg } from './wordFigures';
+import { wordFigureFallback, wordSliceLabel } from './wordFigureTable';
 import { formatUnitLabel, resolveExportTimezone } from './format';
 import {
   buildVersionExportDoc,
@@ -43,8 +44,8 @@ export interface WordExportOptions {
   timezone?: string;
   /**
    * Renders one figure to a PNG for embedding (about 300 dpi at the printed width).
-   * Returns null when the figure cannot be rasterised; the exporter then writes the
-   * figure title and takeaway only.
+   * Returns null when rasterisation fails. The exporter keeps the caption,
+   * source and visible chart readings in a native Word table.
    */
   renderFigure: (figureId: string, widthPx: number) => Promise<Blob | RenderedFigure | null>;
 }
@@ -639,7 +640,7 @@ async function buildSectionElements(
   ];
   for (const item of items) {
     if (item.kind === 'figure') {
-      out.push(...(await buildFigureElements(docx, item.figure, tr, options, contentWidthTwips)));
+      out.push(...(await buildFigureElements(docx, item.figure, t, tz, options, contentWidthTwips)));
       continue;
     }
     if (item.kind === 'block') {
@@ -700,10 +701,12 @@ async function buildSectionElements(
 async function buildFigureElements(
   docx: DocxModule,
   fig: ReportFigure,
-  tr: ReturnType<typeof createReportTranslator>['tr'],
+  t: ReturnType<typeof createReportTranslator>,
+  tz: string,
   options: WordExportOptions,
   contentWidthTwips: number,
 ): Promise<DocxFileChild[]> {
+  const { tr } = t;
   const out: DocxFileChild[] = [];
   const figureId = fig.block.key || `figure-${fig.number}`;
 
@@ -738,28 +741,23 @@ async function buildFigureElements(
     );
   }
 
-  let pngBlob: Blob | null = null;
-  let legend: FigureLegendRow[] = [];
+  let image: { bytes: Uint8Array; width: number; height: number; legend: FigureLegendRow[] } | undefined;
   try {
     const rendered = await options.renderFigure(figureId, FIGURE_RASTER_WIDTH_PX);
-    if (rendered instanceof Blob) pngBlob = rendered;
-    else if (rendered) {
-      pngBlob = rendered.png;
-      legend = rendered.legend ?? [];
+    const png = rendered instanceof Blob ? rendered : rendered?.png;
+    if (png?.size) {
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      const dimensions = readPngDimensions(bytes);
+      if (dimensions) image = { bytes, ...dimensions, legend: rendered instanceof Blob ? [] : rendered?.legend ?? [] };
     }
   } catch {
-    pngBlob = null;
+    // The renderer's diagnostics may contain tool arguments. Use only the projected block below.
   }
 
-  if (pngBlob && pngBlob.size > 0) {
-    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-    const dims = readPngDimensions(pngBytes);
-    const displayWidth = dims
-      ? Math.min(FIGURE_DISPLAY_WIDTH_PX, Math.round(FIGURE_MAX_DISPLAY_HEIGHT_PX * dims.width / dims.height))
-      : FIGURE_DISPLAY_WIDTH_PX;
-    const rawHeight = dims
-      ? Math.round(displayWidth * (dims.height / dims.width))
-      : Math.round(displayWidth * (66 / 174));
+  if (image) {
+    const { bytes, width, height, legend } = image;
+    const displayWidth = Math.min(FIGURE_DISPLAY_WIDTH_PX, Math.round(FIGURE_MAX_DISPLAY_HEIGHT_PX * width / height));
+    const rawHeight = Math.round(displayWidth * (height / width));
     const displayHeight = Math.max(40, Math.min(FIGURE_MAX_DISPLAY_HEIGHT_PX, rawHeight));
     out.push(
       new docx.Paragraph({
@@ -769,7 +767,7 @@ async function buildFigureElements(
         children: [
           new docx.ImageRun({
             type: 'png',
-            data: pngBytes,
+            data: bytes,
             transformation: { width: displayWidth, height: displayHeight },
           }),
         ],
@@ -792,9 +790,7 @@ async function buildFigureElements(
       );
     }
   } else {
-    out.push(new docx.Paragraph({
-      children: [new docx.TextRun({ text: tr('export.imageMissing'), size: 18, color: INK_70 })],
-    }));
+    out.push(...wordFigureFallback(docx, fig.block, t, tz, contentWidthTwips));
   }
 
   out.push(
@@ -1001,13 +997,7 @@ export async function downloadReportWord(
     }
   }
 
-  const resolveSliceLabel = (key?: string, label?: string) => {
-    if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {
-      return lookup(`pages.inspection.${key}`) ?? lookup(`table.values.${key}`) ?? label ?? key;
-    }
-    if (key) return lookup(`table.values.${key}`) ?? label ?? key;
-    return label || '—';
-  };
+  const resolveSliceLabel = (key?: string, label?: string) => wordSliceLabel(lookup, key, label);
 
   const renderFigure = async (figureId: string, widthPx: number): Promise<RenderedFigure | null> => {
     const fig = figureMap.get(figureId);
