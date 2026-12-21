@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import PptxGenJS from 'pptxgenjs';
 import { describe, expect, it } from 'vitest';
+import { getExportChartTheme } from '../../ui/chart/exportTheme';
 import { addOfficeChart, canShareChart, splitOfficeChart } from './deckCharts';
 import type { OfficeChart } from './exportPlan';
 import { REPORT_PALETTE } from './layoutTokens';
@@ -14,16 +15,18 @@ const line = (names: string[]): OfficeChart => ({
   })),
 });
 
-async function encode(parts: OfficeChart[]) {
+async function encode(parts: OfficeChart[], theme: 'light' | 'dark' = 'light') {
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
-  for (const part of parts) addOfficeChart(deck, deck.addSlide(), part, { x: 0.5, y: 1, w: 1184 / 96, h: 370 / 96 }, colors);
+  for (const part of parts) addOfficeChart(deck, deck.addSlide(), part, { x: 0.5, y: 1, w: 1184 / 96, h: 370 / 96 }, colors, theme);
   const blob = await deck.write({ outputType: 'blob', compression: true }) as Blob;
   const zip = Object.entries(unzipSync(new Uint8Array(await blob.arrayBuffer())));
+  const books = zip.filter(([k]) => k.endsWith('.xlsx')).map(([, v]) => unzipSync(v));
   return {
     charts: zip.filter(([k]) => /^ppt\/charts\/chart\d+\.xml$/.test(k)).map(([, v]) => strFromU8(v)),
     slides: zip.filter(([k]) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).map(([, v]) => strFromU8(v)),
-    books: zip.filter(([k]) => k.endsWith('.xlsx')).map(([, v]) => strFromU8(unzipSync(v)['xl/sharedStrings.xml'])),
+    books: books.map(b => strFromU8(b['xl/sharedStrings.xml'])),
+    sheets: books.map(b => strFromU8(b['xl/worksheets/sheet1.xml'])),
   };
 }
 
@@ -88,6 +91,64 @@ describe('native PowerPoint charts', () => {
     const { books, slides } = await encode(parts);
     expect(books[1]).toContain(id);
     expect(slides[1].replaceAll(/<[^>]+>/g, '')).toContain(id);
+  });
+
+  it('paints a one-point series, legend, axes and a wrapped caption on the dark master', async () => {
+    const ink = getExportChartTheme('dark');
+    const chart = line(['edge-1', 'edge-2']);
+    chart.data.forEach((s, i) => {
+      s.labels = ['2026-12-17 08:30:00.041'];
+      s.values = [i + 1];
+    });
+    const caption = 'edge\n' + 'request-bytes-'.repeat(13);
+    const { charts, slides } = await encode([chart, ...splitOfficeChart(bar([caption]))], 'dark');
+    const xml = charts[0].toUpperCase();
+    expect(charts[0]).toContain('<c:marker val="1"/>');
+    expect(charts[0].match(/<c:symbol val="circle"\/>/g)).toHaveLength(2);
+    expect(charts[0].match(/<c:size val="8"\/>/g)).toHaveLength(2);
+    for (const color of [ink.bg, ink.muted, ink.lineStrong, ink.gridLine ?? ink.line]) {
+      expect(xml).toContain(color.slice(1).toUpperCase());
+    }
+    expect(charts[0].match(/<c:legend>.*?<\/c:legend>/s)?.[0].toUpperCase()).toContain(ink.muted.slice(1).toUpperCase());
+    expect(slides[1].toUpperCase()).toContain(ink.text.slice(1).toUpperCase());
+    expect(charts[1].toUpperCase()).toContain(ink.text.slice(1).toUpperCase());
+  });
+
+  it('applies numeric formats only to labels and preserves each cached value and worksheet cell', async () => {
+    const values = [0.1 + 0.2, -12.3456789012345, 0];
+    const tiny = Array.from({ length: 13 }, (_, i) => (i - 7) * 1.23456789e-26);
+    const parts = splitOfficeChart(bar(tiny.map((_, i) => 'node-' + i), tiny));
+    const { charts, sheets } = await encode([{ ...bar(['a', 'b', 'c'], values), unit: '%' }, ...parts]);
+    expect(charts[0]).toContain('formatCode="0.0##;-0.0##;0"');
+    expect(charts[0]).not.toMatch(/formatCode="[^"]*%/);
+    for (const [i, sample] of [values, ...parts.map(p => p.data[0].values)].entries()) {
+      for (const n of sample) {
+        expect(charts[i]).toContain('<c:v>' + n + '</c:v>');
+        expect(sheets[i]).toContain('<v>' + n + '</v>');
+      }
+      if (i) {
+        expect(charts[i]).toContain('E+00');
+        expect(charts[i]).toContain('<c:min val="' + parts[0].axis!.min + '"');
+        expect(charts[i]).toContain('<c:majorUnit val="' + parts[0].axis!.step + '"');
+      }
+    }
+  });
+
+  it('preserves all timestamps while thinning long tick labels and isolating multiline legends', async () => {
+    const chart = line(['east', 'gateway\nwest', 'north']);
+    const times = Array.from({ length: 37 }, (_, i) => '2026-12-17 11:15:' + String(i).padStart(2, '0') + '.001');
+    chart.data.forEach((s, i) => {
+      s.labels = [...times];
+      s.values = times.map((_, j) => 1e12 + i + j);
+    });
+    const parts = splitOfficeChart(chart);
+    expect(parts.map(p => p.detailLabel)).toEqual([undefined, 'gateway\nwest', undefined]);
+    expect(canShareChart(chart)).toBe(false);
+    const { charts, books } = await encode(parts);
+    for (const [i, xml] of charts.entries()) {
+      expect(Number(xml.match(/<c:tickLblSkip val="(\d+)"/)?.[1])).toBeGreaterThanOrEqual(7);
+      for (const time of times) expect(books[i]).toContain('>' + time + '<');
+    }
   });
 
   it('keeps only complete readable charts in smaller slots and covers constant, negative and fractional ranges', () => {

@@ -3,6 +3,7 @@ import type { OfficeChart } from '../../exportPlan';
 import { officePreview } from '../../officePreview';
 import { escapeXml } from '../../../../lib/format';
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
+import { getExportChartTheme } from '../../../../ui/chart/exportTheme';
 import { formatUnitLabel } from '../../format';
 import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
@@ -222,7 +223,10 @@ export async function prerenderSnapshotCharts(
     language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
-    extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean; chart?: OfficeChart }[];
+    extraCharts?: {
+      key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean;
+      chart?: OfficeChart; deckTheme?: 'light' | 'dark'; colors?: readonly string[];
+    }[];
   },
 ): Promise<Map<string, PrerenderedChart>> {
   const map = new Map<string, PrerenderedChart>();
@@ -237,21 +241,16 @@ export async function prerenderSnapshotCharts(
       const size = opts.sizeForBlock?.(block) ?? { width: 880 };
       return { key: block.key, block, width: size.width, height: size.height, compact: undefined, chart: undefined };
     }),
-    ...extras.map(item => ({
-      key: item.key,
-      block: item.block,
-      width: item.width,
-      height: item.height,
-      compact: item.compact ?? true,
-      chart: item.chart,
-    })),
+    ...extras.map(item => ({ ...item, compact: item.compact ?? true })),
   ];
 
   const rendered = await Promise.all(
     tasks.map(async task => {
       if (task.chart && task.height) {
         const { chart, width, height, key } = task;
-        const svg = await officePreview(chart, width, height, brand.series).catch(() => '');
+        const colors = task.colors ?? (task.deckTheme === 'dark'
+          ? getExportChartTheme('dark').series.map(c => c.slice(1)) : brand.series);
+        const svg = await officePreview(chart, width, height, colors, task.deckTheme).catch(() => '');
         return { key, res: svg ? { kind: chart.kind, svg, width, height, visuals: [] } : null };
       }
       const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
