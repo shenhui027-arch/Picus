@@ -35,11 +35,12 @@ type snapshot struct {
 	files map[string]item
 	funcs map[string]item
 	// Exact signature and body, indexed once per package, including unexported helpers.
-	copies map[string]map[string]string
+	copies   map[string]map[string]string
+	closures []item
 }
 
 func newSnapshot() snapshot {
-	return snapshot{map[string]item{}, map[string]item{}, map[string]map[string]string{}}
+	return snapshot{files: map[string]item{}, funcs: map[string]item{}, copies: map[string]map[string]string{}}
 }
 
 var excluded = regexp.MustCompile(`(^|/)(vendor|node_modules|dist|tests?|testdata|__tests__|__generated__|generated)/|(_test|[.]test|[.]spec|[.]d|[._]gen|[._]generated|[.]pb)[.](go|tsx?)$`)
@@ -50,7 +51,7 @@ func source(name string) bool {
 		strings.HasPrefix(name, "web/") && (path.Ext(name) == ".ts" || path.Ext(name) == ".tsx")) && !excluded.MatchString(name)
 }
 
-func (s snapshot) add(name string, src []byte) error {
+func (s *snapshot) add(name string, src []byte) error {
 	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))
 	if generated.Match(src) {
 		return nil
@@ -64,6 +65,16 @@ func (s snapshot) add(name string, src []byte) error {
 		if ast.IsGenerated(file) {
 			return nil
 		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if fn, ok := node.(*ast.FuncLit); ok {
+				start := set.PositionFor(fn.Pos(), false).Line
+				n := set.PositionFor(fn.End(), false).Line - start + 1
+				if n > 300 {
+					s.closures = append(s.closures, item{at: fmt.Sprintf("%s:%d", name, start), lines: n})
+				}
+			}
+			return true
+		})
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -154,6 +165,31 @@ func compare(base, current snapshot) []string {
 	return warnings
 }
 
+// Check the entire tree, including code moved between files or packages.
+func (s snapshot) violations() []string {
+	var problems []string
+	limit := func(i item, max int) {
+		if i.lines > max {
+			problems = append(problems, fmt.Sprintf("%s  %d 行，限制 %d 行", i.at, i.lines, max))
+		}
+	}
+	for name, file := range s.files {
+		if path.Ext(name) == ".go" {
+			limit(file, 1000)
+		} else {
+			limit(file, 1500)
+		}
+	}
+	for _, fn := range s.funcs {
+		limit(fn, 300)
+	}
+	for _, fn := range s.closures {
+		limit(fn, 300)
+	}
+	slices.Sort(problems)
+	return problems
+}
+
 func check(in io.Reader) error {
 	reader := bufio.NewReader(in)
 	current, base := newSnapshot(), newSnapshot()
@@ -217,6 +253,9 @@ func check(in io.Reader) error {
 		fmt.Println(w)
 	}
 	fmt.Printf("quality 基线 %d 个源文件，当前 %d 个，%d 条提醒\n", len(base.files), len(current.files), len(warnings))
+	if problems := current.violations(); len(problems) > 0 {
+		return fmt.Errorf("源码超过规模上限\n%s", strings.Join(problems, "\n"))
+	}
 	return nil
 }
 

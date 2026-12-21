@@ -202,6 +202,43 @@ func startAlertSettlementWithWait(ctx context.Context, log *slog.Logger, settle 
 	}()
 }
 
+// platform holds the services shared by the read-only API and the modules built on top of it.
+type platform struct {
+	cfg     config.Config
+	log     *slog.Logger
+	pool    *pgxpool.Pool
+	serving bool
+	siteNow func() time.Time
+
+	catalog            *catalogedit.Service
+	auth               *auth.Service
+	queue              *jobs.Queue
+	incidents          *incidents.Service
+	notify             *notify.Service
+	telemetry          *telemetry.Module
+	sources            *datasources.Service
+	amClient           *alertmanager.Client
+	amConfig           *amconfig.Service
+	silences           *silences.Module
+	alertPusher        *alertpush.Module
+	alertRules         *alertrules.Service
+	devices            *devices.Module
+	knowledge          *knowledge.Module
+	kube               *kube.Module
+	topology           *topology.Module
+	instrument         *instrument.Module
+	actions            *actions.Module
+	managed            *managed.Module
+	queueManagedChange func(kind, actor string)
+	inspections        *inspections.Module
+	pages              *pages.Service
+	changes            *changes.Module
+	terminal           *terminal.Module
+	accounts           *accounts.Module
+	restarts           *restarts.Module
+	hostsec            *hostsec.Module
+}
+
 func run(path string) error {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -231,9 +268,9 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	serving := false
+	p := &platform{cfg: cfg, log: log, pool: pool}
 	defer func() {
-		if !serving {
+		if !p.serving {
 			pool.Close()
 		}
 	}()
@@ -241,16 +278,16 @@ func run(path string) error {
 		return err
 	}
 
-	catalogModule := catalogedit.New(pool, cfg.Catalog.Dir, log)
+	p.catalog = catalogedit.New(pool, cfg.Catalog.Dir, log)
 	loadCatalog := func(d catalog.Domain) {
 		rebuilt := 0
 		if d.Key != nil {
-			count, err := catalogModule.Heal(ctx, d.Dir)
+			count, err := p.catalog.Heal(ctx, d.Dir)
 			rebuilt = count
 			if err != nil {
 				log.Warn("catalog self-heal failed", "category", d.Dir, "error", err)
 			}
-			if _, err := catalogModule.Scan(ctx, d.Dir); err != nil {
+			if _, err := p.catalog.Scan(ctx, d.Dir); err != nil {
 				log.Warn("catalog scan failed", "category", d.Dir, "error", err)
 			}
 		}
@@ -274,11 +311,11 @@ func run(path string) error {
 	}
 	log.Info("redaction rules", "rules", redact.Default().Rules())
 
-	authService := auth.NewService(pool)
-	if err := authService.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
+	p.auth = auth.NewService(pool)
+	if err := p.auth.Bootstrap(ctx, cfg.Security.InitialAdminPassword); err != nil {
 		return err
 	}
-	if inUse, err := authService.InitialPasswordInUse(ctx); err != nil {
+	if inUse, err := p.auth.InitialPasswordInUse(ctx); err != nil {
 		return err
 	} else if inUse {
 		log.Warn("an active account still uses the initial password; change it before exposing the console")
@@ -295,107 +332,107 @@ func run(path string) error {
 	}
 	// Modules add their background workers to the queue before it starts, so everything that
 	// queues work is built first.
-	queue := jobs.New(pool, log)
-	incidentService := incidents.New(pool, authService, cfg, log)
-	notifyService := notify.New(pool, authService, secretBox, queue, cfg, log)
-	notifyService.Watch(incidentService)
-	notifyService.CheckCredentials(ctx)
-	telemetryModule := telemetry.New(cfg, log)
-	telemetryModule.UseAudit(authService)
-	sources := datasources.New(pool, secretBox, cfg, log)
-	if err := sources.Load(ctx); err != nil {
+	p.queue = jobs.New(pool, log)
+	p.incidents = incidents.New(pool, p.auth, cfg, log)
+	p.notify = notify.New(pool, p.auth, secretBox, p.queue, cfg, log)
+	p.notify.Watch(p.incidents)
+	p.notify.CheckCredentials(ctx)
+	p.telemetry = telemetry.New(cfg, log)
+	p.telemetry.UseAudit(p.auth)
+	p.sources = datasources.New(pool, secretBox, cfg, log)
+	if err := p.sources.Load(ctx); err != nil {
 		return err
 	}
-	amClient := alertmanager.New(sources, cfg.Alerting.Peers)
-	amConfigModule := amconfig.NewService(pool, secretBox, amClient, notifyService, catalogModule, cfg, log)
-	alertpolicy.UsePublisher(amConfigModule.Publish)
-	resume := amConfigModule.Hold()
+	p.amClient = alertmanager.New(p.sources, cfg.Alerting.Peers)
+	p.amConfig = amconfig.NewService(pool, secretBox, p.amClient, p.notify, p.catalog, cfg, log)
+	alertpolicy.UsePublisher(p.amConfig.Publish)
+	resume := p.amConfig.Hold()
 	for _, dir := range alertPolicyDirs {
 		if d, ok := catalog.Lookup(dir); ok {
 			loadCatalog(d)
 		}
 	}
 	// An import a stopped process left half done is undone before anyone can edit.
-	if err := amConfigModule.RecoverImports(ctx); err != nil {
+	if err := p.amConfig.RecoverImports(ctx); err != nil {
 		log.Warn("finish interrupted Alertmanager imports", "error", err)
 	}
 	resume()
-	silencesModule := silences.New(pool, amClient, log)
-	silencesModule.OnChange(incidentService.RequestSuppressionRefresh)
-	alertPusher := alertpush.New(pool, amClient, incidentService, cfg.Alerting, cfg.Server.PublicURL, log)
-	incidentService.UseAlertmanager(amClient.Configured, alertPusher.Kick)
-	telemetryModule.UseSources(sources)
-	incidentService.UseAlertRules(telemetryModule)
-	telemetryModule.EnableCatalogTry()
-	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, amClient, cfg, log)
-	alertRulesModule.UseSources(sources)
+	p.silences = silences.New(pool, p.amClient, log)
+	p.silences.OnChange(p.incidents.RequestSuppressionRefresh)
+	p.alertPusher = alertpush.New(pool, p.amClient, p.incidents, cfg.Alerting, cfg.Server.PublicURL, log)
+	p.incidents.UseAlertmanager(p.amClient.Configured, p.alertPusher.Kick)
+	p.telemetry.UseSources(p.sources)
+	p.incidents.UseAlertRules(p.telemetry)
+	p.telemetry.EnableCatalogTry()
+	p.alertRules = alertrules.New(pool, p.telemetry, p.incidents, p.amClient, cfg, log)
+	p.alertRules.UseSources(p.sources)
 	// Healing alert rules also publishes them, so start it after wiring the Prometheus source.
 	if d, ok := catalog.Lookup(alertrules.Dir); ok {
 		loadCatalog(d)
 	}
-	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log, version)
-	telemetryModule.UseDevices(devicesModule)
-	sources.OnChange(telemetryModule.ProbeSoon)
-	knowledgeModule := knowledge.New(pool, authService, cfg, log)
-	knowledgeModule.UseVersion(version)
-	knowledgeModule.StartRepoSync(ctx, secretBox)
-	kubeModule := kube.New(pool, secretBox, devicesModule, log)
-	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
-	telemetryModule.UseLiveness(topologyModule.ServiceLiveness)
-	telemetryModule.UseServiceNodes(topologyModule.ServiceNodeIDs)
-	devicesModule.OnRemove(topologyModule.ForgetDevice)
-	devicesModule.OnMerge(topologyModule.MergeDevice)
-	topologyModule.UseKube(kubeModule)
-	incidentService.UseTopology(topologyModule)
-	telemetryModule.SetSockets(topologyModule)
-	instrumentModule := instrument.New(&cfg, devicesModule, topologyModule)
-	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
-	actionsModule.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
+	p.devices = devices.New(pool, p.queue, p.auth, cfg.EdgeDir, cfg.Server.PublicURL, edgeImage(cfg), log, version)
+	p.telemetry.UseDevices(p.devices)
+	p.sources.OnChange(p.telemetry.ProbeSoon)
+	p.knowledge = knowledge.New(pool, p.auth, cfg, log)
+	p.knowledge.UseVersion(version)
+	p.knowledge.StartRepoSync(ctx, secretBox)
+	p.kube = kube.New(pool, secretBox, p.devices, log)
+	p.topology = topology.New(pool, p.auth, secretBox, p.devices, p.telemetry, p.incidents, cfg, log)
+	p.telemetry.UseLiveness(p.topology.ServiceLiveness)
+	p.telemetry.UseServiceNodes(p.topology.ServiceNodeIDs)
+	p.devices.OnRemove(p.topology.ForgetDevice)
+	p.devices.OnMerge(p.topology.MergeDevice)
+	p.topology.UseKube(p.kube)
+	p.incidents.UseTopology(p.topology)
+	p.telemetry.SetSockets(p.topology)
+	p.instrument = instrument.New(&p.cfg, p.devices, p.topology)
+	p.actions = actions.New(pool, p.queue, p.devices, p.incidents, log)
+	p.actions.AllowSelfApproval(cfg.Approval.AllowSelfApproval)
 	// Catalog edits activate a tentative value before commit. Read only after all policy edits settle.
 	managedAlertmanagerContent := func(ctx context.Context) ([]byte, error) {
 		for _, dir := range alertPolicyDirs {
 			unlock := catalog.Lock(dir)
 			defer unlock()
 		}
-		return amConfigModule.ManagedContent(ctx)
+		return p.amConfig.ManagedContent(ctx)
 	}
-	managedModule := managed.New(pool, queue, secretBox, devicesModule, actionsModule.SelfApprovalAllowed, map[string]managed.Source{
-		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: amConfigModule.ManagedReady, ContentFunc: managedAlertmanagerContent},
-		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: alertRulesModule.ManagedReady, ContentFunc: alertRulesModule.ManagedContent},
+	p.managed = managed.New(pool, p.queue, secretBox, p.devices, p.actions.SelfApprovalAllowed, map[string]managed.Source{
+		managed.KindAlertmanager:    managed.SourceFuncs{ReadyFunc: p.amConfig.ManagedReady, ContentFunc: managedAlertmanagerContent},
+		managed.KindPrometheusRules: managed.SourceFuncs{ReadyFunc: p.alertRules.ManagedReady, ContentFunc: p.alertRules.ManagedContent},
 	}, log)
-	actionsModule.UseManagedDecisions(managedModule.DecideApproval)
-	queueManagedChange := func(kind, actor string) {
+	p.actions.UseManagedDecisions(p.managed.DecideApproval)
+	p.queueManagedChange = func(kind, actor string) {
 		go func() {
 			changeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			if err := managedModule.Changed(changeCtx, kind, actor); err != nil {
+			if err := p.managed.Changed(changeCtx, kind, actor); err != nil {
 				log.Warn("queue managed reconciliation", "kind", kind, "error", err)
 			}
 		}()
 	}
 	// UI edits and imports enqueue in their database transactions; file reloads notify here.
-	amConfigModule.OnChange(func(actor string) { queueManagedChange(managed.KindAlertmanager, actor) })
+	p.amConfig.OnChange(func(actor string) { p.queueManagedChange(managed.KindAlertmanager, actor) })
 	for _, dir := range alertPolicyDirs {
 		catalog.OnActivate(dir, func(a catalog.Activation) {
 			if a.Actor == "" {
-				amConfigModule.Changed(a.Actor)
+				p.amConfig.Changed(a.Actor)
 			}
 		})
 	}
 	catalog.OnActivate(alertrules.Dir, func(a catalog.Activation) {
 		if a.Actor == "" {
-			queueManagedChange(managed.KindPrometheusRules, a.Actor)
+			p.queueManagedChange(managed.KindPrometheusRules, a.Actor)
 		}
 	})
-	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
-	pagesModule := pages.New(pool, log, cfg.Pages.RetentionDays, cfg.Pages.MaxVersions)
-	inspectionsModule.SetPages(pagesModule)
-	inspectionsModule.SetPageLanguage(cfg.Server.ReportLanguage)
+	p.inspections = inspections.New(pool, p.queue, p.devices, p.incidents, log)
+	p.pages = pages.New(pool, log, cfg.Pages.RetentionDays, cfg.Pages.MaxVersions)
+	p.inspections.SetPages(p.pages)
+	p.inspections.SetPageLanguage(cfg.Server.ReportLanguage)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
-	changesModule := changes.New(pool, changes.Options{RetentionDays: cfg.Changes.RetentionDays})
-	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
+	p.changes = changes.New(pool, changes.Options{RetentionDays: cfg.Changes.RetentionDays})
+	p.terminal = terminal.New(pool, p.queue, p.actions, p.devices, p.auth, terminal.Options{
 		IdleTimeout: cfg.Terminal.IdleTimeout, RecordingMaxBytes: int64(cfg.Terminal.RecordingMaxMB) << 20,
-		RecordingRetention: time.Duration(cfg.Terminal.RecordingRetentionDays) * 24 * time.Hour}, log, changesModule)
+		RecordingRetention: time.Duration(cfg.Terminal.RecordingRetentionDays) * 24 * time.Hour}, log, p.changes)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
@@ -404,35 +441,42 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	siteNow := func() time.Time { return time.Now().In(siteZone) }
-	accountsModule := accounts.New(authService, log)
-	accountsModule.SetStatsLocation(siteZone)
-	actionsModule.SetStatsLocation(siteZone)
-	inspectionsModule.SetStatsLocation(siteZone)
-	pagesModule.SetLocation(siteZone)
-	telemetryModule.SetLocation(siteZone)
+	p.siteNow = func() time.Time { return time.Now().In(siteZone) }
+	p.accounts = accounts.New(p.auth, log)
+	p.accounts.SetStatsLocation(siteZone)
+	p.actions.SetStatsLocation(siteZone)
+	p.inspections.SetStatsLocation(siteZone)
+	p.pages.SetLocation(siteZone)
+	p.telemetry.SetLocation(siteZone)
 	// Restart records, pulled from the Edges and the clusters; an abnormal restart opens an incident.
-	restartsModule := restarts.New(pool, devicesModule, topologyModule, incidentService,
+	p.restarts = restarts.New(pool, p.devices, p.topology, p.incidents,
 		restarts.Options{Config: cfg.Restarts, Location: siteZone, Interval: restarts.DefaultInterval}, log)
-	restartsModule.UseKube(kubeModule)
-	hostsecModule := hostsec.New(pool, queue, devicesModule, incidentService, topologyModule,
+	p.restarts.UseKube(p.kube)
+	p.hostsec = hostsec.New(pool, p.queue, p.devices, p.incidents, p.topology,
 		hostsec.Options{Config: cfg.HostSecurity}, log)
-	hostsecModule.SetStatsLocation(siteZone)
+	p.hostsec.SetStatsLocation(siteZone)
 	readAPI := httpapi.ReadOnly(
-		telemetryModule,
-		devicesModule,
-		incidentService,
-		knowledgeModule,
-		kubeModule,
-		restartsModule,
-		hostsecModule,
+		p.telemetry,
+		p.devices,
+		p.incidents,
+		p.knowledge,
+		p.kube,
+		p.restarts,
+		p.hostsec,
 	)
 	// A query that found nothing wrong reaches the model as one sentence; the detail stays with the step.
-	builtinTools := agenttools.BuiltinWith(readAPI, topologyModule, siteNow, agenttools.Verdicts{
+	builtinTools := agenttools.BuiltinWith(readAPI, p.topology, p.siteNow, agenttools.Verdicts{
 		Off: !cfg.Agent.Verdicts.Enabled, MetricDeviation: float64(cfg.Agent.Verdicts.MetricDeviationPercent) / 100,
 		LogWarnLines: int64(cfg.Agent.Verdicts.LogWarnLines), TraceErrors: cfg.Agent.Verdicts.TraceErrors})
+	return p.start(ctx, stop, secretBox, siteZone, readAPI, builtinTools)
+}
+
+// start wires the agent and workflow modules before the job queue can dispatch work.
+func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox *secrets.Box, siteZone *time.Location,
+	readAPI http.Handler, builtinTools []agent.Tool) error {
+	cfg, log, pool := p.cfg, p.log, p.pool
 	skillsModule := skills.New(pool, log, skills.Options{
-		Dirs: skillDirs(cfg), Tools: agenttools.SkillToolNames(builtinTools), Hosts: devicesModule,
+		Dirs: skillDirs(cfg), Tools: agenttools.SkillToolNames(builtinTools), Hosts: p.devices,
 		ToolsEnabled: cfg.Skills.Tools.Enabled, MaxToolCalls: cfg.Skills.Tools.MaxCallsPerRun,
 		DisableDiagnostic: !cfg.Skills.Tools.Diagnostic,
 	})
@@ -446,18 +490,18 @@ func run(path string) error {
 		SerialReads: !cfg.Agent.MCPConcurrentReads,
 	}, log)
 	mcpModule.SetStatsLocation(siteZone)
-	mcpModule.UseApprovals(actionsModule)
-	actionsModule.UseMCP(mcpModule)
-	authService.OnUserDisabled(mcp.RevokeTokensOf)
-	authService.OnUserDisabled(actions.WithdrawRequestsOf)
-	authService.OnAdminRevoked(workflows.DisableEnabledBy)
-	authService.OnUserDisabled(imbot.DisableBindingsOf)
+	mcpModule.UseApprovals(p.actions)
+	p.actions.UseMCP(mcpModule)
+	p.auth.OnUserDisabled(mcp.RevokeTokensOf)
+	p.auth.OnUserDisabled(actions.WithdrawRequestsOf)
+	p.auth.OnAdminRevoked(workflows.DisableEnabledBy)
+	p.auth.OnUserDisabled(imbot.DisableBindingsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
-	llmService := llm.New(pool, authService, secretBox, log)
+	llmService := llm.New(pool, p.auth, secretBox, log)
 	for _, purpose := range []string{llm.PurposeChat, llm.PurposeInvestigation} {
 		enabled, err := llmService.HasDefault(ctx, pool, purpose)
 		if err != nil {
@@ -467,71 +511,71 @@ func run(path string) error {
 		log.Info("default model configuration (connectivity not tested)", "purpose", purpose, "enabled", enabled)
 	}
 	// Change records distilled into skill drafts; drafts share the terminal purge job.
-	changeSkillModule := changeskill.New(pool, changesModule, llmService, skillsModule,
+	changeSkillModule := changeskill.New(pool, p.changes, llmService, skillsModule,
 		changeskill.Options{DraftRetentionDays: cfg.Changes.DraftRetentionDays})
-	changesModule.AlsoPurge(changeSkillModule.Purge)
+	p.changes.AlsoPurge(changeSkillModule.Purge)
 	// Published change skills run step by step through the approvals center and the Edges' change actions.
-	changeRunModule := changerun.New(pool, queue, devicesModule, actionsModule, log, changerun.Options{
+	changeRunModule := changerun.New(pool, p.queue, p.devices, p.actions, log, changerun.Options{
 		AuditRetentionDays: cfg.Changes.AuditRetentionDays, BackupRetentionDays: cfg.Changes.BackupRetentionDays})
-	knowledgeModule.UseEmbeddings(llmService, queue, cfg.Knowledge.Embedding)
-	knowledgeModule.DetectVector(ctx)
-	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
+	p.knowledge.UseEmbeddings(llmService, p.queue, cfg.Knowledge.Embedding)
+	p.knowledge.DetectVector(ctx)
+	llmService.SetEmbeddingHooks(p.knowledge.VectorGuard, p.knowledge.WakeIndexer)
 	agentEngine := agent.New(pool, log)
-	retention.Register(queue, pool, log, cfg.Retention, incidentService, changeRunModule, agentEngine)
-	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
+	retention.Register(p.queue, pool, log, cfg.Retention, p.incidents, changeRunModule, agentEngine)
+	agentEngine.SetClock(p.siteNow) // the prompts tell the model the time in the zone of the site
 	// Credentials in tool results, action output and page context are masked by the process default,
 	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
 	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
-	assistantModule.UseMetrics(telemetryModule)
-	assistantModule.UsePages(pagesModule)
+	assistantModule.UseMetrics(p.telemetry)
+	assistantModule.UsePages(p.pages)
 	siteNotesModule := sitenotes.New(pool, log)
 	assistantModule.SetSiteNotes(siteNotesModule.Section)
-	authService.OnPasswordReset(terminalModule.VoidWindowsOf)
-	authService.OnPasswordReset(assistantModule.StopRepliesOf)
+	p.auth.OnPasswordReset(p.terminal.VoidWindowsOf)
+	p.auth.OnPasswordReset(assistantModule.StopRepliesOf)
 	assistantModule.SetLanguage(cfg.Server.ReportLanguage)
-	wireTrace(knowledgeModule, assistantModule)
+	wireTrace(p.knowledge, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
-	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,
+	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: p.auth, Incidents: p.incidents, Approvals: p.actions,
 		Assistant: assistantModule, PublicURL: cfg.Server.PublicURL, AllowHTTP: cfg.Features.IMBotAllowHTTP}, log)
 	imbotModule.SetLocation(siteZone)
-	notifyService.UseBot(imbotModule)
-	notifyService.UsePageReader(pagesModule.NotificationPage)
-	pagesModule.UseSubscriptions(notifyService)
-	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
+	p.notify.UseBot(imbotModule)
+	p.notify.UsePageReader(p.pages.NotificationPage)
+	p.pages.UseSubscriptions(p.notify)
+	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, p.queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
-	investigateModule.SetAlertRules(telemetryModule)
-	investigateModule.SetTransportCheck(topologyModule.TCPSampleTargets, topologyModule.TCPSampleHistory, skillsModule.RunBuiltinScript)
-	investigateModule.SetContainerTransportCheck(topologyModule.TCPContainerSnapshot)
-	investigateModule.SetPages(pagesModule)
-	investigateModule.SetPageVisualSources(topologyModule.ReportSubgraph, sources)
-	pagesModule.RegisterMaintenance(ctx, queue, investigateModule.BackfillPages, inspectionsModule.BackfillPages)
+	investigateModule.SetAlertRules(p.telemetry)
+	investigateModule.SetTransportCheck(p.topology.TCPSampleTargets, p.topology.TCPSampleHistory, skillsModule.RunBuiltinScript)
+	investigateModule.SetContainerTransportCheck(p.topology.TCPContainerSnapshot)
+	investigateModule.SetPages(p.pages)
+	investigateModule.SetPageVisualSources(p.topology.ReportSubgraph, p.sources)
+	p.pages.RegisterMaintenance(ctx, p.queue, investigateModule.BackfillPages, p.inspections.BackfillPages)
 	investigateModule.SetLanguage(cfg.Server.ReportLanguage)
 	investigateModule.SetRetention(time.Duration(cfg.Investigation.ProcessRetentionDays) * 24 * time.Hour)
 	investigateModule.SetModelRetries(cfg.Investigation.ModelRetries, cfg.Investigation.ModelRetryBackoff)
-	investigateModule.SetChangeHistory(agenttools.RecentChanges(topologyModule, cfg.Fusion.Hops, agenttools.ChangeReaders{
-		Runs: changeRunModule.InvestigationChanges, Records: changesModule.InvestigationChanges,
-		Sessions: terminalModule.InvestigationChanges, Deliveries: managedModule.InvestigationChanges,
-		Actions: actionsModule.InvestigationChanges,
+	investigateModule.SetChangeHistory(agenttools.RecentChanges(p.topology, cfg.Fusion.Hops, agenttools.ChangeReaders{
+		Runs: changeRunModule.InvestigationChanges, Records: p.changes.InvestigationChanges,
+		Sessions: p.terminal.InvestigationChanges, Deliveries: p.managed.InvestigationChanges,
+		Actions: p.actions.InvestigationChanges,
 	}), cfg.Investigation.ChangeLookback)
 	investigateModule.SetReportRejections(cfg.Investigation.MaxReportRejections)
 	investigateModule.SetTokenBudget(cfg.Investigation.TokenBudget)
 	investigateModule.SetSiteNotes(siteNotesModule.Section)
-	investigateModule.SetCaseStore(knowledgeModule)
+	investigateModule.SetCaseStore(p.knowledge)
 	// People's word on replies and reports: corrections of reports become cases, of replies site note candidates.
-	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: knowledgeModule, Notes: siteNotesModule}, log)
+	feedbackModule := feedback.New(pool, feedback.Deps{Conversations: assistantModule, Reports: investigateModule, Cases: p.knowledge, Notes: siteNotesModule}, log)
 	investigateModule.SetGrouping(cfg.Investigation.ConvergenceWait, cfg.Investigation.ConvergenceWaitP1)
 	investigateModule.SetImpactObjects(cfg.Investigation.ImpactObjects)
 	investigateModule.SetImpactSeverity(cfg.Investigation.ImpactSeverity)
 	investigateModule.SetPersistAfter(cfg.Investigation.PersistAfter)
-	investigateModule.Watch(incidentService)
-	investigateModule.OnConcluded(notifyService.Conclusion)
+	investigateModule.Watch(p.incidents)
+	investigateModule.OnConcluded(p.notify.Conclusion)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
 			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
-		tools := conversationActionTools(actionsModule, origin)
+		tools := conversationActionTools(p.actions, origin)
 		write, err := mcpModule.WriteTools(ctx, origin, ask)
 		if err != nil {
 			log.Warn("load mcp write tools", "conversation", conversationID, "error", err)
@@ -540,25 +584,25 @@ func run(path string) error {
 		}
 		return tools
 	})
-	wireActionResults(actionsModule, assistantModule, log)
+	wireActionResults(p.actions, assistantModule, log)
 	investigateModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginInvestigation, ID: reportID, OnBehalfOf: requestedBy}
-		return []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(actionsModule, origin, incidentID)}
+		return []agent.Tool{agenttools.ProposeAction(p.actions, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(p.actions, origin, incidentID)}
 	})
-	investigateModule.SetActionReader(actionsModule)
-	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: pagesModule, Timezone: siteZone.String()}, log)
+	investigateModule.SetActionReader(p.actions)
+	workflowsModule := workflows.New(pool, p.queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: p.actions, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: p.notify, Incidents: p.incidents, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: p.pages, Timezone: siteZone.String()}, log)
 	workflowsModule.SetStatsLocation(siteZone)
 	defer func() {
-		if serving {
+		if p.serving {
 			return
 		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		workflowsModule.Stop(stopCtx)
 	}()
-	postmortemModule := postmortem.New(pool, postmortem.Deps{Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule, Workflows: workflowsModule,
-		Topology: topologyModule, Knowledge: knowledgeModule, Models: llmService, Location: siteZone}, log)
-	postmortemModule.SetPages(pagesModule, cfg.Server.ReportLanguage)
+	postmortemModule := postmortem.New(pool, postmortem.Deps{Incidents: p.incidents, Investigations: investigateModule, Actions: p.actions, Workflows: workflowsModule,
+		Topology: p.topology, Knowledge: p.knowledge, Models: llmService, Location: siteZone}, log)
+	postmortemModule.SetPages(p.pages, cfg.Server.ReportLanguage)
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -566,21 +610,21 @@ func run(path string) error {
 	if err := assistantModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
-	if err := terminalModule.MarkInterrupted(ctx); err != nil {
+	if err := p.terminal.MarkInterrupted(ctx); err != nil {
 		return err
 	}
 
 	// The shutdown path pauses dispatch without cancelling attempts in flight.
-	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
+	if err := p.queue.Start(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer func() {
-		if serving {
+		if p.serving {
 			return
 		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		if err := queue.Stop(stopCtx); err != nil {
+		if err := p.queue.Stop(stopCtx); err != nil {
 			log.Error("stop job queue", "error", err)
 		}
 	}()
@@ -597,22 +641,22 @@ func run(path string) error {
 	}
 
 	homeModule := home.New(home.Deps{
-		VisibleReports: pagesModule.VisibleCount,
-		Devices:        devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
-		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
-		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
-		Assistant: assistantModule, Security: hostsecModule, SkillCount: skillsModule.Count, Pool: pool,
+		VisibleReports: p.pages.VisibleCount,
+		Devices:        p.devices, Kube: p.kube, Topology: p.topology, Telemetry: p.telemetry,
+		Sources: p.sources, Incidents: p.incidents, Investigations: investigateModule, Actions: p.actions,
+		Workflows: workflowsModule, Inspections: p.inspections, Terminal: p.terminal, Audit: p.auth,
+		Assistant: assistantModule, Security: p.hostsec, SkillCount: skillsModule.Count, Pool: pool,
 	}, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
-		telemetryModule,
-		devicesModule,
-		incidentService,
-		silencesModule,
-		amConfigModule,
-		managedModule,
-		notifyService,
-		knowledgeModule,
+		p.telemetry,
+		p.devices,
+		p.incidents,
+		p.silences,
+		p.amConfig,
+		p.managed,
+		p.notify,
+		p.knowledge,
 		llmService,
 		assistantModule,
 		skillsModule,
@@ -620,35 +664,40 @@ func run(path string) error {
 		investigateModule,
 		siteNotesModule,
 		feedbackModule,
-		topologyModule,
-		instrumentModule,
-		sources,
-		accountsModule,
-		actionsModule,
-		inspectionsModule,
-		pagesModule,
+		p.topology,
+		p.instrument,
+		p.sources,
+		p.accounts,
+		p.actions,
+		p.inspections,
+		p.pages,
 		workflowsModule,
-		kubeModule,
+		p.kube,
 		imbotModule,
-		terminalModule,
-		changesModule,
+		p.terminal,
+		p.changes,
 		changeSkillModule,
 		changeRunModule,
 		postmortemModule,
 		homeModule,
-		assets.New(topologyModule, incidentService, homeModule, log),
-		alertRulesModule,
-		catalogModule,
-		restartsModule,
-		hostsecModule,
+		assets.New(p.topology, p.incidents, homeModule, log),
+		p.alertRules,
+		p.catalog,
+		p.restarts,
+		p.hostsec,
 	}
+	return p.serve(ctx, stop, skillsModule, modules)
+}
+
+func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsModule *skills.Module, modules []httpapi.Module) error {
+	cfg, log, pool := p.cfg, p.log, p.pool
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal and is cancelled
 	// after HTTP drains or reaches its own deadline.
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping, modules...),
+		Handler:           httpapi.New(p.auth, cfg, version, web.Console(), log, pool.Ping, modules...),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
@@ -656,7 +705,7 @@ func run(path string) error {
 	if err != nil {
 		return err
 	}
-	devicesModule.Listening()
+	p.devices.Listening()
 	var bg sync.WaitGroup
 	bgGo := func(fn func()) {
 		bg.Add(1)
@@ -665,23 +714,23 @@ func run(path string) error {
 			fn()
 		}()
 	}
-	bgGo(func() { telemetryModule.StartCapabilityProbe(ctx) })
+	bgGo(func() { p.telemetry.StartCapabilityProbe(ctx) })
 	bgGo(func() { skillsModule.Watch(ctx, cfg.Skills.RescanInterval) })
 	bgGo(func() {
-		alertRulesModule.WatchShadowIsolation(ctx, time.Minute, func() {
-			queueManagedChange(managed.KindPrometheusRules, "system")
+		p.alertRules.WatchShadowIsolation(ctx, time.Minute, func() {
+			p.queueManagedChange(managed.KindPrometheusRules, "system")
 		})
 	})
 	bgGo(func() {
-		if err := incidentService.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {
+		if err := p.incidents.RefreshLegacyPrimaryReasons(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("refresh legacy fault group primary reasons", "error", err)
 		}
 	})
-	startAlertSettlementWithWait(ctx, log, incidentService.SettleCycles, &bg)
-	bgGo(func() { alertPusher.Run(ctx) })
+	startAlertSettlementWithWait(ctx, log, p.incidents.SettleCycles, &bg)
+	bgGo(func() { p.alertPusher.Run(ctx) })
 	// A data source that stays unreachable opens an incident: investigations cannot read it meanwhile.
-	bgGo(func() { sourcewatch.New(pool, sources, incidentService, log).Run(ctx) })
-	bgGo(func() { incidentService.Reconcile(ctx, amClient.ActiveFingerprints) })
+	bgGo(func() { sourcewatch.New(pool, p.sources, p.incidents, log).Run(ctx) })
+	bgGo(func() { p.incidents.Reconcile(ctx, p.amClient.ActiveFingerprints) })
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.Server.SiteName)
@@ -695,10 +744,10 @@ func run(path string) error {
 	case <-ctx.Done():
 	}
 	stop()
-	serving = true
+	p.serving = true
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	return errors.Join(serveErr, shutdownServerWithWait(shutdownCtx, httpDrainTimeout, server, cancelServe, queue.Stop, modules, pool.Close, bg.Wait))
+	return errors.Join(serveErr, shutdownServerWithWait(shutdownCtx, httpDrainTimeout, server, cancelServe, p.queue.Stop, modules, pool.Close, bg.Wait))
 }
 
 func shutdownServer(ctx context.Context, drainTimeout time.Duration, server *http.Server, cancelServe context.CancelFunc,

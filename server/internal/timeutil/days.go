@@ -26,3 +26,15 @@ func DayBuckets(now time.Time, loc *time.Location, days int) (idx []int32, start
 	}
 	return idx, starts, ends, labels
 }
+
+// ParseStatsDays accepts the shared 14/30-day dashboard windows, defaulting to 14.
+func ParseStatsDays(raw string) (int, bool) {
+	switch raw {
+	case "", "14":
+		return 14, true
+	case "30":
+		return 30, true
+	default:
+		return 0, false
+	}
+}

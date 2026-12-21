@@ -54,3 +54,23 @@ func TestQualityChanges(t *testing.T) {
 		t.Fatal("syntax errors must fail the check")
 	}
 }
+
+func TestQualityLimits(t *testing.T) {
+	s := newSnapshot()
+	for name, src := range map[string]string{
+		"web/ok.tsx":      strings.Repeat("// line\n", 1500),
+		"web/large.ts":    strings.Repeat("// line\n", 1501),
+		"server/ok.go":    "package a\n" + strings.Repeat("// line\n", 999),
+		"server/large.go": "package a\n" + strings.Repeat("// line\n", 1000),
+		"server/f.go":     "package a\nfunc f() {\n" + strings.Repeat("println()\n", 299) + "}\n",
+		"server/c.go":     "package a\nvar c = func() {\n" + strings.Repeat("println()\n", 299) + "}\n",
+	} {
+		if err := s.add(name, []byte(src)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.violations()
+	if len(got) != 4 || strings.Contains(strings.Join(got, "\n"), "/ok.") {
+		t.Fatalf("unexpected size violations: %v", got)
+	}
+}

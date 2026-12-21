@@ -44,17 +44,6 @@ type statsResponse struct {
 
 const maxRecentWorkflowRuns = 12
 
-func parseStatsDays(raw string) (int, bool) {
-	switch raw {
-	case "", "14":
-		return 14, true
-	case "30":
-		return 30, true
-	default:
-		return 0, false
-	}
-}
-
 // groupRecentWorkflowRuns takes rows ordered newest-first per workflow and returns oldest-first slices capped at limit.
 func groupRecentWorkflowRuns(rows []struct {
 	workflowID int64
@@ -80,7 +69,7 @@ func groupRecentWorkflowRuns(rows []struct {
 }
 
 func (m *Module) statsHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	days, ok := parseStatsDays(r.URL.Query().Get("days"))
+	days, ok := timeutil.ParseStatsDays(r.URL.Query().Get("days"))
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "workflows.bad_query", "days 参数只能是 14 或 30")
 		return

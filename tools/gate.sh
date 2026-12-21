@@ -76,10 +76,10 @@ check_migration_versions() {
 }
 step server/migrations check_migration_versions
 step server/test-db start_test_db
-# Findings are advisory. A broken checker is a gate failure like any other.
+# Size limits apply to the whole tree. Smaller changes remain advisory.
 # shellcheck source=tools/quality.sh
 . tools/quality.sh
-step quality quality_check go_in_docker 'cd /repo && go run tools/quality.go' -i
+step quality quality_check go_in_docker 'cd /repo && go test tools/quality.go tools/quality_test.go </dev/null && go run tools/quality.go' -i
 step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
 step server/vet go_in_docker 'go vet ./...'
 # One package at a time: they share the test database.

@@ -228,62 +228,7 @@ func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Locatio
 
 	eg, gctx := errgroup.WithContext(ctx)
 	eg.Go(func() error {
-		// Totals & rates
-		err := m.pool.QueryRow(gctx, `
-			WITH rep AS (
-			  SELECT ir.status, ir.duration_ms, ir.tool_calls, ir.rca_agreement,
-			         ar.status AS run_status, ar.steps, ar.input_tokens, ar.output_tokens
-			    FROM investigation_reports ir
-			    LEFT JOIN agent_runs ar ON ar.id = ir.run_id
-			   WHERE ir.created_at >= $1 AND ir.created_at < $2
-			),
-			fb AS (
-			  SELECT count(*) FILTER (WHERE useful) AS useful,
-			         count(*) FILTER (WHERE NOT useful) AS not_useful
-			    FROM ai_feedback
-			   WHERE created_at >= $1 AND created_at < $2
-			),
-			notes AS (
-			  SELECT count(*) AS pending FROM site_note_candidates WHERE status = 'pending'
-			)
-			SELECT count(*)::bigint,
-			       count(*) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::bigint,
-			       count(*) FILTER (WHERE status = 'awaiting_review')::bigint,
-			       count(*) FILTER (WHERE status = 'confirmed')::bigint,
-			       count(*) FILTER (WHERE status = 'rejected')::bigint,
-			       count(*) FILTER (WHERE status = 'inconclusive')::bigint,
-			       count(*) FILTER (WHERE status = 'failed')::bigint,
-			       count(*) FILTER (WHERE status = 'skipped')::bigint,
-			       count(*) FILTER (WHERE run_status = 'limit')::bigint,
-			       count(*) FILTER (WHERE rca_agreement <> '')::bigint,
-			       count(*) FILTER (WHERE rca_agreement = 'top')::bigint,
-			       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
-			       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
-			       avg(steps) FILTER (WHERE steps IS NOT NULL AND steps > 0)::float8,
-			       avg(tool_calls) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::float8,
-			       COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint,
-			       (SELECT useful FROM fb),
-			       (SELECT not_useful FROM fb),
-			       (SELECT pending FROM notes)
-			  FROM rep`,
-			windowStart, windowEnd,
-		).Scan(
-			&resp.Totals.TotalReports, &resp.Totals.FinishedReports, &resp.Totals.AwaitingReview,
-			&resp.Totals.Confirmed, &resp.Totals.Rejected, &resp.Totals.Inconclusive,
-			&resp.Totals.Failed, &resp.Totals.Skipped, &resp.Totals.LimitHits,
-			&resp.Totals.RCACompared, &resp.Totals.RCATopCount,
-			&resp.Totals.P50DurationMS, &resp.Totals.P95DurationMS,
-			&resp.Totals.AvgSteps, &resp.Totals.AvgToolCalls, &resp.Totals.TotalTokens,
-			&resp.Totals.FeedbackUseful, &resp.Totals.FeedbackNotUseful, &resp.Totals.PendingSiteNotes,
-		)
-		if err != nil {
-			return fmt.Errorf("query investigation analytics totals: %w", err)
-		}
-		resp.Totals.ConfirmRate = ratioOpt(resp.Totals.Confirmed, resp.Totals.Confirmed+resp.Totals.Rejected)
-		resp.Totals.LimitOrFailRate = ratioOpt(resp.Totals.Failed+resp.Totals.LimitHits, resp.Totals.TotalReports)
-		resp.Totals.RCATopRate = ratioOpt(resp.Totals.RCATopCount, resp.Totals.RCACompared)
-		resp.Totals.FeedbackUsefulRate = ratioOpt(resp.Totals.FeedbackUseful, resp.Totals.FeedbackUseful+resp.Totals.FeedbackNotUseful)
-		return nil
+		return m.analyticsTotals(gctx, windowStart, windowEnd, &resp)
 	})
 	eg.Go(func() error {
 		statusRows, err := m.pool.Query(gctx, `
@@ -513,4 +458,62 @@ func (m *Module) analytics(ctx context.Context, now time.Time, loc *time.Locatio
 	}
 
 	return resp, nil
+}
+
+func (m *Module) analyticsTotals(ctx context.Context, windowStart, windowEnd time.Time, resp *analyticsResponse) error {
+	err := m.pool.QueryRow(ctx, `
+			WITH rep AS (
+			  SELECT ir.status, ir.duration_ms, ir.tool_calls, ir.rca_agreement,
+			         ar.status AS run_status, ar.steps, ar.input_tokens, ar.output_tokens
+			    FROM investigation_reports ir
+			    LEFT JOIN agent_runs ar ON ar.id = ir.run_id
+			   WHERE ir.created_at >= $1 AND ir.created_at < $2
+			),
+			fb AS (
+			  SELECT count(*) FILTER (WHERE useful) AS useful,
+			         count(*) FILTER (WHERE NOT useful) AS not_useful
+			    FROM ai_feedback
+			   WHERE created_at >= $1 AND created_at < $2
+			),
+			notes AS (
+			  SELECT count(*) AS pending FROM site_note_candidates WHERE status = 'pending'
+			)
+			SELECT count(*)::bigint,
+			       count(*) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::bigint,
+			       count(*) FILTER (WHERE status = 'awaiting_review')::bigint,
+			       count(*) FILTER (WHERE status = 'confirmed')::bigint,
+			       count(*) FILTER (WHERE status = 'rejected')::bigint,
+			       count(*) FILTER (WHERE status = 'inconclusive')::bigint,
+			       count(*) FILTER (WHERE status = 'failed')::bigint,
+			       count(*) FILTER (WHERE status = 'skipped')::bigint,
+			       count(*) FILTER (WHERE run_status = 'limit')::bigint,
+			       count(*) FILTER (WHERE rca_agreement <> '')::bigint,
+			       count(*) FILTER (WHERE rca_agreement = 'top')::bigint,
+			       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
+			       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms > 0 AND status NOT IN ('queued', 'investigating', 'skipped')),
+			       avg(steps) FILTER (WHERE steps IS NOT NULL AND steps > 0)::float8,
+			       avg(tool_calls) FILTER (WHERE status NOT IN ('queued', 'investigating', 'skipped'))::float8,
+			       COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint,
+			       (SELECT useful FROM fb),
+			       (SELECT not_useful FROM fb),
+			       (SELECT pending FROM notes)
+			  FROM rep`,
+		windowStart, windowEnd,
+	).Scan(
+		&resp.Totals.TotalReports, &resp.Totals.FinishedReports, &resp.Totals.AwaitingReview,
+		&resp.Totals.Confirmed, &resp.Totals.Rejected, &resp.Totals.Inconclusive,
+		&resp.Totals.Failed, &resp.Totals.Skipped, &resp.Totals.LimitHits,
+		&resp.Totals.RCACompared, &resp.Totals.RCATopCount,
+		&resp.Totals.P50DurationMS, &resp.Totals.P95DurationMS,
+		&resp.Totals.AvgSteps, &resp.Totals.AvgToolCalls, &resp.Totals.TotalTokens,
+		&resp.Totals.FeedbackUseful, &resp.Totals.FeedbackNotUseful, &resp.Totals.PendingSiteNotes,
+	)
+	if err != nil {
+		return fmt.Errorf("query investigation analytics totals: %w", err)
+	}
+	resp.Totals.ConfirmRate = ratioOpt(resp.Totals.Confirmed, resp.Totals.Confirmed+resp.Totals.Rejected)
+	resp.Totals.LimitOrFailRate = ratioOpt(resp.Totals.Failed+resp.Totals.LimitHits, resp.Totals.TotalReports)
+	resp.Totals.RCATopRate = ratioOpt(resp.Totals.RCATopCount, resp.Totals.RCACompared)
+	resp.Totals.FeedbackUsefulRate = ratioOpt(resp.Totals.FeedbackUseful, resp.Totals.FeedbackUseful+resp.Totals.FeedbackNotUseful)
+	return nil
 }

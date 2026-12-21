@@ -285,7 +285,8 @@ func TestDiffAndIntervalLimits(t *testing.T) {
 		t.Fatalf("diff: truncated %v, %d bytes of patch, big %+v, b %q", diff.Truncated, total, files["big.txt"].Large, files["b.txt"].Patch)
 	}
 
-	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), "c"), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	cacheDir := filepath.Join(t.TempDir(), "c")
+	cache, err := gitfetch.OpenCache(cacheDir, gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +296,9 @@ func TestDiffAndIntervalLimits(t *testing.T) {
 	diff, err = f.Diff(t.Context(), src, commit, func(string) bool { return true })
 	if err != nil || !diff.Truncated || len(diff.Files) != 3 || diff.Files[0].Patch != "" {
 		t.Fatalf("contents over one step: %+v %v", diff, err)
+	}
+	if files, err := filepath.Glob(filepath.Join(cacheDir, "*", "objects", "pack", "tmp_pack_*")); err != nil || len(files) != 0 {
+		t.Fatalf("incomplete pack left in cache: %v (%v)", files, err)
 	}
 	iv, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
 	if err != nil || len(iv.Commits) != 2 || !iv.Truncated || iv.Commits[0].Hash != commit {

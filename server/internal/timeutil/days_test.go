@@ -58,3 +58,19 @@ func TestDayBuckets(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStatsDays(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		days int
+		ok   bool
+	}{
+		{"", 14, true}, {"14", 14, true}, {"30", 30, true},
+		{"1", 0, false}, {"7", 0, false}, {"15", 0, false}, {"90", 0, false},
+		{"014", 0, false}, {" 14", 0, false}, {"abc", 0, false},
+	} {
+		if days, ok := ParseStatsDays(tc.raw); days != tc.days || ok != tc.ok {
+			t.Errorf("ParseStatsDays(%q) = (%d, %v), want (%d, %v)", tc.raw, days, ok, tc.days, tc.ok)
+		}
+	}
+}

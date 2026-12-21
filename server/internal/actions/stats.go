@@ -93,17 +93,6 @@ func buildRiskSourceCell(risk, source string, count, rejected, expired int) risk
 
 const maxTopApprovalItems = 8
 
-func parseStatsDays(raw string) (int, bool) {
-	switch raw {
-	case "", "14":
-		return 14, true
-	case "30":
-		return 30, true
-	default:
-		return 0, false
-	}
-}
-
 func initialSourceMap(isAdmin bool) map[string]int {
 	out := map[string]int{
 		"manual":     0,
@@ -131,7 +120,7 @@ func allowManagedSource(source string, isAdmin bool) bool {
 }
 
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, user auth.User) {
-	days, ok := parseStatsDays(r.URL.Query().Get("days"))
+	days, ok := timeutil.ParseStatsDays(r.URL.Query().Get("days"))
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "actions.days_invalid", "days 参数只能是 14 或 30")
 		return

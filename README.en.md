@@ -26,7 +26,7 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 ![Incident investigation](docs/images/en/incident.png)
 
 > [!NOTE]
-> **Picus 0.1.4** covers both the platform and Edge. Select a service in the topology to compare request rate, CPU and memory trends. Select a time range and table rows to ask the AI about both at once. Investigation reports show the evidence and remaining gaps for human review. See the [changelog](CHANGELOG.md).
+> The latest release is [v0.1.4](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4) for both the platform and Edge. **v0.1.5 is a release candidate** you can build from source. See the [changelog](CHANGELOG.md).
 
 ## From alert to fix
 
@@ -136,7 +136,7 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 
 ### Fits your environment
 
-- **Fully offline install**: both the platform and the Edge ship offline packages; the Kubernetes Edge image (amd64 and arm64) comes with the release.
+- **Offline installation**. The release includes Kubernetes Edge images for amd64 and arm64. Build the platform’s third-party image bundle before installing offline.
 - **One Edge for many Linux systems**: the host Edge supports older systems such as CentOS 7 as well as new ones, detecting capabilities instead of relying on one distribution.
 - **Reuse your existing monitoring**: professional metrics come from your Prometheus and Grafana; Picus neither bundles nor rewrites a collection suite.
 - **Three-language UI**: Simplified Chinese, Traditional Chinese, English.
@@ -187,9 +187,9 @@ Doris has **no** native read-only operations yet; tested container versions for 
 
 ## Quick start
 
-Requirements: Linux (x86_64 or aarch64), Docker Engine 20.10+ with the compose plugin 2.24+; 4 GB of memory (2 GB without the bundled observability stack) and 20 GB free on the data disk. Managed machines need no inbound ports; they only have to reach the console address.
+**Compose requirements** · Linux (x86_64 or aarch64), Docker Engine 20.10+ with the compose plugin 2.24+, 4 GB of memory (2 GB without the bundled observability stack) and 20 GB free on the data disk. Managed machines only need outbound access to the console address.
 
-These commands use the **0.1.4** Linux amd64 package. Get an available build from [Releases](https://github.com/shenhui027-arch/Picus/releases) or [build from source](docs/部署.md). Match the filenames to your package version and verify its checksum using the accompanying `.sha256` file.
+Download the Linux amd64 platform archive and its `.sha256` file from the [v0.1.4 release](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4). For arm64, [build the platform from source](docs/部署.md#2-拿到发布包). Online installation pulls third-party images.
 
 ```bash
 sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
@@ -197,7 +197,13 @@ tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
 sudo sh install.sh install
 ```
 
-**Offline installation**. Put both archives and their checksum files in one directory. Run the following commands there and skip the online installation above.
+**Offline installation**. GitHub does not host the `images` bundle with the third-party database and observability stack. On an internet-connected machine with the same architecture as the target, verify and unpack the platform archive. Skip the online install command and run the following in the unpacked directory.
+
+```bash
+sh install.sh bundle --output ../picus-0.1.4-images-amd64.tar.gz
+```
+
+Transfer the platform archive, the generated `images` bundle and both `.sha256` files to one directory on the offline host. Run the following commands there.
 
 ```bash
 sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
@@ -209,6 +215,12 @@ sudo sh install.sh install --bundle ../picus-0.1.4-images-amd64.tar.gz
 When the install finishes, open `http://<server address>:5280` and sign in as `admin`. If `security.initial_admin_password` in `application.yaml` is left empty, the initial password is the product default `123456`, so **change it right after signing in**. Then generate a one-time token under "Settings → Edge agents" and run the install command shown on that page on each managed machine; configure a model under "Settings → Models" to enable investigations and chat.
 
 On Kubernetes, you can deploy the Edge as a DaemonSet using the offline image `picus-edge-0.1.4-oci.tar`. See [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md) for the steps. A node can run both the host Edge and the DaemonSet Edge: the platform shows them as one device and splits the work between them ([details](docs/部署.md#同一节点装两种-edge)). Ports, data directory, backup and restore, upgrade, uninstall, TLS and Edge install options are in [docs/部署.md](docs/部署.md) (Simplified Chinese).
+
+**Try the v0.1.5 release candidate**
+
+To upgrade a v0.1.4 Compose site, run `sudo sh install.sh upgrade-check --dir /opt/picus` in the unpacked candidate directory, then follow the [upgrade and rollback guide](docs/部署.md#9-升级). After upgrading, check the site with [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维). Rollback discards writes made after the upgrade. Back up and restore any external database separately.
+
+The [native Linux package](docs/部署.md#原生部署) supports fresh installations only. It requires systemd and a dedicated external PostgreSQL 14 or later. Vector search also needs a compatible pgvector 0.8.0 or later. The package excludes the database and observability stack. Compose backup, upgrade and rollback commands are unavailable in native mode.
 
 Start the development stack from source:
 
@@ -253,7 +265,7 @@ flowchart LR
 
 ## Configuration essentials
 
-General settings live in one `application.yaml` (in the install directory, mode 600); apply changes with `sudo sh /opt/picus/install.sh apply`. Rule-like site additions go into the `catalog.d/` directory, not into compose or `.env`.
+On Compose sites, general settings live in one `application.yaml` (in the install directory, mode 600). Apply changes with `sudo sh /opt/picus/install.sh apply`. Rule-like site additions go into the `catalog.d/` directory, not into compose or `.env`.
 
 | What you want | Where |
 |---|---|
@@ -306,7 +318,7 @@ The following limitations apply to **0.1.4**.
 
 **0.1.4** is the release baseline for the platform and Edge. The following work is planned for later versions, with no release dates assigned.
 
-**v0.1.5 is in development.** It standardizes `bin/picus`, `conf/` and `logs/` and adds native Linux and systemd deployment. New investigations show supporting evidence, counterevidence and exclusions in the selected UI language. Logs, observations and historical records without structured messages retain their original text. Built-in anomaly rules use localized names and annotations. Local overrides retain their original wording.
+**v0.1.5 is a release candidate.** It standardizes `bin/picus`, `conf/` and `logs/` and adds native Linux and systemd deployment. New investigations show supporting evidence, counterevidence and exclusions in the selected UI language. Logs, observations and historical records without structured messages retain their original text. Built-in anomaly rules use localized names and annotations. Local overrides retain their original wording.
 
 - **Investigation cost**. Reduce repeated context and redundant tool output to reserve more of the budget for key evidence.
 - **Complete component container tests**: finish verified container variant runs for SQL Server, Oracle, MongoDB, etcd, RocketMQ (plus Doris qualification).

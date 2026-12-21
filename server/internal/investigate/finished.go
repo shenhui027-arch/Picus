@@ -3,6 +3,9 @@ package investigate
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -83,4 +86,61 @@ func (m *Module) concluded(ctx context.Context, tx pgx.Tx, reportID int64) error
 		}
 	}
 	return nil
+}
+
+func (m *Module) saveInvestigation(saveCtx context.Context, reportID int64, f finished, session *steerSession, late []SteerNote, pageInputs reportPageInputs, pageRule reportPageRule) error {
+	return pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
+		// The groups' lock before the report's row, as every change of the groups takes them.
+		if m.incidents != nil {
+			if err := m.incidents.LockGroupsIn(saveCtx, tx); err != nil {
+				return err
+			}
+		}
+		// Hold the report through saveFinished. A prior commit may have succeeded despite an error.
+		var stored []SteerNote
+		err := tx.QueryRow(saveCtx, `SELECT steer_notes FROM investigation_reports WHERE id = $1 AND status = 'investigating' FOR UPDATE`, reportID).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read final clues of investigation %d: %w", reportID, err)
+		}
+		clues := slices.Clone(late)
+		for _, note := range stored {
+			note.At = note.At.UTC()
+			if session == nil || (!slices.Contains(session.snapshot, note) && !slices.Contains(session.notes, note)) {
+				clues = append(clues, note)
+			}
+		}
+		out := f
+		if len(clues) > 0 {
+			said := make([]string, len(clues))
+			for i, n := range clues {
+				said[i] = n.String()
+			}
+			out.systemGaps = append(slices.Clone(f.systemGaps), Gap{Code: "late_clues", Params: map[string]any{"clues": said}})
+		}
+		if err := saveFinished(saveCtx, tx, reportID, out); err != nil {
+			return err
+		}
+		if err := pgx.BeginFunc(saveCtx, tx, func(tx pgx.Tx) error {
+			return m.anchorToPrimary(saveCtx, tx, reportID)
+		}); err != nil {
+			m.log.Warn("anchor investigation to the group's primary", "report", reportID, "error", err)
+		}
+		if m.pages != nil && reportPageStatus(out.status) {
+			report, err := getReport(saveCtx, tx, reportID)
+			if err != nil {
+				return err
+			}
+			actor := "system"
+			if report.RequestedBy != "" {
+				actor = report.RequestedBy
+			}
+			if err := m.publishReportPage(saveCtx, tx, report, pageInputs, "finished", actor, nil, pageRule); err != nil {
+				return err
+			}
+		}
+		return m.concluded(saveCtx, tx, reportID)
+	})
 }

@@ -639,37 +639,8 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 	}
 	o := edgeproto.RestartObserver{Form: edgeproto.FormSystemd, Observable: j.Observable,
 		Mode: j.Mode, Reason: j.Reason, Detail: j.Detail, Hooks: j.Hooks}
-	mode := o.Mode
-	if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
-		mode = "properties"
-	}
 	if store.path != "" {
-		err := func() error {
-			dir := filepath.Dir(store.path)
-			tmp, err := os.CreateTemp(dir, ".journal-*")
-			if err != nil {
-				return err
-			}
-			defer os.Remove(tmp.Name())
-			if err := tmp.Chmod(0o600); err != nil {
-				tmp.Close()
-				return err
-			}
-			if err := json.NewEncoder(tmp).Encode(map[string]string{
-				"mode": mode, "reason": o.Detail, "checked_at": time.Now().UTC().Format(time.RFC3339),
-			}); err != nil {
-				tmp.Close()
-				return err
-			}
-			if err := tmp.Close(); err != nil {
-				return err
-			}
-			if ctx.Err() != nil {
-				return nil
-			}
-			return os.Rename(tmp.Name(), filepath.Join(dir, "journal.json"))
-		}()
-		if err != nil {
+		if err := saveJournalCheck(ctx, store.path, o); err != nil {
 			log.Warn("保存系统日志检查结果失败", "error", err)
 		}
 	}
@@ -936,6 +907,36 @@ func watchJournal(ctx context.Context, l *restartLog, store *restartStore, prev 
 		}
 		wait = min(wait*2, journalRetryMax)
 	}
+}
+
+func saveJournalCheck(ctx context.Context, statePath string, o edgeproto.RestartObserver) error {
+	mode := o.Mode
+	if o.Reason == edgeproto.ObserverJournalDenied || o.Reason == edgeproto.ObserverJournalMissing {
+		mode = "properties"
+	}
+	dir := filepath.Dir(statePath)
+	tmp, err := os.CreateTemp(dir, ".journal-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := json.NewEncoder(tmp).Encode(map[string]string{
+		"mode": mode, "reason": o.Detail, "checked_at": time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "journal.json"))
 }
 
 func restartSignal(status string) string {

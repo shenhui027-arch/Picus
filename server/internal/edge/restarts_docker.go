@@ -422,20 +422,9 @@ func containerObserver(ctx context.Context, cfg ContainerConfig) (edgeproto.Rest
 // and at the last event (or interruption time) on reconnect. Counter checks also
 // inspect pending restarts older than thirty seconds for exhausted restart policies.
 func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cfg ContainerConfig, from time.Time, log *slog.Logger) {
-	o, socket, name := containerObserver(ctx, cfg)
-	// A missing runtime or one that does not answer yet is asked again.
-	for !o.Observable {
-		l.observe(o)
-		if o.Reason != edgeproto.ObserverStreamFailed && o.Reason != edgeproto.ObserverRuntimeNotFound {
-			l.hold(edgeproto.FormContainer, time.Time{})
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Minute):
-		}
-		o, socket, name = containerObserver(ctx, cfg)
+	o, socket, name := waitForContainerRuntime(ctx, l, cfg)
+	if !o.Observable {
+		return
 	}
 	// The observer is ready once /events answers.
 	o.Observable = false
@@ -497,69 +486,7 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 		cancel()
 		<-done
 	}()
-	go func() {
-		defer close(done)
-		last, wait := from, 5*time.Second
-		for streamCtx.Err() == nil {
-			filters := `{"type":["container"],"event":["kill","oom","die","stop","start","destroy","pause","unpause"]}`
-			q := url.Values{"since": {strconv.FormatInt(last.Unix(), 10)}, "filters": {filters}}
-			req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://docker/events?"+q.Encode(), nil)
-			var resp *http.Response
-			if err == nil {
-				resp, err = client.Do(req)
-			}
-			if err == nil && resp.StatusCode != http.StatusOK {
-				err = fmt.Errorf("%d /events", resp.StatusCode)
-			}
-			runningAt := time.Now()
-			if err == nil {
-				select {
-				case failures <- nil:
-				case <-streamCtx.Done():
-					resp.Body.Close()
-					return
-				}
-				reader := bufio.NewReader(resp.Body)
-				for {
-					var line []byte
-					line, err = restartStreamLine(reader)
-					if err != nil {
-						break
-					}
-					var ev dockerEvent
-					if len(line) == 0 || json.Unmarshal(line, &ev) != nil {
-						continue
-					}
-					last = time.Unix(0, ev.TimeNano).UTC()
-					select {
-					case events <- ev:
-					case <-streamCtx.Done():
-						resp.Body.Close()
-						return
-					}
-				}
-			}
-			if resp != nil {
-				resp.Body.Close()
-			}
-			select {
-			case failures <- err:
-			case <-streamCtx.Done():
-				return
-			}
-			if time.Since(runningAt) >= time.Minute {
-				wait = 5 * time.Second
-			}
-			timer := time.NewTimer(wait)
-			select {
-			case <-streamCtx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-			wait = min(wait*2, time.Minute)
-		}
-	}()
+	go streamDockerEvents(streamCtx, client, from, events, failures, done)
 	timer := time.NewTimer(30 * time.Second)
 	defer timer.Stop()
 	first := true
@@ -786,6 +713,89 @@ func watchContainers(ctx context.Context, l *restartLog, store *restartStore, cf
 			l.mu.Unlock()
 			timer.Reset(containerCountEvery)
 		}
+	}
+}
+
+func waitForContainerRuntime(ctx context.Context, l *restartLog, cfg ContainerConfig) (edgeproto.RestartObserver, string, string) {
+	o, socket, name := containerObserver(ctx, cfg)
+	// A missing runtime or one that does not answer yet is asked again.
+	for !o.Observable {
+		l.observe(o)
+		if o.Reason != edgeproto.ObserverStreamFailed && o.Reason != edgeproto.ObserverRuntimeNotFound {
+			l.hold(edgeproto.FormContainer, time.Time{})
+			return o, socket, name
+		}
+		select {
+		case <-ctx.Done():
+			return o, socket, name
+		case <-time.After(time.Minute):
+		}
+		o, socket, name = containerObserver(ctx, cfg)
+	}
+	return o, socket, name
+}
+
+func streamDockerEvents(streamCtx context.Context, client *http.Client, from time.Time, events chan<- dockerEvent, failures chan<- error, done chan<- struct{}) {
+	defer close(done)
+	last, wait := from, 5*time.Second
+	for streamCtx.Err() == nil {
+		filters := `{"type":["container"],"event":["kill","oom","die","stop","start","destroy","pause","unpause"]}`
+		q := url.Values{"since": {strconv.FormatInt(last.Unix(), 10)}, "filters": {filters}}
+		req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "http://docker/events?"+q.Encode(), nil)
+		var resp *http.Response
+		if err == nil {
+			resp, err = client.Do(req)
+		}
+		if err == nil && resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("%d /events", resp.StatusCode)
+		}
+		runningAt := time.Now()
+		if err == nil {
+			select {
+			case failures <- nil:
+			case <-streamCtx.Done():
+				resp.Body.Close()
+				return
+			}
+			reader := bufio.NewReader(resp.Body)
+			for {
+				var line []byte
+				line, err = restartStreamLine(reader)
+				if err != nil {
+					break
+				}
+				var ev dockerEvent
+				if len(line) == 0 || json.Unmarshal(line, &ev) != nil {
+					continue
+				}
+				last = time.Unix(0, ev.TimeNano).UTC()
+				select {
+				case events <- ev:
+				case <-streamCtx.Done():
+					resp.Body.Close()
+					return
+				}
+			}
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+		select {
+		case failures <- err:
+		case <-streamCtx.Done():
+			return
+		}
+		if time.Since(runningAt) >= time.Minute {
+			wait = 5 * time.Second
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-streamCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		wait = min(wait*2, time.Minute)
 	}
 }
 

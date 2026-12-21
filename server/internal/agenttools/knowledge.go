@@ -87,6 +87,98 @@ func digestKnowledgeSearch(v *knowledgeSearchDigest) (any, string) {
 	return nil, noDataConclusion("search_knowledge", "检索 "+quoted(v.Query), "本次查询中", "知识库", "没有匹配的文档", caveat)
 }
 
+type knowledgeSearchResponse struct {
+	Items []struct {
+		Document struct {
+			ID                int64     `json:"id"`
+			Version           string    `json:"version"`
+			Title             string    `json:"title"`
+			Type              string    `json:"type"`
+			Source            string    `json:"source"`
+			Path              string    `json:"path"`
+			UpdatedAt         time.Time `json:"updated_at"`
+			NeedsReview       bool      `json:"needs_review"`
+			IncidentID        *int64    `json:"incident_id"`
+			Service           string    `json:"service"`
+			Environment       string    `json:"environment"`
+			VerifiedAt        *string   `json:"verified_at"`
+			NeedsVerification bool      `json:"needs_verification"`
+		} `json:"document"`
+		Chunk struct {
+			Ordinal     int    `json:"ordinal"`
+			Heading     string `json:"heading"`
+			HeadingPath string `json:"heading_path"`
+			Section     int    `json:"section"`
+		} `json:"chunk"`
+		Snippet  string   `json:"snippet"`
+		MoreHits int      `json:"more_hits"`
+		Via      []string `json:"via"`
+		Section  *struct {
+			Content   string `json:"content"`
+			Truncated bool   `json:"truncated"`
+		} `json:"section_body"`
+		Alternates []struct {
+			Chunk struct {
+				Ordinal     int    `json:"ordinal"`
+				HeadingPath string `json:"heading_path"`
+				Section     int    `json:"section"`
+			} `json:"chunk"`
+			Snippet string   `json:"snippet"`
+			Via     []string `json:"via"`
+		} `json:"alternates"`
+	} `json:"items"`
+	Total           int      `json:"total"`
+	Match           string   `json:"match"`
+	Terms           []string `json:"terms"`
+	IgnoredKeywords int      `json:"ignored_keywords"`
+	Semantic        struct {
+		Used         bool     `json:"used"`
+		Unreliable   bool     `json:"unreliable"`
+		Coverage     *float64 `json:"coverage"`
+		Reason       string   `json:"reason"`
+		Reranked     bool     `json:"reranked"`
+		RerankReason string   `json:"rerank_reason"`
+	} `json:"semantic"`
+	Neighbors []struct {
+		Document struct {
+			ID      int64  `json:"id"`
+			Version string `json:"version"`
+			Title   string `json:"title"`
+			Type    string `json:"type"`
+			Path    string `json:"path"`
+		} `json:"document"`
+		ViaDocument struct {
+			Title string `json:"title"`
+		} `json:"via_document"`
+		Direction string `json:"direction"`
+	} `json:"neighbors"`
+}
+
+func (t *toolset) fetchKnowledge(ctx context.Context, user auth.User, q url.Values, resp *knowledgeSearchResponse) ([]string, error) {
+	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, resp); err != nil {
+		return nil, err
+	}
+	// Nothing under the filter says little about the knowledge base: the value may differ by a
+	// letter, and incident cases carry neither attribute. Look once more without
+	// it and say so, rather than report that nothing is known.
+	var dropped []string
+	if len(resp.Items) == 0 {
+		for _, name := range []string{"service", "environment"} {
+			if value := q.Get(name); value != "" {
+				dropped = append(dropped, name+"="+value)
+				q.Del(name)
+			}
+		}
+		if len(dropped) > 0 {
+			resp.Items, resp.Total, resp.Neighbors = nil, 0, nil
+			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, resp); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return dropped, nil
+}
+
 func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		Query       string `json:"query"`
@@ -124,92 +216,10 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if source := strings.TrimSpace(a.Source); source != "" {
 		q.Set("source", source)
 	}
-	var resp struct {
-		Items []struct {
-			Document struct {
-				ID                int64     `json:"id"`
-				Version           string    `json:"version"`
-				Title             string    `json:"title"`
-				Type              string    `json:"type"`
-				Source            string    `json:"source"`
-				Path              string    `json:"path"`
-				UpdatedAt         time.Time `json:"updated_at"`
-				NeedsReview       bool      `json:"needs_review"`
-				IncidentID        *int64    `json:"incident_id"`
-				Service           string    `json:"service"`
-				Environment       string    `json:"environment"`
-				VerifiedAt        *string   `json:"verified_at"`
-				NeedsVerification bool      `json:"needs_verification"`
-			} `json:"document"`
-			Chunk struct {
-				Ordinal     int    `json:"ordinal"`
-				Heading     string `json:"heading"`
-				HeadingPath string `json:"heading_path"`
-				Section     int    `json:"section"`
-			} `json:"chunk"`
-			Snippet  string   `json:"snippet"`
-			MoreHits int      `json:"more_hits"`
-			Via      []string `json:"via"`
-			Section  *struct {
-				Content   string `json:"content"`
-				Truncated bool   `json:"truncated"`
-			} `json:"section_body"`
-			Alternates []struct {
-				Chunk struct {
-					Ordinal     int    `json:"ordinal"`
-					HeadingPath string `json:"heading_path"`
-					Section     int    `json:"section"`
-				} `json:"chunk"`
-				Snippet string   `json:"snippet"`
-				Via     []string `json:"via"`
-			} `json:"alternates"`
-		} `json:"items"`
-		Total           int      `json:"total"`
-		Match           string   `json:"match"`
-		Terms           []string `json:"terms"`
-		IgnoredKeywords int      `json:"ignored_keywords"`
-		Semantic        struct {
-			Used         bool     `json:"used"`
-			Unreliable   bool     `json:"unreliable"`
-			Coverage     *float64 `json:"coverage"`
-			Reason       string   `json:"reason"`
-			Reranked     bool     `json:"reranked"`
-			RerankReason string   `json:"rerank_reason"`
-		} `json:"semantic"`
-		Neighbors []struct {
-			Document struct {
-				ID      int64  `json:"id"`
-				Version string `json:"version"`
-				Title   string `json:"title"`
-				Type    string `json:"type"`
-				Path    string `json:"path"`
-			} `json:"document"`
-			ViaDocument struct {
-				Title string `json:"title"`
-			} `json:"via_document"`
-			Direction string `json:"direction"`
-		} `json:"neighbors"`
-	}
-	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
+	var resp knowledgeSearchResponse
+	dropped, err := t.fetchKnowledge(ctx, user, q, &resp)
+	if err != nil {
 		return agent.ToolResult{}, err
-	}
-	// Nothing under the filter says little about the knowledge base: the value may differ by a
-	// letter, and incident cases carry neither attribute. Look once more without
-	// it and say so, rather than report that nothing is known.
-	var dropped []string
-	if len(resp.Items) == 0 {
-		for _, name := range []string{"service", "environment"} {
-			if value := q.Get(name); value != "" {
-				dropped = append(dropped, name+"="+value)
-				q.Del(name)
-			}
-		}
-		if len(dropped) > 0 {
-			resp.Items, resp.Total, resp.Neighbors = nil, 0, nil
-			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
-				return agent.ToolResult{}, err
-			}
-		}
 	}
 
 	own := t.ownIncidents(ctx, user)

@@ -26,7 +26,7 @@ Picus（啄木鳥）是自架、純內網可用的智慧維運平台。它接入
 ![事件與 AI 調查](docs/images/zh-TW/incident.png)
 
 > [!NOTE]
-> **Picus 0.1.4** · 平台與 Edge 使用相同的發行版本。選取拓撲中的服務即可對照請求速率、CPU 與記憶體趨勢。也能框選圖表並選取表格列，將兩者放在同一個問題中交給 AI 分析。調查報告列出證據與缺口，最終判斷由人確認。詳見[更新日誌](CHANGELOG.md)。
+> 最新正式版為 [v0.1.4](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4)，平台與 Edge 同版。**v0.1.5 仍是候選版**，可從原始碼建置，變更見[更新日誌](CHANGELOG.md)。
 
 ## 從告警到處置
 
@@ -136,7 +136,7 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 
 ### 不挑環境
 
-- **純內網離線安裝**：平台與 Edge 都有離線包；K8s 版 Edge 映像（amd64 與 arm64）隨發布包提供。
+- **純內網離線安裝**。Kubernetes 版 Edge 隨附 amd64 與 arm64 映像檔。平台離線安裝前需自行封裝第三方映像檔。
 - **Edge 相容多種 Linux**：主機版支援 CentOS 7 等舊系統，也支援新系統；按能力探測，不依賴某個發行版的特性。
 - **複用你已有的監控**：專業指標取自你的 Prometheus 與 Grafana，Picus 不打包也不重寫採集套件。
 - **三語介面**：簡體中文、繁體中文、English。
@@ -187,9 +187,9 @@ Doris 目前**沒有**原生唯讀操作；SQL Server、Oracle、MongoDB、etcd�
 
 ## 快速開始
 
-前置條件：Linux（x86_64 或 aarch64）、Docker Engine 20.10+ 與 compose 外掛 2.24+；記憶體 4 GB（不裝內建可觀測堆疊時 2 GB），資料碟可用 20 GB。被管機器不需要開任何入站連接埠，只需能連到主控台位址。
+**Compose 安裝條件** · Linux（x86_64 或 aarch64）、Docker Engine 20.10+ 與 compose 外掛 2.24+。記憶體 4 GB（不裝內建可觀測堆疊時 2 GB），資料碟可用 20 GB。被管機器不需要開任何入站連接埠，只需能連到主控台位址。
 
-以下以 **0.1.4** 的 Linux amd64 安裝包為例。從 [Releases](https://github.com/shenhui027-arch/Picus/releases) 取得已發布的版本，或依照[部署文件](docs/部署.md)從原始碼建置。請依實際版本調整檔名，先用隨附的 `.sha256` 驗證檔案。
+從 [v0.1.4 發行頁面](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4) 下載 Linux amd64 平台套件及對應的 `.sha256`。arm64 平台套件需[自行建置](docs/部署.md#2-拿到发布包)。線上安裝會下載第三方映像檔。
 
 ```bash
 sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
@@ -197,7 +197,13 @@ tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
 sudo sh install.sh install
 ```
 
-**離線安裝**。將安裝包、映像檔和對應的校驗檔放在同一目錄。從該目錄執行以下命令，略過上方的線上安裝步驟。
+**離線安裝**。GitHub 未提供包含第三方資料庫和可觀測堆疊的 `images` 套件。在與目標機器同架構的連網機器上驗證並解壓縮平台套件，略過線上安裝指令，在解壓縮目錄執行以下指令。
+
+```bash
+sh install.sh bundle --output ../picus-0.1.4-images-amd64.tar.gz
+```
+
+將平台套件、剛產生的 `images` 套件和兩份 `.sha256` 檔案複製到內網同一目錄，再執行以下指令。
 
 ```bash
 sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
@@ -209,6 +215,12 @@ sudo sh install.sh install --bundle ../picus-0.1.4-images-amd64.tar.gz
 裝好後，瀏覽器開啟 `http://<伺服器位址>:5280`，以 `admin` 登入。`application.yaml` 裡的 `security.initial_admin_password` 留空時，初始密碼是產品預設值 `123456`，**請登入後立刻修改**。接著在「設定 → Edge 代理」產生一次性權杖，在被管機器上執行頁面給出的安裝命令；在「設定 → 模型」設定大模型，調查與對話才會啟用。
 
 Kubernetes 節點可用 DaemonSet 部署 Edge，離線映像為 `picus-edge-0.1.4-oci.tar`，步驟見 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。同一節點可同時裝主機版和 DaemonSet 版，平台歸成一台裝置並自動分工，見[同一節點裝兩種 Edge](docs/部署.md#同一节点装两种-edge)。連接埠、資料目錄、備份與還原、升級、解除安裝、TLS、Edge 安裝參數見 [docs/部署.md](docs/部署.md)（簡體中文）。
+
+**試用 v0.1.5 候選版**
+
+Compose 站台從 v0.1.4 升級時，先在候選套件目錄執行 `sudo sh install.sh upgrade-check --dir /opt/picus`，再依[升級與回復說明](docs/部署.md#9-升级)操作。升級後用 [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) 檢查站台。回復會遺失升級後寫入的資料，外部資料庫須自行備份和還原。
+
+[Linux 原生套件](docs/部署.md#原生部署)僅支援全新安裝。執行時需要 systemd 和獨立的 PostgreSQL 14 或更新版本，向量檢索另需相容的 pgvector 0.8.0 或更新版本。原生套件不含資料庫和可觀測堆疊，也不支援 Compose 的備份、升級與回復指令。
 
 從原始碼起開發堆疊：
 
@@ -253,7 +265,7 @@ flowchart LR
 
 ## 設定要點
 
-所有通用設定都在一個 `application.yaml` 裡（安裝目錄下，權限 600），改完執行 `sudo sh /opt/picus/install.sh apply` 生效；規則類的現場補充放 `catalog.d/` 目錄，不進 compose 與 `.env`。
+Compose 站台的通用設定都在一個 `application.yaml` 裡（安裝目錄下，權限 600），改完執行 `sudo sh /opt/picus/install.sh apply` 生效。規則類的現場補充放 `catalog.d/` 目錄，不進 compose 與 `.env`。
 
 | 想做的事 | 在哪裡 |
 |---|---|
@@ -306,7 +318,7 @@ flowchart LR
 
 **0.1.4 發行基準**涵蓋平台與 Edge。以下列出後續工作，版本與日期尚未確定。
 
-**v0.1.5 開發中**。統一 `bin/picus`、`conf/` 和 `logs/`，支援 Linux 原生部署及 systemd。新調查的演算法候選、支持證據、反證與排除理由隨介面語言顯示。歷史記錄缺少結構化欄位時保留原文，日誌和觀測值也保留原文。內建異常規則按識別碼顯示三語名稱與註解。經現場覆寫的規則保留設定原文。
+**v0.1.5 候選版**。統一 `bin/picus`、`conf/` 和 `logs/`，支援 Linux 原生部署及 systemd。新調查的演算法候選、支持證據、反證與排除理由隨介面語言顯示。歷史記錄缺少結構化欄位時保留原文，日誌和觀測值也保留原文。內建異常規則按識別碼顯示三語名稱與註解。經現場覆寫的規則保留設定原文。
 
 - **降低調查成本**。減少重複的上下文與工具結果，讓調查預算優先用於關鍵證據。
 - **補齊元件容器實測**：完成 SQL Server、Oracle、MongoDB、etcd、RocketMQ（及 Doris 准入核實）的容器變體實測並納入支援表。
