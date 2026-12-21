@@ -37,7 +37,7 @@ export function buildSourceLine(
   const sourceLabel = seenDs.length > 0 ? seenDs.join(' · ') : t.tr('table.values.unknown');
   const parts: string[] = [t.tr('doc.figure.sourcePrefix', { source: sourceLabel })];
   if (stepSec && stepSec > 0) {
-    parts.push(t.tr('doc.figure.stepNote', { step: formatDurationSec(stepSec, t.isEn) }));
+    parts.push(t.tr('doc.figure.stepNote', { step: formatDurationSec(stepSec, t.isEn, t.isTraditional) }));
   }
   parts.push(t.tr('doc.figure.timezoneNote', { tz }));
   if (appendixIds.length > 0) {
@@ -63,7 +63,7 @@ export function buildReportSources(snap: PageSnapshot, t: ReturnType<typeof crea
     const windowStr = period ? `${period.start}–${period.end}` : undefined;
     const bodyParts: string[] = [t.toolLabel(src.kind)];
     if (meta?.step_seconds && meta.step_seconds > 0) {
-      bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn) }));
+      bodyParts.push(t.tr('doc.appendix.stepLabel', { step: formatDurationSec(meta.step_seconds, t.isEn, t.isTraditional) }));
     }
     if (meta?.samples !== undefined && meta.samples >= 0) {
       bodyParts.push(t.tr('doc.appendix.samplesLabel', { count: meta.samples }));
