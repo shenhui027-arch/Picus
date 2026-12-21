@@ -187,98 +187,12 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 		winCmpFilter = fmt.Sprintf("ac.user_id IS NOT NULL AND ac.user_id = $%d", wp)
 	}
 
-	dailyRows, err := s.pool.Query(ctx, `
-		WITH days(i, s, e) AS (
-		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
-		),
-		step_agg AS (
-		  SELECT d.i,
-		         count(*) AS calls,
-		         count(*) FILTER (WHERE st.status = 'error') AS errors,
-		         COALESCE(sum(st.retries), 0)::bigint AS retries,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
-		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
-		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
-		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
-		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
-		         COALESCE(sum(COALESCE(st.input_tokens, 0)), 0)::bigint AS total_in,
-		         COALESCE(sum(COALESCE(st.output_tokens, 0)), 0)::bigint AS total_out,
-		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
-		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
-		         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
-		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
-		    FROM days d
-		    JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
-		    JOIN agent_runs ar ON ar.id = st.run_id
-		   WHERE `+dailyRunFilter+`
-		   GROUP BY d.i
-		),
-		run_agg AS (
-		  SELECT d.i,
-		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
-		    FROM days d
-		    JOIN agent_runs ar ON ar.started_at >= d.s AND ar.started_at < d.e
-		   WHERE `+dailyRunFilter+`
-		   GROUP BY d.i
-		),
-		cmp_agg AS (
-		  SELECT d.i,
-		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
-		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
-		    FROM days d
-		    JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
-		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
-		   WHERE `+dailyCmpFilter+`
-		   GROUP BY d.i
-		)
-		SELECT d.i,
-		       COALESCE(sa.uncached_in, 0) + COALESCE(ca.input_tokens, 0),
-		       COALESCE(sa.cache_read, 0),
-		       COALESCE(sa.cache_write, 0),
-		       COALESCE(sa.non_think_out, 0) + COALESCE(ca.output_tokens, 0),
-		       COALESCE(sa.thinking, 0),
-		       COALESCE(sa.total_in, 0) + COALESCE(ca.input_tokens, 0),
-		       COALESCE(sa.total_out, 0) + COALESCE(ca.output_tokens, 0),
-		       COALESCE(sa.reported_cache_read, 0),
-		       COALESCE(sa.reported_input, 0),
-		       COALESCE(sa.calls, 0),
-		       COALESCE(sa.errors, 0),
-		       COALESCE(sa.retries, 0),
-		       COALESCE(ra.limit_hits, 0),
-		       sa.p50_ms,
-		       sa.p95_ms
-		  FROM days d
-		  LEFT JOIN step_agg sa ON sa.i = d.i
-		  LEFT JOIN run_agg ra ON ra.i = d.i
-		  LEFT JOIN cmp_agg ca ON ca.i = d.i
-		 ORDER BY d.i ASC`,
-		dailyArgs...,
-	)
-	if err != nil {
-		return usageReport{}, fmt.Errorf("query daily llm usage: %w", err)
-	}
-	defer dailyRows.Close()
-	for dailyRows.Next() {
-		var i int
-		var pt usageDailyPoint
-		var repCacheRead, repInput int64
-		if err := dailyRows.Scan(
-			&i, &pt.Input, &pt.CacheRead, &pt.CacheWrite, &pt.Output, &pt.Thinking,
-			&pt.TotalInput, &pt.TotalOutput, &repCacheRead, &repInput,
-			&pt.Calls, &pt.Errors, &pt.Retries, &pt.LimitHits, &pt.P50MS, &pt.P95MS,
-		); err != nil {
-			return usageReport{}, fmt.Errorf("scan daily llm usage: %w", err)
-		}
-		pt.Date = labels[i]
-		pt.CacheHitRatio = cacheHitRatio(repCacheRead, repInput)
-		report.Daily = append(report.Daily, pt)
-	}
-	if err := dailyRows.Err(); err != nil {
+	if err := s.dailyUsage(ctx, dailyArgs, dailyRunFilter, dailyCmpFilter, labels, &report); err != nil {
 		return usageReport{}, err
 	}
 
 	var totRepCacheRead, totRepInput int64
-	err = s.pool.QueryRow(ctx, `
+	err := s.pool.QueryRow(ctx, `
 		WITH step_tot AS (
 		  SELECT count(*) AS calls,
 		         count(*) FILTER (WHERE st.status = 'error') AS errors,
@@ -518,4 +432,97 @@ func (s *Service) usage(ctx context.Context, now time.Time, loc *time.Location, 
 	}
 
 	return report, nil
+}
+
+func (s *Service) dailyUsage(ctx context.Context, dailyArgs []any, dailyRunFilter, dailyCmpFilter string, labels []string, report *usageReport) error {
+	dailyRows, err := s.pool.Query(ctx, `
+		WITH days(i, s, e) AS (
+		  SELECT * FROM unnest($1::int[], $2::timestamptz[], $3::timestamptz[])
+		),
+		step_agg AS (
+		  SELECT d.i,
+		         count(*) AS calls,
+		         count(*) FILTER (WHERE st.status = 'error') AS errors,
+		         COALESCE(sum(st.retries), 0)::bigint AS retries,
+		         COALESCE(sum(GREATEST(0, COALESCE(st.input_tokens, 0) - COALESCE(st.cache_read_tokens, 0) - COALESCE(st.cache_write_tokens, 0))), 0)::bigint AS uncached_in,
+		         COALESCE(sum(COALESCE(st.cache_read_tokens, 0)), 0)::bigint AS cache_read,
+		         COALESCE(sum(COALESCE(st.cache_write_tokens, 0)), 0)::bigint AS cache_write,
+		         COALESCE(sum(GREATEST(0, COALESCE(st.output_tokens, 0) - COALESCE(st.thinking_tokens, 0))), 0)::bigint AS non_think_out,
+		         COALESCE(sum(COALESCE(st.thinking_tokens, 0)), 0)::bigint AS thinking,
+		         COALESCE(sum(COALESCE(st.input_tokens, 0)), 0)::bigint AS total_in,
+		         COALESCE(sum(COALESCE(st.output_tokens, 0)), 0)::bigint AS total_out,
+		         COALESCE(sum(st.cache_read_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_cache_read,
+		         COALESCE(sum(st.input_tokens) FILTER (WHERE st.cache_read_tokens IS NOT NULL AND st.input_tokens > 0), 0)::bigint AS reported_input,
+		         percentile_cont(0.5) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p50_ms,
+		         percentile_cont(0.95) WITHIN GROUP (ORDER BY st.duration_ms) FILTER (WHERE st.status <> 'running') AS p95_ms
+		    FROM days d
+		    JOIN agent_steps st ON st.kind = 'model' AND st.started_at >= d.s AND st.started_at < d.e
+		    JOIN agent_runs ar ON ar.id = st.run_id
+		   WHERE `+dailyRunFilter+`
+		   GROUP BY d.i
+		),
+		run_agg AS (
+		  SELECT d.i,
+		         count(*) FILTER (WHERE ar.status = 'limit') AS limit_hits
+		    FROM days d
+		    JOIN agent_runs ar ON ar.started_at >= d.s AND ar.started_at < d.e
+		   WHERE `+dailyRunFilter+`
+		   GROUP BY d.i
+		),
+		cmp_agg AS (
+		  SELECT d.i,
+		         COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+		         COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens
+		    FROM days d
+		    JOIN assistant_compactions c ON c.created_at >= d.s AND c.created_at < d.e
+		    JOIN assistant_conversations ac ON ac.id = c.conversation_id
+		   WHERE `+dailyCmpFilter+`
+		   GROUP BY d.i
+		)
+		SELECT d.i,
+		       COALESCE(sa.uncached_in, 0) + COALESCE(ca.input_tokens, 0),
+		       COALESCE(sa.cache_read, 0),
+		       COALESCE(sa.cache_write, 0),
+		       COALESCE(sa.non_think_out, 0) + COALESCE(ca.output_tokens, 0),
+		       COALESCE(sa.thinking, 0),
+		       COALESCE(sa.total_in, 0) + COALESCE(ca.input_tokens, 0),
+		       COALESCE(sa.total_out, 0) + COALESCE(ca.output_tokens, 0),
+		       COALESCE(sa.reported_cache_read, 0),
+		       COALESCE(sa.reported_input, 0),
+		       COALESCE(sa.calls, 0),
+		       COALESCE(sa.errors, 0),
+		       COALESCE(sa.retries, 0),
+		       COALESCE(ra.limit_hits, 0),
+		       sa.p50_ms,
+		       sa.p95_ms
+		  FROM days d
+		  LEFT JOIN step_agg sa ON sa.i = d.i
+		  LEFT JOIN run_agg ra ON ra.i = d.i
+		  LEFT JOIN cmp_agg ca ON ca.i = d.i
+		 ORDER BY d.i ASC`,
+		dailyArgs...,
+	)
+	if err != nil {
+		return fmt.Errorf("query daily llm usage: %w", err)
+	}
+	defer dailyRows.Close()
+	for dailyRows.Next() {
+		var i int
+		var pt usageDailyPoint
+		var repCacheRead, repInput int64
+		if err := dailyRows.Scan(
+			&i, &pt.Input, &pt.CacheRead, &pt.CacheWrite, &pt.Output, &pt.Thinking,
+			&pt.TotalInput, &pt.TotalOutput, &repCacheRead, &repInput,
+			&pt.Calls, &pt.Errors, &pt.Retries, &pt.LimitHits, &pt.P50MS, &pt.P95MS,
+		); err != nil {
+			return fmt.Errorf("scan daily llm usage: %w", err)
+		}
+		pt.Date = labels[i]
+		pt.CacheHitRatio = cacheHitRatio(repCacheRead, repInput)
+		report.Daily = append(report.Daily, pt)
+	}
+	if err := dailyRows.Err(); err != nil {
+		return err
+	}
+	return nil
 }
