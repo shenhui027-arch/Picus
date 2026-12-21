@@ -1,4 +1,5 @@
 import type { assistantCatalog } from './catalog';
+import { validDiagramLinks } from './diagramData';
 import { isObject, mediaAllowed, type Json, type UiArgs } from './format';
 
 import capabilities from './components.json';
@@ -66,11 +67,10 @@ function validProps(name: string, props: Json, catalog: typeof assistantCatalog)
   const parsed = schema.safeParse(fields);
   if (!parsed.success || Object.keys(fields).some(key => !Object.hasOwn(parsed.data, key))) return false;
   if (name === 'Chart' || name === 'Sparkline' || name === 'BarList') return sourceValid(name, props);
-  if (name === 'Diagram' && Array.isArray(props.nodes) && Array.isArray(props.edges)) {
-    const keys = new Set(props.nodes.map(node => node.id));
-    return keys.size === props.nodes.length &&
-      props.edges.every(edge => edge.from !== edge.to && keys.has(edge.from) && keys.has(edge.to)) &&
-      new Set(props.edges.map(edge => JSON.stringify([edge.from, edge.to]))).size === props.edges.length;
+  if (name === 'Topology' && !('nodes' in props || 'edges' in props || 'direction' in props)) return true;
+  if (name === 'Diagram' || name === 'Topology') {
+    if (!Array.isArray(props.nodes) || !Array.isArray(props.edges) || 'focus' in props || 'depth' in props) return false;
+    return validDiagramLinks({ nodes: props.nodes, edges: props.edges });
   }
   if (name === 'Timeline') return ('incident' in props) !== ('items' in props);
   if (name === 'Table' && Array.isArray(props.rows)) {
