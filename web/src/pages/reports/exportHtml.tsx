@@ -144,7 +144,7 @@ export function buildOfflineHtml(
 
 /**
  * Renders the permission-filtered fixed snapshot into a completely script-free,
- * self-contained light HTML file (same A4 ReportDocumentView, ECharts SSR SVG charts embedded)
+ * self-contained A4 or slide HTML file, with the selected masters and embedded local chart graphics,
  * and triggers browser download.
  */
 export async function downloadOfflineHtml(

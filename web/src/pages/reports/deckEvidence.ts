@@ -50,7 +50,7 @@ export function tables(ctx: Context, title: string, section: string, data: Sheet
 
 function timeline(ctx: Context, table: ReportTable, section: string, source: string) {
   const rows = timelineRows(table.block, ctx.t, ctx.zone);
-  const horizontal = (ctx.template.timeline === 'horizontal' || rows.length <= 3) && rows.length >= 2 && rows.length <= 5 &&
+  const horizontal = ctx.template.timeline === 'horizontal' && rows.length >= 2 && rows.length <= 5 &&
     rows.every(r => linesFor(r.body, 1152 / rows.length - 26, 20).length <= 6);
   const count = Math.ceil(rows.length / 5);
   const perPage = Math.ceil(rows.length / count);
@@ -93,14 +93,33 @@ export function blockPages(ctx: Context, item: Extract<DeckPage, { kind: 'table'
     const pages = timeline(ctx, table, section, source);
     if (pages.length) return pages;
   }
-  if (item.kpis?.length && !item.appendixRef) {
+  const data = blockSheet(table, t, zone);
+  if (block.type === 'comparison' && data?.rows.length === 1 && !item.appendixRef) {
+    const [label, before, after, change] = data.rows[0];
+    const frame = slots.comparison;
+    const p = heading(title, section);
+    p.layout = 'comparison';
+    text(p, label.text, frame.label, 25, bold, 18);
+    const cells = [frame.before, frame.after, frame.change];
+    [before, after, change].forEach((value, j) => {
+      const { x, y, w, h } = cells[j];
+      if (j === 2) rule(p, cells[j], brand.surface);
+      rule(p, box(x, y, w, 3), j === 1 ? brand.cobalt : brand.line);
+      const pad = j === 2 ? 22 : 0;
+      text(p, data.headers[j + 1], box(x + pad, y + 18, w - 2 * pad, 50), 20, muted, 16);
+      text(p, value.text, box(x + pad, y + 72, w - 2 * pad, h - 85), [53, 58, 30][j],
+        { bold: j !== 0, color: value.color || brand.ink, role: 'kpi' }, 18);
+    });
+    text(p, source, box(48, 578, 1184, 60), 16, { ...muted, role: 'source' });
+    return [p];
+  }
+  if (block.type !== 'comparison' && item.kpis?.length && !item.appendixRef) {
     const p = heading(title, section);
     p.layout = 'metrics';
     metrics(p, item.kpis, box(48, 253, 1184, 230));
     text(p, source, box(48, 578, 1184, 60), 16, { ...muted, role: 'source' });
     return [p];
   }
-  const data = blockSheet(table, t, zone);
   if (data?.rows.length) return tables(ctx, title, section, data, source, item.summaryNotes?.slice(0, 2));
   const paragraphs = narrative(block, t, zone).filter(value => value.trim());
   if (!paragraphs.length) paragraphs.push(t.tr('blocks.missingData'));

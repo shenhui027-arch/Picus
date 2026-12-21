@@ -16,13 +16,44 @@ function agenda(ctx: Context, items: Extract<DeckPage, { kind: 'agenda' }>['item
     const p = heading(ctx.t.tr('deck.agendaTitle'), ctx.doc.cover.kind, 'agenda');
     counter(p, i + 1, count);
     const entries = items.slice(i * each, (i + 1) * each);
-    const h = Math.min(116, 464 / entries.length);
+    const { agenda: pattern } = ctx.template;
+    const columns = slots.agenda[pattern];
+    const perCol = Math.ceil(entries.length / columns.length);
+    if (pattern === 'rail') {
+      const { object, reportNo, period, status } = ctx.doc.cover;
+      const { tr } = ctx.t;
+      const rail = slots.agenda.index;
+      rule(p, rail, brand.surface);
+      const facts = [
+        [tr('doc.cover.reportNo'), reportNo],
+        object && object !== '—' && [tr('doc.cover.object'), object],
+        period && [tr('doc.cover.period'), period.start + '\n' + period.end],
+        [tr('doc.cover.status'), status],
+      ].filter((fact): fact is string[] => !!fact && Boolean(fact[1]));
+      const step = (rail.h - 32) / facts.length;
+      facts.forEach(([label, value], j) => {
+        const y = rail.y + 16 + j * step;
+        text(p, label, box(rail.x + 20, y, rail.w - 40, 34), 16, accent);
+        text(p, value, box(rail.x + 20, y + 34, rail.w - 40, step - 40), 19, bold, 14, true);
+      });
+    }
     entries.forEach(({ number, title, page }, j) => {
-      const y = 176 + j * h;
-      text(p, number, box(48, y, 103, h - 2), 25, accent, 18);
-      text(p, plain(title), box(169, y, 910, h - 2), 24, bold, 17, true);
-      text(p, String(page).padStart(2, '0'), box(1100, y, 132, h - 2), 21, { ...muted, align: 'right' });
-      rule(p, box(48, y + h - 1, 1184, 1), brand.line);
+      const slot = columns[Math.floor(j / perCol)];
+      const h = slot.h / perCol, y = slot.y + j % perCol * h;
+      const leaf = String(page).padStart(2, '0');
+      const right = slot.x + slot.w;
+      if (pattern === 'columns') {
+        rule(p, box(slot.x, y + 2, slot.w, 2), brand.line);
+        text(p, number, box(slot.x, y + 10, slot.w - 94, 53), 26, accent, 16);
+        text(p, plain(title), box(slot.x, y + 64, slot.w, h - 78), 26, bold, 16, true);
+        text(p, leaf, box(right - 92, y + 10, 92, 53), 18, { ...muted, align: 'right' });
+      } else {
+        const ordinal = pattern === 'rail' ? 76 : 106;
+        text(p, number, box(slot.x, y, ordinal, h - 2), 27, accent, 15);
+        text(p, plain(title), box(slot.x + ordinal + 12, y, slot.w - ordinal - 117, h - 2), 25, bold, 17, true);
+        text(p, leaf, box(right - 88, y, 88, h - 2), 22, { ...muted, align: 'right' });
+        rule(p, box(slot.x, y + h - 1, slot.w, 1), brand.line);
+      }
     });
     return p;
   });
@@ -113,7 +144,7 @@ export function layoutDeck(deck: Deck, choice: TemplateChoice = 'auto') {
   for (const group of leafGroups.values()) {
     group.forEach((p, i) => {
       if (group.length < 2) return;
-      p.items = p.items.filter(item => !(item.kind === 'text' && item.role === 'heading' && item.pos.x === slots.masthead.counter.x));
+      p.items = p.items.filter(item => !(item.kind === 'text' && item.role === 'counter'));
       counter(p, i + 1, group.length);
     });
   }
@@ -135,6 +166,6 @@ export function chartPlacements(plan: PresentationPlan) {
   return plan.pages.flatMap(p => p.items.flatMap(item =>
     item.kind === 'figure' && !item.figure.svg && item.figure.block.type === 'chart' ? [{
       key: item.renderKey!, block: item.figure.block, width: item.pos.w, height: item.pos.h,
-      compact: item.pos.w < 640, chart: item.chart,
+      compact: item.pos.w < 640, chart: item.chart, deckTheme: plan.template.interior.scheme, colors: plan.template.interior.series,
     }] : []));
 }

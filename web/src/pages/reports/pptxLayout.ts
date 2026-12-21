@@ -11,7 +11,7 @@ export const field = box(DECK_LAYOUT.marginX, DECK_LAYOUT.bodyY, DECK_LAYOUT.con
 export const face = 'Microsoft YaHei';
 export const monoFace = 'Consolas';
 
-export type TextStyle = { role?: 'kpi' | 'conclusion' | 'source' | 'bottom-strip' | 'footer' | 'title' | 'heading'; color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
+export type TextStyle = { role?: 'kpi' | 'conclusion' | 'source' | 'bottom-strip' | 'footer' | 'title' | 'heading' | 'counter'; color?: string; bold?: boolean; mono?: boolean; align?: 'left' | 'right' | 'center' };
 export type Sheet = {
   headers: string[];
   rows: StyledTableCellInput[][];
@@ -41,7 +41,7 @@ export type Content =
 export type Page = {
   master: Master;
   kind: DeckPage['kind'];
-  layout?: 'pair' | 'split' | 'full' | 'bottom-strip' | 'timeline-h' | 'timeline-v' | 'statement' | 'metrics' | 'notes';
+  layout?: 'pair' | 'split' | 'full' | 'bottom-strip' | 'timeline-h' | 'timeline-v' | 'statement' | 'metrics' | 'comparison' | 'notes';
   title?: string;
   appendices?: string[];
   items: Content[];

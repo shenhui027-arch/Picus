@@ -311,7 +311,7 @@ describe('ReportDeckView', () => {
     expect(html).not.toContain('<button');
   });
 
-  it('renders tabular actions slide and horizontal timeline for <= 6 events', () => {
+  it('uses the selected timeline master and retains the actions and every incident timestamp', () => {
     const t0 = Date.parse('2026-11-25T13:45:00Z');
     const snap = sampleSnapshot();
     snap.header = {
@@ -339,7 +339,16 @@ describe('ReportDeckView', () => {
     const html = renderDeckHtml(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
     expect(html).toContain('data-slide-kind="actions"');
     expect(html).toContain('report-deck-actions-table');
-    expect(html).toContain('report-deck-timeline-h');
+    expect(html).toContain('report-deck-timeline-v');
+    const doc = buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    const review = planPptx(doc, 'zh-CN', 'Asia/Shanghai', 'review');
+    const timeline = review.pages.find(page => page.layout === 'timeline-h')!;
+    const labels = timeline.items.flatMap(item => item.kind === 'text' ? [item.text] : []);
+    expect(labels).toEqual(expect.arrayContaining(['延迟升高', '告警触发', '恢复正常']));
+    for (const stamp of ['21:45', '21:47', '21:50']) {
+      expect(html).toContain(stamp);
+      expect(labels.some(label => label.endsWith(stamp))).toBe(true);
+    }
     expect(html).toContain('data-slide-kind="closing"');
   });
 });

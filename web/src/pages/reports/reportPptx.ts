@@ -2,11 +2,11 @@ import PptxGenJS from 'pptxgenjs';
 import { copyComputedStylesRecursive, svgToPngBlob } from './exportPanel';
 import { addOfficeChart } from './deckCharts';
 import { masterDesign, vectorData } from './deckArtwork';
-import { brand, type Master, type Template, type TemplateChoice } from './deckTemplates';
+import { brand, tablePaint, type Master, type Template, type TemplateChoice } from './deckTemplates';
 import { buildVersionExportDoc, type ReportFigure } from './reportDoc';
 import { box, face, monoFace, type Box, type TablePart } from './pptxLayout';
 import { planPptx } from './pptxPlan';
-import { INK_100, INK_70, LINE_WEAK, SURFACE_SUB, WARN } from './wordStyles';
+import { INK_70, WARN } from './wordStyles';
 import type { VersionExport } from './types';
 
 type Slide = ReturnType<PptxGenJS['addSlide']>;
@@ -20,34 +20,38 @@ function defineMasters(deck: PptxGenJS, template: Template) {
     deck.defineSlideMaster({
       title, margin: 0, background: { color: stock.background },
       objects: [
-        ...artwork.map(({ svg, area }) => ({ image: { ...position(area), data: vectorData(svg), altText: 'Picus' } })),
-        { text: { text: 'Picus', options: {
-          ...position(wordmark.area), margin: 0, fontFace: face, fontSize: wordmark.size * 0.75,
-          bold: true, color: stock.ink, valign: 'middle', align: 'left',
-        } } },
         ...bars.map(({ area, color }) => ({
           rect: { ...position(area), fill: { color }, line: { transparency: 100 } },
         })),
+        ...artwork.map(({ svg, area }) => ({ image: { ...position(area), data: vectorData(svg), altText: 'Picus' } })),
+        { text: { text: 'Picus', options: {
+          ...position(wordmark.area), margin: 0, fontFace: face, fontSize: wordmark.size * 0.75,
+          bold: true, color: wordmark.color, valign: 'middle', align: 'left',
+        } } },
       ],
     });
   }
 }
 
-function addTable(slide: Slide, part: TablePart) {
+function addTable(slide: Slide, part: TablePart, template: Template) {
   const none = { type: 'none' as const, pt: 0, color: 'FFFFFF' };
-  slide.addTable(part.rows.map((row, i) => row.map((cell, j) => ({
-    text: cell.text,
-    options: {
-      fontFace: cell.mono ? monoFace : face,
-      bold: !i || !!cell.bold,
-      align: part.right[j] ? 'right' : 'left',
-      fill: { color: !i ? INK_100 : i % 2 ? 'FFFFFF' : SURFACE_SUB },
-      color: !i ? 'FFFFFF' : cell.color || INK_100,
-    },
-  }))), {
+  const rows = part.rows.map((row, i) => {
+    const { fill, ink } = tablePaint(template, i);
+    return row.map((cell, j) => ({
+      text: cell.text,
+      options: {
+        fontFace: cell.mono ? monoFace : face,
+        bold: !i || !!cell.bold,
+        align: (part.right[j] ? 'right' : 'left') as 'right' | 'left',
+        fill: { color: fill },
+        color: i && cell.color ? template.interior.semanticInk(cell.color) : ink,
+      },
+    }));
+  });
+  slide.addTable(rows, {
     ...position(part.pos), autoPage: false, margin: [0.035, 0.1, 0.035, 0.1], valign: 'middle',
     fontSize: part.size * 0.75, fontFace: face, colW: part.widths.map(inches), rowH: part.heights.map(inches),
-    border: [none, none, { type: 'solid', pt: 0.6, color: LINE_WEAK }, none],
+    border: [none, none, { type: 'solid', pt: 0.6, color: template.interior.line }, none],
   });
 }
 
@@ -117,17 +121,22 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
           ...pos, fill: { color: item.color }, line: { transparency: 100 },
         });
       } else if (item.kind === 'table') {
-        addTable(slide, item);
+        addTable(slide, item, template);
       } else if (item.chart) {
-        addOfficeChart(deck, slide, item.chart, pos, brand.series);
+        addOfficeChart(deck, slide, item.chart, pos, template.interior.series, template.interior.scheme);
         native++;
       } else {
+        if (template.interior.scheme === 'dark') {
+          slide.addShape(deck.ShapeType.rect, {
+            ...pos, h: pos.h - inches(30), fill: { color: brand.paper }, line: { transparency: 100 },
+          });
+        }
         const rendered = await addSnapshot(slide, stage, item.figure, item.pos).catch(() => false);
         if (rendered) images++;
         else unavailable++;
         const note = t.tr(rendered ? 'deck.figureSnapshot' : 'deck.figureUnavailable');
         const label = rendered ? { ...pos, y: pos.y + pos.h - inches(28), h: inches(28) } : pos;
-        slide.addText(note, { ...label, fontFace: face, color: rendered ? INK_70 : WARN,
+        slide.addText(note, { ...label, fontFace: face, color: rendered ? template.interior.semanticInk(INK_70) : WARN,
           fontSize: rendered ? 10 : 14, align: rendered ? 'right' : 'center', margin: 0, valign: 'middle' });
         page.notes.push(note);
       }

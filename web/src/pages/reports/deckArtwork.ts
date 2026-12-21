@@ -1,5 +1,5 @@
 import { picusBody, picusCrest } from '../../../packages/ui/src/picusPaths';
-import { brand, type Master, type Template } from './deckTemplates';
+import { brand, mastheadStock, type Master, type Template } from './deckTemplates';
 import { box, type Box } from './pptxLayout';
 
 type Artwork = { svg: string; area: Box };
@@ -41,7 +41,7 @@ function contour(color: string) {
 }
 
 function artwork(template: Template, master: Master): Artwork[] {
-  const { ink, accent } = template.sheets[master];
+  const { ink, accent } = mastheadStock(template, master);
   const anchor = master === 'Cover' || master === 'Chapter' || master === 'Closing';
   const mark = svg('32 32', '<path fill="#' + ink + '" fill-rule="evenodd" d="' + picusBody +
     '"/><path fill="#' + (ink === accent ? brand.lime : accent) + '" d="' + picusCrest + '"/>');
@@ -64,10 +64,12 @@ export function masterDesign(template: Template, title: Master) {
   const stock = template.sheets[title];
   const anchor = title !== 'Briefing' && title !== 'Evidence';
   const bars = [{ area: title === 'Cover' ? box(56, 596, 1168, 1) : box(48, 664, 1184, 1), color: stock.line }];
+  const masthead = mastheadStock(template, title);
   if (!anchor) {
-    bars.push({ area: box(48, 63, 1184, 1), color: stock.line });
-    if (template.masthead === 'inset') bars.push({ area: box(48, 59, 80, 4), color: brand.cobalt });
+    if (template.masthead === 'band') bars.push({ area: box(0, 0, 1280, 63), color: masthead.background });
+    else bars.push({ area: box(48, 63, 1184, 1), color: stock.line });
+    if (template.masthead === 'index') bars.push({ area: box(48, 60, 84, 4), color: stock.accent });
   }
   return { stock, bars, artwork: artwork(template, title),
-    wordmark: { area: anchor ? box(98, 32, 161, 50) : box(79, 12, 85, 40), size: anchor ? 28 : 20 } };
+    wordmark: { color: masthead.ink, area: anchor ? box(98, 32, 161, 50) : box(79, 12, 85, 40), size: anchor ? 28 : 20 } };
 }

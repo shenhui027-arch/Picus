@@ -196,8 +196,9 @@ it.each([
     const facts = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     expect(facts).toContain('Episode count ' + number + ' ');
     expect(html).toContain('First alert to final recovery');
-    expect(html).toContain('Episode time to detect');
-    expect(html).toContain('Episode time to recover');
+    // An editable heading can wrap between words in a narrower slide slot.
+    expect(facts).toContain('Episode time to detect');
+    expect(facts).toContain('Episode time to recover');
     if (recover !== null) expect(html).toMatch(/>5(?: min|<\/span>)/);
     if (detect !== null) expect(html).toMatch(/>3(?: min|<\/span>)/);
     if (number === 2 && span !== null) expect(html).toContain('45 min');
@@ -604,9 +605,8 @@ it('paginates 16:9 evidence appendix entries and keeps full folded counts in bot
   const normalTotal = i18n.t('reports:doc.appendix.normalFolded', { count: 9 });
   const emptyTotal = i18n.t('reports:doc.appendix.emptyFolded', { count: 14 });
 
-  expect(itemIds.map(ids => ids.length)).toEqual([8, 3]);
-  expect(itemIds[0]).toEqual(findings.slice(0, 8).map(row => row.ref));
-  expect(itemIds[1][0]).toBe(findings[8].ref);
+  expect(itemIds.map(ids => ids.length)).toEqual([6, 5]);
+  expect(itemIds.flat().slice(0, findings.length)).toEqual(findings.map(row => row.ref));
   expect(pages[0]).toContain('>1 / 2<');
   expect(pages[1]).toContain('>2 / 2<');
   expect(pages[0]).not.toContain(normalTotal);

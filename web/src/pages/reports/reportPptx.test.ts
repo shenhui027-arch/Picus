@@ -2,7 +2,9 @@ import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { buildPptx } from './reportPptx';
 import { buildVersionExportDoc } from './reportDoc';
-import { planPptx } from './pptxPlan';
+import { chartPlacements, planPptx } from './pptxPlan';
+import { deckStyles, selectTemplate, type TemplateChoice } from './deckTemplates';
+import { prose } from './deckFrames';
 import { box, checkPages, newPage, tableParts, text } from './pptxLayout';
 import type { ResolvedBlock, VersionExport } from './types';
 
@@ -31,8 +33,8 @@ function report(blocks: ResolvedBlock[], language = 'en'): VersionExport {
   };
 }
 
-async function unpack(data: VersionExport) {
-  const result = await buildPptx(null, data, 'America/Chicago');
+async function unpack(data: VersionExport, choice?: TemplateChoice) {
+  const result = await buildPptx(null, data, 'America/Chicago', data.language, choice);
   const parts = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
   const read = (pattern: RegExp) => Object.entries(parts).filter(([key]) => pattern.test(key)).map(([, bytes]) => strFromU8(bytes));
   const slides = read(/^ppt\/slides\/slide\d+\.xml$/);
@@ -108,6 +110,56 @@ describe('PowerPoint report', () => {
     expect(cells).toContain('value-12');
     expect(cells.filter(s => s.includes('pod-') || s.includes('end-of-id')).join('').replaceAll('\n', '')).toBe(identifier);
     expect(pages.every(p => p.overflow.length === 0)).toBe(true);
+  });
+
+  it('applies registered templates to the same source without exposing a free-form layout or changing plotted values', async () => {
+    const source = report([{ ...metric, data: { ...metric.data as object, theme: 'PRIVATE_TEMPLATE', x: -1, fontSize: 200 } }]);
+    const before = JSON.stringify(source);
+    const doc = buildVersionExportDoc(source, 'en');
+    const looks = new Set<string>();
+    const bodies = new Set<string>();
+    for (const choice of deckStyles) {
+      const plan = planPptx(doc, 'en', 'UTC', choice);
+      const { template } = plan;
+      const plots = chartPlacements(plan);
+      expect(template.id).toBe(choice);
+      expect(plots.length).toBeGreaterThan(0);
+      expect(plots.every(p => p.deckTheme === template.interior.scheme)).toBe(true);
+      expect(plots[0].chart?.data[0].values).toEqual([0, 32.07, 9]);
+      const { result, xml, workbooks } = await unpack(source, choice);
+      expect(result.pages).toBe(plan.pages.length);
+      expect(result.template).toBe(choice);
+      expect(workbooks.join('')).toContain('<v>32.07</v>');
+      expect(xml).not.toContain('PRIVATE_TEMPLATE');
+      expect(xml).toContain(template.sheets.Cover.background);
+      looks.add(template.graphic);
+      bodies.add([template.sheets.Briefing.background, template.interior.head, template.summary].join('/'));
+    }
+    expect(looks.size).toBe(deckStyles.length);
+    expect(bodies.size).toBe(deckStyles.length);
+    expect(JSON.stringify(source)).toBe(before);
+    expect(selectTemplate('review').id).toBe('review');
+    expect(selectTemplate('investigation').id).toBe('signal');
+    expect(selectTemplate(undefined, '__proto__' as TemplateChoice).id).toBe('atlas');
+  });
+
+  it('balances short paragraphs and labels chart continuations with the actual subject, not another series peak', () => {
+    const paragraphs = Array.from({ length: 15 }, (_, i) => 'Entry ' + i);
+    const chunks = prose('Notes', '', paragraphs).map(page => page.items
+      .flatMap(item => item.kind === 'text' && !item.role ? item.text.split('\n') : []));
+    expect(chunks.map(part => part.length)).toEqual([8, 7]);
+    expect(chunks.flat()).toEqual(paragraphs);
+    const series = Array.from({ length: 8 }, (_, i) => ({
+      label: 'zone-' + i, points: [[start, i], [start + 60000, i + 1]],
+    }));
+    const source = report([{ ...metric, data: { kind: 'line', unit: 'ms', series } }]);
+    const plan = planPptx(buildVersionExportDoc(source, 'en'), 'en', 'UTC');
+    const slides = plan.pages.filter(p => p.kind === 'figure');
+    expect(slides.length).toBeGreaterThan(1);
+    expect(slides.every(p => p.title === metric.title)).toBe(true);
+    const charts = chartPlacements(plan).flatMap(p => p.chart?.part ? [p.chart] : []);
+    expect(charts.flatMap(c => c.data.map(s => s.name))).toEqual(series.map(s => s.label));
+    expect(charts.every(c => c.axis?.max === charts[0].axis?.max)).toBe(true);
   });
 
   it('rejects overlaps, impossible table geometry and out-of-canvas placements before encoding', () => {

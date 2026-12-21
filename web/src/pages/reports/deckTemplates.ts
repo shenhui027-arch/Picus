@@ -1,8 +1,8 @@
 import { PRESENTATION_DARK_THEME } from '../../ui/chart/exportTheme';
-import { DECK_LAYOUT, DECK_SLOTS, REPORT_PALETTE } from './layoutTokens';
+import { DECK_LAYOUT, REPORT_PALETTE } from './layoutTokens';
 import type { ReportMeta } from './reportDoc';
 import { box, type Box } from './pptxLayout';
-import { BRAND, INK_100, INK_70, LINE_WEAK, SURFACE_SUB } from './wordStyles';
+import { BAD, BRAND, INK_100, INK_50, INK_70, LINE_WEAK, OK, SURFACE_SUB, WARN } from './wordStyles';
 
 // This registry is the only template input. No markup, file names, arbitrary
 // colors, coordinates or type sizes are ever accepted from a report.
@@ -18,6 +18,7 @@ const lime = hex(PRESENTATION_DARK_THEME.accent);
 const lightText = hex(PRESENTATION_DARK_THEME.text);
 const subtle = hex(PRESENTATION_DARK_THEME.muted);
 const blue = REPORT_PALETTE.sequential.map(hex);
+const dark = PRESENTATION_DARK_THEME;
 
 export const brand = {
   paper: white, ink: INK_100, muted: INK_70, cobalt: BRAND, line: LINE_WEAK, surface: SURFACE_SUB, graphite, lime,
@@ -38,17 +39,63 @@ const cobalt: Stock = { background: BRAND, ink: white, secondary: blue[0], accen
 const cool: Stock = { background: SURFACE_SUB, ink: INK_100, secondary: INK_70, accent: BRAND, line: hex(REPORT_PALETTE.lineStrong) };
 const page: Stock = { ...cool, background: white };
 
-// Cover, divider and closing form a family. Body pages share the same light
-// paper, status palette and plot semantics, including in a dark console.
+// The theme belongs to the selected template. A console theme switch cannot
+// change the document. Office and browser adapters consume the same table
+// paints and plot series, even when a table spans multiple sheets.
+interface Interior {
+  scheme: 'light' | 'dark';
+  panel: string;
+  line: string;
+  head: string;
+  headInk: string;
+  alternate: string;
+  series: readonly string[];
+  semanticInk: (color: string) => string;
+}
+
+const paper: Interior = {
+  scheme: 'light', panel: SURFACE_SUB, line: LINE_WEAK, head: INK_100, headInk: white,
+  alternate: SURFACE_SUB, series: brand.series, semanticInk: color => color,
+};
+
+// Only semantic colors coming from the shared document/table formatter
+// need translating. Unknown styles are never accepted from report data.
+const darkTones = new Map([
+  [INK_100, lightText], [INK_70, subtle], [INK_50, subtle], [BRAND, lime],
+  [BAD, hex(dark.danger)], [OK, hex(dark.ok)], [WARN, hex(dark.warn)],
+  [hex(REPORT_PALETTE.info), hex(dark.info)],
+]);
+const darkInterior: Interior = {
+  scheme: 'dark', panel: graphite, line: hex(dark.line), head: hex(dark.panel2), headInk: lime,
+  alternate: graphite, series: [lime, ...dark.series.map(hex).filter(value => value !== lime), hex(dark.danger), lightText],
+  semanticInk: color => darkTones.get(color) ?? lightText,
+};
+
 export type Template = {
   id: DeckStyle;
   sheets: Record<Master, Stock>;
+  interior: Interior;
   graphic: 'planes' | 'orbit' | 'contour';
-  masthead: 'left' | 'inset';
+  masthead: 'line' | 'index' | 'band';
   cover: { label: Box; headline: Box; detail: Box; notice: Box; art: Box; size: number };
-  summary: 'column' | 'row';
+  agenda: 'list' | 'rail' | 'columns';
+  summary: 'column' | 'row' | 'brief';
   timeline: 'horizontal' | 'vertical';
 };
+
+export function tablePaint(template: Template, index: number) {
+  const { interior, sheets } = template;
+  return {
+    fill: !index ? interior.head : index % 2 ? sheets.Evidence.background : interior.alternate,
+    ink: !index ? interior.headInk : sheets.Evidence.ink,
+    line: interior.line,
+  };
+}
+
+export function mastheadStock(template: Template, master: Master): Stock {
+  return template.masthead === 'band' && (master === 'Briefing' || master === 'Evidence')
+    ? template.sheets.Cover : template.sheets[master];
+}
 
 const covers = {
   landscape: {
@@ -66,11 +113,12 @@ const covers = {
 } satisfies Record<string, Template['cover']>;
 
 const collection: Record<DeckStyle, Template> = {
-  atlas: { id: 'atlas', graphic: 'planes', cover: covers.landscape, masthead: 'left', summary: 'row', timeline: 'horizontal',
+  atlas: { id: 'atlas', graphic: 'planes', cover: covers.landscape, interior: paper, masthead: 'line', agenda: 'list', summary: 'row', timeline: 'horizontal',
     sheets: { Cover: cool, Chapter: cobalt, Closing: cool, Briefing: page, Evidence: page } },
-  signal: { id: 'signal', graphic: 'orbit', cover: covers.report, masthead: 'inset', summary: 'column', timeline: 'vertical',
-    sheets: { Cover: charcoal, Chapter: charcoal, Closing: charcoal, Briefing: page, Evidence: page } },
-  review: { id: 'review', graphic: 'contour', cover: covers.review, masthead: 'left', summary: 'row', timeline: 'horizontal',
+  signal: { id: 'signal', graphic: 'orbit', cover: covers.report, interior: darkInterior, masthead: 'index', agenda: 'rail', summary: 'column', timeline: 'vertical',
+    sheets: { Cover: charcoal, Chapter: charcoal, Closing: charcoal, Briefing: charcoal, Evidence: charcoal } },
+  review: { id: 'review', graphic: 'contour', cover: covers.review, masthead: 'band', agenda: 'columns', summary: 'brief', timeline: 'horizontal',
+    interior: { ...paper, head: SURFACE_SUB, headInk: BRAND, alternate: white },
     sheets: { Cover: cobalt, Chapter: cool, Closing: cobalt, Briefing: page, Evidence: page } },
 };
 
@@ -84,18 +132,30 @@ export function selectTemplate(key?: ReportMeta['purpose'], choice?: TemplateCho
 // Positive, non-overlapping design slots on a 16:9 artboard. Slots shared
 // across outputs are expressed once, always in the same CSS pixel space.
 const { marginX: x, contentWidth: width, bodyY: y, bodyHeight, footerLineY } = DECK_LAYOUT;
-const { twoCol, chartInsight, tableSummary } = DECK_SLOTS;
+const pairGap = 32;
+const half = (width - pairGap) / 2;
 const side = (w: number, gap: number, h = bodyHeight) => [
   box(x, y, w, h), box(x + w + gap, y, width - w - gap, h),
 ] as const;
 export const slots = {
-  masthead: { title: box(x, 74, width, 84), counter: box(167, 14, 120, 34), section: box(298, 14, 934, 34) },
+  masthead: { title: box(x, DECK_LAYOUT.titleY, width, DECK_LAYOUT.titleHeight), counter: box(167, 14, 120, 34), section: box(298, 14, 934, 34) },
   body: box(x, y, width, bodyHeight),
-  chart: { full: box(x, y, width, bodyHeight), pair: side(twoCol.width, twoCol.gap),
-    split: side(chartInsight.chartW, chartInsight.gap), strip: box(x, y, width, 362), notes: box(x, 550, width, 90) },
-  table: { full: box(x, y, width, bodyHeight), split: side(tableSummary.tableW, tableSummary.gap) },
+  agenda: {
+    list: [box(x, y, width, bodyHeight)],
+    rail: [box(376, y, 856, bodyHeight)],
+    columns: side(half - 12, pairGap + 24),
+    index: box(x, y, 282, bodyHeight),
+  },
+  comparison: { label: box(x, 187, width, 59), before: box(x, 270, 404, 232),
+    after: box(510, 270, 410, 232), change: box(956, 270, 276, 232) },
+  chart: { full: box(x, y, width, bodyHeight), pair: side(half, pairGap),
+    split: side(800, DECK_LAYOUT.gutter), strip: box(x, y, width, 362), notes: box(x, 550, width, 90) },
+  table: { full: box(x, y, width, bodyHeight), split: side(856, DECK_LAYOUT.gutter) },
   overview: {
     row: { stats: box(x, y, width, 116), text: box(x, 312, 584, 328), chart: box(672, 312, 560, 328) },
+    brief: { lead: box(x, y, width, 85), stats: box(x, 276, 431, 364),
+      text: box(516, 276, 716, 94), chart: box(516, 378, 716, 262) },
+    article: { lead: box(x, 187, 547, 410), text: box(652, 187, 580, 410) },
     column: { stats: box(x, y, 306, 464), text: box(390, y, 842, 138), chart: box(390, 326, 842, 314) },
   },
   footer: { ref: box(x, footerLineY + 6, 494, 42), status: box(554, footerLineY + 6, 523, 42),

@@ -22,7 +22,8 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   const { tr } = ctx.t;
   const { block } = fig;
   const quality = blockQuality(block);
-  const caption = [tr('doc.figure.prefix', { number: fig.number }), fig.caption !== title && fig.caption,
+  const label = chart?.part ? '' : fig.caption;
+  const caption = [tr('doc.figure.prefix', { number: fig.number }), label !== title && label,
     fig.subcaption, quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')].filter(Boolean).join('  ·  ');
   text(page, caption, box(pos.x, pos.y, pos.w, 44), 17, accent, 15);
   const main = box(pos.x, pos.y + 48, pos.w, pos.h - 92);
@@ -33,7 +34,7 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
     page.items.push({ kind: 'figure', pos: main, figure: fig, chart });
   }
   text(page, fig.source, box(pos.x, pos.y + pos.h - 40, pos.w, 40), 15, { ...muted, role: 'source' }, 14);
-  page.notes.push(fig.caption, fig.source, references(block.refs));
+  page.notes.push(chart?.part ? title : fig.caption, fig.source, references(block.refs));
 }
 
 export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }>) {
@@ -49,7 +50,10 @@ export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }
     const original = editableChart(fig.block, ctx.zone);
     const charts = original ? splitOfficeChart(original) : [undefined];
     const dense = original && !canShareChart(original);
-    const name = group.length > 1 ? fig.caption : title;
+    // A peak in the first series is not a takeaway for the other groups.
+    // Keep their shared subject, detail label, numeric axis and source.
+    const name = charts.length > 1 ? fig.block.title || fig.block.subject?.metric || ctx.t.tr('doc.figure.defaultCaption')
+      : group.length > 1 ? fig.caption : title;
     return charts.map((chart, index) => {
       const page = heading(name, section, 'figure', index > 0);
       counter(page, index + 1, charts.length);
@@ -71,7 +75,7 @@ export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }
         text(page, label, box(r.x + 22, r.y + 5, 150, r.h - 10), 17, { ...accent, role: 'bottom-strip' }, 14);
         text(page, notes.join('\n'), box(r.x + 190, r.y + 5, r.w - 212, r.h - 10), 20, bold, 16);
       }
-      page.notes.push(...notes);
+      if (!chart?.part) page.notes.push(...notes);
       return page;
     });
   });
@@ -82,6 +86,11 @@ export function metrics(page: Page, stats: ReportKpi[], area: Box, column = fals
   const gap = column ? 0 : 28;
   const span = column ? area.w : (area.w + gap) / stats.length - gap;
   const height = column ? area.h / stats.length : area.h;
+  // Numbers and their unit form one typographic line. Budget the whole
+  // group for bold Office glyphs rather than breaking a unit onto a new row.
+  const valueWidth = column ? span - 48 : span;
+  const widest = Math.max(1, ...stats.map(stat => measure(stat.value, 1, bold)));
+  const valueSize = Math.max(20, Math.min(56, Math.floor(height * .34), Math.floor(valueWidth / (1.12 * widest))));
   if (column) rule(page, area, brand.graphite);
   stats.forEach((stat, i) => {
     const x = area.x + (column ? 24 : (span + gap) * i);
@@ -93,7 +102,7 @@ export function metrics(page: Page, stats: ReportKpi[], area: Box, column = fals
     const label = { color: column ? brand.surface : brand.muted, role: 'kpi' } as const;
     const value = column ? stat.tone === 'neutral' ? brand.lime : brand.paper : toneHex(stat.tone);
     text(page, stat.label, box(x, y + 4, w, h * .26), 18, label, 14);
-    text(page, stat.value, box(x, y + h * .26 + 5, w, h * .46), Math.min(56, Math.floor(h * .34)),
+    text(page, stat.value, box(x, y + h * .26 + 5, w, h * .46), valueSize,
       { ...bold, color: value, role: 'kpi' }, 19);
     text(page, stat.compare, box(x, y + h * .73 + 4, w, h * .27 - 5), 15, label, 13);
   });
@@ -111,10 +120,48 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
   page.notes.push(...facts, ...item.recommendations);
   const headline = facts.shift() || doc.cover.title;
   // A narrow insight rail is used only when the actual type can fit it.
+  const stats = item.kpis.map(stat => stat.compare === tr('doc.kpi.compareNone') ? { ...stat, compare: '' } : stat);
+  if (!lead && !stats.length && facts.length > 0 && facts.length <= 5) {
+    const article = slots.overview.article;
+    const step = article.text.h / facts.length;
+    if (linesFor(headline, article.lead.w, 31, bold).length <= 8 &&
+        facts.every(fact => linesFor(fact, article.text.w - 24, 18).length * 25 <= step - 8)) {
+      text(page, headline, article.lead, 42, { ...bold, role: 'conclusion' }, 28);
+      facts.forEach((fact, i) => {
+        const { x, y, w } = article.text;
+        rule(page, box(x, y + step * i, w, 1), brand.line);
+        rule(page, box(x, y + step * (i + .5) - 4, 8, 8), brand.cobalt);
+        text(page, fact, box(x + 24, y + step * i + 4, w - 24, step - 8), 23, muted, 18);
+      });
+      return page;
+    }
+  }
+  const brief = slots.overview.brief;
+  if (template.summary === 'brief' && lead && stats.length >= 2 && stats.length <= 4 &&
+      linesFor(headline, brief.lead.w, 29, bold).length <= 2 && facts.length <= 4 &&
+      facts.every(fact => linesFor(fact, brief.text.w / 2 - 28, 15).length <= 2) &&
+      stats.every(kpi => linesFor(kpi.value, brief.stats.w / 2 - 16, 23, bold).length === 1)) {
+    text(page, headline, brief.lead, 34, { ...bold, role: 'conclusion' }, 27);
+    const n = Math.ceil(stats.length / 2);
+    const pitch = (brief.stats.h + 18) / n;
+    for (let i = 0; i < n; i++) {
+      const row = stats.slice(i * 2, i * 2 + 2);
+      metrics(page, row, { ...brief.stats, y: brief.stats.y + pitch * i, h: pitch - 18 });
+    }
+    const { x, y, w, h } = brief.text;
+    const pitchX = (w + 14) / 2, pitchY = h / Math.max(1, Math.ceil(facts.length / 2));
+    facts.forEach((fact, i) => {
+      const left = x + i % 2 * pitchX, top = y + Math.floor(i / 2) * pitchY;
+      rule(page, box(left, top + pitchY / 2 - 3, 7, 7), brand.cobalt);
+      text(page, fact, box(left + 18, top, pitchX - 32, pitchY), 18, muted, 15);
+    });
+    const frame = facts.length ? brief.chart : box(x, y, w, 640 - y);
+    placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone));
+    return page;
+  }
   const column = template.summary === 'column' && item.kpis.length >= 2 &&
     (!lead || linesFor(headline, 842, 28, bold).length <= 2);
   const layout = column ? slots.overview.column : slots.overview.row;
-  const stats = item.kpis.map(stat => stat.compare === tr('doc.kpi.compareNone') ? { ...stat, compare: '' } : stat);
   metrics(page, stats, layout.stats, column);
   const body = item.kpis.length ? { ...layout.text } : box(48, 176, lead ? 584 : 1184, 464);
   if (!lead) {

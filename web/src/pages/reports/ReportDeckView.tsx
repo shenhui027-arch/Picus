@@ -5,7 +5,7 @@ import { topologyShape } from './blocks/dashLayout';
 import { usePageRenderContext } from './blocks/RichText';
 import { SparklineBlock } from './blocks/VisualBlocks';
 import { masterDesign } from './deckArtwork';
-import { brand, type Template } from './deckTemplates';
+import { brand, tablePaint, type Template } from './deckTemplates';
 import { DECK_LAYOUT, REPORT_PALETTE } from './layoutTokens';
 import { face, monoFace, type Box, type Content, type Page, type TablePart } from './pptxLayout';
 import type { PresentationPlan } from './pptxPlan';
@@ -196,19 +196,21 @@ function place({ x, y, w, h }: Box): CSSProperties {
 function MasterLayer({ design }: { design: ReturnType<typeof masterDesign> }) {
   const { wordmark, bars, artwork } = design;
   return <div aria-hidden="true" className="report-deck-master">
-    {artwork.map(({ area, svg }, i) => <div key={i} style={place(area)} dangerouslySetInnerHTML={{ __html: svg }} />)}
-    <b style={{ ...place(wordmark.area), fontSize: wordmark.size, display: 'flex', alignItems: 'center' }}>Picus</b>
     {bars.map(({ area, color }, i) => <div key={i} style={{ ...place(area), background: '#' + color }} />)}
+    {artwork.map(({ area, svg }, i) => <div key={i} style={place(area)} dangerouslySetInnerHTML={{ __html: svg }} />)}
+    <b style={{ ...place(wordmark.area), color: '#' + wordmark.color, fontSize: wordmark.size, display: 'flex', alignItems: 'center' }}>Picus</b>
   </div>;
 }
 
-function EvidenceTable({ part, actions }: { part: TablePart; actions: boolean }) {
+function EvidenceTable({ part, actions, template }: { part: TablePart; actions: boolean; template: Template }) {
   const row = (i: number) => {
+    const { fill, ink, line } = tablePaint(template, i);
     const Cell = i ? 'td' : 'th';
-    return <tr key={i} style={{ height: part.heights[i], background: '#' + (!i ? brand.ink : i % 2 ? brand.paper : brand.surface) }}>
+    return <tr key={i} style={{ height: part.heights[i], background: '#' + fill }}>
       {part.rows[i].map((cell, j) => <Cell key={j} scope={i ? undefined : 'col'} style={{
         fontWeight: !i || cell.bold ? 700 : 400, fontFamily: cell.mono ? monoFace : face,
-        textAlign: part.right[j] ? 'right' : 'left', color: '#' + (!i ? brand.paper : cell.color || brand.ink),
+        textAlign: part.right[j] ? 'right' : 'left', borderBottomColor: '#' + line,
+        color: '#' + (i && cell.color ? template.interior.semanticInk(cell.color) : ink),
       }}>{cell.text}</Cell>)}
     </tr>;
   };
@@ -233,7 +235,7 @@ function Figure({ item }: { item: Extract<Content, { kind: 'figure' }> }) {
   return prerenderedCharts ? <span>{t('deck.figureUnavailable')}</span> : null;
 }
 
-function Draw({ item, page }: { item: Content; page: Page }) {
+function Draw({ item, page, template }: { item: Content; page: Page; template: Template }) {
   const style = place(item.pos);
   switch (item.kind) {
     case 'text':
@@ -243,10 +245,11 @@ function Draw({ item, page }: { item: Content; page: Page }) {
       }}><span>{item.text}</span></div>;
     case 'table':
       return <div className="report-deck-table-body" style={style}>
-        <EvidenceTable part={item} actions={page.kind === 'actions'} />
+        <EvidenceTable part={item} template={template} actions={page.kind === 'actions'} />
       </div>;
     case 'figure':
-      return <div data-figure-key={item.figure.block.key} data-render-key={item.renderKey} className="report-deck-figure-canvas" style={style}>
+      return <div data-figure-key={item.figure.block.key} data-render-key={item.renderKey} className="report-deck-figure-canvas"
+        style={item.chart ? style : { ...style, color: '#' + brand.ink, background: '#' + brand.paper }}>
         <Figure item={item} />
       </div>;
     default:
@@ -271,7 +274,7 @@ export function ReportDeckView({ plan }: { plan: PresentationPlan }) {
         data-slide-number={index + 1} data-figure-layout={page.kind === 'figure' ? page.layout : undefined}
         style={{ color: '#' + design.stock.ink, background: '#' + design.stock.background }}>
         <MasterLayer design={design} />
-        {page.items.map((item, j) => <Draw key={j} item={item} page={page} />)}
+        {page.items.map((item, j) => <Draw key={j} item={item} page={page} template={template} />)}
       </section>;
     })}
   </div>;

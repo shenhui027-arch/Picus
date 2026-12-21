@@ -61,6 +61,15 @@ export function blockSheet(table: ReportTable, t: Translator, zone: string): She
   const data = block.data ?? {};
   const labels = [tr('chart.table.metric'), tr('chart.table.value')];
 
+  if (block.type === 'timeline') {
+    const rows = timelineRows(block, t, zone);
+    return {
+      headers: [tr('table.columns.at'), tr('doc.appendix.colDetail')],
+      colRatios: [40, 60],
+      rows: rows.map(row => [{ text: row.time, color: row.color, bold: true }, { text: row.body }]),
+      note: tr('doc.figure.timezoneNote', { tz: zone }),
+    };
+  }
   if (block.type === 'stats' || block.type === 'kv') {
     const pairs = block.type === 'kv' ? (data as KvBlockData).pairs ?? []
       : ((data as StatsBlockData).items ?? []).map(field => ({ key: field.label || field.pick, field } as const));

@@ -209,7 +209,7 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
 // Older snapshots can still carry placeholders for blocks the reader cannot see.
 // Keep the same visible order in the document, its quality notes and its manifest.
 function visibleSnapshot(snapshot: PageSnapshot, partial?: boolean) {
-  const allowed = partial ? new Set(snapshot.sources.map(source => source.ref)) : undefined;
+  const allowed = partial ? new Set((snapshot.sources ?? []).map(source => source.ref)) : undefined;
   const visible = (refs?: string[]) => !allowed || !refs || refs.every(ref => allowed.has(ref));
   const blocks = (snapshot.blocks ?? []).filter(block => block.state !== 'hidden' && visible(block.refs));
   const headerVisible = visible(snapshot.header.refs);
@@ -284,7 +284,10 @@ export function buildReportDoc(
   const lowerStatus = snap.header.status?.trim().toLowerCase() ?? '';
   const isInconclusive = lowerStatus === 'inconclusive' || snap.header.verdict === 'inconclusive';
 
-  const firstCallout = localizedBlocks.find(b => b.type === 'callout' && b.state !== 'missing');
+  // Only promote an explicit conclusion or a leading callout. Observations between charts belong with their evidence.
+  const leading = localizedBlocks.find(b => b.state !== 'missing' && b.type !== 'stats');
+  const firstCallout = localizedBlocks.find(b => b.type === 'callout' && b.state !== 'missing' &&
+    (b.key === 'conclusion' || b.key === 'summary')) ?? (leading?.type === 'callout' ? leading : undefined);
   const calloutPoint = (firstCallout?.data as CalloutBlockData | undefined)?.points?.find(point => point.trim());
   const rawCalloutTitle = firstCallout?.title?.trim() ?? '';
   const meaningfulCalloutTitle =

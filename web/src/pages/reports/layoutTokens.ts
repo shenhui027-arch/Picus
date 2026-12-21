@@ -34,86 +34,11 @@ export const DECK_LAYOUT = {
   gutter: REPORT_SPACE.s24, // 24
   slideGap: REPORT_SPACE.s24, // 24
   headerHeight: REPORT_SPACE.s64, // 64 (header hairline at y=64)
-  headerToTitleGap: REPORT_SPACE.s24, // 24
-  titleY: 88, // 64 + 24
-  titleHeight: 56, // y=88..144
-  titleFontSize: 28,
-  titleToBodyGap: REPORT_SPACE.s32, // 32
-  bodyY: 176, // 144 + 32
-  bodyHeight: 464, // y=176..640
-  bodyToFooterGap: REPORT_SPACE.s24, // 24
-  footerLineY: 664, // 640 + 24
-  footerHeight: 56, // y=664..720
-  footerSlotHeight: REPORT_SPACE.s32, // 32
-  footerPadY: REPORT_SPACE.s12, // 12 (footer slot y=676..708, bottom margin 12)
-  footerFontSize: REPORT_SPACE.s12, // 12
-  panelPad: REPORT_SPACE.s24, // 24
-  mediaPanelPad: REPORT_SPACE.s20, // 20
-  accentBarWidth: 88,
-  accentBarHeight: 6,
-  calloutBarWidth: 6,
-} as const;
-
-export const DECK_SLOTS = {
-  cover: {
-    accentBar: { x: 48, y: 232, w: 88, h: 6 },
-    title: { x: 48, y: 280, w: 1184, h: 96, fontSize: 52 },
-    subtitle: { x: 48, y: 400, w: 900, h: 48, fontSize: 22 },
-    meta: { x: 48, y: 600, w: 900, h: 32, fontSize: 16 },
-  },
-  section: {
-    number: { x: 48, y: 200, w: 200, h: 72, fontSize: 56 },
-    line: { x: 48, y: 300, w: 1184, h: 1 },
-    title: { x: 48, y: 336, w: 1184, h: 80, fontSize: 44 },
-    description: { x: 48, y: 440, w: 900, h: 56, fontSize: 20 },
-  },
-  closing: {
-    accentBar: { x: 48, y: 280, w: 88, h: 6 },
-    title: { x: 48, y: 330, w: 1184, h: 96, fontSize: 44 },
-    nextStep: { x: 48, y: 452, w: 900, h: 48, fontSize: 20 },
-  },
-  kpiCard: { width: 278, height: 120, gap: REPORT_SPACE.s24 }, // 4*278 + 3*24 = 1184
-  kpiEvidence: { width: 1184, height: 320, gapTop: REPORT_SPACE.s24 }, // 120 + 24 + 320 = 464
-  twoCol: { width: 576, height: 464, gap: REPORT_SPACE.s32 }, // 2*576 + 32 = 1184
-  chartInsight: {
-    chartW: 800,
-    insightW: 360,
-    height: 464,
-    gap: REPORT_SPACE.s24, // 800 + 24 + 360 = 1184
-  },
-  chartBottomStrip: {
-    chartW: 1184,
-    chartH: 376,
-    stripH: 72,
-    gap: REPORT_SPACE.s16, // 376 + 16 + 72 = 464
-  },
-  tableSummary: {
-    tableW: 856,
-    summaryW: 304,
-    height: 464,
-    gap: REPORT_SPACE.s24, // 856 + 24 + 304 = 1184
-    headH: 52,
-    rowMinH: REPORT_SPACE.s48, // 48
-    rowMaxH: 56,
-    tableFontSize: 15,
-    headFontSize: 14,
-  },
-  timeline: {
-    axisY: 280,
-    nodeRadius: 10,
-    stepW: 272,
-    conclusionH: REPORT_SPACE.s64, // 64
-    horizontalMax: 6,
-  },
-  log: {
-    maxLinesPerSlide: 17,
-    fontSize: 13,
-    lineHeight: 20,
-    pad: REPORT_SPACE.s20,
-  },
-  actions: {
-    rowH: 56,
-  },
+  titleY: 74,
+  titleHeight: 84,
+  bodyY: 176,
+  bodyHeight: 464,
+  footerLineY: 664,
 } as const;
 
 export const A4_LAYOUT = {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { A4_LAYOUT, DECK_LAYOUT, DECK_SLOTS, REPORT_SPACE } from './layoutTokens';
+import { A4_LAYOUT, DECK_LAYOUT, REPORT_SPACE } from './layoutTokens';
+import { slots } from './deckTemplates';
 import { buildDeck, shouldUseSectionDividers } from './reportDeck';
 import { DECK_LOG_LINES, DECK_TABLE_ROWS } from './deckRows';
 import { packBoards } from './deckBoard';
@@ -456,21 +457,21 @@ describe('reportDeck (buildDeck)', () => {
 
   it('enforces layout token arithmetic invariants for 16:9 deck and A4 document', () => {
     expect(Object.values(REPORT_SPACE)).toEqual([8, 12, 16, 20, 24, 32, 48, 64]);
-    expect(
-      DECK_LAYOUT.headerHeight +
-        DECK_LAYOUT.headerToTitleGap +
-        DECK_LAYOUT.titleHeight +
-        DECK_LAYOUT.titleToBodyGap +
-        DECK_LAYOUT.bodyHeight +
-        DECK_LAYOUT.bodyToFooterGap +
-        DECK_LAYOUT.footerHeight,
-    ).toBe(DECK_LAYOUT.height);
+    expect(slots.masthead.title.y).toBeGreaterThan(DECK_LAYOUT.headerHeight);
+    expect(slots.masthead.title.y + slots.masthead.title.h).toBeLessThan(slots.body.y);
+    expect(slots.body.y + slots.body.h).toBeLessThan(DECK_LAYOUT.footerLineY);
     expect(DECK_LAYOUT.marginX * 2 + DECK_LAYOUT.contentWidth).toBe(DECK_LAYOUT.width);
-    expect(4 * DECK_SLOTS.kpiCard.width + 3 * DECK_SLOTS.kpiCard.gap).toBe(DECK_LAYOUT.contentWidth);
-    expect(DECK_SLOTS.kpiCard.height + DECK_SLOTS.kpiEvidence.gapTop + DECK_SLOTS.kpiEvidence.height).toBe(DECK_LAYOUT.bodyHeight);
-    expect(DECK_SLOTS.chartInsight.chartW + DECK_SLOTS.chartInsight.gap + DECK_SLOTS.chartInsight.insightW).toBe(DECK_LAYOUT.contentWidth);
-    expect(DECK_SLOTS.tableSummary.tableW + DECK_SLOTS.tableSummary.gap + DECK_SLOTS.tableSummary.summaryW).toBe(DECK_LAYOUT.contentWidth);
-    expect(2 * DECK_SLOTS.twoCol.width + DECK_SLOTS.twoCol.gap).toBe(DECK_LAYOUT.contentWidth);
+    for (const [a, b] of [slots.chart.pair, slots.chart.split, slots.table.split, slots.agenda.columns]) {
+      expect(a.x).toBe(slots.body.x);
+      expect(a.x + a.w).toBeLessThan(b.x);
+      expect(b.x + b.w).toBe(slots.body.x + slots.body.w);
+      expect(a.h).toBe(slots.body.h);
+      expect(b.h).toBe(slots.body.h);
+    }
+    for (const region of Object.values(slots.overview).flatMap(layout => Object.values(layout))) {
+      expect(region.y + region.h).toBeLessThanOrEqual(slots.body.y + slots.body.h);
+      expect(region.x + region.w).toBeLessThanOrEqual(slots.body.x + slots.body.w);
+    }
     expect(A4_LAYOUT.marginXMm).toBeCloseTo((A4_LAYOUT.marginPx / A4_LAYOUT.canvasWidthPx) * A4_LAYOUT.pageWidthMm, 0);
   });
 

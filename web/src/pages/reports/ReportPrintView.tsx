@@ -16,7 +16,7 @@ import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
 import { DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
 import { chartPlacements, planPptx } from './pptxPlan';
-import { deckStyles, type TemplateChoice } from './deckTemplates';
+import { deckStyles, selectTemplate, type TemplateChoice } from './deckTemplates';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
@@ -331,7 +331,14 @@ export function ReportPrintView({
                 value={choice}
                 onChange={next => { if (!preparing) setChoice(next); }}
                 options={[{ value: 'auto', label: t('deck.auto') },
-                  ...deckStyles.map(value => ({ value, label: t('deck.' + value) }))]}
+                  ...deckStyles.map(value => {
+                    const { background, accent } = selectTemplate(undefined, value).sheets.Cover;
+                    return { value, label: <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className="hidden h-3 w-4 rounded-[2px] border border-line sm:inline-block"
+                        style={{ background: '#' + background, boxShadow: 'inset -5px 0 #' + accent }} />
+                      {t('deck.' + value)}
+                    </span> };
+                  })]}
               />}
               {layout === 'slides' && <Tooltip content={t('export.pptxHint')}>
                 <Button variant="secondary" disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
@@ -350,7 +357,7 @@ export function ReportPrintView({
                   <span>{t('export.word')}</span>
                 </Button>
               </Tooltip>
-              <Tooltip content={t('export.htmlLightHint')}>
+              <Tooltip content={t(layout === 'slides' ? 'export.htmlHint' : 'export.htmlLightHint')}>
                 <Button
                   variant="secondary"
                   disabled={preparing || !exportQuery.data || downloadingHtml}
