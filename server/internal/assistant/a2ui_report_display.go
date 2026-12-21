@@ -5,6 +5,18 @@ import (
 	"maps"
 )
 
+// Only components with values in the historical display can be published.
+// In particular incident-backed Timeline and live Topology are never refetched.
+func freezeFigure(name string, props map[string]any) bool {
+	switch name {
+	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps":
+		return true
+	case "Timeline":
+		return props["items"] != nil
+	}
+	return false
+}
+
 // Keep sibling tables available while projecting the visible figures. A
 // report must never publish a bar ranking that contradicts its source panel.
 func (p *uiPanel) prepareReport() {
@@ -24,12 +36,12 @@ func (p uiPanel) reportFigures() []map[string]any {
 	}
 	var figures []map[string]any
 	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
-		if node.name != "Chart" && node.name != "Sparkline" && node.name != "BarList" {
+		if !freezeFigure(node.name, node.props) {
 			return
 		}
 		c := maps.Clone(node.props)
 		c["id"], c["component"] = id, node.name
-		for _, key := range []string{"title", "label"} {
+		for _, key := range []string{"title", "label", "caption"} {
 			if binding, ok := c[key].(map[string]any); ok {
 				path, _ := binding["@path"].(string)
 				v, _ := resolveUIPath(p.args.Data, base, path)

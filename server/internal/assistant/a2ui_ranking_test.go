@@ -47,7 +47,7 @@ func TestReportServiceRanking(t *testing.T) {
 				if issue == nil || issue.Code != "template_data_missing" || len(doc.Blocks) != 0 || len(sources) != 0 {
 					t.Fatalf("conflict published: %+v", issue)
 				}
-			} else if issue != nil || len(doc.Blocks) != 1 || len(sources) != 1 {
+			} else if issue != nil || len(doc.Blocks) != 2 || len(sources) != 2 || doc.Blocks[1].Type != "table" {
 				t.Fatalf("valid ranking unavailable: %+v", issue)
 			}
 			if string(step.Arguments) != raw {
