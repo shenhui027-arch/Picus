@@ -239,7 +239,7 @@ var a2uiCatalog = map[string]uiFields{
 	"Image":         {"url": uiMedia(true), "description?": uiCaption, "fit?": uiEnum("contain|cover|fill|none|scaleDown"), "variant?": uiEnum("icon|avatar|smallFeature|mediumFeature|largeFeature|header")},
 	"Video":         {"url": uiMedia(false), "posterUrl?": uiMedia(false)},
 	"AudioPlayer":   {"url": uiMedia(false), "description?": uiCaption},
-	"Table":         {"columns": uiList(1, uiText), "rows": uiList(0, uiList(0, CheckCell)), "caption?": uiCaption},
+	"Table":         {"columns": uiList(1, uiText), "rows": uiList(0, uiList(0, CheckCell)), "title?": uiCaption, "caption?": uiCaption},
 	"Stat":          {"label": uiTitle, "value": uiDynamicValue, "unit?": uiCaption, "hint?": uiCaption, "tone?": uiTone},
 	"Badge":         {"text": uiTitle, "tone?": uiTone},
 	"KeyValue":      {"items": uiList(1, uiFields{"label": uiText, "value": CheckCell}.check)},

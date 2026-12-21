@@ -154,16 +154,11 @@ func boundData(step agent.Step, metric string, component map[string]json.RawMess
 		if source := strings.TrimSpace(data.Source); source != "" {
 			d.DatasourceID = fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
 		}
-		var title string
-		_ = json.Unmarshal(component["title"], &title)
-		if title == "" {
-			_ = json.Unmarshal(component["caption"], &title)
-		}
-		if title == "" {
-			_ = json.Unmarshal(component["label"], &title)
-		}
-		if len(scopeConflicts([]map[string]any{{"id": "value", "title": title, "query": data.Query}})) != 0 {
-			return d, fmt.Errorf("服务统计需限定入站请求口径")
+		for _, key := range []string{"title", "caption", "label"} {
+			var title string
+			if json.Unmarshal(component[key], &title) == nil && len(scopeConflicts([]map[string]any{{"id": "value", "title": title, "query": data.Query}})) != 0 {
+				return d, fmt.Errorf("服务统计需限定入站请求口径")
+			}
 		}
 		add := func(labels map[string]string, v *float64, unit string) error {
 			if v == nil || labels == nil {

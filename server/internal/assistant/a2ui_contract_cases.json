@@ -30,6 +30,8 @@
   "mixedBarList": {"valid":false,"args":{"components":[{"id":"root","component":"BarList","query":"up","items":[{"label":"A","value":1}]}]}},
   "barListWindow": {"valid":true,"args":{"components":[{"id":"root","component":"BarList","query":"up","range":"24h"}]}},
   "nullableCells": {"valid":true,"args":{"components":[{"id":"root","component":"Table","columns":["a","b"],"rows":[[null,false],["x",0]]}]}},
+  "titledTable": {"valid":true,"args":{"components":[{"id":"root","component":"Table","title":"Service details","caption":"Last five minutes","columns":["Service"],"rows":[["cart"]]}]}},
+  "invalidTableTitle": {"valid":false,"args":{"components":[{"id":"root","component":"Table","title":42,"columns":["Service"],"rows":[["cart"]]}]}},
   "jaggedTable": {"valid":false,"args":{"components":[{"id":"root","component":"Table","columns":["a","b"],"rows":[[1]]}]}},
   "mixedTimeline": {"valid":false,"args":{"components":[{"id":"root","component":"Timeline","incident":1,"items":[{"time":"00:00","title":"start"}]}]}},
   "badGrid": {"valid":false,"args":{"components":[{"id":"root","component":"Grid","columns":5,"children":["x"]},{"component":"Text","id":"x","text":"x"}]}},
