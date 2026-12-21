@@ -4,7 +4,7 @@ import { brand, slots } from './deckTemplates';
 import { blockQuality, type OfficeChart } from './exportPlan';
 import { box, measure, rule, text, type Page } from './pptxLayout';
 import type { ReportFigure } from './reportDoc';
-import { captionMetric, categoryExtremes } from './reportDocSections';
+import { captionMetric, categoryReadings } from './reportDocSections';
 import type { ChartBlockData } from './types';
 
 type Reading = { label: string; value: string; detail: string };
@@ -51,24 +51,28 @@ export function readingRail(ctx: Context, fig: ReportFigure, chart: OfficeChart,
     } };
   }
   if (chart.kind !== 'bar' && chart.kind !== 'stacked_bar') return;
-  const pair = categoryExtremes(fig.block.data as ChartBlockData);
-  if (!pair || pair.high.value === pair.low.value || pair.high.count < 2) return;
-  const rows = [pair.high, pair.low].map((item, i) => ({
-    label: t.tr(item.stacked ? (i ? 'deck.lowestTotal' : 'deck.highestTotal') : (i ? 'deck.lowestCategory' : 'deck.highestCategory')),
-    detail: item.label, value: value(item.value),
-  }));
+  const pair = categoryReadings(fig.block.data as ChartBlockData, t);
+  if (!pair || pair.high.reading === pair.low.reading || pair.high.count < 2) return;
   const panel = slots.chart.notes;
   const w = panel.w / 2 - 56;
-  const numberWidth = Math.max(...rows.map(r => measure(r.value, 28, bold))) + 14;
-  if (rows.some(r => measure(r.detail, 19, bold) + numberWidth > w - 18 || measure(r.label, 16) > w)) return;
+  const readings = [pair.high, pair.low];
+  const numberWidth = Math.max(...readings.map(r => measure(r.reading, 28, bold))) + 14;
+  const detailWidth = w - numberWidth - 18;
+  const rows = readings.map(r => ({
+    label: r.heading, value: r.reading,
+    detail: r.compact && measure(r.label, 19, bold) > detailWidth ? r.compact : r.label,
+  }));
+  if (rows.some(r => measure(r.detail, 19, bold) > detailWidth || measure(r.label, 16) > w)) return;
   return { kind: 'bottom-strip', draw(page: Page) {
     rule(page, panel, brand.surface);
     rule(page, box(panel.x + panel.w / 2, panel.y + 18, 1, panel.h - 36), brand.line);
     rows.forEach((r, i) => {
       const x = panel.x + 28 + i * panel.w / 2;
       text(page, r.label, box(x, panel.y + 7, w, 23), 16, muted);
-      text(page, r.detail, box(x, panel.y + 35, w - numberWidth - 18, 41), 21, bold, 18);
-      text(page, r.value, box(x + w - numberWidth, panel.y + 31, numberWidth, 46), 28, { ...accent, align: 'right' }, 23);
+      text(page, r.detail, box(x, panel.y + 35, detailWidth, 41), 21, bold, 18);
+      // A total or tie may span several series. Let the labels identify
+      // owners without applying the first series' colour to every number.
+      text(page, r.value, box(x + w - numberWidth, panel.y + 31, numberWidth, 46), 28, { ...bold, align: 'right' }, 23);
     });
   } };
 }
