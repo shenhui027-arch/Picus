@@ -11,7 +11,7 @@ import {
   dateParts,
   formatMetricValue,
   formatPercentLiteral,
-  formatAbsDateTime,
+  formatExportInstant,
   resolveExportTimezone,
 } from './format';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
@@ -311,20 +311,18 @@ export function formatDurationSec(seconds: number, isEn: boolean, isTraditional 
   if (abs === 0) return '0 s';
   if (abs < 1) {
     const ms = abs * 1000;
-    const digits = ms < 10 ? 1 : 0;
-    return `${sign}${formatNum(ms, isEn, { maximumFractionDigits: digits }, isTraditional)} ms`;
+    return `${sign}${formatNum(ms, isEn, { maximumSignificantDigits: 15 }, isTraditional)} ms`;
   }
-  if (abs < 60) {
-    const digits = abs < 10 ? 2 : 1;
-    return `${sign}${formatNum(abs, isEn, { maximumFractionDigits: digits }, isTraditional)} s`;
+  if (abs < 60 || !Number.isInteger(abs)) {
+    return `${sign}${formatNum(abs, isEn, { maximumSignificantDigits: 15 }, isTraditional)} s`;
   }
-  const rounded = Math.round(abs);
-  const mins = Math.floor(rounded / 60);
-  const secs = rounded % 60;
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
   if (mins < 60) {
     if (isEn) return secs > 0 ? `${sign}${mins} min ${secs} s` : `${sign}${mins} min`;
     return secs > 0 ? `${sign}${mins} 分 ${secs} 秒` : `${sign}${mins} ${isTraditional ? '分鐘' : '分钟'}`;
   }
+  if (secs) return sign + formatNum(abs, isEn, undefined, isTraditional) + ' s';
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
   if (isEn) return remMins > 0 ? `${sign}${hours} h ${remMins} min` : `${sign}${hours} h`;
@@ -336,9 +334,10 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
   if (value === null || value === undefined || value === '') return empty;
   if (typeof value === 'string') return formatPercentLiteral(value);
   if (typeof value === 'boolean') return isEn ? (value ? 'Yes' : 'No') : value ? '是' : '否';
-  if (typeof value !== 'number' || Number.isNaN(value)) return empty;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return empty;
 
   const u = (unit ?? '').trim();
+  if (u === 'ms' && Math.abs(value) < 1000) return formatNum(value, isEn, { maximumSignificantDigits: 15 }, isTraditional) + ' ms';
   if (u === 'ms') return formatDurationSec(value / 1000, isEn, isTraditional);
   if (u === 's') return formatDurationSec(value, isEn, isTraditional);
   if (u === 'min') {
@@ -369,25 +368,20 @@ export function formatDocMetric(value: unknown, unit: string | undefined, isEn: 
   if (u === 'count') {
     return formatNum(value, isEn, { maximumFractionDigits: 0 }, isTraditional);
   }
-  const abs = Math.abs(value);
-  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  const num = formatNum(value, isEn, { maximumFractionDigits: digits }, isTraditional);
+  const num = formatNum(value, isEn, { maximumSignificantDigits: 15 }, isTraditional);
   return u ? `${num} ${u}` : num;
 }
 
 export function formatPeriodPair(startRaw: string | undefined, endRaw: string | undefined, tz: string): { start: string; end: string } | undefined {
   if (!startRaw && !endRaw) return undefined;
   if (startRaw && endRaw) {
-    const s = dateParts(startRaw, tz);
-    const e = dateParts(endRaw, tz);
+    const s = formatExportInstant(startRaw, tz);
+    const e = formatExportInstant(endRaw, tz);
     if (!s || !e) return undefined;
-    const sameDay = s.date === e.date;
-    return {
-      start: `${s.date} ${s.time}`,
-      end: `${sameDay ? e.time : `${e.date} ${e.time}`} (${tz})`,
-    };
+    const sameDay = s.slice(0, 10) === e.slice(0, 10);
+    return { start: s, end: (sameDay ? e.slice(11) : e) + ' (' + tz + ')' };
   }
-  const single = formatAbsDateTime(startRaw ?? endRaw, tz);
+  const single = formatExportInstant(startRaw ?? endRaw, tz);
   return single ? { start: single, end: `(${tz})` } : undefined;
 }
 

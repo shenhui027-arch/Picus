@@ -165,7 +165,7 @@ describe('ReportDocumentView', () => {
     expect(html).toContain('report-doc-source-line');
     expect(html).toContain('report-doc-table-caption');
     expect(html).toContain('report-doc-appendix');
-    expect(html).toContain('report-doc-query');
+    expect(html).not.toContain('report-doc-query');
 
     // CSS paged media rules & page numbers (§13.3 80/1240 -> 13.5mm side margin)
     expect(html).toContain('@page');
@@ -179,7 +179,7 @@ describe('ReportDocumentView', () => {
     expect(html).toContain('图 1');
     expect(html).toContain('表 1');
     expect(html).toContain('附录 A');
-    expect(html).toContain('[REDACTED]');
+    expect(html).not.toContain('[REDACTED]');
     expect(html).toContain('AI 生成，待人工确认');
 
     // No interactive buttons, raw enums, or raw template keys
@@ -432,7 +432,7 @@ describe('ReportDocumentView', () => {
 
     const zhHtml = renderDocHtml(snapWithAggregate, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
     expect(zhHtml).toContain('report-doc-appendix-note');
-    expect(zhHtml).toContain(zhReports.doc.appendix.noQueryNote);
+    expect(zhHtml).toContain(zhReports.export.queryOmitted);
     expect(zhHtml).not.toContain('平台聚合口径（无独立查询语句）');
     expect(zhHtml).toContain('report-doc-id-col');
     expect(zhHtml).toContain('调用链详情 · 未判定');
@@ -469,19 +469,20 @@ describe('ReportDocumentView', () => {
     };
 
     const enHtml = renderDocHtml(enSnapWithAggregate, 'rca-investigation', 'en', 'UTC');
-    expect(enHtml).toContain(enReports.doc.appendix.noQueryNote);
+    expect(enHtml).toContain(enReports.export.queryOmitted);
     expect(enHtml).toContain('Trace detail · Unclassified');
     expect(enHtml).toContain('Metric query · Unknown');
     expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/);
 
-    // When every source has a query, omit the aggregate note
+    // The export excludes query text even if every source provides it
     const allQueriesSnap: PageSnapshot = {
       timezone: 'UTC',
       header: { title: 'All queries present' },
       sources: [{ ref: 'E1', kind: 'query_promql', min_role: 'viewer', meta: { query: 'up' } }],
       blocks: [],
     };
-    const noNoteHtml = renderDocHtml(allQueriesSnap, 'general-analysis', 'en', 'UTC');
-    expect(noNoteHtml).not.toContain('report-doc-appendix-note');
+    const allQueriesHtml = renderDocHtml(allQueriesSnap, 'general-analysis', 'en', 'UTC');
+    expect(allQueriesHtml).toContain(enReports.export.queryOmitted);
+    expect(allQueriesHtml).not.toContain('>up<');
   });
 });

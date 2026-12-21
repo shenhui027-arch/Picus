@@ -627,7 +627,7 @@ function sliceRowsForDeck(
       const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
       return {
         title: t.tr(`actions.kind.${kind}`),
-        body: item.command ? `${item.title} (${item.command})` : item.title,
+        body: item.title,
       };
     });
     return {
@@ -741,7 +741,7 @@ function sliceRowsForDeck(
   return { block: { ...block, truncated: false }, shownRows: 1, totalRows: 1, allRowSummaries: [] };
 }
 
-function selectSummaryLeadFigure(doc: ReportDoc): ReportFigure | undefined {
+export function selectSummaryLeadFigure(doc: ReportDoc): ReportFigure | undefined {
   for (const sec of doc.sections) {
     for (const fig of sec.figures) {
       if (fig.block.type === 'chart' && fig.block.data) {
@@ -930,7 +930,7 @@ export function computeDeckChartSizing(deck: Deck): {
 
 /** Cuts the document into pages. Pure. */
 export function buildDeck(doc: ReportDoc, language: string, timezone?: string): Deck {
-  const tz = resolveExportTimezone(timezone, doc.meta.timezone);
+  const tz = resolveExportTimezone(doc.meta.timezone, timezone);
   const t = createReportTranslator(language);
 
   const footer: Deck['footer'] = {
@@ -1302,19 +1302,18 @@ export function buildDeck(doc: ReportDoc, language: string, timezone?: string): 
 
   for (const app of appendices) {
     if (app.items.length === 0) continue;
-    const chunkSize = app.letter === 'A' && app.items.some(item => Boolean(item.query)) ? 5 : DECK_TABLE_ROWS;
+    const chunkSize = DECK_TABLE_ROWS;
     appendixStarts.push({
       letter: app.letter,
       title: app.title,
       appendixPageIndex: appendixPages.length,
     });
     const prev = appendixPages[appendixPages.length - 1];
-    if (prev && prev.kind === 'appendix' && chunkSize === DECK_TABLE_ROWS && app.items.length < DECK_TABLE_ROWS) {
-      const prevCompact = !(prev.appendix.letter === 'A' && prev.items.some(item => Boolean(item.query)));
+    if (prev && prev.kind === 'appendix' && app.items.length < DECK_TABLE_ROWS) {
       const used =
         appendixLines(prev.items) +
         (prev.more ?? []).reduce((sum, part) => sum + appendixLines(part.items) + APPENDIX_HEADING_LINES, 0);
-      if (prevCompact && used + appendixLines(app.items) + APPENDIX_HEADING_LINES <= APPENDIX_PAGE_LINES) {
+      if (used + appendixLines(app.items) + APPENDIX_HEADING_LINES <= APPENDIX_PAGE_LINES) {
         prev.more = [...(prev.more ?? []), { appendix: app, items: app.items }];
         appendixStarts[appendixStarts.length - 1].appendixPageIndex = appendixPages.length - 1;
         continue;

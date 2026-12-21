@@ -8,7 +8,7 @@ import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import { buildDeck, DECK_HEIGHT, DECK_WIDTH } from './reportDeck';
 import { DECK_LAYOUT } from './layoutTokens';
 import { ReportDeckView } from './ReportDeckView';
-import { resolveExportTimezone } from './format';
+import { versionExportTimezone, type ExportFormat } from './exportPlan';
 import { buildVersionExportDoc } from './reportDoc';
 import { ReportDocumentView } from './ReportDocumentView';
 import type { EvidenceBlockData, VersionExport } from './types';
@@ -16,6 +16,7 @@ import type { EvidenceBlockData, VersionExport } from './types';
 export function ReportExportDocument({
   data,
   layout = 'document',
+  format = 'pdf',
   theme = 'light',
   templateKey,
   prerenderedCharts,
@@ -25,6 +26,7 @@ export function ReportExportDocument({
   /** The report's own translator: the document renders in the report's language, not the console's. */
   i18n?: i18nInstance;
   data: VersionExport;
+  format?: ExportFormat;
   layout?: 'slides' | 'document';
   theme?: 'light' | 'dark';
   templateKey?: string;
@@ -36,7 +38,7 @@ export function ReportExportDocument({
   const siteTz = useTimezone();
 
   const lang = data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
-  const effectiveTz = resolveExportTimezone(data.timezone, data.snapshot.timezone, siteTz);
+  const effectiveTz = versionExportTimezone(data, siteTz);
 
   const renderContextValue = useMemo(() => {
     const sources = new Map<string, RefSourceMeta>();
@@ -65,8 +67,8 @@ export function ReportExportDocument({
   }, [data.snapshot.blocks, data.snapshot.sources, effectiveTz, prerenderedCharts]);
 
   const reportDoc = useMemo(
-    () => buildVersionExportDoc(data, lang, templateKey, siteTz),
-    [data, lang, siteTz, templateKey],
+    () => buildVersionExportDoc(data, lang, templateKey, siteTz, format),
+    [data, lang, siteTz, templateKey, format],
   );
 
   const deck = useMemo(

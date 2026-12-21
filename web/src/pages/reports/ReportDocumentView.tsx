@@ -239,6 +239,7 @@ function DocumentFigure({ fig, isPair }: { fig: ReportFigure; isPair?: boolean }
       </figcaption>
 
       <div className="report-doc-figure-canvas">
+        {fig.svg && <div className="report-ssr-chart report-frozen-figure" role="img" aria-label={fig.caption} dangerouslySetInnerHTML={{ __html: fig.svg.svg }} />}
         {block.type === 'chart' && chartData && (
           <ChartBlock
             data={chartData}
@@ -533,7 +534,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
   const { t, i18n } = useTranslation('reports');
   const parentCtx = usePageRenderContext();
   const siteTz = useTimezone();
-  const effectiveTz = resolveExportTimezone(parentCtx.timezone, doc.meta.timezone, siteTz);
+  const effectiveTz = resolveExportTimezone(doc.meta.timezone, parentCtx.timezone, siteTz);
 
   const staticCtx = useMemo(
     () => ({
@@ -596,7 +597,7 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
             </div>
 
             {doc.cover.kind !== doc.cover.title && <div className="report-doc-kind">{doc.cover.kind}</div>}
-            <h1 className="report-doc-title">{doc.cover.title}</h1>
+            <h1 className="report-doc-title">{doc.cover.fullTitle || doc.cover.title}</h1>
 
             {showAiBanner && (
               <div className="report-doc-ai-notice">{noticeText}</div>
@@ -770,16 +771,13 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
 
                 {app.letter === 'A' ? (
                   <>
-                    {app.items.some(item => !item.query) && (
-                      <p className="report-doc-appendix-note">{t('doc.appendix.noQueryNote')}</p>
-                    )}
+                    <p className="report-doc-appendix-note">{t('export.queryOmitted')}</p>
                     <table className="report-doc-appendix-table">
                       <thead>
                         <tr>
                           <th className="report-doc-id-col">{t('doc.appendix.colId')}</th>
                           <th>{t('doc.appendix.colSource')}</th>
                           <th className="report-doc-window-col">{t('doc.appendix.colWindow')}</th>
-                          <th>{t('doc.appendix.colQuery')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -791,13 +789,6 @@ export function ReportDocumentView({ doc }: { doc: ReportDoc }) {
                               <div className="report-doc-app-item-sub">{item.body}</div>
                             </td>
                             <td className="report-doc-window-col report-doc-tabular">{item.window || '—'}</td>
-                            <td>
-                              {item.query ? (
-                                <code className="report-doc-query">{item.query}</code>
-                              ) : (
-                                <span className="report-doc-muted">—</span>
-                              )}
-                            </td>
                           </tr>
                         ))}
                       </tbody>

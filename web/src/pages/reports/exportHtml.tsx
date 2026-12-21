@@ -6,14 +6,12 @@ import i18n from '../../i18n';
 import { TooltipProvider } from '../../ui';
 import paletteCss from '../../../packages/ui/src/palette.css?raw';
 import reportPaletteCss from './reportPalette.css?raw';
-import { localizeSnapshotBlocks } from './blocks/PageView';
 import { loadReportI18n } from './documentI18n';
 import exportStylesCss from './exportStyles.css?raw';
-import { formatReportLabelParams } from './labels';
 import { DECK_CHART_SIZES, resolveA4ChartSize } from './layoutTokens';
 import printCss from './print.css?raw';
 import { buildDeck, computeDeckChartSizing } from './reportDeck';
-import { resolveExportTimezone } from './format';
+import { versionExportTimezone } from './exportPlan';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
@@ -93,7 +91,7 @@ function collectUsedExportCss(host: HTMLElement): string {
 }
 
 function sanitizeExportHost(host: HTMLElement): void {
-  host.querySelectorAll('script, iframe, object, embed, [data-export-hide]').forEach(el => el.remove());
+  host.querySelectorAll('script, iframe, object, embed, base, link, meta, form, foreignObject, [data-export-hide]').forEach(el => el.remove());
 
   for (const btn of Array.from(host.querySelectorAll('button'))) {
     const div = document.createElement('div');
@@ -108,9 +106,9 @@ function sanitizeExportHost(host: HTMLElement): void {
   for (const el of Array.from(host.querySelectorAll('*'))) {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
-      if (name.startsWith('on')) {
-        el.removeAttribute(attr.name);
-      } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value)) {
+      const externalLink = (name === 'href' || name === 'xlink:href') && !attr.value.startsWith('#');
+      if (name.startsWith('on') || externalLink || ['src', 'srcset', 'ping', 'poster', 'action', 'formaction'].includes(name) ||
+          name === 'data-figure-key' || name === 'data-block-key' || name.startsWith('data-pick')) {
         el.removeAttribute(attr.name);
       }
     }
@@ -132,7 +130,7 @@ export function buildOfflineHtml(
     '<head>',
     '<meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
-    `<meta http-equiv="Content-Security-Policy" content="script-src 'none'" />`,
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />`,
     `<title>${escapeHtml(title)} · v${version}</title>`,
     `<style>${css}</style>`,
     '</head>',
@@ -158,17 +156,8 @@ export async function downloadOfflineHtml(
   // The file keeps the report's language, whatever the console shows.
   const docI18n = await loadReportI18n(lang);
   const siteTz = queryClient.getQueryData<{ site?: { timezone?: string } }>(['system-info'])?.site?.timezone;
-  const effectiveTz = resolveExportTimezone(data.timezone, data.snapshot.timezone, siteTz);
+  const effectiveTz = versionExportTimezone(data, siteTz);
   const tReports = docI18n.getFixedT(lang, 'reports');
-  const tInv = docI18n.getFixedT(lang, 'investigate');
-  const resolveLabel = (key?: string, fallback?: string, params?: Record<string, unknown>) => {
-    if (!key) return fallback ?? '';
-    if (key.startsWith('investigate.systemGaps.')) {
-      const code = key.slice('investigate.systemGaps.'.length);
-      return tInv(`systemGaps.${code}`, { ...(params ?? {}), defaultValue: fallback || code });
-    }
-    return tReports(key, { ...formatReportLabelParams(key, params, effectiveTz), defaultValue: fallback || key });
-  };
   const resolveSliceLabel = (key?: string, label?: string) => {
     if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {
       return tReports(`pages.inspection.${key}`, {
@@ -179,13 +168,7 @@ export async function downloadOfflineHtml(
     return label || '—';
   };
 
-  const localized = localizeSnapshotBlocks(
-    data.snapshot.blocks ?? [],
-    data.snapshot.warnings,
-    resolveLabel,
-    tReports,
-  );
-  const doc = buildVersionExportDoc(data, lang, undefined, siteTz);
+  const doc = buildVersionExportDoc(data, lang, undefined, siteTz, 'html');
   const deckChartSizing =
     layout === 'slides'
       ? computeDeckChartSizing(buildDeck(doc, lang, effectiveTz))
@@ -195,7 +178,8 @@ export async function downloadOfflineHtml(
         };
   const a4Paired = layout === 'slides' ? undefined : a4PairedFigureKeys(doc);
   const { prerenderSnapshotCharts } = await import('./blocks/chart/ssrChart');
-  const prerenderedCharts = await prerenderSnapshotCharts(localized, {
+  const figures = doc.sections.flatMap(section => section.figures.map(fig => fig.block));
+  const prerenderedCharts = await prerenderSnapshotCharts(figures, {
     theme: 'light',
     mode: layout === 'slides' ? 'slide-16x9' : 'print-a4',
     timezone: effectiveTz,
@@ -218,6 +202,7 @@ export async function downloadOfflineHtml(
             <TooltipProvider>
               <ReportExportDocument
                 data={data}
+                format="html"
                 layout={layout}
                 theme="light"
                 prerenderedCharts={prerenderedCharts}

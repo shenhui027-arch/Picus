@@ -1,132 +1,158 @@
 import PptxGenJS from 'pptxgenjs';
 import { copyComputedStylesRecursive, svgToPngBlob } from './exportPanel';
-import { editableChart, type OfficeChart } from './exportPlan';
-import { BRAND, INK_100, INK_70, LINE_WEAK, OK, WARN, BAD, SURFACE_SUB } from './wordStyles';
-import { DECK_WIDTH, DECK_HEIGHT } from './reportDeck';
+import type { OfficeChart } from './exportPlan';
+import { REPORT_PALETTE } from './layoutTokens';
+import { buildVersionExportDoc, type ReportFigure } from './reportDoc';
+import { box, face, monoFace, type Box, type TablePart } from './pptxLayout';
+import { planPptx } from './pptxPlan';
+import { BRAND, INK_100, INK_70, LINE_STRONG, LINE_WEAK, SURFACE_SUB, WARN } from './wordStyles';
 import type { VersionExport } from './types';
 
 type Slide = ReturnType<PptxGenJS['addSlide']>;
-type Box = { x: number; y: number; w: number; h: number };
-const fontFace = 'Microsoft YaHei';
-const dpi = 96;
+const inches = (n: number) => n / 96;
+const position = ({ x, y, w, h }: Box) => box(inches(x), inches(y), inches(w), inches(h));
+
+function defineMasters(deck: PptxGenJS) {
+  deck.theme = { headFontFace: face, bodyFontFace: face };
+  const bar = (y: number, color: string, w = 1184, h = 1) => ({
+    rect: { ...position(box(48, y, w, h)), fill: { color }, line: { transparency: 100 } },
+  });
+  for (const title of ['Cover', 'Briefing', 'Evidence', 'Chapter']) {
+    const dark = title === 'Cover' || title === 'Chapter';
+    deck.defineSlideMaster({
+      title, margin: 0, background: { color: dark ? INK_100 : 'FFFFFF' },
+      objects: [
+        { text: { text: 'PICUS', options: {
+          ...position(box(48, dark ? 29 : 12, 95, 40)), margin: 0, fontFace: face, fontSize: dark ? 16 : 13,
+          bold: true, charSpacing: 2, color: dark ? 'FFFFFF' : title === 'Evidence' ? INK_70 : BRAND,
+        } } },
+        ...(title === 'Cover' ? [bar(147, BRAND, 95, 6), bar(564, '485163')] :
+          title === 'Chapter' ? [bar(664, '485163')] : [bar(64, LINE_STRONG), bar(664, LINE_STRONG)]),
+      ],
+    });
+  }
+}
 
 export function addOfficeChart(deck: PptxGenJS, slide: Slide, chart: OfficeChart, pos: Box) {
+  const small = pos.w < 7;
+  const count = chart.data[0].values.length;
+  const tickLimit = chart.kind === 'line' ? Math.max(2, Math.floor(pos.w / 1.65)) : chart.horizontal ? 18 : 12;
   slide.addChart(chart.kind === 'line' ? deck.ChartType.line : deck.ChartType.bar, chart.data, {
-    ...pos, chartColors: [BRAND, OK, WARN, BAD, INK_70], barDir: chart.horizontal ? 'bar' : 'col',
-    showLegend: chart.data.length > 1, legendPos: 'b', legendFontSize: 10,
-    catAxisLabelFontSize: 9, valAxisLabelFontSize: 9, lineDataSymbol: 'none', lineSize: 2,
-    catAxisLabelFrequency: String(Math.ceil(chart.data[0].values.length / 6)),
-    showValAxisTitle: !!chart.unit, valAxisTitle: chart.unit, valAxisTitleFontSize: 10,
+    ...pos, chartColors: chart.data.length === 1 ? [BRAND] : REPORT_PALETTE.series.map(c => c.slice(1)),
+    barDir: chart.horizontal ? 'bar' : 'col', barGapWidthPct: 60,
+    lineDataSymbol: count <= 12 ? 'circle' : 'none', lineDataSymbolSize: 5, lineSize: small ? 2.25 : 2.75,
+    showLegend: chart.data.length > 1, legendPos: 'b', legendFontFace: face, legendFontSize: 11, legendColor: INK_70,
+    catAxisLabelFontSize: small ? 9 : 11, catAxisLabelFontFace: face, catAxisLabelColor: INK_70,
+    catAxisLabelFrequency: String(Math.ceil(count / tickLimit)), catAxisLabelPos: 'low',
+    catAxisLineColor: LINE_STRONG, catAxisMajorTickMark: 'none', catGridLine: { style: 'none' },
+    valAxisLabelFontSize: small ? 9 : 11, valAxisLabelFontFace: face, valAxisLabelColor: INK_70,
+    valAxisLineShow: false, valAxisMajorTickMark: 'none', valGridLine: { color: LINE_WEAK, size: 0.7, style: 'solid' },
+    showValAxisTitle: !!chart.unit, valAxisTitle: chart.unit, valAxisTitleFontSize: 11, valAxisTitleFontFace: face,
+    valAxisTitleColor: INK_70, showValue: chart.kind === 'bar' && count <= (small ? 5 : 10),
+    dataLabelPosition: 'outEnd', dataLabelFormatCode: 'General', dataLabelColor: INK_100, dataLabelFontBold: true,
   });
 }
 
-function hex(css: string, fallback: string) {
-  const rgb = css.match(/^rgba?\((\d+), (\d+), (\d+)/);
-  return rgb ? rgb.slice(1).map(v => Number(v).toString(16).padStart(2, '0')).join('') : fallback;
-}
-
-function addTable(slide: Slide, table: HTMLTableElement, pos: Box) {
-  const rows = [...table.rows].filter(r => r.getBoundingClientRect().height > 0);
-  if (!rows.length || !rows[0].cells.length || rows.some(r => r.cells.length !== rows[0].cells.length ||
-    [...r.cells].some(c => c.colSpan !== 1 || c.rowSpan !== 1))) return false;
-  const rect = table.getBoundingClientRect();
-  slide.addTable(rows.map(row => [...row.cells].map(c => ({
-    text: c.innerText,
+function addTable(slide: Slide, part: TablePart) {
+  const none = { type: 'none' as const, pt: 0, color: 'FFFFFF' };
+  slide.addTable(part.rows.map((row, i) => row.map((cell, j) => ({
+    text: cell.text,
     options: {
-      bold: c.tagName === 'TH', fill: { color: c.tagName === 'TH' ? SURFACE_SUB : 'FFFFFF' },
-      color: hex(getComputedStyle(c).color, INK_100),
-      fontSize: Math.max(7, parseFloat(getComputedStyle(c).fontSize) * 0.67),
+      fontFace: cell.mono ? monoFace : face,
+      bold: !i || !!cell.bold,
+      align: part.right[j] ? 'right' : 'left',
+      fill: { color: !i ? INK_100 : i % 2 ? 'FFFFFF' : SURFACE_SUB },
+      color: !i ? 'FFFFFF' : cell.color || INK_100,
     },
   }))), {
-    ...pos, autoPage: false, margin: 0.03, fontFace, valign: 'middle',
-    border: { type: 'solid', pt: 0.4, color: LINE_WEAK },
-    colW: [...rows[0].cells].map(c => c.getBoundingClientRect().width / rect.width * pos.w),
-    rowH: rows.map(r => r.getBoundingClientRect().height / rect.height * pos.h),
+    ...position(part.pos), autoPage: false, margin: [0.035, 0.1, 0.035, 0.1], valign: 'middle',
+    fontSize: part.size * 0.75, fontFace: face, colW: part.widths.map(inches), rowH: part.heights.map(inches),
+    border: [none, none, { type: 'solid', pt: 0.6, color: LINE_WEAK }, none],
   });
-  return true;
 }
 
-async function paintSvg(slide: Slide, svg: SVGSVGElement, pos: Box) {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  copyComputedStylesRecursive(svg, clone);
-  const w = Math.ceil(pos.w * dpi), h = Math.ceil(pos.h * dpi);
-  clone.style.width = w + 'px';
-  clone.style.height = h + 'px';
-  const blob = await svgToPngBlob(new XMLSerializer().serializeToString(clone), w, h, 2);
+// Only a complex plot may use its local preview. Never walk the page's text,
+// metadata, hidden DOM or links. Pick the largest rendering when also in summary.
+function previewFigure(stage: HTMLElement | null, key: string): ReportFigure['svg'] {
+  if (!stage) return;
+  let best: SVGSVGElement | undefined;
+  let width = 0, height = 0;
+  for (const host of stage.querySelectorAll<HTMLElement>('[data-figure-key]')) {
+    if (host.dataset.figureKey !== key || host.closest('[data-export-hide]')) continue;
+    for (const svg of host.querySelectorAll('svg')) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width < 64 || rect.height < 24 || rect.width * rect.height <= width * height) continue;
+      best = svg;
+      width = rect.width;
+      height = rect.height;
+    }
+  }
+  if (!best) return;
+  const clone = best.cloneNode(true) as SVGSVGElement;
+  copyComputedStylesRecursive(best, clone);
+  clone.style.width = '100%';
+  clone.style.height = '100%';
+  if (!clone.hasAttribute('viewBox')) {
+    const w = best.clientWidth || width, h = best.clientHeight || height;
+    clone.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+  }
+  return { svg: new XMLSerializer().serializeToString(clone), width, height };
+}
+
+async function addSnapshot(slide: Slide, stage: HTMLElement | null, fig: ReportFigure, pos: Box) {
+  const plot = fig.svg || previewFigure(stage, fig.block.key);
+  if (!plot?.width || !plot.height) return false;
+  const scale = Math.min(pos.w / plot.width, (pos.h - 30) / plot.height);
+  const w = plot.width * scale, h = plot.height * scale;
+  const blob = await svgToPngBlob(plot.svg, Math.ceil(w), Math.ceil(h), 2);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  slide.addImage({ ...pos, data: 'data:image/png;base64,' + btoa(binary) });
+  const area = box(pos.x + (pos.w - w) / 2, pos.y + (pos.h - h - 30) / 2, w, h);
+  slide.addImage({ ...position(area), data: 'data:image/png;base64,' + btoa(binary) });
+  return true;
 }
 
-// Capture exactly the fixed 16:9 print stage. Transform client coordinates back
-// to slide inches, including when the responsive preview is scaled down.
-export async function buildPptx(stage: HTMLElement, version: VersionExport, zone: string) {
+export async function buildPptx(stage: HTMLElement | null, version: VersionExport, zone: string, language = version.language || 'zh-CN') {
+  const doc = buildVersionExportDoc(version, language, undefined, zone, 'pptx');
+  const { pages, t } = planPptx(doc, language, zone);
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
   deck.author = deck.company = 'Picus';
-  const source = 'Picus #' + version.id + ' · v' + version.version + ' · ' + zone;
-  deck.title = source;
-  const blocks = new Map(version.snapshot.blocks.map(b => [b.key, b]));
-  const pages = stage.querySelectorAll<HTMLElement>('.report-deck-slide');
-  if (!pages.length) throw new Error('Missing slide preview');
-  let native = 0, images = 0;
+  deck.title = doc.cover.fullTitle || doc.cover.title;
+  defineMasters(deck);
+  let native = 0, images = 0, unavailable = 0;
   for (const page of pages) {
-    const slide = deck.addSlide();
-    const bounds = page.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) throw new Error('Missing slide layout');
-    const sx = DECK_WIDTH / bounds.width / dpi, sy = DECK_HEIGHT / bounds.height / dpi;
-    const place = (r: DOMRect) => ({ x: (r.x - bounds.x) * sx, y: (r.y - bounds.y) * sy, w: r.width * sx, h: r.height * sy });
-    const notes = [source];
-    slide.background = { color: hex(getComputedStyle(page).backgroundColor, page.classList.contains('report-deck-slide-dark') ? INK_100 : 'FFFFFF') };
-    const range = document.createRange();
-    const raster: Promise<void>[] = [];
-    function visit(el: Element) {
-      const style = getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' || el.hasAttribute('data-export-hide')) return;
-      const pos = place(el.getBoundingClientRect());
-      const figure = el.getAttribute('data-figure-key');
-      if (figure) {
-        const block = blocks.get(figure);
-        if (!block) throw new Error('Missing chart source');
-        const nativeChart = editableChart(block, zone);
-        notes.push([figure, ...(block.refs ?? [])].join(' · '));
-        if (nativeChart && pos.w > 0 && pos.h > 0) {
-          addOfficeChart(deck, slide, nativeChart, pos);
-          native++;
-          return;
-        }
-        if (el.querySelector('svg')) images++;
-      }
-      if (el instanceof SVGSVGElement) {
-        if (pos.w > 0 && pos.h > 0) raster.push(paintSvg(slide, el, pos));
-        return;
-      }
-      if (el instanceof HTMLTableElement && addTable(slide, el, pos)) return;
-      if (el !== page && pos.w && pos.h && /^rgb\(/.test(style.backgroundColor)) {
-        slide.addShape(deck.ShapeType.rect, { ...pos, fill: { color: hex(style.backgroundColor, 'FFFFFF') }, line: { transparency: 100 } });
-      }
-      for (const child of el.childNodes) {
-        if (child instanceof Element) { visit(child); continue; }
-        if (!(child instanceof Text) || !child.data.trim()) continue;
-        range.selectNodeContents(child);
-        const box = place(range.getBoundingClientRect());
-        const singleLine = range.getClientRects().length === 1;
-        if (singleLine) {
-          const available = Math.max(0, DECK_WIDTH / dpi - box.x - box.w - 0.05);
-          box.w += Math.min(available, 0.08 + box.w * 0.05);
-        }
-        if (!box.w || !box.h) continue;
-        slide.addText(child.data.trim(), {
-          ...box, fontFace, fontSize: parseFloat(style.fontSize) * 0.72, bold: Number(style.fontWeight) >= 600,
-          color: hex(style.color, INK_100), align: style.textAlign === 'center' ? 'center' : 'left',
-          margin: 0, wrap: !singleLine, paraSpaceAfter: 0, breakLine: false, fit: 'shrink', valign: 'middle',
+    const slide = deck.addSlide({ masterName: page.master });
+    for (const item of page.items) {
+      const pos = position(item.pos);
+      if (item.kind === 'text') {
+        slide.addText(item.text, {
+          ...pos, fontFace: item.mono ? monoFace : face, fontSize: item.size * 0.75,
+          bold: item.bold, color: item.color, align: item.align || 'left', margin: 0, valign: 'middle',
+          wrap: false, paraSpaceBefore: 0, paraSpaceAfter: 0, fit: 'shrink', lang: language,
         });
+      } else if (item.kind === 'rule' || item.kind === 'event') {
+        slide.addShape(item.kind === 'rule' ? deck.ShapeType.rect : deck.ShapeType.ellipse, {
+          ...pos, fill: { color: item.color }, line: { transparency: 100 },
+        });
+      } else if (item.kind === 'table') {
+        addTable(slide, item);
+      } else if (item.chart) {
+        addOfficeChart(deck, slide, item.chart, pos);
+        native++;
+      } else {
+        const rendered = await addSnapshot(slide, stage, item.figure, item.pos).catch(() => false);
+        if (rendered) images++;
+        else unavailable++;
+        const note = t.tr(rendered ? 'deck.figureSnapshot' : 'deck.figureUnavailable');
+        const label = rendered ? { ...pos, y: pos.y + pos.h - inches(28), h: inches(28) } : pos;
+        slide.addText(note, { ...label, fontFace: face, color: rendered ? INK_70 : WARN,
+          fontSize: rendered ? 10 : 14, align: rendered ? 'right' : 'center', margin: 0, valign: 'middle' });
+        page.notes.push(note);
       }
     }
-    visit(page);
-    await Promise.all(raster);
-    slide.addNotes(notes.join('\n'));
+    slide.addNotes(page.notes.join('\n'));
   }
-  return { blob: await deck.write({ outputType: 'blob' }) as Blob, native, images };
+  return { blob: await deck.write({ outputType: 'blob', compression: true }) as Blob, native, images, unavailable };
 }
