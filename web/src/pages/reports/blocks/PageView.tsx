@@ -22,11 +22,11 @@ import { actionKind, isPlainStatsBand, isSeriesRollupItems, SeriesMetricCard, St
 import { reportSvgTheme } from '../../../ui/chart/reportChartTheme';
 import { resolveLineSeriesVisuals, resolveQueryWindow } from '../../../ui/chart/buildOption';
 import { ReportOutline } from './ReportOutline';
+import { LinkedReport } from './LinkedReport';
 import { hasPhaseTimeline } from './phaseModel';
 import { isChartBlockDegraded, packDashboardBlocks, type PackedBlock } from './dashLayout';
 import {
   InterpolatedText,
-  PageRenderContext,
   RefChips,
   SafeMarkdown,
   type RefSourceMeta,
@@ -881,7 +881,7 @@ export function PageView({
   const showPreviewHeader = Boolean(eyebrow || meta || previewTitle || headerSummary);
 
   return (
-    <PageRenderContext.Provider value={contextValue}>
+    <LinkedReport snapshot={snapshot} value={contextValue} preview={preview}>
       <div ref={rootRef} tabIndex={initialBlock || (showOutline && !hasHeaderContent) ? -1 : undefined}
         className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet',
           showOutline && 'report-with-outline', reading && 'report-reader', className)}>
@@ -1339,6 +1339,6 @@ export function PageView({
         )}
         {!preview && warnings && warnings.length > 0 && <WarningsChip warnings={warnings} staticMode={staticMode} />}
       </div>
-    </PageRenderContext.Provider>
+    </LinkedReport>
   );
 }

@@ -5,14 +5,14 @@ export type TableSort = { column: number; direction: 'ascending' | 'descending' 
 export const tableSelectionLimit = 100;
 export const tablePageSize = 10;
 
-export function selectedRows(previous: number[], index: number): number[] {
+export function selectedRows(previous: number[], index: number, limit = tableSelectionLimit): number[] {
   if (previous.includes(index)) return previous.filter(row => row !== index);
-  if (previous.length >= tableSelectionLimit) return previous;
+  if (previous.length >= limit) return previous;
   return [...previous, index].sort((a, b) => a - b);
 }
 
 /** A range follows the visible order, but the reference always addresses the saved rows. */
-export function rowRange(order: number[], previous: number[], anchor: number, end: number, remove = false) {
+export function rowRange(order: number[], previous: number[], anchor: number, end: number, remove = false, limit = tableSelectionLimit) {
   const first = order.indexOf(anchor);
   const last = order.indexOf(end);
   if (first < 0 || last < 0) return previous;
@@ -20,7 +20,7 @@ export function rowRange(order: number[], previous: number[], anchor: number, en
   for (let i = Math.min(first, last); i <= Math.max(first, last); i++) {
     if (remove) next.delete(order[i]);
     else next.add(order[i]);
-    if (next.size > tableSelectionLimit) return null;
+    if (next.size > limit) return null;
   }
   return [...next].sort((a, b) => a - b);
 }
