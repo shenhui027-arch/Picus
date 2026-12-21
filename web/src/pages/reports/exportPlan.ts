@@ -44,6 +44,10 @@ export type OfficeChart = {
   kind: 'line' | 'bar';
   unit: string;
   horizontal?: boolean;
+  axis?: { min: number; max: number; step: number };
+  seriesOffset?: number;
+  part?: { index: number; count: number };
+  detailLabel?: string;
   data: { name: string; labels: string[]; values: number[] }[];
 };
 
