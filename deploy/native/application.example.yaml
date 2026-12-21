@@ -1,0 +1,56 @@
+# Picus 原生版，先配置已经建好的 PostgreSQL 数据库。远端连接请按站点要求启用 TLS。
+# 安装器随机生成管理员初始密码与密钥。请妥善备份此文件，勿提交版本库。
+server:
+  public_url: ""
+  timezone: Asia/Shanghai
+  cookie_secure: false
+
+database:
+  host: 127.0.0.1
+  port: 5432
+  name: picus
+  user: picus
+  password: "@DB_PASSWORD@"
+  sslmode: disable
+
+security:
+  master_key: "@MASTER_KEY@"
+  initial_admin_password: "@ADMIN_PASSWORD@"
+  alert_webhook_token: "@ALERT_WEBHOOK_TOKEN@"
+
+deploy:
+  ports:
+    # 默认只在本机监听，反向代理或开放局域网访问前请核对防火墙与 TLS。
+    http: "127.0.0.1:5280"
+  observability:
+    bundled: false
+
+# 原生版不安装观测组件，已有地址可在这里或在控制台里设置。
+datasources:
+  prometheus:
+    url: ""
+  loki:
+    url: ""
+  tempo:
+    url: ""
+  alertmanager:
+    url: ""
+  grafana:
+    url: ""
+
+catalog:
+  dir: "@HOME@/conf/catalog.d"
+
+skills:
+  builtin_dir: "@HOME@/lib/skills"
+  user_dirs: ["@HOME@/skills"]
+
+logging:
+  level: info
+  file:
+    enabled: false
+    directory: "@HOME@/logs/picus"
+    max_size_mb: 50
+    max_backups: 3
+    max_age_days: 14
+    compress: true
