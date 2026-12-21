@@ -1,4 +1,4 @@
-import type { FollowupRef } from './a2ui/followup';
+import type { SelectionRef } from '../../genui/selection';
 import { ApiError, apiError } from '../../lib/api';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { createSseParser } from './sse';
@@ -13,7 +13,7 @@ export interface ReplyOptions {
   template_key?: string;
   /** What the reader is looking at, so the model knows what "this" is. */
   context?: ReplyContext;
-  selections?: FollowupRef[];
+  selections?: SelectionRef[];
 }
 
 /** The page subject as the server takes it: the time range flattened into `from` / `to`. */

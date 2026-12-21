@@ -6,22 +6,40 @@ export type ChartItem = {
   detail: string;
   range?: readonly [number, number];
   pointKeys?: readonly string[];
+  /** Axis values only count as timestamps when explicitly declared. */
+  axis?: 'time' | 'category';
+  unit?: string;
+  timezone?: string;
+  filters?: Readonly<Record<string, string>>;
+  samples?: readonly { series: string; key?: string; at?: number; value: number | null; unit?: string }[];
+};
+type ChartCapture = {
+  captured_ms: number;
+  subject?: { kind: string; id: string; name: string; from?: string; to?: string };
 };
 type Action = { label: string; run: () => void };
-type Entry = { source: string; item: ChartItem; action?: Action };
+type Entry = { source: string; item: ChartItem; action?: Action; capture?: ChartCapture };
 
 const empty: ChartItem[] = [];
 const noop = () => () => {};
 const noItems = () => empty;
 
 // Keep snapshots, not live queries. Polling or changing a metric tab must not rewrite a selection.
-function createSelection(limit: number) {
+export function createSelection(limit: number, capture?: () => ChartCapture) {
   const listeners = new Set<() => void>();
   let all: Entry[] = [];
   const groups = new Map<string, ChartItem[]>();
-  const publish = (next: Entry[], source?: string) => {
+  const history: Entry[][] = [];
+  const publish = (next: Entry[], source?: string, remember = true) => {
+    if (remember) {
+      history.push(all);
+      if (history.length > limit) history.shift();
+    }
     all = next;
-    if (source === undefined) groups.clear();
+    if (source === undefined) {
+      groups.clear();
+      for (const { source: id, item } of next) groups.set(id, [...(groups.get(id) ?? []), item]);
+    }
     else groups.set(source, next.filter(e => e.source === source).map(e => e.item));
     listeners.forEach(fn => fn());
   };
@@ -30,16 +48,26 @@ function createSelection(limit: number) {
     snapshot: () => all,
     items: (source: string) => groups.get(source) ?? empty,
     // A button passes its click event as the first argument. Never overload clear-all with a source.
-    clear() { if (all.length) publish([]); },
+    clear() {
+      history.length = 0;
+      if (all.length) publish([], undefined, false);
+    },
     clearSource(source: string) {
       if (groups.has(source)) publish(all.filter(e => e.source !== source), source);
     },
     select(source: string, item: ChartItem, append = false, action?: Action) {
       const keep = all.filter(e => e.source !== source || (append && e.item.key !== item.key));
       if (append && keep.length !== all.length) publish(keep, source);
-      else if (keep.length < limit) publish([...keep, { source, item, action }], source);
+      else if (keep.length < limit) {
+        // Copy chart values, never retain mutable series objects owned by a polling view.
+        publish([...keep, { source, item: structuredClone(item), action, capture: capture?.() }], source);
+      }
     },
-    undo() { if (all.length) publish(all.slice(0, -1), all[all.length - 1].source); },
+    canUndo: () => history.length > 0,
+    undo() {
+      const previous = history.pop();
+      if (previous) publish(previous, undefined, false);
+    },
   };
 }
 
@@ -56,17 +84,18 @@ export function useChartPick(source: string) {
   return useMemo(() => ({ select, clear, items, enabled: !!store }), [select, clear, items, store]);
 }
 
-export type ChartControls = { entries: readonly Entry[]; clear: () => void; undo: () => void };
+export type ChartControls = { canUndo: boolean; entries: readonly Entry[]; clear: () => void; undo: () => void };
 function Controls({ store, render }: { store: Selection; render: (state: ChartControls) => ReactNode }) {
   const entries = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
-  return entries.length ? render({ entries, clear: store.clear, undo: store.undo }) : null;
+  return entries.length ? render({ entries, canUndo: store.canUndo(), clear: store.clear, undo: store.undo }) : null;
 }
 
 /** Scope changes drop transient selections without remounting the host route. */
-export function ChartSelectionProvider({ scope, limit, children, renderControls }: {
+export function ChartSelectionProvider({ scope, limit, children, renderControls, capture }: {
+  capture?: () => ChartCapture;
   scope: string; limit: number; children: ReactNode; renderControls: (state: ChartControls) => ReactNode;
 }) {
-  const store = useMemo(() => createSelection(limit), [scope, limit]);
+  const store = useMemo(() => createSelection(limit, capture), [scope, limit, capture]);
   return <Context.Provider value={store}>{children}<Controls store={store} render={renderControls} /></Context.Provider>;
 }
 

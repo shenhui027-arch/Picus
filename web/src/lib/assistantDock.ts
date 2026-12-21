@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { maxFollowups } from '../pages/assistant/a2ui/followup';
+import { maxFollowups, type PageSelectionRef } from '../genui/selection';
 
 /**
  * The assistant drawer's state, shared between the shell (which draws the drawer) and the pages
@@ -24,6 +24,7 @@ export interface PageSubject {
 }
 
 export interface TrendAttachment {
+  page: PageSelectionRef['page'];
   key: string;
   label: string;
   detail: string;
@@ -119,6 +120,19 @@ function subscribe(listener: () => void) {
 /** The drawer's state; for the shell. */
 export function useAssistantDock(): DockState {
   return useSyncExternalStore(subscribe, () => snapshot);
+}
+
+// Freeze the actual page subject when the gesture completes, before polling, navigation or a
+// quick question can change the active object. Never use a subject from another quick question.
+export function capturePageSelection() {
+  const entry = registered.at(-1);
+  const subject = entry && entry.key !== dismissed ? entry.subject : undefined;
+  return {
+    captured_ms: Date.now(),
+    subject: subject && !subject.tooLong ? {
+      kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to,
+    } : undefined,
+  };
 }
 
 export const assistantDock = {

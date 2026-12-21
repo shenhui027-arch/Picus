@@ -46,7 +46,14 @@ export function useTrendBrush(metric: string, name: string, points: Point[], for
         summarizeTrend(points, from, to, format, t),
         failures && `${t('traffic.failures')} · ${summarizeTrend(failures, from, to, v => formatUnit(v, 'rps'), t)}`,
       ].filter(Boolean).join('\n');
-      pick.select({ key, range, label, detail }, append);
+      const samples = (values: Point[], series: string, unit?: string) => values
+        .filter(([at]) => at >= from && at <= to)
+        .map(([at, value]) => ({ at, value, series, unit }));
+      pick.select({
+        key, range, label, detail, axis: 'time', timezone: zone,
+        filters: nodeId == null ? undefined : { node_id: String(nodeId) },
+        samples: [...samples(points, metric), ...samples(failures ?? [], 'failures', 'rps')],
+      }, append);
     },
   };
 }

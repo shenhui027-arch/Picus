@@ -57,17 +57,37 @@ export function reportSelection(data: ChartBlockData, pick: ReportPick, options:
         p.value != null && Number.isFinite(p.value) ? (kind === 'heatmap' ? metric(p.value) : String(p.value)) : '');
     }
   };
+  const sampleRow = (i: number): { key: string; series: string; value: number | null; unit?: string }[] => {
+    const key = String(i);
+    const category = data.categories?.[i], slice = data.slices?.[i], link = data.links?.[i];
+    if ((kind === 'bar' || kind === 'stacked_bar') && category) {
+      return [{ key, series: join(category.series, category.label) || title(), value: category.value, unit: category.unit }];
+    }
+    if ((kind === 'donut' || kind === 'pie') && slice) {
+      return [{ key, series: resolveSliceLabel(slice.key, slice.label) || title(), value: slice.value, unit: slice.unit }];
+    }
+    if (kind === 'sankey' && link) return [{ key, series: join(link.from, link.to), value: link.value }];
+    const p = points[i];
+    if (!p) return [];
+    const series = join(p.series, p.label) || title();
+    if (kind === 'scatter' && typeof p.y === 'number') {
+      return [{ key, series: join(series, 'x'), value: typeof p.x === 'number' ? p.x : null },
+        { key, series: join(series, 'y'), value: p.y }];
+    }
+    return p.value == null ? [] : [{ key, series: join(series, String(p.x), String(p.y)), value: p.value }];
+  };
   const selectRows = (rows: number[], append: boolean) => {
     const indices = [...new Set(rows)].sort((a, b) => a - b);
     const detail = summary(indices.map(rowText).filter((s): s is string => !!s));
-    if (detail) pick.select({ key: 'rows:' + indices.join(','), label: title(), detail }, append);
+    if (detail) pick.select({ key: 'rows:' + indices.join(','), pointKeys: indices.map(String), samples: indices.flatMap(sampleRow), unit: data.unit, label: title(), detail }, append);
   };
   if (kind !== 'line' && kind !== 'area' && !dated) {
     const field = data.field;
     if (kind === 'gauge' || kind === 'progress') {
       if (field?.state !== 'ok' || typeof field.value !== 'number' || !Number.isFinite(field.value)) return {};
-      const detail = join(field.label, metric(field.value, field.unit));
-      return { onMark: (_s, _i, _type, shift) => pick.select({ key: 'field', label: title(), detail }, shift) };
+      const value = field.value;
+      const detail = join(field.label, metric(value, field.unit));
+      return { onMark: (_s, _i, _type, shift) => pick.select({ key: 'field', label: title(), detail, unit: field.unit, samples: [{ series: field.label || title(), value }] }, shift) };
     }
     return {
       onMark: (series, index, type, shift) => selectRows(compiled?.sourceRows?.(series, index, type) ?? [], shift),
@@ -112,7 +132,13 @@ export function reportSelection(data: ChartBlockData, pick: ReportPick, options:
       if (!values.length) return;
       const range = start === end ? clock(start) : clock(start) + ' – ' + clock(end);
       pick.select({
-        key: 'span:' + span.join(','), range: span, label: title(),
+        key: 'span:' + span.join(','), range: span, label: title(), unit: data.unit, timezone,
+        axis: data.time_x !== false || dated ? 'time' : 'category',
+        samples: dated ? points.flatMap((p, i) => inside(Number(p.x)) && rowText(i) ? sampleRow(i) : [])
+          : series.flatMap(s => s.points.filter(([x]) => inside(x)).map(([x, value]) => ({
+            ...(data.time_x === false ? { key: String(x) } : { at: Math.round(x) }),
+            value, series: s.name, unit: s.unit,
+          }))),
         detail: join(range, data.time_x !== false || dated ? timezone : '', summary(values)),
       }, append);
     },

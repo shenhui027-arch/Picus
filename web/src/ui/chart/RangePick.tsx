@@ -8,6 +8,8 @@ interface RangePickProps {
   source: string;
   title: string;
   timeZone?: string;
+  unit?: string;
+  filters?: Readonly<Record<string, string>>;
   start: number;
   end: number;
   style: CSSProperties;
@@ -79,7 +81,7 @@ export function RangePick(props: RangePickProps) {
           const clock = (ms: number) => formatDateTime(ms, zone, { timeStyle: 'medium' });
           const label = `${view.title} · ${clock(from)} – ${clock(to)}`;
           const detail = [`${view.title} · ${location.pathname}`, `${formatDateTime(from, zone)} – ${formatDateTime(to, zone)} ${zone}`, summary].join('\n');
-          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to] }, down.shiftKey,
+          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to], axis: 'time', timezone: zone, unit: view.unit, filters: view.filters }, down.shiftKey,
             zoom ? { label: t('chart.zoomIn'), run: () => zoom(from, to) } : undefined);
         },
       };

@@ -39,7 +39,7 @@ it('names the knowledge base toggle even when its visible label is hidden', asyn
 
 it('shows chart details with real reply references without inventing a message or typing a question', async () => {
   const html = await renderComposer([{ ref: { kind: 'message', message_id: 17 }, label: 'Reply' }],
-    [{ key: 'not-for-the-model', label: 'CPU', detail: '10:00–10:05 · 0.25 cores' }]);
+    [{ key: 'not-for-the-model', page: { scope: '/test', source: 'cpu', captured_ms: 123, label: 'CPU' }, label: 'CPU', detail: '10:00–10:05 · 0.25 cores' }]);
   expect(html).toContain('Clear all (2)');
   expect(html).toContain('CPU · 10:00–10:05 · 0.25 cores');
   expect(html).toContain('#17');

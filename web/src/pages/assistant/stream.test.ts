@@ -18,7 +18,8 @@ it('restores the incident and window a reloaded conversation was asked about', (
 
 it('sends a follow-up as coordinates alongside the original question and flushes EOF stream events', async () => {
   const selection = { kind: 'chart' as const, message_id: 7, step_id: 11, component_id: 'latency', from_ms: 1000, to_ms: 2000 };
-  const selections = [selection, { kind: 'message' as const, message_id: 13, quote: 'slow requests' }];
+  const selections = [selection, { kind: 'message' as const, message_id: 13, quote: 'slow requests' },
+    { kind: 'page' as const, page: { captured_ms: 3000, scope: '/devices', source: 'disk', label: 'Disk', detail: '39%' } }];
   // Omit trailing blank line to verify parser.flush() runs on EOF.
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}'));
   vi.stubGlobal('fetch', fetch);
