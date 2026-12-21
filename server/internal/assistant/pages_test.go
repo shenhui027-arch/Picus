@@ -64,6 +64,40 @@ func TestReportExcerptDropsProtocol(t *testing.T) {
 	}
 }
 
+func TestReportSelectionProposalsStayOutOfPublications(t *testing.T) {
+	t.Run("only preceding prose becomes an excerpt", func(t *testing.T) {
+		const prose = "峰值已回落，见 [仪表盘](/explore)。"
+		const fence = "\r\n\t```picus-edit  \r\n"
+		const edits = `{"id":7,"version":3,"edits":[{"key":"trend","kind":"area"},{"key":"slow","title":"CANDIDATE_ONLY"}]}`
+		for _, tail := range []string{edits + "\r\n```", edits, "CANDIDATE_ONLY", ""} {
+			if got := literalPageText(prose+fence+tail, 200); got != "峰值已回落，见 仪表盘。" {
+				t.Errorf("report conversion failed to separate prose from the edit proposal")
+			}
+		}
+		if literalPageText(fence+"CANDIDATE_ONLY", 16) != "" ||
+			literalPageText(`{"tool":"not prose"}`+fence+edits, 200) != "" {
+			t.Fatal("an empty or protocol-only excerpt became report text")
+		}
+	})
+	t.Run("neither create nor update can bypass review", func(t *testing.T) {
+		var selected turn
+		for _, key := range []string{"trend", "slow"} {
+			ref := uiSelection{Kind: "report", Report: &pages.BlockLocator{ID: 7, Version: 3, Key: key}}
+			selected.user.references = append(selected.user.references, selectionEvidence{Ref: ref})
+		}
+		// No pool: both decisions must happen before any transaction or publication.
+		tool := (&Module{}).pageTool(selected, nil, "zh-CN", "")
+		for _, draft := range []string{`{"refs":["E1"]}`, `{"page_id":7,"refs":["E1"]}`} {
+			out, err := tool.RunWithSteps(t.Context(), auth.User{ID: 1, Role: "admin"}, json.RawMessage(draft), nil)
+			var feedback struct{ Errors []pages.Issue }
+			if err != nil || !out.Rejected || json.Unmarshal([]byte(out.RejectedResult), &feedback) != nil ||
+				len(feedback.Errors) != 1 || feedback.Errors[0].At != "$" || feedback.Errors[0].Code != "schema_invalid" {
+				t.Fatal("report follow-up allowed publication or was rejected for another reason")
+			}
+		}
+	})
+}
+
 func TestPagePublicationStreamsFailedStepsAndSuccessReceipt(t *testing.T) {
 	w := httptest.NewRecorder()
 	s := newStream(context.Background(), w)

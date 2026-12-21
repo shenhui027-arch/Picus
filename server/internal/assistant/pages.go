@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -31,6 +32,13 @@ const conversationPublishedPages = `FROM pages p JOIN page_versions v ON v.page_
 func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey string) agent.Tool {
 	readers := pageReadTools(tools)
 	return agenttools.PublishPage(func(ctx context.Context, user auth.User, d pages.Draft, steps []agent.Step) (pages.Receipt, []pages.Issue, error) {
+		// A report follow-up can only suggest edits. Omitting page_id must not
+		// let a tool create a separate report and bypass the reader's review.
+		if t.user.Selection != nil && t.user.Selection.Report != nil || slices.ContainsFunc(t.user.references, func(item selectionEvidence) bool {
+			return item.Ref.Report != nil
+		}) {
+			return pages.Receipt{}, []pages.Issue{{At: "$", Code: "schema_invalid", Hint: "报告追问仅提供修改建议，不能新建或改写报告。请在对话中给出建议，由用户预览并确认。"}}, nil
+		}
 		if templateKey != "" && pages.MigrateTemplateKey(d.TemplateKey) != templateKey {
 			return pages.Receipt{}, []pages.Issue{{At: "template_key", Code: "template_slot_mismatch", Hint: "use the template selected for this turn: " + templateKey}}, nil
 		}
@@ -45,11 +53,6 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 		}
 		key := fmt.Sprintf("publish_page:%d", t.assistant.ID)
 		if d.PageID != 0 {
-			for _, selected := range t.user.references {
-				if selected.Ref.Report != nil {
-					return pages.Receipt{}, []pages.Issue{{At: "page_id", Code: "schema_invalid", Hint: "报告追问仅提供候选说明，不能直接修订已有报告。请在对话中给出建议，由用户核对后采纳。"}}, nil
-				}
-			}
 			var editable bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 `+conversationPublishedPages+` AND p.id = $3)`,
 				t.conversation.ID, user.ID, d.PageID).Scan(&editable); err != nil {
@@ -210,7 +213,14 @@ func publicationError(out pages.Receipt, err error) (pages.Receipt, []pages.Issu
 	return out, nil, err
 }
 
+var reportEditFence = regexp.MustCompile("(?m)^[ \\t]*```picus-edit[ \\t]*\\r?$")
+
 func literalPageText(text string, limit int) string {
+	// The proposal is a reserved trailing section. Strip it before generic
+	// protocol detection and clipping, even if the reply ended mid-proposal.
+	if fence := reportEditFence.FindStringIndex(text); fence != nil {
+		text = text[:fence[0]]
+	}
 	if pages.IsProtocolText(text) {
 		return ""
 	}
