@@ -19,7 +19,7 @@ import (
 func hasFrozenFigures(panels []uiPanel) bool {
 	for _, p := range panels {
 		for _, c := range p.args.Components {
-			if c["component"] == "Chart" || c["component"] == "BarList" || c["component"] == "Sparkline" {
+			if name, _ := c["component"].(string); freezeFigure(name, c) {
 				return true
 			}
 		}
@@ -40,14 +40,12 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 		}
 		for i, c := range panel.args.Components {
 			name, _ := c["component"].(string)
-			if name != "Chart" && name != "Sparkline" && name != "BarList" {
+			if !freezeFigure(name, c) {
 				continue
 			}
 			id, _ := c["id"].(string)
 			query, _ := c["query"].(string)
 			var snap uiSnapshot
-			rank, ranked := panel.evidence.Rankings[id]
-			ranked = ranked && name == "BarList" && query == ""
 			if query != "" {
 				snap = panel.evidence.Snapshots[id]
 				if !reportSnapshotMatches(c, snap) {
@@ -63,16 +61,48 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			if title == "" {
 				title, _ = c["label"].(string)
 			}
+			if title == "" {
+				title, _ = c["caption"].(string)
+			}
 			title = literalPageText(title, 32)
-			data := frozenChart(c, snap, ref)
+			meta := &pages.SourceMeta{Kind: showUITool, Title: title, Query: snap.Query, Datasource: snap.Source, CapturedAt: panel.step.StartedAt.UTC().Format(time.RFC3339)}
+			block := pages.Block{Key: key, Title: title, Ref: ref, Pick: "frozen"}
+			var data map[string]any
+			switch name {
+			case "Chart", "Sparkline", "BarList":
+				data = frozenChart(c, snap, ref)
+				if data != nil {
+					block.Type = "chart"
+					block.Kind, _ = data["kind"].(string)
+				}
+			default:
+				block.Type = "table"
+				block.Title = literalPageText(title, 16)
+				data, block.Columns = panel.frozenTable(c, meta)
+			}
 			if data == nil {
-				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "图表原始数据不完整，无法转换为报告"}
+				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "图表原始数据不完整或超出报告限制，请缩小范围后重试"}
 			}
 			raw, err := json.Marshal(data)
 			if err != nil {
 				return &pages.Issue{At: "message_id", Code: "source_invalid", Hint: "图表数据无效"}
 			}
-			meta := &pages.SourceMeta{Kind: showUITool, Title: title, Query: snap.Query, Datasource: snap.Source, CapturedAt: panel.step.StartedAt.UTC().Format(time.RFC3339)}
+			if binding, ok := panel.evidence.Bindings[id]; ok {
+				meta.Datasource = binding.Tool
+				meta.Title = strings.TrimSpace(meta.Title + " [" + binding.Ref + "]")
+				if len(binding.RowKeys) > 0 {
+					meta.Samples = len(binding.RowKeys)
+				}
+			}
+			rank, ranked := panel.evidence.Rankings[id]
+			if name == "Table" {
+				for _, r := range panel.evidence.Rankings {
+					if r.TableID == id {
+						rank, ranked = r, true
+						break
+					}
+				}
+			}
 			if ranked {
 				meta.Datasource = "get_service_overview"
 				meta.WindowStart = stamp(rank.End - int64(rank.Seconds))
@@ -87,7 +117,7 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 				}
 			}
 			sources[ref] = pages.Source{Ref: ref, Kind: showUITool, MinRole: p.user.Role, OwnerID: &p.user.ID, SourceType: "conversation", SourceID: p.conversation, StepID: panel.step.ID, Meta: meta, Result: raw}
-			doc.Blocks = append(doc.Blocks, pages.Block{Key: key, Title: title, Type: "chart", Ref: ref, Pick: "frozen", Kind: data["kind"].(string)})
+			doc.Blocks = append(doc.Blocks, block)
 		}
 	}
 	return nil

@@ -56,11 +56,16 @@ func TestInboundRankingBindsOneObservation(t *testing.T) {
 	panels[0].prepareReport()
 	sources := map[string]pages.Source{}
 	var doc pages.Document
-	if issue := (pageRefs{panels: panels}).appendFigures(&doc, sources); issue != nil || len(sources) != 1 {
+	if issue := (pageRefs{panels: panels}).appendFigures(&doc, sources); issue != nil || len(sources) != 2 {
 		t.Fatalf("report %v", issue)
 	}
-	for _, s := range sources {
-		if s.Meta.WindowStart != "2026-12-17T07:36:57Z" || s.Meta.WindowEnd != "2026-12-17T07:41:57Z" || s.Meta.Samples != 2 || !strings.Contains(string(s.Result), "32.0689") {
+	for _, block := range doc.Blocks {
+		s := sources[block.Ref]
+		want := "32.0689"
+		if block.Type == "table" {
+			want = "32.07%"
+		}
+		if s.Meta.WindowStart != "2026-12-17T07:36:57Z" || s.Meta.WindowEnd != "2026-12-17T07:41:57Z" || s.Meta.Samples != 2 || !strings.Contains(string(s.Result), want) {
 			t.Fatalf("lost source precision or interval: %+v %s", s.Meta, s.Result)
 		}
 	}

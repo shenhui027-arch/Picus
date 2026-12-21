@@ -28,6 +28,7 @@ var blockPicks = map[string]map[string][]string{
 	"topology":  {"get_topology": {"topology"}, "topology": {"topology"}},
 	"scorecard": {"inspection_run": {"inspection"}, "health": {"health"}, "security": {"security"}},
 	"table": {
+		"show_ui":        {"frozen"},
 		"inspection_run": {"rows"}, "query_promql": {"vector.topk"}, "log_overview": {"patterns"},
 		"log_stats": {"services", "levels"}, "platform": {"rows"}, "security": {"rows"},
 		"get_service_overview": {"rows"}, "brief_security": {"rows"},
@@ -379,6 +380,9 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 	// Only the authenticated conversation converter supplies this source. It is
 	// already materialized, not a query to rerun or a user-defined renderer.
 	if s.Kind == "show_ui" {
+		if b.Type == "table" && data["kind"] == "table" {
+			return table(b, s, data)
+		}
 		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
 			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}
 		}
@@ -557,6 +561,7 @@ func rankValues(s Source, pick string, data map[string]any, selectors []map[stri
 }
 
 var tableColumns = map[string][]string{
+	"show_ui":              {"c1", "c2", "c3", "c4", "c5", "c6"},
 	"get_service_overview": {"name", "namespace", "environment", "status", "error_rate", "p99_seconds"},
 	"brief_security":       {"host", "rule", "severity", "status", "title"},
 	"brief_month":          {"title", "severity", "service", "duration_minutes", "root_cause", "postmortem", "status"},
@@ -594,7 +599,7 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 			total = int(n)
 		}
 	}
-	sourceClipped := false
+	sourceClipped := s.Kind == "show_ui" && trueValue(data["partial"])
 	if s.Kind == "query_promql" {
 		items, clipped, err := rankValues(s, b.Pick, data, nil)
 		if err != nil {
@@ -616,6 +621,9 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 				item[col.Key] = v
 			case string:
 				item[col.Key] = truncate(v, 360)
+				if s.Kind == "show_ui" && item[col.Key] != v {
+					sourceClipped = true
+				}
 			default:
 				item[col.Key] = nil
 			}
