@@ -23,6 +23,12 @@ export type ReportProposal = z.infer<typeof proposal>;
 export type ProposalEdit = ReportProposal['edits'][number];
 export type EditScope = Pick<ReportProposal, 'id' | 'version'> & { keys: string[] };
 
+export function revisionTitleLimit(type: string, language: string) {
+  if (type === 'chart') return 48;
+  if (type === 'callout') return 30;
+  return language === 'en' ? 32 : 16;
+}
+
 export function editScopes(refs: readonly ReportSelectionRef[]) {
   const unique = new Map<string, EditScope>();
   for (const { report: { id, version, key } } of refs) {
@@ -39,11 +45,16 @@ export function editScopes(refs: readonly ReportSelectionRef[]) {
 const start = /^[ \t]*```picus-edit[ \t]*\r?$/m;
 const end = /^[ \t]*```[ \t]*\r?$/m;
 export function stripReportProposal(reply: string) {
-  const fence = start.exec(reply);
-  if (!fence) return reply;
-  const tail = reply.slice(fence.index + fence[0].length);
-  const close = end.exec(tail);
-  return (reply.slice(0, fence.index).trimEnd() + (close ? tail.slice(close.index + close[0].length) : '')).trimEnd();
+  let text = '';
+  let tail = reply;
+  for (let fence = start.exec(tail); fence; fence = start.exec(tail)) {
+    text += tail.slice(0, fence.index).trimEnd();
+    tail = tail.slice(fence.index + fence[0].length);
+    const close = end.exec(tail);
+    if (!close) return text.trimEnd();
+    tail = tail.slice(close.index + close[0].length);
+  }
+  return tail === reply ? reply : (text + tail).trimEnd();
 }
 
 export function parseReportProposal(reply: string, scope: EditScope) {
@@ -60,6 +71,8 @@ export function parseReportProposal(reply: string, scope: EditScope) {
     for (const edit of out.data.edits) {
       if (!scope.keys.includes(edit.key) || seen.has(edit.key) || Object.keys(edit).length === 1) return invalid;
       if (edit.before && (!scope.keys.includes(edit.before) || edit.before === edit.key)) return invalid;
+      if (edit.series && new Set(edit.series).size !== edit.series.length) return invalid;
+      if (edit.window && edit.window.from_ms > edit.window.to_ms) return invalid;
       seen.add(edit.key);
     }
     return { mode: 'proposal', edits: out.data.edits } as const;

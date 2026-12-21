@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editScopes, parseReportProposal, stripReportProposal } from './reportProposal';
+import { editScopes, parseReportProposal, revisionTitleLimit, stripReportProposal } from './reportProposal';
 
 const scope = { id: 7, version: 3, keys: ['trend', 'slow'] };
 const fence = (x: unknown) => 'Two changes.\n\n```picus-edit\r\n' + JSON.stringify(x) + '\r\n```';
@@ -16,6 +16,7 @@ describe('review a proposal anchored to the selected report version', () => {
     expect(parseReportProposal(fence(change), scope)).toEqual({ mode: 'proposal', edits });
     expect(stripReportProposal(fence(change))).toBe('Two changes.');
     expect(stripReportProposal(fence(change).slice(0, -7))).toBe('Two changes.');
+    expect(stripReportProposal(fence(change) + '\n' + fence(change))).toBe('Two changes.\nTwo changes.');
     const reply = 'Answer\n```json\n{}\n```';
     expect(stripReportProposal(reply)).toBe(reply);
     expect(parseReportProposal(reply, scope)).toEqual({ mode: 'manual' });
@@ -27,7 +28,15 @@ describe('review a proposal anchored to the selected report version', () => {
       { ...change, edits: [{ key: 'slow', before: 'other' }] },
       { ...change, edits: [{ key: 'slow', data: { rows: [] } }] },
       { ...change, edits: [{ key: 'trend', window: { from_ms: 0, to_ms: 9e15 } }] },
+      { ...change, edits: [{ key: 'trend', window: { from_ms: 3, to_ms: 2 } }] },
+      { ...change, edits: [{ key: 'trend', series: [1, 1] }] },
     ]) expect(parseReportProposal(fence(edited), scope).mode).toBe('invalid');
     expect(parseReportProposal(fence(change) + '\n' + fence(change), scope).mode).toBe('invalid');
+  });
+  it('applies the report language and block-specific title limits', () => {
+    expect(revisionTitleLimit('chart', 'zh-CN')).toBe(48);
+    expect(revisionTitleLimit('callout', 'en')).toBe(30);
+    expect(revisionTitleLimit('table', 'en')).toBe(32);
+    expect(revisionTitleLimit('table', 'zh-TW')).toBe(16);
   });
 });
