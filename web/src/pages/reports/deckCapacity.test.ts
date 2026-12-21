@@ -39,6 +39,10 @@ it.each(deckStyles)('uses one percentage axis for the reading, fill and supplied
     checkPages([page]);
     const [track, bar] = page.items.filter(item => item.kind === 'rule' && item.pos.h >= 20 && item.pos.w > 10);
     const mark = page.items.find(item => item.kind === 'event')!.pos;
+    const peer = newPage('Briefing');
+    expect(placeCapacity(peer, { kind: 'progress', field: value(75) }, area, context)).toBe(true);
+    expect(peer.items.find(item => item.kind === 'rule')!.pos).toEqual(track.pos);
+    expect(peer.items[0].pos.y).toBe(page.items.find(item => item.kind === 'text' && item.text === '73.42%')!.pos.y);
     expect(bar.pos.x).toBe(track.pos.x);
     expect(bar.pos.w / track.pos.w).toBeCloseTo(.7342, 9);
     expect((mark.x + mark.w / 2 - track.pos.x) / track.pos.w).toBeCloseTo(.85, 9);

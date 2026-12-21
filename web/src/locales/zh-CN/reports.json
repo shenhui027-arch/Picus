@@ -607,7 +607,7 @@
     "affected": "{{count}} 个区块数据不完整",
     "changed": "报告内容或权限已变化，请重新核对预览。",
     "pptxHint": "下载可编辑的演示文稿，复杂图表保留为静态图。",
-    "pptxDone": "PPTX 已生成 · 原生图表 {{native}} · 静态图 {{images}}",
+    "pptxDone": "PPTX 已生成 · 原生图表 {{native}} · 可编辑图形 {{drawings}} · 静态图 {{images}}",
     "wordHint": "可编辑 .docx 文档，含目录、图表与页码",
     "panelTip": "提示：每个面板右上角下载按钮可单独复制 2x 高清图直接粘贴进 PPT。",
     "panelMenu": "导出该面板",
@@ -1696,7 +1696,14 @@
     "topologyRelation": "关系",
     "topologyTo": "终点节点",
     "topologyRelationStatus": "关系状态",
-    "topologyDirectory": "节点与关系明细"
+    "topologyDirectory": "节点与关系明细",
+    "flowDirectory": "流向明细",
+    "eventSpan": "首末记录相隔 {{value}}",
+    "eventRecord": "事件记录",
+    "eventElapsed": "距首条记录",
+    "tiedReadings": "{{count}} 项并列",
+    "tiedGroups": "{{count}} 组并列",
+    "plottedTotal": "图中合计"
   },
   "fillCharts": {
     "button": "补全指标图",

@@ -45,15 +45,20 @@ export function pageEnds(lengths: number[], capacity: number): number[] {
   return ends;
 }
 
-type Column = { min: number; ideal: number; ratio: number };
+type Column = { min: number; readable: number; ideal: number; ratio: number };
 
 function fitColumns(cols: Column[], width: number) {
   const spare = width - cols.reduce((sum, c) => sum + c.min, 0);
-  const wanted = cols.map(c => c.ideal - c.min);
-  const growth = Math.min(spare, wanted.reduce((a, b) => a + b, 0));
+  // Use the remaining width for real text first. A preferred column
+  // ratio must never wrap a short action just to pad a three-letter status.
+  const demand = cols.map(c => c.readable - c.min);
+  const used = Math.min(spare, demand.reduce((a, b) => a + b, 0));
+  const natural = distributePixels(used, demand);
+  const wanted = cols.map(c => c.ideal - c.readable);
+  const growth = Math.min(spare - used, wanted.reduce((a, b) => a + b, 0));
   const extra = distributePixels(growth, wanted);
-  const rest = distributePixels(spare - growth, cols.map(c => c.ratio || c.min));
-  return cols.map((c, i) => c.min + extra[i] + rest[i]);
+  const rest = distributePixels(spare - used - growth, cols.map(c => c.ratio || c.min));
+  return cols.map((c, i) => c.min + natural[i] + extra[i] + rest[i]);
 }
 
 export function tableGrid(sheet: Sheet, width: number, measureText: typeof measure) {
@@ -77,8 +82,8 @@ export function tableGrid(sheet: Sheet, width: number, measureText: typeof measu
     const suggested = ratioSum ? Math.round(width * ratio / ratioSum) : 0;
     // A single exceptional value should not claim all the whitespace on
     // every page. Share space beyond half a frame with the compact fields.
-    const ideal = Math.max(min, suggested, Math.min(natural, Math.floor(width / 2)));
-    return { min, ideal, ratio };
+    const readable = Math.max(min, Math.min(natural, Math.floor(width / 2)));
+    return { min, readable, ideal: Math.max(readable, suggested), ratio };
   });
 
   // A horizontal continuation repeats the key column. Balance the remaining

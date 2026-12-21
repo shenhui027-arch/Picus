@@ -78,6 +78,16 @@ describe('native PowerPoint charts', () => {
     expect(sheets[3]).toContain('<c r="C3"><v>6.25</v></c>');
   });
 
+  it('gives complete count rings an editable total and shares without changing workbook values', async () => {
+    const slices = [{ label: 'Applied', value: 11 }, { label: 'Other', value: 7 }, { label: 'Queued', value: 6 }];
+    const ring = (unit: string) => editableChart({ key: 'events', type: 'chart', state: 'ok', width: 'full',
+      data: { kind: 'donut', unit, slices } }, 'UTC', key => key === 'deck.plottedTotal' ? 'Total shown' : undefined)!;
+    const { slides, sheets } = await encode([ring('count'), ring('ms')]);
+    for (const s of ['Total shown', '24', '45.83%', '29.17%', '25.00%']) expect(slides[0]).toContain('>' + s + '<');
+    expect(sheets[0]).not.toContain('>24<');
+    expect(slides[1]).not.toMatch(/Total shown|45\.83%/);
+  });
+
   it('keeps all pie and donut slices in one chart, with localized, editable keys even when the measure is zero', async () => {
     const slices = [{ key: 'pass', label: 'pass', value: 41 }, { label: 'B & C', value: 0 }, { label: 'Other', value: 1.75 }];
     const parts = ['pie', 'donut'].flatMap(kind => splitOfficeChart(project({ kind, slices, unit: 'ms' })));

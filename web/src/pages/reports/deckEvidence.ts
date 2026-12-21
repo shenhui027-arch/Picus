@@ -3,10 +3,11 @@ import type { Deck, DeckPage } from './reportDeck';
 import { editableChart, blockQuality } from './exportPlan';
 import { canShareChart } from './deckCharts';
 import { box, linesFor, rule, tableParts, text, type Box, type Page, type Sheet, type TablePart } from './pptxLayout';
-import { references, timelineRows, blockSheet, appendixSheet, narrative } from './pptxContent';
+import { references, blockSheet, appendixSheet, narrative } from './pptxContent';
 import { accent, bold, counter, heading, muted, prose, type Context } from './deckFrames';
 import { brand, slots } from './deckTemplates';
 import { figures, placeFigure, metrics } from './deckFigures';
+import { timeline } from './deckTimeline';
 import { plotTracks } from './deckTracks';
 import { analyticalPage } from './deckAnalytical';
 import { distributePixels } from './deckTableLayout';
@@ -51,37 +52,6 @@ export function tables(ctx: Context, title: string, section: string, data: Sheet
     } else if (caption) text(page, caption, dock, 16, sourceStyle, 14);
     page.notes.push(...notes, caption, ctx.t.tr('deck.tableRowsCount', { count: data.rows.length }));
     return page;
-  });
-}
-
-function timeline(ctx: Context, table: ReportTable, section: string, source: string) {
-  const rows = timelineRows(table.block, ctx.t, ctx.zone);
-  const horizontal = ctx.template.timeline === 'horizontal' && rows.length >= 2 && rows.length <= 5 &&
-    rows.every(r => linesFor(r.body, 1152 / rows.length - 26, 20).length <= 6);
-  const count = Math.ceil(rows.length / 5);
-  const perPage = Math.ceil(rows.length / count);
-  return Array.from({ length: count }, (_, i) => {
-    const p = heading(table.caption, section, 'table', i > 0);
-    p.layout = horizontal ? 'timeline-h' : 'timeline-v';
-    counter(p, i + 1, count);
-    const events = rows.slice(i * perPage, (i + 1) * perPage);
-    const step = horizontal ? 1184 / events.length : Math.min(153, 416 / events.length);
-    const mid = 379 - (events.length - 1) * step / 2;
-    if (events.length > 1) {
-      rule(p, horizontal ? box(60, 321, 1172, 2) : box(304, mid, 2, step * (events.length - 1)), brand.line);
-    }
-    events.forEach((event, j) => {
-      const x = horizontal ? 60 + j * step : 305;
-      const y = horizontal ? 322 : mid + j * step;
-      p.items.push({ kind: 'event', pos: box(x - 8, y - 8, 16, 16), color: event.color });
-      const time = horizontal ? event.time.replace(' ', '\n') : event.time;
-      text(p, time, horizontal ? box(x - 8, 202, step - 22, 89) : box(48, y - 32, 231, 64), horizontal ? 23 : 20, bold, 16);
-      text(p, event.body, horizontal ? box(x - 8, 355, step - 24, 183) : box(344, y - step / 2 + 3, 888, step - 6), 21, {}, 16);
-    });
-    const note = [ctx.t.tr('doc.figure.timezoneNote', { tz: ctx.zone }), source].filter(Boolean).join('  ·  ');
-    text(p, note, slots.table.source, 16, { ...muted, role: 'source' });
-    p.notes.push(note);
-    return p;
   });
 }
 

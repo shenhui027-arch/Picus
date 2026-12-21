@@ -23,6 +23,13 @@ const project = (data: object) => editableChart({
 }, 'UTC')!;
 
 describe('PowerPoint chart preview', () => {
+  it('shows sub-hundredth shares honestly and keeps the total in the ring aperture', async () => {
+    const chart = { ...project({ kind: 'donut', unit: 'count',
+      slices: [{ label: 'OK', value: 99999 }, { label: 'Mismatch', value: 1 }] }), totalLabel: 'Total shown' };
+    const svg = await officePreview(chart, 1184, 372, colors, 'dark');
+    for (const label of ['100,000', 'Total shown', '&lt;0.01%', '&gt;99.99%']) expect(svg).toContain('>' + label + '<');
+  });
+
   it('renders complete circular charts with readable names and unscaled measurements in both slide sizes', async () => {
     const ink = getExportChartTheme('dark');
     const slices = [{ label: 'Ready', key: 'pass', value: 5040 }, { label: 'B & C', value: 0 },

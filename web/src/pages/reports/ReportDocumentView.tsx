@@ -20,8 +20,8 @@ import {
   LogExcerptBlock,
   RankingBlock,
   SparklineBlock,
-  TopologyBlock,
 } from './blocks/VisualBlocks';
+import { TopologyBlock } from './blocks/TopologyBlock';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';

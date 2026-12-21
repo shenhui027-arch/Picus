@@ -612,7 +612,7 @@
     "affected": "Incomplete blocks · {{count}}",
     "changed": "Report data or access changed. Review the preview again.",
     "pptxHint": "Download editable slides. Complex charts are included as static images.",
-    "pptxDone": "PPTX ready · {{native}} native charts · {{images}} static figures",
+    "pptxDone": "PPTX created · {{native}} native charts · {{drawings}} editable diagrams · {{images}} snapshots",
     "wordHint": "Editable .docx with TOC, figures, and page numbers",
     "panelTip": "Tip: Use the download menu on any panel to copy a 2x PNG straight into PowerPoint.",
     "panelMenu": "Export panel",
@@ -1713,7 +1713,14 @@
     "topologyRelation": "Relation",
     "topologyTo": "To node",
     "topologyRelationStatus": "Relation status",
-    "topologyDirectory": "Nodes and relationships"
+    "topologyDirectory": "Nodes and relationships",
+    "flowDirectory": "Flow details",
+    "eventSpan": "Time between first and last entries: {{value}}",
+    "eventRecord": "Event",
+    "eventElapsed": "Elapsed since first entry",
+    "tiedReadings": "{{count}} tied readings",
+    "tiedGroups": "{{count}} tied groups",
+    "plottedTotal": "Total shown"
   },
   "fillCharts": {
     "button": "Fill in metric charts",

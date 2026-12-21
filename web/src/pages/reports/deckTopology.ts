@@ -45,7 +45,8 @@ function links(page: Page, edges: TopologyEdgeLink[], ports: Map<string, Port>) 
 export function placeTopology(page: Page, data: TopologyBlockData, area: Box, ctx: Context): boolean {
   const { nodes = [], center } = data;
   const edges = (data.edges ?? []).map(edge => ({ ...edge, relation: topologyRelation(edge.relation, ctx.t) }));
-  if (nodes.length < 2 || nodes.length > 8 || !edges.length || nodes.some(n => !n.name?.trim() || n.name.trim() !== n.name)) return false;
+  if (nodes.length < 2 || nodes.length > 8 || !edges.length || nodes.some(n =>
+    n.id == null || !String(n.id).trim() || !n.name?.trim() || n.name.trim() !== n.name)) return false;
   const ids = new Set(nodes.map(n => String(n.id)));
   if (ids.size !== nodes.length || new Set(nodes.map(n => n.name)).size !== nodes.length ||
       edges.some(e => !ids.has(e.from) || !ids.has(e.to))) return false;

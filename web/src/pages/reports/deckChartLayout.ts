@@ -1,4 +1,4 @@
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { getExportChartTheme } from '../../ui/chart/exportTheme';
 import type { OfficeChart } from './deckChartData';
 import { longestValue, numberLabels } from './deckChartScale';
@@ -67,13 +67,30 @@ export function radialLayout(chart: OfficeChart, width: number, height: number) 
   });
   const valueWidth = Math.max(...readings.map(s => measure(s, valueFont, { bold: true })));
   const valueSize = valueFont * Math.min(1, (right - start) * 0.48 / valueWidth);
-  const nameWidth = right - start - valueWidth * (valueSize / valueFont) - mark * 1.5;
+  const available = right - start - valueWidth * (valueSize / valueFont) - mark * 1.5;
+  const total = values.reduce((a, b) => a + b, 0);
+  const label = chart.totalLabel;
+  const summary = label && total > 0 ? formatNumber(total, { useGrouping: true }) : '';
+  const centerWidth = d * .49;
+  const totalFont = summary ? Math.floor(Math.min(d * .15, centerWidth / (measure(summary, 1, { bold: true }) * 1.06))) : 0;
+  const captionFont = Math.min(18, d * .075);
+  const center = summary && label && chart.kind === 'donut' && totalFont >= 19 && captionFont >= 12 &&
+    measure(label, captionFont) <= centerWidth ? { summary, label, totalFont, captionFont, width: centerWidth } : undefined;
+  const shareFont = small ? 13 : 18;
+  const shareWidth = small ? 77 : 115;
+  const showShares = !!summary && pitch >= shareFont * 1.7 &&
+    labels.every(s => measure(s, font) <= available - shareWidth - 8);
+  const valueRight = showShares ? right - shareWidth : right;
+  const nameWidth = showShares ? available - shareWidth : available;
   const rows = labels.map((label, i) => {
     let size = font;
     let lines = linesFor(label, nameWidth, size);
     while (size > 10 && lines.length * size * 1.2 > pitch - 4) lines = linesFor(label, nameWidth, --size);
     size = Math.min(size, (pitch - 4) / (Math.max(1, lines.length) * 1.2));
-    return { y: cy + (i - (labels.length - 1) / 2) * pitch, lines, size, value: readings[i] };
+    const fraction = values[i] / total;
+    const share = !showShares ? undefined : fraction > 0 && fraction < .0001 ? '<0.01%'
+      : fraction < 1 && fraction > .9999 ? '>99.99%' : formatPercent(fraction);
+    return { y: cy + (i - (labels.length - 1) / 2) * pitch, lines, size, value: readings[i], share };
   });
-  return { d, cx, cy, left, right, start, mark, pitch, nameWidth, valueSize, rows };
+  return { d, cx, cy, left, right, start, mark, pitch, nameWidth, valueSize, valueRight, shareFont, center, rows };
 }

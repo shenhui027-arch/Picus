@@ -32,7 +32,12 @@ export type TablePart = {
   size: number;
 };
 
+// Cubic boundaries use relative coordinates inside the band. The two
+// controls share the midpoint so both ends meet the node columns level.
+export type FlowBand = { kind: 'band'; pos: Box; left: number; right: number; thickness: number; color: string };
+
 export type Content =
+  | FlowBand
   | ({ kind: 'text'; text: string; pos: Box; size: number } & TextStyle)
   | { kind: 'rule'; color: string; pos: Box; role?: 'heatmap' }
   | { kind: 'event'; color: string; pos: Box }
@@ -125,14 +130,25 @@ export function text(page: Page, raw: string, pos: Box, size: number, style: Tex
   // Balance two-line headlines. Keep technical labels intact and avoid
   // starting a final line with one isolated character or punctuation mark.
   if ((style.role === 'title' || style.role === 'conclusion') && lines.length === 2 && limit >= 2 &&
-      !raw.includes('\n') && measure(lines[1], size, style) < pos.w * .51) {
+      !raw.includes('\n')) {
     const target = measure(raw, size, style) / 2;
-    for (let w = target; w < pos.w; w += size / 2) {
-      const pair = linesFor(raw, w, size, style);
-      if (pair.length !== 2 || /^[，。、；：,.:;!?）)\]]/.test(pair[1])) continue;
-      if (/[A-Za-z0-9_-]$/.test(pair[0]) && /^[A-Za-z0-9_-]/.test(pair[1]) && !raw.includes(pair[0] + ' ')) continue;
-      lines = pair;
-      break;
+    // Prefer a clause boundary over a line break inside a CJK word. Do
+    // not break decimal values or technical identifiers at punctuation.
+    const clauses = Array.from(raw.matchAll(/[，。；！？]|[,.!?;](?=\s)/g), match => {
+      const cut = match.index! + 1;
+      return [raw.slice(0, cut).trimEnd(), raw.slice(cut).trimStart()];
+    }).map(pair => ({ pair, widths: pair.map(line => measure(line, size, style)) }))
+      .filter(({ widths }) => widths.every(w => w >= target * .55 && w <= pos.w))
+      .sort((a, b) => Math.abs(a.widths[0] - target) - Math.abs(b.widths[0] - target));
+    if (clauses.length) lines = clauses[0].pair;
+    else if (measure(lines[1], size, style) < pos.w * .51) {
+      for (let w = target; w < pos.w; w += size / 2) {
+        const pair = linesFor(raw, w, size, style);
+        if (pair.length !== 2 || /^[，。、；：,.:;!?）)\]]/.test(pair[1])) continue;
+        if (/[A-Za-z0-9_-]$/.test(pair[0]) && /^[A-Za-z0-9_-]/.test(pair[1]) && !raw.includes(pair[0] + ' ')) continue;
+        lines = pair;
+        break;
+      }
     }
   }
   if (lines.length > limit) {
@@ -225,6 +241,12 @@ export function checkPages(pages: Page[]) {
       const { x, y, w, h } = item.pos;
       if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0 ||
           x + w > DECK_LAYOUT.width + 0.01 || y + h > DECK_LAYOUT.height + 0.01) fail('outside canvas');
+      if (item.kind === 'band') {
+        const { left, right, thickness } = item;
+        if (![left, right, thickness].every(Number.isFinite) || Math.min(left, right) < 0 ||
+            thickness <= 0 || Math.max(left, right) + thickness > h + 0.01) fail('flow band geometry');
+        continue;
+      }
       if (item.kind === 'rule') continue;
       if (occupied.some(b => x < b.x + b.w - 0.01 && x + w > b.x + 0.01 && y < b.y + b.h - 0.01 && y + h > b.y + 0.01)) fail('overlap');
       occupied.push(item.pos);

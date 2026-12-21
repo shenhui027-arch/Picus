@@ -1,96 +1,13 @@
-import { resolveChartKind } from './blocks/coverBlocks';
 import { blockQuality } from './exportPlan';
-import { chartSliceLabel } from './deckChartData';
-import { cleanSeriesLabel, formatExportInstant } from './format';
-import { formatDocMetric, type createReportTranslator } from './reportDoc';
-import { topologyDirectory } from './topologyDirectory';
-import type { ChartBlockData, ResolvedBlock, TopologyBlockData } from './types';
+import { figureSheet } from './figureSheet';
+import type { Translator } from './pptxContent';
+import type { ResolvedBlock } from './types';
 import { buildStyledTable, type DocxFileChild, type DocxModule, INK_70 } from './wordStyles';
-
-type Translator = ReturnType<typeof createReportTranslator>;
-
-export { chartSliceLabel as wordSliceLabel } from './deckChartData';
-
-// The Word table uses only the visible dimensions of the projected chart.
-// Never flatten an arbitrary payload or expose lookup keys, tag maps or URLs.
-function chartTable(block: ResolvedBlock, t: Translator, zone: string) {
-  const { tr, lookup, isEn, isTraditional } = t;
-  const missing = tr('blocks.missingShort');
-  const text = (v: unknown) => typeof v === 'string' && v.trim() ? v : missing;
-  const value = (v: unknown, unit?: string) => typeof v === 'number' && Number.isFinite(v)
-    ? formatDocMetric(v, typeof unit === 'string' ? unit : undefined, isEn, missing, isTraditional) : missing;
-  const seriesName = (name: unknown, unit: unknown, i: number) =>
-    cleanSeriesLabel(typeof name === 'string' ? name : '', undefined, typeof unit === 'string' ? unit : undefined, i);
-  const sheet = (headers: string[], rows: string[][], right: number[] = [headers.length - 1]) => ({
-    headers, rows: rows.map(row => row.map(cell => ({ text: cell }))), rightAlignCols: new Set(right),
-  });
-  const metric = tr('chart.table.metric');
-  const reading = tr('chart.table.value');
-  const series = tr('chart.table.series');
-  const category = tr('chart.table.category');
-  const from = tr('chart.table.from');
-  const to = tr('chart.table.to');
-  if (!block.data || block.state === 'missing' || block.state === 'hidden') return;
-  if (block.type === 'topology') return topologyDirectory(block.data as TopologyBlockData, t);
-  if (block.type !== 'chart' && block.type !== 'sparkline') return;
-  const chart = block.data as ChartBlockData;
-  const time = chart.time_x === false ? '#' : tr('chart.table.time') + ' (' + zone + ')';
-  // Use source rows directly. A grouped PowerPoint worksheet pivots them
-  // by series, which would drop the series label or reorder Word evidence.
-  switch (resolveChartKind(block, chart)) {
-    case 'line':
-    case 'area':
-      return sheet([series, time, reading], (chart.series ?? []).flatMap((s, i) => {
-        const unit = s.unit || chart.axis_units?.[s.axis ?? 0] || chart.unit;
-        const name = seriesName(s.label, unit, i);
-        return s.points.map(([at, v]) => [
-          name, chart.time_x === false ? String(at + 1) : formatExportInstant(at, zone) || missing, value(v, unit),
-        ]);
-      }));
-    case 'bar':
-    case 'stacked_bar': {
-      const rows = chart.categories ?? [];
-      const split = rows.some(c => c.series);
-      return sheet([category, ...(split ? [series] : []), reading], rows.map(c =>
-        [text(c.label), ...(split ? [text(c.series)] : []), value(c.value, c.unit || chart.unit)]));
-    }
-    case 'pie':
-    case 'donut':
-      return sheet([category, reading], (chart.slices ?? []).map(s =>
-        [chartSliceLabel(lookup, s.key, text(s.label)), value(s.value, s.unit || chart.unit)]));
-    case 'sankey':
-      return sheet([from, to, reading], (chart.links ?? []).map(link =>
-        [text(link.from), text(link.to), value(link.value, chart.unit)]));
-    case 'scatter':
-    case 'heatmap': {
-      const points = chart.points ?? [];
-      const split = points.some(p => p.series), named = points.some(p => p.label), measured = points.some(p => p.value != null);
-      const horizontal = chart.time_x === true ? time : 'X';
-      return sheet([...(split ? [series] : []), ...(named ? [category] : []), horizontal, 'Y', ...(measured ? [reading] : [])],
-        points.map(p => [
-          ...(split ? [text(p.series)] : []), ...(named ? [text(p.label)] : []),
-          typeof p.x === 'number' ? chart.time_x === true ? formatExportInstant(p.x, zone) || missing : value(p.x) : text(p.x),
-          typeof p.y === 'number' ? value(p.y, chart.kind === 'scatter' ? chart.unit : undefined) : text(p.y),
-          ...(measured ? [value(p.value, chart.kind === 'heatmap' ? chart.unit : undefined)] : []),
-        ]));
-    }
-    case 'gauge':
-    case 'progress': {
-      const rows = [[tr('chart.table.current'), chart.field?.state === 'ok' ? value(chart.field.value, chart.field.unit || chart.unit) : missing]];
-      if (chart.threshold?.state === 'ok') rows.push([
-        tr('chart.threshold', { value: '' }).trim(), value(chart.threshold.value, chart.threshold.unit || chart.unit),
-      ]);
-      return sheet([metric, reading], rows);
-    }
-  }
-}
-
-export { topologyDirectory };
 
 export function wordFigureFallback(docx: DocxModule, block: ResolvedBlock, t: Translator, zone: string, contentWidthTwips: number) {
   const { tr } = t;
   // A frozen diagram or operations view is already followed by its numbered table.
-  const table = chartTable(block, t, zone);
+  const table = figureSheet(block, t, zone);
   const notes = [tr('export.imageMissing')];
   if (block.type !== 'table') {
     const quality = blockQuality(block);

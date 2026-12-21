@@ -21,7 +21,7 @@ function caption(label: string | undefined, width: number, height: number, color
 
 async function radialPreview(chart: OfficeChart, width: number, height: number, appearance: ReturnType<typeof chartAppearance>) {
   const { palette, ink } = appearance;
-  const { d, cx, cy, left, right, start, mark, valueSize, rows } = radialLayout(chart, width, height);
+  const { d, cx, cy, left, right, start, mark, pitch, valueSize, valueRight, shareFont, center, rows } = radialLayout(chart, width, height);
   const svg = await renderChartToSvgString({
     animation: false, backgroundColor: ink.bg,
     series: [{
@@ -31,16 +31,23 @@ async function radialPreview(chart: OfficeChart, width: number, height: number, 
       data: chart.data[0].values.map((value, i) => ({ value, name: String(i), itemStyle: { color: palette[i] } })),
     }],
   }, width, height);
-  const key = rows.map(({ y, size, lines, value }, i) => {
+  const total = center ? '<text x="' + cx + '" y="' + (cy - center.captionFont) + '" text-anchor="middle" font-size="' +
+    center.totalFont + '" font-weight="bold">' + escapeXml(center.summary) + '</text><text x="' + cx + '" y="' +
+    (cy + center.totalFont * .7) + '" fill="' + ink.muted + '" text-anchor="middle" font-size="' + center.captionFont +
+    '">' + escapeXml(center.label) + '</text>' : '';
+  const key = rows.map(({ y, size, lines, value, share }, i) => {
+    const divider = i ? '<path d="M' + left + ' ' + (y - pitch / 2) + 'H' + right + '" stroke="' + ink.line + '"/>' : '';
+    const ratio = share ? '<text x="' + right + '" y="' + y + '" fill="' + ink.muted + '" font-size="' +
+      shareFont + '" text-anchor="end">' + escapeXml(share) + '</text>' : '';
     const swatch = '<rect x="' + left + '" y="' + (y - mark / 2) + '" width="' + mark + '" height="' + mark +
       '" fill="' + palette[i] + '"/>';
     const label = lines.map((s, index) => '<text x="' + start + '" y="' +
       (y + (index - (lines.length - 1) / 2) * size * 1.2) + '" font-size="' + size + '">' + escapeXml(plain(s)) + '</text>').join('');
-    return swatch + label + '<text x="' + right + '" y="' + y + '" font-size="' + valueSize +
+    return divider + swatch + label + ratio + '<text x="' + valueRight + '" y="' + y + '" font-size="' + valueSize +
       '" font-weight="bold" text-anchor="end">' + escapeXml(plain(value)) + '</text>';
   }).join('');
   return svg.replace('</svg>', () => '<g dominant-baseline="central" font-family="' + face + '" fill="' +
-    ink.text + '">' + key + '</g></svg>');
+    ink.text + '">' + total + key + '</g></svg>');
 }
 
 // The chart is already projected, ordered and split by the deck plan. Use

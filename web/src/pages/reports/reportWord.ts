@@ -3,7 +3,8 @@
 
 import { renderTopologyToSvg } from './topologyFigure';
 import { topologyDirectory } from './topologyDirectory';
-import { wordFigureFallback, wordSliceLabel } from './wordFigureTable';
+import { chartSliceLabel } from './deckChartData';
+import { wordFigureFallback } from './wordFigureTable';
 import { formatUnitLabel, resolveExportTimezone } from './format';
 import {
   buildVersionExportDoc,
@@ -1003,7 +1004,7 @@ export async function downloadReportWord(
     }
   }
 
-  const resolveSliceLabel = (key?: string, label?: string) => wordSliceLabel(lookup, key, label);
+  const resolveSliceLabel = (key?: string, label?: string) => chartSliceLabel(lookup, key, label);
 
   const renderFigure = async (figureId: string, widthPx: number): Promise<RenderedFigure | null> => {
     const fig = figureMap.get(figureId);

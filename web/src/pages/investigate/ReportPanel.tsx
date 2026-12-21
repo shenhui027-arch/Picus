@@ -58,7 +58,8 @@ import { NextCheck } from './NextCheck';
 import { investigationLabel, reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
-import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
+import { TimelineBlock } from '../reports/blocks/VisualBlocks';
+import { TopologyBlock } from '../reports/blocks/TopologyBlock';
 import { extractInlineRefs, formatMetricValue } from '../reports/format';
 import type {
   EvidenceBlockData,

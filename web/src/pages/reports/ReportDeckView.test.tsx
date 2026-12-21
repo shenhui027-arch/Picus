@@ -349,6 +349,11 @@ describe('ReportDeckView', () => {
       expect(html).toContain(stamp);
       expect(labels.some(label => label.endsWith(stamp))).toBe(true);
     }
+    const marks = timeline.items.filter(item => item.kind === 'event').map(item => item.pos.x);
+    expect((marks[1] - marks[0]) / (marks[2] - marks[0])).toBeCloseTo(2 / 5, 7);
+    const column = planPptx(doc, 'zh-CN', 'Asia/Shanghai', 'signal').pages.find(p => p.layout === 'timeline-v')!;
+    expect(column.items.flatMap(it => it.kind === 'text' ? [it.text] : [])).toEqual(
+      expect.arrayContaining(['0 s', '2 min', '5 min']));
     expect(html).toContain('data-slide-kind="closing"');
   });
 });

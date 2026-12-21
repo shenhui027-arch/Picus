@@ -162,6 +162,34 @@ describe('PowerPoint report', () => {
     expect(charts.every(c => c.axis?.max === charts[0].axis?.max)).toBe(true);
   });
 
+  it('writes editable flow ribbons, source links and scaled gauges without rasterising', async () => {
+    const data = report([
+      { type: 'chart', key: 'handoff', title: 'Channel split', width: 'full', state: 'ok',
+        data: { kind: 'sankey', unit: 'count', nodes: ['Mobile', 'Desktop', 'Orders', 'Status', 'Refunds'],
+          links: [{ from: 'Mobile', to: 'Orders', value: 4200 }, { from: 'Mobile', to: 'Status', value: 1600 },
+            { from: 'Desktop', to: 'Status', value: 2300 }, { from: 'Desktop', to: 'Refunds', value: 900 }] } },
+      { type: 'chart', key: 'pool', title: 'Pool utilization', width: 'full', state: 'ok',
+        data: { kind: 'gauge', unit: '%', field: { state: 'ok', value: 73.42, unit: '%', ref: 'E1', pick: 'value' },
+          threshold: { state: 'ok', value: 85, unit: '%', ref: 'E1', pick: 'value' } } },
+      { type: 'chart', key: 'progress', title: 'Rollout', width: 'full', state: 'ok',
+        data: { kind: 'progress', unit: 'ratio', field: { state: 'ok', value: 0.6125, unit: 'ratio', ref: 'E1', pick: 'value' } } },
+    ]);
+    const { result, slides } = await unpack(data, 'pulse');
+    expect(result).toMatchObject({ drawings: 3, images: 0, unavailable: 0 });
+    const index = slides.findIndex(s => s.includes('<a:custGeom>'));
+    expect(index).toBeGreaterThan(0);
+    const bands = slides[index].match(/<a:custGeom>.*?<\/a:custGeom>/gs) ?? [];
+    expect(bands).toHaveLength(4);
+    for (const band of bands) {
+      expect(band.match(/<a:cubicBezTo>/g)).toHaveLength(2);
+      expect(band).toMatch(/<a:close\s*\/>/);
+    }
+    const text = slides[index + 1].replace(/<[^>]*>|[\s,]/g, '');
+    expect(text).toContain('MobileOrders4200');
+    expect(text).toContain('DesktopStatus2300');
+    for (const reading of ['73.42%', '85.00%', '61.25%']) expect(slides.some(s => s.includes(reading))).toBe(true);
+  });
+
   it('rejects overlaps, impossible table geometry and out-of-canvas placements before encoding', () => {
     const page = newPage('Briefing');
     text(page, 'one', box(0, 0, 100, 50), 20);

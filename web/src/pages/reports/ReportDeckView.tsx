@@ -71,6 +71,15 @@ function Draw({ item, page, template }: { item: Content; page: Page; template: T
         ...style, fontSize: item.size, color: '#' + (item.color || brand.ink), fontWeight: item.bold ? 700 : 400,
         fontFamily: item.mono ? monoFace : face, textAlign: item.align || 'left',
       }}><span>{item.text}</span></div>;
+    case 'band': {
+      const { left, right, thickness, pos: { w, h } } = item;
+      const mid = w / 2;
+      const path = ['M', 0, left, 'C', mid, left, mid, right, w, right, 'V', right + thickness,
+        'C', mid, right + thickness, mid, left + thickness, 0, left + thickness, 'Z'].join(' ');
+      return <svg aria-hidden="true" style={style} viewBox={'0 0 ' + w + ' ' + h} preserveAspectRatio="none">
+        <path d={path} fill={'#' + item.color} fillOpacity={0.56} />
+      </svg>;
+    }
     case 'table':
       return <div className="report-deck-table-body" style={style}>
         <EvidenceTable part={item} template={template} actions={page.kind === 'actions'} />

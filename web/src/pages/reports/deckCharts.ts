@@ -104,7 +104,7 @@ function addRadial(
   deck: PptxGenJS, slide: Slide, chart: OfficeChart, pos: Box, appearance: ReturnType<typeof chartAppearance>,
 ) {
   const { ink, palette } = appearance;
-  const { d, cx, cy, left, right, start, mark, pitch, nameWidth, valueSize, rows } = radialLayout(chart, pos.w * 96, pos.h * 96);
+  const { d, cx, cy, left, right, start, mark, pitch, nameWidth, valueSize, valueRight, shareFont, center, rows } = radialLayout(chart, pos.w * 96, pos.h * 96);
   const at = (x: number, y: number, w: number, h: number) =>
     ({ x: pos.x + x / 96, y: pos.y + y / 96, w: w / 96, h: h / 96 });
   const { name, labels, values } = chart.data[0];
@@ -117,18 +117,32 @@ function addRadial(
       showLegend: false, showLabel: false, showValue: false, showPercent: false, showLeaderLines: false,
       holeSize: 64, firstSliceAng: 0, dataLabelColor: hex(ink.text), dataLabelFontFace: face,
     });
+  const style = { fontFace: face, margin: 0, paraSpaceAfter: 0, valign: 'middle', fit: 'shrink', wrap: false } as const;
+  if (center) {
+    const { width, totalFont, captionFont, summary, label } = center;
+    slide.addText(summary, { ...at(cx - width / 2, cy - captionFont - totalFont * .7, width, totalFont * 1.4),
+      ...style, fontSize: totalFont * .75, bold: true, align: 'center', color: hex(ink.text) });
+    slide.addText(label, { ...at(cx - width / 2, cy + totalFont * .7 - captionFont * .8, width, captionFont * 1.6),
+      ...style, fontSize: captionFont * .75, align: 'center', color: hex(ink.muted) });
+  }
   for (const [i, row] of rows.entries()) {
+    if (i) slide.addShape(deck.ShapeType.rect, {
+      ...at(left, row.y - pitch / 2, right - left, 1), line: { transparency: 100 }, fill: { color: hex(ink.line) },
+    });
     slide.addShape(deck.ShapeType.rect, {
       ...at(left, row.y - mark / 2, mark, mark), line: { transparency: 100 }, fill: { color: hex(palette[i]) },
     });
-    const style = { fontFace: face, margin: 0, paraSpaceAfter: 0, valign: 'middle', fit: 'shrink', wrap: false } as const;
     slide.addText(row.lines.join('\n'), {
       ...at(start, row.y - pitch / 2, nameWidth, pitch), ...style, fontSize: row.size * 0.75, color: hex(ink.text),
     });
     const valueX = start + nameWidth + mark;
     slide.addText(row.value, {
-      ...at(valueX, row.y - pitch / 2, right - valueX, pitch), ...style,
+      ...at(valueX, row.y - pitch / 2, valueRight - valueX, pitch), ...style,
       fontSize: valueSize * 0.75, bold: true, align: 'right', color: hex(ink.text),
+    });
+    if (row.share) slide.addText(row.share, {
+      ...at(valueRight + 6, row.y - pitch / 2, right - valueRight - 6, pitch), ...style,
+      fontSize: shareFont * .75, align: 'right', color: hex(ink.muted),
     });
   }
 }

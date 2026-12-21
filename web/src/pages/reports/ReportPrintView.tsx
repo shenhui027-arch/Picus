@@ -177,7 +177,7 @@ export function ReportPrintView({
       link.href = URL.createObjectURL(result.blob);
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-      const done = t('export.pptxDone', { native: result.native, images: result.images });
+      const done = t('export.pptxDone', { native: result.native, drawings: result.drawings, images: result.images });
       toast(result.unavailable
         ? { title: done + ' · ' + t('deck.figureUnavailable'), tone: 'warn' }
         : { title: done, tone: 'ok' });

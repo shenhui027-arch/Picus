@@ -59,9 +59,9 @@ import {
   RankingBlock,
   SparklineBlock,
   TimelineBlock,
-  TopologyBlock,
   WaterfallBlock,
 } from './VisualBlocks';
+import { TopologyBlock } from './TopologyBlock';
 import type {
   ActionListBlockData,
   CalloutBlockData,

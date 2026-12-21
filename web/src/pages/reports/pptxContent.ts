@@ -43,7 +43,7 @@ export function actionSheet(items: ReportSummary['recommendations'], { tr }: Tra
   if (due) fields.push('actionColDue');
   return {
     headers: fields.map(k => tr('deck.' + k)),
-    colRatios: [6, 70 - Number(owner) * 15 - Number(due) * 15, 24, ...(owner ? [15] : []), ...(due ? [15] : [])],
+    colRatios: [6, 77 - Number(owner) * 15 - Number(due) * 15, 17, ...(owner ? [15] : []), ...(due ? [15] : [])],
     rows: items.map((item, i) => [
       { text: String(i + 1), color: BRAND, bold: true }, { text: plain(item.text), bold: true },
       { text: tr('doc.summary.risk.' + item.risk), color: item.risk === 'approval' ? WARN : INK_70 },
@@ -138,10 +138,12 @@ export function timelineRows(block: ResolvedBlock, { tr, lookup }: Translator, z
     const phase = isPostmortemPhase(event.phase) ? tr('pages.postmortem.phases.' + event.phase) : '';
     const label = phase ? resolvePhaseEventLabel(event, raw, tr)
       : raw || lookup('timeline.kinds.' + event.kind) || tr('blocks.unknown');
+    const description = [phase && raw ? phase : '', label, event.source ? tr(resolveEventSourceKey(event.source)) : '']
+      .filter(Boolean).join(' · ');
+    const reference = event.ref && references([event.ref]);
     return {
-      time: formatExportInstant(event.at, zone) || '—',
-      body: [phase && raw ? phase : '', label, event.source ? tr(resolveEventSourceKey(event.source)) : '',
-        event.ref && references([event.ref])].filter(Boolean).join(' · '),
+      at: event.at, time: formatExportInstant(event.at, zone) || '—',
+      description, reference, body: [description, reference].filter(Boolean).join(' · '),
       color: ['alert', 'alert_fired', 'onset'].includes(event.kind) ? BAD :
         ['recover', 'resolved'].includes(event.kind) ? OK : BRAND,
     };

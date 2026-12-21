@@ -35,10 +35,14 @@ export function gaugeReading(data: ChartBlockData, colors = svgColors) {
   };
   const toneColor = (tone?: string) =>
     tone === 'ok' || tone === 'bad' || tone === 'warn' ? colors[tone] : undefined;
-  const lines = new Map<number, string>();
+  const lines = new Map<number, string | undefined>();
+  let complete = !threshold || threshold.state === 'ok';
   const add = (value: unknown, sourceUnit?: string, tone?: string) => {
-    if (!consistent || typeof value !== 'number' || !Number.isFinite(value) || !comparable(sourceUnit || data.unit)) return;
-    lines.set(value, toneColor(tone) ?? lines.get(value) ?? colors.muted);
+    if (!consistent || typeof value !== 'number' || !Number.isFinite(value) || !comparable(sourceUnit || data.unit)) {
+      complete = false;
+      return;
+    }
+    lines.set(value, tone ?? lines.get(value));
   };
   if (threshold?.state === 'ok') add(threshold.value, threshold.unit);
   if (Array.isArray(data.thresholds)) {
@@ -47,12 +51,17 @@ export function gaugeReading(data: ChartBlockData, colors = svgColors) {
 
   const compare = field?.compare;
   const pct = value === undefined ? undefined : toPercent(value);
-  let barColor = colors.categorical[0];
+  let barTone: string | undefined;
   if (pct !== undefined && compare?.kind === 'threshold' && comparable(compare.unit || unit) &&
       toPercent(compare.value) !== undefined && (!threshold || lines.has(compare.value))) {
     add(compare.value, compare.unit || unit);
-    barColor = toneColor(compare.tone) ?? barColor;
+    barTone = compare.tone;
   }
-  const marks = [...lines].sort(([a], [b]) => a - b).map(([n, color]) => ({ value: n, pct: toPercent(n), label: label(n), color }));
-  return { label: value === undefined ? undefined : label(value), pct, barColor, marks };
+  const marks = [...lines].sort(([a], [b]) => a - b).map(([n, tone]) => ({
+    value: n, pct: toPercent(n), label: label(n), tone, color: toneColor(tone) ?? colors.muted,
+  }));
+  return {
+    label: value === undefined ? undefined : label(value), pct, marks, complete, barTone,
+    barColor: toneColor(barTone) ?? colors.categorical[0],
+  };
 }

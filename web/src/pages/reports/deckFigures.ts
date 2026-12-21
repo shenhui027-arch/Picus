@@ -1,3 +1,6 @@
+import { placeCapacity } from './deckCapacity';
+import { planFlow } from './deckFlow';
+import { figureSheet } from './figureSheet';
 import { placeHeatmap } from './deckHeatmap';
 import { placeTopology } from './deckTopology';
 import { topologyDirectory } from './topologyDirectory';
@@ -6,7 +9,7 @@ import type { ReportFigure, ReportKpi } from './reportDoc';
 import type { DeckPage } from './reportDeck';
 import { canShareChart, splitOfficeChart } from './deckCharts';
 import { blockQuality, editableChart, type OfficeChart } from './exportPlan';
-import { box, linesFor, measure, rule, text, type Box, type Page } from './pptxLayout';
+import { box, linesFor, measure, rule, text, type Box, type Page, type Sheet } from './pptxLayout';
 import { accent, bold, counter, heading, inset, muted, type Context } from './deckFrames';
 import { readingRail } from './deckReadings';
 import { brand, slots } from './deckTemplates';
@@ -19,6 +22,7 @@ function canShare(fig: ReportFigure, ctx: Context) {
   if (chart) return canShareChart(chart);
   if (fig.svg || fig.block.type === 'topology') return false;
   const data = (fig.block.data ?? {}) as ChartBlockData;
+  if (data.kind === 'sankey' || data.kind === 'heatmap') return false;
   return (data.series?.length ?? 0) <= 3 && (data.categories?.length ?? 0) <= 6 &&
     (data.series ?? []).every(s => measure(s.label || '', 14) <= 125);
 }
@@ -27,11 +31,16 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
   const { tr } = ctx.t;
   const { block } = fig;
   const quality = blockQuality(block);
+  const flags = [quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')];
+  const key = tr('doc.figure.prefix', { number: fig.number });
+  const addDirectory = (title: string, sheet: Sheet) => {
+    const source = [fig.source, ...flags].filter(Boolean).join('  ·  ');
+    (page.directories ??= []).push({ title: key + '   /   ' + title, sheet, source });
+  };
   const type = block.type === 'chart' ? ctx.t.lookup('chart.kinds.' + ((block.data as ChartBlockData | undefined)?.kind || 'line')) : '';
   const label = chart?.part ? '' : [fig.caption, block.title, block.subject?.metric, type]
     .find(name => name?.trim() && name.trim() !== title.trim() && name.trim() !== fig.subcaption);
-  const caption = [tr('doc.figure.prefix', { number: fig.number }), label,
-    fig.subcaption, quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')].filter(Boolean).join('  ·  ');
+  const caption = [key, label, fig.subcaption, ...flags].filter(Boolean).join('  ·  ');
   text(page, caption, box(pos.x, pos.y, pos.w, 44), 17, accent, 15);
   const main = box(pos.x, pos.y + 48, pos.w, pos.h - 92);
   if (quality.state === 'missing') {
@@ -42,19 +51,34 @@ export function placeFigure(page: Page, fig: ReportFigure, pos: Box, ctx: Contex
     const complete = !chart && !fig.svg && block.state === 'ok' && !quality.partial && !quality.truncated;
     let vector = false;
     let figure = fig;
-    if (complete && block.type === 'chart' && block.data) {
-      vector = placeHeatmap(page, block.data as ChartBlockData, main, ctx);
+    if (block.type === 'chart' && block.data) {
+      const data = block.data as ChartBlockData;
+      if (data.kind === 'sankey') {
+        const flow = complete && planFlow(data, main, ctx);
+        if (flow) {
+          for (const band of flow.bands) page.items.push({ kind: 'band', ...band });
+          page.items.push(...flow.items);
+          vector = true;
+        }
+        // A flow is a sum at each port. Preserve the original, directed
+        // links as an editable table, including repeated or zero-valued rows.
+        const sheet = figureSheet(block, ctx.t, ctx.zone);
+        if (sheet?.rows.length) addDirectory(tr('deck.flowDirectory'), sheet);
+      } else if (complete) {
+        if (data.kind === 'heatmap') vector = placeHeatmap(page, data, main, ctx);
+        else if (data.kind === 'gauge' || data.kind === 'progress') vector = placeCapacity(page, data, main, ctx);
+      }
     } else if (block.type === 'topology' && block.data) {
       const data = block.data as TopologyBlockData;
       vector = complete && placeTopology(page, data, main, ctx);
       if (!vector) {
         const sheet = topologyDirectory(data, ctx.t);
         if (sheet) {
-          const key = tr('doc.figure.prefix', { number: fig.number });
-          const source = [fig.source, quality.partial && tr('export.partialData'), quality.truncated && tr('blocks.truncated')]
-            .filter(Boolean).join('  ·  ');
-          (page.directories ??= []).push({ title: key + '   /   ' + tr('deck.topologyDirectory'), sheet, source });
-          vector = complete && placeTopology(page, numberedTopology(data), main, ctx);
+          addDirectory(tr('deck.topologyDirectory'), sheet);
+          // Never let the compact form manufacture a label for a hidden
+          // node: the directory numbers only the visible source rows.
+          vector = complete && !!data.nodes?.every(node => node.name?.trim()) &&
+            placeTopology(page, numberedTopology(data), main, ctx);
         }
         if (!vector) {
           const svg = renderTopologyToSvg(data, main.w, ctx.t, ctx.template.interior.scheme);
@@ -82,7 +106,9 @@ export function figures(ctx: Context, item: Extract<DeckPage, { kind: 'figure' }
   return group.flatMap(fig => {
     const original = editableChart(fig.block, ctx.zone, ctx.t.lookup);
     const charts = original ? splitOfficeChart(original) : [undefined];
-    const dense = (original && !canShareChart(original)) || fig.block.type === 'topology';
+    const kind = fig.block.type === 'chart' ? (fig.block.data as ChartBlockData | undefined)?.kind : undefined;
+    const dense = (original && !canShareChart(original)) || fig.block.type === 'topology' ||
+      kind === 'sankey' || kind === 'gauge' || kind === 'progress';
     // A peak in the first series is not a takeaway for the other groups.
     // Keep their shared subject, detail label, numeric axis and source.
     const name = charts.length > 1 ? fig.block.title || fig.block.subject?.metric || ctx.t.tr('doc.figure.defaultCaption')
@@ -225,8 +251,17 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
     placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone, ctx.t.lookup));
     return page;
   }
+  const target = slots.overview.column.text;
+  const columns = facts.length > 1 ? 2 : 1;
+  const cell = (target.w + 24) / columns - 24;
+  const head = linesFor(headline, target.w, 28, bold).length > 1 ? 74 : 54;
+  const row = (target.h - head - 4) / Math.max(1, Math.ceil(facts.length / columns));
+  const factWidth = (i: number) => i % columns === 0 && i === facts.length - 1 ? target.w : cell;
+  // Check all facts before committing to the shorter summary column.
+  // A final unpaired point has the whole row available.
   const column = template.summary === 'column' && item.kpis.length >= 2 &&
-    (!lead || linesFor(headline, 842, 28, bold).length <= 2);
+    (!lead || (linesFor(headline, target.w, 28, bold).length <= 2 && facts.length <= 4 &&
+      facts.every((fact, i) => linesFor(fact, factWidth(i) - 18, 16).length * 22 <= row - 4)));
   const layout = column ? slots.overview.column : slots.overview.row;
   metrics(page, stats, layout.stats, column);
   const body = item.kpis.length ? { ...layout.text } : box(48, 176, lead ? 584 : 1184, 464);
@@ -237,23 +272,15 @@ export function summary(ctx: Context, item: Extract<DeckPage, { kind: 'summary' 
     const frame = item.kpis.length ? layout.chart : box(672, 176, 560, 464);
     placeFigure(page, lead, frame, ctx, '', editableChart(lead.block, ctx.zone, ctx.t.lookup));
   }
-  // In the investigation template the lead plot takes the lower right.
-  // Compact facts above it share a row, instead of becoming isolated footnotes.
   if (column && lead && facts.length) {
-    const columns = Math.min(2, facts.length);
-    const w = (body.w + 24) / columns - 24;
-    const head = linesFor(headline, body.w, 28, bold).length > 1 ? 74 : 54;
-    const h = (body.h - head - 4) / Math.ceil(facts.length / columns);
-    if (facts.length <= 4 && facts.every(fact => linesFor(fact, w - 18, 16).length * 22 <= h - 4)) {
-      text(page, headline, { ...body, h: head }, 30, { ...bold, role: 'conclusion' }, 20);
-      rule(page, box(body.x, body.y + head + 1, body.w, 1), brand.line);
-      facts.forEach((fact, i) => {
-        const x = body.x + (w + 24) * (i % columns), y = body.y + head + 4 + h * Math.floor(i / columns);
-        rule(page, box(x, y + h / 2 - 3, 6, 6), brand.cobalt);
-        text(page, fact, box(x + 18, y + 2, w - 18, h - 4), 17, muted, 16);
-      });
-      return page;
-    }
+    text(page, headline, { ...body, h: head }, 30, { ...bold, role: 'conclusion' }, 20);
+    rule(page, box(body.x, body.y + head + 1, body.w, 1), brand.line);
+    facts.forEach((fact, i) => {
+      const x = body.x + (cell + 24) * (i % columns), y = body.y + head + 4 + row * Math.floor(i / columns);
+      rule(page, box(x, y + row / 2 - 3, 6, 6), brand.cobalt);
+      text(page, fact, box(x + 18, y + 2, factWidth(i) - 18, row - 4), 17, muted, 16);
+    });
+    return page;
   }
   const size = body.w > 800 ? 32 : 28;
   const h = facts.length ? Math.min(body.h * .66, Math.max(66, linesFor(headline, body.w, size, bold).length * size * 1.4)) : body.h;

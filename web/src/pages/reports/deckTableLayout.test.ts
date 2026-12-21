@@ -9,6 +9,17 @@ const frame = box(48, 176, 1184, 403);
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 describe('PowerPoint table layout', () => {
+  it('fits one-line action text before distributing spare width to short status cells', () => {
+    const action = '复核回放结果及下游容量，再决定是否恢复原有连接上限。';
+    const [page] = tableParts({
+      headers: ['编号', '行动', '类型', '负责人', '截止日'], colRatios: [6, 40, 24, 15, 15],
+      rows: [[{ text: '2' }, { text: action, bold: true }, { text: '需审批' }, { text: '平台组' }, { text: '2026-12-23' }]],
+    }, frame, []);
+    expect(page.rows[1][1].text).toBe(action);
+    expect(page.widths[1]).toBeGreaterThanOrEqual(measure(action, page.size, { bold: true }) + cellInset);
+    expect(sum(page.widths)).toBe(frame.w);
+  });
+
   it('closes every column and row boundary at whole pixels and balances the last page', () => {
     const rows = Array.from({ length: 22 }, (_, i) =>
       [{ text: 'east-2-pod-' + (i + 1), mono: true }, { text: '2026-12-17 17:53:01.345' },

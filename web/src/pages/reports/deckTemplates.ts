@@ -186,7 +186,7 @@ export const slots = {
     focus: { lead: box(x, y, 808, 84), chart: box(x, 272, 808, 368), stats: box(888, y, 344, bodyHeight) },
     report: { lead: box(x, y, width, 80), stats: box(x, 518, width, 122),
       text: box(x, 266, 455, 228), chart: box(541, 258, 691, 248) },
-    column: { stats: box(x, y, 306, 464), text: box(390, y, 842, 138), chart: box(390, 326, 842, 314) },
+    column: { stats: box(x, y, 306, 464), text: box(390, y, 842, 162), chart: box(390, 350, 842, 290) },
   },
   footer: { ref: box(x, footerLineY + 6, 494, 42), status: box(554, footerLineY + 6, 523, 42),
     page: box(1088, footerLineY + 6, 144, 42) },

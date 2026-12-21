@@ -11,6 +11,7 @@ export type OfficeChart = {
   vertical?: boolean;
   xValues?: number[];
   sliceTones?: (Tone | undefined)[];
+  totalLabel?: string;
   axis?: { min: number; max: number; step: number };
   seriesOffset?: number;
   part?: { index: number; count: number };
@@ -116,7 +117,12 @@ export function editableChart(block: ResolvedBlock, zone: string, lookup?: Looku
     const total = slices.reduce((sum, s) => sum + s.value, 0);
     if (!(total > 0) || !Number.isFinite(total)) return;
     const labels = slices.map(s => chartSliceLabel(lookup, s.key, s.label || s.key));
+    // Only counts of the displayed slices are additive. Never imply
+    // a population total for a partial window, a rate or a duration.
+    const counts = block.state === 'ok' && ['count', 'requests', '次', '条', '个'].includes(unit) &&
+      slices.every(s => Number.isSafeInteger(s.value)) && Number.isSafeInteger(total);
     return { kind, unit, sliceTones: slices.map(s => tone(s.key)),
+      totalLabel: counts ? lookup?.('deck.plottedTotal') : undefined,
       data: [{ name: title, labels, values: slices.map(s => s.value) }] };
   }
   if ((kind !== 'line' && kind !== 'area') || d.time_x === false || !series.length || series.length > 8) return;

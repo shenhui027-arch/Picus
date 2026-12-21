@@ -106,6 +106,7 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
   deck.title = doc.cover.fullTitle || doc.cover.title;
   defineMasters(deck, template);
   let native = 0, images = 0, unavailable = 0;
+  const drawings = pages.reduce((sum, page) => sum + (page.drawings?.length ?? 0), 0);
   for (const page of pages) {
     const slide = deck.addSlide({ masterName: page.master });
     for (const item of page.items) {
@@ -115,6 +116,21 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
           ...pos, fontFace: item.mono ? monoFace : face, fontSize: item.size * 0.75,
           bold: item.bold, color: item.color, align: item.align || 'left', margin: 0, valign: 'middle',
           wrap: false, paraSpaceBefore: 0, paraSpaceAfter: 0, fit: 'shrink', lang: language,
+        });
+      } else if (item.kind === 'band') {
+        const top = inches(item.left), end = inches(item.right), depth = inches(item.thickness);
+        const w = pos.w, mid = w / 2;
+        // PptxGenJS implements custGeom but omits its name in SHAPE_NAME.
+        // Both curves share the preview's relative coordinates and opacity.
+        slide.addShape('custGeom' as PptxGenJS.SHAPE_NAME, {
+          ...pos, fill: { color: item.color, transparency: 44 }, line: { transparency: 100 },
+          points: [
+            { x: 0, y: top },
+            { x: w, y: end, curve: { type: 'cubic', x1: mid, y1: top, x2: mid, y2: end } },
+            { x: w, y: end + depth },
+            { x: 0, y: top + depth, curve: { type: 'cubic', x1: mid, y1: end + depth, x2: mid, y2: top + depth } },
+            { close: true },
+          ],
         });
       } else if (item.kind === 'rule' || item.kind === 'event') {
         slide.addShape(item.kind === 'rule' ? deck.ShapeType.rect : deck.ShapeType.ellipse, {
@@ -138,5 +154,5 @@ export async function buildPptx(stage: HTMLElement | null, version: VersionExpor
     }
     slide.addNotes(page.notes.join('\n'));
   }
-  return { pages: pages.length, template: template.id, blob: await deck.write({ outputType: 'blob', compression: true }) as Blob, native, images, unavailable };
+  return { pages: pages.length, template: template.id, blob: await deck.write({ outputType: 'blob', compression: true }) as Blob, native, drawings, images, unavailable };
 }

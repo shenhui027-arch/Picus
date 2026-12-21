@@ -2,16 +2,11 @@ import type { Context } from './deckFrames';
 import { brand } from './deckTemplates';
 import { DECK_LAYOUT } from './layoutTokens';
 import { box, checkPages, measure, newPage, rule, text, type Box, type Page } from './pptxLayout';
-import { formatDocMetric } from './reportDocLocalization';
+import { gaugeReading } from '../../ui/chart/gauge';
 import type { ChartBlockData } from './types';
 import { toneHex } from './wordStyles';
 
-function percentageBase(unit?: string) {
-  if (unit === 'ratio') return 1;
-  if (unit === '%' || unit === 'pct' || unit === 'percent') return 100;
-}
-
-function capacity(data: ChartBlockData, ctx: Context) {
+function capacity(data: ChartBlockData) {
   const { kind, field, threshold, thresholds = [] } = data;
   if ((kind !== 'gauge' && kind !== 'progress') || field?.state !== 'ok' || !Array.isArray(thresholds) ||
       (data.palette && data.palette !== 'capacity') || (data.scale && data.scale !== 'percent_fixed') ||
@@ -19,35 +14,16 @@ function capacity(data: ChartBlockData, ctx: Context) {
       data.coverage?.partial || data.annotations?.length || data.highlight || data.series?.length ||
       data.categories?.length || data.slices?.length || data.points?.length || data.links?.length || data.nodes?.length) return;
 
-  const unit = field.unit || data.unit;
-  const limit = percentageBase(unit);
-  if (!limit || (data.unit && percentageBase(data.unit) !== limit)) return;
-  const valid = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= limit;
-  if (!valid(field.value)) return;
-  // Preserve the report's normal percentage format. A rounded label is not
-  // enough when two readings differ only beyond its second decimal place.
-  const label = (n: number) => {
-    const standard = formatDocMetric(n, unit, ctx.t.isEn, '—', ctx.t.isTraditional);
-    if (Number(standard.slice(0, -1) + (limit === 1 ? 'e-2' : '')) === n) return standard;
-    return new Intl.NumberFormat(ctx.t.isEn ? 'en' : ctx.t.isTraditional ? 'zh-TW' : 'zh-CN', {
-      style: limit === 1 ? 'percent' : 'decimal', maximumSignificantDigits: 17,
-    }).format(n) + (limit === 1 ? '' : '%');
+  if (threshold?.compare || thresholds.some(mark => !mark ||
+      (mark.tone && !['ok', 'warn', 'bad', 'info'].includes(mark.tone)))) return;
+  const { label, pct, marks, complete, barTone } = gaugeReading(data);
+  if (!complete || pct === undefined || !label || marks.some(m => m.pct === undefined)) return;
+  if (field.compare && (field.compare.kind !== 'threshold' || barTone === undefined)) return;
+  return {
+    fraction: pct / 100, reading: label,
+    color: barTone && ['ok', 'warn', 'bad'].includes(barTone) ? toneHex(barTone) : brand.cobalt,
+    marks: marks.map(m => ({ fraction: m.pct! / 100, title: m.label, color: toneHex(m.tone) })),
   };
-
-  const marks: { fraction: number; title: string; color: string }[] = [];
-  if (threshold && (threshold.state !== 'ok' || threshold.compare)) return;
-  const lines = threshold ? [{ value: threshold.value, unit: threshold.unit, tone: undefined }, ...thresholds] : thresholds;
-  for (const line of lines) {
-    if (!line || !valid(line.value) || percentageBase(line.unit || data.unit) !== limit ||
-        (line.tone && !['ok', 'warn', 'bad', 'info'].includes(line.tone))) return;
-    marks.push({ fraction: line.value / limit, title: label(line.value), color: toneHex(line.tone) });
-  }
-  // A resolved field may echo the same threshold as a comparison. Never
-  // reinterpret a baseline, target or a second observation as this marker.
-  const compare = field.compare;
-  if (compare && (compare.kind !== 'threshold' || !threshold || compare.value !== threshold.value ||
-      percentageBase(compare.unit || unit) !== limit)) return;
-  return { fraction: field.value / limit, reading: label(field.value), marks: marks.sort((a, b) => a.fraction - b.fraction) };
 }
 
 /** Editable bullet graph. The long layout reads left to right, a narrow
@@ -58,7 +34,7 @@ export function placeCapacity(page: Page, data: ChartBlockData, area: Box, ctx: 
       x + w > DECK_LAYOUT.width || y + h > DECK_LAYOUT.height) return false;
   if (page.items.some(({ kind, pos }) => kind !== 'rule' && x < pos.x + pos.w && x + w > pos.x &&
       y < pos.y + pos.h && y + h > pos.y)) return false;
-  const datum = capacity(data, ctx);
+  const datum = capacity(data);
   if (!datum) return false;
   const { fraction, reading, marks } = datum;
   const draft = newPage(page.master);
@@ -72,28 +48,32 @@ export function placeCapacity(page: Page, data: ChartBlockData, area: Box, ctx: 
 
   const barH = Math.round(Math.min(60, h * (side ? .17 : .13)));
   const ticksH = labelH + 18;
-  const headH = marks.length || side ? labelH + 20 : 0;
+  // Paired plots share both baselines even when only one has a threshold.
+  const headH = labelH + 20;
   const chartH = headH + barH + ticksH;
   const gap = side ? 0 : Math.min(22, Math.floor(h * .045));
   const current = ctx.t.tr('chart.table.current');
   const captionW = Math.ceil(measure(current, size)) + 8;
   const valueW = side ? start - left - 68 : width - captionW - 12;
   const valueH = side ? Math.min(122, h * .48) : Math.min(104, h * .31, h - gap - chartH);
-  const font = Math.floor(Math.min(valueH / 1.34, valueW / measure(reading, 1, { bold: true })));
+  // Office substitutes the display face on some systems. Its digit and
+  // percent glyphs run a little wider than the planning font.
+  const advance = measure(reading, 1, { bold: true }) * 1.06;
+  const font = Math.floor(Math.min(valueH / 1.34, (valueW - 4) / advance));
   if (font < 30) return false;
   const groupH = side ? chartH : valueH + gap + chartH;
   const top = y + (h - groupH) / 2;
   const barY = top + groupH - ticksH - barH;
   const valueY = side ? barY + barH + 18 - valueH : top;
   const muted = { color: brand.muted };
-  const readingW = Math.min(valueW, Math.ceil(measure(reading, font, { bold: true })) + 4);
+  const readingW = Math.min(valueW, Math.ceil(advance * font) + 4);
   const caption = side ? box(left, valueY + valueH, valueW, labelH)
     : box(left + readingW + 12, valueY + (valueH - labelH) / 2 + font * .23, captionW, labelH);
   text(draft, reading, box(left, valueY, readingW, valueH), font, { bold: true, role: 'kpi' });
   text(draft, current, caption, size, muted);
 
   rule(draft, box(start, barY, width, barH), brand.line);
-  if (fraction > 0) rule(draft, box(start, barY, width * fraction, barH), brand.cobalt);
+  if (fraction > 0) rule(draft, box(start, barY, width * fraction, barH), datum.color);
   const base = barY + barH;
   const intervals = width >= 460 ? 20 : 4;
   for (let i = 0; i <= intervals; i++) {
