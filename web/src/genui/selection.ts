@@ -58,14 +58,15 @@ export function pageAttachment(scope: string, { source, item, capture }: Entry) 
 }
 
 /** Reject oversize selections as a unit; never send the first N points as the complete interval. */
-export function exceedsSelectionBudget(items: readonly PageSelectionRef[]) {
+export function exceedsSelectionBudget(items: readonly Pick<PageSelectionRef, 'page'>[]) {
   if (items.length > maxFollowups) return true;
   let count = 0;
   for (const { page } of items) {
+    if ((page.point_keys?.length ?? 0) > 256 || (page.samples?.length ?? 0) > 256 ||
+      (page.filters && Object.keys(page.filters).length > 16)) return true;
     const size = [...JSON.stringify(page).replace(/[<>&\u2028\u2029]/g, '000000')].length;
     count += size;
-    if (size > 16_000 || count > 48_000 || (page.point_keys?.length ?? 0) > 256 ||
-      (page.samples?.length ?? 0) > 256 || (page.filters && Object.keys(page.filters).length > 16)) return true;
+    if (size > 16_000 || count > 48_000) return true;
   }
   return false;
 }
