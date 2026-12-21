@@ -217,14 +217,14 @@ function contentOf(section: ReportSection, t: Translator, zone: string, skip: Se
     }
 
     const table = item.kind === 'table' ? item.table : {
-      number: 0, block: item.block, caption: item.block.takeaway || item.block.title || section.title,
+      number: 0, block: item.block, caption: item.block.takeaway || item.block.title || section.title, source: item.source,
     };
     const { block, caption } = table;
     if (skip.has(block)) continue;
     if (block.type === 'log_excerpt' && block.state !== 'missing') {
       const chunks = logChunks(block);
       chunks.forEach((chunk, index) => {
-        pages.push({ kind: 'log', rhythm: 'dense', section: label, block: chunk,
+        pages.push({ kind: 'log', rhythm: 'dense', section: label, block: chunk, source: table.source,
           title: index ? caption + t.tr('deck.continuedSuffix') : caption,
           part: chunks.length > 1 ? { index: index + 1, total: chunks.length } : undefined });
       });

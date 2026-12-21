@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { A4_LAYOUT, DECK_LAYOUT, REPORT_SPACE } from './layoutTokens';
-import { slots } from './deckTemplates';
+import { deckStyles, slots } from './deckTemplates';
 import { buildDeck, shouldUseSectionDividers } from './reportDeck';
 import { DECK_LOG_LINES, DECK_TABLE_ROWS } from './deckRows';
 import { packBoards } from './deckBoard';
@@ -375,7 +375,7 @@ describe('reportDeck (buildDeck)', () => {
           data: { events: [{ at: t0, kind: 'onset' }, { at: t0 + 60_000, kind: 'first_alert' }] },
         },
         {
-          type: 'kv', key: 'impact', title: '属性概览', width: 'one-third', state: 'ok',
+          type: 'kv', key: 'impact', title: '属性概览', width: 'one-third', state: 'ok', refs: ['E1'],
           data: { pairs: [{ key: '影响对象', text: 'ruoyi' }, { key: '持续', text: '8 分钟' }] },
         },
       ],
@@ -386,6 +386,7 @@ describe('reportDeck (buildDeck)', () => {
     expect(boards).toHaveLength(1);
     if (boards[0].kind === 'board') {
       expect(boards[0].cells.map(cell => cell.block.key)).toEqual(['timeline', 'impact']);
+      expect(boards[0].cells.map(cell => cell.source)).toEqual([undefined, expect.stringContaining('A-1')]);
     }
   });
 
@@ -608,6 +609,33 @@ describe('reportDeck (buildDeck)', () => {
     }
   });
 
+  it('cites the same appendix on scorecards and numbered tables without renumbering embedded plots', () => {
+    const snap = makeBaseSnapshot({ header: { title: '周末健康检查' } });
+    snap.sources.push({ ref: 'E5', kind: 'health', min_role: 'viewer',
+      meta: { datasource: 'platform', title: 'PRIVATE_TITLE', query: 'PRIVATE_QUERY' } });
+    snap.blocks.push(
+      { type: 'scorecard', key: 'score', title: '服务健康分', width: 'full', state: 'ok', refs: ['E5', 'E5'],
+        data: { score: 94, dimensions: [{ key: 'services', score: 88 }, { key: 'hosts', score: 100 }] } },
+      { type: 'table', key: 'checks', title: '检查明细', width: 'full', state: 'ok', refs: ['E5'],
+        data: { columns: [{ key: 'service' }], rows: [{ service: 'checkout' }] } },
+    );
+    const doc = buildReportDoc(snap, 'service-health', 'zh-CN', 'Asia/Shanghai');
+    expect(doc.meta.figures.map(f => f.number)).toEqual([1]);
+    expect(doc.meta.tables.map(t => t.number)).toEqual([1]);
+    const source = doc.sections.flatMap(s => s.tables)[0].source;
+    expect(source).toMatch(/Picus 平台.*Asia\/Shanghai.*A-2$/);
+    const deck = buildDeck(doc, 'zh-CN');
+    expect(JSON.stringify(deck)).not.toContain('PRIVATE_');
+    for (const style of deckStyles) {
+      const { pages } = layoutDeck(deck, style);
+      const scores = pages.filter(p => p.layout === 'metrics');
+      expect(scores).toHaveLength(1);
+      expect(scores[0].items.find(item => item.kind === 'text' && item.role === 'source')).toMatchObject({ text: source });
+      const plots = pages.filter(p => p.kind === 'summary' || p.kind === 'figure');
+      expect(plots.map(p => visibleText([p]).includes('A-1'))).toEqual([true, true]);
+    }
+  });
+
   it('splits log_excerpt blocks into continuation slides of at most 18 lines', () => {
     const lines = Array.from({ length: 25 }, (_, i) => ({
       index: i + 1,
@@ -616,6 +644,7 @@ describe('reportDeck (buildDeck)', () => {
       line: `timeout waiting for lock #${i + 1}`,
     }));
     const snap = makeBaseSnapshot({
+      sources: [{ ref: 'E1', kind: 'query_logql', min_role: 'viewer' }],
       blocks: [
         {
           type: 'log_excerpt',
@@ -623,6 +652,7 @@ describe('reportDeck (buildDeck)', () => {
           title: '错误日志样本',
           width: 'full',
           state: 'ok',
+          refs: ['E1'],
           data: { lines },
         },
       ],
@@ -634,6 +664,7 @@ describe('reportDeck (buildDeck)', () => {
     expect(logPages[1].part).toEqual({ index: 2, total: 2 });
     expect(logPages[1].title).toContain('（续）');
     for (const lp of logPages) {
+      expect(lp.source).toMatch(/Loki.*Asia\/Shanghai.*A-1/);
       const chunkLines = ((lp.block.data as { lines?: unknown[] }).lines ?? []);
       expect(chunkLines.length).toBeLessThanOrEqual(DECK_LOG_LINES);
     }
