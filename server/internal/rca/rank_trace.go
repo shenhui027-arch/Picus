@@ -116,14 +116,16 @@ func rankTraceLayers(items []*rankItem, objects map[string]ObjectSignals, in Inp
 				}
 			}
 		}
-		primary := "终止错误"
+		primary, primaryCode, missingCode := "终止错误", "trace_primary_error", "trace_missing_error"
 		if kind == MetricLatency {
-			primary = "自耗时上升"
+			primary, primaryCode, missingCode = "自耗时上升", "trace_primary_slow", "trace_missing_slow"
 		}
 		if item.traceLayer {
-			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "trace", Strength: 1, Text: fmt.Sprintf("同类调用链主证据优先：已采样 %d 条同类调用链，%s落在本对象或其承载服务；在同一因果变化层内整体优先", samples, primary)})
+			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "trace", Strength: 1, Messages: message(primaryCode, Params{"samples": samples}),
+				Text: fmt.Sprintf("同类调用链主证据优先：已采样 %d 条同类调用链，%s落在本对象或其承载服务；在同一因果变化层内整体优先", samples, primary)})
 		} else {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: fmt.Sprintf("已采样 %d 条同类调用链，未见本对象及其承载服务的%s主证据，在同一因果变化层内排在有主证据的对象之后", samples, primary)})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Messages: message(missingCode, Params{"samples": samples}),
+				Text: fmt.Sprintf("已采样 %d 条同类调用链，未见本对象及其承载服务的%s主证据，在同一因果变化层内排在有主证据的对象之后", samples, primary)})
 		}
 	}
 }
@@ -161,15 +163,19 @@ func rankTraceCoverage(items []*rankItem, objects map[string]ObjectSignals, in I
 		}
 		if supported {
 			item.known[1], item.values[1] = true, 0
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: "仅见另一类症状的调用链辅证，未见与告警同类的终止错误或自耗时变化支持，调用链名次排在同类主证据之后"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Messages: message("trace_aux_only", nil),
+				Text: "仅见另一类症状的调用链辅证，未见与告警同类的终止错误或自耗时变化支持，调用链名次排在同类主证据之后"})
 			continue
 		}
 		item.known[1], item.traceAbsent, item.values[1] = true, true, -1
+		code := "trace_absent"
 		text := fmt.Sprintf("已采样的 %d 条完整出错或慢调用链未经过本对象及其承载服务，未见终止错误或自耗时上升支持，调用链名次后排", in.TraceSamples)
 		if present {
+			code = "trace_traversed"
 			text = fmt.Sprintf("已采样的 %d 条完整出错或慢调用链仅经过本对象及其承载服务，错误未终止于此且未见自耗时显著升高，与未经过同样后排", in.TraceSamples)
 		}
-		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: text})
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Messages: message(code, Params{"samples": in.TraceSamples}),
+			Text: text})
 	}
 }
 

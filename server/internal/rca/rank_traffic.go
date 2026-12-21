@@ -65,7 +65,7 @@ func TrafficChanges(objects []ObjectSignals, edges []CallEdge, fault Window) map
 }
 
 // rankTrafficChanges separates transmitted load from local changes; a shared upstream surge is an inducement rather than a change at every hop.
-func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, fault Window, loc *time.Location) (map[string][]Change, map[string]string) {
+func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, fault Window, loc *time.Location) (map[string][]Change, map[string]Evidence) {
 	rises := map[string]MetricOnset{}
 	var names []string
 	for name, object := range objects {
@@ -86,7 +86,7 @@ func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, faul
 		}
 	}
 	sort.Strings(names)
-	reasons := map[string]string{}
+	reasons := map[string]Evidence{}
 	var origins []string
 	for _, name := range names {
 		metric := rises[name]
@@ -120,11 +120,16 @@ func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, faul
 		sort.Strings(retried)
 		switch {
 		case len(propagated) > 0:
-			reasons[name] = "负载随上游 " + strings.Join(rankUnique(propagated), "、") + " 同期上升，不记为本对象独立的流量状态变化"
+			propagated = rankUnique(propagated)
+			reasons[name] = Evidence{Signal: "change", Messages: message("traffic_propagated", Params{"names": propagated}),
+				Text: "负载随上游 " + strings.Join(propagated, "、") + " 同期上升，不记为本对象独立的流量状态变化"}
 		case len(retried) > 0:
-			reasons[name] = "流量上升可由调用方 " + strings.Join(rankUnique(retried), "、") + " 的重试解释：调用方同期失败，自己的入口流量未同步上升，不记为状态变化"
+			retried = rankUnique(retried)
+			reasons[name] = Evidence{Signal: "change", Messages: message("traffic_retry", Params{"names": retried}),
+				Text: "流量上升可由调用方 " + strings.Join(retried, "、") + " 的重试解释：调用方同期失败，自己的入口流量未同步上升，不记为状态变化"}
 		case metric.Source == "callers":
-			reasons[name] = "流量来自调用方侧汇总，尚未观察到独立的入口流量源头"
+			reasons[name] = Evidence{Signal: "change", Messages: message("traffic_callers", nil),
+				Text: "流量来自调用方侧汇总，尚未观察到独立的入口流量源头"}
 		default:
 			origins = append(origins, name)
 		}
@@ -133,14 +138,22 @@ func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, faul
 	for _, origin := range origins {
 		metric := rises[origin]
 		onset := metric.Onset
+		at := onset.Start.In(loc).Format(time.RFC3339)
+		params := Params{"origin": origin, "at": at, "peak": EvidenceNumber(onset.Peak, 'g', 3)}
+		code := "traffic_near_zero"
 		load := "从近零基线升至 " + fmt.Sprintf("%.3g 次/秒", onset.Peak)
 		if onset.Baseline > 0 {
+			code = "traffic_growth"
+			params["factor"] = EvidenceNumber(onset.Peak/onset.Baseline, 'g', 3)
+			params["baseline"] = EvidenceNumber(onset.Baseline, 'g', 3)
 			load = fmt.Sprintf("上升 %.3g 倍（%.3g→%.3g 次/秒）", onset.Peak/onset.Baseline, onset.Baseline, onset.Peak)
 		}
 		change := Change{Kind: ChangeTraffic, What: "负载上升，源头为 " + origin, At: Window{onset.Start, onset.End},
-			Detail: "上游流量源头 " + origin + " 自 " + onset.Start.In(loc).Format(time.RFC3339) + " " + load, Query: metric.Query}
+			TrafficOrigin: origin, DetailMessages: message(code, params),
+			Detail: "上游流量源头 " + origin + " 自 " + at + " " + load, Query: metric.Query}
 		changes[origin] = append(changes[origin], change)
-		reasons[origin] = "本对象是流量上升的源头；若未见自身延迟、资源压力或终止失败，不将流量诱因作为待处理的瓶颈"
+		reasons[origin] = Evidence{Signal: "change", Messages: message("traffic_origin", nil),
+			Text: "本对象是流量上升的源头；若未见自身延迟、资源压力或终止失败，不将流量诱因作为待处理的瓶颈"}
 		path, flow := rankTrafficPath(origin, rises, edges, fault)
 		var stressed []string
 		for name := range path {
@@ -169,12 +182,14 @@ func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, faul
 			deepest = append(deepest, name)
 			if name != origin {
 				bottleneck := change
+				bottleneck.DetailMessages = append(bottleneck.DetailMessages, Message{Code: "traffic_deepest"})
 				bottleneck.Detail += "；本对象是该路径上有自身延迟、资源压力或远端调用终止失败证据的最深位置"
 				changes[name] = append(changes[name], bottleneck)
 			}
 		}
 		if len(deepest) > 0 && !(len(deepest) == 1 && deepest[0] == origin) {
-			reasons[origin] = "本对象是流量上升的源头，流量传至下游瓶颈 " + strings.Join(deepest, "、") + "；仅承载突增流量时列入受影响范围，优先检查瓶颈容量"
+			reasons[origin] = Evidence{Signal: "change", Messages: message("traffic_bottleneck", Params{"names": deepest}),
+				Text: "本对象是流量上升的源头，流量传至下游瓶颈 " + strings.Join(deepest, "、") + "；仅承载突增流量时列入受影响范围，优先检查瓶颈容量"}
 		}
 	}
 	return changes, reasons

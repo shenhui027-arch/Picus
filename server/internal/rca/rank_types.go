@@ -1,8 +1,6 @@
 package rca
 
-import (
-	"time"
-)
+import "time"
 
 // Kinds of state change. A rise in latency or errors is a symptom; a candidate is
 // an object together with the change of state that would cause it, when one was seen.
@@ -16,15 +14,18 @@ const (
 
 // Change is one change of state seen on an object.
 type Change struct {
-	Kind   string
-	What   string // which resource or which instances, as read from the store
-	At     Window // when it began, as an interval
-	Detail string // one short Chinese sentence with the numbers
-	Query  string // the query that shows it, so a reader can run it again
+	DetailMessages []Message `json:"detail_messages,omitempty"`
+	TrafficOrigin  string    `json:"-"`
+	Kind           string
+	What           string // which resource or which instances, as read from the store
+	At             Window // when it began, as an interval
+	Detail         string // one short Chinese sentence with the numbers
+	Query          string // the query that shows it, so a reader can run it again
 }
 
 // MetricOnset is an onset with what it was measured on.
 type MetricOnset struct {
+	displayMetric string // language-neutral name when a caller's observation is attributed to the callee
 	Metric        string // "error_rate", "p99", "rps", "client_p99", "server_p99", or a resource name
 	Kind          MetricKind
 	Onset         Onset
@@ -89,9 +90,10 @@ type Input struct {
 
 // Evidence is one fact for or against a candidate, with what leads back to the raw data.
 type Evidence struct {
-	Signal      string  // "strength", "trace", "order", "change", "log", "topology", "time"
-	Text        string  // one Chinese sentence, facts only
-	Strength    float64 // within-signal support used only to preserve the strongest evidence when trimming
+	Messages    []Message `json:"-"` // translated in order for the console only
+	Signal      string    // "strength", "trace", "order", "change", "log", "topology", "time"
+	Text        string    // one Chinese sentence, facts only
+	Strength    float64   // within-signal support used only to preserve the strongest evidence when trimming
 	TraceIDs    []string
 	TemplateIDs []string
 	Query       string
@@ -121,10 +123,11 @@ type Candidate struct {
 
 // Excluded is an object that was looked at and set aside, with the rule that did it.
 type Excluded struct {
-	Object string
-	Kind   string
-	Rule   string // "symptom", "unrelated", "too_late", "baseline"
-	Reason string // one Chinese sentence
+	Messages []Message `json:"-"`
+	Object   string
+	Kind     string
+	Rule     string // "symptom", "unrelated", "too_late", "baseline"
+	Reason   string // one Chinese sentence
 }
 
 // Elevated is an unhealthy error-rate baseline, not evidence of a root cause.

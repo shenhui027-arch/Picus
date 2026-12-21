@@ -117,7 +117,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 			callee.Onsets = slices.Clone(callee.Onsets)
 			for _, metric := range object.Onsets {
 				if metric.Metric != "server_p99" && metric.Onset.Status == StatusAnomalous {
-					metric.Metric = name + " 的 " + metric.Metric
+					metric.displayMetric, metric.Metric = name+" · "+metric.Metric, name+" 的 "+metric.Metric
 					callee.Onsets = append(callee.Onsets, metric)
 				}
 			}
@@ -150,7 +150,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		callee.Onsets = slices.Clone(callee.Onsets)
 		for _, metric := range object.Onsets {
 			if metric.Onset.Status == StatusAnomalous {
-				metric.Metric = name + " 的 " + metric.Metric
+				metric.displayMetric, metric.Metric = name+" · "+metric.Metric, name+" 的 "+metric.Metric
 				callee.Onsets = append(callee.Onsets, metric)
 			}
 		}
@@ -302,11 +302,13 @@ func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Wind
 		return strings.Compare(a.name, b.name)
 	})
 	if item.causal || item.alertCausal || item.traceLayer || item.independentLog || slices.ContainsFunc(item.object.Errors, hasTerminal) {
-		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + best.name + " 可能解释部分症状，但本对象还有独立证据，不能仅凭依赖关系后排"})
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Messages: message("downstream_independent", Params{"cause": best.name}),
+			Text: "下游 " + best.name + " 可能解释部分症状，但本对象还有独立证据，不能仅凭依赖关系后排"})
 		return "", false
 	}
 	if !best.explained {
-		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + best.name + " 只能解释部分症状，不能仅凭依赖关系后排"})
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Messages: message("downstream_partial", Params{"cause": best.name}),
+			Text: "下游 " + best.name + " 只能解释部分症状，不能仅凭依赖关系后排"})
 		return "", false
 	}
 	certain := best.terminal && item.object.Errors != nil && !slices.Contains(item.object.Missing, "traces")

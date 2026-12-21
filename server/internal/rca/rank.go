@@ -103,60 +103,69 @@ func Rank(in Input) Result {
 			}
 		}
 		object.Changes = append(changes, traffic[name]...)
-		trafficReason := trafficReasons[name]
+		trafficReason, hasTrafficReason := trafficReasons[name]
 		item := rankSignals(object, in.Fault, traceKind, alertSymptom, loc)
-		if trafficReason != "" {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: trafficReason})
+		if hasTrafficReason {
+			item.candidate.Against = append(item.candidate.Against, trafficReason)
 		}
 		tooLate := item.timeKnown && !in.Fault.End.IsZero() && !item.firstActivity.Before(in.Fault.End)
 		visible[name] = item.visible && !tooLate
 		if !scope[name] {
 			if item.visible && !upstream[name] {
-				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "unrelated", "不在告警对象的下游依赖路径及其主机范围内"})
+				result.Excluded = append(result.Excluded, Excluded{Object: name, Kind: object.Kind, Rule: "unrelated",
+					Reason: "不在告警对象的下游依赖路径及其主机范围内", Messages: message("excluded_unrelated", nil)})
 			}
 			continue
 		}
 		scoped = append(scoped, object)
 		if !item.measured && rankTraceOnly(item, object, in, traceKind) {
 			item.measured = true
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "自身指标不足以判断（请求量不足或缺失），仅凭与告警同类的调用链主证据列为候选"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Messages: message("trace_only", nil),
+				Text: "自身指标不足以判断（请求量不足或缺失），仅凭与告警同类的调用链主证据列为候选"})
 		}
 		if !item.measured && !slices.Contains(object.Missing, "metrics") && (len(object.Errors) > 0 || len(object.Slows) > 0 || len(object.Templates) > 0) {
 			weak = append(weak, name)
 		}
 		if !item.visible {
 			if rankBackground(object) {
-				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样常见的终止错误，未见新的指标、状态或日志变化"})
+				result.Excluded = append(result.Excluded, Excluded{Object: name, Kind: object.Kind, Rule: "baseline",
+					Reason: "基线里已有同样常见的终止错误，未见新的指标、状态或日志变化", Messages: message("excluded_background", nil)})
 			}
 			continue
 		}
 		if tooLate {
-			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "too_late", "可见活动全部始于故障窗结束时或之后，不能解释本次症状"})
+			result.Excluded = append(result.Excluded, Excluded{Object: name, Kind: object.Kind, Rule: "too_late",
+				Reason: "可见活动全部始于故障窗结束时或之后，不能解释本次症状", Messages: message("excluded_too_late", nil)})
 			continue
 		}
 		if !item.measured && !slices.Contains(object.Missing, "metrics") {
 			continue
 		}
 		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline && rankFreshChange(item, object) {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "此前它发作时告警对象没有出现同类异常；但这次同时观察到新的状态变化，不按历史排除，需要复核"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Messages: message("recurring_change", nil),
+				Text: "此前它发作时告警对象没有出现同类异常；但这次同时观察到新的状态变化，不按历史排除，需要复核"})
 		} else if baseline {
 			visible[name] = false
-			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "此前它发作时告警对象没有出现同类异常，解释不了这次的告警"})
+			result.Excluded = append(result.Excluded, Excluded{Object: name, Kind: object.Kind, Rule: "baseline",
+				Reason: "此前它发作时告警对象没有出现同类异常，解释不了这次的告警", Messages: message("excluded_recurring", nil)})
 			continue
 		} else if unknown {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "告警对象当时的数据缺失，无法判断是否同步"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Messages: message("sync_unknown", nil),
+				Text: "告警对象当时的数据缺失，无法判断是否同步"})
 		}
-		if trafficReason != "" && rankTrafficCarrier(item, in.Fault) {
+		if hasTrafficReason && rankTrafficCarrier(item, in.Fault) {
 			result.Affected = append(result.Affected, name)
 			continue
 		}
 		if slices.Contains(object.Missing, "metrics") {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "指标缺失，强度未知；调用方侧观测、调用链或日志只能提供局部归因"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Messages: message("strength_unknown", nil),
+				Text: "指标缺失，强度未知；调用方侧观测、调用链或日志只能提供局部归因"})
 		}
 		if object.Kind == KindEdge {
 			client, server, _ := strings.Cut(object.Name, "→")
 			if !rankServerLatencyKnown(objects[server], object) && !rankGapEvidence(object, CallEdge{Client: client, Server: server}) {
-				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "被调方自身延迟指标未知，数据不足以区分边与被调方，二者均保留为候选，需补查服务端证据"})
+				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Messages: message("edge_or_server", nil),
+					Text: "被调方自身延迟指标未知，数据不足以区分边与被调方，二者均保留为候选，需补查服务端证据"})
 			}
 		}
 		items = append(items, item)
@@ -181,7 +190,8 @@ func Rank(in Input) Result {
 		}
 		result.Note = observation + "未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
 		for _, item := range items {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "当前归因依赖因果类状态变化，需复核告警指标及症状起点"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Messages: message("causal_only", nil),
+				Text: "当前归因依赖因果类状态变化，需复核告警指标及症状起点"})
 		}
 	}
 	noAnomaly := func() {
@@ -201,11 +211,13 @@ func Rank(in Input) Result {
 	for _, item := range items {
 		if cause, certain := rankSymptom(item, items, in.Edges, in.Fault); cause != "" {
 			if certain {
-				result.Excluded = append(result.Excluded, Excluded{item.candidate.Object, item.candidate.Kind, "symptom", "下游 " + cause + " 的同类异常不晚于它，终止错误也落在下游，未见本对象独立变化"})
+				result.Excluded = append(result.Excluded, Excluded{Object: item.candidate.Object, Kind: item.candidate.Kind, Rule: "symptom",
+					Reason: "下游 " + cause + " 的同类异常不晚于它，终止错误也落在下游，未见本对象独立变化", Messages: message("excluded_symptom", Params{"cause": cause})})
 				continue
 			}
 			item.symptom = true
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Text: "下游 " + cause + " 的同类异常不晚于它，可能是传播的症状；证据不足以排除，暂后排"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "topology", Messages: message("downstream_symptom", Params{"cause": cause}),
+				Text: "下游 " + cause + " 的同类异常不晚于它，可能是传播的症状；证据不足以排除，暂后排"})
 		}
 		kept = append(kept, item)
 	}
@@ -239,7 +251,8 @@ func Rank(in Input) Result {
 			candidate.Onset = nil
 			isOrder := func(e Evidence) bool { return e.Signal == "order" }
 			candidate.Supports = slices.DeleteFunc(candidate.Supports, isOrder)
-			candidate.Against = append([]Evidence{{Signal: "time", Text: baselineNote}}, slices.DeleteFunc(candidate.Against, isOrder)...)
+			candidate.Against = append([]Evidence{{Signal: "time", Messages: message("baseline_short", Params{"minutes": int(in.AlertHistory / time.Minute), "required": int(MinBaselineHistory / time.Minute)}),
+				Text: baselineNote}}, slices.DeleteFunc(candidate.Against, isOrder)...)
 		}
 		result.Candidates = append(result.Candidates, candidate)
 	}

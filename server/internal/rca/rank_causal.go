@@ -188,7 +188,8 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSy
 				continue
 			}
 			if change.At.Start.After(symptom.End) {
-				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "状态变化晚于依赖它的对象的持续症状起点，不能进入因果变化优先层：" + change.What, Query: change.Query})
+				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Messages: message("change_after_dependent", Params{"what": change.What}),
+					Text: "状态变化晚于依赖它的对象的持续症状起点，不能进入因果变化优先层：" + change.What, Query: change.Query})
 				continue
 			}
 			secondary := ""
@@ -204,7 +205,8 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSy
 				}
 			}
 			if secondary != "" {
-				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "下游 " + secondary + " 更早出现持续异常，资源饱和可能是次生压力，不能进入因果变化优先层", Query: change.Query})
+				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Messages: message("saturation_secondary", Params{"cause": secondary}),
+					Text: "下游 " + secondary + " 更早出现持续异常，资源饱和可能是次生压力，不能进入因果变化优先层", Query: change.Query})
 				continue
 			}
 			if !item.causal || rankChangeDistance(change, symptom.Start) < rankChangeDistance(item.candidate.Change, symptom.Start) {
@@ -213,13 +215,17 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSy
 			item.causal = true
 		}
 		if item.causal {
+			code := "layer_change"
 			text := "状态变化优先：观察到实例更替、资源饱和或不可用，且不晚于依赖它的对象出现症状，排在只有症状的候选之前"
 			if alertFallback {
+				code = "layer_change_fallback"
 				text = "状态变化优先：观察到实例更替、资源饱和或不可用，且不晚于告警；症状的持续起点未知，时间先后需要复核"
 			}
-			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: text})
+			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "change", Strength: 1, Messages: message(code, nil),
+				Text: text})
 		} else {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "未见状态变化：没有观察到能在时间上解释症状的实例更替、资源饱和或不可用（流量上升不算），排在有状态变化的候选之后"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Messages: message("layer_no_change", nil),
+				Text: "未见状态变化：没有观察到能在时间上解释症状的实例更替、资源饱和或不可用（流量上升不算），排在有状态变化的候选之后"})
 		}
 	}
 }

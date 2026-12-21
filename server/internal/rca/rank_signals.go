@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -46,41 +47,61 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		if metric.Kind == MetricSaturation {
 			signal = "change"
 		}
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: signal, Strength: strength, Text: fmt.Sprintf("%s 出现%s变化，基线 %.4g，峰值 %.4g，稳健偏离 %.3g", metric.Metric, rankDirection(onset.Direction), onset.Baseline, onset.Peak, onset.Score), Query: metric.Query})
+		displayMetric := cmp.Or(metric.displayMetric, metric.Metric)
+		direction, directionCode := "上升", "metric_rise"
+		if onset.Direction == "down" {
+			direction, directionCode = "下降", "metric_fall"
+		}
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: signal, Strength: strength, Messages: message(directionCode, Params{
+			"metric": displayMetric, "baseline": EvidenceNumber(onset.Baseline, 'g', 4),
+			"peak": EvidenceNumber(onset.Peak, 'g', 4), "score": EvidenceNumber(onset.Score, 'g', 3),
+		}),
+			Text: fmt.Sprintf("%s 出现%s变化，基线 %.4g，峰值 %.4g，稳健偏离 %.3g", metric.Metric, direction, onset.Baseline, onset.Peak, onset.Score), Query: metric.Query})
 		if eligible && metric.ExtraFailures != nil && onsetFinite(*metric.ExtraFailures) {
 			item.impact = max(item.impact, *metric.ExtraFailures)
 		}
 		if metric.ExtraFailures != nil && onsetFinite(*metric.ExtraFailures) {
-			candidate.Supports = append(candidate.Supports, Evidence{Signal: "strength", Text: fmt.Sprintf("%s 的额外失败数为 %.3g 次/秒；仅描述影响量，强度仍按稳健偏离相对判异阈值的倍数取对数", metric.Metric, *metric.ExtraFailures), Query: metric.Query})
+			candidate.Supports = append(candidate.Supports, Evidence{Signal: "strength", Messages: message("metric_impact", Params{"metric": displayMetric, "failures": EvidenceNumber(*metric.ExtraFailures, 'g', 3)}),
+				Text: fmt.Sprintf("%s 的额外失败数为 %.3g 次/秒；仅描述影响量，强度仍按稳健偏离相对判异阈值的倍数取对数", metric.Metric, *metric.ExtraFailures), Query: metric.Query})
 		}
 		if onset.Shape == ShapeSpike {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 是短时尖峰，不能解释仍在持续的告警，不参与强度及起点排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Messages: message("metric_spike", Params{"metric": displayMetric}),
+				Text: metric.Metric + " 是短时尖峰，不能解释仍在持续的告警，不参与强度及起点排名", Query: metric.Query})
 		}
 		if onset.Direction != "up" {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的变化方向与故障方向相反，不参与强度排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Messages: message("metric_opposite", Params{"metric": displayMetric}),
+				Text: metric.Metric + " 的变化方向与故障方向相反，不参与强度排名", Query: metric.Query})
 		}
 		if oldRecovered {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.In(loc).Format(time.RFC3339) + " 恢复，不参与本次强度及异常起点先后的排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Messages: message("metric_recovered", Params{"metric": displayMetric, "at": onset.RecoveredAt.In(loc).Format(time.RFC3339)}),
+				Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.In(loc).Format(time.RFC3339) + " 恢复，不参与本次强度及异常起点先后的排名", Query: metric.Query})
 		} else if onset.Shape == ShapeRecovered && onset.RecoveredAt.IsZero() {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的恢复时刻未知，无法确认异常与故障窗重叠，不参与强度及起点排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Messages: message("metric_recovery_unknown", Params{"metric": displayMetric}),
+				Text: metric.Metric + " 的恢复时刻未知，无法确认异常与故障窗重叠，不参与强度及起点排名", Query: metric.Query})
 		}
-		var quality []string
+		var quality, issues []string
 		if onset.Quality.Contaminated {
 			quality = append(quality, "基线含离群点")
+			issues = append(issues, "quality_outliers")
 		}
 		if onset.Quality.LowVolume {
 			quality = append(quality, "请求量不足")
+			issues = append(issues, "quality_volume")
 		}
 		if onset.Quality.MissingRatio > 0 {
 			quality = append(quality, "存在缺失采样")
+			issues = append(issues, "quality_missing")
 		}
 		if len(quality) > 0 {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + "：" + strings.Join(quality, "、") + "，起点和强度需结合原始查询复核", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Messages: message("metric_quality", Params{"metric": displayMetric, "issues": issues}),
+				Text: metric.Metric + "：" + strings.Join(quality, "、") + "，起点和强度需结合原始查询复核", Query: metric.Query})
 		}
 	}
 	if item.order != nil {
 		item.known[2] = true
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "order", Text: "持续异常起点区间为 " + item.order.Start.In(loc).Format(time.RFC3339) + " 至 " + item.order.End.In(loc).Format(time.RFC3339)})
+		start, end := item.order.Start.In(loc).Format(time.RFC3339), item.order.End.In(loc).Format(time.RFC3339)
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "order", Messages: message("onset_interval", Params{"start": start, "end": end}),
+			Text: "持续异常起点区间为 " + start + " 至 " + end})
 	}
 	bestError := 0.0
 	for _, stat := range object.Errors {
@@ -105,15 +126,22 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 			candidate.FirstFailure = &location
 			bestError = support
 		}
+		params := Params{"share": EvidenceNumber(stat.Share*100, 'f', 1), "message": stat.Message}
+		parts := message("trace_error", params)
 		text := fmt.Sprintf("终止错误出现在 %.1f%% 的出错调用链，故障前基线对照为 %.1f%%：%s", stat.Share*100, stat.NormalShare*100, stat.Message)
 		if !stat.NormalKnown {
+			parts[0].Code = "trace_error_unknown"
 			text = fmt.Sprintf("终止错误出现在 %.1f%% 的出错调用链，故障前基线对照未知，无法判断是否为背景错误：%s", stat.Share*100, stat.Message)
+		} else {
+			params["normal"] = EvidenceNumber(stat.NormalShare*100, 'f', 1)
 		}
 		if traceKind != MetricErrorRate {
+			parts = append(parts, Message{Code: "trace_error_aux"})
 			text += "；当前为延迟类告警，终止错误仅作辅证，不参与调用链名次"
 			contrast = 0 // Auxiliary evidence must not outrank the primary symptom when briefs are trimmed.
 		}
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Text: text, TraceIDs: stat.TraceIDs})
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Messages: parts,
+			Text: text, TraceIDs: stat.TraceIDs})
 	}
 	for _, stat := range object.Slows {
 		if stat.Gap && object.Kind != KindEdge {
@@ -136,26 +164,35 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 				item.values[1] = max(item.values[1], contrast)
 			}
 		}
-		where := "自耗时"
+		where, code := "自耗时", "trace_self"
 		if stat.Gap {
-			where = "调用双方之间的间隙耗时"
+			where, code = "调用双方之间的间隙耗时", "trace_gap"
 		}
+		params := Params{"median": EvidenceNumber(stat.SlowMedian.Seconds()*1000, 'g', 3), "share": EvidenceNumber(stat.Share*100, 'f', 1)}
 		text := fmt.Sprintf("慢调用链中的%s中位数为 %.3g ms，故障前基线对照为 %.3g ms，占主耗时位置的 %.1f%%", where, stat.SlowMedian.Seconds()*1000, stat.NormalMedian.Seconds()*1000, stat.Share*100)
 		if !stat.NormalKnown {
+			code += "_unknown"
 			text = fmt.Sprintf("慢调用链中的%s中位数为 %.3g ms，占主耗时位置的 %.1f%%；故障前基线对照未知，无法比较变化幅度", where, stat.SlowMedian.Seconds()*1000, stat.Share*100)
+		} else {
+			params["normal"] = EvidenceNumber(stat.NormalMedian.Seconds()*1000, 'g', 3)
 		}
+		parts := message(code, params)
 		if stat.TimeEstimated {
+			parts = append(parts, Message{Code: "trace_estimated"})
 			text += "；时间位置为估计"
 		}
 		if traceKind != MetricLatency {
+			parts = append(parts, Message{Code: "trace_slow_aux"})
 			text += "；当前为错误类告警，自耗时仅作辅证，不参与调用链名次"
 			contrast = 0
 		}
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Text: text, TraceIDs: stat.TraceIDs})
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Messages: parts,
+			Text: text, TraceIDs: stat.TraceIDs})
 	}
 	for _, stat := range object.Sides {
 		if stat.Traces > 0 {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "trace", Text: "失败发生在已处理的旁支，未导致请求在此失败，不作为终止错误支持：" + stat.Message, TraceIDs: stat.TraceIDs})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "trace", Messages: message("trace_handled", Params{"message": stat.Message}),
+				Text: "失败发生在已处理的旁支，未导致请求在此失败，不作为终止错误支持：" + stat.Message, TraceIDs: stat.TraceIDs})
 		}
 	}
 	anchor := fault.Start
@@ -172,17 +209,21 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		alertCausal := rankAlertCausalChange(change, alertSymptom, fault)
 		if !change.At.End.IsZero() && change.At.End.Before(anchor.Add(-DefaultOnsetOptions().Backtrack)) {
 			if !alertCausal {
-				candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "状态变化早于本次回溯范围，尚不能确认与本次异常有关：" + change.Detail, Query: change.Query})
+				candidate.Against = append(candidate.Against, Evidence{Signal: "change", Messages: change.messages("change_early", false),
+					Text: "状态变化早于本次回溯范围，尚不能确认与本次异常有关：" + change.Detail, Query: change.Query})
 				continue
 			}
-			candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "状态变化早于本对象症状的回溯范围，但仍在告警症状的回溯范围内，保留证据并复核归因：" + change.Detail, Query: change.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "change", Messages: change.messages("change_lookback", false),
+				Text: "状态变化早于本对象症状的回溯范围，但仍在告警症状的回溯范围内，保留证据并复核归因：" + change.Detail, Query: change.Query})
 		}
 		if changeOnset != nil && change.At.Start.After(changeOnset.End) {
 			if !alertCausal {
-				candidate.Against = append(candidate.Against, Evidence{Signal: "time", Text: "观察到状态变化，但晚于异常起点，暂不作为最早异常的原因：" + change.What + "；" + change.Detail, Query: change.Query})
+				candidate.Against = append(candidate.Against, Evidence{Signal: "time", Messages: change.messages("change_late", true),
+					Text: "观察到状态变化，但晚于异常起点，暂不作为最早异常的原因：" + change.What + "；" + change.Detail, Query: change.Query})
 				continue
 			}
-			candidate.Against = append(candidate.Against, Evidence{Signal: "time", Text: "状态变化晚于本对象较早症状，不能解释其最早起点；但不晚于告警症状的已知时间上界，保留为本次告警候选：" + change.What + "；" + change.Detail, Query: change.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "time", Messages: change.messages("change_after_local", true),
+				Text: "状态变化晚于本对象较早症状，不能解释其最早起点；但不晚于告警症状的已知时间上界，保留为本次告警候选：" + change.What + "；" + change.Detail, Query: change.Query})
 		}
 		item.visible, item.measured, item.known[3], item.values[3] = true, true, true, 1
 		item.alertCausal = item.alertCausal || alertCausal
@@ -191,7 +232,8 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		if candidate.Change.Kind == ChangeUnknown || rankChangeDistance(change, anchor) < rankChangeDistance(candidate.Change, anchor) {
 			candidate.Change = change
 		}
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: "观察到状态变化：" + change.What + "；" + change.Detail, Query: change.Query})
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "change", Strength: 1, Messages: change.messages("change_seen", true),
+			Text: "观察到状态变化：" + change.What + "；" + change.Detail, Query: change.Query})
 	}
 	item.known[4] = object.Templates != nil && !slices.Contains(object.Missing, "logs")
 	seen := map[string]bool{}
@@ -213,39 +255,38 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 			logOnset = item.order.Start
 		}
 		if !rankLogNear(template, logOnset) {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "log", Text: "日志模板首次出现不在本次异常起点附近，未作为独立证据：" + template.Text, TemplateIDs: []string{template.ID}})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "log", Messages: message("log_outside", Params{"template": template.Text}),
+				Text: "日志模板首次出现不在本次异常起点附近，未作为独立证据：" + template.Text, TemplateIDs: []string{template.ID}})
 			continue
 		}
 		item.values[4]++
 		item.visible = true
 		item.observe(template.FirstSeen)
+		parts := message("log_new", Params{"template": template.Text})
 		text := "warn 及以上日志出现新模式或突增：" + template.Text
 		if template.Reporter != "" && template.Reporter != object.Name {
+			parts = message("log_peer", Params{"reporter": template.Reporter, "template": template.Text})
 			text = "日志由 " + template.Reporter + " 记录并指向本对象：" + template.Text
 		} else if template.Change == logpattern.ChangeNew {
 			item.independentLog = true
 		}
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "log", Strength: 1, Text: text, TemplateIDs: []string{template.ID}})
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "log", Strength: 1, Messages: parts,
+			Text: text, TemplateIDs: []string{template.ID}})
 	}
 	if candidate.Change.Kind == ChangeUnknown && item.visible {
-		candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "尚未观察到能解释异常的状态变化，当前只能定位对象，原因未知"})
+		candidate.Against = append(candidate.Against, Evidence{Signal: "change", Messages: message("cause_unknown", nil),
+			Text: "尚未观察到能解释异常的状态变化，当前只能定位对象，原因未知"})
 	}
 	if object.Kind == KindEdge {
 		for _, metric := range object.Onsets {
 			if metric.Metric != "server_p99" && metric.Onset.Status == StatusAnomalous {
-				candidate.Supports = append(candidate.Supports, Evidence{Signal: "topology", Text: "调用方一侧的 " + metric.Metric + " 异常，需结合被调方服务端指标与调用链区分边与被调方；尚不能区分网络与排队", Query: metric.Query})
+				candidate.Supports = append(candidate.Supports, Evidence{Signal: "topology", Messages: message("edge_client", Params{"metric": cmp.Or(metric.displayMetric, metric.Metric)}),
+					Text: "调用方一侧的 " + metric.Metric + " 异常，需结合被调方服务端指标与调用链区分边与被调方；尚不能区分网络与排队", Query: metric.Query})
 				break
 			}
 		}
 	}
 	return item
-}
-
-func rankDirection(direction string) string {
-	if direction == "down" {
-		return "下降"
-	}
-	return "上升"
 }
 
 func (item *rankItem) observe(at time.Time) {
