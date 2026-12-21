@@ -17,6 +17,18 @@ server:
   # 经 https 访问控制台时改成 true；用 http 访问时保持 false，否则登录后浏览器不会回传会话 cookie。
   cookie_secure: false
 
+# 平台运行日志。默认输出单行 JSON 到标准输出，由 Docker 或 journald 管理。
+# 如需文件日志，将 enabled 改为 true，重启后改写目录中的 picus.log，不再重复输出。
+logging:
+  level: info                      # debug / info / warn / error
+  file:
+    enabled: false
+    directory: /var/log/picus      # Compose 挂载安装目录 logs/picus
+    max_size_mb: 50                # 单文件上限，单位 MiB
+    max_backups: 3                 # 除当前文件外最多保留的归档数
+    max_age_days: 14               # 启动写入、轮转时清理过期归档
+    compress: true
+
 database:
   # postgres 是自带的 PostgreSQL 17。改成自己的库时，兼容下限是 PostgreSQL 14（已停止上游支持，新部署优先用 17）；
   # 向量检索另需 pgvector，版本要和数据库配对（PostgreSQL 14 用 0.8.x），详见部署.md 的 database 一节。

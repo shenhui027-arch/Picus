@@ -39,6 +39,7 @@ type Config struct {
 	Retired []string `yaml:"-"`
 
 	Server      Server      `yaml:"server"`
+	Logging     Logging     `yaml:"logging"`
 	Database    Database    `yaml:"database"`
 	Security    Security    `yaml:"security"`
 	Datasources Datasources `yaml:"datasources"`
@@ -535,6 +536,7 @@ func Defaults() Config {
 		Datasources: Datasources{Loki: LokiSource{ServiceLabels: DefaultLokiServiceLabels()}},
 		APM:         APM{ApdexThreshold: DefaultApdexThreshold, Profiles: Profiles{ServiceLabel: "service_name"}},
 		Server:      Server{Timezone: "Asia/Shanghai", DefaultLanguage: "zh-CN", ReportLanguage: "zh-CN"},
+		Logging:     defaultLogging(),
 		Database:    Database{Host: "postgres", Port: 5432, Name: "picus", User: "picus", SSLMode: "disable"},
 		Topology: Topology{Interval: time.Minute, SNMPInterval: 5 * time.Minute, FreshnessFactor: 3, TCPRTTMaxRows: DefaultTCPRTTMaxRows,
 			EdgeIdleAfter: 168 * time.Hour, EdgeRetention: 720 * time.Hour, TraceOnlySilence: 30 * time.Minute,
@@ -744,6 +746,7 @@ var (
 func (c *Config) finish(bundledDeclared bool) error {
 	var errs []string
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	c.Logging.check(bad)
 	c.Catalog.check(bad)
 	c.Alerting.check(bad)
 	c.Notifications.Email.check(bad)
