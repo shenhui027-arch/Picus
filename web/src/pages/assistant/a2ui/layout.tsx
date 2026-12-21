@@ -8,6 +8,7 @@ import type { LayoutMode } from './surface';
 import { figureTarget, useFigureRows } from './figureTarget';
 import { useFigureSelection } from './useFigureSelection';
 import { TextMarkdown } from './markdown';
+import './layout.css';
 
 /**
  * Layout of an interface: grids, titled sections, callouts, a headline, code and steps. The model picks
@@ -29,17 +30,26 @@ const toneStyle: Record<LayoutTone, { ink: string; soft: string; edge: string; I
  * Columns that fill the width: as many as `columns` while each stays at least `min` wide, fewer on a
  * narrow screen, one on a phone.
  */
-export function GridView({ columns = 2, kids, mode }: { columns?: number; kids: ReactNode[]; mode?: LayoutMode }) {
-  const n = Math.min(Math.max(Math.round(columns), 1), 4);
+function cellBasis(n: number, mode?: LayoutMode) {
   // Reserve a 2:1 plot at the 180px skeleton height, padding and borders. Dense plots also need an axis gutter.
   const least = mode === 'smallPlot' ? 'calc(2 * 180px + 1.5rem + 2px)'
-    : mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem + 2px)' : mode === 'compact' ? '7rem' : n >= 3 ? '8.5rem' : '13rem';
+    : mode === 'plot' ? 'calc(2 * 180px + 6rem + 1.5rem + 2px)' : mode === 'compact' ? '9.25rem' : n >= 3 ? '8.5rem' : '13rem';
   // A wrapped last row shares the remaining width. The parent can be a 360px dock
   // on a large monitor, so base the fit on the row itself, never on the viewport.
-  const basis = mode === 'stack' ? '100%' : `min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n})))`;
+  return mode === 'stack' ? '100%' : `min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n})))`;
+}
+
+export function GridView({ columns = 2, kids, mode, cells }: {
+  columns?: number; kids: ReactNode[]; mode?: LayoutMode; cells?: (LayoutMode | undefined)[];
+}) {
+  const n = Math.min(Math.max(Math.round(columns), 1), 4);
   return (
-    <div className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': basis } as CSSProperties}>
-      {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
+    <div data-compact={mode === 'compact' ? n : undefined} className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': cellBasis(n, mode) } as CSSProperties}>
+      {Children.map(kids, (child, index) => {
+        const cell = cells?.[index];
+        const compact = cell === 'compact' || cell === 'smallPlot' || cell === 'plot';
+        return <div className="flex flex-col" style={compact ? { flexBasis: cellBasis(n, cell) } : undefined}>{child}</div>;
+      })}
     </div>
   );
 }
@@ -70,8 +80,8 @@ export function CalloutView({ componentId = '', tone = 'info', title, text }: { 
   const choice = useFigureSelection(componentId, title || text?.slice(0, 64) || '');
   return (
     <div {...figureTarget(choice)}
-      className={`flex gap-2.5 rounded-lg border border-l-[3px] border-panel-2 px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
-      style={{ borderLeftColor: style.edge, background: `color-mix(in oklab, ${style.edge} 7%, transparent)` }}
+      className={`flex gap-2.5 rounded-lg border px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
+      style={{ borderColor: `color-mix(in oklab, ${style.edge} 24%, var(--color-line))` }}
     >
       <style.Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${style.ink}`} />
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -132,7 +142,7 @@ export function CodeView({ componentId = '', code, language, title }: { componen
         {language && <span className="max-w-[35%] font-mono text-[11px] uppercase text-dim">{language}</span>}
         <CopyButton text={code} label={t('a2ui.copyCode')} showText={false} size="sm" />
       </figcaption>
-      <pre className="m-0 max-h-80 overflow-auto overscroll-x-contain px-3 focus-visible:-outline-offset-2 py-2.5 font-mono text-xs leading-5 text-code-fg">
+      <pre tabIndex={0} aria-label={title || language || t('a2ui.figure.code')} className="m-0 max-h-80 overflow-auto overscroll-x-contain px-3 focus-visible:-outline-offset-2 py-2.5 font-mono text-xs leading-5 text-code-fg">
         <code>
           {highlight(code, language).map((token, index) =>
             token.kind ? (

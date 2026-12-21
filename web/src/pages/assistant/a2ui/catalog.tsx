@@ -237,9 +237,13 @@ const GridApi = {
   schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().int().min(1).max(4).optional() }),
 };
 
-const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => (
-  <GridView mode={useContext(LayoutContext).get(context.componentModel.id)} columns={props.columns} kids={drawKids(props.children, buildChild)} />
-));
+const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => {
+  const modes = useContext(LayoutContext);
+  const mode = modes.get(context.componentModel.id);
+  const cells = mode === 'stack' && Array.isArray(props.children)
+    ? (props.children as Kid[]).map(child => modes.get(typeof child === 'string' ? child : child.id)) : undefined;
+  return <GridView mode={mode} cells={cells} columns={props.columns} kids={drawKids(props.children, buildChild)} />;
+});
 
 const SectionApi = {
   name: 'Section',

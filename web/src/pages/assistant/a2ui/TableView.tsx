@@ -186,7 +186,13 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
   }
 
   return (
-    <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel}>
+    <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !own || event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onSelect?.(null, ref);
+      }}>
       {(caption || mismatch || search || rows.length > tablePageSize || own) && (
         <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium">
           {caption && (canAsk
@@ -213,7 +219,7 @@ export function TableView({ componentId, columns, rows, caption }: TableProps) {
         </div>
       )}
       <div className="overflow-x-auto overscroll-x-contain">
-        <table aria-label={caption} className="w-full border-collapse text-[13px] leading-5">
+        <table aria-label={caption || t('a2ui.table.all', { count: rows.length })} className="w-full border-collapse text-[13px] leading-5">
           <thead className="bg-panel-2/60">
             <tr>
               {canAsk && <th scope="col" className="w-9 pl-1">

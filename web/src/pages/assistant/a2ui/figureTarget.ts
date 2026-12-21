@@ -35,6 +35,12 @@ export function figureTarget(choice: Choice, index?: number, group = false) {
     },
     onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.target !== event.currentTarget || fromControl(event)) return;
+      if (event.key === 'Escape' && choice.active) {
+        event.preventDefault();
+        event.stopPropagation();
+        choice.clear();
+        return;
+      }
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       event.stopPropagation();

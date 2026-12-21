@@ -156,18 +156,28 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
           <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
             <Donut onSegment={pick.enabled ? pick.toggle : undefined} segments={highlighted} size={148} thickness={18}
               center={center.length <= 10 ? <span className={center.length > 7 ? 'text-sm' : 'text-lg'}>{center}</span> : undefined} />
-            <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 overflow-y-auto text-[13px] tabular-nums">
+            <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_fit-content(35%)_auto] gap-x-2 @min-[30rem]:gap-x-4 overflow-y-auto text-[13px] tabular-nums">
               {segments.map(({ label, value, color }, index) => (
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
                   <li tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
                     onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
+                    onContextMenu={e => {
+                      if (!e.altKey || !pick.active || pick.whole) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (pick.indices.includes(index)) pick.toggle(index);
+                    }}
                     data-linked={linked.has(index) && !pick.indices.includes(index) || undefined}
-                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center gap-x-4 rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
                     onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
                     onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
                     onKeyDown={e => {
-                      if (e.key === 'Escape') { setHover(null); setFocus(null); }
-                      if (pick.enabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick.toggle(index, e.shiftKey); }
+                      if (e.key === 'Escape') {
+                        setHover(null);
+                        setFocus(null);
+                        if (pick.active) { e.preventDefault(); e.stopPropagation(); pick.clear(); }
+                      }
+                      if (pick.enabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) pick.toggle(index, e.shiftKey); }
                     }}
                   >
                     <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
@@ -309,11 +319,11 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
       )}
       {heat && evidence && <span className="text-xs text-dim">{t(evidence.bucket_reduce === 'last' ? 'a2ui.bucketLast' : 'a2ui.bucketMean')}</span>}
       {evidence && times.length > 0 && (ranges.length > 0 || linked.ranges.length > 0) && (
-        <dl className="ui-reveal m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs text-muted">
+        <dl className="ui-reveal m-0 grid grid-cols-[minmax(0,1fr)_fit-content(65%)] gap-x-3 gap-y-1 text-xs text-muted">
           {sampleExtents(evidence, ranges.length ? ranges : linked.ranges).map(({ labels, count, min, max }) => {
             const label = snapshotSeriesName(props.legend ?? '', labels);
             return (
-              <div key={label} className="col-span-full grid grid-cols-subgrid">
+              <div key={JSON.stringify(labels)} className="col-span-full grid grid-cols-subgrid">
                 <dt className="truncate" title={label}>{label || title}</dt>
                 <dd className="m-0 text-right tabular-nums">
                   {t(ranges.length ? 'a2ui.samples' : 'a2ui.linkedSamples', { count })} · {exactReading(min, props.unit)}
