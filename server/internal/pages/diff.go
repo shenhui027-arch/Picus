@@ -65,6 +65,8 @@ func compareVersions(before, after pageDetail) versionDiff {
 	hideBlock := func(b ResolvedBlock) bool { return before.hiddenBlocks[b.Key] || after.hiddenBlocks[b.Key] }
 	left := slices.DeleteFunc(slices.Clone(before.Snapshot.Blocks), hideBlock)
 	right := slices.DeleteFunc(slices.Clone(after.Snapshot.Blocks), hideBlock)
+	projectVisibleTables(left, nil)
+	projectVisibleTables(right, nil)
 	positions := func(blocks []ResolvedBlock) map[string]int {
 		out := make(map[string]int, len(blocks))
 		for i, b := range blocks {
@@ -101,6 +103,27 @@ func compareVersions(before, after pageDetail) versionDiff {
 		}
 	}
 	return out
+}
+
+// Project after the two versions' permissions have been intersected, before
+// comparing or returning either side. Never rewrite the persisted edit input.
+func projectVisibleTables(blocks []ResolvedBlock, detail *pageDetail) {
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Type != "table" {
+			continue
+		}
+		b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(v Interpolation) bool {
+			return v.At != "title" && v.At != "takeaway"
+		})
+		view := visibleTableData(b.Data)
+		if detail != nil && view != nil {
+			if binding := detail.tableBinding(*b, len(list(view["rows"]))); binding != nil {
+				view["binding"] = binding
+			}
+		}
+		b.Data = view
+	}
 }
 
 func diffContent(value any, interpolations []Interpolation, block bool) any {
@@ -228,7 +251,8 @@ func normalizeDiff(node any, inheritedUnit string) any {
 			delete(node, field)
 		}
 		for field, child := range node {
-			if field == "labels" || strings.HasSuffix(field, "_params") {
+			// A declared table column such as "unit" is itself visible data.
+			if field == "labels" || strings.HasSuffix(field, "_params") || field == "data" && node["type"] == "table" {
 				continue
 			}
 			node[field] = normalizeDiff(child, unit)

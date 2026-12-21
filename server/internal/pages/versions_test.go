@@ -164,6 +164,110 @@ func TestVersionDiffAndExportExcludeRestrictedBlocks(t *testing.T) {
 	}
 }
 
+func TestVersionDiffAndDetailOnlyExposeDeclaredTableCells(t *testing.T) {
+	table := func(key, name, private string) ResolvedBlock {
+		return ResolvedBlock{Key: key, State: "ok", Type: "table", Interpolations: []Interpolation{{At: "rows[0].aux", Text: private}}, Data: map[string]any{
+			"columns": []any{map[string]any{"key": "name", "label": "Service", "legend": private},
+				Column{Key: "status"}, Column{Key: "error_rate"}, Column{Key: "ready"}, Column{Key: "owner"}},
+			"rows": []any{map[string]any{"name": name, "status": "warning", "error_rate": 0, "ready": false,
+				"owner": map[string]any{"raw": private}, "aux": private}},
+			"total": 1, "kind": private, "legend": private, "binding": map[string]any{"filter": private},
+		}}
+	}
+	figure := func(private string) ResolvedBlock {
+		return ResolvedBlock{Key: "graph", Type: "table", State: "ok", Data: map[string]any{
+			"columns": []Column{{Key: "c1", Label: "label"}, {Key: "c2", Label: "value"}},
+			"rows":    []map[string]any{{"c1": "orders", "c2": 12, "extra": private}},
+			"figure":  map[string]any{"component": "KeyValue", "legend": private, "rows": []string{private}},
+		}}
+	}
+	before := pageDetail{Version: 1, Snapshot: Snapshot{Blocks: []ResolvedBlock{
+		table("removed", "old", "PRIVATE_BEFORE"), table("moved", "same", "PRIVATE_BEFORE"), figure("PRIVATE_BEFORE"),
+		table("changed", "left", "PRIVATE_BEFORE"), table("stable", "unchanged", "PRIVATE_BEFORE"),
+	}}}
+	after := pageDetail{Version: 2, Snapshot: Snapshot{Blocks: []ResolvedBlock{
+		figure("PRIVATE_AFTER"), table("added", "new", "PRIVATE_AFTER"), table("moved", "same", "PRIVATE_AFTER"),
+		table("changed", "right", "PRIVATE_AFTER"), table("stable", "unchanged", "PRIVATE_AFTER"),
+	}}}
+	original := exportWire(t, before)
+	diff := compareVersions(before, after)
+	got := map[string][]string{}
+	for _, b := range diff.Blocks {
+		got[b.Key] = b.Changes
+	}
+	want := map[string][]string{"removed": {"removed"}, "added": {"added"}, "changed": {"changed"}, "moved": {"moved"}, "graph": {"moved"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("auxiliary changes affected visible differences: %v", got)
+	}
+	wire := exportWire(t, diff)
+	for _, visible := range []string{`"old"`, `"new"`, `"left"`, `"right"`, `"component":"KeyValue"`, `"status":"warning"`, `"ready":false`, `"error_rate":0`} {
+		if !strings.Contains(wire, visible) {
+			t.Fatalf("missing visible table value %s", visible)
+		}
+	}
+	if strings.Contains(wire, "PRIVATE_") || exportWire(t, before) != original {
+		t.Fatal("table comparison disclosed auxiliary fields or changed the saved version")
+	}
+
+	// A separately persisted cover and an interactive detail must each enforce
+	// the declared schema. Only the detail needs row identities for linking.
+	detail := pageDetail{Version: 1}
+	graph := figure("PRIVATE_GRAPH")
+	graph.Refs = []string{"display:graph"}
+	hash := strings.Repeat("a", 64)
+	record(graph.Data)["binding"] = map[string]any{
+		"ref": "E1", "tool": "query_promql", "metric": "max", "origin": "source",
+		"start": 100.0, "end": 200.0, "inputs": 1.0, "row_keys": []any{hash}, "filter": "PRIVATE_FILTER", "datasource_id": strings.Repeat("b", 64),
+	}
+	detail.filterVersion(Snapshot{Blocks: []ResolvedBlock{graph, before.Snapshot.Blocks[0]}, Sources: []Source{{
+		Ref: "display:graph", Kind: "show_ui", Meta: &SourceMeta{Datasource: "query_promql"},
+	}}}, graph.Refs)
+	rawCover := exportWire(t, makeCover(detail.Snapshot.Blocks, ""))
+	cover, err := reportCover([]byte(rawCover), map[string]bool{"graph": true, "removed": true})
+	if err != nil || len(cover) != 2 {
+		t.Fatalf("could not project the gallery cover: %v", err)
+	}
+	if thumb := exportWire(t, cover); strings.Contains(thumb, "PRIVATE_") || strings.Contains(thumb, "row_keys") || !strings.Contains(thumb, "warning") {
+		t.Fatal("the gallery thumbnail exposed an auxiliary field or lost the service status")
+	}
+	detail.Cover = cover
+	projectVisibleTables(detail.Snapshot.Blocks, &detail)
+	wire = exportWire(t, detail)
+	if strings.Contains(wire, "PRIVATE_") || !strings.Contains(wire, hash) || !strings.Contains(wire, `"component":"KeyValue"`) ||
+		!strings.Contains(wire, `"datasource_id"`) || !strings.Contains(wire, `"start":100`) || !strings.Contains(wire, `"end":200`) {
+		t.Fatal("interactive detail lost its authorized link or included private table data")
+	}
+	if detail.tableBinding(graph, 2) != nil {
+		t.Fatal("a link no longer matched its rows")
+	}
+	binding := record(record(graph.Data)["binding"])
+	binding["row_keys"] = []any{"PRIVATE_RAW_LABELS"}
+	if detail.tableBinding(graph, 1) != nil {
+		t.Fatal("the detail accepted raw labels in place of opaque row identities")
+	}
+	binding["row_keys"] = []any{hash}
+	detail.Snapshot.Sources[0].Meta.Datasource = "different"
+	if detail.tableBinding(graph, 1) != nil {
+		t.Fatal("a link outlived its source")
+	}
+	logs := map[string]any{
+		"columns": []Column{{Key: "c1", Label: "level"}, {Key: "c2", Label: "line"}},
+		"rows":    []map[string]any{{"c1": "error", "c2": "visible message", "extra": "PRIVATE_ROW"}},
+		"figure": map[string]any{"component": "OpsView", "operation": map[string]any{
+			"kind": "logs", "tool": "query_logql", "ref": "E2", "captured_at": "2026-12-21T09:00:00Z",
+			"items": []map[string]any{{"level": "error", "line": "visible message", "service": "PRIVATE_SERVICE", "query": "PRIVATE_QUERY"}},
+		}},
+	}
+	if view := exportWire(t, visibleTableData(logs)); strings.Contains(view, "PRIVATE_") || strings.Count(view, "visible message") != 2 {
+		t.Fatal("the log row and its operation must retain the same declared message only")
+	}
+	p := newExportProjection(nil)
+	var data map[string]any
+	if !exportDecode(logs, &data) || strings.Contains(exportWire(t, p.table(data)), "visible message") {
+		t.Fatal("the file export must still redact interactive log lines")
+	}
+}
+
 func TestVersionDiffReportsPartialResults(t *testing.T) {
 	snapshot := Snapshot{Blocks: []ResolvedBlock{
 		{Type: "text", Key: "restricted", Title: "restricted title", Refs: []string{"E2"}, State: "ok"},

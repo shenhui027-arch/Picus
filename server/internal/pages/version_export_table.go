@@ -10,19 +10,47 @@ import (
 	"picus/internal/genui"
 )
 
+// Both projections must verify the same archived figure against its visible
+// cells. Only a downloadable file needs the additional export redactions.
+type tableProjection struct {
+	*exportProjection
+	interactive bool
+}
+
 func (p *exportProjection) table(src map[string]any) map[string]any {
+	return tableProjection{exportProjection: p}.project(src)
+}
+
+func visibleTableData(data any) map[string]any {
+	var src map[string]any
+	if !exportDecode(data, &src) || src == nil {
+		return nil
+	}
+	p := newExportProjection(nil)
+	return tableProjection{exportProjection: &p, interactive: true}.project(src)
+}
+
+func (p tableProjection) project(src map[string]any) map[string]any {
 	dst := p.fields(src, "total")
 	var keys, labels []string
 	columns := make([]any, 0, len(list(src["columns"])))
 	for _, raw := range list(src["columns"]) {
 		column := record(raw)
 		key, label := str(column["key"]), str(column["label"])
-		if !keyPattern.MatchString(key) || privateExportField.MatchString(key) || privateExportField.MatchString(label) || slices.Contains(keys, key) {
+		if !keyPattern.MatchString(key) || slices.Contains(keys, key) || oneOf(key, "__proto__", "constructor", "prototype") ||
+			!p.interactive && (privateExportField.MatchString(key) || privateExportField.MatchString(label)) {
 			p.truncated = true
 			continue
 		}
-		columns = append(columns, Column{Key: key, Label: p.text(label)})
+		columnLabel := label
+		if !p.interactive {
+			columnLabel = p.text(label)
+		}
+		columns = append(columns, Column{Key: key, Label: columnLabel})
 		keys, labels = append(keys, key), append(labels, label)
+	}
+	if p.interactive && len(keys) == 0 {
+		return nil
 	}
 	dst["columns"] = columns
 	figure := record(src["figure"])
@@ -30,6 +58,25 @@ func (p *exportProjection) table(src map[string]any) map[string]any {
 	rows := make([]any, 0, len(list(src["rows"])))
 	for _, item := range list(src["rows"]) {
 		row := record(item)
+		if p.interactive {
+			view := make(map[string]any, len(keys))
+			for i, key := range keys {
+				// Do not copy arbitrary subtrees, even below a declared column.
+				// Rebuild packed figure details only after verifying each field.
+				if figure != nil && labels[i] == "details" {
+					view[key] = nil
+					continue
+				}
+				switch v := row[key].(type) {
+				case string, bool, json.Number:
+					view[key] = v
+				default:
+					view[key] = nil
+				}
+			}
+			rows = append(rows, view)
+			continue
+		}
 		view := p.fields(row, fields)
 		for i, key := range keys {
 			// Historical Ops tables can outlive their figure. Never fall
@@ -58,9 +105,15 @@ func (p *exportProjection) table(src map[string]any) map[string]any {
 	if total, ok := src["total"].(json.Number); ok {
 		count, err := total.Int64()
 		complete = complete && err == nil && count == int64(len(rows))
+		if p.interactive && (err != nil || count < 0) {
+			delete(dst, "total")
+		}
 		if count > int64(len(rows)) {
 			p.truncated = true
 		}
+	} else if p.interactive && src["total"] != nil {
+		delete(dst, "total")
+		complete = false
 	}
 	if figure != nil {
 		for i, k := range keys {
@@ -80,7 +133,7 @@ func (p *exportProjection) table(src map[string]any) map[string]any {
 	return dst
 }
 
-func (p *exportProjection) figure(raw map[string]any, labels []string, rows, originals []any) map[string]any {
+func (p tableProjection) figure(raw map[string]any, labels []string, rows, originals []any) map[string]any {
 	component := str(raw["component"])
 	dst := map[string]any{"component": component}
 	switch component {
@@ -166,9 +219,7 @@ func (p *exportProjection) graphDetails(row, original, item map[string]any, path
 	return true
 }
 
-// The frozen operation may contain details that are useful for interactive
-// lookups only. The packed details column must follow the same projection.
-func (p *exportProjection) operationItem(item map[string]any, labels []string, row, original map[string]any) map[string]any {
+func (p *exportProjection) staticOperationFields(item map[string]any) map[string]any {
 	view := p.fields(item, "time at started_at created_at ended_at finished_at type level service_label service operation duration_ms offset_ms "+
 		"status name title object component from to relation state metric value min avg max last first unit error_rate current self total "+
 		"downtime_seconds rps baseline p99_seconds instances lower upper upper_ms namespace environment deployment_environment outcome from_version to_version")
@@ -189,6 +240,16 @@ func (p *exportProjection) operationItem(item map[string]any, labels []string, r
 			view["labels"] = scope
 		}
 	}
+	return view
+}
+
+// ReprojectOperation has already validated the tool-specific fields. Both
+// modes additionally require an exact cell or packed detail for every value.
+func (p tableProjection) operationItem(item map[string]any, labels []string, row, original map[string]any) map[string]any {
+	view := item
+	if !p.interactive {
+		view = p.staticOperationFields(item)
+	}
 	var details []string
 	rawDetails := strings.Split(str(original["c6"]), " · ")
 	for _, key := range slices.Sorted(maps.Keys(view)) {
@@ -197,6 +258,12 @@ func (p *exportProjection) operationItem(item map[string]any, labels []string, r
 			raw, ok := original[cell]
 			if !ok || exportCell(raw) != exportCell(item[key]) {
 				return nil
+			}
+			if p.interactive {
+				if row[cell] == nil {
+					return nil
+				}
+				continue
 			}
 			if oneOf(key, "samples", "data_gaps", "labels") || key == "points" && list(item[key]) != nil {
 				row[cell] = exportCell(view[key])
