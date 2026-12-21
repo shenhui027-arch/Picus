@@ -11,17 +11,9 @@ import { ArchSvg } from './ArchSvg';
 import { ComponentCard } from './ComponentCard';
 import { instanceNames, relationDisplayName } from './instanceNames';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
-import {
-  buildFlowLayout,
-  computeFitViewport,
-  FlowView,
-  matchFlowComponents,
-  MIN_FIT_ZOOM,
-  pathBarArrowStep,
-  pickAutoCollapsedSystems,
-  projectFlowMap,
-  zoomDetailTier,
-} from './FlowView';
+import { buildFlowLayout, matchFlowComponents, pickAutoCollapsedSystems, projectFlowMap } from './flowModel';
+import { computeFitViewport, MIN_FIT_ZOOM } from './mapViewport';
+import { FlowView, pathBarArrowStep, zoomDetailTier } from './FlowView';
 import { layoutLayered, LONG_SPAN_MIN_COLS } from './layoutLayered';
 import { pickDefaultIncidentFocus, pickIncidentFocus, pickIncidentHit } from './pathMode';
 

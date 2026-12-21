@@ -34,7 +34,7 @@ import {
   layoutFoldedChips,
   type PlacedChipRect,
 } from './archTheme';
-import { computeFitViewport } from './FlowView';
+import { computeFitViewport } from './mapViewport';
 import { MapLegend, MapZoom } from './MapControls';
 import { CoveragePopover } from './CoveragePopover';
 import { SystemPicker } from './MapFilters';
