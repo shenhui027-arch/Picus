@@ -1,4 +1,4 @@
-import type { FollowupRef } from './a2ui/followup';
+import type { FollowupRef, SelectionRef } from '../../genui/selection';
 import type { Thought } from './activity';
 import type { ReplyContext } from './stream';
 
@@ -103,7 +103,7 @@ export interface Message {
   /** Published report pages attached to this reply via `publish_page` or conversation conversion. */
   pages?: PageReceipt[];
   context?: ReplyContext;
-  selections?: FollowupRef[];
+  selections?: SelectionRef[];
   /** Messages saved before multi-reference follow-ups. */
   selection?: FollowupRef;
   /** Set on a reply that ended by asking the reader (ask_user). */

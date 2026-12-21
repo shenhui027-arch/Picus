@@ -39,6 +39,8 @@ export interface TrendSeries {
   markLineLabel?: string;
   /** Only aggregate when the metric declares a valid reduction. Otherwise preserve samples. */
   aggregate?: TrendAggregate;
+  /** Unit of the unformatted samples, before axis scaling. */
+  unit?: string;
 }
 
 export interface TrendRibbon {
@@ -294,6 +296,7 @@ export function TrendComboChart({
           })
           .filter((part): part is string => Boolean(part))
           .join(' · ');
+        if (!summary) return;
         const action =
           onRangeSelect && rangeActionLabel
             ? { label: rangeActionLabel, run: () => onRangeSelect(dates[lo], dates[hi]) }
@@ -302,6 +305,10 @@ export function TrendComboChart({
           {
             key: JSON.stringify(pointKeys),
             pointKeys,
+            axis: 'category',
+            samples: series.flatMap(s => s.aggregate === 'none' ? [] : pointKeys.map((key, i) => ({
+              key, series: s.name, value: s.data[lo + i] ?? null, unit: s.unit,
+            }))),
             label: lo === hi ? `${ariaLabel} · ${fromLabel}` : `${ariaLabel} · ${fromLabel}–${toLabel}`,
             detail: summary,
             range: [lo, hi],

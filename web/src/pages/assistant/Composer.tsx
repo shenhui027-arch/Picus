@@ -12,7 +12,8 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import type { ModelOption } from './api';
-import { followupKey, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { maxFollowups } from '../../genui/selection';
+import { followupKey, type FollowupRef, type FollowupSelection } from './a2ui/followup';
 import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
@@ -172,7 +173,7 @@ function SelectionChip({ selection, clear }: { selection: FollowupSelection | Tr
   const ref = 'ref' in selection ? selection.ref : undefined;
   const Icon = { table: Table2, chart: ChartLine, component: Boxes, message: Quote }[ref?.kind ?? 'chart'];
   const summary = [selection.label, selection.detail].filter(Boolean).join(' · ');
-  const source = !ref ? summary : [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
+  const source = !ref ? [t('followup.page'), 'page' in selection && selection.page.subject?.name, summary].filter(Boolean).join(' · ') : [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
     ref.step_id && t('followup.step', { id: ref.step_id }), summary,
     ref.field && t(`followup.fields.${ref.field}`),
     ref.rows && t('followup.rows', { rows: ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');

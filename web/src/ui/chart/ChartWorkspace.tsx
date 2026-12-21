@@ -3,13 +3,13 @@ import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChartSelectionProvider, type ChartControls } from '../../../packages/ui/src/chartSelection.js';
-import { askAboutTrends } from '../../lib/assistantDock';
-import { maxFollowups } from '../../pages/assistant/a2ui/followup';
+import { askAboutTrends, capturePageSelection } from '../../lib/assistantDock';
+import { maxFollowups, pageAttachment } from '../../genui/selection';
 import { Button } from '../Button';
 import { IconButton } from '../IconButton';
 import { Tooltip } from '../Tooltip';
 
-function SelectionBar({ entries, clear, undo, scope, onAsk }: ChartControls & { scope: string; onAsk?: () => void }) {
+function SelectionBar({ entries, clear, undo, canUndo, scope, onAsk }: ChartControls & { scope: string; onAsk?: () => void }) {
   const { t } = useTranslation('ui');
   const last = entries[entries.length - 1];
   const action = last.action;
@@ -28,12 +28,10 @@ function SelectionBar({ entries, clear, undo, scope, onAsk }: ChartControls & { 
             {entries.length === maxFollowups ? t('telemetry:traffic.limit') : entries.length === 1 ? last.item.label : t('chart.picked', { count: entries.length })}
           </span>
         </Tooltip>
-        {entries.length > 1 && <IconButton label={t('chart.undo')} onClick={undo}><Undo2 size={14} aria-hidden /></IconButton>}
+        {canUndo && <IconButton label={t('chart.undo')} onClick={undo}><Undo2 size={14} aria-hidden /></IconButton>}
         {action && <Button size="sm" variant="ghost" onClick={() => { action.run(); clear(); }}>{action.label}</Button>}
         <Button size="sm" className="ml-1" onClick={() => {
-          askAboutTrends(entries.map(({ source, item }) => ({
-            key: JSON.stringify([scope, source, item.key]), label: item.label, detail: item.detail,
-          })));
+          askAboutTrends(entries.map(entry => pageAttachment(scope, entry)));
           clear();
           onAsk?.();
         }}><Sparkles size={13} aria-hidden />{t('assistant.ask')}</Button>
@@ -44,6 +42,6 @@ function SelectionBar({ entries, clear, undo, scope, onAsk }: ChartControls & { 
 }
 
 export function ChartWorkspace({ scope, children, onAsk }: { scope: string; children: ReactNode; onAsk?: () => void }) {
-  return <ChartSelectionProvider scope={scope} limit={maxFollowups}
+  return <ChartSelectionProvider capture={capturePageSelection} scope={scope} limit={maxFollowups}
     renderControls={props => <SelectionBar {...props} scope={scope} onAsk={onAsk} />}>{children}</ChartSelectionProvider>;
 }

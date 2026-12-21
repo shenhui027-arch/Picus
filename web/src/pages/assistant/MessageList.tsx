@@ -8,7 +8,8 @@ import { Button, CopyButton, Expand, Tooltip, toast } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
-import { followupKey, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import type { SelectionRef } from '../../genui/selection';
+import { followupKey, type FollowupSelection } from './a2ui/followup';
 import { A2uiReplyContext, type A2uiReply } from './a2ui/context';
 import { parseAction } from './a2ui/format';
 import { isShowUi, ShownUi } from './a2ui/ShownUi';
@@ -92,8 +93,16 @@ function ActionBubble({ content }: { content: string }) {
   );
 }
 
-function SelectionSource({ source, timezone }: { source: FollowupRef; timezone?: string }) {
+function SelectionSource({ source, timezone }: { source: SelectionRef; timezone?: string }) {
   const { t } = useTranslation('assistant');
+  if (source.kind === 'page') {
+    const { label, scope, captured_ms } = source.page;
+    return (
+      <Tooltip content={[scope, formatClock(captured_ms, timezone, true)].join(' · ')}>
+        <span tabIndex={0} className="max-w-full truncate text-end text-xs leading-5 text-muted">{t('followup.page')} · {label}</span>
+      </Tooltip>
+    );
+  }
   const rows = source.rows?.map(row => row + 1);
   const range = source.from_ms != null && source.to_ms != null
     ? t('subject.range', { from: formatClock(source.from_ms, timezone, true), to: formatClock(source.to_ms, timezone, true) })
@@ -160,7 +169,7 @@ const UserMessage = memo(function UserMessage({ message, timezone, onSelect }: {
     <div className="assistant-user">
       {sources.length > 0 && (
         <div className="flex max-h-24 max-w-[85%] flex-col items-end overflow-y-auto overscroll-contain [scrollbar-width:thin] [&>span]:shrink-0">
-          {sources.map(source => <SelectionSource key={followupKey(source)} source={source} timezone={timezone} />)}
+          {sources.map((source, i) => <SelectionSource key={source.kind === 'page' ? 'page:' + i : followupKey(source)} source={source} timezone={timezone} />)}
         </div>
       )}
       {isAction ? (

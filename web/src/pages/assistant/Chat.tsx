@@ -10,7 +10,8 @@ import { useIsAdmin } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
-import { editSelections, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { exceedsSelectionBudget, maxFollowups, type SelectionRef } from '../../genui/selection';
+import { editSelections, type FollowupRef, type FollowupSelection } from './a2ui/followup';
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
@@ -85,7 +86,7 @@ interface LiveState {
 interface Pending {
   key: string;
   text: string;
-  selections?: FollowupRef[];
+  selections?: SelectionRef[];
 }
 
 interface ComposerDraft {
@@ -107,14 +108,9 @@ function attachTrends(current: ComposerDraft, items: TrendAttachment[]): Compose
   const unique = new Map(current.trends?.map(item => [item.key, item]));
   for (const item of items) unique.set(item.key, item);
   const room = maxFollowups - (current.selections?.length ?? 0);
-  const trends = [...unique.values()].slice(0, room);
-  return { ...current, trends: trends.length ? trends : undefined, overflow: unique.size > room };
-}
-
-// Check exactly what the user will send, including separators. Never trim a selected point.
-function trendMessage(draft: string, trends: TrendAttachment[]) {
-  const content = [draft.trim(), ...trends.map(item => [item.label, item.detail].filter(Boolean).join(' · '))].join('\n\n');
-  return { content, tooLarge: [...content].length > 8000 };
+  if (unique.size > room) return { ...current, overflow: true };
+  const trends = [...unique.values()];
+  return { ...current, trends: trends.length ? trends : undefined, overflow: false };
 }
 
 const retryable = new Set(['failed', 'stopped', 'limit']);
@@ -196,12 +192,13 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
   const { text: draft, selections, trends, overflow, undo, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
-  const trendDraft = useMemo(() => trends && trendMessage(draft, trends), [draft, trends]);
+  const pageRefs = useMemo(() => trends?.map(({ page }) => ({ kind: 'page' as const, page })), [trends]);
+  const tooLarge = useMemo(() => pageRefs && exceedsSelectionBudget(pageRefs), [pageRefs]);
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
       const next = new Map(previous);
       const value = change(previous.get(target) ?? { text: '' });
-      if (value.text || value.selections?.length || value.trends?.length || value.undo || value.template) next.set(target, value);
+      if (value.text || value.selections?.length || value.trends?.length || value.undo || value.template || value.overflow) next.set(target, value);
       else next.delete(target);
       return next;
     });
@@ -474,10 +471,10 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const manual = text !== null && !answer && !uiAction;
     const activeTpl = manual ? selectedTemplate : null;
     const sources = manual ? selections : undefined;
-    const refs = sources?.map(item => item.ref);
     const attached = manual ? trends : undefined;
-    if (manual && trendDraft?.tooLarge) return;
-    const outgoingText = manual && trendDraft ? trendDraft.content : text;
+    if (manual && tooLarge) return;
+    const refs = sources || attached ? [...(sources?.map(item => item.ref) ?? []), ...(pageRefs ?? [])] : undefined;
+    const outgoingText = text;
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -504,7 +501,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = manual && !refs && !attached && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = manual && !refs && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (refs) options.selections = refs;
     if (context) options.context = context;
     try {
@@ -653,7 +650,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   }
 
   function pick(question: string) {
-    updateDraft(current => ({ ...current, text: question, undo: undefined, selections: undefined, overflow: false }));
+    updateDraft(current => ({ ...current, text: question, undo: undefined, selections: undefined, trends: undefined, overflow: false }));
     inputRef.current?.focus();
   }
 
@@ -806,9 +803,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 {t('page.viewerCap')}
               </p>
             )}
-            {(trendDraft?.tooLarge || sendError) && (
+            {(tooLarge || sendError) && (
               <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-                {trendDraft?.tooLarge ? t('errors.selection_too_large') : sendError}
+                {tooLarge ? t('errors.selection_too_large') : sendError}
               </p>
             )}
             <Composer
@@ -843,7 +840,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 inputRef.current?.focus({ preventScroll: true });
               }}
               selectionOverflow={overflow}
-              selectionTooLarge={trendDraft?.tooLarge}
+              selectionTooLarge={tooLarge}
               onRemoveSelection={ref => selectSource(null, ref)}
               onClearSelections={clearSources}
               onUndoSelection={undo ? () => {

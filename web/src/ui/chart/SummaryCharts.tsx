@@ -326,7 +326,10 @@ export function HorizontalBarChart({
                 ? stackedSeries.map((seg, i) => `${seg.name}: ${selectionValue(item.values?.[i])}`).join(' · ')
                 : `${selectionValue(item.value)}${unit ? ` ${unit}` : ''}`;
               const detail = [metric, item.detail].filter(Boolean).join(' · ');
-              pick.select({ key: item.key, label: `${ariaLabel} · ${item.label}`, detail }, shift);
+              const samples = stackedSeries?.length
+                ? stackedSeries.map((seg, i) => ({ series: seg.name, value: item.values?.[i] ?? null }))
+                : [{ series: item.label, value: item.value ?? null }];
+              pick.select({ key: item.key, unit, samples, label: `${ariaLabel} · ${item.label}`, detail }, shift);
             }
           }}
         />
@@ -831,7 +834,9 @@ export function MatrixHeatmapChart({
                     : t('chart.missing'))
                 : (cell.detail ?? cell.label ?? cell.status ?? '—');
               pick.select(
-                { key: `${cell.x}:${cell.y}`, label: `${yLabels[cell.y] ?? ''} · ${xLabels[cell.x] ?? ''}`, detail },
+                { key: `${cell.x}:${cell.y}`, unit: valueUnit,
+                  samples: mode === 'continuous' ? [{ series: ariaLabel, value: cell.value ?? null }] : undefined,
+                  label: `${yLabels[cell.y] ?? ''} · ${xLabels[cell.x] ?? ''}`, detail },
                 shift,
               );
             }
@@ -1019,7 +1024,9 @@ export function TimelineWaterfallChart({
             }
             if (pick.enabled) {
               const dur = Math.max(0, row.endMs - row.startMs);
-              pick.select({ key: row.key, label: row.label, detail: row.detail ?? formatOffsetMs(dur) }, shift);
+              pick.select({ key: row.key, label: row.label, unit: 'ms',
+                samples: [{ series: 'start', value: row.startMs }, { series: 'end', value: row.endMs }],
+                detail: row.detail ?? formatOffsetMs(dur) }, shift);
             }
           }}
         />
@@ -1289,6 +1296,7 @@ export function SankeyFlowChart({
                     key: `edge:${l.source}->${l.target}`,
                     label: `${srcNode?.name ?? l.source} → ${tgtNode?.name ?? l.target}`,
                     detail: l.detail ?? formatValueRef.current(l.value),
+                    pointKeys: [l.source, l.target], samples: [{ series: ariaLabel, value: l.value }],
                   },
                   shift,
                 );
