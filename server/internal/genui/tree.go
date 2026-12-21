@@ -1,4 +1,4 @@
-package assistant
+package genui
 
 import (
 	"fmt"
@@ -19,9 +19,9 @@ type uiNode struct {
 	props      map[string]any
 }
 
-// resolveUIPath follows the renderer's JSON pointers. A relative pointer
+// ResolvePath follows the renderer's JSON pointers. A relative pointer
 // starts at the current template row, an absolute one at the data model.
-func resolveUIPath(root, base any, path string) (any, bool) {
+func ResolvePath(root, base any, path string) (any, bool) {
 	if strings.HasPrefix(path, "/") {
 		base = root
 	}
@@ -60,7 +60,7 @@ func (n uiNode) checkBindings(data, base any) error {
 	text := func(key string, v any) error {
 		obj, _ := v.(map[string]any)
 		if path, ok := obj["@path"].(string); ok {
-			if value, found := resolveUIPath(data, base, path); found {
+			if value, found := ResolvePath(data, base, path); found {
 				return uiString(n.path+"."+key+" ("+path+")", value)
 			}
 		}
@@ -99,7 +99,7 @@ func (n uiNode) checkBindings(data, base any) error {
 	v := n.props["value"]
 	if binding, ok := v.(map[string]any); ok {
 		path := binding["@path"].(string)
-		initial, exists := resolveUIPath(data, base, path)
+		initial, exists := ResolvePath(data, base, path)
 		if !exists {
 			return nil
 		}
@@ -122,7 +122,7 @@ func (n uiNode) checkBindings(data, base any) error {
 // Visit each definition once, carrying at most one budget's worth of row
 // contexts. A template may expand many times, or zero times: even in an empty
 // list the template itself must still be a valid, uniquely owned subtree.
-func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, uiNode, any)) error {
+func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, string, map[string]any, any)) error {
 	if _, ok := nodes["root"]; !ok {
 		return fmt.Errorf("components 没有 id 为 root 的入口组件")
 	}
@@ -145,13 +145,13 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, uiNode
 		}
 		seen[id], visiting[id] = ref, true
 		expanded += len(bases)
-		if expanded > a2uiMaxComponents {
-			return fmt.Errorf("%s 展开后超过 %d 个组件", ref, a2uiMaxComponents)
+		if expanded > MaxComponents {
+			return fmt.Errorf("%s 展开后超过 %d 个组件", ref, MaxComponents)
 		}
 		c := n.props
 		if figure != nil {
 			for _, base := range bases {
-				figure(id, n, base)
+				figure(id, n.name, n.props, base)
 			}
 		}
 		if inButton {
@@ -217,7 +217,7 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, uiNode
 		case map[string]any:
 			var rows []any
 			for _, base := range bases {
-				list, exists := resolveUIPath(data, base, kids["path"].(string))
+				list, exists := ResolvePath(data, base, kids["path"].(string))
 				if !exists {
 					continue
 				}
@@ -225,8 +225,8 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, uiNode
 				if !ok {
 					return fmt.Errorf("%s.children.path 模板必须绑定到数组", n.path)
 				}
-				if expanded+len(rows)+len(items) > a2uiMaxComponents {
-					return fmt.Errorf("%s.children.path 展开后超过 %d 个组件", n.path, a2uiMaxComponents)
+				if expanded+len(rows)+len(items) > MaxComponents {
+					return fmt.Errorf("%s.children.path 展开后超过 %d 个组件", n.path, MaxComponents)
 				}
 				rows = append(rows, items...)
 			}

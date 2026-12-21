@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
-	"unicode"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 )
 
 // A2UI (https://a2ui.org, protocol v1.0) lets a console reply show declarative interface: cards,
@@ -23,36 +22,31 @@ import (
 
 const showUITool = agent.DisplayToolName
 
-// A2UICatalogID names the component set of the console: the whole basic catalog (Icon drawn with the
-// console's own icons) and Picus's own Table, Stat, Badge, KeyValue and Chart.
-const A2UICatalogID = "https://picus.dev/a2ui/catalogs/assistant/v1.json"
-
-// Bounds of one interface, against runaway output.
 const (
-	a2uiMaxBytes      = 24 << 10
-	a2uiMaxComponents = 80
-	a2uiMaxIDLen      = 64
-	a2uiMaxPerReply   = 3
+	A2UICatalogID   = genui.CatalogID
+	a2uiMaxBytes    = genui.MaxBytes
+	a2uiMaxPerReply = 3
 )
 
 // showUIDescription tells the model what the tool shows and how. It is the tool's declaration, the
 // same on every turn, so it stays in the cached prefix.
-const showUIDescription = "回答后展示界面。只补充结论，简单回答不用，每轮至多 3 次。\n" +
-	"- components 平铺，id 唯一，入口 root，child/children 引用 id。非根各引用一次，展开≤80。只放真实数据。同轮更新复用 panel_id，对比用不同 id。\n" +
-	"- 布局：Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 是 Button，只弹出不回传），Divider。\n" +
-	"- 内容：Text{text,variant?:body|caption}（简单 Markdown），Callout{text,title?,tone?}，Table{columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
-	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name:check|warning|error|info|search|settings|…}，Image/Video/AudioPlayer{url}（只能站内路径 /…）。tone：good|warn|bad|neutral，Summary/Callout 另有 info。\n" +
-	"- 指标快照用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?（如 \"{{instance}}\"），默认 1h。来源互斥，静态不用 range/legend。每面板最多 8 个查询组件、4 组 query+range；Sparkline/gauge/progress 每次只取 1 条序列，其余最多 8 条。报错修正重试，不编数据。\n" +
-	"- Chart{kind,title?,unit?}：line|area 用 query；bar|stacked_bar|pie|donut 用 query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress 用 query 或 value；" +
-	"heatmap 用 query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
-	"- Sparkline{label?,query 或 values:[至少两个数],unit?,tone?}：趋势。BarList{title?,unit?,query 或 items:[{label,value,hint?}],limit?}：排行。\n" +
-	"- 服务错误率 Top N 用 get_service_overview(top_error_rate=N)，同组 BarList 和 Table 共用该结果。\n" +
-	"- 系统图：依赖用 Topology{focus:服务名,depth?:1–3}（实时）；方案或推测才用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
-	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 按出现顺序分层。\n" +
-	"- 事件：IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?} 读事件自身的经过，或 Timeline{items:[{time,title,detail?,tone?}]} 列你查到的事。\n" +
-	"- 输入：Button{child,variant?:primary|borderless,action}，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
+const showUIDescription = "复杂回答补充界面，每轮≤3次。\n" +
+	"- components 平铺，id 唯一，根 root，child/children 引用 id，非根各一次，展开≤80。只用真数据。同轮更新复用 panel_id，对比用不同 id。\n" +
+	"- Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}（trigger 为 Button，不回传），Divider。\n" +
+	"- Text{text,variant?:body|caption}，Callout{text,title?,tone?}，Table{columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
+	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name}，Image/Video/AudioPlayer{url}（站内 /…）。tone：good|warn|bad|neutral，Summary/Callout 另有 info。\n" +
+	"- 指标快照用 query（PromQL）+range?:15m|1h|6h|24h|7d+legend?，默认 1h。来源互斥，静态不用 range/legend。≤8查询组件、4组query+range；Sparkline/gauge/progress限单序列，其余≤8。报错修正重试。\n" +
+	"- Chart{kind,title?,unit?}：line|area用query；bar|stacked_bar|pie|donut用query（各序列最新值）或 items:[{label,value,series?}]；gauge|progress用query或value；" +
+	"heatmap用query（每序列一行）或 points:[{x,y,value}]；scatter 用 points:[{x,y,series?}]；sankey 用 links:[{from,to,value}]。\n" +
+	"- Sparkline{label?,query或values:[至少两个数],unit?,tone?}：趋势。BarList{title?,unit?,query或items:[{label,value,hint?}],limit?}：排行。\n" +
+	"- 优先引用同轮证据，Table、BarList、Chart(kind=bar) 写 source:E编号，省略数据、单位、limit。get_service_overview(top_error_rate=N) 用 error_rate；log_stats 可选 metric=services|levels，query_promql 即时值用 value、区间用 avg|min|max。共用 source、metric。\n" +
+	"- OpsView{kind,source:证据号,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame|change。\n" +
+	"- Topology{focus:服务名,depth?:1–3}（实时）；示意用 Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
+	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group 分层。\n" +
+	"- IncidentCard{incident:事件号}；Timeline{incident:事件号,limit?}或Timeline{items:[{time,title,detail?,tone?}]}。\n" +
+	"- Button{child,variant?:primary|borderless,action}，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
 	`value 写 {"@path":"/字段"}，初值放 data；action 写 {"event":{"name":..,"userMessage":"按钮做什么","context":{"键":{"@path":"/字段"}}}}。` +
-	"用户点按钮后，下一条消息是 ```a2ui-action 块（name、context）。按钮只表达选择，改动仍走审批工具。"
+	"点击收到```a2ui-action 块（name、context）。改动须审批。"
 
 const showUISchema = `{
   "type": "object",
@@ -71,6 +65,7 @@ const showUISchema = `{
 
 // showUIArgs are the arguments of show_ui: one interface.
 type showUIArgs struct {
+	bound          uiBindings
 	scopeConflicts []string
 	rankGroups     []serviceRanking
 	rankings       map[string]uiServiceRanking
@@ -78,23 +73,6 @@ type showUIArgs struct {
 	PanelID        string                       `json:"panel_id,omitempty"`
 	Components     []map[string]json.RawMessage `json:"components"`
 	Data           json.RawMessage              `json:"data,omitempty"`
-}
-
-// a2uiMediaURL allows media from the console's own site only: a path such as /api/v1/…, or for an
-// image an embedded picture. An interface never makes the browser fetch from elsewhere.
-func a2uiMediaURL(url string, image bool) bool {
-	if strings.HasPrefix(url, "/") && !strings.HasPrefix(url, "//") && !strings.ContainsRune(url, '\\') && strings.IndexFunc(url, unicode.IsSpace) < 0 && strings.IndexFunc(url, unicode.IsControl) < 0 {
-		return true
-	}
-	if !image {
-		return false
-	}
-	for _, kind := range []string{"png", "jpeg", "gif", "webp"} {
-		if strings.HasPrefix(url, "data:image/"+kind+";base64,") {
-			return true
-		}
-	}
-	return false
 }
 
 // a2uiTitle is a short name for an interface, for the step's summary: its first literal text.
@@ -131,7 +109,7 @@ func (s *showing) tool() agent.Tool {
 		Schema:      json.RawMessage(showUISchema),
 		MinRole:     "viewer", Source: "builtin", ReadOnly: true,
 		RunWithSteps: func(ctx context.Context, user auth.User, raw json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
-			args, problems := checkShowUI(raw)
+			args, problems := bindDisplay(raw, steps)
 			if len(problems) > 0 {
 				return agent.ToolResult{}, &agent.UserError{Message: "界面没有显示，请逐条改正后重新调用 show_ui：\n- " + strings.Join(problems, "\n- ")}
 			}
@@ -147,7 +125,7 @@ func (s *showing) tool() agent.Tool {
 			// snapshot never consumes a slot or publishes a provisional panel.
 			var evidence json.RawMessage
 			var missing []string
-			if s.module != nil {
+			if s.module != nil || len(args.bound.Bindings) > 0 {
 				var err error
 				evidence, missing, err = s.snapshotUI(ctx, user, args)
 				if err != nil {
@@ -167,14 +145,4 @@ func (s *showing) tool() agent.Tool {
 			return agent.ToolResult{Presentation: evidence, Content: content, Summary: summary}, nil
 		},
 	}
-}
-
-// a2uiComponentNames lists the catalog, sorted.
-func a2uiComponentNames() []string {
-	names := make([]string, 0, len(a2uiCatalog))
-	for name := range a2uiCatalog {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }

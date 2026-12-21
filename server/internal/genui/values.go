@@ -1,4 +1,4 @@
-package assistant
+package genui
 
 import (
 	"fmt"
@@ -340,7 +340,7 @@ func (n uiNode) dateBounds(data, base any) error {
 			continue
 		}
 		if binding, ok := v.(map[string]any); ok {
-			v, present = resolveUIPath(data, base, binding["@path"].(string))
+			v, present = ResolvePath(data, base, binding["@path"].(string))
 			if !present {
 				continue
 			}
