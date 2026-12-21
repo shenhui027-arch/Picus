@@ -184,6 +184,23 @@
     "servicePlaceholder": "服务名，如 checkout"
   },
   "anomaly": {
+    "builtinTitles": {
+      "service_entry_latency_p99": "服务入口 P99 延迟",
+      "service_entry_error_ratio": "服务入口错误率",
+      "host_load_per_core": "主机每核负载",
+      "container_cpu_throttling": "容器 CPU 限流比例",
+      "kafka_consumer_lag": "Kafka 消费组积压",
+      "process_resident_memory_growth": "进程常驻内存",
+      "container_memory_growth": "容器工作集内存",
+      "process_open_fds_growth": "进程打开的文件描述符数",
+      "mysql_connections_growth": "MySQL 连接数",
+      "postgresql_connections_growth": "PostgreSQL 连接数"
+    },
+    "baselineSummary": "{{label}} {{title}}偏离基线",
+    "growthSummary": "{{label}} {{title}}持续增长",
+    "baselineDescription": "{{title}}当前为 {{value}}，已持续 {{duration}} 高于基线上界（日基线 q{{quantile}} × {{ratio}}{{weekly}}）且超过下限 {{floor}}。",
+    "weeklyClause": "，上周同时段样本充足时也纳入基线上界",
+    "growthDescription": "{{title}}{{ifMissing}}当前无样本{{otherwise}}当前为 {{value}}{{end}}。{{window}} 窗口内的趋势向上，涨幅超过起点的 {{rise}} 倍且超过下限 {{floor}}，当前值高于昨日同时段的 {{ratio}} 倍，持续 {{duration}} 后告警。回落到本轮参考值或更低时恢复，连续缺样达 {{gap}} 则结束本轮。",
     "badge": "异常检测",
     "params": "检测参数",
     "readonly": "参数在目录「异常检测参数」「异常检测规则」中维护，这里只读",

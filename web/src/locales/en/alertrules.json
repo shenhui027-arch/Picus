@@ -184,6 +184,23 @@
     "servicePlaceholder": "Service name, e.g. checkout"
   },
   "anomaly": {
+    "builtinTitles": {
+      "service_entry_latency_p99": "Service entry P99 latency",
+      "service_entry_error_ratio": "Service entry error rate",
+      "host_load_per_core": "Host load per CPU core",
+      "container_cpu_throttling": "Container CPU throttling ratio",
+      "kafka_consumer_lag": "Kafka consumer group lag",
+      "process_resident_memory_growth": "Process resident memory",
+      "container_memory_growth": "Container working set memory",
+      "process_open_fds_growth": "Open file descriptors per process",
+      "mysql_connections_growth": "MySQL connections",
+      "postgresql_connections_growth": "PostgreSQL connections"
+    },
+    "baselineSummary": "{{title}} for {{label}} exceeds the baseline",
+    "growthSummary": "{{title}} for {{label}} keeps rising",
+    "baselineDescription": "{{title}} is currently {{value}}. For {{duration}}, it has exceeded both the upper baseline (daily q{{quantile}} × {{ratio}}{{weekly}}) and the minimum of {{floor}}.",
+    "weeklyClause": ", also accounting for the same period last week when enough samples are available",
+    "growthDescription": "{{title}} {{ifMissing}}has no current sample{{otherwise}}is currently {{value}}{{end}}. The trend is rising over {{window}}. The increase exceeds both {{rise}} times the starting value and the minimum of {{floor}}. The current value exceeds {{ratio}} times the value at the same time yesterday. The alert fires after {{duration}} and clears when the value falls to the reference level or lower. A gap of {{gap}} without samples ends this episode.",
     "badge": "Anomaly",
     "params": "Detection parameters",
     "readonly": "Parameters are kept in the Anomaly profiles and Anomaly rules catalogs; read-only here",
