@@ -27,6 +27,7 @@ import type {
   WaterfallBlockData,
 } from '../types';
 import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { GaugeBar } from './chart/GaugeBar';
 import { topologyShape } from './dashLayout';
 import { buildPhaseTimeline, hasPhaseTimeline, type PostmortemPhase } from './phaseModel';
 import {
@@ -1078,21 +1079,7 @@ function MosaicCellContent({
         />
       );
     }
-    if (kind === 'gauge' || kind === 'progress') {
-      const unit = raw.field?.unit || raw.unit;
-      const num = typeof raw.field?.value === 'number' ? raw.field.value : 0;
-      const pct = unit === 'ratio' ? Math.round(num * 100) : Math.round(num);
-      const clamped = Math.max(0, Math.min(100, pct));
-      return (
-        <MosaicRing
-          segments={[
-            { label: raw.field?.label ?? '', value: clamped, color: clamped >= 90 ? 'var(--color-bad)' : clamped >= 80 ? 'var(--color-warn)' : CAT_COLORS[0] },
-            { label: '', value: Math.max(0, 100 - clamped), color: 'var(--color-line)' },
-          ]}
-          centerText={formatMetricValue(raw.field?.value, unit)}
-        />
-      );
-    }
+    if (kind === 'gauge' || kind === 'progress') return <GaugeBar data={raw} compact />;
     if (kind === 'heatmap') {
       return <MosaicHeatmap data={raw} />;
     }

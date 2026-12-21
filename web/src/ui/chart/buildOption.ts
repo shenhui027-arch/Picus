@@ -13,9 +13,11 @@ import {
   resolveReportTheme,
   formatTimePoint,
   baseTooltip,
-  resolveThreshold,
+  resolveThresholdLabel,
+  labelVisualLength,
   valueAxisInterval,
 } from './chartOptionUtils';
+import { gaugeReading } from './gauge';
 import { buildBarOption } from './buildBarOption';
 import { buildLineOrAreaOption } from './buildLineOption';
 
@@ -392,91 +394,55 @@ function buildHeatmapOption(
   };
 }
 
-/** §3.6: Replaces gauge/progress with a horizontal Bullet Bar (big number + 0–100% bar + 80/90 ticks). */
+/** Put the reading above the full track so it never collides with a nearby threshold. */
 function buildGaugeOption(
   data: ChartBlockData,
   theme: ChartTheme | ReportChartTheme,
   opts: CompileChartOpts,
 ): CompiledChartOption | null {
-  const field = data.field;
-  if (!field || field.state !== 'ok' || typeof field.value !== 'number') return null;
-
   const rt = resolveReportTheme(theme, opts.mode, opts.exportMode);
-  const isStatic = rt.mode === 'print-a4' || rt.mode === 'slide-16x9';
+  const { label, pct, barColor, marks } = gaugeReading(data, rt.colors);
+  if (!label) return null;
+  const caption = marks.length ? resolveThresholdLabel(marks.map(m => m.label).join(' / '), opts.labels) : '';
+  const summaryText = caption ? `${label} · ${caption}` : label;
+  if (pct === undefined) {
+    return { option: {}, height: 56, summaryText, degraded: { shape: 'flat', headline: summaryText, sampleCount: 1 } };
+  }
+
   const isSlide = rt.mode === 'slide-16x9';
-  const raw = field.value;
-  const unit = field.unit || data.unit;
-  const pct = Math.max(0, Math.min(100, unit === 'ratio' ? raw * 100 : raw));
-  const threshold = resolveThreshold(data);
-  const thrPct = threshold === null ? null : unit === 'ratio' ? threshold * 100 : threshold;
-
-  const badMark = thrPct ?? 90;
-  const warnMark = thrPct !== null ? thrPct * 0.85 : 80;
-  let barColor = rt.colors.categorical[0];
-  if (pct >= badMark) barColor = rt.colors.bad;
-  else if (pct >= warnMark) barColor = rt.colors.warn;
-
-  const formattedVal = formatMetricValue(raw, unit);
-  const markTicks = thrPct !== null
-    ? [
-        {
-          xAxis: thrPct,
-          lineStyle: { color: rt.colors.bad, type: [4, 3], width: isSlide ? 1.5 : 1 },
-          label: {
-            show: true,
-            position: 'end' as const,
-            formatter: () => formatPercent(thrPct, 'percent'),
-            color: rt.colors.bad,
-            fontFamily: rt.fontFamily,
-            fontSize: rt.fontSize.annotation,
-          },
-        },
-      ]
-    : [
-        {
-          xAxis: 80,
-          lineStyle: { color: rt.colors.warn, type: [4, 3], width: 1 },
-          label: {
-            show: true,
-            position: 'end' as const,
-            formatter: () => formatPercent(80, 'percent'),
-            color: rt.colors.warn,
-            fontFamily: rt.fontFamily,
-            fontSize: rt.fontSize.annotation,
-          },
-        },
-        {
-          xAxis: 90,
-          lineStyle: { color: rt.colors.bad, type: [4, 3], width: 1 },
-          label: {
-            show: true,
-            position: 'end' as const,
-            formatter: () => formatPercent(90, 'percent'),
-            color: rt.colors.bad,
-            fontFamily: rt.fontFamily,
-            fontSize: rt.fontSize.annotation,
-          },
-        },
-      ];
+  const isStatic = rt.mode === 'print-a4' || isSlide;
+  const size = isSlide ? 20 : 18;
+  const width = (opts.width || (opts.narrow ? 240 : 480)) - 40;
+  const noteWidth = (part: string) => labelVisualLength(part) * rt.fontSize.annotation * .6;
+  const stacked = label.length * size * .65 + noteWidth(caption) + 18 > width;
+  const rows: string[] = [];
+  for (const part of caption.split(' / ')) {
+    const last = rows.length - 1;
+    if (last < 0 || noteWidth(rows[last] + ' / ' + part) > width) rows.push(part);
+    else rows[last] += ' / ' + part;
+  }
+  const extra = (rows.length - 1) * rt.fontSize.annotation;
+  const height = (opts.compact && !stacked ? 88 : 96) + extra;
+  const title = `{value|${label}}` + (caption ? (stacked ? '\n' : '    ') + safeRichText(rows.join('\n')) : '');
+  const ticks = marks.flatMap(m => m.pct === undefined ? [] : [{
+    xAxis: m.pct,
+    lineStyle: { color: m.color, type: [4, 3], width: isSlide ? 2 : 1.5 },
+  }]);
 
   return {
-    height: opts.compact ? 88 : 96,
-    summaryText: formattedVal,
+    height,
+    summaryText,
     option: {
       animation: isStatic ? false : undefined,
-      tooltip: isStatic
-        ? { show: false }
-        : {
-            ...baseTooltip(rt),
-            trigger: 'item',
-            formatter: () => safeRichText(formattedVal),
-          },
-      grid: { top: 18, right: isSlide ? 96 : 84, bottom: 22, left: 10 },
+      tooltip: isStatic ? { show: false } : {
+        ...baseTooltip(rt), trigger: 'item', formatter: () => safeRichText(summaryText),
+      },
+      grid: { top: ((opts.height || height) - extra) * .46 + extra, height: isSlide ? 28 : 24, left: 20, right: 20 },
       xAxis: {
         type: 'value',
         min: 0,
         max: 100,
-        splitNumber: 4,
+        interval: width < 180 ? 50 : 25,
         axisLine: { lineStyle: { color: rt.colors.axis } },
         axisTick: { show: true, length: 4, lineStyle: { color: rt.colors.axis } },
         splitLine: { show: false },
@@ -484,41 +450,30 @@ function buildGaugeOption(
           color: rt.colors.muted,
           fontFamily: rt.fontFamily,
           fontSize: rt.fontSize.tick,
-          formatter: (val: number) => formatPercent(val, 'percent'),
+          formatter: (val: number) => val + '%',
         },
       },
-      yAxis: {
-        type: 'category',
-        data: [''],
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: { show: false },
-      },
-      series: [
-        {
-          type: 'bar',
-          barWidth: isSlide ? 22 : 18,
-          showBackground: true,
-          backgroundStyle: { color: rt.colors.grid, borderRadius: 0 },
-          itemStyle: { color: barColor, borderRadius: 0 },
-          label: {
-            show: true,
-            position: 'right' as const,
-            distance: 10,
-            color: barColor === rt.colors.categorical[0] ? rt.colors.text : barColor,
-            fontFamily: rt.fontFamily,
-            fontSize: isSlide ? 20 : 18,
-            fontWeight: 600,
-            formatter: () => safeRichText(formattedVal),
-          },
-          markLine: {
-            silent: true,
-            symbol: 'none',
-            data: markTicks,
-          },
-          data: [pct],
+      yAxis: { type: 'category', data: [''], show: false },
+      series: [{
+        type: 'bar',
+        barWidth: isSlide ? 22 : 18,
+        showBackground: true,
+        backgroundStyle: { color: rt.colors.grid, borderRadius: 0 },
+        itemStyle: { color: barColor, borderRadius: 0 },
+        label: {
+          show: true,
+          position: [0, -8],
+          align: 'left',
+          verticalAlign: 'bottom',
+          fontFamily: rt.fontFamily,
+          fontSize: rt.fontSize.annotation,
+          color: rt.colors.muted,
+          rich: { value: { color: rt.colors.text, fontSize: size, fontWeight: 600 } },
+          formatter: () => title,
         },
-      ],
+        markLine: ticks.length ? { silent: true, symbol: 'none', label: { show: false }, data: ticks } : undefined,
+        data: [pct],
+      }],
     },
   };
 }

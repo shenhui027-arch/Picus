@@ -451,7 +451,7 @@ it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportiona
     opts,
   );
   expect(bullet?.option).toMatchObject({
-    series: [{ type: 'bar', data: [86.4], itemStyle: { color: rt.colors.warn, borderRadius: 0 } }],
+    series: [{ type: 'bar', data: [86.4], itemStyle: { color: rt.colors.categorical[0], borderRadius: 0 } }],
   });
 
   const propBar = compileChartOption(
