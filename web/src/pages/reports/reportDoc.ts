@@ -177,8 +177,13 @@ function compressTitle(raw: string, maxChars: number): string {
   return `${clean.slice(0, maxChars - 1).trim()}…`;
 }
 
-function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string): string {
+function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generatedIso: string | undefined, tz: string, exportId = 0): string {
   if (snapshot.header.report_no) return snapshot.header.report_no;
+  // The fallback cover number is presentation only, not part of the source snapshot.
+  if (exportId > 0) {
+    const prefix = resolvedKey === 'incident-postmortem' ? 'PM' : resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
+    return prefix + '-' + exportId;
+  }
   const prefix =
     resolvedKey === 'incident-postmortem'
       ? 'PM'
@@ -228,15 +233,12 @@ export function buildVersionExportDoc(
 ): ReportDoc {
   const { snapshot, headerVisible } = visibleSnapshot(data.snapshot, data.partial);
   const manifest = exportPlan({ ...data, snapshot }, format, siteTimezone);
-  const { id, status, object, version } = data;
+  const { status, object, version } = data;
   const resolvedKey = inferTemplateKey(snapshot, templateKey || data.template_key || '');
-  const prefix =
-    resolvedKey === 'incident-postmortem' ? 'PM' : resolvedKey === 'rca-investigation' ? 'INC' : 'RPT';
   const enrichedSnapshot: PageSnapshotExt = {
     ...snapshot,
     header: {
       ...snapshot.header,
-      report_no: snapshot.header.report_no || (id > 0 ? `${prefix}-${id}` : undefined),
       status,
       object: headerVisible ? object : undefined,
       version,
@@ -458,7 +460,7 @@ export function buildReportDoc(
     value: `${generatedStamp || publishedStamp || t.tr('table.values.unknown')} (${tz})`,
   };
 
-  const reportNo = deriveReportNo(snap, resolvedKey, generatedIso, tz);
+  const reportNo = deriveReportNo(snap, resolvedKey, generatedIso, tz, manifest?.id);
   const version = `v${snap.header.version ?? 1}`;
   // Postmortems carry their own review. A finished run and an adopted candidate
   // say nothing about the review of the frozen investigation version.

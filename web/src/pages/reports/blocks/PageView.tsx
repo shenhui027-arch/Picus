@@ -262,8 +262,8 @@ export function PageView({
   const [openRequests, setOpenRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
   const { header, warnings } = snapshot;
   const blocks = useMemo(
-    () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t),
-    [resolveLabel, snapshot.blocks, t, warnings],
+    () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t, snapshot),
+    [resolveLabel, snapshot, t, warnings],
   );
   useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
 

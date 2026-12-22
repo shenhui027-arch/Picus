@@ -1,8 +1,46 @@
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatPercent } from '../../lib/format';
 import { formatSignedDelta } from '../../ui/chart/metricFormat';
 export * from '../../ui/chart/metricFormat';
-import type { EvidenceBlockData, EvidenceRowData, Interpolation, ResolvedBlock, SnapshotSource } from './types';
+import type { ChartBlockData, EvidenceBlockData, EvidenceRowData, Interpolation, PageSnapshot, ResolvedBlock, SnapshotSource } from './types';
 
+// Preserve the evidence and edit offsets in the frozen snapshot. Only present a
+// shorter peak when the plotted value AND its timestamp identify the caption.
+export function displayTakeaway(block: ResolvedBlock, snapshot?: PageSnapshot) {
+  const text = block.takeaway;
+  if (!text || !snapshot || !/^INC-[1-9]\d*$/.test(snapshot.header.report_no ?? '') ||
+    block.state !== 'ok' || !/^metric-\d+$/.test(block.key) ||
+    (block.type !== 'chart' && block.type !== 'sparkline') ||
+    block.interpolations?.some(i => i.at === 'takeaway')) return text;
+
+  const chart = block.data as ChartBlockData | undefined;
+  const series = chart?.series?.filter(s => s.axis !== 1);
+  if (series?.length !== 1 || chart?.threshold?.state === 'ok' || chart?.thresholds?.length) return text;
+  const line = series[0];
+  const unit = line.unit || chart?.unit;
+  if (unit !== 'ratio' && unit !== '%') return text;
+  const tokens = text.match(/[+-]?\d+(?:\.\d+)?%/g);
+  if (tokens?.length !== 1 || !/\.\d{3,}%$/.test(tokens[0])) return text;
+
+  let peak = -Infinity;
+  let at = Infinity;
+  for (const [time, value] of line.points ?? []) {
+    if (value === null || !Number.isFinite(value) || !Number.isFinite(time)) continue;
+    if (value > peak || (value === peak && time < at)) {
+      peak = value;
+      at = time;
+    }
+  }
+  const percent = unit === 'ratio' ? peak * 100 : peak;
+  if (!Number.isFinite(percent) || percent !== Number(tokens[0].slice(0, -1))) return text;
+  // Avoid rounding a partial rate to zero or a full 100%.
+  const magnitude = Math.abs(percent);
+  if (magnitude < 0.005 || Math.abs(magnitude - 100) <= 0.005) return text;
+  const when = formatAbsDateTime(at, resolveExportTimezone(snapshot.timezone || 'UTC')).slice(5);
+  const stamp = text.slice(text.indexOf(tokens[0]) + tokens[0].length).match(/^\D{0,6}(\d\d-\d\d \d\d:\d\d)/);
+  if (!when || stamp?.[1] !== when) return text;
+  const plus = tokens[0].startsWith('+') ? '+' : '';
+  return text.replace(tokens[0], plus + formatPercent(peak, unit === 'ratio' ? 'ratio' : 'percent'));
+}
 
 // The relative change is a percent. The difference of two rates is in
 // percentage points, including legacy rate aliases emitted by older pages.

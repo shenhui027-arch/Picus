@@ -9,6 +9,7 @@ import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
 import {
   dateParts,
+  displayTakeaway,
   formatMetricValue,
   formatPercentLiteral,
   formatExportInstant,
@@ -527,11 +528,12 @@ export function localizeBlocksPure(
       }
     }
 
+    const takeaway = displayTakeaway(block, snapshot);
     return {
       ...block,
       fold: false,
       title: cleanReportConclusion(title, snapshot.warnings),
-      takeaway: block.takeaway ? cleanReportConclusion(block.takeaway, snapshot.warnings) : undefined,
+      takeaway: takeaway ? cleanReportConclusion(takeaway, snapshot.warnings) : undefined,
       data,
     };
   });
