@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,12 +186,16 @@ func CurrentReportPublication(ctx context.Context, db pageQuerier, reportID int6
 }
 
 func currentPublication(ctx context.Context, db pageQuerier, sourceType string, sourceID int64) (Publication, error) {
+	return publicationByID(ctx, db, sourceType, sourceID, 0)
+}
+
+func publicationByID(ctx context.Context, db pageQuerier, sourceType string, sourceID, pageID int64) (Publication, error) {
 	in := Publication{SourceType: sourceType, SourceID: sourceID}
 	var doc, resolved []byte
 	err := db.QueryRow(ctx, `SELECT p.id, p.kind, v.language, v.min_role, v.doc, v.resolved, v.object, v.run_id,
 		v.template_key, v.template_version, v.cover, v.status, v.layout_bindings, v.report_threshold
 		FROM pages p JOIN page_versions v ON v.page_id = p.id AND v.version = p.current_version
-		WHERE p.source_type = $1 AND p.source_id = $2 AND p.deleted_at IS NULL`, sourceType, sourceID).
+		WHERE p.source_type = $1 AND p.source_id = $2 AND ($3::bigint = 0 OR p.id = $3) AND p.deleted_at IS NULL`, sourceType, sourceID, pageID).
 		Scan(&in.PageID, &in.Kind, &in.Language, &in.MinRole, &doc, &resolved, &in.Object, &in.RunID,
 			&in.TemplateKey, &in.TemplateVersion, &in.frozenCover, &in.Status, &in.LayoutBindings, &in.ReportThreshold)
 	if err != nil {
@@ -198,6 +203,14 @@ func currentPublication(ctx context.Context, db pageQuerier, sourceType string, 
 	}
 	if err := json.Unmarshal(doc, &in.Document); err != nil {
 		return in, err
+	}
+	if pageID != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(resolved))
+		decoder.UseNumber()
+		if err := decoder.Decode(&in.Snapshot); err != nil {
+			return in, err
+		}
+		return in, nil
 	}
 	return in, json.Unmarshal(resolved, &in.Snapshot)
 }

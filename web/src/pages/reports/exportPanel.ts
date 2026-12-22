@@ -3,7 +3,7 @@ import { escapeXml, formatClock, formatDateTime } from '../../lib/format';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { renderSingleChartSvg } from './blocks/chart/ssrChart';
 import { REPORT_PALETTE } from './layoutTokens';
-import type { ChartBlockData, PanelExportMeta, ResolvedBlock } from './types';
+import type { ChartBlockData, PanelExportMeta, ResolvedBlock, TableBlockData } from './types';
 
 export type PanelExportFormat = 'clipboard-png2x' | 'png-2x' | 'png-3x' | 'svg';
 
@@ -83,7 +83,7 @@ function svgToDataUrl(svgMarkup: string): string {
   return `data:image/svg+xml;base64,${btoa(binary)}`;
 }
 
-export async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale: number = 2): Promise<Blob> {
+export async function svgToPngBlob(svgMarkup: string, width: number, height: number, scale = 2, background = '#ffffff'): Promise<Blob> {
   const dataUrl = svgToDataUrl(svgMarkup);
   const img = new Image();
   img.decoding = 'async';
@@ -99,8 +99,10 @@ export async function svgToPngBlob(svgMarkup: string, width: number, height: num
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   return new Promise<Blob>((resolve, reject) => {
@@ -135,6 +137,7 @@ function buildChartHighlightSubtitle(
       ? V
       : never
     : never,
+  legendLabels: { peak: string; last: string },
   timezone?: string,
 ): string {
   if (data.highlight?.text) return data.highlight.text;
@@ -147,12 +150,12 @@ function buildChartHighlightSubtitle(
   if (!lead || lead.maxValue === null) return '';
   const maxText = formatMetricValue(lead.maxValue, lead.unit);
   const atText =
-    lead.maxAt !== null
+    data.time_x !== false && lead.maxAt !== null
       ? formatClock(new Date(lead.maxAt).toISOString(), timezone, false)
       : '';
   const lastText = lead.lastValue !== null ? formatMetricValue(lead.lastValue, lead.unit) : '';
-  const parts = [`${lead.name}: Max ${maxText}${atText ? ` @ ${atText}` : ''}`];
-  if (lastText) parts.push(`Last ${lastText}`);
+  const parts = [`${lead.name}: ${legendLabels.peak} ${maxText}${atText ? ` @ ${atText}` : ''}`];
+  if (lastText) parts.push(`${legendLabels.last} ${lastText}`);
   return parts.join(' · ');
 }
 
@@ -162,6 +165,7 @@ async function buildChartCardSvg(
   meta: PanelExportMeta,
   resolveSliceLabel: (key?: string, fallback?: string) => string,
   legendLabels: { series: string; last: string; peak: string; avg: string },
+  language?: string,
 ): Promise<{ svg: string; width: number; height: number }> {
   const W = 960;
   const H = 540;
@@ -182,13 +186,14 @@ async function buildChartCardSvg(
     width: chartW,
     height: chartH,
     timezone: meta.timezone,
+    language,
     resolveSliceLabel,
   });
   if (!rendered) {
     throw new Error('Chart has no renderable data');
   }
 
-  const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, meta.timezone);
+  const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, legendLabels, meta.timezone);
   const footer = buildAttributionText(meta);
   const fontSans = escapeXml(REPORT_PALETTE.fontSans);
   const fontMono = escapeXml(REPORT_PALETTE.fontMono);
@@ -238,8 +243,7 @@ async function buildChartCardSvg(
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
-    `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="${REPORT_PALETTE.accent}" />`,
+    `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="11.5" fill="#ffffff" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
     `<text x="${padX}" y="30" fill="${REPORT_PALETTE.accent}" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
     tagText
       ? `<text x="${padX + 52}" y="30" fill="${REPORT_PALETTE.dim}" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
@@ -330,7 +334,7 @@ const INLINED_PROPS = [
   'stroke-linejoin',
 ];
 
-function copyComputedStylesRecursive(live: Element, target: Element): void {
+export function copyComputedStylesRecursive(live: Element, target: Element): void {
   const cs = window.getComputedStyle(live);
   if (target instanceof HTMLElement || target instanceof SVGElement) {
     for (const prop of INLINED_PROPS) {
@@ -360,7 +364,7 @@ async function buildDomCardSvg(
   const card = document.createElement('div');
   card.className = 'report-static report-theme-light';
   card.style.cssText =
-    'width:960px;background:#ffffff;color:var(--color-fg);border:1px solid var(--color-line);border-top:4px solid var(--color-accent);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
+    'width:960px;background:#ffffff;color:var(--color-fg);border:1px solid var(--color-line);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-bottom:12px;border-bottom:1px solid var(--color-line);';
@@ -436,10 +440,29 @@ export async function exportPanel(
   meta: PanelExportMeta,
   opts: {
     title: string;
+    language?: string;
+    chartMode?: 'chart' | 'table';
+    groupKeys?: string[];
+    unavailable?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     legendLabels: { series: string; last: string; peak: string; avg: string };
   },
 ): Promise<'copied' | 'downloaded'> {
+  const unavailable = () => new Error(opts.unavailable ?? 'Panel unavailable for export');
+  if (meta.reportId != null || meta.version != null) {
+    if (!meta.reportId || !meta.version) throw unavailable();
+    const { loadVersionPanel, renderPanelBody } = await import('./exportPanelSource');
+    const fresh = await loadVersionPanel(meta.reportId, meta.version, block.key, block.type, opts.chartMode, opts.groupKeys);
+    if (!fresh) throw unavailable();
+    block = fresh.block;
+    meta = fresh.meta;
+    opts = { ...opts, title: fresh.title, ...fresh.chart };
+    panelEl = fresh.body ? renderPanelBody(fresh.body) : null;
+  } else if (block.refs?.some(ref => ref.startsWith('display:')) ||
+    block.type === 'table' && (block.data as TableBlockData | undefined)?.figure) {
+    // A frozen display must never fall back to a clone of the interactive UI.
+    throw unavailable();
+  }
   const { svg, width, height } =
     block.type === 'chart' && block.data
       ? await buildChartCardSvg(
@@ -448,11 +471,12 @@ export async function exportPanel(
           meta,
           opts.resolveSliceLabel,
           opts.legendLabels,
+          opts.language,
         )
       : panelEl
         ? await buildDomCardSvg(panelEl, opts.title, meta)
         : (() => {
-            throw new Error('Panel element unavailable for export');
+            throw unavailable();
           })();
 
   const baseName = safeFileBase(`${meta.object ? `${meta.object}-` : ''}${opts.title}`);

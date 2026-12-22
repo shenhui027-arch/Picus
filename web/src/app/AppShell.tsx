@@ -645,7 +645,9 @@ export function AppShell({ user }: { user: User }) {
   };
   const showPasswordBanner = Boolean(user.initial_password && !passwordNoticeDismissed);
   const showPasswordDot = Boolean(user.initial_password && passwordNoticeDismissed);
-  // Key by top-level module segment so sub-route transitions keep shared layouts and ChartWorkspace mounted.
+  const { session } = useAssistantDock();
+  const workspaceKey = `${user.id}:${session}`;
+  // Only the page animation and route content remount when the top-level module changes.
   const routeKey = topRouteKey(pathname);
   const resetKey = `${pathname}${search}`;
   const previousPath = useRef(pathname);
@@ -714,18 +716,18 @@ export function AppShell({ user }: { user: User }) {
         )}
         {/* Keep the desktop gutter stable so scrolling and non-scrolling pages share one content width. */}
         <main ref={content} className={reportDetail ? 'app-page-stage min-w-0 flex-1' : 'app-page-stage ui-scroll min-h-0 min-w-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable]'}>
-          <div
-            key={routeKey}
-            data-vt-nav={suppressEnter ? '' : undefined}
-            className={`${suppressEnter ? '' : 'page-enter '}${reportDetail ? 'print:animate-none' : 'h-full'}`}
-          >
-            <ErrorBoundary resetKey={resetKey}>
-              <ChartWorkspace scope={pathname}><Outlet /></ChartWorkspace>
-            </ErrorBoundary>
-          </div>
+          <ChartWorkspace key={workspaceKey} scope={pathname}>
+            <div
+              key={routeKey}
+              data-vt-nav={suppressEnter ? '' : undefined}
+              className={`${suppressEnter ? '' : 'page-enter '}${reportDetail ? 'print:animate-none' : 'h-full'}`}
+            >
+              <ErrorBoundary resetKey={resetKey}><Outlet /></ErrorBoundary>
+            </div>
+          </ChartWorkspace>
         </main>
       </div>
-      <AssistantDrawer documentScroll={reportDetail} />
+      <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} />
       <CommandPalette user={user} />
     </div>
   );

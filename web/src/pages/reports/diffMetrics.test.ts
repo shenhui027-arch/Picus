@@ -59,7 +59,7 @@ describe('diffMetrics', () => {
       kind: 'changed',
       direction: 'down',
       tone: 'ok',
-      deltaText: '\u22121 pp',
+      deltaText: '\u22121.00 pp',
       percentText: '\u221250.00%',
     });
     expect(byKey.get('Throughput')).toMatchObject({

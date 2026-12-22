@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"picus/internal/agent"
+	"picus/internal/genui"
 )
 
 // Only fetch the heavy evidence column when a UI consumer needs it. Model
@@ -62,9 +62,16 @@ func displayStep(s agent.Step) agent.Step {
 	delete(args, "presentation")
 	if isDisplayStep(s) {
 		if len(s.Presentation) > 0 {
-			args["presentation"] = s.Presentation
+			var p uiPresentation
+			if json.Unmarshal(s.Presentation, &p) == nil && p.Version == genui.PresentationVersion {
+				if expanded, err := p.expand(args["components"]); err == nil {
+					args["components"] = expanded
+					p.Materialized, p.Frozen = nil, nil
+					args["presentation"], _ = json.Marshal(p)
+				}
+			}
 		}
-		rankedDisplayArgs(args, s.Presentation)
+		rankedDisplayArgs(args, args["presentation"])
 	}
 	if b, err := json.Marshal(args); err == nil {
 		s.Arguments = b
@@ -126,7 +133,7 @@ func (p uiPanel) identity() string {
 					leaf[k] = v
 				}
 			}
-			b, _ := json.Marshal([]any{leaf, p.args.Data, snap})
+			b, _ := json.Marshal([]any{leaf, p.args.Data, snap, p.evidence.Bindings[id]})
 			return fmt.Sprintf("single:%x", sha256.Sum256(b))
 		default:
 			return ""
@@ -145,13 +152,29 @@ func finalUIPanels(steps []agent.Step) []uiPanel {
 			continue
 		}
 		p := uiPanel{step: s}
-		if json.Unmarshal(s.Arguments, &p.args) != nil || len(p.args.Components) == 0 {
-			continue
-		}
 		if len(s.Presentation) > 0 {
-			if json.Unmarshal(s.Presentation, &p.evidence) != nil || p.evidence.Version != 1 {
+			if json.Unmarshal(s.Presentation, &p.evidence) != nil || p.evidence.Version != genui.PresentationVersion {
 				continue
 			}
+		}
+		if len(p.evidence.Materialized) > 0 || len(p.evidence.Frozen) > 0 || len(p.evidence.Bindings) > len(p.evidence.Operations) {
+			var args map[string]json.RawMessage
+			if json.Unmarshal(s.Arguments, &args) != nil {
+				continue
+			}
+			expanded, err := p.evidence.expand(args["components"])
+			if err != nil {
+				continue
+			}
+			args["components"] = expanded
+			p.step.Arguments, err = json.Marshal(args)
+			if err != nil {
+				continue
+			}
+			p.evidence.Materialized, p.evidence.Frozen = nil, nil
+		}
+		if json.Unmarshal(p.step.Arguments, &p.args) != nil || len(p.args.Components) == 0 {
+			continue
 		}
 		applyRankedRows(p.args.Components, p.evidence)
 		if key := p.identity(); key != "" {
@@ -203,43 +226,4 @@ func readUIPanels(ctx context.Context, tx pgx.Tx, conversation, message int64) (
 		panels[i].prepareReport()
 	}
 	return panels, nil
-}
-
-// Keep sibling tables available while projecting the visible figures. A
-// report must never publish a bar ranking that contradicts its source panel.
-func (p *uiPanel) prepareReport() {
-	p.evidence.ScopeConflicts = scopeConflicts(p.args.Components)
-	p.conflicts = p.evidence.Conflicts
-	if len(p.conflicts) == 0 {
-		p.conflicts = rankingConflicts(serviceRankings(p.args.Components), p.evidence)
-	}
-	p.args.Components = p.reportFigures()
-}
-
-func (p uiPanel) reportFigures() []map[string]any {
-	// jsonb text includes extra whitespace; re-encode before applying the byte limit.
-	raw, err := json.Marshal(p.args)
-	if err != nil {
-		return nil
-	}
-	var figures []map[string]any
-	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
-		if node.name != "Chart" && node.name != "Sparkline" && node.name != "BarList" {
-			return
-		}
-		c := maps.Clone(node.props)
-		c["id"], c["component"] = id, node.name
-		for _, key := range []string{"title", "label"} {
-			if binding, ok := c[key].(map[string]any); ok {
-				path, _ := binding["@path"].(string)
-				v, _ := resolveUIPath(p.args.Data, base, path)
-				c[key], _ = v.(string)
-			}
-		}
-		figures = append(figures, c)
-	})
-	if len(problems) != 0 {
-		return nil
-	}
-	return figures
 }

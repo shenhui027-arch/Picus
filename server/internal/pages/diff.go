@@ -65,6 +65,8 @@ func compareVersions(before, after pageDetail) versionDiff {
 	hideBlock := func(b ResolvedBlock) bool { return before.hiddenBlocks[b.Key] || after.hiddenBlocks[b.Key] }
 	left := slices.DeleteFunc(slices.Clone(before.Snapshot.Blocks), hideBlock)
 	right := slices.DeleteFunc(slices.Clone(after.Snapshot.Blocks), hideBlock)
+	projectVisibleTables(left, nil)
+	projectVisibleTables(right, nil)
 	positions := func(blocks []ResolvedBlock) map[string]int {
 		out := make(map[string]int, len(blocks))
 		for i, b := range blocks {
@@ -103,6 +105,31 @@ func compareVersions(before, after pageDetail) versionDiff {
 	return out
 }
 
+// Project after the two versions' permissions have been intersected, before
+// comparing or returning either side. Never rewrite the persisted edit input.
+func projectVisibleTables(blocks []ResolvedBlock, detail *pageDetail) {
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Type != "table" {
+			continue
+		}
+		b.Interpolations = visibleTableInterpolations(b.Interpolations)
+		view := visibleTableData(b.Data)
+		if detail != nil && view != nil {
+			if binding := detail.tableBinding(*b, len(list(view["rows"]))); binding != nil {
+				view["binding"] = binding
+			}
+		}
+		b.Data = view
+	}
+}
+
+func visibleTableInterpolations(values []Interpolation) []Interpolation {
+	return slices.DeleteFunc(slices.Clone(values), func(v Interpolation) bool {
+		return v.At != "title" && v.At != "takeaway"
+	})
+}
+
 func diffContent(value any, interpolations []Interpolation, block bool) any {
 	// Version content was already decoded from JSON. Round-trip typed fields as well as
 	// generic block data so both use the same comparison rules.
@@ -116,7 +143,7 @@ func diffContent(value any, interpolations []Interpolation, block bool) any {
 		entry := interpolations[i]
 		at := strings.TrimPrefix(entry.At, "header.")
 		path := strings.FieldsFunc(at, func(r rune) bool { return r == '.' || r == '[' || r == ']' })
-		if block && at != "title" {
+		if block && at != "title" && at != "takeaway" {
 			path = append([]string{"data"}, path...)
 		}
 		replaceDiffText(obj, path, entry)
@@ -228,7 +255,8 @@ func normalizeDiff(node any, inheritedUnit string) any {
 			delete(node, field)
 		}
 		for field, child := range node {
-			if field == "labels" || strings.HasSuffix(field, "_params") {
+			// A declared table column such as "unit" is itself visible data.
+			if field == "labels" || strings.HasSuffix(field, "_params") || field == "data" && node["type"] == "table" {
 				continue
 			}
 			node[field] = normalizeDiff(child, unit)

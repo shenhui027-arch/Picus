@@ -47,7 +47,7 @@ func TestReportServiceRanking(t *testing.T) {
 				if issue == nil || issue.Code != "template_data_missing" || len(doc.Blocks) != 0 || len(sources) != 0 {
 					t.Fatalf("conflict published: %+v", issue)
 				}
-			} else if issue != nil || len(doc.Blocks) != 1 || len(sources) != 1 {
+			} else if issue != nil || len(doc.Blocks) != 2 || len(sources) != 2 || doc.Blocks[1].Type != "table" {
 				t.Fatalf("valid ranking unavailable: %+v", issue)
 			}
 			if string(step.Arguments) != raw {
@@ -71,5 +71,38 @@ func TestServiceRankingScope(t *testing.T) {
 	groups := serviceRankings(record.Components)
 	if len(groups) != 2 || groups[0].table != nil || groups[0].top != 5 || groups[1].top != 3 || groups[1].bar["id"] != "query" {
 		t.Fatalf("unexpected groups: %+v", groups)
+	}
+}
+
+func TestServiceRankingLayoutBoundaries(t *testing.T) {
+	var record uiRecord
+	if err := json.Unmarshal([]byte(`{"components":[
+		{"id":"root","component":"Section","title":"服务错误率 Top 3","children":["grid","nested","tabs","separate"]},
+		{"id":"grid","component":"Grid","children":["row","outerDetail","unrelated"]},
+		{"id":"row","component":"Row","children":["outer"]},
+		{"id":"outer","component":"BarList","title":"Top 3","unit":"%"},
+		{"id":"outerDetail","component":"Table","columns":["服务","错误率"]},
+		{"id":"unrelated","component":"Table","title":"其他指标","columns":["服务","错误率"]},
+		{"id":"nested","component":"Section","title":"Service error rate Top 2","children":["inner","col"]},
+		{"id":"inner","component":"BarList","unit":"%"},
+		{"id":"col","component":"Column","children":["innerDetail"]},
+		{"id":"innerDetail","component":"Table","columns":["Service","Error rate"]},
+		{"id":"tabs","component":"Tabs","tabs":[{"title":"History","child":"old"}]},
+		{"id":"old","component":"Table","columns":["Service","Error rate"]},
+		{"id":"separate","component":"Section","title":"服务错误率 Top 4","children":["other"]},
+		{"id":"other","component":"BarList","title":"CPU 使用率 Top 4","unit":"%"}
+	]}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	groups := serviceRankings(record.Components)
+	if len(groups) != 2 || groups[0].top != 3 || groups[0].table["id"] != "outerDetail" ||
+		groups[1].top != 2 || groups[1].table["id"] != "innerDetail" {
+		t.Fatalf("crossed ranking or metric boundaries: %+v", groups)
+	}
+	// If both details have the same visible meaning, never pick one by order.
+	delete(record.Components[5], "title")
+	groups = serviceRankings(record.Components)
+	if len(groups) != 2 || groups[0].table != nil || groups[1].table["id"] != "innerDetail" {
+		t.Fatalf("selected an ambiguous table: %+v", groups)
 	}
 }

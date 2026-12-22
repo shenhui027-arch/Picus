@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { edgeLabelChoices, fitPill } from './FlowEdge';
+import { indexCalls } from './edgeSelection';
 import { computeFitViewport } from './mapViewport';
 
 it('shortens an edge label to what fits between the cards, then drops it', () => {
@@ -28,4 +29,18 @@ it('pans only as far as a fault on the far side needs', () => {
   const centred = container.width / 2 - (focus.minX + focus.width / 2) * vp.zoom;
   expect(vp.x).toBeGreaterThan(centred);
   expect(vp.x).toBeLessThan(entryAligned.x);
+});
+
+it('selects only an unambiguous directed call using its original edge ids', () => {
+  const link = { from: 'web', to: 'orders', mode: 'sync', protocol: 'http', evidence: 'trace',
+    status: 'ok', edge_ids: ['id2', 'id1'] } as const;
+  const call = { ...link, edge_ids: [...link.edge_ids] };
+  const find = indexCalls([call]);
+  expect(find([call])?.ids).toEqual(['id1', 'id2']);
+  expect(find([call])?.key).toBe(indexCalls([{ ...call, edge_ids: ['id1', 'id2'] }])([call])?.key);
+  expect(find([{ from: 'orders', to: 'web' }])).toBeUndefined();
+  expect(find([{ from: 'users:synthetic', to: 'web' }])).toBeUndefined();
+  expect(find([call, call])).toBeUndefined();
+  expect(indexCalls([call, { ...call, port: 8080 }])([call])).toBeUndefined();
+  expect(indexCalls([{ ...call, edge_ids: [] }])([call])).toBeUndefined();
 });

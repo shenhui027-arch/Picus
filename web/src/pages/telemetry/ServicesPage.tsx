@@ -8,13 +8,14 @@ import { ApiError, errorText } from '../../lib/api';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { AskAssistant, Badge, Button, Donut, Drawer, EmptyState, FilterSelect, HierarchyTreemapChart, HScrollStrip, InfoTip, InteractiveChartFrame, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, QuadrantScatterChart, SearchBox, Segmented, Spinner, StackBar, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type BubblePoint, type ChartSegment, type HierarchyNode, type Tone } from '../../ui';
+import { AskAssistant, Badge, Button, Donut, Drawer, EmptyState, FilterSelect, HScrollStrip, InfoTip, PageHeader, Pagination, Panel, PinnedPage, Popover, PopoverContent, PopoverTrigger, SearchBox, Spinner, StackBar, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, useKept, type BubblePoint, type ChartSegment, type HierarchyNode, type Tone } from '../../ui';
 import { fetchApmCoverage, hasEbpfInstrumentation } from './apmApi';
 import { defaultRangeSeconds, fixedRange, formatDuration, formatTime, GrafanaExploreLink, parseRangeSeconds, rangeToIso, Skeleton, SourceErrorState, TimeRangePicker, useAutoRefresh, useTelemetryConfig, useTimeRange, type TelemetryConfig, type TimeRange, type TraceMetricNames } from './common';
 import { metricsHref, scopedLogsHref, serviceCallsQuery, serviceSamplesQuery, tracesHref } from './links';
 import { identityKey, servicePageQuery, ServiceRangeEnd, serviceFilters, serviceStatusKey, serviceStatusKeys, type ServiceDependency, type ServicePage, type ServiceSortKey, type ServiceStatus, type ServiceStatusKey, type ServiceSummary, type ServiceTrendWindow } from './servicesApi';
 import { serviceContext } from './serviceContext';
 import { ServiceTrend } from './ServiceTrend';
+import { ServiceHealthChart, type ServiceChartView } from './ServiceHealthChart';
 import { ServiceComponents } from './ServiceComponents';
 import { serviceEntriesQuery } from '../devices/api';
 import { assetReturnState, useAssetJump } from '../devices/AssetReturn';
@@ -422,6 +423,10 @@ const ServiceCells = memo(function ServiceCells({ service, range, trendWindow, m
           <span>{labels.p99} {p99}</span>
         </div>
         <div className="text-xs text-muted @[800px]:hidden">{labels.instances} {instances}</div>
+        {service.trend.length > 0 && <div className="mt-1 flex items-center gap-2 text-xs text-muted @[1000px]:hidden">
+          <span>{labels.errorRate}</span>
+          <ServiceTrend compact service={service} range={range} trendWindow={trendWindow} timeZone={timeZone} />
+        </div>}
         {dependencies && <div className="text-xs text-muted @[1000px]:hidden">{labels.dependencies} {dependencies}</div>}
       </Td>
       <Td className="text-center"><ServiceStatusButton key={serviceStatusKey(service)} labels={labels} service={service} range={range} metrics={metrics} timeZone={timeZone} /></Td>
@@ -562,7 +567,7 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const [params, setParams] = useSearchParams();
   const fixed = fixedRange(params.get('from'), params.get('to'));
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed, useContext(ServiceRangeEnd));
-  const [chartView, setChartView] = useState<'scatter' | 'treemap'>('scatter');
+  const [chartView, setChartView] = useState<ServiceChartView>('scatter');
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [pin, setPin] = useState<{ range: TimeRange; token: string }>();
   const snapshot = pin?.range.start === range.start && pin.range.end === range.end ? pin.token : undefined;
@@ -695,6 +700,16 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
   const toggleStatus = (status: ServiceStatusKey) => {
     setStatuses(statuses.length === 1 && statuses[0] === status ? [] : [status]);
   };
+  const openChartService = (key: string) => {
+    const target = rows.find(item => identityKey(item) === key);
+    if (!target) return;
+    if (target.node_id) {
+      const ctx = serviceContext(new URLSearchParams(params));
+      void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
+    } else {
+      update({ q: target.name });
+    }
+  };
   const scatterPoints: BubblePoint[] = useMemo(() => rows
     .filter(s => s.p99_seconds !== null && s.error_rate !== null)
     .map(s => {
@@ -711,13 +726,6 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
         detail: `P99 ${formatDuration(p99Ms)} · ${formatPercent(s.error_rate)} · ${rpsText}`,
       };
     }), [rows, t]);
-  const scatterLogX = useMemo(() => {
-    if (scatterPoints.length < 2) return false;
-    const xs = scatterPoints.map(p => p.x);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    return minX > 0 && maxX / minX >= 20;
-  }, [scatterPoints]);
   const namespaceNodes: HierarchyNode[] = useMemo(() => {
     if (!rows.length) return [];
     const grouped = new Map<string, ServiceSummary[]>();
@@ -902,87 +910,15 @@ function ServicesPage({ origin }: { origin: AssetOrigin }) {
             )}
           </div>}
 
-          {ready && (scatterPoints.length > 0 || namespaceNodes.length > 0) && (
-            <Panel className="px-4 py-3">
-              <InteractiveChartFrame
-                collapsible
-                defaultCollapsed={scatterPoints.length < 3 && (chartView === 'scatter' || namespaceNodes.length === 0)}
-                showTableToggle={false}
-                title={chartView === 'scatter' && scatterPoints.length > 0 ? t('services.stats.scatterTitle') : t('services.stats.namespaceHealth')}
-                extra={scatterPoints.length > 0 && namespaceNodes.length > 0 ? (
-                  <Segmented<'scatter' | 'treemap'>
-                    size="xs"
-                    label={t('services.stats.scatterTitle')}
-                    value={chartView}
-                    onChange={setChartView}
-                    options={[
-                      { value: 'scatter', label: t('services.stats.scatterTitle') },
-                      { value: 'treemap', label: t('services.stats.namespaceHealth') },
-                    ]}
-                  />
-                ) : undefined}
-              >
-                {chartView === 'treemap' || scatterPoints.length === 0 ? (
-                  <HierarchyTreemapChart
-                    sourceKey="services-page-namespace-health"
-                    ariaLabel={t('services.stats.namespaceHealth')}
-                    nodes={namespaceNodes}
-                    height={230}
-                    onNodeClick={key => {
-                      if (key.startsWith('ns:')) {
-                        const ns = key.slice(3);
-                        update({ namespace: ns === t('common.all') ? '' : ns });
-                        return;
-                      }
-                      const target = rows.find(item => identityKey(item) === key);
-                      if (!target) return;
-                      if (target.node_id) {
-                        const ctx = serviceContext(new URLSearchParams(params));
-                        void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
-                      } else {
-                        update({ q: target.name });
-                      }
-                    }}
-                  />
-                ) : (
-                  <QuadrantScatterChart
-                    sourceKey="services-page-scatter"
-                    ariaLabel={t('services.stats.scatterTitle')}
-                    points={scatterPoints}
-                    xName={t('services.stats.scatterP99')}
-                    yName={t('services.stats.scatterError')}
-                    xThreshold={500}
-                    yThreshold={1}
-                    xThresholdLabel="500ms"
-                    yThresholdLabel="1%"
-                    quadrantLabels={{
-                      topLeft: t('services.stats.quadrant.topLeft'),
-                      topRight: t('services.stats.quadrant.topRight'),
-                      bottomLeft: t('services.stats.quadrant.bottomLeft'),
-                      bottomRight: t('services.stats.quadrant.bottomRight'),
-                    }}
-                    quadrantTones={{
-                      topLeft: 'warn',
-                      topRight: 'bad',
-                      bottomLeft: 'ok',
-                      bottomRight: 'warn',
-                    }}
-                    xLog={scatterLogX}
-                    height={230}
-                    onPointClick={key => {
-                      const target = rows.find(item => identityKey(item) === key);
-                      if (!target) return;
-                      if (target.node_id) {
-                        const ctx = serviceContext(new URLSearchParams(params));
-                        void navigate(`/services/${target.node_id}${ctx.toString() ? `?${ctx}` : ''}`);
-                      } else {
-                        update({ q: target.name });
-                      }
-                    }}
-                  />
-                )}
-              </InteractiveChartFrame>
-            </Panel>
+          {ready && (
+            <ServiceHealthChart
+              chartView={chartView}
+              onViewChange={setChartView}
+              scatterPoints={scatterPoints}
+              namespaceNodes={namespaceNodes}
+              onNamespace={value => update({ namespace: value })}
+              onService={openChartService}
+            />
           )}
 
           {data.warnings.length > 0 && (

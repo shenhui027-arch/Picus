@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -47,6 +48,8 @@ type Module struct {
 	toolbox agent.Toolbox
 	pages   *pages.Service
 	metrics *telemetry.Module
+	// pageReads is the in-process, permission-checked router for console selections.
+	pageReads http.Handler
 	// proposals builds one reply's approval tools; nil leaves them out.
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
 	// siteNotes gives the section of the site notes for the system prompt; nil gives none.

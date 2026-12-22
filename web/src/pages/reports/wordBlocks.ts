@@ -1,10 +1,11 @@
 import { formatPercent } from '../../lib/format';
 import {
   formatPercentLiteral,
-  formatAbsDateTime,
+  formatExportInstant,
   formatMetricValue,
   formatRelativePercent,
-  formatSignedDelta,
+  formatChangeAmount,
+  formatScore,
 } from './format';
 import { createReportTranslator, prepareDocTimelineEvents, type ReportTable } from './reportDoc';
 import type {
@@ -75,7 +76,7 @@ export function formatTableBlockForWord(
 
     const numericCols = new Set<number>();
     columns.forEach((col, idx) => {
-      if (rows.some(row => typeof row[col.key] === 'number')) {
+      if (rows.some(row => typeof row[col.key] === 'number' || /^[-+−]?\d[\d.,]*(?:%| (?:ms|s|req\/s))?$/.test(String(row[col.key])))) {
         numericCols.add(idx);
       }
     });
@@ -107,7 +108,7 @@ export function formatTableBlockForWord(
           return { text: '—', color: INK_50 };
         }
         if ((col.key === 'at' || (isDisposal && col.key === 'finished_at')) && (typeof val === 'number' || typeof val === 'string')) {
-          return { text: formatAbsDateTime(val, tz) || '—' };
+          return { text: formatExportInstant(val, tz) || '—' };
         }
         if (typeof val === 'number') {
           const highlight = (col.key === 'p99_seconds' || col.key === 'error_rate') && (rowSevere || rowWarn);
@@ -200,12 +201,12 @@ export function formatTableBlockForWord(
         item.after.state === 'missing' || item.after.value === null || item.after.value === undefined
           ? '—'
           : formatMetricValue(item.after.value, item.after.unit, '—');
-      const missingDelta = item.state === 'missing' || item.delta === undefined;
-      const deltaText = missingDelta
-        ? tr('blocks.unknown')
-        : item.change !== undefined
-          ? `${formatRelativePercent(item.change)} (${formatSignedDelta(item.delta!, item.after.unit || item.before.unit)})`
-          : formatSignedDelta(item.delta!, item.after.unit || item.before.unit);
+      const missingDelta = item.state === 'missing' || !Number.isFinite(item.delta) ||
+        item.before.state === 'missing' || item.after.state === 'missing';
+      const amount = missingDelta ? tr('blocks.unknown')
+        : formatChangeAmount(item.delta!, item.after.unit || item.before.unit, tr('kpiCompare.ppUnit'));
+      const deltaText = !missingDelta && Number.isFinite(item.change)
+        ? formatRelativePercent(item.change!) + ' (' + amount + ')' : amount;
       return [
         { text: label },
         { text: beforeText, color: INK_70 },
@@ -311,7 +312,7 @@ export function buildBlockElements(
         if (seg.durationMs !== null) {
           return { text: formatPhaseDuration(seg.durationMs, t.isEn), bold: true, color: INK_100 };
         }
-        return { text: seg.firstAt !== null ? formatAbsDateTime(seg.firstAt, tz) || '—' : tr('pages.postmortem.phaseMissing'), color: INK_70 };
+        return { text: seg.firstAt !== null ? formatExportInstant(seg.firstAt, tz) || '—' : tr('pages.postmortem.phaseMissing'), color: INK_70 };
       });
       out.push(
         buildStyledTable(docx, {
@@ -327,7 +328,7 @@ export function buildBlockElements(
           const phaseTag = isPostmortemPhase(ev.phase) ? `[${tr(`pages.postmortem.phases.${ev.phase}`)}] ` : '';
           const sourceText = tr(resolveEventSourceKey(ev.source));
           return [
-            { text: formatAbsDateTime(ev.at, tz) || '—', color: INK_70 },
+            { text: formatExportInstant(ev.at, tz) || '—', color: INK_70 },
             { text: `${phaseTag}${eventText}`, color: INK_100 },
             { text: sourceText, color: INK_70 },
           ];
@@ -517,7 +518,7 @@ export function buildBlockElements(
       const kind = item.kind === 'read_only' || item.kind === 'approval' ? item.kind : 'manual';
       out.push(
         new docx.Paragraph({
-          spacing: { before: 20, after: item.command ? 20 : 50 },
+          spacing: { before: 20, after: 50 },
           children: [
             new docx.TextRun({
               text: `[${tr(`actions.kind.${kind}`)}] `,
@@ -529,15 +530,6 @@ export function buildBlockElements(
           ],
         }),
       );
-      if (item.command) {
-        out.push(
-          new docx.Paragraph({
-            indent: { left: 280 },
-            spacing: { before: 0, after: 60 },
-            children: [new docx.TextRun({ text: item.command, font: MONO_FONT, size: 17, color: INK_70 })],
-          }),
-        );
-      }
     }
     out.push(
       new docx.Paragraph({
@@ -550,7 +542,7 @@ export function buildBlockElements(
 
   if (block.type === 'scorecard') {
     const sc = data as ScorecardBlockData;
-    const scoreText = typeof sc.score === 'number' && !Number.isNaN(sc.score) ? `${Math.round(sc.score)} / 100` : tr('scorecard.insufficient');
+    const scoreText = formatScore(sc.score, tr('scorecard.insufficient'));
     out.push(
       new docx.Paragraph({
         spacing: { before: 20, after: 60 },
@@ -620,7 +612,7 @@ export function buildBlockElements(
     }
     for (const entry of lines) {
       const prefix = [
-        entry.at !== undefined ? formatAbsDateTime(entry.at, tz) : '',
+        entry.at !== undefined ? formatExportInstant(entry.at, tz) : '',
         entry.level ? (lookup(`table.values.${entry.level.toLowerCase()}`) ?? entry.level) : '',
         entry.service || entry.host || '',
       ]

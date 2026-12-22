@@ -559,7 +559,13 @@
       "moved": "↕{{count}} moved"
     },
     "emptyFiltered": "No blocks match this change filter",
-    "unchangedParagraphs": "Unchanged paragraphs ({{count}})"
+    "unchangedParagraphs": "Unchanged paragraphs ({{count}})",
+    "layoutChange": "Layout",
+    "chartChange": "Chart type",
+    "seriesChange": "Series",
+    "rangeChange": "Time range",
+    "tableOrder": "Row order",
+    "layoutOnly": "Only the presentation changed. The data is unchanged."
   },
   "subscription": {
     "subscribe": "Subscribe",
@@ -602,6 +608,11 @@
     "htmlDark": "Download offline HTML (Dark console)",
     "htmlDarkHint": "Script-free single file keeping dark workbench theme",
     "word": "Word document",
+    "partialData": "Partial sample coverage",
+    "affected": "Incomplete blocks · {{count}}",
+    "changed": "Report data or access changed. Review the preview again.",
+    "pptxHint": "Download editable slides. Complex charts are included as static images.",
+    "pptxDone": "PPTX created · {{native}} native charts · {{drawings}} editable diagrams · {{images}} snapshots",
     "wordHint": "Editable .docx with TOC, figures, and page numbers",
     "panelTip": "Tip: Use the download menu on any panel to copy a 2x PNG straight into PowerPoint.",
     "panelMenu": "Export panel",
@@ -644,7 +655,13 @@
     "versionLabel": "Version",
     "exportedAtLabel": "Exported at",
     "timezoneLabel": "Timezone",
-    "loadFailed": "Could not load export snapshot"
+    "loadFailed": "Could not load export snapshot",
+    "staticFigure": "Static figure with tabulated data",
+    "tableFallback": "Figure shown as a table",
+    "omitted": "Omitted from export",
+    "imageMissing": "Image unavailable. Caption and available data retained.",
+    "queryOmitted": "Query text is excluded from exports.",
+    "partial": "Only content you can access is included."
   },
   "share": {
     "title": "Visibility & Sharing",
@@ -823,6 +840,7 @@
       "brief_month_actions": "Postmortem actions",
       "get_service_overview": "Service overview",
       "query_promql": "Metric query",
+      "query_apm": "Application performance query",
       "query_traces": "Trace query",
       "search_traces": "Trace search",
       "get_trace": "Trace detail",
@@ -844,6 +862,7 @@
       "query_kube": "Kubernetes query",
       "get_restarts": "Restart events",
       "get_host_security": "Host security",
+      "security": "Security check",
       "get_rca_candidates": "RCA candidates",
       "propose_action": "Action proposal",
       "get_action_status": "Action status",
@@ -858,10 +877,13 @@
       "alert": "Alert record",
       "change": "Change record",
       "tcp_info": "TCP probe",
+      "get_tcp_info": "TCP probe",
       "disk_usage": "Disk usage",
+      "get_disk_usage": "Disk usage",
       "postmortem": "Incident postmortem",
       "postmortem_actions": "Postmortem actions",
-      "postmortem_disposal": "Postmortem response record"
+      "postmortem_disposal": "Postmortem response record",
+      "health": "Infrastructure health"
     },
     "counts": {
       "series_one": "{{value}} metric series",
@@ -1479,7 +1501,7 @@
     "figure": {
       "prefix": "Figure {{number}}",
       "sourcePrefix": "Source: {{source}}",
-      "appendixRef": "Query in Appendix {{id}}",
+      "appendixRef": "Source in Appendix {{id}}",
       "timezoneNote": "Time in {{tz}}",
       "stepNote": "Step {{step}}",
       "defaultCaption": "Observed metric trend",
@@ -1489,7 +1511,8 @@
       "zeroCaption": "{{name}} stayed at 0",
       "topCategoryCaption": "{{name}} led at {{value}}",
       "gaugeCaption": "Current utilization at {{value}}",
-      "topologyCaption": "Impact topology spans {{count}} nodes"
+      "topologyCaption": "Impact topology spans {{count}} nodes",
+      "observedCaption": "{{name}} · Incomplete coverage. Highest observed value {{value}} (n = {{count}})"
     },
     "table": {
       "prefix": "Table {{number}}",
@@ -1662,7 +1685,46 @@
     "noteThreshold": "Threshold {{value}}",
     "noteTopCategory": "{{name}} led at {{value}} ({{count}} total)",
     "noteTopologySummary": "{{nodes}} nodes, {{edges}} links",
-    "noteAbnormalNodes": "Abnormal nodes: {{nodes}}"
+    "noteAbnormalNodes": "Abnormal nodes: {{nodes}}",
+    "figureSnapshot": "Chart snapshot",
+    "figureUnavailable": "Figure unavailable. See the saved report.",
+    "choose": "Slide template",
+    "auto": "Auto",
+    "atlas": "Briefing",
+    "signal": "Investigation",
+    "review": "Review",
+    "pulse": "Performance",
+    "folio": "Monthly review",
+    "spanAxis": "Offset from start (ms)",
+    "windowLast": "Last sample",
+    "windowHigh": "Peak",
+    "windowFirst": "First sample",
+    "highestCategory": "Maximum",
+    "lowestCategory": "Minimum",
+    "stackLeader": "{{name}} had the largest total at {{value}} across {{count}} groups",
+    "stackCaption": "{{name}} had the largest total at {{value}}",
+    "topologyLegendCenter": "Focus",
+    "highestTotal": "Highest group total",
+    "lowestTotal": "Lowest group total",
+    "relations": {
+      "calls": "calls",
+      "reads": "reads",
+      "writes": "writes",
+      "talks_to": "connects to",
+      "runs_on": "runs on"
+    },
+    "topologyFrom": "From node",
+    "topologyRelation": "Relation",
+    "topologyTo": "To node",
+    "topologyRelationStatus": "Relation status",
+    "topologyDirectory": "Nodes and relationships",
+    "flowDirectory": "Flow details",
+    "eventSpan": "Time between first and last entries: {{value}}",
+    "eventRecord": "Event",
+    "eventElapsed": "Elapsed since first entry",
+    "tiedReadings": "{{count}} tied readings",
+    "tiedGroups": "{{count}} tied groups",
+    "plottedTotal": "Total shown"
   },
   "fillCharts": {
     "button": "Fill in metric charts",

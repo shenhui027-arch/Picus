@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import type { Edge, EdgeProps } from '@xyflow/react';
 import { Pin } from 'lucide-react';
+import type { EdgeSelection } from './edgeSelection';
 import type { MapStatus } from './api';
 import {
   buildFlowEdgeGeometry,
@@ -35,6 +36,7 @@ export function fitPill(choices: string[], span: number): { text: string; width:
 }
 
 export type FlowEdgeData = {
+  target?: ReturnType<NonNullable<EdgeSelection>>;
   points: { x: number; y: number }[];
   style: FlowEdgeStyle;
   tone?: FlowEdgeTone;
@@ -63,6 +65,7 @@ export type FlowEdgeData = {
 export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdgeData, 'flow'>>) {
   if (!data) return null;
 
+  const picked = data.target?.['aria-pressed'];
   const isHollow = data.style === 'tcp';
   const pillStroke =
     data.status === 'bad'
@@ -81,8 +84,8 @@ export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdge
     const pillH = 16;
 
     return (
-      <g data-edge-stub="true">
-        <path d={line} fill="none" stroke="transparent" strokeWidth={14} className="pointer-events-stroke" />
+      <g {...data.target} data-edge-stub="true">
+        <path d={line} fill="none" stroke={picked ? 'var(--color-accent-fg)' : 'transparent'} strokeOpacity={0.24} strokeWidth={14} className="pointer-events-stroke" />
         <path d={line} className="flow-edge-path" style={{ strokeWidth: data.strokeWidth }} />
         {arrow && <path d={arrow} className={isHollow ? 'flow-edge-arrow-hollow' : 'flow-edge-arrow'} />}
         <g transform={`translate(${data.stub.labelAnchor.x},${data.stub.labelAnchor.y})`}>
@@ -123,8 +126,8 @@ export const FlowEdge = memo(function FlowEdge({ data }: EdgeProps<Edge<FlowEdge
   const showDot = !pillText && data.status !== 'ok' && Boolean(data.errorLabel);
 
   return (
-    <g>
-      <path d={line} fill="none" stroke="transparent" strokeWidth={14} className="pointer-events-stroke" />
+    <g {...data.target}>
+      <path d={line} fill="none" stroke={picked ? 'var(--color-accent-fg)' : 'transparent'} strokeOpacity={0.24} strokeWidth={14} className="pointer-events-stroke" />
       <path d={line} className="flow-edge-path" style={{ strokeWidth: data.strokeWidth }} />
       {data.onPath && (
         <>

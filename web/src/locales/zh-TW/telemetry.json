@@ -462,6 +462,8 @@
       "failedInSample_one": "樣本中 {{count}} 條有失敗",
       "failedInSample_other": "樣本中 {{count}} 條有失敗",
       "slowestInSample": "樣本最慢",
+      "pickSlowest": "選中這條慢請求 · {{trace}}",
+      "pickPoint": "Shift + 點選選取 · 點選檢視詳情",
       "logScale": "對數刻度",
       "window": "第 {{from, number}}–{{to, number}}",
       "p95": "P95",

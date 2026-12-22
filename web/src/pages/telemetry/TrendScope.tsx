@@ -17,7 +17,7 @@ export function TrendScope({ title, nodeId, children }: { title: string; nodeId?
 }
 
 export function useTrendBrush(metric: string, name: string, points: Point[], format: (v: number) => string,
-  failures?: Point[]): EChartProps['timeSelection'] {
+  failures?: Point[], unit?: string, sampleScale = 1): EChartProps['timeSelection'] {
   const scope = useContext(Context);
   const { t } = useTranslation('telemetry');
   const zone = useTimezone();
@@ -46,7 +46,14 @@ export function useTrendBrush(metric: string, name: string, points: Point[], for
         summarizeTrend(points, from, to, format, t),
         failures && `${t('traffic.failures')} · ${summarizeTrend(failures, from, to, v => formatUnit(v, 'rps'), t)}`,
       ].filter(Boolean).join('\n');
-      pick.select({ key, range, label, detail }, append);
+      const samples = (values: Point[], series: string, scale = 1, sampleUnit?: string) => values
+        .filter(([at]) => at >= from && at <= to)
+        .map(([at, value]) => ({ at, value: value == null ? null : value * scale, series, unit: sampleUnit }));
+      pick.select({
+        key, range, label, detail, axis: 'time', timezone: zone,
+        filters: nodeId == null ? undefined : { node_id: String(nodeId) },
+        unit, samples: [...samples(points, metric, sampleScale), ...samples(failures ?? [], 'failures', 1, 'rps')],
+      }, append);
     },
   };
 }

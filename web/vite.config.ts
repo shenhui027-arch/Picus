@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -7,6 +8,8 @@ import { chartPalettes } from './scripts/chartPalette.ts';
 // In development the console runs on its own port and forwards API calls to the server.
 export default defineConfig({
   define: { __PICUS_CHART_PALETTES__: JSON.stringify(chartPalettes()) },
+  // See the pinned pptxgenjs override in pnpm-workspace.yaml.
+  resolve: { alias: [{ find: /^jszip$/, replacement: fileURLToPath(new URL('./src/pages/reports/pptxZip.ts', import.meta.url)) }] },
   plugins: [
     react(),
     tailwindcss(),
@@ -45,6 +48,7 @@ export default defineConfig({
   },
   server: { port: 5290, proxy: { '/api': { target: 'http://127.0.0.1:8080', ws: true } } },
   test: {
+    server: { deps: { inline: ['pptxgenjs'] } },
     maxWorkers: 4,
     testTimeout: 15000,
   },

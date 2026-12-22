@@ -1,3 +1,6 @@
+import { ReportRevisions, stripReportProposal } from './ReportRevision';
+import { SurfaceHost } from '../../genui/host';
+import { consoleViews } from '../../app/genui/views';
 import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, Quote, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -8,10 +11,12 @@ import { Button, CopyButton, Expand, Tooltip, toast } from '../../ui';
 import { useConversationFeedback } from '../feedback/api';
 import { ReplyFeedback } from '../feedback/FeedbackButtons';
 import { byMessage, type Feedback } from '../feedback/state';
-import { followupKey, type FollowupRef, type FollowupSelection } from './a2ui/followup';
-import { A2uiReplyContext, type A2uiReply } from './a2ui/context';
-import { parseAction } from './a2ui/format';
-import { isShowUi, ShownUi } from './a2ui/ShownUi';
+import type { ReportSelectionRef, SelectionRef } from '../../genui/selection';
+import { LinkedSession } from '../../genui/linkedSession';
+import { followupKey, type FollowupSelection } from '../../genui/followup';
+import { A2uiReplyContext, type A2uiReply } from '../../genui/context';
+import { parseAction } from '../../genui/format';
+import { isShowUi, ShownUi } from '../../genui/ShownUi';
 import type { Compaction } from './api';
 import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
@@ -92,8 +97,25 @@ function ActionBubble({ content }: { content: string }) {
   );
 }
 
-function SelectionSource({ source, timezone }: { source: FollowupRef; timezone?: string }) {
+function SelectionSource({ source, timezone }: { source: SelectionRef; timezone?: string }) {
   const { t } = useTranslation('assistant');
+  if (source.kind === 'report') {
+    const { id, version, key } = source.report;
+    return <a className="max-w-full truncate text-xs leading-5 text-accent-fg hover:underline"
+      href={'/reports/' + id + '/v/' + version + '?block=' + encodeURIComponent(key)}>
+      {t('followup.report', { id, version })} · {key}
+      {source.from_ms != null && source.to_ms != null ? ' · ' + formatClock(source.from_ms, timezone, true) + ' – ' + formatClock(source.to_ms, timezone, true)
+        : source.rows?.length ? ' · ' + t('followup.rowCount', { count: source.rows.length }) : ''}
+    </a>;
+  }
+  if (source.kind === 'page') {
+    const { label, scope, captured_ms } = source.page;
+    return (
+      <Tooltip content={[scope, formatClock(captured_ms, timezone, true)].join(' · ')}>
+        <span tabIndex={0} className="max-w-full truncate text-end text-xs leading-5 text-muted">{t('followup.page')} · {label}</span>
+      </Tooltip>
+    );
+  }
   const rows = source.rows?.map(row => row + 1);
   const range = source.from_ms != null && source.to_ms != null
     ? t('subject.range', { from: formatClock(source.from_ms, timezone, true), to: formatClock(source.to_ms, timezone, true) })
@@ -160,7 +182,7 @@ const UserMessage = memo(function UserMessage({ message, timezone, onSelect }: {
     <div className="assistant-user">
       {sources.length > 0 && (
         <div className="flex max-h-24 max-w-[85%] flex-col items-end overflow-y-auto overscroll-contain [scrollbar-width:thin] [&>span]:shrink-0">
-          {sources.map(source => <SelectionSource key={followupKey(source)} source={source} timezone={timezone} />)}
+          {sources.map((source, i) => <SelectionSource key={source.kind === 'page' || source.kind === 'report' ? source.kind + i : followupKey(source)} source={source} timezone={timezone} />)}
         </div>
       )}
       {isAction ? (
@@ -229,7 +251,7 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message: original, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, reportRefs, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
@@ -245,10 +267,20 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   conversationByRef: Map<string, Step>;
   onConvertMessage?: (messageId: number) => void;
   previousUserPrompt?: string;
+  reportRefs?: ReportSelectionRef[];
   onReusePrompt?: (prompt: string) => void;
 }) {
   const { t } = useTranslation('assistant');
 
+  // Text can arrive either as the final answer or in model steps. Keep edit data out of both reading paths.
+  const message = useMemo(() => {
+    const content = stripReportProposal(original.content);
+    const hasEdit = original.steps?.some(step => step.kind === 'model' && step.text?.includes('```picus-edit'));
+    if (!hasEdit && content === original.content) return original;
+    const steps = hasEdit ? original.steps?.map(step => step.kind === 'model' && step.text
+      ? { ...step, text: stripReportProposal(step.text) } : step) : original.steps;
+    return { ...original, content, steps };
+  }, [original]);
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
   const ui = useMemo<A2uiReply>(() => {
     const reply = { viewId: message.id, onAction: historical || live ? undefined : onUiAction, timezone, historical };
@@ -259,7 +291,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
   const hasPublishBanner = Boolean((live && livePageState) || message.page_fallback || publishFailure);
-  const hasContent = message.content.trim() !== '' || pages.length > 0 || Boolean(message.question) || message.steps?.some(isShowUi) === true;
+  const hasContent = message.content.trim() !== '' || Boolean(reportRefs?.length && original.content.trim())
+    || pages.length > 0 || Boolean(message.question) || message.steps?.some(isShowUi) === true;
   const isEmptyFinished = !live && message.status === 'complete' && !hasContent;
   const reuse = isEmptyFinished && previousUserPrompt && onReusePrompt ? () => onReusePrompt(previousUserPrompt) : undefined;
 
@@ -277,7 +310,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
         ) : (
           message.content !== '' && message.status !== 'streaming' && <div data-message-body><MarkdownBlocks body={message.content} /></div>
         )}
-        <ShownUi steps={message.steps} live={live} />
+        <SurfaceHost.Provider value={consoleViews}><ShownUi steps={message.steps} live={live} /></SurfaceHost.Provider>
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}
@@ -299,6 +332,8 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
             )}
           </div>
         )}
+        {message.status === 'complete' && original.content.trim() && !!reportRefs?.length &&
+          <ReportRevisions refs={reportRefs} reply={original.content} />}
         {pages.length > 0 && <PageArtifactList pages={pages} />}
         {notices.map((notice, index) => (
           <p key={index} className="ui-reveal m-0 text-xs text-dim">
@@ -430,8 +465,8 @@ export function MessageList({
   }, [messages]);
   // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
-  const shownMessages = messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id)));
   return (
+    <LinkedSession scope={conversationId}>
     <div className="assistant-stream">
       {earlier && (
         <div className="flex flex-col items-center gap-1">
@@ -446,18 +481,13 @@ export function MessageList({
         ?.filter(c => messages.length > 0 && messages[0].message.id > c.upto_message_id)
         .slice(-1)
         .map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
-      {shownMessages.map(({ message, key }, index) => {
+      {messages.map(({ message, key }, index) => {
+        if (message.role === 'user' && answers.has(message.id)) return null;
         const select = conversationId && message.id !== liveId && message.status === 'complete'
           && Number.isSafeInteger(message.id) && message.id > 0 ? onSelect : undefined;
-        let previousUserPrompt: string | undefined;
-        if (message.role === 'assistant') {
-          for (let i = index - 1; i >= 0; i -= 1) {
-            if (shownMessages[i].message.role === 'user') {
-              previousUserPrompt = shownMessages[i].message.content;
-              break;
-            }
-          }
-        }
+        // A later platform notice or the reply to a hidden choice must not inherit a previous report edit.
+        const previous = messages[index - 1]?.message;
+        const question = previous?.role === 'user' && !answers.has(previous.id) ? previous : undefined;
         return (
           <Fragment key={key ?? message.id}>
             <div data-message-id={message.id} className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
@@ -482,7 +512,8 @@ export function MessageList({
                   feedback={feedbackOf.get(message.id) ?? null}
                   conversationByRef={conversationByRef}
                   onConvertMessage={onConvertMessage}
-                  previousUserPrompt={previousUserPrompt}
+                  reportRefs={question?.selections?.filter(item => item.kind === 'report')}
+                  previousUserPrompt={question?.content}
                   onReusePrompt={onReusePrompt}
                 />
               )}
@@ -492,5 +523,6 @@ export function MessageList({
         );
       })}
     </div>
+    </LinkedSession>
   );
 }

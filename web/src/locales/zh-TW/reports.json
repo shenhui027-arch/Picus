@@ -554,7 +554,13 @@
       "moved": "↕{{count}} 移動"
     },
     "emptyFiltered": "當前篩選條件下沒有對應的變更積木塊",
-    "unchangedParagraphs": "{{count}} 段內容未變"
+    "unchangedParagraphs": "{{count}} 段內容未變",
+    "layoutChange": "版式調整",
+    "chartChange": "圖表類型",
+    "seriesChange": "系列變化",
+    "rangeChange": "時段變化",
+    "tableOrder": "行順序",
+    "layoutOnly": "僅調整顯示方式，資料未改變"
   },
   "subscription": {
     "subscribe": "訂閱",
@@ -597,6 +603,11 @@
     "htmlDark": "下載離線 HTML（暗色控制台版）",
     "htmlDarkHint": "無指令碼單檔案，保留暗色工作台主題",
     "word": "Word 文件",
+    "partialData": "部分時段缺少樣本",
+    "affected": "{{count}} 個區塊資料不完整",
+    "changed": "報告內容或權限已變化，請重新核對預覽。",
+    "pptxHint": "下載可編輯的簡報，複雜圖表保留為靜態圖。",
+    "pptxDone": "PPTX 已生成 · 原生圖表 {{native}} · 可編輯圖形 {{drawings}} · 靜態圖 {{images}}",
     "wordHint": "可編輯 .docx 文件，含目錄、圖表與頁碼",
     "panelTip": "提示：每個面板右上角下載按鈕可單獨複製 2x 高畫質圖直接貼上進 PPT。",
     "panelMenu": "匯出該面板",
@@ -639,7 +650,13 @@
     "versionLabel": "版本",
     "exportedAtLabel": "匯出時間",
     "timezoneLabel": "時區",
-    "loadFailed": "匯出資料讀取失敗"
+    "loadFailed": "匯出資料讀取失敗",
+    "staticFigure": "靜態圖，明細見表格",
+    "tableFallback": "圖形已簡化為表格",
+    "omitted": "未匯出",
+    "imageMissing": "影像生成失敗，已保留圖注和可用資料",
+    "queryOmitted": "匯出檔案不包含查詢原文",
+    "partial": "僅包含有權檢視的內容"
   },
   "share": {
     "title": "可見範圍與分享",
@@ -818,6 +835,7 @@
       "brief_month_actions": "復盤改進措施",
       "get_service_overview": "服務健康概覽",
       "query_promql": "指標查詢",
+      "query_apm": "應用效能查詢",
       "query_traces": "鏈路檢索",
       "search_traces": "鏈路檢索",
       "get_trace": "呼叫鏈詳情",
@@ -839,6 +857,7 @@
       "query_kube": "Kubernetes 查詢",
       "get_restarts": "重啟記錄",
       "get_host_security": "主機安全",
+      "security": "安全檢查",
       "get_rca_candidates": "根因候選",
       "propose_action": "處置建議",
       "get_action_status": "處置狀態",
@@ -853,10 +872,13 @@
       "alert": "告警記錄",
       "change": "變更記錄",
       "tcp_info": "TCP 探測",
+      "get_tcp_info": "TCP 探測",
       "disk_usage": "磁碟佔用",
+      "get_disk_usage": "磁碟佔用",
       "postmortem": "事件復盤",
       "postmortem_actions": "復盤改進措施",
-      "postmortem_disposal": "復盤處置記錄"
+      "postmortem_disposal": "復盤處置記錄",
+      "health": "基礎設施健康度"
     },
     "counts": {
       "series": "{{value}} 條指標序列",
@@ -1462,7 +1484,7 @@
     "figure": {
       "prefix": "圖 {{number}}",
       "sourcePrefix": "來源：{{source}}",
-      "appendixRef": "查詢見附錄 {{id}}",
+      "appendixRef": "來源見附錄 {{id}}",
       "timezoneNote": "時間為 {{tz}}",
       "stepNote": "步長 {{step}}",
       "defaultCaption": "關鍵指標變化趨勢",
@@ -1472,7 +1494,8 @@
       "zeroCaption": "{{name}} 全程為 0",
       "topCategoryCaption": "{{name}} 最高（{{value}}）",
       "gaugeCaption": "當前水位 {{value}}",
-      "topologyCaption": "影響拓撲涉及 {{count}} 個節點"
+      "topologyCaption": "影響拓撲涉及 {{count}} 個節點",
+      "observedCaption": "{{name}} 取樣不完整，{{count}} 個可用樣本中最高為 {{value}}"
     },
     "table": {
       "prefix": "表 {{number}}",
@@ -1645,7 +1668,46 @@
     "noteThreshold": "閾值 {{value}}",
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 項",
     "noteTopologySummary": "涉及 {{nodes}} 個節點、{{edges}} 條呼叫關係",
-    "noteAbnormalNodes": "異常節點：{{nodes}}"
+    "noteAbnormalNodes": "異常節點：{{nodes}}",
+    "figureSnapshot": "圖形快照",
+    "figureUnavailable": "圖形無法匯出，詳見固定版本報告",
+    "choose": "演示模板",
+    "auto": "自動",
+    "atlas": "維運簡報",
+    "signal": "故障調查",
+    "review": "復盤紀要",
+    "pulse": "效能透視",
+    "folio": "運營月報",
+    "spanAxis": "相對起點（毫秒）",
+    "windowLast": "末次取樣",
+    "windowHigh": "窗內峰值",
+    "windowFirst": "首次取樣",
+    "highestCategory": "最高值",
+    "lowestCategory": "最低值",
+    "stackLeader": "{{name}}合計最高（{{value}}），共 {{count}} 組",
+    "stackCaption": "{{name}}合計最高（{{value}}）",
+    "topologyLegendCenter": "中心物件",
+    "highestTotal": "合計最高",
+    "lowestTotal": "合計最低",
+    "relations": {
+      "calls": "呼叫",
+      "reads": "讀取",
+      "writes": "寫入",
+      "talks_to": "連線",
+      "runs_on": "部署於"
+    },
+    "topologyFrom": "起點節點",
+    "topologyRelation": "關係",
+    "topologyTo": "終點節點",
+    "topologyRelationStatus": "關係狀態",
+    "topologyDirectory": "節點與關係明細",
+    "flowDirectory": "流向明細",
+    "eventSpan": "首末記錄相隔 {{value}}",
+    "eventRecord": "事件記錄",
+    "eventElapsed": "距首條記錄",
+    "tiedReadings": "{{count}} 項並列",
+    "tiedGroups": "{{count}} 組並列",
+    "plottedTotal": "圖中合計"
   },
   "fillCharts": {
     "button": "補全指標圖",

@@ -5,18 +5,21 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
 import { ApiError } from '../../lib/api';
-import { assistantDock, type DockPrompt, type PageSubject, type TrendAttachment } from '../../lib/assistantDock';
+import { assistantDock, type DockPrompt, type PageSubject } from '../../lib/assistantDock';
 import { useIsAdmin } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
-import { editSelections, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { exceedsSelectionBudget, maxFollowups, type SelectionRef } from '../../genui/selection';
+import { editSelections, type FollowupRef, type FollowupSelection } from '../../genui/followup';
 import { Composer, type ComposerSettings } from './Composer';
 import { ContextPanel } from './ContextPanel';
 import { ConvertReportDialog } from './ConvertReportDialog';
+import { changeSources, mergeTrends, restoreDraft, trendRefs, type ComposerDraft } from './draft';
 import { MessageList, type ShownMessage } from './MessageList';
+import { PageAnalysis, usePageAnalysis } from './PageAnalysis';
 import { unusedSteers } from './activity';
-import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
+import { conversationKey, conversationQuery, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -85,36 +88,7 @@ interface LiveState {
 interface Pending {
   key: string;
   text: string;
-  selections?: FollowupRef[];
-}
-
-interface ComposerDraft {
-  text: string;
-  selections?: FollowupSelection[];
-  trends?: TrendAttachment[];
-  overflow?: boolean;
-  undo?: Pick<ComposerDraft, 'selections' | 'trends'>;
-  template?: PageTemplate | null;
-}
-
-// Keep one reversible edit per draft. Never capture the prompt, tool actions or send state.
-function changeSources(current: ComposerDraft, selections?: FollowupSelection[], trends?: TrendAttachment[]): ComposerDraft {
-  if (current.selections === selections && current.trends === trends) return current;
-  return { ...current, selections, trends, overflow: false, undo: { selections: current.selections, trends: current.trends } };
-}
-
-function attachTrends(current: ComposerDraft, items: TrendAttachment[]): ComposerDraft {
-  const unique = new Map(current.trends?.map(item => [item.key, item]));
-  for (const item of items) unique.set(item.key, item);
-  const room = maxFollowups - (current.selections?.length ?? 0);
-  const trends = [...unique.values()].slice(0, room);
-  return { ...current, trends: trends.length ? trends : undefined, overflow: unique.size > room };
-}
-
-// Check exactly what the user will send, including separators. Never trim a selected point.
-function trendMessage(draft: string, trends: TrendAttachment[]) {
-  const content = [draft.trim(), ...trends.map(item => [item.label, item.detail].filter(Boolean).join(' · '))].join('\n\n');
-  return { content, tooLarge: [...content].length > 8000 };
+  selections?: SelectionRef[];
 }
 
 const retryable = new Set(['failed', 'stopped', 'limit']);
@@ -195,13 +169,15 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
 
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
-  const { text: draft, selections, trends, overflow, undo, template: selectedTemplate } = drafts.get(id) ?? { text: '' };
-  const trendDraft = useMemo(() => trends && trendMessage(draft, trends), [draft, trends]);
+  const currentDraft = drafts.get(id);
+  const { text: draft, selections, trends, overflow, undo, template: selectedTemplate } = currentDraft ?? { text: '' };
+  const pageRefs = useMemo(() => trends && trendRefs(trends), [trends]);
+  const tooLarge = useMemo(() => pageRefs && exceedsSelectionBudget(pageRefs), [pageRefs]);
   const updateDraft = useCallback((change: (current: ComposerDraft) => ComposerDraft, target = id) => {
     setDrafts(previous => {
       const next = new Map(previous);
       const value = change(previous.get(target) ?? { text: '' });
-      if (value.text || value.selections?.length || value.trends?.length || value.undo || value.template) next.set(target, value);
+      if (value.text || value.selections?.length || value.trends?.length || value.undo || value.template || value.overflow) next.set(target, value);
       else next.delete(target);
       return next;
     });
@@ -255,11 +231,14 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     setSendError(null);
     inputRef.current?.focus({ preventScroll: true });
   };
+  const undoSources = () => {
+    updateDraft(current => current.undo ? { ...current, ...current.undo, undo: undefined, overflow: false } : current);
+    setSendError(null);
+    inputRef.current?.focus({ preventScroll: true });
+  };
   // Counts sends; a send whose number is no longer the current one has lost the view (the reader moved on,
   // or sent again) and must not touch what is on screen.
   const opRef = useRef(0);
-  // The text of a first message whose conversation the reader left before it existed: back in the input of the next blank conversation.
-  const strandedRef = useRef('');
   const targetRef = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -315,11 +294,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       setSendError(null);
       setNoModel(false);
     }
-    if (id === undefined && strandedRef.current) {
-      const text = strandedRef.current;
-      strandedRef.current = '';
-      setDraft(current => (current === '' ? text : current));
-    }
     follow.toBottom(false);
     anchorRef.current = null;
     setLoadingEarlier(false);
@@ -333,29 +307,6 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     },
     [],
   );
-  // A quick question lands in the input for the reader to send or change; the same one is not placed twice.
-  const placedRef = useRef(0);
-  useEffect(() => {
-    if (!prompt || prompt.seq === placedRef.current) return;
-    placedRef.current = prompt.seq;
-    if ('trends' in prompt) {
-      const items = assistantDock.takeTrends(prompt, id);
-      if (!items) return;
-      updateDraft(current => {
-        const next = attachTrends(current, items);
-        return { ...changeSources(current, next.selections, next.trends), overflow: next.overflow };
-      });
-    } else {
-      updateDraft(current => ({ ...current, text: prompt.text, undo: undefined, selections: undefined, trends: undefined, overflow: false }));
-    }
-    setSendError(null);
-    const element = inputRef.current;
-    if (!element) return;
-    element.focus({ preventScroll: true });
-    // After the draft has rendered, put the caret at its end.
-    requestAnimationFrame(() => element.setSelectionRange(element.value.length, element.value.length));
-  }, [prompt, inputRef, id, updateDraft]);
-
   const enabled = (models.data?.items ?? []).filter(model => model.enabled);
   const defaultId = models.data?.defaults.chat ?? null;
   const conversationModel = detail.data?.conversation.model_id ?? null;
@@ -363,15 +314,48 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // A level is only sent to a model that offers it.
   const reasoning = model?.reasoning && reasoningPick !== '' && model.reasoning_levels.includes(reasoningPick) ? reasoningPick : '';
   const missing = noModel || (models.data !== undefined && enabled.length === 0);
+  const canReceive = !working && !missing && !!model && (id === undefined || (!detail.isError && detail.data?.conversation.id === Number(id)));
+
+  // Acknowledge after React committed the exact batch, never in a state updater or before the drawer rendered.
+  const placedRef = useRef(0);
+  useEffect(() => {
+    if (!prompt) return;
+    if ('trends' in prompt && prompt.trends.every(item => trends?.includes(item))) {
+      assistantDock.finishTrends(prompt, id, true);
+      return;
+    }
+    if (prompt.seq === placedRef.current) return;
+    if ('trends' in prompt) {
+      if (!canReceive) return;
+      const merged = mergeTrends(currentDraft ?? { text: '' }, prompt.trends);
+      if (typeof merged === 'string') {
+        assistantDock.finishTrends(prompt, id, false);
+        setSendError(merged === 'large' ? t('errors.selection_too_large') : t('followup.limit', { count: maxFollowups }));
+        return;
+      }
+      updateDraft(current => changeSources(current, current.selections, merged));
+    } else {
+      updateDraft(current => ({ ...current, text: prompt.text }));
+    }
+    placedRef.current = prompt.seq;
+    setSendError(null);
+    const element = inputRef.current;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    // After the draft has rendered, put the caret at its end.
+    requestAnimationFrame(() => element.setSelectionRange(element.value.length, element.value.length));
+  }, [prompt, inputRef, id, updateDraft, currentDraft, trends, canReceive, t]);
 
   const live = liveState && liveState.convId === id ? liveState.live : null;
   // Older pages the reader asked for sit before the newest page. They also hold what was the newest page
   // when they were loaded, so the newest page moving on as the conversation grows leaves no gap; from the
   // newest page's first message on, the newest page is the truth (a retried reply is gone from it).
-  const older = earlier && earlier.convId === id ? earlier : null;
+  const older = detail.data && earlier && earlier.convId === id ? earlier : null;
   const newest = detail.data?.messages ?? [];
   const cut = newest[0]?.id ?? Number.MAX_SAFE_INTEGER;
-  const history = [...(older?.messages.filter(message => message.id < cut) ?? []), ...newest];
+  const history = useMemo(() => older ? [...older.messages.filter(message => message.id < cut), ...newest] : newest,
+    [older, cut, newest]);
+  const analysis = usePageAnalysis(panel && !detail.isError && detail.data?.conversation.id === Number(id) ? id : undefined, history, working);
   const stored = history.filter(
     message => message.id !== replacing && (!live || (message.id !== live.user.id && message.id !== live.assistant.id)),
   );
@@ -383,7 +367,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     message,
     key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
   }));
-  const follow = useFollow(scrollRef, contentRef, working, messages.length > 0);
+  const follow = useFollow(scrollRef, contentRef, working, messages.length > 0 && !analysis.current);
   // The conversation's messages arriving, and the server's copy replacing the streamed reply, keep the end in view.
   const loaded = detail.data !== undefined;
   useEffect(() => {
@@ -439,9 +423,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
    * an unrecoverable server/network failure occurs, or the bounded poll window elapses.
    */
   async function settle(convId: string, messageId: number, mine: () => boolean) {
+    if (!mine()) return;
+    // An in-flight initial read may predate this reply. Do not reuse it as the final server copy.
+    await client.cancelQueries({ queryKey: conversationKey(convId) });
     await settleReply(convId, messageId, mine, {
-      fetchPage: fetchConversation,
-      onPage: page => client.setQueryData(conversationKey(convId), page),
+      // Use the same query as the visible conversation so access denials retire its cached rows too.
+      fetchPage: target => client.fetchQuery({ ...conversationQuery(target), staleTime: 0, retry: false }),
     });
   }
 
@@ -474,10 +461,10 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     const manual = text !== null && !answer && !uiAction;
     const activeTpl = manual ? selectedTemplate : null;
     const sources = manual ? selections : undefined;
-    const refs = sources?.map(item => item.ref);
     const attached = manual ? trends : undefined;
-    if (manual && trendDraft?.tooLarge) return;
-    const outgoingText = manual && trendDraft ? trendDraft.content : text;
+    if (manual && tooLarge) return;
+    const refs = sources || attached ? [...(sources?.map(item => item.ref) ?? []), ...(pageRefs ?? [])] : undefined;
+    const outgoingText = text;
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -495,6 +482,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     else if (manual) updateDraft(() => ({ text: '' }));
     follow.toBottom();
     let convId = id;
+    let draftId = id;
     // The reply's message, once the server has started it.
     let replyId: number | null = null;
     const options: ReplyOptions = {
@@ -504,7 +492,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       language: lang,
       ...(activeTpl ? { template_key: activeTpl.key } : {}),
     };
-    const context: ReplyContext | undefined = manual && !refs && !attached && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = manual && !analysis.current && !refs && subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (refs) options.selections = refs;
     if (context) options.context = context;
     try {
@@ -515,17 +503,13 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           // The request is let finish rather than cancelled, so that the conversation it made can be removed.
           controller.abort();
           void discardConversation(convId).catch(() => undefined);
-          if (text !== null && !uiAction) {
-            if (mine() && idRef.current === undefined) {
-              updateDraft(current => attachTrends({ ...current, text: current.text || text }, attached ?? []));
-            } else strandedRef.current = text;
-          }
           return;
         }
         // Set before moving there so the id change is not mistaken for the reader leaving.
         sendingRef.current = convId;
         enterRef.current = { id: convId, after: 0 };
         const createdId = convId;
+        draftId = createdId;
         setDrafts(previous => {
           const next = new Map(previous);
           const first = next.get(undefined);
@@ -545,6 +529,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           replyId = event.assistant_message.id;
+          if (panel && mine()) analysis.start(target, event.user_message.id, replyId, manual && !refs);
           if (stopRequested) stopRun(target, replyId);
           if (outgoingText !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
@@ -569,24 +554,17 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
       }
     } finally {
       // A refusal or a stream that ended before start never acknowledged this draft.
-      if (manual && replyId === null && !controller.signal.aborted && mine()) {
-        updateDraft(current => attachTrends({
-          text: current.text && current.text !== draft ? [draft, current.text].join('\n') : draft,
-          selections: current.selections ?? sources,
-          template: current.template ?? activeTpl,
-          trends: attached,
-        }, current.trends ?? []), convId);
-      } else if (shouldRestoreAbortedDraft({
+      if (manual && currentDraft && replyId === null && (mine() || id === undefined || shouldRestoreAbortedDraft({
         manual,
         hasSelections: Boolean(sources),
         hasTrends: Boolean(attached),
         replyStarted: replyId !== null,
-        movedAway: idRef.current !== convId,
+        movedAway: idRef.current !== draftId,
         inExistingChat: id !== undefined,
-      })) {
-        // Navigation canceled the request. Never overwrite a newer draft or populate the new chat.
-        updateDraft(current => current.text || current.selections || current.trends || current.template ? current
-          : { text: draft, selections: sources, trends: attached, template: activeTpl }, convId);
+      }))) {
+        // The new server conversation might have been discarded. Recover the original blank draft in that case.
+        updateDraft(current => !mine() && (current.text || current.selections || current.trends || current.template)
+          ? current : restoreDraft(current, currentDraft), draftId);
       }
       if (convId !== undefined && replyId !== null) {
         // The server's copy is the truth; the streamed one stays on screen (and the reply counts as
@@ -653,7 +631,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   }
 
   function pick(question: string) {
-    updateDraft(current => ({ ...current, text: question, undo: undefined, selections: undefined, overflow: false }));
+    updateDraft(current => ({ ...current, text: question }));
     inputRef.current?.focus();
   }
 
@@ -662,7 +640,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   const title = detail.data?.conversation.title || t('newConversation');
   const canNew = id !== undefined || draft !== '' || !!trends;
   const startNew = () => {
-    setDrafts(previous => {
+    if (id === undefined) setDrafts(previous => {
       const next = new Map(previous);
       next.delete(undefined);
       return next;
@@ -677,6 +655,8 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     numericConvId
     && !working
     && messages.some(({ message }) => message.role === 'assistant' && message.id > 0 && message.model_name !== '');
+  const onSelect = canReceive && id ? selectSource : undefined;
+  const onConvertMessage = canConvert ? (messageId: number) => setConvertState({ open: true, messageId }) : undefined;
   // The page's blank conversation: the welcome and the input sit together in the middle, until the first message.
   // Not while a send is under way: between the conversation being created and the view moving to it there
   // can be a render with nothing to show, and the input must not bounce back to the middle for it.
@@ -738,9 +718,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         onAnswer={working ? undefined : answerOne}
         onUiAction={working ? undefined : sendUiAction}
         selections={selections}
-        onSelect={working || missing || !model || detail.data?.conversation.id !== Number(id) ? undefined : selectSource}
+        onSelect={onSelect}
         compactions={detail.data?.compactions}
-        onConvertMessage={canConvert ? (messageId => setConvertState({ open: true, messageId })) : undefined}
+        onConvertMessage={onConvertMessage}
         onReusePrompt={pick}
       />
     );
@@ -751,7 +731,19 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   return (
     <div ref={workspace} className="flex h-full min-w-0">
       {/* A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's. */}
-      <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={welcome || undefined}>
+      <div className="@container assistant-chat flex-1" data-variant={variant} data-welcome={welcome || undefined}
+        onKeyDown={event => {
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey ||
+              !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+              event.target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="dialog"], [role="menu"]')) return;
+          if (event.key === 'Escape' && (selections || trends)) {
+            event.preventDefault();
+            clearSources();
+          } else if (undo && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+            event.preventDefault();
+            undoSources();
+          }
+        }}>
         {header({
           id: unavailable ? undefined : id,
           title,
@@ -774,8 +766,14 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
             </IconButton>
           ),
         })}
+        {analysis.toolbar}
         {centered && <div aria-hidden className="assistant-spacer" />}
         <div className="assistant-reading">
+          {analysis.current ? (
+            <PageAnalysis key={analysis.current.reply.id} turn={analysis.current}
+              historical={analysis.current.reply.id !== messages.at(-1)?.message.id}
+              selections={selections} onSelect={onSelect} onAction={sendUiAction} onConvert={onConvertMessage} />
+          ) : <>
           <div ref={scrollRef} onScroll={follow.onScroll} className="assistant-scroll" data-at-bottom={follow.atBottom || undefined}>
             <div ref={contentRef} className="assistant-content" onPointerDownCapture={follow.interact} onKeyDownCapture={follow.interact}>
               {body}
@@ -796,6 +794,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
               {follow.unread && <span className="chat-pop absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-bg bg-accent-fg" />}
             </button>
           </Tooltip>
+          </>}
         </div>
         {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
         {!unavailable && !(missing && messages.length === 0) && (
@@ -806,9 +805,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 {t('page.viewerCap')}
               </p>
             )}
-            {(trendDraft?.tooLarge || sendError) && (
+            {(tooLarge || sendError) && (
               <p role="alert" className={`${note} ui-reveal pb-1 text-[13px] text-bad`}>
-                {trendDraft?.tooLarge ? t('errors.selection_too_large') : sendError}
+                {tooLarge ? t('errors.selection_too_large') : sendError}
               </p>
             )}
             <Composer
@@ -843,16 +842,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
                 inputRef.current?.focus({ preventScroll: true });
               }}
               selectionOverflow={overflow}
-              selectionTooLarge={trendDraft?.tooLarge}
+              selectionTooLarge={tooLarge}
               onRemoveSelection={ref => selectSource(null, ref)}
               onClearSelections={clearSources}
-              onUndoSelection={undo ? () => {
-                updateDraft(current => current.undo ? { ...current, ...current.undo, undo: undefined, overflow: false } : current);
-                setSendError(null);
-                inputRef.current?.focus({ preventScroll: true });
-              } : undefined}
-              subject={selections || trends ? null : subject}
-              lastSubject={selections || trends ? null : lastSubject}
+              onUndoSelection={undo ? undoSources : undefined}
+              subject={selections || trends || analysis.current ? null : subject}
+              lastSubject={selections || trends || analysis.current ? null : lastSubject}
               onDismissSubject={onDismissSubject}
               templates={templateItems}
               template={selectedTemplate}
@@ -872,7 +867,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
             <p className="text-center text-xs leading-5 text-dim">{t('page.disclaimer')}</p>
           </div>
         )}
-        {numericConvId && (
+        {numericConvId && !unavailable && (
           <ConvertReportDialog
             open={convertState.open}
             onOpenChange={open => setConvertState(s => ({ ...s, open }))}

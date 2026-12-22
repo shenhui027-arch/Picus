@@ -28,6 +28,7 @@ var blockPicks = map[string]map[string][]string{
 	"topology":  {"get_topology": {"topology"}, "topology": {"topology"}},
 	"scorecard": {"inspection_run": {"inspection"}, "health": {"health"}, "security": {"security"}},
 	"table": {
+		"show_ui":        {"frozen"},
 		"inspection_run": {"rows"}, "query_promql": {"vector.topk"}, "log_overview": {"patterns"},
 		"log_stats": {"services", "levels"}, "platform": {"rows"}, "security": {"rows"},
 		"get_service_overview": {"rows"}, "brief_security": {"rows"},
@@ -379,6 +380,9 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 	// Only the authenticated conversation converter supplies this source. It is
 	// already materialized, not a query to rerun or a user-defined renderer.
 	if s.Kind == "show_ui" {
+		if b.Type == "table" && data["kind"] == "table" {
+			return table(b, s, data)
+		}
 		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
 			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}
 		}
@@ -557,6 +561,7 @@ func rankValues(s Source, pick string, data map[string]any, selectors []map[stri
 }
 
 var tableColumns = map[string][]string{
+	"show_ui":              {"c1", "c2", "c3", "c4", "c5", "c6"},
 	"get_service_overview": {"name", "namespace", "environment", "status", "error_rate", "p99_seconds"},
 	"brief_security":       {"host", "rule", "severity", "status", "title"},
 	"brief_month":          {"title", "severity", "service", "duration_minutes", "root_cause", "postmortem", "status"},
@@ -589,12 +594,21 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 	}
 	raw := list(data[key])
 	total := len(raw)
+	view := s.figure
+	if view != nil && (s.Kind != "show_ui" || b.Pick != "frozen" || b.Sort != nil || b.Limit != 0 ||
+		!slices.Equal(view.columns, b.Columns) || view.rows != total) {
+		// A restricted or reordered table cannot inherit the original figure or its row identities.
+		view = nil
+	}
+	if view != nil && view.display != nil && total == 0 {
+		return nil, false, "missing", nil
+	}
 	if s.Kind == "brief_month_actions" {
 		if n, ok := numberValue(data["total"]); ok && n > float64(total) && float64(int(n)) == n {
 			total = int(n)
 		}
 	}
-	sourceClipped := false
+	sourceClipped := s.Kind == "show_ui" && trueValue(data["partial"])
 	if s.Kind == "query_promql" {
 		items, clipped, err := rankValues(s, b.Pick, data, nil)
 		if err != nil {
@@ -615,7 +629,16 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 			case float64, bool:
 				item[col.Key] = v
 			case string:
-				item[col.Key] = truncate(v, 360)
+				if view != nil && view.display != nil {
+					// Structured displays are already bounded by the panel and evidence limits.
+					// Clipping a detail would give an exact selection different data from the figure.
+					item[col.Key] = v
+				} else {
+					item[col.Key] = truncate(v, 360)
+				}
+				if s.Kind == "show_ui" && item[col.Key] != v {
+					sourceClipped = true
+				}
 			default:
 				item[col.Key] = nil
 			}
@@ -641,7 +664,18 @@ func table(b Block, s Source, data map[string]any) (any, bool, string, error) {
 		})
 	}
 	length := min(len(items), cmp.Or(b.Limit, 20))
-	return map[string]any{"columns": b.Columns, "rows": items[:length], "total": total}, sourceClipped || length < total, resultState(length), nil
+	out := map[string]any{"columns": b.Columns, "total": total}
+	if view != nil {
+		if view.display != nil {
+			out["figure"] = view.display
+			length = len(items)
+		}
+		if view.binding != nil && length == total {
+			out["binding"] = view.binding
+		}
+	}
+	out["rows"] = items[:length]
+	return out, sourceClipped || length < total, resultState(length), nil
 }
 
 func boolInt(ok bool) int {

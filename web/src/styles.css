@@ -118,7 +118,6 @@
   --color-wf-wait: var(--picus-wf-wait);
   --color-wf-edge: var(--picus-wf-edge);
   --color-on-crit: var(--picus-on-crit);
-  --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
   --breakpoint-dock: 1280px;
 }
 
@@ -677,7 +676,7 @@ body {
 /* Motion: a scene plays its sequence once when it comes on, and the woodpecker pecks it in. Nothing loops. */
 @media (prefers-reduced-motion: no-preference) {
   .sc-on .sc-in { animation: sc-in var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-draw { stroke-dasharray: 1; animation: sc-draw var(--d, var(--motion-slow)) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-grow { transform-box: fill-box; transform-origin: left center; animation: sc-grow var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-lock { transform-box: fill-box; transform-origin: center; animation: sc-lock var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
@@ -689,7 +688,7 @@ body {
   .sc-turn.sc-held::after { animation: none; }
 }
 @keyframes sc-in { from { opacity: 0; transform: translateY(6px); } }
-@keyframes sc-pop { from { opacity: 0; transform: scale(0.3); } }
+@keyframes sc-pop { from { opacity: 0; transform: scale(0.94); } }
 @keyframes sc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes sc-grow { from { transform: scaleX(0); } }
 @keyframes sc-lock { from { opacity: 0; transform: scale(1.9); } }
@@ -704,12 +703,12 @@ body {
 /* A message that arrives while the conversation is open rises into place; history loads without it. */
 @keyframes chat-enter { from { opacity: 0; transform: translateY(8px); } }
 /* A finished step's icon replacing the spinner. */
-@keyframes chat-pop { from { opacity: 0; transform: scale(0.5); } }
+@keyframes chat-pop { from { opacity: 0; transform: scale(0.96); } }
 /* The quiet pulse of the writing caret and of the "thinking" dots. */
 @keyframes chat-breathe { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: no-preference) {
   .chat-enter { animation: chat-enter var(--motion-slow) var(--ease-smooth) backwards; }
-  .chat-pop { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+  .chat-pop { animation: chat-pop var(--motion-base) var(--ease-smooth) both; }
 }
 
 /* The caret at the end of the text being written: after the last element of the last block, or inside the last list item. */
@@ -913,7 +912,7 @@ html[data-theme='light'] .picus-a2ui {
   container-type: inline-size;
 }
 .picus-a2ui-strip > * {
-  flex: 1 1 min(100%, 7rem);
+  flex: 1 1 min(100%, 9.25rem);
   min-width: 0;
 }
 .picus-a2ui-strip [data-tile] {

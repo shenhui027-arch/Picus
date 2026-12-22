@@ -3,13 +3,15 @@
 export function bindRangeGesture(host: HTMLElement, start: (event: PointerEvent) => {
   move: (event: PointerEvent) => boolean;
   finish: (event: PointerEvent | null) => void;
-} | undefined) {
+} | undefined, horizontalTouch = false) {
   let active: AbortController | undefined;
   function down(event: PointerEvent) {
-    if (!event.isPrimary || event.button !== 0 || event.pointerType === 'touch' || active) return;
+    const touch = event.pointerType === 'touch';
+    if (!event.isPrimary || event.button !== 0 || (touch && !horizontalTouch) || active) return;
     const gesture = start(event);
     if (!gesture) return;
     const id = event.pointerId;
+    let choosingAxis = touch;
     active = new AbortController();
     const options = { signal: active.signal, capture: true };
     const end = (up: PointerEvent | null) => {
@@ -21,6 +23,14 @@ export function bindRangeGesture(host: HTMLElement, start: (event: PointerEvent)
     document.addEventListener('pointermove', e => {
       if (e.pointerId !== id) return;
       if (!(e.buttons & 1)) return cancel();
+      // A short tap stays a click. Leave vertical movement to the native scroll container.
+      if (choosingAxis) {
+        const dx = Math.abs(e.clientX - event.clientX);
+        const dy = Math.abs(e.clientY - event.clientY);
+        if (Math.max(dx, dy) < 8) return;
+        if (dy >= dx) return cancel();
+        choosingAxis = false;
+      }
       if (gesture.move(e) && !host.hasPointerCapture(id)) {
         host.setPointerCapture(id);
         const selection = window.getSelection();

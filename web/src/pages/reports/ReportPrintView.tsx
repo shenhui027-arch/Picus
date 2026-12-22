@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileCode, FileText, Printer, Ruler } from 'lucide-react';
+import { ArrowLeft, FileCode, FileText, Presentation, Printer, Ruler } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
@@ -7,17 +7,18 @@ import { ApiError } from '../../lib/api';
 import { useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, EmptyState, Segmented, Spinner, Tooltip, toast } from '../../ui';
 import { cx } from '../../ui/cx';
-import { describeError, type useVersionExport } from './api';
-import { localizeSnapshotBlocks } from './blocks/PageView';
+import { sameProjection, versionExportTimezone } from './exportPlan';
+import { describeError, fetchVersionExport, type useVersionExport } from './api';
 import type { PrerenderedChart } from './blocks/chart/ssrChart';
 import './print.css';
 import { useReportI18n } from './documentI18n';
 import { usePageLabels } from './labels';
 import { checkReportLayout, type LayoutIssue } from './layoutCheck';
-import { DECK_CHART_SIZES, DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
-import { buildDeck, computeDeckChartSizing } from './reportDeck';
-import { resolveExportTimezone } from './format';
-import { buildVersionExportDoc } from './reportDoc';
+import { DECK_LAYOUT, resolveA4ChartSize } from './layoutTokens';
+import { chartPlacements, planPptx } from './pptxPlan';
+import type { TemplateChoice } from './deckTemplates';
+import { DeckTemplatePicker } from './DeckTemplatePicker';
+import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
 import { a4PairedFigureKeys } from './ReportDocumentView';
 import { ReportExportDocument } from './ReportExportDocument';
 import type { PageDetail } from './types';
@@ -59,11 +60,17 @@ export function ReportPrintView({
     exportQuery.data ? exportQuery.data.language || i18n.resolvedLanguage || i18n.language || 'zh-CN' : undefined,
   );
   const docLabels = usePageLabels(undefined, docI18n ?? undefined);
-  const { t: tDoc } = useTranslation('reports', { i18n: docI18n ?? undefined });
   const [layout, setLayout] = useState<'slides' | 'document'>(initialLayout);
   const [downloadingHtml, setDownloadingHtml] = useState(false);
+  const [choice, setChoice] = useState<TemplateChoice>('auto');
+  const [preparing, setPreparing] = useState(false);
   const [downloadingWord, setDownloadingWord] = useState(false);
-  const [prerenderedCharts, setPrerenderedCharts] = useState<Map<string, PrerenderedChart> | undefined>(undefined);
+  const [rendered, setRendered] = useState<{
+    doc: ReturnType<typeof buildVersionExportDoc>;
+    layout: typeof layout;
+    choice: TemplateChoice;
+    charts: Map<string, PrerenderedChart>;
+  }>();
   const [renderingCharts, setRenderingCharts] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [slideScale, setSlideScale] = useState(1);
@@ -97,7 +104,7 @@ export function ReportPrintView({
   const exportData = exportQuery.isSuccess ? exportQuery.data : undefined;
   const lang = exportData?.language || i18n.resolvedLanguage || i18n.language || 'zh-CN';
   const effectiveTz = exportData
-    ? resolveExportTimezone(exportData.timezone, exportData.snapshot.timezone, siteTz)
+    ? versionExportTimezone(exportData, siteTz)
     : siteTz;
 
   const exportDoc = useMemo(
@@ -105,52 +112,36 @@ export function ReportPrintView({
     [exportData, lang, siteTz],
   );
 
-  const deckChartSizing = useMemo(() => {
-    if (!exportDoc || layout !== 'slides') {
-      return {
-        sizeByKey: new Map<string, { width: number; height?: number }>(),
-        extraCharts: [] as ReturnType<typeof computeDeckChartSizing>['extraCharts'],
-      };
-    }
-    const deck = buildDeck(exportDoc, lang, effectiveTz);
-    return computeDeckChartSizing(deck);
-  }, [effectiveTz, exportDoc, lang, layout]);
+  const presentation = useMemo(() => exportDoc && layout === 'slides'
+    ? planPptx(exportDoc, lang, effectiveTz || 'UTC', choice) : undefined, [choice, effectiveTz, exportDoc, lang, layout]);
 
   useEffect(() => {
-    if (!exportData || !docI18n) {
-      setPrerenderedCharts(undefined);
+    if (!exportDoc || !docI18n) {
+      setRendered(undefined);
       return;
     }
     let cancelled = false;
     setRenderingCharts(true);
-    const localized = localizeSnapshotBlocks(
-      exportData.snapshot.blocks ?? [],
-      exportData.snapshot.warnings,
-      docLabels.resolveLabel,
-      tDoc,
-    );
+    const figures = exportDoc.sections.flatMap(section => section.figures.map(fig => fig.block));
     const chartMode = layout === 'slides' ? 'slide-16x9' : 'print-a4';
     const a4Paired = layout !== 'slides' && exportDoc ? a4PairedFigureKeys(exportDoc) : undefined;
     void import('./blocks/chart/ssrChart')
       .then(({ prerenderSnapshotCharts }) =>
-        prerenderSnapshotCharts(localized, {
+        prerenderSnapshotCharts(presentation ? [] : figures, {
           theme: 'light',
           mode: chartMode,
           timezone: effectiveTz,
           language: lang,
           resolveSliceLabel: docLabels.resolveSliceLabel,
-          extraCharts: layout === 'slides' ? deckChartSizing.extraCharts : undefined,
-          sizeForBlock: block =>
-            layout === 'slides'
-              ? deckChartSizing.sizeByKey.get(block.key) ?? DECK_CHART_SIZES.full
-              : resolveA4ChartSize(block, a4Paired),
+          extraCharts: presentation && chartPlacements(presentation),
+          sizeForBlock: block => resolveA4ChartSize(block, a4Paired),
         }),
       )
       .then(map => {
-        if (!cancelled) setPrerenderedCharts(map);
+        if (!cancelled) setRendered({ doc: exportDoc, layout, choice, charts: map });
       })
       .catch(() => {
-        if (!cancelled) setPrerenderedCharts(new Map());
+        if (!cancelled) setRendered({ doc: exportDoc, layout, choice, charts: new Map() });
       })
       .finally(() => {
         if (!cancelled) setRenderingCharts(false);
@@ -158,14 +149,51 @@ export function ReportPrintView({
     return () => {
       cancelled = true;
     };
-  }, [deckChartSizing, docI18n, docLabels.resolveLabel, docLabels.resolveSliceLabel, effectiveTz, exportData, exportDoc, lang, layout, tDoc]);
+  }, [presentation, choice, docI18n, docLabels.resolveSliceLabel, effectiveTz, exportDoc, lang, layout]);
+
+  const prerenderedCharts = rendered?.doc === exportDoc && rendered?.layout === layout && rendered.choice === choice ? rendered.charts : undefined;
+  const plan = exportDoc?.meta.manifest;
+  async function output(format: 'pptx' | 'print' | 'html' | 'word') {
+    const stage = stageRef.current;
+    if (!exportData || !exportDoc || !stage || preparing) return;
+    setPreparing(true);
+    try {
+      const current = await fetchVersionExport(pageId, version);
+      if (!sameProjection(exportData, current)) {
+        await exportQuery.refetch();
+        toast({ title: t('export.changed'), tone: 'bad' });
+        return;
+      }
+      if (!stage.isConnected) return;
+      if (format === 'html') return await handleDownloadHtml();
+      if (format === 'word') return await handleDownloadWord();
+      await document.fonts.ready;
+      if (format === 'print') return window.print();
+      const { buildPptx } = await import('./reportPptx');
+      if (!stage.isConnected) return;
+      const result = await buildPptx(stage, current, effectiveTz || 'UTC', lang, choice);
+      const link = document.createElement('a');
+      link.download = formatExportFileName(exportDoc, 'pptx');
+      link.href = URL.createObjectURL(result.blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      const done = t('export.pptxDone', { native: result.native, drawings: result.drawings, images: result.images });
+      toast(result.unavailable
+        ? { title: done + ' · ' + t('deck.figureUnavailable'), tone: 'warn' }
+        : { title: done, tone: 'ok' });
+    } catch (err) {
+      toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
+    } finally {
+      setPreparing(false);
+    }
+  }
 
   const handleDownloadHtml = async () => {
     if (!exportQuery.data || downloadingHtml) return;
     setDownloadingHtml(true);
     try {
       const { downloadOfflineHtml } = await import('./exportHtml');
-      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout });
+      await downloadOfflineHtml(exportQuery.data, queryClient, { theme: 'light', layout, choice });
       toast({ title: t('export.htmlDownloaded'), tone: 'ok' });
     } catch (err) {
       toast({ title: describeError(err, t('export.exportFailed')), tone: 'bad' });
@@ -180,6 +208,7 @@ export function ReportPrintView({
     try {
       const { downloadReportWord } = await import('./reportWord');
       await downloadReportWord(exportQuery.data, {
+        siteTimezone: siteTz,
         language: exportQuery.data.language || i18n.resolvedLanguage || i18n.language,
       });
       toast({ title: t('export.wordDownloaded'), tone: 'ok' });
@@ -268,6 +297,10 @@ export function ReportPrintView({
 
           {!hasError && (
             <div className="flex flex-wrap items-center gap-2">
+              {plan?.partial && <span className="text-xs text-warn">{t('export.partial')}</span>}
+              {!!plan?.affected.length && <Tooltip content={plan.affected.map(b => b.key).join(' · ')}>
+                <span tabIndex={0} className="text-xs text-warn">{t('export.affected', { count: plan.affected.length })}</span>
+              </Tooltip>}
               {layoutIssues.length > 0 && (
                 <Tooltip
                   content={
@@ -288,27 +321,36 @@ export function ReportPrintView({
               <Segmented
                 label={t('export.layoutLabel')}
                 value={layout}
-                onChange={setLayout}
+                onChange={next => { if (!preparing) setLayout(next); }}
                 options={[
                   { value: 'document', label: t('export.layoutDocument') },
                   { value: 'slides', label: t('export.layoutSlides') },
                 ]}
               />
+              {layout === 'slides' && <DeckTemplatePicker choice={choice} disabled={preparing}
+                purpose={exportDoc?.meta.purpose} onChange={setChoice} />}
+              {layout === 'slides' && <Tooltip content={t('export.pptxHint')}>
+                <Button variant="secondary" disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
+                  onClick={() => void output('pptx')}>
+                  {preparing ? <Spinner size={12} /> : <Presentation size={13} aria-hidden />}
+                  <span>PPTX</span>
+                </Button>
+              </Tooltip>}
               <Tooltip content={t('export.wordHint')}>
                 <Button
                   variant="secondary"
-                  disabled={!exportQuery.data || downloadingWord}
-                  onClick={() => void handleDownloadWord()}
+                  disabled={preparing || !exportQuery.data || downloadingWord}
+                  onClick={() => void output('word')}
                 >
                   {downloadingWord ? <Spinner size={12} /> : <FileText size={13} aria-hidden />}
                   <span>{t('export.word')}</span>
                 </Button>
               </Tooltip>
-              <Tooltip content={t('export.htmlLightHint')}>
+              <Tooltip content={t(layout === 'slides' ? 'export.htmlHint' : 'export.htmlLightHint')}>
                 <Button
                   variant="secondary"
-                  disabled={!exportQuery.data || downloadingHtml}
-                  onClick={() => void handleDownloadHtml()}
+                  disabled={preparing || !exportQuery.data || downloadingHtml}
+                  onClick={() => void output('html')}
                 >
                   {downloadingHtml ? <Spinner size={12} /> : <FileCode size={13} aria-hidden />}
                   <span>{t('export.html')}</span>
@@ -317,8 +359,8 @@ export function ReportPrintView({
               <Tooltip content={t('export.printHint')}>
                 <Button
                   variant="primary"
-                  disabled={!exportQuery.data || renderingCharts}
-                  onClick={() => window.print()}
+                  disabled={preparing || !exportData || !prerenderedCharts || renderingCharts}
+                  onClick={() => void output('print')}
                 >
                   {renderingCharts ? <Spinner size={12} /> : <Printer size={13} aria-hidden />}
                   <span>{t('export.printAction')}</span>
@@ -392,6 +434,7 @@ export function ReportPrintView({
               i18n={docI18n}
               data={exportQuery.data}
               layout={layout}
+              presentation={presentation}
               theme="light"
               prerenderedCharts={prerenderedCharts}
               slideScale={layout === 'slides' ? slideScale : undefined}

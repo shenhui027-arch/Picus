@@ -1,32 +1,36 @@
+import { topologyStatus } from './blocks/dashLayout';
+import { gaugeReading } from '../../ui/chart/gauge';
 import type {
   ActionListBlockData,
-  CalloutBlockData,
   ChartBlockData,
   ChecklistBlockData,
-  KvBlockData,
   RankingBlockData,
   RcaCandidateItem,
   ResolvedBlock,
   TableBlockData,
-  TextBlockData,
   TopologyBlockData,
   ValueRankingItem,
   WaterfallBlockData,
 } from './types';
-import { formatPercentLiteral } from './format';
-import { createReportTranslator, formatDocMetric, type ReportFigure, type ReportTable } from './reportDoc';
+import { blockQuality } from './exportPlan';
+import { captionMetric, categoryReadings } from './reportDocSections';
+import { createReportTranslator, type ReportFigure, type ReportSummary, type ReportTable } from './reportDoc';
 
 function normTitle(text: string): string {
   return text.replace(/[。.;；!！\s]+/g, ' ').trim().toLowerCase();
 }
 
-export function actionsCoveredBySummary(block: ResolvedBlock, recommendations: string[]): boolean {
-  const items = ((block.data ?? {}) as ActionListBlockData).items ?? [];
-  if (items.length === 0 || items.some(item => item.command)) return false;
-  const recs = recommendations.map(normTitle);
+// Only a complete, ordered match can replace a short list. A reference,
+// instruction or different risk level still needs its own visible source.
+export function actionsCoveredBySummary(block: ResolvedBlock, recommendations: ReportSummary['recommendations']): boolean {
+  const items = (block.data as ActionListBlockData | undefined)?.items ?? [];
+  if (!items.length || items.length > 2 || block.truncated || block.state !== 'ok' || block.refs?.length || block.takeaway) return false;
+  let from = 0;
   return items.every(item => {
-    const title = normTitle(item.title ?? '');
-    return title !== '' && recs.some(rec => rec.includes(title));
+    if (!item.title?.trim() || item.command || item.path || item.request_id !== undefined || item.refs?.length) return false;
+    const match = recommendations.findIndex((rec, i) => i >= from && rec.text === item.title.trim() && rec.risk === item.kind);
+    from = match + 1;
+    return match >= 0;
   });
 }
 
@@ -42,119 +46,58 @@ function pushNote(notes: string[], candidate: string, pageTitle: string, limit =
 export function deriveFigureNotes(
   fig: ReportFigure,
   sectionLead: string[],
-  leadUsed: boolean,
-  sectionBlocks: ResolvedBlock[],
-  consumedBlockKeys: Set<string>,
   pageTitle: string,
   t: ReturnType<typeof createReportTranslator>,
-): { notes: string[]; usedLead: boolean } {
+): string[] {
   const notes: string[] = [];
-  let usedLead = leadUsed;
-
-  if (!usedLead && sectionLead.length > 0) {
-    for (const line of sectionLead) {
-      pushNote(notes, line, pageTitle);
-    }
-    usedLead = true;
-  }
-
-  // Fold small contextual blocks (kv <= 4, short text, callout) into the figure's reading notes.
-  for (const b of sectionBlocks) {
-    if (notes.length >= 3) break;
-    if (consumedBlockKeys.has(b.key) || (b.state === 'missing' && !b.data)) continue;
-    if (b.type === 'kv') {
-      const pairs = ((b.data ?? {}) as KvBlockData).pairs ?? [];
-      if (pairs.length > 0 && pairs.length <= 4 && !pairs.some(pair => pair.field?.pick === 'episode_count')) {
-        for (const pair of pairs) {
-          if (notes.length >= 3) break;
-          const label = (pair.label_key ? t.tr(pair.label_key, undefined, pair.key) : pair.key) || '';
-          const val = pair.field
-            ? formatDocMetric(pair.field.value, pair.field.unit, t.isEn, '—', t.isTraditional)
-            : formatPercentLiteral(pair.text || '—');
-          if (label) {
-            pushNote(notes, t.isEn ? `${label}: ${val}` : `${label}：${val}`, pageTitle);
-          }
-        }
-        consumedBlockKeys.add(b.key);
-      }
-    } else if (b.type === 'callout') {
-      const pts = ((b.data ?? {}) as CalloutBlockData).points ?? [];
-      if (pts.length > 0) {
-        for (const pt of pts) pushNote(notes, pt, pageTitle);
-        consumedBlockKeys.add(b.key);
-      } else if (b.title) {
-        pushNote(notes, b.title, pageTitle);
-        consumedBlockKeys.add(b.key);
-      }
-    } else if (b.type === 'text') {
-      const body = (((b.data ?? {}) as TextBlockData).body ?? '').trim();
-      if (body && body.length <= 180) {
-        for (const line of body.split('\n')) {
-          if (notes.length >= 3) break;
-          pushNote(notes, line, pageTitle);
-        }
-        consumedBlockKeys.add(b.key);
-      }
-    }
-  }
-
-  // Derive concise quantitative notes from the figure itself when < 3 notes.
   const block = fig.block;
+  const quality = blockQuality(block);
+  if (quality.state === 'missing' || quality.partial || quality.truncated) return notes;
+  for (const line of sectionLead) pushNote(notes, line, pageTitle);
+  // The reading rail is optional. It may quote this figure, but it never
+  // owns a neighbouring text, callout or key/value block.
   if (notes.length < 3 && (block.type === 'chart' || block.type === 'sparkline')) {
     const chart = (block.data ?? {}) as ChartBlockData;
     if (chart.highlight?.text) {
       pushNote(notes, chart.highlight.text, pageTitle);
     }
     if (chart.threshold && chart.threshold.state === 'ok' && typeof chart.threshold.value === 'number') {
-      pushNote(
-        notes,
-        t.tr('deck.noteThreshold', {
-          value: formatDocMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t.isEn, '—', t.isTraditional),
-        }),
-        pageTitle,
-      );
+      const value = chart.kind === 'gauge' || chart.kind === 'progress'
+        ? gaugeReading(chart).marks.find(mark => mark.value === chart.threshold?.value)?.label
+        : captionMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t);
+      if (value) pushNote(notes, t.tr('deck.noteThreshold', { value }), pageTitle);
     }
-    if (chart.series && chart.series.length > 0) {
+    if (chart.series?.length && chart.time_x !== false) {
       for (const s of chart.series.slice(0, 2)) {
         if (notes.length >= 3) break;
-        const vals = s.points
-          .map(([, v]) => v)
-          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-        if (vals.length === 0) continue;
-        const peak = Math.max(...vals);
-        const latest = vals[vals.length - 1];
+        if ((chart.series.length > 1 && !s.label) || new Set(s.points.map(([at]) => at)).size !== s.points.length) continue;
+        const peak = s.points.reduce((max, [, v]) => Math.max(max, v!), -Infinity);
+        const latest = s.points.reduce((a, b) => b[0] > a[0] ? b : a)[1]!;
         const unit = s.unit || chart.unit;
         const name = s.label || block.subject?.metric || fig.caption;
         pushNote(
           notes,
           t.tr('deck.notePeakLatest', {
             name,
-            peak: formatDocMetric(peak, unit, t.isEn, '—', t.isTraditional),
-            latest: formatDocMetric(latest, unit, t.isEn, '—', t.isTraditional),
+            peak: captionMetric(peak, unit, t),
+            latest: captionMetric(latest, unit, t),
           }),
           pageTitle,
         );
       }
-    } else if (chart.categories && chart.categories.length > 0) {
-      let best = chart.categories[0];
-      for (const c of chart.categories) {
-        if (c.value > best.value) best = c;
+    } else if (chart.categories?.length) {
+      const pair = categoryReadings(chart, t);
+      if (pair) {
+        const { high, low } = pair;
+        pushNote(notes, high.note, pageTitle);
+        if ((high.ties > 1 || low.ties > 1) && high.reading !== low.reading) pushNote(notes, low.note, pageTitle);
       }
-      pushNote(
-        notes,
-        t.tr('deck.noteTopCategory', {
-          name: best.label,
-          value: formatDocMetric(best.value, best.unit || chart.unit, t.isEn, '—', t.isTraditional),
-          count: chart.categories.length,
-        }),
-        pageTitle,
-      );
     }
   } else if (notes.length < 3 && block.type === 'topology') {
     const topo = (block.data ?? {}) as TopologyBlockData;
     const nodes = topo.nodes ?? [];
     const edges = topo.edges ?? [];
-    const abnormal = nodes.filter(n => n.status === 'bad' || n.status === 'warn' || n.highlight);
+    const abnormal = nodes.filter(n => ['bad', 'warn'].includes(topologyStatus(n.status)));
     if (abnormal.length > 0) {
       pushNote(
         notes,
@@ -171,7 +114,7 @@ export function deriveFigureNotes(
     }
   }
 
-  return { notes: notes.slice(0, 3), usedLead };
+  return notes;
 }
 
 export function deriveTableSummaryNotes(
@@ -208,12 +151,13 @@ export function deriveTableSummaryNotes(
         }
       } else {
         const valItems = items as ValueRankingItem[];
+        if (valItems.some(item => !Number.isFinite(item.value) || item.unit !== valItems[0].unit)) return notes;
         const top = valItems.reduce((a, b) => (b.value > a.value ? b : a), valItems[0]);
         pushNote(
           notes,
           t.tr('deck.tableTopItem', {
             name: top.label,
-            value: formatDocMetric(top.value, top.unit, t.isEn, '—', t.isTraditional),
+            value: captionMetric(top.value, top.unit, t),
           }),
           pageTitle,
           3,
@@ -230,7 +174,7 @@ export function deriveTableSummaryNotes(
         notes,
         t.tr('deck.tableTopItem', {
           name,
-          value: formatDocMetric(slow.duration_ms, 'ms', t.isEn, '—', t.isTraditional),
+          value: captionMetric(slow.duration_ms, 'ms', t),
         }),
         pageTitle,
         3,

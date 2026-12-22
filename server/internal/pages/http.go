@@ -39,6 +39,9 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+base+"/{id}/subscription", "viewer", s.subscription)
 	r.Handle("PUT "+base+"/{id}/subscription", "viewer", s.subscription)
 	r.Handle("DELETE "+base+"/{id}/subscription", "viewer", s.unsubscribe)
+	r.Handle("POST "+base+"/{id}/takeaway", "viewer", s.reviseTakeaway)
+	r.Handle("POST "+base+"/{id}/revisions/preview", "viewer", s.reviseBlocks(true))
+	r.Handle("POST "+base+"/{id}/revisions", "viewer", s.reviseBlocks(false))
 	r.Handle("PATCH "+base+"/{id}/visibility", "viewer", s.visibility)
 	r.Handle("DELETE "+base+"/{id}", "viewer", s.remove)
 	r.Handle("POST "+base+"/{id}/restore", "admin", s.restore)
@@ -364,7 +367,7 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 				}
 			}
 		}
-		p.Cover, err = visibleCover(cover, visible)
+		p.Cover, err = reportCover(cover, visible)
 		if err != nil {
 			httpapi.Fail(s.log, w, r, err)
 			return
@@ -433,7 +436,77 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, u auth.User) {
 		s.writeError(w, r, err)
 		return
 	}
+	projectVisibleTables(p.Snapshot.Blocks, &p)
 	httpapi.WriteJSON(w, http.StatusOK, p)
+}
+
+// Row links belong only to an authorized interactive display. Keep the
+// converter's opaque identities in row order, never its raw labels or filters.
+func (p *pageDetail) tableBinding(b ResolvedBlock, rowCount int) map[string]any {
+	data := record(b.Data)
+	raw := record(data["binding"])
+	keys := list(raw["row_keys"])
+	if rowCount == 0 || len(keys) != rowCount || data["total"] != nil && count(data["total"]) != float64(rowCount) {
+		return nil
+	}
+	link := p.sliceBinding(b, raw)
+	if link == nil {
+		return nil
+	}
+	digest := func(s string) bool { return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == "" }
+	seen := make(map[string]bool, rowCount)
+	for _, item := range keys {
+		key := str(item)
+		if !digest(key) || seen[key] {
+			return nil
+		}
+		seen[key] = true
+	}
+	delete(link, "captured_at")
+	delete(link, "window_start")
+	delete(link, "window_end")
+	link["row_keys"] = keys
+	if _, exists := raw["datasource_id"]; exists {
+		id := str(raw["datasource_id"])
+		if !digest(id) {
+			return nil
+		}
+		link["datasource_id"] = id
+	}
+	if inputs, ok := numberValue(raw["inputs"]); ok && inputs > 0 && float64(int64(inputs)) == inputs {
+		link["inputs"] = inputs
+	}
+	if raw["start"] != nil || raw["end"] != nil {
+		start, end := count(raw["start"]), count(raw["end"])
+		if start <= 0 || end < start || end > 8_640_000_000_000 || float64(int64(start)) != start || float64(int64(end)) != end {
+			return nil
+		}
+		link["start"], link["end"] = start, end
+	}
+	return link
+}
+
+// The gallery and the detail embed the same separately saved thumbnail.
+// Its columns may already be clipped, so never restore fields from the full table.
+func reportCover(raw []byte, visible map[string]bool) ([]CoverBlock, error) {
+	cover, err := visibleCover(raw, visible)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range cover {
+		if b.Type != "table" {
+			continue
+		}
+		cover[i].Kind = ""
+		if len(b.Data) == 0 {
+			continue
+		}
+		cover[i].Data, err = json.Marshal(visibleTableData(b.Data))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return cover, nil
 }
 
 type pageQuerier interface {
@@ -484,7 +557,7 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 	if template, ok := templateVersion(p.TemplateKey, p.TemplateVersion); ok {
 		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
 	}
-	p.Cover, err = visibleCover(cover, accessOf(p.Snapshot).visibleBlocks(allowed))
+	p.Cover, err = reportCover(cover, accessOf(p.Snapshot).visibleBlocks(allowed))
 	if err != nil {
 		return p, err
 	}

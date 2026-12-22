@@ -25,9 +25,6 @@ import '@xyflow/react/dist/base.css';
 import { useColorMode } from '../../../ui/useColorMode';
 import {
   Undo2,
-  ChevronDown,
-  ChevronUp,
-  EyeOff,
   GitBranch,
   Search,
   X,
@@ -52,18 +49,16 @@ import { MapLegend, MapZoom } from './MapControls';
 import { CoveragePopover } from './CoveragePopover';
 import { ALL_KINDS, DisplayOptions, type ComponentKind, SystemPicker } from './MapFilters';
 import { HealthFocus } from './HealthFocus';
-import { ComponentList } from './ComponentList';
+import { FlowOrphanTray } from './FlowOrphanTray';
 import { pathCrumbs, pickDefaultIncidentFocus, pickIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
-import { STATUS_RANK, summarizeMapHealth } from './visual';
+import { summarizeMapHealth } from './visual';
 import { computeFitViewport, computeTargetBounds, MAX_FIT_ZOOM, MIN_FIT_ZOOM, PHONE_FIT_ZOOM, type FlowBounds } from './mapViewport';
 import {
   buildFlowLayout,
   compare,
   matchFlowComponents,
-  ORPHAN_REASONS,
   pickAutoCollapsedSystems,
   projectFlowMap,
-  type OrphanReason,
 } from './flowModel';
 import {
   componentTechLine,
@@ -77,6 +72,7 @@ import {
   type FlowCanvasEdge,
   type FlowCanvasNode,
 } from './FlowNodes';
+import { useEdgeSelection } from './edgeSelection';
 import { useFlowElements } from './useFlowElements';
 
 export const ZOOM_DETAIL_MID = 0.85;
@@ -142,25 +138,6 @@ function fitFlowViewport(
   return true;
 }
 
-const OrphanList = memo(function OrphanList({ items, reason, onSelectNode }: {
-  items: MapComponent[];
-  reason: OrphanReason;
-  onSelectNode: (id: number) => void;
-}) {
-  const { t } = useTranslation('topology');
-  const sorted = useMemo(() => [...items].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status] || compare(a.name, b.name)), [items]);
-  return (
-    <ComponentList
-      items={sorted}
-      label={t(`map.orphanReason.${reason}`)}
-      detail={comp => comp.family || t(`kind.${comp.kind}`)}
-      onSelect={comp => {
-        if (comp.node_ids.length > 0) onSelectNode(comp.node_ids[0]);
-      }}
-    />
-  );
-});
-
 /**
  * The flow view (链路, ?view=flow, the default): one swimlane per system, a "users" start per entry,
  * shared middleware in a column on the right, hubs folded to a badge, orphans in a tray, path mode
@@ -225,7 +202,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     | { kind: 'edge'; edgeId: string; x: number; y: number }
     | null
   >(null);
-  const [trayOpen, setTrayOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
@@ -437,7 +413,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     [projection.trayGroups],
   );
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
-  const compactTray = viewportSize.width < 1024;
   const pathBarRef = useRef<HTMLDivElement>(null);
   const [pathBarHeight, setPathBarHeight] = useState(0);
   useLayoutEffect(() => {
@@ -551,7 +526,9 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return crumbs.length > 1 && !map.links.some(l => l.to === activeEntry && l.from !== activeEntry);
   }, [activeEntry, crumbs, rawCompByKey, projection.sysEntrySet, map.links]);
 
+  const edgeSelection = useEdgeSelection(map, editing);
   const { flowNodes, flowEdges, linkByEdgeId } = useFlowElements({
+    edgeSelection,
     layoutPlan, rawCompByKey, projection, stableStructure, collapsedSystems, newKeys,
     showDeployDots, hosts: map.hosts, pathSelection, focusKey,
     hoveredNodeKey: hovered?.kind === 'node' ? hovered.key : undefined,
@@ -1225,75 +1202,12 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
             </div>
           )}
 
-          {/* Unconnected Orphans Tray grouped by reason (§5.4) */}
-          {totalOrphans > 0 && (
-            <div className={`absolute left-4 flex max-h-[calc(100%-5rem)] flex-col ${viewportSize.width < 640 ? 'bottom-14' : 'bottom-4'} ${compactTray || trayOpen ? 'max-w-[calc(100%-2rem)]' : 'max-w-[calc(100%-22rem)]'} ${trayOpen ? 'z-30' : 'z-20'}`}>
-              {!trayOpen ? (
-                <div className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-panel/95 px-2.5 py-1.5 shadow-float backdrop-blur-sm">
-                  <button
-                    type="button"
-                    aria-expanded={false}
-                    onClick={() => setTrayOpen(true)}
-                    className="motion-fast inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-fg transition-colors hover:bg-panel-2"
-                  >
-                    <EyeOff size={13} aria-hidden className="text-muted" />
-                    <span>{t('map.orphanTitle')}</span>
-                    <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
-                      {totalOrphans}
-                    </span>
-                  </button>
-                  <IconButton
-                    size="sm"
-                    label={t('flow.unobservedExpand')}
-                    onClick={() => setTrayOpen(true)}
-                  >
-                    <ChevronUp size={14} aria-hidden />
-                  </IconButton>
-                </div>
-              ) : (
-                <div className="topo-fade-in flex max-h-[min(400px,52vh)] w-[390px] max-w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-modal">
-                  <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <EyeOff size={14} aria-hidden className="text-muted" />
-                      <span className="text-xs font-semibold text-fg">{t('map.orphanTitle')}</span>
-                      <span className="rounded bg-panel-2 px-1.5 py-px font-mono text-[11px] font-semibold tabular-nums text-fg">
-                        {totalOrphans}
-                      </span>
-                    </div>
-                    <IconButton
-                      size="sm"
-                      aria-expanded={true}
-                      label={t('flow.unobservedCollapse')}
-                      onClick={() => setTrayOpen(false)}
-                    >
-                      <ChevronDown size={14} aria-hidden />
-                    </IconButton>
-                  </div>
-                  <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
-                    {ORPHAN_REASONS.map(reason => {
-                      const items = projection.trayGroups.get(reason) ?? [];
-                      if (items.length === 0) return null;
-                      return (
-                        <div key={reason}>
-                          <div className="mb-1 flex items-center justify-between gap-2 px-1">
-                            <span className="text-[11px] font-semibold text-muted">
-                              {t(`map.orphanReason.${reason}`)} ({items.length})
-                            </span>
-                            {reason === 'not_traced' && (
-                              <Link to="/settings/edge" className="text-[11px] text-accent-fg hover:underline">
-                                {t('map.orphanActionTrace')}
-                              </Link>
-                            )}
-                          </div>
-                          <OrphanList reason={reason} items={items} onSelectNode={onSelectNode} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          <FlowOrphanTray
+            groups={projection.trayGroups}
+            totalOrphans={totalOrphans}
+            width={viewportSize.width}
+            onSelectNode={onSelectNode}
+          />
 
           {/* Legend & Zoom Buttons (§4.4, §5.4) */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">

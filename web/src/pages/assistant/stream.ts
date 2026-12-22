@@ -1,4 +1,4 @@
-import type { FollowupRef } from './a2ui/followup';
+import type { SelectionRef } from '../../genui/selection';
 import { ApiError, apiError } from '../../lib/api';
 import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
 import { createSseParser } from './sse';
@@ -13,7 +13,7 @@ export interface ReplyOptions {
   template_key?: string;
   /** What the reader is looking at, so the model knows what "this" is. */
   context?: ReplyContext;
-  selections?: FollowupRef[];
+  selections?: SelectionRef[];
 }
 
 /** The page subject as the server takes it: the time range flattened into `from` / `to`. */
@@ -128,6 +128,10 @@ export function shouldRestoreAbortedDraft(params: {
     && params.inExistingChat;
 }
 
+export function conversationAccessLost(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
 /**
  * Polls the server conversation copy until reply `messageId` stops streaming or hits a terminal
  * status/retry cap, preventing `busy` / `sendingRef` from getting stuck on 5xx or offline faults.
@@ -138,7 +142,6 @@ export async function settleReply<T extends { messages: { id: number; status: st
   mine: () => boolean,
   deps: {
     fetchPage: (id: string) => Promise<T>;
-    onPage: (page: T) => void;
     wait?: (ms: number) => Promise<void>;
     now?: () => number;
   },
@@ -150,10 +153,9 @@ export async function settleReply<T extends { messages: { id: number; status: st
     try {
       const page = await deps.fetchPage(convId);
       if (!mine()) return;
-      deps.onPage(page);
       if (!page.messages.some(message => message.id === messageId && message.status === 'streaming')) return;
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status === 404 || error.status === 0 || error.status >= 500) return;
+      if (!(error instanceof ApiError) || conversationAccessLost(error) || error.status === 0 || error.status >= 500) return;
     }
     await wait(1000);
   }

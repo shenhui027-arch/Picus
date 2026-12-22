@@ -18,7 +18,8 @@ it('restores the incident and window a reloaded conversation was asked about', (
 
 it('sends a follow-up as coordinates alongside the original question and flushes EOF stream events', async () => {
   const selection = { kind: 'chart' as const, message_id: 7, step_id: 11, component_id: 'latency', from_ms: 1000, to_ms: 2000 };
-  const selections = [selection, { kind: 'message' as const, message_id: 13, quote: 'slow requests' }];
+  const selections = [selection, { kind: 'message' as const, message_id: 13, quote: 'slow requests' },
+    { kind: 'page' as const, page: { captured_ms: 3000, scope: '/devices', source: 'disk', label: 'Disk', detail: '39%' } }];
   // Omit trailing blank line to verify parser.flush() runs on EOF.
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}'));
   vi.stubGlobal('fetch', fetch);
@@ -37,15 +38,17 @@ it('sends a follow-up as coordinates alongside the original question and flushes
 });
 
 it('exits settleReply promptly on 5xx, network errors, and bounded timeout while allowing plain-text draft recovery', async () => {
-  const onPage = vi.fn();
+  for (const status of [401, 403, 404]) {
+    const fetchPage = vi.fn().mockRejectedValue(new ApiError(status, 'unavailable'));
+    await settleReply('1', 10, () => true, { fetchPage, wait: async () => undefined });
+    expect(fetchPage).toHaveBeenCalledOnce();
+  }
   await settleReply('1', 10, () => true, {
     fetchPage: vi.fn().mockRejectedValueOnce(new ApiError(502, 'bad gateway', 'bad_gateway')),
-    onPage,
     wait: async () => undefined,
   });
   await settleReply('1', 10, () => true, {
     fetchPage: vi.fn().mockRejectedValueOnce(new TypeError('network down')),
-    onPage,
     wait: async () => undefined,
   });
 
@@ -55,7 +58,6 @@ it('exits settleReply promptly on 5xx, network errors, and bounded timeout while
       polls += 1;
       return { messages: [{ id: 10, status: 'streaming' }] };
     }),
-    onPage,
     wait: async () => undefined,
     now: () => 1_000,
   });

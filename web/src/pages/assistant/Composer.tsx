@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { PageSubject, SubjectKind, TrendAttachment } from '../../lib/assistantDock';
-import { formatRecent } from '../../lib/format';
+import { formatClock, formatRecent } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { Popover, Tooltip, useKept } from '../../ui';
 import type { PageTemplate } from '../reports/types';
@@ -12,8 +12,10 @@ import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
 import type { ModelOption } from './api';
-import { followupKey, maxFollowups, type FollowupRef, type FollowupSelection } from './a2ui/followup';
+import { maxFollowups } from '../../genui/selection';
+import { followupKey, type FollowupRef, type FollowupSelection } from '../../genui/followup';
 import type { ChatVariant } from './Chat';
+import { originGroupCount } from './draft';
 import type { Reasoning, Usage } from './types';
 
 const chip = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium motion-fast transition-colors disabled:cursor-not-allowed disabled:opacity-50';
@@ -172,10 +174,13 @@ function SelectionChip({ selection, clear }: { selection: FollowupSelection | Tr
   const ref = 'ref' in selection ? selection.ref : undefined;
   const Icon = { table: Table2, chart: ChartLine, component: Boxes, message: Quote }[ref?.kind ?? 'chart'];
   const summary = [selection.label, selection.detail].filter(Boolean).join(' · ');
-  const source = !ref ? summary : [t(`followup.${ref.kind}`, { message: ref.message_id, component: ref.component_id }),
-    ref.step_id && t('followup.step', { id: ref.step_id }), summary,
-    ref.field && t(`followup.fields.${ref.field}`),
-    ref.rows && t('followup.rows', { rows: ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
+  const source = 'report' in selection ? [t('followup.report', selection.report), selection.report.key, summary].join(' · ')
+    : 'page' in selection ? [t('followup.page'), selection.page.scope, selection.page.subject?.name, summary,
+      formatClock(selection.page.captured_ms, selection.page.timezone, true), selection.page.timezone].filter(Boolean).join(' · ')
+    : [t(`followup.${selection.ref.kind}`, { message: selection.ref.message_id, component: selection.ref.component_id }),
+      selection.ref.step_id && t('followup.step', { id: selection.ref.step_id }), summary,
+      selection.ref.field && t(`followup.fields.${selection.ref.field}`),
+      selection.ref.rows && t('followup.rows', { rows: selection.ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
   return (
     <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
       <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
@@ -363,6 +368,11 @@ export function Composer({
             })} />
           )}
         />
+        {trends && count > 1 && (
+          <p className="m-0 px-3.5 pt-2.5 text-xs leading-4 tabular-nums text-muted">
+            {t('drawer.sourceGroups', { groups: originGroupCount([...trends, ...(selections?.map(item => item.ref) ?? [])]), count })}
+          </p>
+        )}
         {(count > 0 || onUndoSelection) && (
           <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
             <div ref={sources} aria-label={t('followup.count', { count })} role="group"

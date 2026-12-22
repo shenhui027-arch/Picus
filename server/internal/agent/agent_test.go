@@ -1587,21 +1587,19 @@ func TestCutOffCallsAreNotCarriedOut(t *testing.T) {
 	}
 }
 
-// longModel answers every turn with another call, as a model that does not know when to stop.
+// longModel makes four tool calls, then waits for the run deadline on the fifth turn.
 type longModel struct{ turns atomic.Int32 }
 
 func (m *longModel) Chat(ctx context.Context, _ llm.Request, _ func(string)) (llm.Response, error) {
 	n := m.turns.Add(1)
-	select {
-	case <-time.After(5 * time.Millisecond):
-	case <-ctx.Done():
+	if n >= 5 {
+		<-ctx.Done()
 		return llm.Response{}, ctx.Err()
 	}
 	return llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{call("query_promql", fmt.Sprintf(`{"n":%d}`, n))}}, nil
 }
 
-// Without a cap on turns or calls, the total time is what ends a run that would go on: as max_duration,
-// with what it did kept.
+// A run that reaches its deadline before the turn cap ends with max_duration and keeps its progress.
 func TestTotalTimeEndsARunThatGoesOn(t *testing.T) {
 	e := newEngine(t)
 	model := &longModel{}

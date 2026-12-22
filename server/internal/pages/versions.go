@@ -273,6 +273,7 @@ type versionExport struct {
 	Timezone    string    `json:"timezone"`
 	Language    string    `json:"language"`
 	Status      string    `json:"status"`
+	Partial     bool      `json:"partial,omitempty"`
 	Object      string    `json:"object,omitempty"`
 	// TemplateKey lets the document and deck pick their sections without guessing from block keys.
 	TemplateKey string   `json:"template_key,omitempty"`
@@ -295,24 +296,12 @@ func (s *Service) exportVersion(w http.ResponseWriter, r *http.Request, user aut
 }
 
 func makeVersionExport(page pageDetail, now time.Time, siteZone string) versionExport {
-	snapshot := page.Snapshot
-	snapshot.Timezone = cmp.Or(siteZone, snapshot.Timezone, "UTC")
-	snapshot.Blocks = slices.Clone(snapshot.Blocks)
-	for i := range snapshot.Blocks {
-		b := &snapshot.Blocks[i]
-		b.Fold = false
-		if b.Type != "action_list" {
-			continue
-		}
-		items := list(record(b.Data)["items"])
-		static := make([]map[string]any, 0, len(items))
-		for _, item := range items {
-			static = append(static, choose(record(item), "kind", "title", "refs"))
-		}
-		b.Data = map[string]any{"items": static}
-	}
+	projection := newExportProjection(page.Snapshot.Sources)
+	snapshot := projection.snapshot(page.Snapshot)
+	snapshot.Timezone = cmp.Or(snapshot.Timezone, siteZone, "UTC")
 	return versionExport{
 		ID: page.ID, Version: page.Version, PublishedAt: page.PublishedAt, ExportedAt: now,
-		Timezone: snapshot.Timezone, Language: page.Language, Status: page.Status, Object: page.Object, TemplateKey: MigrateTemplateKey(page.TemplateKey), Snapshot: snapshot,
+		Timezone: snapshot.Timezone, Language: page.Language, Status: page.Status, Partial: page.Partial,
+		Object: projection.text(page.Object), TemplateKey: MigrateTemplateKey(page.TemplateKey), Snapshot: snapshot,
 	}
 }

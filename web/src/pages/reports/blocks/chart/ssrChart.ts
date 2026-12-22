@@ -1,5 +1,9 @@
+import { brand } from '../../deckTemplates';
+import type { OfficeChart } from '../../exportPlan';
+import { officePreview } from '../../officePreview';
 import { escapeXml } from '../../../../lib/format';
 import { renderChartToSvgString } from '../../../../ui/chart/echartsCore';
+import { getExportChartTheme } from '../../../../ui/chart/exportTheme';
 import { formatUnitLabel } from '../../format';
 import { createReportTranslator } from '../../reportDoc';
 import type { ChartBlockData, ResolvedBlock } from '../../types';
@@ -10,8 +14,8 @@ import {
   type ChartDegradedInfo,
   type LineSeriesVisual,
   type ChartCompileLabels,
-} from './buildOption';
-import { reportChartTheme, type ChartMode, type ReportChartTheme } from './reportChartTheme';
+} from '../../../../ui/chart/buildOption';
+import { reportChartTheme, type ChartMode, type ReportChartTheme } from '../../../../ui/chart/reportChartTheme';
 
 export interface PrerenderedChart {
   svg: string;
@@ -155,13 +159,14 @@ export async function renderSingleChartSvg(
     height?: number;
     timezone?: string;
     compact?: boolean;
+    embeddedLegend?: boolean;
     /** The report's language; annotations inside the chart are written in it. */
     language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
   },
 ): Promise<PrerenderedChart | null> {
   const mode: ChartMode = opts.mode ?? (opts.theme === 'dark' ? 'screen-dark' : 'print-a4');
-  const chartTheme = reportChartTheme(mode);
+  const chartTheme = reportChartTheme(mode, undefined, opts.theme);
   const kind = data.kind ?? 'line';
   const isTimeSeries = kind === 'line' || kind === 'area';
   const visuals = isTimeSeries
@@ -175,7 +180,7 @@ export async function renderSingleChartSvg(
     width: opts.width,
     height: opts.height,
     resolveSliceLabel: opts.resolveSliceLabel,
-    externalLegend: isTimeSeries,
+    externalLegend: isTimeSeries && !opts.embeddedLegend,
     exportMode: true,
     showPeakMarker: true,
     labels: opts.language ? staticChartLabels(opts.language) : undefined,
@@ -218,7 +223,10 @@ export async function prerenderSnapshotCharts(
     language?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     sizeForBlock?: (block: ResolvedBlock) => { width: number; height?: number };
-    extraCharts?: { key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean }[];
+    extraCharts?: {
+      key: string; block: ResolvedBlock; width: number; height?: number; compact?: boolean;
+      chart?: OfficeChart; deckTheme?: 'light' | 'dark'; colors?: readonly string[];
+    }[];
   },
 ): Promise<Map<string, PrerenderedChart>> {
   const map = new Map<string, PrerenderedChart>();
@@ -231,21 +239,22 @@ export async function prerenderSnapshotCharts(
   const tasks = [
     ...chartBlocks.map(block => {
       const size = opts.sizeForBlock?.(block) ?? { width: 880 };
-      return { key: block.key, block, width: size.width, height: size.height, compact: undefined as boolean | undefined };
+      return { key: block.key, block, width: size.width, height: size.height, compact: undefined, chart: undefined };
     }),
-    ...extras.map(item => ({
-      key: item.key,
-      block: item.block,
-      width: item.width,
-      height: item.height,
-      compact: item.compact ?? true,
-    })),
+    ...extras.map(item => ({ ...item, compact: item.compact ?? true })),
   ];
 
   const rendered = await Promise.all(
     tasks.map(async task => {
+      if (task.chart && task.height) {
+        const { chart, width, height, key } = task;
+        const colors = task.colors ?? (task.deckTheme === 'dark'
+          ? getExportChartTheme('dark').series.map(c => c.slice(1)) : brand.series);
+        const svg = await officePreview(chart, width, height, colors, task.deckTheme).catch(() => '');
+        return { key, res: svg ? { kind: chart.kind, svg, width, height, visuals: [] } : null };
+      }
       const res = await renderSingleChartSvg(task.block.data as ChartBlockData, {
-        theme: opts.theme,
+        theme: 'deckTheme' in task && task.deckTheme ? task.deckTheme : opts.theme,
         mode: opts.mode,
         width: task.width,
         height: task.height,
@@ -253,7 +262,8 @@ export async function prerenderSnapshotCharts(
         timezone: opts.timezone,
         language: opts.language,
         resolveSliceLabel: opts.resolveSliceLabel,
-      });
+        embeddedLegend: !!task.height && opts.mode === 'slide-16x9',
+      }).catch(() => null);
       return { key: task.key, res };
     }),
   );

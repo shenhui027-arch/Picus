@@ -1,25 +1,30 @@
-import { useEffect, useId, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
+import type { ChartItem } from '../../../packages/ui/src/chartSelection';
 import { useChartPick } from './useChartPick';
 import { bindRangeGesture } from '../rangeGesture';
 
 interface RangePickProps {
   source: string;
+  /** The plot host must allow native vertical panning and pinch zoom. */
+  horizontalTouch?: boolean;
   title: string;
   timeZone?: string;
+  unit?: string;
+  filters?: Readonly<Record<string, string>>;
   start: number;
   end: number;
   style: CSSProperties;
   summarize: (from: number, to: number) => string;
+  samples?: (from: number, to: number) => ChartItem['samples'];
   zoom?: (from: number, to: number) => void;
   step?: number;
 }
 
 /** Positioned over the plot only. Its parent keeps native clicks and hover until a drag starts. */
 export function RangePick(props: RangePickProps) {
-  const id = useId();
-  const pick = useChartPick(`${props.source}:${id}`);
+  const pick = useChartPick(props.source);
   const { t } = useTranslation('ui');
   const layer = useRef<HTMLSpanElement>(null);
   const draft = useRef<HTMLSpanElement>(null);
@@ -33,6 +38,7 @@ export function RangePick(props: RangePickProps) {
     let dragged = false;
     const clear = (event: MouseEvent) => {
       if (!event.altKey || !latest.current.pick.enabled) return;
+      if (event.target instanceof Element && event.target.closest('[data-chart-point-picked]')) return;
       event.preventDefault();
       event.stopPropagation();
       latest.current.pick.clear();
@@ -79,11 +85,12 @@ export function RangePick(props: RangePickProps) {
           const clock = (ms: number) => formatDateTime(ms, zone, { timeStyle: 'medium' });
           const label = `${view.title} · ${clock(from)} – ${clock(to)}`;
           const detail = [`${view.title} · ${location.pathname}`, `${formatDateTime(from, zone)} – ${formatDateTime(to, zone)} ${zone}`, summary].join('\n');
-          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to] }, down.shiftKey,
+          selection.select({ key: `${from}:${to}`, label, detail, range: [from, to], axis: 'time', timezone: zone, unit: view.unit,
+            filters: view.filters, samples: view.samples?.(from, to) }, down.shiftKey,
             zoom ? { label: t('chart.zoomIn'), run: () => zoom(from, to) } : undefined);
         },
       };
-    });
+    }, props.horizontalTouch);
     host.addEventListener('contextmenu', clear);
     host.addEventListener('dragstart', preventLinkDrag);
     host.addEventListener('click', blockClick, true);
@@ -93,7 +100,7 @@ export function RangePick(props: RangePickProps) {
       host.removeEventListener('dragstart', preventLinkDrag);
       host.removeEventListener('click', blockClick, true);
     };
-  }, [t]);
+  }, [t, props.horizontalTouch]);
 
   const { start, end } = props;
   const pct = (ms: number) => (ms - start) * 100 / (end - start);

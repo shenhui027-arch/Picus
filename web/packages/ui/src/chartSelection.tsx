@@ -1,73 +1,185 @@
-import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 export type ChartItem = {
+  /** A pinned document can resolve selections from coordinates instead of browser samples. */
+  origin?: { id: number; version: number; key: string };
+  slice?: { field: 'rows' | 'marks' | 'series'; rows: number[] };
   key: string;
   label: string;
   detail: string;
   range?: readonly [number, number];
   pointKeys?: readonly string[];
+  /** Axis values only count as timestamps when explicitly declared. */
+  axis?: 'time' | 'category';
+  unit?: string;
+  timezone?: string;
+  filters?: Readonly<Record<string, string>>;
+  samples?: readonly { series: string; key?: string; at?: number; value: number | null; unit?: string }[];
 };
-type Action = { label: string; run: () => void };
-type Entry = { source: string; item: ChartItem; action?: Action };
+type ChartCapture = {
+  captured_ms: number;
+  subject?: { kind: string; id: string; name: string; from?: string; to?: string };
+};
+type Action = { label: string; run: () => void; owner?: symbol };
+type Entry = { scope?: string; source: string; item: ChartItem; action?: Action; capture?: ChartCapture };
 
 const empty: ChartItem[] = [];
 const noop = () => () => {};
 const noItems = () => empty;
 
+function group(scope: string | undefined, source: string, subject?: ChartCapture['subject']) {
+  return JSON.stringify([scope, source, subject?.kind, subject?.id]);
+}
+
 // Keep snapshots, not live queries. Polling or changing a metric tab must not rewrite a selection.
-function createSelection(limit: number) {
+export function createSelection(limit: number, capture?: () => ChartCapture) {
   const listeners = new Set<() => void>();
   let all: Entry[] = [];
   const groups = new Map<string, ChartItem[]>();
-  const publish = (next: Entry[], source?: string) => {
+  const history: Entry[][] = [];
+  const keyOf = (e: Entry) => group(e.scope, e.source, e.capture?.subject);
+  const publish = (next: Entry[], changed?: string, remember = true) => {
+    if (remember) {
+      history.push(all);
+      if (history.length > limit) history.shift();
+    }
     all = next;
-    if (source === undefined) groups.clear();
-    else groups.set(source, next.filter(e => e.source === source).map(e => e.item));
+    if (changed === undefined) groups.clear();
+    else groups.delete(changed);
+    for (const entry of next) {
+      const id = keyOf(entry);
+      if (changed === undefined || changed === id) groups.set(id, [...(groups.get(id) ?? []), entry.item]);
+    }
     listeners.forEach(fn => fn());
   };
+  function clear() {
+    if (!all.length && !history.length) return;
+    history.length = 0;
+    publish([], undefined, false);
+  }
   return {
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     snapshot: () => all,
-    items: (source: string) => groups.get(source) ?? empty,
-    // A button passes its click event as the first argument. Never overload clear-all with a source.
-    clear() { if (all.length) publish([]); },
-    clearSource(source: string) {
-      if (groups.has(source)) publish(all.filter(e => e.source !== source), source);
+    items: (source: string, scope?: string) => groups.get(group(scope, source, capture?.().subject)) ?? empty,
+    // Only a completed handoff or a dismissed undo affordance forgets history.
+    clear,
+    clearAll() {
+      if (all.length) publish([]);
+      else clear();
     },
-    select(source: string, item: ChartItem, append = false, action?: Action) {
-      const keep = all.filter(e => e.source !== source || (append && e.item.key !== item.key));
-      if (append && keep.length !== all.length) publish(keep, source);
-      else if (keep.length < limit) publish([...keep, { source, item, action }], source);
+    remove(entry: Entry) {
+      if (all.includes(entry)) publish(all.filter(e => e !== entry), keyOf(entry));
     },
-    undo() { if (all.length) publish(all.slice(0, -1), all[all.length - 1].source); },
+    accept(batch: readonly Entry[]) {
+      // The drawer may load after the user selected more items, even the same key again.
+      const same = (a: readonly Entry[] | undefined, b: readonly Entry[]) => a?.length === b.length && b.every((e, i) => a[i] === e);
+      if (same(all, batch)) return clear();
+      const sent = new Set(batch);
+      const pending = (entries: Entry[]) => entries.filter(e => !sent.has(e));
+      const start = history.findIndex(entries => same(entries, batch));
+      const edits = history.splice(0).slice(Math.max(0, start));
+      for (const edit of edits) {
+        const remaining = pending(edit);
+        if (!same(history.at(-1), remaining)) history.push(remaining);
+      }
+      const next = pending(all);
+      if (same(history.at(-1), next)) history.pop();
+      publish(next, undefined, false);
+    },
+    clearSource(source: string, scope?: string) {
+      const id = group(scope, source, capture?.().subject);
+      if (groups.has(id)) publish(all.filter(e => keyOf(e) !== id), id);
+    },
+    select(source: string, item: ChartItem, append = false, action?: Action, scope?: string) {
+      const snapshot = capture?.();
+      const id = group(scope, source, snapshot?.subject);
+      const existing = all.find(e => keyOf(e) === id && e.item.key === item.key);
+      if (existing) return publish(all.filter(e => e !== existing), id);
+      const keep = append ? all : all.filter(e => keyOf(e) !== id);
+      if (keep.length < limit) {
+        const entry = { scope, source, item: structuredClone(item), action, capture: structuredClone(snapshot) };
+        publish([...keep, entry], id);
+      }
+    },
+    releaseActions(owner: symbol) {
+      // Snapshots outlive charts, but a zoom callback must not outlive its mounted chart.
+      let changed = false;
+      for (const entries of [all, ...history]) {
+        for (const entry of entries) {
+          if (entry.action?.owner !== owner) continue;
+          delete entry.action;
+          if (entries === all) changed = true;
+        }
+      }
+      if (changed) publish([...all], undefined, false);
+    },
+    canUndo: () => history.length > 0,
+    undo() {
+      const previous = history.pop();
+      if (previous) publish(previous, undefined, false);
+    },
   };
 }
 
 type Selection = ReturnType<typeof createSelection>;
-const Context = createContext<Selection | null>(null);
+type Workspace = { store: Selection; scope: string; disabled: boolean; delegate: () => () => void };
+const Context = createContext<Workspace | null>(null);
 
 export function useChartPick(source: string) {
-  const store = useContext(Context);
-  const read = useCallback(() => store?.items(source) ?? empty, [store, source]);
+  const context = useContext(Context);
+  const store = context?.disabled ? undefined : context?.store;
+  const scope = context?.scope;
+  const read = useCallback(() => store?.items(source, scope) ?? empty, [store, scope, source]);
   const items = useSyncExternalStore(store?.subscribe ?? noop, read, noItems);
-  const select = useCallback((item: ChartItem, append?: boolean, action?: Action) =>
-    store?.select(source, item, append, action), [store, source]);
-  const clear = useCallback(() => store?.clearSource(source), [store, source]);
+  const owner = useMemo(() => ({ token: Symbol(), hasAction: false }), [store, scope, source]);
+  useLayoutEffect(() => () => {
+    if (owner.hasAction) store?.releaseActions(owner.token);
+  }, [store, owner]);
+  const select = useCallback((item: ChartItem, append?: boolean, action?: Action) => {
+    if (action) owner.hasAction = true;
+    store?.select(source, item, append, action && { ...action, owner: owner.token }, scope);
+  }, [store, scope, source, owner]);
+  const clear = useCallback(() => store?.clearSource(source, scope), [store, scope, source]);
   return useMemo(() => ({ select, clear, items, enabled: !!store }), [select, clear, items, store]);
 }
 
-export type ChartControls = { entries: readonly Entry[]; clear: () => void; undo: () => void };
+export type ChartControls = {
+  canUndo: boolean; entries: readonly Entry[]; clear: () => void; undo: () => void;
+  remove: (entry: Entry) => void; accept: (entries: readonly Entry[]) => void;
+};
 function Controls({ store, render }: { store: Selection; render: (state: ChartControls) => ReactNode }) {
   const entries = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
-  return entries.length ? render({ entries, clear: store.clear, undo: store.undo }) : null;
+  const canUndo = store.canUndo();
+  return entries.length || canUndo ? render({
+    entries, canUndo, clear: store.clearAll, undo: store.undo, remove: store.remove, accept: store.accept,
+  }) : null;
 }
 
-/** Scope changes drop transient selections without remounting the host route. */
-export function ChartSelectionProvider({ scope, limit, children, renderControls }: {
+/** The outer workspace owns the selection. Nested scopes only change the source of new picks. */
+export function ChartSelectionProvider({ scope, limit, children, renderControls, capture, localControls, disabled = false }: {
+  capture?: () => ChartCapture;
   scope: string; limit: number; children: ReactNode; renderControls: (state: ChartControls) => ReactNode;
+  localControls?: boolean; disabled?: boolean;
 }) {
-  const store = useMemo(() => createSelection(limit), [scope, limit]);
-  return <Context.Provider value={store}>{children}<Controls store={store} render={renderControls} /></Context.Provider>;
+  const parent = useContext(Context);
+  const inherited = parent?.store;
+  const store = useMemo(() => inherited ?? createSelection(limit, capture), [inherited, limit, capture]);
+  // A modal needs the same controls inside its focus boundary, only while mounted.
+  const [delegates, setDelegates] = useState(0);
+  const delegate = useCallback(() => {
+    setDelegates(n => n + 1);
+    return () => setDelegates(n => n - 1);
+  }, []);
+  const host = parent?.delegate;
+  useLayoutEffect(() => localControls && host ? host() : undefined, [host, localControls]);
+  const ownsControls = !parent || localControls;
+  const inactive = disabled || !!parent?.disabled;
+  const context = useMemo(() => ({ store, scope, disabled: inactive, delegate: ownsControls ? delegate : parent.delegate }),
+    [store, scope, inactive, ownsControls, delegate, parent]);
+  return <Context.Provider value={context}>
+    {children}
+    {ownsControls && !delegates && !inactive && <Controls store={store} render={renderControls} />}
+  </Context.Provider>;
 }
 
 export function useChartMark(subject?: string, source = subject) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { roundCeiling, scatterLayout } from './TraceScatter';
+import { tracePoint } from './traceSelection';
 import type { TraceSummary } from './tracesApi';
 
 function trace(id: string, start: number, duration: number, errors = 0): TraceSummary {
@@ -65,5 +66,16 @@ describe('scatterLayout on spread-out durations', () => {
     expect(b.y).toBeGreaterThan(c.y);
     expect(layout.bars.reduce((sum, bar) => sum + bar.total, 0)).toBe(3);
     expect(layout.bars.reduce((sum, bar) => sum + bar.failed, 0)).toBe(1);
+  });
+});
+
+it('identifies a slow request by trace id even for simultaneous calls and fractional milliseconds', () => {
+  const first = tracePoint(trace('a', 1_789_000_000_000.65, 10.21, 2), 'slow', 'Asia/Shanghai');
+  const other = tracePoint(trace('b', 1_789_000_000_000.65, 10.21), 'slow');
+  expect(first.key).not.toBe(other.key);
+  expect(first).toMatchObject({
+    axis: 'time', range: [1_789_000_000_001, 1_789_000_000_001], pointKeys: ['a'], unit: 'ms',
+    samples: [{ key: 'a', series: 'api', at: 1_789_000_000_001, value: 10.21 }],
+    filters: { trace_id: 'a', error_count: '2', span_count: '3' },
   });
 });

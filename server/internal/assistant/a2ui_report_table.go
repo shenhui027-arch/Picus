@@ -1,0 +1,209 @@
+package assistant
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"picus/internal/genui"
+	"picus/internal/pages"
+)
+
+// Freeze display values, never a JSON selector. Opaque positional keys prevent
+// duplicate or model-supplied labels from being read as report field names.
+func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[string]any, []pages.Column, map[string]any) {
+	var labels []string
+	var rows [][]any
+	var partial bool
+	figure := map[string]any{"component": c["component"]}
+	switch c["component"] {
+	case "Table":
+		figure = nil
+		cols, _ := c["columns"].([]any)
+		for _, v := range cols {
+			label, _ := v.(string)
+			labels = append(labels, label)
+		}
+		values, _ := c["rows"].([]any)
+		for _, v := range values {
+			cells, _ := v.([]any)
+			rows = append(rows, cells)
+		}
+	case "OpsView":
+		id, _ := c["id"].(string)
+		binding := p.evidence.Bindings[id]
+		var op genui.Operation
+		decoder := json.NewDecoder(bytes.NewReader(p.evidence.Operations[id]))
+		decoder.UseNumber()
+		if decoder.Decode(&op) != nil || op.Kind != c["kind"] || op.Ref != c["source"] || op.Ref == "" || binding.Ref != op.Ref || binding.Tool != op.Tool {
+			return nil, nil, nil
+		}
+		op, ok := genui.ReprojectOperation(op)
+		if !ok {
+			return nil, nil, nil
+		}
+		// A report never opens the live trace. Keep the public evidence number
+		// and its captured time, without the tool's private lookup parameter.
+		op.TraceID = ""
+		figure["operation"] = op
+		meta.CapturedAt = op.Captured.UTC().Format(time.RFC3339Nano)
+		if op.Unit != "" {
+			meta.Title = strings.TrimSpace(meta.Title + " (" + op.Unit + ")")
+		}
+		partial = op.Partial
+		labels, rows = operationTable(op)
+	case "Topology", "Diagram":
+		labels = []string{"type", "id", "label", "from", "to", "details"}
+		nodes, _ := c["nodes"].([]any)
+		edges, _ := c["edges"].([]any)
+		if len(nodes) > 0 {
+			// Inspect already checked every node, edge, endpoint and optional field.
+			figure["nodes"], figure["edges"] = nodes, edges
+			if direction, ok := c["direction"].(string); ok {
+				figure["direction"] = direction
+			}
+			rows = diagramTable(nodes, edges)
+		}
+	case "Stat":
+		labels = []string{"label", "value", "unit", "tone"}
+		if uiCell("value", c["value"]) != nil {
+			return nil, nil, nil
+		}
+		rows = append(rows, []any{c["label"], c["value"], c["unit"], c["tone"]})
+	default:
+		switch c["component"] {
+		case "Timeline":
+			labels = []string{"time", "title", "detail", "tone"}
+		case "Steps":
+			labels = []string{"state", "title", "detail"}
+		case "KeyValue":
+			labels = []string{"label", "value"}
+		default:
+			return nil, nil, nil
+		}
+		items, _ := c["items"].([]any)
+		if len(items) == 0 {
+			return nil, nil, nil
+		}
+		for _, v := range items {
+			m, _ := v.(map[string]any)
+			var row []any
+			for _, k := range labels {
+				row = append(row, m[k])
+			}
+			rows = append(rows, row)
+		}
+	}
+	if len(labels) == 0 || len(labels) > 6 {
+		return nil, nil, nil
+	}
+	columns := make([]pages.Column, len(labels))
+	for i, label := range labels {
+		clean := literalPageText(label, 32)
+		if clean == "" {
+			return nil, nil, nil
+		}
+		columns[i] = pages.Column{Key: fmt.Sprintf("c%d", i+1), Label: clean}
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		if len(row) != len(columns) {
+			return nil, nil, nil
+		}
+		item := make(map[string]any, len(row))
+		for j, v := range row {
+			item[columns[j].Key] = v
+		}
+		items = append(items, item)
+	}
+	meta.Samples = len(rows)
+	return map[string]any{"kind": "table", "rows": items, "partial": partial}, columns, figure
+}
+
+// The same ordering is used by the graph, exact report selections and all table exports.
+func diagramTable(nodes, edges []any) [][]any {
+	rows := make([][]any, 0, len(nodes)+len(edges))
+	names := make(map[string]string, len(nodes))
+	details := func(row map[string]any, keys ...string) string {
+		var fields []string
+		for _, key := range keys {
+			if value, ok := row[key]; ok {
+				fields = append(fields, fmt.Sprintf("%s=%v", key, value))
+			}
+		}
+		return strings.Join(fields, " · ")
+	}
+	for _, v := range nodes {
+		n := v.(map[string]any)
+		names[n["id"].(string)] = n["label"].(string)
+		rows = append(rows, []any{"node", n["id"], n["label"], nil, nil, details(n, "kind", "sub", "group", "status")})
+	}
+	for _, v := range edges {
+		e := v.(map[string]any)
+		path := names[e["from"].(string)] + " → " + names[e["to"].(string)]
+		if info := details(e, "dashed", "status"); info != "" {
+			path += " · " + info
+		}
+		rows = append(rows, []any{"edge", nil, e["label"], e["from"], e["to"], path})
+	}
+	return rows
+}
+
+// Preserve operational identity first. Wide records retain their remaining
+// fields together in the final column. The report renderer flags clipped data.
+func operationTable(op genui.Operation) ([]string, [][]any) {
+	fields := map[string]bool{}
+	for _, row := range op.Items {
+		for k := range row {
+			fields[k] = true
+		}
+	}
+	var keys []string
+	for _, k := range strings.Fields("time at started_at type level service_label service operation duration_ms status line labels name object from to relation state metric value min avg max") {
+		if fields[k] {
+			keys = append(keys, k)
+			delete(fields, k)
+		}
+	}
+	keys = append(keys, slices.Sorted(maps.Keys(fields))...)
+	labels := keys
+	if len(keys) > 6 {
+		labels = append(slices.Clone(keys[:5]), "details")
+	}
+	var rows [][]any
+	for _, item := range op.Items {
+		row := make([]any, len(labels))
+		var details []string
+		for i, k := range keys {
+			v, ok := item[k]
+			if !ok {
+				continue
+			}
+			switch x := v.(type) {
+			case nil, string, bool, float64:
+			case json.Number:
+				if n, err := x.Float64(); err != nil || math.Abs(n) >= 1<<53 {
+					v = x.String()
+				}
+			default:
+				b, _ := json.Marshal(x)
+				v = string(b)
+			}
+			if len(keys) > 6 && i >= 5 {
+				details = append(details, fmt.Sprintf("%s=%v", k, v))
+			} else {
+				row[i] = v
+			}
+		}
+		if len(details) > 0 {
+			row[5] = strings.Join(details, " · ")
+		}
+		rows = append(rows, row)
+	}
+	return labels, rows
+}

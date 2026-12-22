@@ -8,7 +8,7 @@ import type { RankingMessages } from './rcaMessages';
 
 export interface EvidenceRecord {
   step: Pick<Step, 'id' | 'ref' | 'name' | 'arguments' | 'duration_ms' | 'status' | 'summary' |
-    'result' | 'full_result' | 'concluded' | 'redacted' | 'truncated'> & { started_at?: string; error?: string; rca_messages?: RankingMessages };
+    'result' | 'full_result' | 'concluded' | 'redacted' | 'truncated'> & { operation?: unknown; started_at?: string; error?: string; rca_messages?: RankingMessages };
   availability: 'full' | 'truncated' | 'summary';
 }
 
@@ -36,6 +36,7 @@ export function evidenceRecord(ref: string, step: EvidenceRecord['step'], item?:
     ref, stepId: step.id, tool: step.name, args: step.arguments, at: step.started_at ?? '',
     durationMs: step.duration_ms, status: step.status, redacted: step.redacted,
     truncated: availability ? availability === 'truncated' : step.truncated,
+    operation: summaryOnly ? undefined : step.operation,
     summaryOnly,
     summary: item?.finding || step.summary || step.error || '',
     result: summaryOnly ? undefined : step.full_result || (step.concluded ? undefined : step.result) || step.error || undefined,

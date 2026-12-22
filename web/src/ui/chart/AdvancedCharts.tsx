@@ -247,7 +247,7 @@ export function FunnelChart({
             if (pick.enabled) {
               pick.select(
                 {
-                  key: stage.key,
+                  key: stage.key, unit, samples: [{ series: stage.label, value: stage.value }],
                   label: `${ariaLabel} · ${stage.label}`,
                   detail: stage.detail ?? `${formatStatValue(stage.value)}${unit ? ` ${unit}` : ''}`,
                 },
@@ -406,7 +406,8 @@ export function RadarCompareChart({
       const value = item.values[i];
       return `${d.label}: ${Number.isFinite(value) ? `${value}${d.unit ? ' ' + d.unit : ''}` : t('chart.missing')}`;
     }).join(' · ');
-    pick.select({ key: item.key, label: `${ariaLabel} · ${item.name}`, detail }, shift);
+    pick.select({ key: item.key,
+      samples: dimensions.map((d, i) => ({ series: d.label, unit: d.unit, value: item.values[i] ?? null })), label: `${ariaLabel} · ${item.name}`, detail }, shift);
   };
   const renderTable = dimensions.length > 0 && series.length > 0 ? () => (
     <div className="max-h-[260px] overflow-auto rounded-[var(--picus-radius)] border border-line">
@@ -765,7 +766,7 @@ export function HierarchyTreemapChart({
             if (pick.enabled) {
               pick.select(
                 {
-                  key: candidate.key,
+                  key: candidate.key, unit, samples: [{ series: candidate.name, value: nodeTotal(candidate) }],
                   label: `${ariaLabel} · ${candidate.name}`,
                   detail: candidate.detail ?? `${formatStatValue(nodeTotal(candidate))}${unit ? ` ${unit}` : ''}`,
                 },

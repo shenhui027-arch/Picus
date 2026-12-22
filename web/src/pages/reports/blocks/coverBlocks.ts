@@ -18,7 +18,7 @@ import type {
   TopologyBlockData,
   ValueRankingItem,
 } from '../types';
-import { reportSvgTheme } from './chart/reportChartTheme';
+import { reportSvgTheme } from '../../../ui/chart/reportChartTheme';
 
 export type AnyBlock = ResolvedBlock | CoverBlock;
 

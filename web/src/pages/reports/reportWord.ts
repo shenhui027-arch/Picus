@@ -1,20 +1,23 @@
 // Word (.docx) export built from the same ReportDoc model as the A4 and 16:9 views
 // (报告体系重设计 §6.1, PR-G). The `docx` package is loaded lazily so it lives in its own chunk.
 
-import { REPORT_PALETTE } from './layoutTokens';
-import { escapeXml } from '../../lib/format';
-import { formatMetricValue, formatUnitLabel } from './format';
+import { renderTopologyToSvg } from './topologyFigure';
+import { topologyDirectory } from './topologyDirectory';
+import { chartSliceLabel } from './deckChartData';
+import { wordFigureFallback } from './wordFigureTable';
+import { formatUnitLabel, resolveExportTimezone } from './format';
 import {
   buildVersionExportDoc,
   createReportTranslator,
   formatExportFileName,
+  formatDocMetric,
   reportConfirmation,
   type ReportAppendix,
   type ReportDoc,
   type ReportFigure,
   type ReportSection,
 } from './reportDoc';
-import type { ChartBlockData, TopologyBlockData, TopologyNodeCard, VersionExport } from './types';
+import type { ChartBlockData, TopologyBlockData, VersionExport } from './types';
 import {
   type DocxModule,
   type DocxTextRun,
@@ -29,10 +32,8 @@ import {
   LINE_WEAK,
   SURFACE_SUB,
   BRAND,
-  OK,
   WARN,
   WARN_BG,
-  BAD,
   normalizeColumnWidths,
   buildStyledTable,
   toneHex,
@@ -45,8 +46,8 @@ export interface WordExportOptions {
   timezone?: string;
   /**
    * Renders one figure to a PNG for embedding (about 300 dpi at the printed width).
-   * Returns null when the figure cannot be rasterised; the exporter then writes the
-   * figure title and takeaway only.
+   * Returns null when rasterisation fails. The exporter keeps the caption,
+   * source and visible chart readings in a native Word table.
    */
   renderFigure: (figureId: string, widthPx: number) => Promise<Blob | RenderedFigure | null>;
 }
@@ -182,7 +183,7 @@ function buildCoverElements(
       spacing: { before: 0, after: 160, line: 340 },
       children: [
         new docx.TextRun({
-          text: doc.cover.title,
+          text: doc.cover.fullTitle || doc.cover.title,
           bold: true,
           size: 44,
           color: INK_100,
@@ -559,29 +560,23 @@ function buildAppendixElements(
   );
 
   if (app.letter === 'A') {
-    if (app.items.some(item => !item.query)) {
-      out.push(
-        new docx.Paragraph({
-          spacing: { before: 0, after: 60 },
-          children: [new docx.TextRun({ text: tr('doc.appendix.noQueryNote'), size: 17, color: INK_50 })],
-        }),
-      );
-    }
+    out.push(new docx.Paragraph({
+      spacing: { before: 0, after: 60 },
+      children: [new docx.TextRun({ text: tr('export.queryOmitted'), size: 17, color: INK_50 })],
+    }));
     out.push(
       buildStyledTable(docx, {
         headers: [
           tr('doc.appendix.colId'),
           tr('doc.appendix.colSource'),
           tr('doc.appendix.colWindow'),
-          tr('doc.appendix.colQuery'),
         ],
         rows: app.items.map(item => [
           { text: item.id, color: INK_70 },
           { text: `${item.title}\n${item.body}` },
           { text: item.window || '—', color: INK_70 },
-          { text: item.query || '—', mono: Boolean(item.query), color: item.query ? INK_100 : INK_50 },
         ]),
-        colRatios: [10, 28, 22, 40],
+        colRatios: [12, 50, 38],
         contentWidthTwips,
       }),
     );
@@ -640,11 +635,21 @@ async function buildSectionElements(
     );
   }
 
-  for (const fig of section.figures) {
-    out.push(...(await buildFigureElements(docx, fig, tr, options, contentWidthTwips)));
-  }
-
-  for (const tbl of section.tables) {
+  const items = section.items ?? [
+    ...section.figures.map(figure => ({ kind: 'figure' as const, figure })),
+    ...section.tables.map(table => ({ kind: 'table' as const, table })),
+    ...section.blocks.map(block => ({ kind: 'block' as const, block })),
+  ];
+  for (const item of items) {
+    if (item.kind === 'figure') {
+      out.push(...(await buildFigureElements(docx, item.figure, t, tz, options, contentWidthTwips)));
+      continue;
+    }
+    if (item.kind === 'block') {
+      out.push(...buildBlockElements(docx, item.block, t, tz, contentWidthTwips));
+      continue;
+    }
+    const tbl = item.table;
     const parsed = formatTableBlockForWord(tbl, t, tz);
     out.push(
       new docx.Paragraph({
@@ -692,20 +697,18 @@ async function buildSectionElements(
     }
   }
 
-  for (const block of section.blocks) {
-    out.push(...buildBlockElements(docx, block, t, tz, contentWidthTwips));
-  }
-
   return out;
 }
 
 async function buildFigureElements(
   docx: DocxModule,
   fig: ReportFigure,
-  tr: ReturnType<typeof createReportTranslator>['tr'],
+  t: ReturnType<typeof createReportTranslator>,
+  tz: string,
   options: WordExportOptions,
   contentWidthTwips: number,
 ): Promise<DocxFileChild[]> {
+  const { tr } = t;
   const out: DocxFileChild[] = [];
   const figureId = fig.block.key || `figure-${fig.number}`;
 
@@ -740,26 +743,23 @@ async function buildFigureElements(
     );
   }
 
-  let pngBlob: Blob | null = null;
-  let legend: FigureLegendRow[] = [];
+  let image: { bytes: Uint8Array; width: number; height: number; legend: FigureLegendRow[] } | undefined;
   try {
     const rendered = await options.renderFigure(figureId, FIGURE_RASTER_WIDTH_PX);
-    if (rendered instanceof Blob) pngBlob = rendered;
-    else if (rendered) {
-      pngBlob = rendered.png;
-      legend = rendered.legend ?? [];
+    const png = rendered instanceof Blob ? rendered : rendered?.png;
+    if (png?.size) {
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      const dimensions = readPngDimensions(bytes);
+      if (dimensions) image = { bytes, ...dimensions, legend: rendered instanceof Blob ? [] : rendered?.legend ?? [] };
     }
   } catch {
-    pngBlob = null;
+    // The renderer's diagnostics may contain tool arguments. Use only the projected block below.
   }
 
-  if (pngBlob && pngBlob.size > 0) {
-    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-    const dims = readPngDimensions(pngBytes);
-    const displayWidth = FIGURE_DISPLAY_WIDTH_PX;
-    const rawHeight = dims
-      ? Math.round(displayWidth * (dims.height / dims.width))
-      : Math.round(displayWidth * (66 / 174));
+  if (image) {
+    const { bytes, width, height, legend } = image;
+    const displayWidth = Math.min(FIGURE_DISPLAY_WIDTH_PX, Math.round(FIGURE_MAX_DISPLAY_HEIGHT_PX * width / height));
+    const rawHeight = Math.round(displayWidth * (height / width));
     const displayHeight = Math.max(40, Math.min(FIGURE_MAX_DISPLAY_HEIGHT_PX, rawHeight));
     out.push(
       new docx.Paragraph({
@@ -769,12 +769,16 @@ async function buildFigureElements(
         children: [
           new docx.ImageRun({
             type: 'png',
-            data: pngBytes,
+            data: bytes,
             transformation: { width: displayWidth, height: displayHeight },
           }),
         ],
       }),
     );
+    if (fig.block.type === 'topology' && fig.block.data) {
+      const sheet = topologyDirectory(fig.block.data as TopologyBlockData, t);
+      if (sheet) out.push(buildStyledTable(docx, { ...sheet, contentWidthTwips }));
+    }
     if (legend.length > 0) {
       out.push(
         buildStyledTable(docx, {
@@ -791,6 +795,8 @@ async function buildFigureElements(
         }),
       );
     }
+  } else {
+    out.push(...wordFigureFallback(docx, fig.block, t, tz, contentWidthTwips));
   }
 
   out.push(
@@ -812,7 +818,7 @@ export async function buildReportDocx(doc: ReportDoc, options: WordExportOptions
   const docx = await import('docx');
   const t = createReportTranslator(options.language || 'zh-CN');
   const { tr, lookup } = t;
-  const tz = options.timezone || 'UTC';
+  const tz = resolveExportTimezone(doc.meta.timezone, options.timezone);
   const contentWidthTwips = Math.round(docx.convertMillimetersToTwip(A4_CONTENT_WIDTH_MM));
 
   const shortHeaderTitle = doc.meta.header.split(' · ')[0] || doc.cover.title;
@@ -889,8 +895,7 @@ export async function buildReportDocx(doc: ReportDoc, options: WordExportOptions
   const document = new docx.Document({
     title: doc.cover.title,
     subject: doc.cover.kind,
-    creator: doc.cover.generatedBy || 'Picus',
-    description: doc.summary.conclusion,
+    creator: 'Picus',
     features: {
       updateFields: true,
     },
@@ -982,93 +987,15 @@ export async function buildReportDocx(doc: ReportDoc, options: WordExportOptions
   return docx.Packer.toBlob(document);
 }
 
-function renderTopologyToSvg(
-  data: TopologyBlockData,
-  width: number,
-): { svg: string; width: number; height: number } | null {
-  const nodes = data.nodes ?? [];
-  const edges = data.edges ?? [];
-  if (nodes.length === 0) return null;
-
-  const byHop = new Map<number, TopologyNodeCard[]>();
-  for (const node of nodes) {
-    const hop = node.hops ?? 0;
-    const list = byHop.get(hop) ?? [];
-    list.push(node);
-    byHop.set(hop, list);
-  }
-  const hops = [...byHop.keys()].sort((a, b) => a - b);
-  const maxRows = Math.max(1, ...hops.map(h => byHop.get(h)!.length));
-  const rowH = 56;
-  const padY = 20;
-  const height = Math.max(160, padY * 2 + maxRows * rowH);
-  const colW = width / Math.max(1, hops.length);
-  const cardW = Math.min(200, Math.max(110, colW - 36));
-  const cardH = 34;
-
-  const pos = new Map<string, { x: number; y: number; w: number; h: number; node: TopologyNodeCard }>();
-  hops.forEach((hop, colIdx) => {
-    const list = byHop.get(hop)!;
-    const totalH = list.length * rowH;
-    const startY = (height - totalH) / 2 + (rowH - cardH) / 2;
-    list.forEach((node, rowIdx) => {
-      const x = colIdx * colW + (colW - cardW) / 2;
-      const y = startY + rowIdx * rowH;
-      pos.set(String(node.id), { x, y, w: cardW, h: cardH, node });
-    });
-  });
-
-  const edgeSvg = edges
-    .map(edge => {
-      const from = pos.get(edge.from);
-      const to = pos.get(edge.to);
-      if (!from || !to) return '';
-      const x1 = from.x + from.w;
-      const y1 = from.y + from.h / 2;
-      const x2 = to.x;
-      const y2 = to.y + to.h / 2;
-      const d = `M${x1} ${y1} C${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}`;
-      const stroke = edge.state === 'bad' ? `#${BAD}` : edge.state === 'warn' ? `#${WARN}` : REPORT_PALETTE.lineStrong;
-      return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${edge.state === 'bad' ? 2.2 : 1.5}" />`;
-    })
-    .join('');
-
-  const nodeSvg = [...pos.entries()]
-    .map(([id, box]) => {
-      const { node } = box;
-      const bad = node.status === 'bad' || node.status === 'down';
-      const warn = node.status === 'warn' || node.status === 'degraded';
-      const stroke = bad ? `#${BAD}` : node.highlight ? `#${BRAND}` : warn ? `#${WARN}` : `#${LINE_STRONG}`;
-      const fill = bad ? REPORT_PALETTE.badSoft : '#FFFFFF';
-      const dot = bad ? `#${BAD}` : warn ? `#${WARN}` : `#${OK}`;
-      const maxChars = Math.max(8, Math.floor((box.w - 28) / 7));
-      const label = node.name.length > maxChars ? `${node.name.slice(0, maxChars - 1)}…` : node.name;
-      const sw = id === data.center || node.highlight ? 2 : 1.25;
-      return `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />` +
-        `<circle cx="${box.x + 12}" cy="${box.y + box.h / 2}" r="4" fill="${dot}" />` +
-        `<text x="${box.x + 22}" y="${box.y + box.h / 2 + 4}" fill="#${INK_100}" font-size="12" font-family="Consolas, 'Microsoft YaHei', sans-serif">${escapeXml(label)}</text>`;
-    })
-    .join('');
-
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<rect width="${width}" height="${height}" fill="#FFFFFF" />`,
-    edgeSvg,
-    nodeSvg,
-    '</svg>',
-  ].join('');
-
-  return { svg, width, height };
-}
-
 /** Builds a Word (.docx) export from a VersionExport snapshot and triggers browser download. */
 export async function downloadReportWord(
   data: VersionExport,
-  opts?: { templateKey?: string; language?: string },
+  opts?: { templateKey?: string; language?: string; siteTimezone?: string },
 ): Promise<void> {
   const lang = opts?.language || data.language || 'zh-CN';
-  const doc = buildVersionExportDoc(data, lang, opts?.templateKey);
-  const { lookup } = createReportTranslator(lang);
+  const doc = buildVersionExportDoc(data, lang, opts?.templateKey, opts?.siteTimezone, 'docx');
+  const t = createReportTranslator(lang);
+  const { lookup, isEn, isTraditional } = t;
 
   const figureMap = new Map<string, ReportFigure>();
   for (const section of doc.sections) {
@@ -1077,13 +1004,7 @@ export async function downloadReportWord(
     }
   }
 
-  const resolveSliceLabel = (key?: string, label?: string) => {
-    if (key === 'pass' || key === 'warn' || key === 'fail' || key === 'nodata') {
-      return lookup(`pages.inspection.${key}`) ?? lookup(`table.values.${key}`) ?? label ?? key;
-    }
-    if (key) return lookup(`table.values.${key}`) ?? label ?? key;
-    return label || '—';
-  };
+  const resolveSliceLabel = (key?: string, label?: string) => chartSliceLabel(lookup, key, label);
 
   const renderFigure = async (figureId: string, widthPx: number): Promise<RenderedFigure | null> => {
     const fig = figureMap.get(figureId);
@@ -1092,6 +1013,10 @@ export async function downloadReportWord(
       const { svgToPngBlob } = await import('./exportPanel');
       const logicalW = Math.max(420, Math.round(widthPx / 2));
 
+      if (fig.svg) {
+        const { svg, width, height } = fig.svg;
+        return { png: await svgToPngBlob(svg, width, height, 2) };
+      }
       if (fig.block.type === 'chart' || fig.block.type === 'sparkline') {
         const { renderSingleChartSvg } = await import('./blocks/chart/ssrChart');
         const logicalH =
@@ -1101,7 +1026,7 @@ export async function downloadReportWord(
           mode: 'print-a4',
           width: logicalW,
           height: logicalH,
-          timezone: data.timezone,
+          timezone: doc.meta.timezone,
           language: lang,
           resolveSliceLabel,
         });
@@ -1113,7 +1038,7 @@ export async function downloadReportWord(
         const legend = timeSeries
           ? rendered.visuals.map(vis => {
               const unitTag = chart.axis_units ? formatUnitLabel(vis.unit) : '';
-              const value = (v: number | null) => (v === null ? '—' : formatMetricValue(v, vis.unit));
+              const value = (v: number | null) => formatDocMetric(v, vis.unit, isEn, '—', isTraditional);
               return {
                 name: unitTag ? `${vis.name} (${unitTag})` : vis.name,
                 last: value(vis.lastValue),
@@ -1126,7 +1051,7 @@ export async function downloadReportWord(
       }
 
       if (fig.block.type === 'topology') {
-        const topoSvg = renderTopologyToSvg((fig.block.data ?? {}) as TopologyBlockData, logicalW);
+        const topoSvg = renderTopologyToSvg((fig.block.data ?? {}) as TopologyBlockData, logicalW, t);
         if (!topoSvg) return null;
         return { png: await svgToPngBlob(topoSvg.svg, topoSvg.width, topoSvg.height, 2) };
       }
@@ -1138,7 +1063,7 @@ export async function downloadReportWord(
 
   const blob = await buildReportDocx(doc, {
     language: lang,
-    timezone: data.timezone,
+    timezone: doc.meta.timezone,
     renderFigure,
   });
 

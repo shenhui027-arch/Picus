@@ -554,7 +554,13 @@
       "moved": "↕{{count}} 移动"
     },
     "emptyFiltered": "当前筛选条件下没有对应的变更积木块",
-    "unchangedParagraphs": "{{count}} 段内容未变"
+    "unchangedParagraphs": "{{count}} 段内容未变",
+    "layoutChange": "版式调整",
+    "chartChange": "图表类型",
+    "seriesChange": "系列变化",
+    "rangeChange": "时段变化",
+    "tableOrder": "行顺序",
+    "layoutOnly": "仅调整显示方式，数据未改变"
   },
   "subscription": {
     "subscribe": "订阅",
@@ -597,6 +603,11 @@
     "htmlDark": "下载离线 HTML（暗色控制台版）",
     "htmlDarkHint": "无脚本单文件，保留暗色工作台主题",
     "word": "Word 文档",
+    "partialData": "部分时段缺少样本",
+    "affected": "{{count}} 个区块数据不完整",
+    "changed": "报告内容或权限已变化，请重新核对预览。",
+    "pptxHint": "下载可编辑的演示文稿，复杂图表保留为静态图。",
+    "pptxDone": "PPTX 已生成 · 原生图表 {{native}} · 可编辑图形 {{drawings}} · 静态图 {{images}}",
     "wordHint": "可编辑 .docx 文档，含目录、图表与页码",
     "panelTip": "提示：每个面板右上角下载按钮可单独复制 2x 高清图直接粘贴进 PPT。",
     "panelMenu": "导出该面板",
@@ -639,7 +650,13 @@
     "versionLabel": "版本",
     "exportedAtLabel": "导出时间",
     "timezoneLabel": "时区",
-    "loadFailed": "导出数据读取失败"
+    "loadFailed": "导出数据读取失败",
+    "staticFigure": "静态图，明细见表格",
+    "tableFallback": "图形已简化为表格",
+    "omitted": "未导出",
+    "imageMissing": "图像生成失败，已保留图注和可用数据",
+    "queryOmitted": "导出文件不包含查询原文",
+    "partial": "仅包含有权查看的内容"
   },
   "share": {
     "title": "可见范围与分享",
@@ -818,6 +835,7 @@
       "brief_month_actions": "复盘改进措施",
       "get_service_overview": "服务健康概览",
       "query_promql": "指标查询",
+      "query_apm": "应用性能查询",
       "query_traces": "链路检索",
       "search_traces": "链路检索",
       "get_trace": "调用链详情",
@@ -839,6 +857,7 @@
       "query_kube": "Kubernetes 查询",
       "get_restarts": "重启记录",
       "get_host_security": "主机安全",
+      "security": "安全检查",
       "get_rca_candidates": "根因候选",
       "propose_action": "处置建议",
       "get_action_status": "处置状态",
@@ -853,10 +872,13 @@
       "alert": "告警记录",
       "change": "变更记录",
       "tcp_info": "TCP 探测",
+      "get_tcp_info": "TCP 探测",
       "disk_usage": "磁盘占用",
+      "get_disk_usage": "磁盘占用",
       "postmortem": "事件复盘",
       "postmortem_actions": "复盘改进措施",
-      "postmortem_disposal": "复盘处置记录"
+      "postmortem_disposal": "复盘处置记录",
+      "health": "基础设施健康度"
     },
     "counts": {
       "series": "{{value}} 条指标序列",
@@ -1462,7 +1484,7 @@
     "figure": {
       "prefix": "图 {{number}}",
       "sourcePrefix": "来源：{{source}}",
-      "appendixRef": "查询见附录 {{id}}",
+      "appendixRef": "来源见附录 {{id}}",
       "timezoneNote": "时间为 {{tz}}",
       "stepNote": "步长 {{step}}",
       "defaultCaption": "关键指标变化趋势",
@@ -1472,7 +1494,8 @@
       "zeroCaption": "{{name}} 全程为 0",
       "topCategoryCaption": "{{name}} 最高（{{value}}）",
       "gaugeCaption": "当前水位 {{value}}",
-      "topologyCaption": "影响拓扑涉及 {{count}} 个节点"
+      "topologyCaption": "影响拓扑涉及 {{count}} 个节点",
+      "observedCaption": "{{name}} 采样不完整，{{count}} 个可用样本中最高为 {{value}}"
     },
     "table": {
       "prefix": "表 {{number}}",
@@ -1645,7 +1668,46 @@
     "noteThreshold": "阈值 {{value}}",
     "noteTopCategory": "{{name}}最高（{{value}}），共 {{count}} 项",
     "noteTopologySummary": "涉及 {{nodes}} 个节点、{{edges}} 条调用关系",
-    "noteAbnormalNodes": "异常节点：{{nodes}}"
+    "noteAbnormalNodes": "异常节点：{{nodes}}",
+    "figureSnapshot": "图形快照",
+    "figureUnavailable": "图形无法导出，详见固定版本报告",
+    "choose": "演示模板",
+    "auto": "自动",
+    "atlas": "运维简报",
+    "signal": "故障调查",
+    "review": "复盘纪要",
+    "pulse": "性能透视",
+    "folio": "运营月报",
+    "spanAxis": "相对起点（毫秒）",
+    "windowLast": "末次采样",
+    "windowHigh": "窗内峰值",
+    "windowFirst": "首次采样",
+    "highestCategory": "最高值",
+    "lowestCategory": "最低值",
+    "stackLeader": "{{name}}合计最高（{{value}}），共 {{count}} 组",
+    "stackCaption": "{{name}}合计最高（{{value}}）",
+    "topologyLegendCenter": "中心对象",
+    "highestTotal": "合计最高",
+    "lowestTotal": "合计最低",
+    "relations": {
+      "calls": "调用",
+      "reads": "读取",
+      "writes": "写入",
+      "talks_to": "连接",
+      "runs_on": "部署于"
+    },
+    "topologyFrom": "起点节点",
+    "topologyRelation": "关系",
+    "topologyTo": "终点节点",
+    "topologyRelationStatus": "关系状态",
+    "topologyDirectory": "节点与关系明细",
+    "flowDirectory": "流向明细",
+    "eventSpan": "首末记录相隔 {{value}}",
+    "eventRecord": "事件记录",
+    "eventElapsed": "距首条记录",
+    "tiedReadings": "{{count}} 项并列",
+    "tiedGroups": "{{count}} 组并列",
+    "plottedTotal": "图中合计"
   },
   "fillCharts": {
     "button": "补全指标图",

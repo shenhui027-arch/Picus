@@ -1,3 +1,5 @@
+import { seriesName } from '../../lib/format';
+export { seriesName };
 import { queryString, type TimeRange } from './common';
 import { api } from '../../lib/api';
 import { exactly } from './links';
@@ -126,14 +128,6 @@ export const rangeQuery = (query: string, range: TimeRange, refreshSeq = 0) => (
   staleTime: 30_000,
   retry: false,
 });
-
-/** Series name from the panel's `{{label}}` template; falls back to the label set when that renders empty. */
-export function seriesName(legend: string, labels: Record<string, string>): string {
-  const rendered = legend.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key: string) => labels[key] ?? '').trim();
-  if (rendered) return rendered;
-  const pairs = Object.entries(labels).map(([key, value]) => `${key}="${value}"`);
-  return `{${pairs.join(', ')}}`;
-}
 
 export const fetchHosts = (range: TimeRange, set: PanelSet) =>
   api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: set.host_label, match: set.host_metric })}`);

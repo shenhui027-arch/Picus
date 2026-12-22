@@ -153,6 +153,10 @@ export function BubbleScatterChart({
         pick.select({
           key: JSON.stringify(pointKeys),
           pointKeys,
+          samples: picked.flatMap(p => [
+            { key: p.key, series: xName || 'x', value: p.x },
+            { key: p.key, series: yName || 'y', value: p.y },
+          ]),
           label: `${ariaLabel} · ${picked.length === 1 ? picked[0].label : picked.length}`,
           detail,
         }, append);

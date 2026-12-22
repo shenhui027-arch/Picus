@@ -40,7 +40,35 @@ func (s uiSelection) resolve(panels []uiPanel) (json.RawMessage, error) {
 			if json.Unmarshal(component["id"], &id) != nil || id != s.ComponentID {
 				continue
 			}
+			if selected.name == "OpsView" {
+				if s.Kind != "component" || s.Field != "" && s.Field != "items" {
+					break
+				}
+				var op map[string]json.RawMessage
+				var ref, kind, tool string
+				binding := p.evidence.Bindings[id]
+				if json.Unmarshal(p.evidence.Operations[id], &op) != nil ||
+					json.Unmarshal(op["ref"], &ref) != nil || ref != selected.props["source"] || ref == "" || binding.Ref != ref ||
+					json.Unmarshal(op["tool"], &tool) != nil || tool == "" || tool != binding.Tool ||
+					json.Unmarshal(op["kind"], &kind) != nil || kind != selected.props["kind"] {
+					break
+				}
+				rows := selectRows(op["items"], s.Rows)
+				if len(rows) == 0 {
+					break
+				}
+				op["items"], _ = json.Marshal(rows)
+				return selectionJSON(op)
+			}
 			if selected.name == "Table" && (s.Kind == "table" || s.Kind == "component" && s.Field == "") {
+				// A verified service ranking replaces a legacy ratio or rounded
+				// cell with its displayed percentage. Preserve raw numbers elsewhere.
+				for _, rank := range p.evidence.Rankings {
+					if rank.TableID == id {
+						component["rows"], _ = json.Marshal(p.args.Components[i]["rows"])
+						break
+					}
+				}
 				rows := selectRows(component["rows"], s.Rows)
 				if len(rows) == 0 {
 					break

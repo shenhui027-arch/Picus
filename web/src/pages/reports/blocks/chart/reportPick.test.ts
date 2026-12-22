@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
 import type { ChartBlockData } from '../../types';
-import { compileChartOption } from './buildOption';
+import { compileChartOption } from '../../../../ui/chart/buildOption';
 import { reportSelection } from './reportPick';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));
@@ -23,6 +23,9 @@ it('keeps the observed span of visible samples, preserves zero and ignores empty
   expect(pick.select).not.toHaveBeenCalled();
   timeSelection!.onSelect(3.1, 0.9, true);
   expect(pick.select).toHaveBeenCalledWith({
+    axis: 'category', timezone: 'UTC', samples: [
+      { key: '1', series: 'api', value: 0 }, { key: '2', series: 'api', value: null }, { key: '3', series: 'api', value: 8 },
+    ],
     label: 'gateway', key: 'span:1,3', range: [1, 3], detail: '1 – 3 · api · 0 – 8 · n=2',
   }, true);
   timeSelection!.onSelect(4.9, 4.9, false);
@@ -34,7 +37,10 @@ it('keeps the observed span of visible samples, preserves zero and ignores empty
 it('selects only the real slices of a collapsed donut mark after sorting and filtering', () => {
   const { onMark, pick } = setup({ kind: 'donut', slices: [0, 1, 9, 2, 4, 7, 3].map(value => ({ label: 's' + value, value })) });
   onMark!(0, 4, undefined, false);
-  expect(pick.select).toHaveBeenCalledWith({ key: 'rows:1,3', label: 'gateway', detail: 's1 · 1 / s2 · 2' }, false);
+  expect(pick.select).toHaveBeenCalledWith({
+    key: 'rows:1,3', label: 'gateway', detail: 's1 · 1 / s2 · 2', pointKeys: ['1', '3'],
+    samples: [{ key: '1', series: 's1', value: 1 }, { key: '3', series: 's2', value: 2 }],
+  }, false);
 });
 
 it('uses original scatter coordinates and rejects missing dated heatmap cells', () => {
@@ -42,7 +48,10 @@ it('uses original scatter coordinates and rejects missing dated heatmap cells', 
     { x: 1, y: 3 }, { x: 3, y: 0, series: 'api' }, { x: 2, y: 5 },
   ] });
   scatterSelection!.onSelect([1, 1], true);
-  expect(pick.select).toHaveBeenCalledWith({ key: 'rows:1', label: 'gateway', detail: 'api · (3, 0)' }, true);
+  expect(pick.select).toHaveBeenCalledWith({
+    key: 'rows:1', label: 'gateway', detail: 'api · (3, 0)', pointKeys: ['1'],
+    samples: [{ key: '1', series: 'api · x', value: 3 }, { key: '1', series: 'api · y', value: 0 }],
+  }, true);
   const start = Date.parse('2026-12-12T09:00:00Z');
   const heat = setup({ kind: 'heatmap', points: [
     { x: start, y: 'a', value: 0 }, { x: start, y: 'missing' }, { x: start + 1000, y: 'b', value: 123 },

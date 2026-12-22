@@ -1,3 +1,5 @@
+import { askAboutTrends } from '../../../lib/assistantDock';
+import { Sparkles as AskIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import {
   BarChart3,
@@ -10,7 +12,7 @@ import {
   MoreHorizontal,
   Table as TableIcon,
 } from 'lucide-react';
-import { useId, useRef, useState, type CSSProperties } from 'react';
+import { useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Badge,
@@ -44,9 +46,11 @@ import {
   TableBlock,
   TextBlock,
 } from './CoreBlocks';
-import { safeExploreUrl } from './chart/buildOption';
+import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { widthCols } from './dashLayout';
+import { FrozenFigureBlock } from './FrozenFigure';
+import { readFrozenFigure, type FrozenFigure } from './frozenFigureData';
 import { InterpolatedText, RefChips, referenceAction, usePageRenderContext } from './RichText';
 import {
   ChartBlock,
@@ -55,9 +59,9 @@ import {
   RankingBlock,
   SparklineBlock,
   TimelineBlock,
-  TopologyBlock,
   WaterfallBlock,
 } from './VisualBlocks';
+import { TopologyBlock } from './TopologyBlock';
 import type {
   ActionListBlockData,
   CalloutBlockData,
@@ -161,13 +165,14 @@ export function getEmptyBlockNotice(
   }
 }
 
-function BlockBody({
+export function BlockBody({
   block,
   compact,
   preview,
   staticMode,
   chartMode,
   frozen,
+  figure,
   onChartModeChange,
 }: {
   block: ResolvedBlock;
@@ -176,6 +181,7 @@ function BlockBody({
   staticMode?: boolean;
   chartMode?: 'chart' | 'table';
   frozen?: boolean;
+  figure?: FrozenFigure;
   onChartModeChange?: (mode: 'chart' | 'table') => void;
 }) {
   const { t } = useTranslation('reports');
@@ -210,7 +216,14 @@ function BlockBody({
     case 'evidence':
       return <EvidenceBlock data={data as EvidenceBlockData} />;
     case 'table':
-      return <TableBlock data={data as TableBlockData} blockKey={block.key} truncated={block.truncated} />;
+      if (figure && chartMode !== 'table') {
+        return <FrozenFigureBlock block={block} figure={figure} staticMode={staticMode || preview} />;
+      }
+      return <>
+        {!figure && (data as { figure?: unknown }).figure != null &&
+          <p role="status" className="mb-2 mt-0 text-xs text-muted">{t('assistant:a2ui.ops.unavailable')}</p>}
+        <TableBlock data={data as TableBlockData} blockKey={block.key} truncated={block.truncated} />
+      </>;
     case 'ranking':
       return <RankingBlock data={data as RankingBlockData} />;
     case 'timeline':
@@ -244,6 +257,7 @@ function BlockBody({
 
 export function PanelMoreMenu({
   block,
+  groupKeys,
   getPanelEl,
   title,
   showChartToggle,
@@ -251,6 +265,7 @@ export function PanelMoreMenu({
   onChartModeChange,
 }: {
   block: ResolvedBlock;
+  groupKeys?: string[];
   getPanelEl: () => HTMLElement | null;
   title: string;
   showChartToggle?: boolean;
@@ -263,6 +278,8 @@ export function PanelMoreMenu({
   const { exportMeta, timezone, sources, refIndexMap, onInspectRef } = usePageRenderContext();
   const [exporting, setExporting] = useState(false);
 
+  const locator = exportMeta?.reportId && exportMeta.version && block.key
+    ? { id: exportMeta.reportId, version: exportMeta.version, key: block.key } : null;
   const validRefs = [...new Set((block.refs ?? []).filter(ref => ref && !ref.startsWith('workflow_step:')))];
 
   const runExport = async (format: PanelExportFormat) => {
@@ -272,7 +289,7 @@ export function PanelMoreMenu({
       const { exportPanel } = await import('../exportPanel');
       const outcome = await exportPanel(
         block,
-        getPanelEl(),
+        exportMeta?.reportId ? null : getPanelEl(),
         format,
         {
           ...(exportMeta ?? {}),
@@ -280,6 +297,9 @@ export function PanelMoreMenu({
         },
         {
           title,
+          chartMode,
+          groupKeys,
+          unavailable: t('export.exportFailed'),
           resolveSliceLabel,
           legendLabels: {
             series: t('chart.legend.series'),
@@ -312,6 +332,15 @@ export function PanelMoreMenu({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
+          {locator && (
+            <DropdownMenuItem className="gap-2.5 py-2" onSelect={() => askAboutTrends([{
+              kind: 'report', report: locator, key: JSON.stringify(['report', locator]),
+              label: title || block.key, detail: '#' + locator.id + ' · v' + locator.version,
+            }])}>
+              <AskIcon size={14} aria-hidden className="shrink-0 text-accent-fg" />
+              {t('ui:assistant.ask')}
+            </DropdownMenuItem>
+          )}
           {showChartToggle && onChartModeChange && (
             <>
               <DropdownMenuItem
@@ -437,6 +466,8 @@ export function PageBlockCard({
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
   const { sources, timezone, reading, exportMeta } = usePageRenderContext();
+  const figure = useMemo(() => block.type === 'table' && block.data
+    ? readFrozenFigure(block.data as TableBlockData) : undefined, [block.type, block.data]);
   const gapItems = investigation && block.type === 'checklist' && block.key === 'gaps'
     ? (block.data as ChecklistBlockData | undefined)?.items : undefined;
   const [foldState, setFoldState] = useState(() => ({
@@ -486,9 +517,13 @@ export function PageBlockCard({
   }
 
   const reference = referenceTopologyLabel(block, ref => sources.get(ref)?.meta, (key, params) => t(key, params ?? {}), timezone);
+  const displayType = figure ? {
+    Topology: 'topology', Diagram: 'topology', Stat: 'stats', Steps: 'action_list',
+    Timeline: 'timeline', KeyValue: 'kv', OpsView: 'evidence',
+  }[figure.component] : block.type;
   const heading = investigation && block.title_key === 'pages.stats.gaps' ? t('detail.evidenceGaps')
     : investigation && block.title_key === 'pages.stats.evidence' ? t('blocks.defaultTitle.evidence')
-    : reference?.title ?? (block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type }));
+    : reference?.title ?? (block.title || t(`blocks.defaultTitle.${displayType}`, { defaultValue: block.type }));
   const titleInterpolations = reference || block.title_key ? undefined : block.interpolations;
   const referenceNote = reference && <p className="mt-0 mb-2 text-[13px] leading-5 text-muted">{reference.note}</p>;
   const emptyNotice = !block.fold ? getEmptyBlockNotice(block, t, tInv) : null;
@@ -517,7 +552,7 @@ export function PageBlockCard({
     );
   }
   const folded = Boolean(block.fold) && !staticMode;
-  const frozen = block.type === 'chart' && block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
+  const frozen = (block.type === 'chart' || figure) && block.refs?.map(ref => sources.get(ref)).find(src => src?.kind === 'show_ui');
   const showChartToggle = block.type === 'chart' && !frozen && !folded && !preview && !staticMode;
   const replay = frozen && block.data != null && !preview && !staticMode && (
     <span data-export-hide="" className="inline-flex shrink-0 items-center gap-1 text-xs text-muted print:hidden">
@@ -588,6 +623,8 @@ export function PageBlockCard({
           <Expand open={open} id={bodyId}>
             <div className={investigation ? 'pb-3' : 'border-t border-line px-4 py-3'}>
               {referenceNote}
+              {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
+                <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               {(replay || coverageHint || exploreUrl || chartEvidence) && (
                 <div className="mb-1 flex items-center justify-end gap-1.5">
                   {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
@@ -598,7 +635,7 @@ export function PageBlockCard({
                 </div>
               )}
               <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode}
-                frozen={!!frozen} chartMode={chartMode} onChartModeChange={setChartMode} />
+                frozen={!!frozen} figure={figure} chartMode={chartMode} onChartModeChange={setChartMode} />
             </div>
           </Expand>
         </>
@@ -653,12 +690,15 @@ export function PageBlockCard({
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
+              {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
+                <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
               <BlockBody
                 block={block}
                 compact={compact}
                 preview={preview}
                 staticMode={staticMode}
                 frozen={!!frozen}
+                figure={figure}
                 chartMode={chartMode}
                 onChartModeChange={setChartMode}
               />

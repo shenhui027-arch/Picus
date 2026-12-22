@@ -21,15 +21,21 @@ function traces(count: number, slowestMs: number, failed = 0): TraceSummary[] {
   }));
 }
 
-function render(items: TraceSummary[], truncated: boolean) {
+function render(items: TraceSummary[], truncated: boolean, dimmed = false) {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
-        <TraceOverview traces={items} truncated={truncated} onSelect={() => {}} />
+        <TraceOverview traces={items} truncated={truncated} dimmed={dimmed} onSelect={() => {}} />
       </TooltipProvider>
     </QueryClientProvider>,
   );
 }
+
+it('disables scatter gestures and focus while the previous search is shown as a placeholder', () => {
+  const items = traces(3, 500);
+  expect(render(items, false, true)).toContain('inert=""');
+  expect(render(items, false)).not.toContain('inert=""');
+});
 
 it('says the figures describe the returned sample when the search was cut off', () => {
   // The range also holds an 8 s failed trace that was not returned: nothing here may read as

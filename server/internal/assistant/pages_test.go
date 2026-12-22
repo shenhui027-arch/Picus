@@ -64,6 +64,40 @@ func TestReportExcerptDropsProtocol(t *testing.T) {
 	}
 }
 
+func TestReportSelectionProposalsStayOutOfPublications(t *testing.T) {
+	t.Run("only preceding prose becomes an excerpt", func(t *testing.T) {
+		const prose = "峰值已回落，见 [仪表盘](/explore)。"
+		const fence = "\r\n\t```picus-edit  \r\n"
+		const edits = `{"id":7,"version":3,"edits":[{"key":"trend","kind":"area"},{"key":"slow","title":"CANDIDATE_ONLY"}]}`
+		for _, tail := range []string{edits + "\r\n```", edits, "CANDIDATE_ONLY", ""} {
+			if got := literalPageText(prose+fence+tail, 200); got != "峰值已回落，见 仪表盘。" {
+				t.Errorf("report conversion failed to separate prose from the edit proposal")
+			}
+		}
+		if literalPageText(fence+"CANDIDATE_ONLY", 16) != "" ||
+			literalPageText(`{"tool":"not prose"}`+fence+edits, 200) != "" {
+			t.Fatal("an empty or protocol-only excerpt became report text")
+		}
+	})
+	t.Run("neither create nor update can bypass review", func(t *testing.T) {
+		var selected turn
+		for _, key := range []string{"trend", "slow"} {
+			ref := uiSelection{Kind: "report", Report: &pages.BlockLocator{ID: 7, Version: 3, Key: key}}
+			selected.user.references = append(selected.user.references, selectionEvidence{Ref: ref})
+		}
+		// No pool: both decisions must happen before any transaction or publication.
+		tool := (&Module{}).pageTool(selected, nil, "zh-CN", "")
+		for _, draft := range []string{`{"refs":["E1"]}`, `{"page_id":7,"refs":["E1"]}`} {
+			out, err := tool.RunWithSteps(t.Context(), auth.User{ID: 1, Role: "admin"}, json.RawMessage(draft), nil)
+			var feedback struct{ Errors []pages.Issue }
+			if err != nil || !out.Rejected || json.Unmarshal([]byte(out.RejectedResult), &feedback) != nil ||
+				len(feedback.Errors) != 1 || feedback.Errors[0].At != "$" || feedback.Errors[0].Code != "schema_invalid" {
+				t.Fatal("report follow-up allowed publication or was rejected for another reason")
+			}
+		}
+	})
+}
+
 func TestPagePublicationStreamsFailedStepsAndSuccessReceipt(t *testing.T) {
 	w := httptest.NewRecorder()
 	s := newStream(context.Background(), w)
@@ -210,6 +244,53 @@ func TestConversationPageReferences(t *testing.T) {
 		status, body := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/2", receipt.PageID), nil)
 		if status != http.StatusOK || !strings.Contains(string(body), `"value":9`) {
 			t.Fatalf("new version did not use the new evidence: %d %s", status, body)
+		}
+		detail := decode[struct{ Snapshot pages.Snapshot }](t, body)
+		block := detail.Snapshot.Blocks[0]
+		target := pages.BlockLocator{ID: receipt.PageID, Version: 2, Key: block.Key}
+		response := llmtest.NewScripted(llmtest.Text("Pod 用量达到峰值。"))
+		testModels.set(response)
+		donePayload(t, chat(t, "olivia", conv.ID, "核对说明", map[string]any{"selections": []uiSelection{{Kind: "report", Report: &target}}}))
+		if !slices.ContainsFunc(response.Requests()[0].Messages, func(m llm.Message) bool {
+			return strings.Contains(m.Text, `"kind":"report"`) && strings.Contains(m.Text, `"published_at"`)
+		}) {
+			t.Fatal("missing pinned report data")
+		}
+		base := fmt.Sprintf("/api/v1/pages/%d", receipt.PageID)
+		edit := map[string]any{"version": 2, "key": block.Key, "text": "Pod 用量达到峰值。"}
+		for _, tc := range []struct {
+			user string
+			want int
+		}{{"bob", 404}, {"olivia", 200}, {"olivia", 409}} {
+			status, raw := api(t, tc.user, "POST", base+"/takeaway", edit)
+			if status != tc.want {
+				t.Fatalf("caption %s: %d %s", tc.user, status, raw)
+			}
+		}
+		for version := 2; version <= 3; version++ {
+			status, raw := api(t, "olivia", "GET", fmt.Sprintf("%s/versions/%d", base, version), nil)
+			if status != 200 || !strings.Contains(string(raw), `"value":9`) || strings.Contains(string(raw), "Pod 用量达到峰值。") != (version == 3) {
+				t.Fatalf("version %d lost isolation or evidence", version)
+			}
+		}
+		batch := map[string]any{"version": 3, "edits": []any{map[string]any{"key": block.Key, "width": "half", "title": "资源用量"}}}
+		for _, tc := range []struct {
+			user, suffix string
+			want         int
+		}{
+			{"bob", "/preview", 404}, {"olivia", "/preview", 200}, {"olivia", "/preview", 200},
+			{"olivia", "", 200}, {"olivia", "", 409},
+		} {
+			status, body := api(t, tc.user, "POST", base+"/revisions"+tc.suffix, batch)
+			if status != tc.want || (status == 200 && tc.suffix == "/preview" && !strings.Contains(string(body), "资源用量")) {
+				t.Fatalf("review %s %s: %d %s", tc.user, tc.suffix, status, body)
+			}
+		}
+		for version := 3; version <= 4; version++ {
+			status, body := api(t, "olivia", "GET", fmt.Sprintf("%s/versions/%d", base, version), nil)
+			if status != 200 || strings.Contains(string(body), "资源用量") != (version == 4) || !strings.Contains(string(body), `"value":9`) {
+				t.Fatalf("pinned report changed: v%d %d %s", version, status, body)
+			}
 		}
 	})
 	if _, err := testPool.Exec(ctx, `DELETE FROM agent_steps WHERE run_id = $1`, *first.RunID); err != nil {

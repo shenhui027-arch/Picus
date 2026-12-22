@@ -108,7 +108,8 @@ export function TrafficSpark({ traffic, metric }: { traffic: Traffic; metric: Me
     </g>)}
     </svg>
     <RangePick source={'overview:' + metric} title={t(`traffic.${metric}`)} timeZone={timeZone}
-      start={data[0][0]} end={data[data.length - 1][0]} style={{ inset: 0 }}
+      start={data[0][0]} end={data[data.length - 1][0]} style={{ inset: 0 }} unit={units[metric]}
+      samples={(from, to) => data.filter(([ms]) => ms >= from && ms <= to).map(([at, value]) => ({ at, value, series: metric }))}
       summarize={(from, to) => {
         if (!data.some(([time, value]) => time >= from && time <= to && value != null)) return '';
         return summarizeTrend(data, from, to, v => formatUnit(v, units[metric]), t);
@@ -124,6 +125,9 @@ type MetricPlotProps = {
   formatValue: (v: number) => string;
   tone?: 'accent' | 'warn' | 'danger';
   failures?: Point[];
+  unit?: string;
+  /** Convert plotted values back to the source unit before attaching a selection. */
+  sampleScale?: number;
   syncGroup?: string;
   markAreas?: MetricMarkArea[];
   markPoints?: MetricMarkPoint[];
@@ -133,11 +137,11 @@ type MetricPlotProps = {
  * The request and resource panels use the same axes, units, tooltip and missing-value handling.
  * Keep total throughput and failures on the same baseline.
  */
-export function MetricPlot({ metric, name, points, formatValue, tone = 'accent', failures, syncGroup, markAreas, markPoints }: MetricPlotProps) {
+export function MetricPlot({ metric, name, points, formatValue, unit, sampleScale, tone = 'accent', failures, syncGroup, markAreas, markPoints }: MetricPlotProps) {
   const { t } = useTranslation('telemetry');
   const zone = useTimezone();
   const palette = usePaletteKey();
-  const brush = useTrendBrush(metric, name, points, formatValue, failures);
+  const brush = useTrendBrush(metric, name, points, formatValue, failures, unit, sampleScale);
   const option = useMemo(() => {
     const theme = readChartTheme();
     const color = theme[tone];
@@ -349,7 +353,7 @@ function Plot({
       </div>
     );
   }
-  const plot = <MetricPlot metric={metric ?? 'traffic'} name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
+  const plot = <MetricPlot metric={metric ?? 'traffic'} unit={units[key]} name={t(`traffic.${key}`)} points={series[key]} formatValue={formatValue}
     tone={key === 'errorRate' ? 'danger' : key === 'p99' ? 'warn' : 'accent'} failures={metric ? undefined : series.failures}
     syncGroup={syncGroup} markAreas={markAreas} markPoints={markPoints} />;
   return metric ? <div className="page-enter h-32">{plot}</div> : plot;

@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { ChevronLeft, ChevronRight, Box, CircleCheck, Ellipsis, ExternalLink, History, LoaderCircle, Network, SearchCheck, Sparkles, Terminal } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
@@ -19,7 +19,6 @@ import {
   CopyButton,
   Dialog,
   DialogContent,
-  DialogTrigger,
   EmptyState,
   Expand,
   IconButton,
@@ -33,7 +32,6 @@ import {
   SelectTrigger,
   SelectValue,
   SkeletonRows,
-  StatusDot,
   TagCell,
   Tooltip,
   useKept,
@@ -44,8 +42,7 @@ import { prefersReducedMotion } from '../../ui/chart/theme';
 import { cx } from '../../ui/cx';
 import type { Step } from '../assistant/types';
 import { failureText } from '../assistant/retry';
-import { useToolDisplayName } from '../assistant/toolDisplay';
-import { EvidenceContent, EvidenceTitle, type EvidenceItem } from '../evidence/EvidenceDrawer';
+import type { EvidenceItem } from '../evidence/EvidenceDrawer';
 import { EvidenceReader } from '../evidence/EvidenceReader';
 import { ReportFeedback } from '../feedback/FeedbackButtons';
 import { usePageBySource } from '../reports/api';
@@ -61,7 +58,8 @@ import { NextCheck } from './NextCheck';
 import { investigationLabel, reportTone } from './reportTone';
 import './investigation.css';
 import { BlockFold, PageRenderContext, type RefSourceMeta } from '../reports/blocks/RichText';
-import { TimelineBlock, TopologyBlock } from '../reports/blocks/VisualBlocks';
+import { TimelineBlock } from '../reports/blocks/VisualBlocks';
+import { TopologyBlock } from '../reports/blocks/TopologyBlock';
 import { extractInlineRefs, formatMetricValue } from '../reports/format';
 import type {
   EvidenceBlockData,
@@ -83,22 +81,22 @@ import {
   type ActionKind,
   type ActionResult,
   type AutoState,
-  type Evidence,
   type HistoryEntry,
   type Report,
 } from './api';
 import { CompareEvidence } from './CompareEvidence';
+import { EvidenceSection, type EvidenceState } from './EvidenceSection';
 import { draftRejectedDetail } from './draftProblems';
-import { CitedText, InvestigateCitationChip, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
+import { CitedText, InvestigateEvidenceContext, InvestigateRefChips } from './EvidenceChips';
 import { formatSpan, formatWindow, useNow } from './format';
-import { LogEvidence, parseStep } from './LogEvidence';
+import { parseStep } from './LogEvidence';
 import { pastCasesOf } from './pastCaseData';
 import { PastCases } from './PastCases';
-import { CandidateLink, RcaCandidates, RcaEvidence, useSiteTimes, type CandidatesData } from './RcaEvidence';
+import { CandidateLink, RcaCandidates, useSiteTimes, type CandidatesData } from './RcaEvidence';
 import { RelatedAlerts } from './Related';
-import { evidenceQuery, evidenceRecord, reportCitation } from './reportEvidence';
+import { evidenceRecord, reportCitation } from './reportEvidence';
 import { reportAddress } from './reportAddress';
-import { QuietMark, Truncated } from './Truncated';
+import { Truncated } from './Truncated';
 
 function useReason() {
   const { t } = useTranslation('investigate', { keyPrefix: 'reason' });
@@ -193,178 +191,6 @@ function Agreement({ report }: { report: Report }) {
 function Heading({ children }: { children: ReactNode }) {
   return <h3 className="investigation-heading">{children}</h3>;
 }
-
-function StepDetail({ reportId, item }: { reportId: number; item: Evidence }) {
-  const { t } = useTranslation('investigate');
-  const record = useQuery(evidenceQuery(reportId, item.step_id));
-  if (record.isPending) return <SkeletonRows rows={2} label={t('stepsLoading')} />;
-  if (record.isError) return (
-    <BlockError message={t('stepsFailed', { message: record.error.message })} retryLabel={t('retry')} onRetry={() => void record.refetch()} className="px-0 py-2" />
-  );
-  const { step, availability } = record.data;
-  return (
-    <EvidenceContent item={evidenceRecord(item.ref, step, item, undefined, availability)}>
-      {availability !== 'summary' && <LogEvidence step={step} />}
-      {availability !== 'summary' && <RcaEvidence step={step} />}
-      {step.error && step.result && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
-    </EvidenceContent>
-  );
-}
-
-type EvidenceState = 'abnormal' | 'normal' | 'empty' | 'unknown';
-
-const evidenceTone: Record<EvidenceState, Tone> = {
-  abnormal: 'bad',
-  normal: 'ok',
-  empty: 'neutral',
-  unknown: 'neutral',
-};
-
-function EvidenceRows({
-  report,
-  entries,
-  highlightedRef,
-}: {
-  report: Report;
-  entries: { item: Evidence; index: number; state: EvidenceState }[];
-  highlightedRef: { ref: string } | null;
-}) {
-  const { t } = useTranslation('investigate');
-  const readableTool = useToolDisplayName();
-  const { t: tReports } = useTranslation('reports');
-  const siteTimes = useSiteTimes();
-  const target = useRef<HTMLButtonElement>(null);
-  const [inspecting, setInspecting] = useState<number | null>(null);
-  useEffect(() => {
-    // A cited row can mount after its group or the snapshot has finished loading.
-    const button = target.current;
-    if (!button) return;
-    const frame = requestAnimationFrame(() => {
-      button.focus({ preventScroll: true });
-      setInspecting(Number(button.value));
-      button.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [highlightedRef]);
-
-  return (
-    <ol className="investigation-evidence">
-      {entries.map(({ item, index, state }) => {
-        const isHighlighted = item.ref === highlightedRef?.ref;
-        const toolLabel = readableTool(item.tool);
-        const findingText = siteTimes(item.finding);
-
-        return (
-          <li
-            key={`${item.ref}-${index}`}
-            id={`evidence-row-${index}`}
-            className={cx('investigation-evidence-row', isHighlighted && 'bg-selected')}
-          >
-            <div className="investigation-evidence-meta">
-              {item.ref && <InvestigateCitationChip code={item.ref} citedText={findingText} />}
-            </div>
-            <Dialog open={inspecting === index} onOpenChange={open => setInspecting(open ? index : null)}>
-              <DialogTrigger asChild>
-                <button
-                  type="button"
-                  value={index}
-                  ref={isHighlighted ? target : undefined}
-                  className="investigation-evidence-toggle"
-                >
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[13px] font-medium leading-[22px] text-muted">
-                    <Tooltip content={tReports('evidence.state.' + state)}>
-                      <span className="inline-flex items-center gap-1 text-xs">
-                        <StatusDot tone={evidenceTone[state]} size="sm" />
-                        <span className={state === 'abnormal' ? 'text-bad-text' : 'sr-only'}>{tReports('evidence.state.' + state)}</span>
-                      </span>
-                    </Tooltip>
-                    <Tooltip content={item.tool} disabled={toolLabel === item.tool}>
-                      <span className={cx('min-w-0', toolLabel === item.tool && 'font-mono')}>{toolLabel}</span>
-                    </Tooltip>
-                  </span>
-                  <span className="investigation-finding-text line-clamp-2 print:line-clamp-none">
-                    {findingText || tReports('evidence.noFinding')}
-                  </span>
-                  <ChevronRight size={15} aria-hidden className="shrink-0 text-dim" />
-                </button>
-              </DialogTrigger>
-              <DialogContent size="xl" className="investigation-dialog" title={<EvidenceTitle item={item} />}>
-                <div className="investigation-dialog-body ui-scroll">
-                  {item.step_id > 0 ? <StepDetail reportId={report.id} item={item} /> : (
-                    <>
-                      <p>{findingText}</p>
-                      <p className="mt-2 text-[13px] text-warn">{tReports('blocks.summaryOnly')} · {t('stepMissing')}</p>
-                    </>
-                  )}
-                </div>
-              </DialogContent>
-            </Dialog>
-            <div className="col-span-full flex flex-wrap gap-1.5 pt-1 empty:hidden [&>span]:ml-0">
-              {item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}
-              <Truncated report={report} field={`evidence[${index}].finding`} />
-            </div>
-            {item.source && (
-              <Link to={item.source.link} target="_blank" rel="noreferrer" className="motion-fast col-span-full self-start text-xs text-muted no-underline transition-colors hover:text-accent-fg">
-                {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
-              </Link>
-            )}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-const EvidenceSection = memo(function EvidenceSection({
-  report,
-  items,
-  stateMap,
-  highlightedRef,
-}: {
-  report: Report;
-  items: Evidence[];
-  stateMap: Map<string, EvidenceState>;
-  highlightedRef: { ref: string } | null;
-}) {
-  const { t } = useTranslation('investigate');
-  const indexed = items.map((item, index) => ({
-    item,
-    index,
-    state: (stateMap.get(item.ref) ?? 'unknown') as EvidenceState,
-  }));
-  const primary = indexed.filter(e => e.state !== 'normal' && e.state !== 'empty');
-  const normal = indexed.filter(e => e.state === 'normal');
-  const empty = indexed.filter(e => e.state === 'empty');
-
-  const targetState = highlightedRef && stateMap.get(highlightedRef.ref);
-
-  return (
-    <div className="flex flex-col gap-1">
-      {primary.length > 0 && (
-        <EvidenceRows report={report} entries={primary} highlightedRef={highlightedRef} />
-      )}
-      {normal.length > 0 && (
-        <BlockFold
-          borderless
-          title={t('panel.normalEvidence', { count: normal.length })}
-          tone="ok"
-          openRequest={targetState === 'normal' ? highlightedRef : null}
-        >
-          <EvidenceRows report={report} entries={normal} highlightedRef={highlightedRef} />
-        </BlockFold>
-      )}
-      {empty.length > 0 && (
-        <BlockFold
-          borderless
-          title={t('panel.emptyEvidence', { count: empty.length })}
-          openRequest={targetState === 'empty' ? highlightedRef : null}
-        >
-          <EvidenceRows report={report} entries={empty} highlightedRef={highlightedRef} />
-        </BlockFold>
-      )}
-    </div>
-  );
-});
 
 function GapsFold({ report, gaps, open, onOpenChange }: { report: Report; gaps: string[]; open: boolean; onOpenChange: (value: boolean) => void }) {
   const { t } = useTranslation('investigate');
@@ -777,6 +603,12 @@ function ReportView({
     return {
       sources,
       investigation: true,
+      // Use the version of the displayed snapshot, not the incident / investigation ID.
+      exportMeta: pageQuery.detail ? {
+        reportId: pageQuery.detail.id, version: pageQuery.detail.version,
+        reportTitle: pageQuery.detail.title, object: pageQuery.detail.object,
+        timezone: pageQuery.detail.snapshot.timezone,
+      } : undefined,
       timezone: pageQuery.detail?.snapshot.timezone,
       onInspectRef: (ref: string) => {
         if (evidenceByRef.has(ref)) setHighlightedRef({ ref });

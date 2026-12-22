@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 )
 
 const a2uiCard = `{"components":[
@@ -157,7 +158,7 @@ func TestShowUIToolDeclaration(t *testing.T) {
 	if n := utf8.RuneCountInString(tool.Description); n > 2400 {
 		t.Fatalf("description is %d runes; it goes with every turn", n)
 	}
-	for _, name := range a2uiComponentNames() {
+	for _, name := range genui.ComponentNames() {
 		if !strings.Contains(tool.Description, name) {
 			t.Errorf("description does not name %s", name)
 		}
@@ -169,20 +170,37 @@ func TestShowUIToolDeclaration(t *testing.T) {
 
 // The console renders the same components the server accepts.
 func TestA2UICatalogMatchesConsole(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "pages", "assistant", "a2ui", "components.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "src", "genui", "components.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var console struct {
-		CatalogID  string   `json:"catalogId"`
-		Components []string `json:"components"`
+		MaxNodes            int
+		PresentationVersion int
+		Charts              map[string]string
+		Operations          []string
+		CatalogID           string   `json:"catalogId"`
+		Components          []string `json:"components"`
 	}
 	if err := json.Unmarshal(data, &console); err != nil {
 		t.Fatal(err)
 	}
+	if console.MaxNodes != genui.MaxComponents || console.PresentationVersion != genui.PresentationVersion ||
+		!slices.Equal(console.Operations, strings.Split(genui.OperationKinds, "|")) {
+		t.Fatal("presentation capabilities differ")
+	}
+	kinds := strings.Split(genui.ChartKinds, "|")
+	if len(kinds) != len(console.Charts) {
+		t.Fatal("chart count differs")
+	}
+	for _, kind := range kinds {
+		if console.Charts[kind] == "" {
+			t.Fatalf("missing chart %q", kind)
+		}
+	}
 	slices.Sort(console.Components)
-	if !slices.Equal(console.Components, a2uiComponentNames()) {
-		t.Fatalf("console %v, server %v", console.Components, a2uiComponentNames())
+	if !slices.Equal(console.Components, genui.ComponentNames()) {
+		t.Fatalf("console %v, server %v", console.Components, genui.ComponentNames())
 	}
 	if console.CatalogID != A2UICatalogID {
 		t.Fatalf("catalog id: console %q, server %q", console.CatalogID, A2UICatalogID)

@@ -11,7 +11,7 @@ import {
 import { fetchThinking, type StepThinking } from './api';
 import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
 import { Steps, type LoadStep } from './StepRow';
-import { isShowUi } from './a2ui/ShownUi';
+import { isShowUi } from '../../genui/ShownUi';
 import { useToolDisplayName } from './toolDisplay';
 import type { Message, Step } from './types';
 

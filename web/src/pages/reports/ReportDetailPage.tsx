@@ -754,6 +754,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             showHeader
             hideTitle={hideSnapshotTitle}
             exportMeta={{
+              reportId: page.id,
               reportTitle: pageTitle,
               object: page.object,
               version: page.version,

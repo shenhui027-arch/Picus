@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../lib/format';
 import { RangePick } from '../../ui/chart/RangePick';
 import { formatTime, type TimeRange } from './common';
-import type { ServiceStatus, ServiceSummary, ServiceTrendWindow } from './servicesApi';
+import { identityKey, type ServiceStatus, type ServiceSummary, type ServiceTrendWindow } from './servicesApi';
 
 const colors: Partial<Record<ServiceStatus, string>> = {
   down: 'text-bad', degraded: 'text-warn', unknown: 'text-dim', idle: 'text-dim',
@@ -171,8 +171,12 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   );
   const identity = [service.name, service.namespace, service.environment].filter(Boolean).join(' · ');
   const selection = (
-    <RangePick source={`service-errors:${identity}`} title={`${identity} · ${t('traffic.errorRate')}`} timeZone={timeZone}
-      start={chart.start} end={chart.end} style={{ inset: '0 2px' }}
+    <RangePick horizontalTouch source={`service-errors:${identityKey(service)}`} title={`${identity} · ${t('traffic.errorRate')}`} timeZone={timeZone}
+      start={chart.start} end={chart.end} style={{ inset: '0 2px' }} unit="ratio"
+      filters={{ service: service.name, namespace: service.namespace ?? '', environment: service.environment ?? '',
+        ...(step > 0 && { start_ms: String(chart.start), end_ms: String(chart.end), step_seconds: String(step / 1000) }) }}
+      samples={(from, to) => samples.filter(([ms]) => ms >= from && ms <= to)
+        .map(([at, value]) => ({ at, value, series: 'errorRate' }))}
       summarize={(from, to) => {
         const values = samples.filter(([ms]) => ms >= from && ms <= to).map(([, v]) => v);
         if (!values.length) return '';
@@ -182,7 +186,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
       }}
     />
   );
-  if (compact) return <span className="relative inline-flex cursor-crosshair select-none">{plot}{selection}</span>;
+  if (compact) return <span className="relative inline-flex cursor-crosshair touch-pan-y touch-pinch-zoom items-center select-none pointer-coarse:min-h-11">{plot}{selection}</span>;
 
   const tipNode = cursor !== null && anchor && typeof document !== 'undefined' ? createPortal(
     <div
@@ -198,7 +202,7 @@ export const ServiceTrend = memo(function ServiceTrend({ service, range, trendWi
   ) : null;
 
   return (
-    <div ref={hostRef} className="relative flex w-fit cursor-crosshair rounded focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
+    <div ref={hostRef} className="relative flex w-fit cursor-crosshair touch-pan-y touch-pinch-zoom items-center rounded pointer-coarse:min-h-11 focus-within:outline-2 focus-within:outline-accent-fg [&>svg]:pointer-events-none"
       onPointerMove={e => setHover(trendIndex(chart, e.nativeEvent.offsetX))}
       onPointerLeave={() => setHover(null)}
       onPointerCancel={() => setHover(null)}

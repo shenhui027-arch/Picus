@@ -2,8 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
 import { formatMetricValue, formatRelativePercent, formatScaledValue, formatSignedDelta, pickScale } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
-import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from './buildOption';
-import { classifySeries, reportChartTheme } from './reportChartTheme';
+import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from '../../../../ui/chart/buildOption';
+import { classifySeries, reportChartTheme } from '../../../../ui/chart/reportChartTheme';
 import { renderSingleChartSvg } from './ssrChart';
 
 vi.mock('../../../../i18n', () => ({ default: { language: 'en' } }));
@@ -12,10 +12,14 @@ it('maps rendered marks to their original rows through grouping, filtering and a
   const rows = (data: ChartBlockData) => compileChartOption(data, readChartTheme(), {
     resolveSliceLabel: (key, label) => label ?? key ?? '',
   })?.sourceRows;
-  expect(rows({ kind: 'stacked_bar', categories: [
+  const bars = compileChartOption({ kind: 'stacked_bar', categories: [
     { label: 'api', series: 'west', value: 2 }, { label: 'api', series: 'east', value: 4 },
-    { label: 'api', series: 'west', value: 6 },
-  ] })?.(0, 0)).toEqual([0, 2]);
+    { label: 'api', series: 'west', value: 6 }, { label: 'web', series: 'east', value: 0 },
+  ] }, readChartTheme(), { resolveSliceLabel: () => '' });
+  expect(bars?.option.series).toMatchObject([{ name: 'west', data: [8, 0] }, { name: 'east', data: [4, 0] }]);
+  expect(bars?.sourceRows?.(0, 0)).toEqual([0, 2]);
+  expect(bars?.sourceRows?.(0, 1)).toEqual([]); // padding for a missing group
+  expect(bars?.sourceRows?.(1, 1)).toEqual([3]); // a real zero
   const pie = rows({ kind: 'pie', slices: [0, 1, 9, 2, 4, 7, 3].map(value => ({ label: String(value), value })) });
   expect(pie?.(0, 0)).toEqual([2]);
   expect(pie?.(0, 4)).toEqual([3, 1]);
@@ -447,7 +451,7 @@ it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportiona
     opts,
   );
   expect(bullet?.option).toMatchObject({
-    series: [{ type: 'bar', data: [86.4], itemStyle: { color: rt.colors.warn, borderRadius: 0 } }],
+    series: [{ type: 'bar', data: [86.4], itemStyle: { color: rt.colors.categorical[0], borderRadius: 0 } }],
   });
 
   const propBar = compileChartOption(

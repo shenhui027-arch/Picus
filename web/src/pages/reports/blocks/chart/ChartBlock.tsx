@@ -13,6 +13,7 @@ import { usePageLabels } from '../../labels';
 import type { ChartBlockData } from '../../types';
 import { useContainerWidth } from '../useNarrowWidth';
 import { usePageRenderContext } from '../RichText';
+import { useReportLinks } from '../LinkedReport';
 import {
   compileChartOption,
   NARROW_CHART_WIDTH,
@@ -20,10 +21,10 @@ import {
   safeExploreUrl,
   type ChartCompileLabels,
   type ChartDegradedInfo,
-} from './buildOption';
+} from '../../../../ui/chart/buildOption';
 import { ChartDataTable } from './ChartDataTable';
 import { reportSelection, reportTitle } from './reportPick';
-import { reportChartTheme, type ChartMode } from './reportChartTheme';
+import { reportChartTheme, type ChartMode } from '../../../../ui/chart/reportChartTheme';
 
 function FlatMiniSparkline({
   degraded,
@@ -116,7 +117,7 @@ function ChartContent({
   timeSelection,
   scatterSelection,
   onMark,
-  highlightedRows,
+  highlightedRows: externalRows,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
@@ -125,7 +126,7 @@ function ChartContent({
   const { resolveSliceLabel, resolveTimelineEvent } = usePageLabels();
   const { eventLinks, selectedEvent, reading, staticMode, exportMeta } = usePageRenderContext();
   const instance = useId();
-  const pick = useChartPick('report:' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
+  const pick = useChartPick('report:' + (exportMeta?.reportId ?? '') + ':' + (blockKey || instance) + ':' + (exportMeta?.version ?? ''));
   const linkedEvent = selectedEvent && blockKey && eventLinks?.get(selectedEvent)?.chartKeys.includes(blockKey) ? selectedEvent : undefined;
   const events = blockKey && eventLinks ? [...eventLinks].filter(([, link]) => link.chartKeys.includes(blockKey)) : [];
   const timeline = linkedEvent ?? events[0]?.[0];
@@ -140,6 +141,12 @@ function ChartContent({
   const narrow = width > 0 && width < NARROW_CHART_WIDTH;
 
   const showTable = viewMode ? viewMode === 'table' : localTable;
+  const links = useReportLinks(showTable || staticMode || hiddenSeries.size ? undefined : blockKey, pick.items);
+  const highlightedRows = useMemo(() => {
+    if (externalRows || !blockKey || staticMode) return externalRows;
+    const selected = pick.items.flatMap(item => item.slice?.field === 'marks' ? item.slice.rows : []);
+    return selected.length ? new Set([...links.rows, ...selected]) : links.rows;
+  }, [externalRows, blockKey, staticMode, pick.items, links.rows]);
   const toggleTable = () => {
     if (onViewModeChange) {
       onViewModeChange(showTable ? 'chart' : 'table');
@@ -243,12 +250,16 @@ function ChartContent({
   const showHighlightBar = Boolean(data.highlight?.text) || !hideToolbar;
   const degraded = compiled.degraded;
   // The assistant owns its original selections and message references, including in read-only mode.
-  const selection = pickable && pick.enabled && !staticMode && !showTable && !timeSelection && !scatterSelection && !onMark
+  const origin = blockKey && exportMeta?.reportId && exportMeta.version
+    ? { id: exportMeta.reportId, version: exportMeta.version, key: blockKey } : undefined;
+  const selection = (pickable || origin) && pick.enabled && !staticMode && !showTable && !timeSelection && !scatterSelection && !onMark
     ? reportSelection(data, pick, {
+        origin,
         title: () => reportTitle(hostRef.current, kindLabel, exportMeta?.object),
         timezone, resolveSliceLabel, compiled, visuals: lineVisuals, hidden: hiddenSeries,
       })
     : undefined;
+  if (selection?.timeSelection && links.ranges.length) selection.timeSelection.linkedRanges = links.ranges;
   const summaryWindow = degraded?.window;
   const Summary = selection?.timeSelection && summaryWindow ? 'button' : 'div';
   const summaryProps = Summary === 'button' && summaryWindow ? {

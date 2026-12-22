@@ -11,7 +11,7 @@ import zhInvestigate from '../../locales/zh-CN/investigate.json';
 import zhReports from '../../locales/zh-CN/reports.json';
 import { TooltipProvider } from '../../ui';
 import { PageRenderContext } from './blocks/RichText';
-import { buildDeck } from './reportDeck';
+import { planPptx } from './pptxPlan';
 import { ReportDeckView } from './ReportDeckView';
 import { buildReportDoc } from './reportDoc';
 import type { PageSnapshot } from './types';
@@ -42,7 +42,7 @@ function makeTestI18n(lng: 'zh-CN' | 'en') {
 
 function renderDeckHtml(snapshot: PageSnapshot, templateKey: string, lng: 'zh-CN' | 'en', tz: string): string {
   const doc = buildReportDoc(snapshot, templateKey, lng, tz);
-  const deck = buildDeck(doc, lng);
+  const plan = planPptx(doc, lng, tz);
   const inst = makeTestI18n(lng);
   const qc = new QueryClient();
   return renderToStaticMarkup(
@@ -50,7 +50,7 @@ function renderDeckHtml(snapshot: PageSnapshot, templateKey: string, lng: 'zh-CN
       <QueryClientProvider client={qc}>
         <TooltipProvider>
           <PageRenderContext.Provider value={{ sources: new Map(), timezone: tz }}>
-            <ReportDeckView deck={deck} />
+            <ReportDeckView plan={plan} />
           </PageRenderContext.Provider>
         </TooltipProvider>
       </QueryClientProvider>
@@ -311,7 +311,7 @@ describe('ReportDeckView', () => {
     expect(html).not.toContain('<button');
   });
 
-  it('renders tabular actions slide and horizontal timeline for <= 6 events', () => {
+  it('uses the selected timeline master and retains the actions and every incident timestamp', () => {
     const t0 = Date.parse('2026-11-25T13:45:00Z');
     const snap = sampleSnapshot();
     snap.header = {
@@ -339,7 +339,21 @@ describe('ReportDeckView', () => {
     const html = renderDeckHtml(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
     expect(html).toContain('data-slide-kind="actions"');
     expect(html).toContain('report-deck-actions-table');
-    expect(html).toContain('report-deck-timeline-h');
+    expect(html).toContain('report-deck-timeline-v');
+    const doc = buildReportDoc(snap, 'rca-investigation', 'zh-CN', 'Asia/Shanghai');
+    const review = planPptx(doc, 'zh-CN', 'Asia/Shanghai', 'review');
+    const timeline = review.pages.find(page => page.layout === 'timeline-h')!;
+    const labels = timeline.items.flatMap(item => item.kind === 'text' ? [item.text] : []);
+    expect(labels).toEqual(expect.arrayContaining(['延迟升高', '告警触发', '恢复正常']));
+    for (const stamp of ['21:45', '21:47', '21:50']) {
+      expect(html).toContain(stamp);
+      expect(labels.some(label => label.endsWith(stamp))).toBe(true);
+    }
+    const marks = timeline.items.filter(item => item.kind === 'event').map(item => item.pos.x);
+    expect((marks[1] - marks[0]) / (marks[2] - marks[0])).toBeCloseTo(2 / 5, 7);
+    const column = planPptx(doc, 'zh-CN', 'Asia/Shanghai', 'signal').pages.find(p => p.layout === 'timeline-v')!;
+    expect(column.items.flatMap(it => it.kind === 'text' ? [it.text] : [])).toEqual(
+      expect.arrayContaining(['0 s', '2 min', '5 min']));
     expect(html).toContain('data-slide-kind="closing"');
   });
 });

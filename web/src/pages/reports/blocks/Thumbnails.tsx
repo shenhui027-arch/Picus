@@ -25,7 +25,8 @@ import type {
   TimelineBlockData,
   TopologyBlockData,
 } from '../types';
-import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from './chart/buildOption';
+import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
+import { GaugeBar } from './chart/GaugeBar';
 import { PreviewChartSvg } from './chart/PreviewChartSvg';
 import {
   type AnyBlock,
@@ -224,30 +225,6 @@ function CoverSegments({ parts }: { parts: { label: string; value: number; color
             </span>
           </span>
         ))}
-      </div>
-    </div>
-  );
-}
-
-/** A single ratio: the number, then how full it is. */
-function CoverMeter({ field }: { field: ResolvedField }) {
-  const { resolveLabel } = usePageLabels();
-  const split = splitMetricValue(field.value, field.unit);
-  const raw = typeof field.value === 'number' ? field.value : Number.NaN;
-  const pct = Number.isFinite(raw) ? Math.max(0, Math.min(100, field.unit === 'ratio' ? raw * 100 : raw)) : 0;
-  const tone = field.compare?.tone === 'bad' ? 'var(--color-bad)' : pct >= 90 ? 'var(--color-warn)' : CAT_COLORS[0];
-  const label = resolveLabel(field.label_key, field.label, field.label_params);
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex items-baseline gap-0.5 tabular-nums lining-nums text-fg">
-          <span className="text-[22px] font-semibold leading-[26px] tracking-tight">{split.num}</span>
-          {split.unit && <span className="text-[12px] text-muted">{split.unit}</span>}
-        </span>
-        {label && <span className="truncate text-[11px] leading-[16px] text-dim">{label}</span>}
-      </div>
-      <div className="h-[5px] w-full overflow-hidden rounded-full bg-line">
-        <div className="h-full rounded-full" style={{ width: `${Math.max(2, pct)}%`, background: tone }} />
       </div>
     </div>
   );
@@ -465,7 +442,7 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
         .map(s => ({ label: resolveSliceLabel(s.key, s.label), value: s.value, color: SLICE_STATE_COLOR[s.key ?? ''] }));
       return <CoverSegments parts={parts} />;
     }
-    if ((kind === 'gauge' || kind === 'progress') && raw.field) return <CoverMeter field={{ ...raw.field, unit: raw.field.unit || raw.unit }} />;
+    if (kind === 'gauge' || kind === 'progress') return <GaugeBar data={raw} compact />;
     if (kind === 'heatmap') {
       return (
         <div className="h-[60px]">

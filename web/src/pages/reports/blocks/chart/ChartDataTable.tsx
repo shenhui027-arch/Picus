@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatNumber } from '../../../../lib/format';
+import { gaugeReading } from '../../../../ui/chart/gauge';
 import { formatShare } from '../../../../ui/MiniCharts';
 import { Pagination, Table, TBody, Td, Th, THead, Tr } from '../../../../ui';
 import { cleanSeriesLabel, formatMetricValue, formatScaledValue, pickScale } from '../../format';
@@ -104,11 +105,8 @@ export function ChartDataTable({
   const unit = data.unit;
   const [pointPage, setPointPage] = useState(1);
 
-  if (data.field) {
-    const val =
-      data.field.state === 'ok' && typeof data.field.value === 'number'
-        ? formatMetricValue(data.field.value, data.field.unit || unit)
-        : t('blocks.missingData');
+  if (data.field || data.kind === 'gauge' || data.kind === 'progress') {
+    const { label, marks } = gaugeReading(data);
     return (
       <Table className="text-xs">
         <THead>
@@ -120,16 +118,14 @@ export function ChartDataTable({
         <TBody>
           <Tr>
             <Td>{t('chart.table.current')}</Td>
-            <Td className="text-right tabular-nums">{val}</Td>
+            <Td className="text-right tabular-nums">{label ?? t('blocks.missingData')}</Td>
           </Tr>
-          {data.threshold && data.threshold.state === 'ok' && typeof data.threshold.value === 'number' && (
-            <Tr>
+          {marks.map(mark => (
+            <Tr key={mark.value}>
               <Td>{t('chart.threshold', { value: '' }).trim()}</Td>
-              <Td className="text-right tabular-nums">
-                {formatMetricValue(data.threshold.value, data.threshold.unit || unit)}
-              </Td>
+              <Td className="text-right tabular-nums">{mark.label}</Td>
             </Tr>
-          )}
+          ))}
         </TBody>
       </Table>
     );
