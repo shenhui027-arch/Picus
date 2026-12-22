@@ -81,16 +81,18 @@ it('keeps the report edit payload private to one review per pinned version, incl
     ...user, id: 12, role: 'assistant', content: 'Review these changes.' + proposal + '\n```', selections: undefined,
   };
   const streaming: Message = {
-    ...answer, id: 14, status: 'streaming', content: '',
+    ...answer, id: 15, status: 'streaming', content: '',
     steps: [{ id: -1, kind: 'model', text: 'Pending review.' + proposal, status: 'running', parent_step_id: null } as Step],
   };
+  const notice = { ...answer, id: 13, content: 'Later platform note.' };
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}><QueryClientProvider client={new QueryClient()}><MemoryRouter><TooltipProvider>
-      <MessageList messages={[user, answer, { ...user, id: 13 }, streaming].map(message => ({ message }))}
-        conversationId={5} liveId={14} notices={[]} enterAfter={15} retryId={null} loadStep={vi.fn()} onRetry={vi.fn()} answering={null} />
+      <MessageList messages={[user, answer, notice, { ...user, id: 14 }, streaming].map(message => ({ message }))}
+        conversationId={5} liveId={15} notices={[]} enterAfter={15} retryId={null} loadStep={vi.fn()} onRetry={vi.fn()} answering={null} />
     </TooltipProvider></MemoryRouter></QueryClientProvider></I18nextProvider>,
   );
   expect(html).toContain('Review these changes.');
+  expect(html).toContain('Later platform note.');
   expect(html).toContain('Pending review.');
   expect(html).not.toContain('PROPOSAL_ONLY');
   expect(html).not.toContain('picus-edit');

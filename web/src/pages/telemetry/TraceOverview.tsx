@@ -98,7 +98,7 @@ export function TraceOverview({ traces, truncated, dimmed, activeId, onActive, o
         </span>
       </div>
       {!collapsed && (
-        <div className={`px-2 ${chartHeight !== undefined && chartHeight < 200 ? 'pb-1 pt-1.5' : 'pb-2 pt-3'}`}>
+        <div inert={dimmed} className={`px-2 ${chartHeight !== undefined && chartHeight < 200 ? 'pb-1 pt-1.5' : 'pb-2 pt-3'}`}>
           <TraceScatter traces={traces} height={chartHeight} activeId={activeId} onActive={onActive} onSelect={onSelect} onBrush={onBrush} />
         </div>
       )}

@@ -19,7 +19,7 @@ import { changeSources, mergeTrends, restoreDraft, trendRefs, type ComposerDraft
 import { MessageList, type ShownMessage } from './MessageList';
 import { PageAnalysis, usePageAnalysis } from './PageAnalysis';
 import { unusedSteers } from './activity';
-import { conversationKey, conversationsKey, createConversation, discardConversation, fetchConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
+import { conversationKey, conversationQuery, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -350,7 +350,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   // Older pages the reader asked for sit before the newest page. They also hold what was the newest page
   // when they were loaded, so the newest page moving on as the conversation grows leaves no gap; from the
   // newest page's first message on, the newest page is the truth (a retried reply is gone from it).
-  const older = earlier && earlier.convId === id ? earlier : null;
+  const older = detail.data && earlier && earlier.convId === id ? earlier : null;
   const newest = detail.data?.messages ?? [];
   const cut = newest[0]?.id ?? Number.MAX_SAFE_INTEGER;
   const history = useMemo(() => older ? [...older.messages.filter(message => message.id < cut), ...newest] : newest,
@@ -423,9 +423,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
    * an unrecoverable server/network failure occurs, or the bounded poll window elapses.
    */
   async function settle(convId: string, messageId: number, mine: () => boolean) {
+    if (!mine()) return;
+    // An in-flight initial read may predate this reply. Do not reuse it as the final server copy.
+    await client.cancelQueries({ queryKey: conversationKey(convId) });
     await settleReply(convId, messageId, mine, {
-      fetchPage: fetchConversation,
-      onPage: page => client.setQueryData(conversationKey(convId), page),
+      // Use the same query as the visible conversation so access denials retire its cached rows too.
+      fetchPage: target => client.fetchQuery({ ...conversationQuery(target), staleTime: 0, retry: false }),
     });
   }
 
@@ -864,7 +867,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
             <p className="text-center text-xs leading-5 text-dim">{t('page.disclaimer')}</p>
           </div>
         )}
-        {numericConvId && (
+        {numericConvId && !unavailable && (
           <ConvertReportDialog
             open={convertState.open}
             onOpenChange={open => setConvertState(s => ({ ...s, open }))}

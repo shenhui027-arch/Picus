@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
 import { ChartWorkspace } from '../ui/chart/ChartWorkspace';
-import { assistantDock, useAssistantDock } from '../lib/assistantDock';
+import { useAssistantDock } from '../lib/assistantDock';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { useConversations } from '../pages/assistant/conversationsQuery';
 import { paneFold } from '../pages/assistant/paneFold';
@@ -646,13 +646,6 @@ export function AppShell({ user }: { user: User }) {
   const showPasswordBanner = Boolean(user.initial_password && !passwordNoticeDismissed);
   const showPasswordDot = Boolean(user.initial_password && passwordNoticeDismissed);
   const { session } = useAssistantDock();
-  const account = useRef(user.id);
-  const changedAccount = account.current !== user.id;
-  useLayoutEffect(() => {
-    if (account.current === user.id) return;
-    account.current = user.id;
-    assistantDock.reset();
-  }, [user.id]);
   const workspaceKey = `${user.id}:${session}`;
   // Only the page animation and route content remount when the top-level module changes.
   const routeKey = topRouteKey(pathname);
@@ -734,7 +727,7 @@ export function AppShell({ user }: { user: User }) {
           </ChartWorkspace>
         </main>
       </div>
-      {!changedAccount && <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} />}
+      <AssistantDrawer key={workspaceKey} documentScroll={reportDetail} />
       <CommandPalette user={user} />
     </div>
   );
