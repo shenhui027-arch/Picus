@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"unicode/utf8"
 
+	"picus/internal/auth"
 	"picus/internal/pages"
 )
 
 // Resolve only the user's current turn. Historical context and compaction
 // retain coordinates, never a stale copy of permission-dependent report data.
-func resolveReportSelections(items []selectionEvidence, load func(int64, int64) (pages.BlockLookup, error)) error {
+func (t turn) resolveReportSelections(user auth.User, load func(auth.User, int64, int64) (pages.BlockLookup, error)) error {
+	reader := capped(user, t.conversation)
+	items := t.user.references
 	cache := make(map[[2]int64]pages.BlockLookup)
 	total := 0
 	for i, item := range items {
@@ -21,7 +24,7 @@ func resolveReportSelections(items []selectionEvidence, load func(int64, int64) 
 			lookup := cache[id]
 			if lookup == nil {
 				var err error
-				lookup, err = load(r.ID, r.Version)
+				lookup, err = load(reader, r.ID, r.Version)
 				if err != nil {
 					return err
 				}

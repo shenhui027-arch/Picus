@@ -44,6 +44,12 @@ func TestBlockSliceReadsOnlyOriginalRowsAndWindow(t *testing.T) {
 	if len(vals) != 2 || list(vals[0])[1] != 0 || list(vals[1])[1] != nil {
 		t.Fatalf("window changed: %v", vals)
 	}
+	for _, interval := range [][2]int64{{0, 2000}, {1000, 4000}, {1001, 3000}, {2000, 2000}} {
+		part.From, part.To = &interval[0], &interval[1]
+		if _, ok := part.project(chart); ok {
+			t.Errorf("unmatched endpoints or gap-only interval accepted: %v", interval)
+		}
+	}
 	table := ResolvedBlock{Type: "table", Data: map[string]any{"columns": []any{map[string]any{"key": "name"}}, "rows": []any{map[string]any{"name": "first"}, map[string]any{"name": "second", "other": "hidden"}}}}
 	for _, indices := range [][]int{{1, 1}, {-1}, {2}} {
 		if _, ok := (BlockSlice{Field: "rows", Rows: indices}).project(table); ok {

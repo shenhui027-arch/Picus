@@ -64,7 +64,7 @@ func TestFrozenFigureThroughRevisionExportAndSelection(t *testing.T) {
 	}
 	selected := record(answer.(map[string]any)["block"].(ResolvedBlock).Data)
 	binding := record(selected["binding"])
-	if len(list(selected["rows"])) != 1 || record(list(selected["rows"])[0])["c2"] != 0.0 ||
+	if len(list(selected["rows"])) != 1 || exportWire(t, record(list(selected["rows"])[0])["c2"]) != "0" ||
 		binding["ref"] != "E9" || binding["captured_at"] != when || binding["metric"] != "error_rate" {
 		t.Fatalf("lost value or provenance: %s", body)
 	}
@@ -77,5 +77,30 @@ func TestFrozenFigureThroughRevisionExportAndSelection(t *testing.T) {
 	hidden.filterVersion(restored, nil)
 	if _, ok := hidden.lookupBlock(key, part); ok || len(makeVersionExport(hidden, time.Now(), "UTC").Snapshot.Blocks) > 0 {
 		t.Fatal("lost access but kept the figure")
+	}
+}
+
+func TestReportQuestionsReadOnlyVisibleFigureCells(t *testing.T) {
+	var saved Snapshot
+	if err := json.Unmarshal([]byte(`{"blocks":[{"type":"table","key":"graph","state":"ok","title":"Graph",
+		"interpolations":[{"at":"rows[0].c6","text":"PRIVATE_AUX"}],
+		"data":{"columns":[{"key":"c1","label":"type"},{"key":"c2","label":"id"},{"key":"c3","label":"label"},
+			{"key":"c4","label":"from"},{"key":"c5","label":"to"},{"key":"c6","label":"details"}],
+			"rows":[{"c1":"node","c2":"a","c3":"orders","c6":"kind=service · hidden=PRIVATE_DETAIL"}],
+			"figure":{"component":"Topology","nodes":[{"id":"a","label":"orders","kind":"service"}],"edges":[]}}}]}`), &saved); err != nil {
+		t.Fatal(err)
+	}
+	var page pageDetail
+	page.filterVersion(saved, nil)
+	initial := exportWire(t, saved)
+	for _, part := range []BlockSlice{{}, {Field: "rows", Rows: []int{0}}} {
+		reply, ok := page.lookupBlock("graph", part)
+		wire := exportWire(t, reply)
+		if !ok || strings.Contains(wire, "PRIVATE_") || !strings.Contains(wire, "kind=service") || !strings.Contains(wire, "orders") {
+			t.Fatalf("question diverged from displayed cells: %s", wire)
+		}
+	}
+	if initial != exportWire(t, saved) {
+		t.Fatal("question mutated the saved table")
 	}
 }

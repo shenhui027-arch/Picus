@@ -17,15 +17,35 @@ import (
 // A proposal addresses an existing block of a pinned version. There is no slot
 // for caller-supplied data, provenance, HTML, actions, or arbitrary JSON paths.
 type BlockEdit struct {
-	Key      string      `json:"key"`
-	Title    *string     `json:"title,omitempty"`
-	Takeaway *string     `json:"takeaway,omitempty"`
-	Width    *string     `json:"width,omitempty"`
-	Kind     *string     `json:"kind,omitempty"`
-	Series   []int       `json:"series,omitempty"`
-	Window   *EditWindow `json:"window,omitempty"`
-	Sort     *EditSort   `json:"sort,omitempty"`
-	Before   *string     `json:"before,omitempty"`
+	Key      string        `json:"key"`
+	Title    *string       `json:"title,omitempty"`
+	Takeaway *string       `json:"takeaway,omitempty"`
+	Width    *string       `json:"width,omitempty"`
+	Kind     *string       `json:"kind,omitempty"`
+	Series   seriesIndices `json:"series,omitempty"`
+	Window   *EditWindow   `json:"window,omitempty"`
+	Sort     *EditSort     `json:"sort,omitempty"`
+	Before   *string       `json:"before,omitempty"`
+}
+
+type seriesIndices []int
+
+// Only an omitted series field keeps the original selection. JSON null
+// must never silently pick the first line.
+func (s *seriesIndices) UnmarshalJSON(raw []byte) error {
+	var indices []*int
+	if err := json.Unmarshal(raw, &indices); err != nil || indices == nil {
+		return errInvalidEdit
+	}
+	values := make(seriesIndices, len(indices))
+	for i, index := range indices {
+		if index == nil {
+			return errInvalidEdit
+		}
+		values[i] = *index
+	}
+	*s = values
+	return nil
 }
 
 type EditWindow struct {

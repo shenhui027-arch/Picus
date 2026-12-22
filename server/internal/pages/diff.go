@@ -113,9 +113,7 @@ func projectVisibleTables(blocks []ResolvedBlock, detail *pageDetail) {
 		if b.Type != "table" {
 			continue
 		}
-		b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(v Interpolation) bool {
-			return v.At != "title" && v.At != "takeaway"
-		})
+		b.Interpolations = visibleTableInterpolations(b.Interpolations)
 		view := visibleTableData(b.Data)
 		if detail != nil && view != nil {
 			if binding := detail.tableBinding(*b, len(list(view["rows"]))); binding != nil {
@@ -124,6 +122,12 @@ func projectVisibleTables(blocks []ResolvedBlock, detail *pageDetail) {
 		}
 		b.Data = view
 	}
+}
+
+func visibleTableInterpolations(values []Interpolation) []Interpolation {
+	return slices.DeleteFunc(slices.Clone(values), func(v Interpolation) bool {
+		return v.At != "title" && v.At != "takeaway"
+	})
 }
 
 func diffContent(value any, interpolations []Interpolation, block bool) any {
