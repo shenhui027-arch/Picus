@@ -24,6 +24,7 @@ import * as sizing from './blocks/useNarrowWidth';
 import { prerenderSnapshotCharts } from './blocks/chart/ssrChart';
 import { buildOfflineHtml } from './exportHtml';
 import { buildVersionExportDoc, formatExportFileName } from './reportDoc';
+import { displayTakeaway } from './format';
 import type { ChartBlockData, GalleryResult, PageDetail, PageSummary, PageTemplate, PersonalTemplate, ResolvedBlock, VersionDiff, VersionExport } from './types';
 
 vi.mock('../../i18n', async () => {
@@ -364,6 +365,51 @@ it('renders short local times in both alert value labels on screen and in export
       expect(html).not.toContain(`${label} · ${at}`);
     }
   }
+});
+
+it('presents the measured incident peak consistently without rewriting the frozen report', () => {
+  const caption = 'API reached its highest plotted value of 23.45678912345% at 11-24 00:00';
+  const displayed = caption.replace('23.45678912345%', '23.46%');
+  const data: VersionExport = {
+    id: 7, version: 1, exported_at: timestamp, timezone: 'UTC', language: 'en', status: 'done',
+    template_key: 'rca-investigation',
+    snapshot: {
+      header: { title: 'Checkout report', report_no: 'INC-7' }, sources: [],
+      blocks: [{
+        type: 'chart', key: 'metric-1', title: 'Error rate', width: 'full', state: 'ok', takeaway: caption,
+        data: { kind: 'line', series: [{ label: 'API', unit: 'ratio', points: [
+          [Date.parse(timestamp), 0.2345678912345], [Date.parse(timestamp) + 60000, 0.02],
+        ] }] },
+      }],
+    },
+  };
+  const before = structuredClone(data);
+  const screen = render(<PageView investigation snapshot={data.snapshot} exportMeta={{ reportId: 7 }} />);
+  const exported = render(<ReportExportDocument data={data} />);
+  for (const html of [screen, exported]) {
+    expect(html).toContain(displayed);
+    expect(html).not.toContain(caption);
+  }
+  const { snapshot } = data;
+  const block = snapshot.blocks[0];
+  const unnumbered = { ...snapshot, header: { title: 'Checkout report' } };
+  expect(render(<ReportExportDocument data={{ ...data, snapshot: unnumbered }} />)).toContain(caption);
+  const manual = caption.replace('11-24 00:00', '11-24 08:00');
+  expect(displayTakeaway({ ...block, takeaway: manual }, snapshot)).toBe(manual);
+  expect(displayTakeaway({ ...block, takeaway: manual }, { ...snapshot, timezone: 'Asia/Shanghai' })).toContain('23.46%');
+  const chart = block.data as ChartBlockData;
+  const threshold = { state: 'ok', value: 0.23456, unit: 'ratio' };
+  expect(displayTakeaway({ ...block, data: { ...chart, threshold } }, snapshot)).toBe(caption);
+  const slot = { at: 'takeaway', ref: 'E1', pick: 'series.max', value: 0.2345678912345,
+    format: 'percent', text: '23.45678912345%', start: caption.indexOf('23.'), end: caption.indexOf('%') + 1 };
+  expect(displayTakeaway({ ...block, interpolations: [slot] }, snapshot)).toBe(caption);
+  for (const value of [23.45678912345, 0.0004, 99.9999]) {
+    const takeaway = caption.replace('23.45678912345', String(value));
+    const series = [{ ...chart.series![0], unit: '%', points: [[Date.parse(timestamp), value]] }];
+    expect(displayTakeaway({ ...block, takeaway, data: { ...chart, series } }, snapshot))
+      .toBe(value === 23.45678912345 ? displayed : takeaway);
+  }
+  expect(data).toEqual(before);
 });
 
 it('keeps the sample coverage summary in the chart controls and the conclusion in the report header', () => {

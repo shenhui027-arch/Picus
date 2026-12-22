@@ -1,9 +1,11 @@
 import { useTranslation } from 'react-i18next';
+import { displayTakeaway } from '../format';
 import { cleanReportConclusion, legacySignalLabel, usePageLabels } from '../labels';
 import type {
   CalloutBlockData,
   ChartBlockData,
   EvidenceBlockData,
+  PageSnapshot,
   ResolvedBlock,
   ResolvedField,
   SnapshotWarning,
@@ -58,6 +60,7 @@ export function localizeSnapshotBlocks(
   warnings: SnapshotWarning[] | undefined,
   resolveLabel: ReturnType<typeof usePageLabels>['resolveLabel'],
   t: ReturnType<typeof useTranslation<'reports'>>['t'],
+  snapshot?: PageSnapshot,
 ): ResolvedBlock[] {
   const rolls = new Map<string, { title?: string; value: ResolvedField }>();
   const localized = raw.map(block => {
@@ -115,7 +118,7 @@ export function localizeSnapshotBlocks(
         };
       }
     }
-    return { ...block, title, data };
+    return { ...block, title, data, takeaway: displayTakeaway(block, snapshot) };
   });
   return localized.map(block => {
     if (block.type !== 'evidence' || !block.data) return block;
