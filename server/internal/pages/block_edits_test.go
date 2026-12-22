@@ -125,3 +125,16 @@ func TestBlockEditsRejectAmbiguousFrozenData(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockEditSeriesRequiresExplicitIndices(t *testing.T) {
+	for _, indices := range []string{`[null]`, `[1,null]`, `null`} {
+		var e BlockEdit
+		if json.Unmarshal([]byte(`{"key":"chart","series":`+indices+`}`), &e) == nil {
+			t.Errorf("decoded %s as series %v", indices, e.Series)
+		}
+	}
+	var e BlockEdit
+	if err := json.Unmarshal([]byte(`{"key":"chart","series":[1,0]}`), &e); err != nil || len(e.Series) != 2 || e.Series[0] != 1 || e.Series[1] != 0 {
+		t.Fatalf("lost explicit series order: %v, %v", e.Series, err)
+	}
+}

@@ -47,10 +47,10 @@ func (p tableProjection) project(src map[string]any) map[string]any {
 			columnLabel = p.text(label)
 			// Old reports use named keys, frozen tables use c1, c2… with labels.
 			k, l := strings.ToLower(key), strings.ToLower(strings.TrimSpace(label))
-			if oneOf(k, "key", "name", "label") || oneOf(l, "key", "name", "label") {
+			if oneOf(k, "key", "name", "label") || oneOf(l, "key", "name", "label", "名称", "名稱", "键", "鍵", "标签", "標籤") {
 				nameKeys = append(nameKeys, key)
 			}
-			if k == "value" || l == "value" {
+			if k == "value" || oneOf(l, "value", "值", "数值", "數值") {
 				valueKeys = append(valueKeys, key)
 			}
 		}
@@ -267,7 +267,9 @@ func (p tableProjection) operationItem(item map[string]any, labels []string, row
 				return nil
 			}
 			if p.interactive {
-				if row[cell] == nil {
+				// An explicit null upper_ms is the unbounded latency bucket.
+				// A missing cell was already rejected by the presence check.
+				if row[cell] == nil && item[key] != nil {
 					return nil
 				}
 				continue

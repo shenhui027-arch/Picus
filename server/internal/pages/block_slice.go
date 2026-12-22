@@ -75,42 +75,20 @@ func (s BlockSlice) project(b ResolvedBlock) (map[string]any, bool) {
 			out[k] = v
 		}
 	}
-	var columns []any
 	if key == "rows" {
-		for _, column := range list(d["columns"]) {
-			c := record(column)
-			if name := str(c["key"]); keyPattern.MatchString(name) {
-				columns = append(columns, map[string]any{"key": name, "label": str(c["label"])})
-			}
-		}
-		out["columns"] = columns
+		// Match detail and diff, including verification of packed figure details.
+		view := visibleTableData(d)
+		rows = list(view["rows"])
+		out = map[string]any{"columns": view["columns"]}
 	}
 	selected := make([]any, 0, len(s.Rows))
 	seen := map[int]bool{}
-	samples := 0
+	var start, end, observed bool
 	for _, i := range s.Rows {
 		if i < 0 || i >= len(rows) || seen[i] {
 			return nil, false
 		}
 		seen[i] = true
-		if key == "rows" {
-			// A stored row can contain auxiliary fields without a visible column.
-			visible := map[string]any{}
-			for _, column := range columns {
-				k := str(record(column)["key"])
-				if v, ok := record(rows[i])[k]; ok {
-					switch v.(type) {
-					case string, float64, int, bool, nil:
-						visible[k] = v
-					}
-				}
-			}
-			if len(visible) == 0 {
-				return nil, false
-			}
-			selected = append(selected, visible)
-			continue
-		}
 		if key != "series" {
 			selected = append(selected, rows[i])
 			continue
@@ -128,7 +106,9 @@ func (s BlockSlice) project(b ResolvedBlock) (map[string]any, bool) {
 			}
 			if x >= float64(*s.From) && x <= float64(*s.To) {
 				values = append(values, point)
-				samples++
+				start = start || x == float64(*s.From)
+				end = end || x == float64(*s.To)
+				observed = observed || point[1] != nil
 			}
 		}
 		series := map[string]any{"points": values}
@@ -142,7 +122,7 @@ func (s BlockSlice) project(b ResolvedBlock) (map[string]any, bool) {
 		}
 		selected = append(selected, series)
 	}
-	if key == "series" && samples == 0 {
+	if key == "series" && (!start || !end || !observed) {
 		return nil, false
 	}
 	out[key] = selected

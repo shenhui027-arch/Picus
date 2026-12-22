@@ -232,6 +232,43 @@ func TestVersionExportPrivateAliasesAndPairs(t *testing.T) {
 	}
 }
 
+func TestVersionExportLocalizedNameValuePairs(t *testing.T) {
+	for _, labels := range [][2]string{{"名称", "值"}, {" 名稱 ", " 數值 "}, {"键", "数值"}, {"鍵", "值"}, {"标签", "Value"}, {"標籤", "值"}} {
+		data := map[string]any{
+			"columns": []Column{{Key: "c1", Label: labels[0]}, {Key: "c2", Label: labels[1]}},
+			"rows":    []map[string]any{{"c1": "密鑰", "c2": "PRIVATE_VALUE"}, {"c1": "延迟", "c2": 0}},
+		}
+		page := pageDetail{Snapshot: Snapshot{Blocks: []ResolvedBlock{{Type: "table", State: "ok", Data: data}}}}
+		got := makeVersionExport(page, time.Now(), "UTC").Snapshot.Blocks[0]
+		wire := exportWire(t, got)
+		if !got.Truncated || strings.Contains(wire, "PRIVATE_VALUE") || !strings.Contains(wire, `"c2":0`) {
+			t.Errorf("invalid localized name/value export: %s", wire)
+		}
+	}
+}
+
+func TestFrozenDistributionPreservesOpenBucket(t *testing.T) {
+	data := map[string]any{
+		"columns": []Column{{Key: "c1", Label: "points"}, {Key: "c2", Label: "unit"}, {Key: "c3", Label: "upper_ms"}},
+		"rows":    []map[string]any{{"c1": "[[1000,0],[2000,null]]", "c2": "requests", "c3": nil}},
+		"figure": map[string]any{"component": "OpsView", "operation": map[string]any{
+			"kind": "distribution", "tool": "query_apm", "ref": "E2", "captured_at": "2026-12-21T09:00:00Z",
+			"items": []map[string]any{{"points": [][]any{{1000, 0}, {2000, nil}}, "unit": "requests", "upper_ms": nil}},
+		}},
+	}
+	page := pageDetail{Snapshot: Snapshot{Blocks: []ResolvedBlock{{Type: "table", State: "ok", Data: data}}}}
+	for _, projection := range []any{visibleTableData(data), makeVersionExport(page, time.Now(), "UTC").Snapshot.Blocks[0].Data} {
+		wire := exportWire(t, record(projection)["figure"])
+		if !strings.Contains(wire, `"upper_ms":null`) || !strings.Contains(wire, `"points":[[1000,0],[2000,null]]`) {
+			t.Errorf("lost open bucket, zero, or missing sample: %s", wire)
+		}
+	}
+	delete(data["rows"].([]map[string]any)[0], "c3")
+	if visibleTableData(data)["figure"] != nil {
+		t.Fatal("an omitted cell cannot stand for a verified open bucket")
+	}
+}
+
 func TestVersionExportFrozenFiguresOnlyWithMatchingTable(t *testing.T) {
 	graph := map[string]any{
 		"component": "Topology", "direction": "LR", "unknown": "PRIVATE_FIGURE",

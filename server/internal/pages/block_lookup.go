@@ -52,13 +52,11 @@ func (p *pageDetail) lookupBlock(key string, part BlockSlice) (any, bool) {
 		if b.Key == key && !p.hiddenBlocks[key] {
 			data := record(b.Data)
 			scoped := part.Field != ""
-			if !scoped && b.Type == "table" && len(list(data["rows"])) > 0 {
-				part.Field = "rows"
-				for i := range list(data["rows"]) {
-					part.Rows = append(part.Rows, i)
-				}
+			if !scoped && b.Type == "table" {
+				b.Interpolations = visibleTableInterpolations(b.Interpolations)
+				b.Data = choose(visibleTableData(b.Data), "columns", "rows")
 			}
-			if part.Field != "" {
+			if scoped {
 				var ok bool
 				b.Data, ok = part.project(b)
 				if !ok {

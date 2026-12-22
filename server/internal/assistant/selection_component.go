@@ -61,6 +61,14 @@ func (s uiSelection) resolve(panels []uiPanel) (json.RawMessage, error) {
 				return selectionJSON(op)
 			}
 			if selected.name == "Table" && (s.Kind == "table" || s.Kind == "component" && s.Field == "") {
+				// A verified service ranking replaces a legacy ratio or rounded
+				// cell with its displayed percentage. Preserve raw numbers elsewhere.
+				for _, rank := range p.evidence.Rankings {
+					if rank.TableID == id {
+						component["rows"], _ = json.Marshal(p.args.Components[i]["rows"])
+						break
+					}
+				}
 				rows := selectRows(component["rows"], s.Rows)
 				if len(rows) == 0 {
 					break

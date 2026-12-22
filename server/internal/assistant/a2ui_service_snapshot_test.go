@@ -154,4 +154,18 @@ func TestInboundRankingBindsOneObservation(t *testing.T) {
 	if string(step.Arguments) != raw {
 		t.Fatal("mutated audit record")
 	}
+	// Legacy inline tables accepted ratios without a percent sign. Their final
+	// display uses the verified percentage, which must be what a follow-up sees.
+	legacy := strings.Replace(raw, `"32.07%"`, "0.3206897", 1)
+	res, err = run(legacy, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step.Arguments, step.Presentation = json.RawMessage(legacy), res.Presentation
+	panels = finalUIPanels([]agent.Step{step})
+	selection := uiSelection{MessageID: 4, StepID: 7, ComponentID: "table", Kind: "table", Rows: rowIndices{0}}
+	selected, err := selection.resolve(panels)
+	if err != nil || !strings.Contains(string(selected), `"32.07%"`) || strings.Contains(string(selected), "0.3206897") || strings.Contains(string(selected), "checkout-242") {
+		t.Fatalf("selection used a different scale or row than the displayed ranking: %s, %v", selected, err)
+	}
 }

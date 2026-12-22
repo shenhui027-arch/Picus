@@ -624,11 +624,6 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 	if err := add(tx, &t); err != nil {
 		return t, err
 	}
-	if err := resolveReportSelections(t.user.references, func(id, version int64) (pages.BlockLookup, error) {
-		return pages.ReadBlockLookup(ctx, tx, user, id, version)
-	}); err != nil {
-		return t, err
-	}
 	if t.assistant, err = scanMessage(tx.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, status, model_name) VALUES ($1, 'assistant', 'streaming', $2)
 		RETURNING `+messageColumns, id, modelName)); err != nil {
 		return t, err
@@ -639,6 +634,11 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 		SET updated_at = now(), model_id = COALESCE($2, model_id),
 		    title = CASE WHEN title = '' THEN $3 ELSE title END
 		WHERE id = $1 RETURNING `+conversationColumns, id, modelID, autoTitle(t.content))); err != nil {
+		return t, err
+	}
+	if err := t.resolveReportSelections(user, func(reader auth.User, id, version int64) (pages.BlockLookup, error) {
+		return pages.ReadBlockLookup(ctx, tx, reader, id, version)
+	}); err != nil {
 		return t, err
 	}
 	// The audit row says that a message was sent, never what it said.
