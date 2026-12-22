@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { placeCapacity } from './deckCapacity';
+import { deriveFigureNotes } from './deckNotes';
 import { pageFurniture, type Context } from './deckFrames';
 import { deckStyles, selectTemplate, type DeckStyle } from './deckTemplates';
 import { box, checkPages, newPage, text, type Page } from './pptxLayout';
@@ -14,6 +15,20 @@ const value = (n: number, unit = '%') => ({ ref: 'E1', pick: 'value', state: 'ok
 const usage: ChartBlockData = { kind: 'gauge', palette: 'capacity', unit: '%', field: value(73.42), threshold: value(85) };
 const ctx = (style: DeckStyle = 'atlas', lang = 'en'): Context =>
   ({ doc, zone: 'UTC', t: createReportTranslator(lang), template: selectTemplate(undefined, style) });
+
+it('keeps ambiguous gauge scales and incompatible thresholds out of captions and speaker notes', () => {
+  const report = buildReportDoc({ header: { title: 'Capacity' }, sources: [], blocks: [
+    { key: 'pool', type: 'chart', width: 'full', state: 'ok', data: { ...usage, field: value(.95, 'ratio') } },
+    { key: 'connections', type: 'chart', width: 'full', state: 'ok', data: { ...usage, threshold: value(731, 'ms') } },
+    { key: 'disk', type: 'chart', width: 'full', state: 'ok', data: usage },
+  ] }, 'general-analysis', 'en', 'UTC');
+  const [ambiguous, mixed, normal] = report.sections.flatMap(s => s.figures);
+  const notes = (figure: typeof normal) => deriveFigureNotes(figure, [], figure.caption, ctx().t);
+  expect(ambiguous.caption).toContain('0.95 ratio');
+  expect(notes(ambiguous)).toEqual([]);
+  expect(notes(mixed)).toEqual([]);
+  expect(notes(normal)).toEqual(['Threshold 85.00%']);
+});
 
 function labels(page: Page) {
   return page.items.flatMap(item => item.kind === 'text' ? [item.text] : []);

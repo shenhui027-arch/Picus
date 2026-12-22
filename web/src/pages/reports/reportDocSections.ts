@@ -1,4 +1,5 @@
 import { chartWindow, formatExportInstant, formatMetricValue, referenceTopologyLabel } from './format';
+import { gaugeReading } from '../../ui/chart/gauge';
 import { displayTable, renderFrozenFigure } from './exportFigure';
 import { blockQuality } from './exportPlan';
 import { extractEvidenceRefText } from './labels';
@@ -175,9 +176,11 @@ function deriveFigureCaption(
   if (block.type === 'chart' || block.type === 'sparkline') {
     const chart = (block.data ?? {}) as ChartBlockData;
     if (chart.field && chart.field.state !== 'missing' && typeof chart.field.value === 'number') {
-      return t.tr('doc.figure.gaugeCaption', {
-        value: captionMetric(chart.field.value, chart.field.unit || chart.unit, t),
-      });
+      const { label, pct } = gaugeReading(chart);
+      if (!label) return t.tr('blocks.missingData');
+      // Keep off-scale readings in the same raw units as the figure.
+      const value = pct === undefined ? label : captionMetric(chart.field.value, chart.field.unit || chart.unit, t);
+      return t.tr('doc.figure.gaugeCaption', { value });
     }
     if (chart.categories?.length) {
       return categoryReadings(chart, t)?.high.caption || block.title || t.tr('doc.figure.defaultCaption');

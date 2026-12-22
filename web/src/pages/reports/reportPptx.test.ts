@@ -45,6 +45,18 @@ async function unpack(data: VersionExport, choice?: TemplateChoice) {
 }
 
 describe('PowerPoint report', () => {
+  it('keeps log controls out of Office XML and the embedded chart data', async () => {
+    const label = 'api\u001b[33m & 服务🚥';
+    const source = report([{ ...metric, data: { kind: 'bar', categories: [{ label, value: 1 }] } }]);
+    source.snapshot.header.title = label;
+    const { xml, workbooks } = await unpack(source);
+    expect(workbooks.length).toBeGreaterThan(0);
+    for (const output of [xml, workbooks.join('')]) {
+      expect(output.includes('\u001b')).toBe(false);
+      expect(output).toContain('&amp; 服务🚥');
+    }
+  });
+
   it('uses native masters, charts and complete editable tables, with public speaker notes and workbook data only', async () => {
     const table: ResolvedBlock = {
       type: 'table', key: 'service-data', title: 'Services', width: 'full', state: 'ok',
