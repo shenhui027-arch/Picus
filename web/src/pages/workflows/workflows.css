@@ -100,7 +100,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .wf-issue { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+  .wf-issue { animation: chat-pop var(--motion-base) var(--ease-smooth) both; }
 }
 
 /* A run step's state shows on its border and its mark. */
@@ -189,7 +189,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .wf-edge-delete,
-  .wf-edge-label { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+  .wf-edge-label { animation: chat-pop var(--motion-base) var(--ease-smooth) both; }
 }
 
 /* ——— Side panel ——— */
