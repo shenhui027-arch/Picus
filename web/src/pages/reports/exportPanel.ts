@@ -3,7 +3,7 @@ import { escapeXml, formatClock, formatDateTime } from '../../lib/format';
 import { formatMetricValue, formatUnitLabel } from './format';
 import { renderSingleChartSvg } from './blocks/chart/ssrChart';
 import { REPORT_PALETTE } from './layoutTokens';
-import type { ChartBlockData, PanelExportMeta, ResolvedBlock } from './types';
+import type { ChartBlockData, PanelExportMeta, ResolvedBlock, TableBlockData } from './types';
 
 export type PanelExportFormat = 'clipboard-png2x' | 'png-2x' | 'png-3x' | 'svg';
 
@@ -165,6 +165,7 @@ async function buildChartCardSvg(
   meta: PanelExportMeta,
   resolveSliceLabel: (key?: string, fallback?: string) => string,
   legendLabels: { series: string; last: string; peak: string; avg: string },
+  language?: string,
 ): Promise<{ svg: string; width: number; height: number }> {
   const W = 960;
   const H = 540;
@@ -185,6 +186,7 @@ async function buildChartCardSvg(
     width: chartW,
     height: chartH,
     timezone: meta.timezone,
+    language,
     resolveSliceLabel,
   });
   if (!rendered) {
@@ -438,10 +440,29 @@ export async function exportPanel(
   meta: PanelExportMeta,
   opts: {
     title: string;
+    language?: string;
+    chartMode?: 'chart' | 'table';
+    groupKeys?: string[];
+    unavailable?: string;
     resolveSliceLabel: (key?: string, fallback?: string) => string;
     legendLabels: { series: string; last: string; peak: string; avg: string };
   },
 ): Promise<'copied' | 'downloaded'> {
+  const unavailable = () => new Error(opts.unavailable ?? 'Panel unavailable for export');
+  if (meta.reportId != null || meta.version != null) {
+    if (!meta.reportId || !meta.version) throw unavailable();
+    const { loadVersionPanel, renderPanelBody } = await import('./exportPanelSource');
+    const fresh = await loadVersionPanel(meta.reportId, meta.version, block.key, block.type, opts.chartMode, opts.groupKeys);
+    if (!fresh) throw unavailable();
+    block = fresh.block;
+    meta = fresh.meta;
+    opts = { ...opts, title: fresh.title, ...fresh.chart };
+    panelEl = fresh.body ? renderPanelBody(fresh.body) : null;
+  } else if (block.refs?.some(ref => ref.startsWith('display:')) ||
+    block.type === 'table' && (block.data as TableBlockData | undefined)?.figure) {
+    // A frozen display must never fall back to a clone of the interactive UI.
+    throw unavailable();
+  }
   const { svg, width, height } =
     block.type === 'chart' && block.data
       ? await buildChartCardSvg(
@@ -450,11 +471,12 @@ export async function exportPanel(
           meta,
           opts.resolveSliceLabel,
           opts.legendLabels,
+          opts.language,
         )
       : panelEl
         ? await buildDomCardSvg(panelEl, opts.title, meta)
         : (() => {
-            throw new Error('Panel element unavailable for export');
+            throw unavailable();
           })();
 
   const baseName = safeFileBase(`${meta.object ? `${meta.object}-` : ''}${opts.title}`);

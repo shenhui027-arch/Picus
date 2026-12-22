@@ -1263,6 +1263,7 @@ export function PageView({
                 >
                   <PanelMoreMenu
                     block={topStats[0]}
+                    groupKeys={topStats.map(block => block.key)}
                     getPanelEl={() => topStripRef.current}
                     title={defaultStatsTitle}
                   />
