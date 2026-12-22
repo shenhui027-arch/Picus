@@ -34,6 +34,31 @@ func (f *fixture) edge(id, from, to int64, relation string, detail map[string]an
 
 func newFixture() *fixture { return &fixture{snap: snapshot{now: testNow}} }
 
+func TestTopologyUsesServiceLatencyVerdict(t *testing.T) {
+	seconds := 8.1
+	for _, tt := range []struct{ state, code, verdict, reason, tone string }{
+		{"unknown", "slow_p99_unconfirmed", statusUnknown, "slow_p99_unconfirmed", "neutral"},
+		{"degraded", "slow_p99", statusWarn, "latency_p99", "warn"},
+		{"degraded", "downstream_down", statusWarn, "downstream_down", "neutral"},
+	} {
+		t.Run(tt.code, func(t *testing.T) {
+			s := telemetry.ServiceState{Name: "gateway", Status: tt.state, ReasonCode: tt.code, P99Seconds: &seconds}
+			if tt.code == "downstream_down" {
+				s.DownDependencies = []string{"storage"}
+			}
+			got, r := serviceStatus(s)
+			if got != tt.verdict || r == nil || r.Code != tt.reason {
+				t.Fatalf("serviceStatus = %s, %+v", got, r)
+			}
+			node := &gnode{row: &nodeRow{Kind: "service", Name: s.Name}}
+			items := summary(&graph{}, node, statusData{services: []telemetry.ServiceState{s}})
+			if len(items) != 3 || items[2].Tone != tt.tone || items[2].Value != s.P99Seconds {
+				t.Fatalf("raw P99 or tone changed: %+v", items)
+			}
+		})
+	}
+}
+
 func TestServiceStatusDistinguishesTrafficUnknown(t *testing.T) {
 	for _, tt := range []struct{ input, want string }{
 		{"no_recent_samples", "traffic_unknown"},

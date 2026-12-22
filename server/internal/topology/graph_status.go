@@ -144,6 +144,9 @@ func serviceStatus(s telemetry.ServiceState) (string, *reason) {
 		}
 		return statusIdle, because("no_traffic", nil)
 	case "unknown":
+		if s.ReasonCode == "slow_p99_unconfirmed" {
+			return statusUnknown, because(s.ReasonCode, nil)
+		}
 		return statusUnknown, because("metrics_stale", nil)
 	case "untraced":
 		return statusUnknown, because("not_traced", nil)
@@ -158,7 +161,7 @@ func serviceStatus(s telemetry.ServiceState) (string, *reason) {
 	switch {
 	case s.ErrorRate != nil && *s.ErrorRate >= telemetry.ErrorRateDegraded:
 		return status, because("error_rate", map[string]any{"value": *s.ErrorRate})
-	case s.P99Seconds != nil && *s.P99Seconds >= telemetry.P99DegradedSeconds:
+	case s.ReasonCode == "slow_p99" && s.P99Seconds != nil:
 		return status, because("latency_p99", map[string]any{"seconds": *s.P99Seconds})
 	case len(s.DownDependencies) > 0:
 		return status, because("downstream_down", map[string]any{"names": s.DownDependencies})

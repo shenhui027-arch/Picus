@@ -272,6 +272,7 @@
     "no_traffic": "最近没有请求",
     "traffic_unknown": "流量未知",
     "metrics_stale": "调用链指标停止更新",
+    "slow_p99_unconfirmed": "P99 偏高，操作级样本不足以确认服务变慢",
     "not_traced": "未发现调用链数据",
     "high_usage": "{{metrics}}",
     "offline": "Edge 离线",

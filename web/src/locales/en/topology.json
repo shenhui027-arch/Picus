@@ -283,6 +283,7 @@
     "no_traffic": "No recent requests",
     "traffic_unknown": "Traffic unknown",
     "metrics_stale": "Trace metrics stopped",
+    "slow_p99_unconfirmed": "High P99, insufficient operation samples to confirm a slowdown",
     "not_traced": "No trace data found",
     "high_usage": "{{metrics}}",
     "offline": "Edge offline",

@@ -42,6 +42,112 @@ func mapComponent(t *testing.T, view MapView, key string) MapComponent {
 	return MapComponent{}
 }
 
+func inferredServiceFixture() *fixture {
+	f := newFixture()
+	f.node(1, "host", "worker", 0)
+	f.attr(1, discover.AttrContainers, map[string]any{"state": discover.ContainersCollected, "dropped": 0})
+	f.node(2, "application", "ship", 0)
+	f.node(3, "service", "router", 0)
+	f.attr(3, discover.AttrIdentitySource, "label")
+	f.attr(3, discover.AttrNamespace, "ship")
+	f.snap.nodes[2].Sources[0].LastSeen = testNow.Add(-2 * time.Hour)
+	f.node(4, "service", "router", 0)
+	f.snap.nodes[3].Sources = append(f.snap.nodes[3].Sources, sourceSeen{Source: "traces", LastSeen: testNow})
+	for i, id := range []int64{3, 4} {
+		age := time.Duration(1-i) * 2 * time.Hour
+		f.edge(2*id, id, 1, relationRunsOn, map[string]any{"via": "container", "reporter": "node-a"}, age)
+		f.edge(2*id+1, id, 2, relationBelongsTo, map[string]any{"via": "label", "reporter": "node-a"}, age)
+	}
+	return f
+}
+
+func TestArchitectureReconcilesRetiredInferredService(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*fixture)
+	}{
+		{"promoted identity", nil},
+		{"other host", func(f *fixture) { f.node(8, "host", "other", 0); f.snap.edges[2].To = 8 }},
+		{"other application", func(f *fixture) { f.node(8, "application", "else", 0); f.snap.edges[3].To = 8 }},
+		{"multiple applications", func(f *fixture) {
+			f.node(8, "application", "second", 0)
+			f.edge(20, 4, 8, relationBelongsTo, map[string]any{"via": "label"}, 0)
+		}},
+		{"trace alone cannot confirm host", func(f *fixture) { f.snap.edges[2].Detail["via"] = "trace" }},
+		{"manual identity", func(f *fixture) { f.snap.nodes[2].Manual = true }},
+		{"different environment", func(f *fixture) { f.attr(3, discover.AttrEnvironment, "prod") }},
+		{"active peer", func(f *fixture) { f.snap.nodes[2].Sources[0].LastSeen = testNow }},
+		{"explicit identity", func(f *fixture) { f.attr(3, discover.AttrIdentitySource, "declared") }},
+		{"incomplete inventory", func(f *fixture) {
+			f.attr(1, discover.AttrContainers, map[string]any{"state": discover.ContainersCollected, "dropped": 1})
+		}},
+		{"no count of dropped observations", func(f *fixture) {
+			f.attr(1, discover.AttrContainers, map[string]any{"state": discover.ContainersCollected})
+		}},
+		{"still referenced", func(f *fixture) { f.edge(20, 3, 4, relationCalls, nil, 0) }},
+		{"ambiguous trace identity", func(f *fixture) {
+			f.node(5, "service", "router", 0)
+			f.attr(5, discover.AttrNamespace, "blue")
+			f.snap.nodes[4].Sources = []sourceSeen{{Source: "traces", LastSeen: testNow}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := inferredServiceFixture()
+			if tc.change != nil {
+				tc.change(f)
+			}
+			g := build(f.snap, staleAfter, true, false)
+			view := buildMap(g, nil)
+			current := mapComponent(t, view, "service://router")
+			if current.Instances != 1 || !slices.Equal(current.NodeIDs, []int64{4}) || g.nodes[3] == nil {
+				t.Fatalf("canonical identity or history changed: %+v", current)
+			}
+			const previous = "service:ship//router"
+			found := slices.ContainsFunc(view.Components, func(c MapComponent) bool { return slices.Contains(c.NodeIDs, 3) })
+			if found != (tc.change != nil) {
+				t.Fatalf("old component present=%t, map=%+v", found, view.Components)
+			}
+			if tc.change == nil {
+				items := []mapOverride{{ID: 1, Action: OverrideRename, ComponentKey: previous, Value: "historical router"}}
+				if c := mapComponent(t, buildMapWith(g, nil, "", items), previous); c.Name != "historical router" {
+					t.Fatal("lost explicit override")
+				}
+				mapComponent(t, buildMap(g, keepSet{3: true}), previous)
+			}
+		})
+	}
+}
+
+func TestServiceMembershipHandoverAfterLabelExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		reporter    string
+		age, oldAge time.Duration
+		retired     bool
+	}{
+		{"same reporter moved the application to the current identity", "node-a", time.Hour, 2 * time.Hour, true},
+		{"another reporter", "node-b", time.Hour, 2 * time.Hour, false},
+		{"unknown reporter", "", time.Hour, 2 * time.Hour, false},
+		{"simultaneous observations", "node-a", 2 * time.Hour, 2 * time.Hour, false},
+		{"previous name reuse", "node-a", 3 * time.Hour, 2 * time.Hour, false},
+		{"old identity observed again after the handover", "node-a", 90 * time.Minute, time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := inferredServiceFixture()
+			f.snap.nodes[2].Sources[0].LastSeen = testNow.Add(-tc.oldAge)
+			f.snap.edges[3].Detail["reporter"] = tc.reporter
+			f.snap.edges[3].LastSeen = testNow.Add(-tc.age)
+			view := buildMap(build(f.snap, staleAfter, true, false), nil)
+			if !slices.Equal(mapComponent(t, view, "service://router").NodeIDs, []int64{4}) {
+				t.Fatal("live service lost its original identity")
+			}
+			if slices.ContainsFunc(view.Components, func(c MapComponent) bool { return slices.Contains(c.NodeIDs, 3) }) == tc.retired {
+				t.Fatalf("unexpected treatment of the original placement: %+v", view.Components)
+			}
+		})
+	}
+}
+
 func TestCandidateBackendIsVisibleWithoutTrafficOrImpact(t *testing.T) {
 	f := newFixture()
 	mapFixtureNode(f, 1, MapKindService, "service", "", 0)[discover.AttrEntry] = true

@@ -463,19 +463,20 @@ func mapInstanceAliases(g *graph, members map[int64]int64) map[int64]int64 {
 	return resolved
 }
 
-// A complete, current inventory can retire an old container endpoint from the map. Keep
-// stale rows when collection is partial or the owner still reports the container.
-func mapRetiredInstance(g *graph, n *gnode, containers map[string]bool) bool {
-	containerID := instanceSocket(n.row.Attrs, n.row.Key).containerID
-	if !n.stale || n.row.Manual || containerID == "" || containers[containerID] {
-		return false
-	}
-	host := g.nodes[n.row.OwnerID]
+func completeContainerInventory(host *gnode) bool {
 	if host == nil || host.stale {
 		return false
 	}
 	inventory, _ := host.row.Attrs[discover.AttrContainers].(map[string]any)
-	return inventory["state"] == discover.ContainersCollected && instancePortNumber(inventory["dropped"]) == 0
+	dropped := inventory["dropped"]
+	return inventory["state"] == discover.ContainersCollected && (dropped == 0 || dropped == float64(0))
+}
+
+// A complete, current inventory can retire an old container endpoint from the map. Keep
+// stale rows when collection is partial or the owner still reports the container.
+func mapRetiredInstance(g *graph, n *gnode, containers map[string]bool) bool {
+	containerID := instanceSocket(n.row.Attrs, n.row.Key).containerID
+	return n.stale && !n.row.Manual && containerID != "" && !containers[containerID] && completeContainerInventory(g.nodes[n.row.OwnerID])
 }
 
 func mapClusterFamily(n *gnode) string {

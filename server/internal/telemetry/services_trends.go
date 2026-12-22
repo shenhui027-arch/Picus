@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,11 +22,94 @@ func serviceErrorRate(trace traceMetrics, selector, window string) string {
 		trace.serviceRate(selector+","+trace.statusCode+`=""`, window))
 }
 
-// Group by exact scope so a page never selects the cross product of names and scopes.
-// A nil selection is reserved for the unpaginated response.
 func serviceTrendQuery(trace traceMetrics, window string, ids []serviceIdentity) string {
+	return scopedServiceQuery(trace, ids, func(selector string) string {
+		return serviceErrorRate(trace, selector, window)
+	})
+}
+
+// Keep the percentile and its supporting traffic in the same dialect. In a
+// mixed store a missing operation sample must not fall back to another source.
+func (data *fetched) readServiceLatency(dialects traceMetricSet, window string, read func(string) (model.Vector, error)) error {
+	data.p99 = make(map[serviceIdentity]float64)
+	data.slowOperationRPS = make(map[serviceIdentity]float64)
+	sources := [...]*traceMetrics{&dialects.traceMetrics, dialects.alt}
+	var candidates [len(sources)][]serviceIdentity
+	for i, source := range sources {
+		if source == nil {
+			continue
+		}
+		query := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, source.serviceDims(), source.span.duration, traceInboundKinds, window)
+		if source.span.durationMillis {
+			query += " / 1000"
+		}
+		rows, err := read(query)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			id := source.identity(row.Metric)
+			if _, seen := data.p99[id]; seen || id.name == "" {
+				continue
+			}
+			value := float64(row.Value)
+			data.p99[id] = value
+			if value >= p99DegradedSecs && !math.IsInf(value, 0) {
+				candidates[i] = append(candidates[i], id)
+			}
+		}
+	}
+	// Read both service percentiles before spending any of the remaining
+	// query budget on optional corroboration.
+	for i, ids := range candidates {
+		if len(ids) == 0 {
+			continue
+		}
+		source := sources[i]
+		// Bound selector size and the number of requests even in a widespread incident.
+		filter := ids
+		if len(ids) > maxServicePageSize {
+			filter = nil
+		}
+		rows, err := read(slowOperationRate(*source, window, filter))
+		if err != nil {
+			data.slowRatesUnavailable = true
+			continue // keep the measured P99, with no positive evidence of degradation
+		}
+		rates := make(map[serviceIdentity]float64, len(rows))
+		for _, row := range rows {
+			rates[source.identity(row.Metric)] = float64(row.Value)
+		}
+		for _, id := range ids {
+			if rate, ok := rates[id]; ok {
+				data.slowOperationRPS[id] = rate
+			}
+		}
+	}
+	return nil
+}
+
+// Measure the population behind slow operation histograms, in the same units
+// and time window as the service percentile.
+func slowOperationRate(trace traceMetrics, window string, ids []serviceIdentity) string {
+	threshold := p99DegradedSecs
+	if trace.span.durationMillis {
+		threshold *= 1000
+	}
+	dims := trace.serviceDims()
+	op := dims + ", span_kind, span_name"
+	return scopedServiceQuery(trace, ids, func(selector string) string {
+		rate := fmt.Sprintf(`sum by (%s) (rate(%s{%s,le="+Inf"}[%s]))`, op, trace.span.duration, selector, window)
+		p99 := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, op, trace.span.duration, selector, window)
+		return fmt.Sprintf("max by (%s) (%s and %s >= %g)", dims, rate, p99, threshold)
+	})
+}
+
+// Group by exact scope to avoid a cross product of names and scopes.
+// A nil selection queries all identities, still grouped by scope.
+func scopedServiceQuery(trace traceMetrics, ids []serviceIdentity, query func(string) string) string {
 	if ids == nil {
-		return serviceErrorRate(trace, traceInboundKinds, window)
+		return query(traceInboundKinds)
 	}
 	groups := make(map[string][]string)
 	for _, id := range ids {
@@ -44,7 +128,7 @@ func serviceTrendQuery(trace traceMetrics, window string, ids []serviceIdentity)
 			}
 			selector = fmt.Sprintf(`%s,%s,%s=~%q`, traceInboundKinds, scope, trace.service, strings.Join(names, "|"))
 		}
-		parts = append(parts, serviceErrorRate(trace, selector, window))
+		parts = append(parts, query(selector))
 	}
 	return strings.Join(parts, " or ")
 }

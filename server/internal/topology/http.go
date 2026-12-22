@@ -609,7 +609,7 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 		if s.ErrorRate != nil {
 			errRate.Tone = tone(*s.ErrorRate, failedWarn, failedBad)
 		}
-		if s.P99Seconds != nil && *s.P99Seconds >= telemetry.P99DegradedSeconds {
+		if s.ReasonCode == "slow_p99" && s.P99Seconds != nil {
 			p99.Tone = "warn"
 		}
 		out = append(out, rps, errRate, p99)

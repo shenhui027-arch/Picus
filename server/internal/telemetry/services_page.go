@@ -369,7 +369,8 @@ func (m *Module) cachedServiceSnapshot(ctx context.Context, prom v1.API, base co
 		lokiComplete := loki.URL == "" || (data.lokiErr == nil && data.demoErr == nil && data.streamsErr == nil)
 		socketsComplete := m.sockets == nil || data.socketsErr == nil
 		if lokiComplete && socketsComplete && data.traceProbeErr == nil && data.historyErr == nil &&
-			!data.errorRateUnavailable && !data.trendUnavailable && loadCtx.Err() == nil && directory == activeDialects.Load() {
+			!data.errorRateUnavailable && !data.slowRatesUnavailable && !data.trendUnavailable &&
+			loadCtx.Err() == nil && directory == activeDialects.Load() {
 			cache.save(key, value.snapshot)
 		}
 		return value, nil

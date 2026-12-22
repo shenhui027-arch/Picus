@@ -13,7 +13,7 @@ import (
 // ReasonCodes lists the reason codes of services, components and page warnings, for checking
 // that the console words each one.
 func ReasonCodes() (services, components, warnings []string) {
-	return []string{"metrics_stale", "error_rate", "error_rate_unavailable", "error_rate_missing", "request_rate_unavailable", "no_requests", "no_recent_samples", "no_inbound_requests", "service_offline", "slow_p99", "downstream_down"},
+	return []string{"metrics_stale", "error_rate", "error_rate_unavailable", "error_rate_missing", "request_rate_unavailable", "no_requests", "no_recent_samples", "no_inbound_requests", "service_offline", "slow_p99", "slow_p99_unconfirmed", "downstream_down"},
 		[]string{"liveness_up", "liveness_partial", "liveness_down", "logs_only", "liveness_process_seen"},
 		[]string{"no_trace_metrics", "trace_probe_unavailable", "trace_metrics_stale", "ambiguous_callers", "loki_failed", "history_unreadable", "error_rate_unavailable", "error_trend_unavailable"}
 }
@@ -66,6 +66,9 @@ func ReasonText(code string, params map[string]any) string {
 	case "slow_p99":
 		seconds, _ := params["seconds"].(string)
 		return "P99 延迟 " + seconds + " 秒"
+	case "slow_p99_unconfirmed":
+		seconds, _ := params["seconds"].(string)
+		return "P99 延迟 " + seconds + " 秒，操作级样本不足以确认服务变慢"
 	case "downstream_down":
 		var names []string
 		switch values := params["names"].(type) {

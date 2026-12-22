@@ -203,6 +203,7 @@ func buildMapFor(g *graph, keep keepSet, app string) MapView {
 func buildMapWith(g *graph, keep keepSet, app string, overrides []mapOverride) MapView {
 	manual := newMapOverrides(overrides)
 	components, keys := mapComponents(g, keep)
+	reconcileInferredServices(g, components, keys, overrides)
 	manual.fold(components, keys)
 	routes := mapTraffic(g, keep, components, keys)
 	links := mapLinks(g, components, keys, routes)
