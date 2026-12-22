@@ -180,24 +180,7 @@ func (e BlockEdit) apply(b *ResolvedBlock, language string) error {
 	if !oneOf(kind, "line", "area") || len(list(data["axis_units"])) > 1 && e.Series != nil {
 		return errInvalidEdit
 	}
-	if err := e.projectSeries(data); err != nil {
-		return err
-	}
-	// Takeaways and whole-window annotations describe the original selection.
-	// Keep them on the old version, never present them as a new statistic.
-	if e.Takeaway == nil {
-		b.Takeaway = ""
-	}
-	b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(i Interpolation) bool { return i.At == "takeaway" })
-	if data["partial"] == true {
-		b.Truncated = true
-	}
-	if e.Window != nil && b.Subject != nil {
-		subject := *b.Subject
-		subject.Window = chartTime(float64(*e.Window.FromMS)) + " – " + chartTime(float64(*e.Window.ToMS))
-		b.Subject = &subject
-	}
-	return nil
+	return e.projectSeries(b)
 }
 
 func editNumber(v any) (float64, bool) {
@@ -274,7 +257,8 @@ func (s EditSort) apply(data map[string]any) error {
 	return nil
 }
 
-func (e BlockEdit) projectSeries(data map[string]any) error {
+func (e BlockEdit) projectSeries(b *ResolvedBlock) error {
+	data := record(b.Data)
 	// Time series carry their own identities in labels. A discrete row key
 	// or aggregate cannot be reinterpreted as a series or a narrower window.
 	binding := record(data["binding"])
@@ -296,6 +280,8 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 		return errInvalidEdit
 	}
 	out := make([]any, 0, len(indices))
+	changed := len(indices) != len(lines)
+	partial := false
 	seen := map[int]bool{}
 	samples := 0
 	first, last := math.Inf(1), math.Inf(-1)
@@ -304,11 +290,12 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 			return errInvalidEdit
 		}
 	}
-	for _, i := range indices {
+	for position, i := range indices {
 		if i < 0 || i >= len(lines) || seen[i] || record(lines[i]) == nil {
 			return errInvalidEdit
 		}
 		seen[i] = true
+		changed = changed || i != position
 		line := maps.Clone(record(lines[i]))
 		if labels := record(line["labels"]); labels != nil {
 			line["labels"] = maps.Clone(labels)
@@ -360,9 +347,8 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 			if originals != nil {
 				line["original_points"] = selectedOriginals
 			}
-			if trueValue(record(line["coverage"])["partial"]) {
-				data["partial"] = true
-			}
+			changed = changed || len(points) != len(rawPoints)
+			partial = partial || trueValue(record(line["coverage"])["partial"])
 			delete(line, "coverage")
 		}
 		out = append(out, line)
@@ -370,10 +356,16 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 	if w := e.Window; w != nil {
 		// A view may narrow an existing query window, never extend it.
 		window := record(data["window"])
-		if start, ok := timestamp(window["start"]); ok {
+		bound := func(v any) (float64, bool) {
+			if _, ok := v.(json.Number); ok {
+				return editNumber(v)
+			}
+			return timestamp(v)
+		}
+		if start, ok := bound(window["start"]); ok {
 			first = start
 		}
-		if end, ok := timestamp(window["end"]); ok {
+		if end, ok := bound(window["end"]); ok {
 			last = end
 		}
 		if pair := list(data["window"]); len(pair) == 2 {
@@ -387,17 +379,36 @@ func (e BlockEdit) projectSeries(data map[string]any) error {
 		if samples == 0 || float64(*w.FromMS) < first || float64(*w.ToMS) > last {
 			return errInvalidEdit
 		}
-		data["window"] = map[string]any{"start": chartTime(float64(*w.FromMS)), "end": chartTime(float64(*w.ToMS))}
+		changed = changed || float64(*w.FromMS) != first || float64(*w.ToMS) != last
+	}
+	// Only invalidate facts after validating the entire selection. A proposal
+	// can repeat the current series and bounds alongside a presentation edit.
+	if !changed {
+		return nil
+	}
+	if w := e.Window; w != nil {
+		start, end := chartTime(float64(*w.FromMS)), chartTime(float64(*w.ToMS))
+		data["window"] = map[string]any{"start": start, "end": end}
 		delete(data, "annotations")
+		if b.Subject != nil {
+			subject := *b.Subject
+			subject.Window = start + " – " + end
+			b.Subject = &subject
+		}
 	}
 	data["series"] = out
 	// Preserve the fact that the source itself was incomplete.
-	if coverage := record(data["coverage"]); coverage != nil {
-		if n, _ := editNumber(coverage["partial"]); n > 0 {
-			data["partial"] = true
-		}
+	if n, _ := editNumber(record(data["coverage"])["partial"]); partial || n > 0 {
+		data["partial"] = true
 	}
 	delete(data, "coverage")
 	delete(data, "highlight")
+	if e.Takeaway == nil {
+		b.Takeaway = ""
+	}
+	b.Interpolations = slices.DeleteFunc(slices.Clone(b.Interpolations), func(i Interpolation) bool { return i.At == "takeaway" })
+	if data["partial"] == true {
+		b.Truncated = true
+	}
 	return nil
 }
