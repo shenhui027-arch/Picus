@@ -138,3 +138,83 @@ func TestBlockEditSeriesRequiresExplicitIndices(t *testing.T) {
 		t.Fatalf("lost explicit series order: %v, %v", e.Series, err)
 	}
 }
+
+func TestBlockEditsPreserveEquivalentSelections(t *testing.T) {
+	const chart = `{"kind":"line","series":[{"points":[[1000,1],[2000,null],[3000,3]],"original_points":[[1000,10],[2000,null],[3000,30]],"coverage":{"partial":true}}],"coverage":{"partial":1},"highlight":{"text":"peak"},"annotations":[{"at":"1970-01-01T00:00:01Z"}]}`
+	const lines = `{"kind":"area","series":[{"label":"first","points":[[1000,1]]},{"label":"second","points":[[1000,3]]}]}`
+	const table = `{"columns":[{"key":"n"}],"rows":[{"n":1},{"n":1},{"n":null}],"binding":{"row_keys":["a","b","c"]}}`
+	start, end := int64(1000), int64(3000)
+	window := &EditWindow{FromMS: &start, ToMS: &end}
+	for _, tc := range []struct {
+		name, kind, data string
+		bounds           any
+		edit             BlockEdit
+	}{
+		{"single series", "chart", chart, nil, BlockEdit{Series: []int{0}}},
+		{"ordered series", "chart", lines, nil, BlockEdit{Series: []int{0, 1}}},
+		{"observed window", "chart", chart, nil, BlockEdit{Window: window}},
+		{"query window", "chart", chart, map[string]any{"start": chartTime(1000), "end": chartTime(3000)}, BlockEdit{Series: []int{0}, Window: window}},
+		{"numeric window", "chart", chart, []any{float64(1000), float64(3000)}, BlockEdit{Window: window}},
+		{"stable sort", "table", table, nil, BlockEdit{Sort: &EditSort{Field: "n"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var data map[string]any
+			if err := json.Unmarshal([]byte(tc.data), &data); err != nil {
+				t.Fatal(err)
+			}
+			if tc.bounds != nil {
+				data["window"] = tc.bounds
+			}
+			block := ResolvedBlock{Key: "trend", Type: tc.kind, State: "ok", Width: "full", Data: data,
+				Subject: &BlockSubject{Window: "original window"}, Takeaway: "peak 3",
+				Interpolations: []Interpolation{{At: "takeaway", Text: "3", Value: 3}}}
+			edit := tc.edit
+			edit.Key = block.Key
+			s := Snapshot{Blocks: []ResolvedBlock{block}}
+			if err := ApplyBlockEdits(&s, []BlockEdit{edit}, "en"); !errors.Is(err, errRevisionConflict) {
+				t.Errorf("an unchanged selection should not create a revision: %v", err)
+			}
+			block.Width = "half"
+			want, _ := json.Marshal(block)
+			edit.Width = &block.Width
+			if err := ApplyBlockEdits(&s, []BlockEdit{edit}, "en"); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := json.Marshal(s.Blocks[0]); !bytes.Equal(got, want) {
+				t.Errorf("width edit changed the frozen selection: %s", got)
+			}
+			if len(edit.Series) == 2 {
+				edit.Series = []int{1, 0}
+				if err := ApplyBlockEdits(&s, []BlockEdit{edit}, "en"); err != nil {
+					t.Fatal(err)
+				}
+				if b := s.Blocks[0]; b.Takeaway != "" || len(b.Interpolations) != 0 || record(list(record(b.Data)["series"])[0])["label"] != "second" {
+					t.Errorf("reordered series did not invalidate the old caption: %+v", b)
+				}
+			}
+		})
+	}
+	// A narrower query window is a real change even if the same points remain.
+	for _, numbers := range []bool{false, true} {
+		var data map[string]any
+		decoder := json.NewDecoder(bytes.NewBufferString(chart))
+		if numbers {
+			decoder.UseNumber()
+		}
+		if err := decoder.Decode(&data); err != nil {
+			t.Fatal(err)
+		}
+		data["window"] = map[string]any{"start": float64(0), "end": float64(4000)}
+		if numbers {
+			data["window"] = map[string]any{"start": json.Number("0"), "end": json.Number("4000")}
+		}
+		s := Snapshot{Blocks: []ResolvedBlock{{Key: "trend", Type: "chart", State: "ok", Data: data, Takeaway: "full window"}}}
+		if err := ApplyBlockEdits(&s, []BlockEdit{{Key: "trend", Window: window}}, "en"); err != nil {
+			t.Fatal(err)
+		}
+		got := record(s.Blocks[0].Data)
+		if s.Blocks[0].Takeaway != "" || got["coverage"] != nil || got["annotations"] != nil || got["highlight"] != nil || !s.Blocks[0].Truncated {
+			t.Errorf("narrower window retained whole-window facts: %+v", s.Blocks[0])
+		}
+	}
+}
