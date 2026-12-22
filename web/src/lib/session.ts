@@ -65,9 +65,14 @@ export function usePasswordPromptSkipped() {
 export function useMe() {
   return useQuery({
     queryKey: meKey,
-    queryFn: async () => {
+    queryFn: async ({ client, signal }) => {
       try {
-        return await api<User>('/auth/me');
+        const user = await api<User>('/auth/me', { signal });
+        const previous = client.getQueryData<User | null>(meKey);
+        // A different tab can change the session cookie. Never reuse the previous
+        // account's queries, drafts or page selections after an access change.
+        if (!signal.aborted && previous && (previous.id !== user.id || previous.role !== user.role)) resetSessionState(client);
+        return user;
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           clearSkipStorage();

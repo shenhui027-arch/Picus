@@ -465,7 +465,6 @@ export function MessageList({
   }, [messages]);
   // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
   const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
-  const shownMessages = messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id)));
   return (
     <LinkedSession scope={conversationId}>
     <div className="assistant-stream">
@@ -482,20 +481,13 @@ export function MessageList({
         ?.filter(c => messages.length > 0 && messages[0].message.id > c.upto_message_id)
         .slice(-1)
         .map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
-      {shownMessages.map(({ message, key }, index) => {
+      {messages.map(({ message, key }, index) => {
+        if (message.role === 'user' && answers.has(message.id)) return null;
         const select = conversationId && message.id !== liveId && message.status === 'complete'
           && Number.isSafeInteger(message.id) && message.id > 0 ? onSelect : undefined;
-        let reportRefs: ReportSelectionRef[] | undefined;
-        let previousUserPrompt: string | undefined;
-        if (message.role === 'assistant') {
-          for (let i = index - 1; i >= 0; i -= 1) {
-            if (shownMessages[i].message.role === 'user') {
-              reportRefs = shownMessages[i].message.selections?.filter(item => item.kind === 'report');
-              previousUserPrompt = shownMessages[i].message.content;
-              break;
-            }
-          }
-        }
+        // A later platform notice or the reply to a hidden choice must not inherit a previous report edit.
+        const previous = messages[index - 1]?.message;
+        const question = previous?.role === 'user' && !answers.has(previous.id) ? previous : undefined;
         return (
           <Fragment key={key ?? message.id}>
             <div data-message-id={message.id} className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
@@ -520,8 +512,8 @@ export function MessageList({
                   feedback={feedbackOf.get(message.id) ?? null}
                   conversationByRef={conversationByRef}
                   onConvertMessage={onConvertMessage}
-                  reportRefs={reportRefs}
-                  previousUserPrompt={previousUserPrompt}
+                  reportRefs={question?.selections?.filter(item => item.kind === 'report')}
+                  previousUserPrompt={question?.content}
                   onReusePrompt={onReusePrompt}
                 />
               )}

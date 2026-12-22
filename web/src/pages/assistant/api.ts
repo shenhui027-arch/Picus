@@ -1,8 +1,9 @@
 import i18n from '../../i18n';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryFunctionContext } from '@tanstack/react-query';
 import { api, ApiError, apiError } from '../../lib/api';
 import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
+import { conversationAccessLost } from './stream';
 import type { Conversation, Message, PageReceipt, PageReceiptWarning, Reasoning, Step, Usage } from './types';
 
 import { conversationsKey } from './conversationsQuery';
@@ -62,21 +63,33 @@ export function fetchStep(id: number): Promise<Step> {
 }
 
 /** The newest page of a conversation as the server has it now, unshaped: what the query cache holds. */
-export function fetchConversation(id: string): Promise<ConversationDetail> {
-  return api<ConversationDetail>(`/assistant/conversations/${id}`);
+export function conversationQuery(id: string) {
+  const queryKey = conversationKey(id);
+  return {
+    queryKey,
+    queryFn: async ({ client, signal }: QueryFunctionContext) => {
+      try {
+        return await api<ConversationDetail>(`/assistant/conversations/${id}`, { signal });
+      } catch (error) {
+        // A failed refresh normally retains the last success. Clear denied data even if the next attempt goes offline.
+        if (!signal.aborted && conversationAccessLost(error)) client.setQueryData(queryKey, null);
+        throw error;
+      }
+    },
+  };
 }
+
+const selectConversation = (detail: ConversationDetail | null) => detail ? shownPage(detail) : undefined;
 
 export function useConversation(id: string | undefined) {
   return useQuery({
-    queryKey: conversationKey(id ?? ''),
-    queryFn: () => fetchConversation(id ?? ''),
-    select: shownPage,
+    ...conversationQuery(id ?? ''),
+    select: selectConversation,
     enabled: id !== undefined,
     // A reply the server is still writing (one stopped a moment ago and not yet closed, or one
     // running in another tab) is checked again until it has an end state.
     refetchInterval: query => (query.state.data?.messages.some(message => message.status === 'streaming') ? 1500 : false),
-    // A missing conversation stays missing; do not hammer the server for it.
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
+    retry: (count, error) => !conversationAccessLost(error) && count < 2,
   });
 }
 
