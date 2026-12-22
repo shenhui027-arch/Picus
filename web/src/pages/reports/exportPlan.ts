@@ -28,8 +28,8 @@ function tablePrivacy(table: TableBlockData) {
   const values = new Set<string>();
   for (const { key, label } of columns) {
     const roles = [key, label].map(s => s?.trim().toLowerCase());
-    if (roles.some(role => role === 'label' || role === 'name' || role === 'key')) names.push(key);
-    if (roles.includes('value')) values.add(key);
+    if (roles.some(role => role && ['label', 'name', 'key', '名称', '名稱', '键', '鍵', '标签', '標籤'].includes(role))) names.push(key);
+    if (roles.some(role => role && ['value', '值', '数值', '數值'].includes(role))) values.add(key);
   }
   const masked = new Set(values.size ? table.rows?.filter(row =>
     names.some(key => Object.hasOwn(row, key) && isPrivateField(row[key]))) : []);

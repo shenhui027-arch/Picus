@@ -1,4 +1,5 @@
 import { topologyStatus } from './blocks/dashLayout';
+import { gaugeReading } from '../../ui/chart/gauge';
 import type {
   ActionListBlockData,
   ChartBlockData,
@@ -61,13 +62,10 @@ export function deriveFigureNotes(
       pushNote(notes, chart.highlight.text, pageTitle);
     }
     if (chart.threshold && chart.threshold.state === 'ok' && typeof chart.threshold.value === 'number') {
-      pushNote(
-        notes,
-        t.tr('deck.noteThreshold', {
-          value: captionMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t),
-        }),
-        pageTitle,
-      );
+      const value = chart.kind === 'gauge' || chart.kind === 'progress'
+        ? gaugeReading(chart).marks.find(mark => mark.value === chart.threshold?.value)?.label
+        : captionMetric(chart.threshold.value, chart.threshold.unit || chart.unit, t);
+      if (value) pushNote(notes, t.tr('deck.noteThreshold', { value }), pageTitle);
     }
     if (chart.series?.length && chart.time_x !== false) {
       for (const s of chart.series.slice(0, 2)) {

@@ -9,6 +9,11 @@ export default class PptxZip {
 
   file(path: string, input: string, opts?: { base64?: boolean }) {
     if (typeof input !== 'string') throw new TypeError('Unsupported PPTX part');
+    // PptxGenJS escapes markup, but leaves XML 1.0 control characters from
+    // logs in slide text, notes, and the embedded workbook's shared strings.
+    if (path.endsWith('.xml')) input = input.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
+    // 4.0.1 appends a stray apostrophe to non-scatter worksheet table ranges.
+    if (path === 'xl/tables/table1.xml') input = input.replace(/ref="(A1:[A-Z]+\d+)'"/, 'ref="$1"');
     this.entries[path] = opts?.base64 ? Uint8Array.from(atob(input), c => c.charCodeAt(0)) : strToU8(input);
     return this;
   }

@@ -29,6 +29,9 @@ it('projects legacy columns and key/value rows without changing the source or hi
       [['token-service', 'QAZ101', 'QAZ102', 'QAZ103', 'QAZ104', 'QAZ201', 'QAZ202', 'QAZ203', 'QAZ204', 0, 'viewer']]),
     table('pairs', ['label', 'value'], [['token', 'QAZ301'], ['Query ', 'QAZ302'], ['client_secret', 'QAZ303'], ['SQL latency', 24.019], ['Service', 'token-service']]),
     table('named', [' Name ', 'VALUE'], [['　sql　', 'QAZ304'], ['Query latency', false]]),
+    table('simplified', [' 名称 ', '数值'], [[' 密码 ', 'QAZ307'], ['队列', 0]]),
+    table('traditional', ['標籤', '數值'], [['密鑰', 'QAZ308'], ['狀態', false]]),
+    table('keyed', ['鍵', '值'], [['token', 'QAZ309'], ['SQL latency', 4]]),
     { ...block, type: 'kv', key: 'typed', data: { pairs: [{ key: ' args ', text: 'QAZ305' },
       { key: 'Timing', field: { label: ' Query ', value: 'QAZ306' } }, { key: 'SQL latency', text: '34 ms' }] } },
   ];
@@ -42,7 +45,10 @@ it('projects legacy columns and key/value rows without changing the source or hi
   } });
   expect(projected[1].data).toMatchObject({ rows: [{ c2: null }, { c2: null }, { c2: null }, { c2: 24.019 }, { c2: 'token-service' }] });
   expect(projected[2].data).toMatchObject({ rows: [{ c2: null }, { c2: false }] });
-  expect(projected[3].data).toMatchObject({ pairs: [{ key: ' args ' }, { key: 'Timing' }, { key: 'SQL latency', text: '34 ms' }] });
+  expect(projected[3].data).toMatchObject({ rows: [{ c2: null }, { c2: 0 }] });
+  expect(projected[4].data).toMatchObject({ rows: [{ c2: null }, { c2: false }] });
+  expect(projected[5].data).toMatchObject({ rows: [{ c2: null }, { c2: 4 }] });
+  expect(projected[6].data).toMatchObject({ pairs: [{ key: ' args ' }, { key: 'Timing' }, { key: 'SQL latency', text: '34 ms' }] });
   const plan = exportPlan(source);
   expect(plan.partial).toBe(true);
   expect(plan.issues.filter(i => i.issue === 'private').map(i => i.blockKey)).toEqual(blocks.map(b => b.key));
@@ -58,6 +64,8 @@ it('writes editable Office charts and an independent workbook with only plotted 
   const xlsx = unzipSync(parts['ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx']);
   expect(strFromU8(parts['ppt/charts/chart1.xml'])).toContain('<c:v>32.07</c:v>');
   const sheet = strFromU8(xlsx['xl/worksheets/sheet1.xml']);
+  const table = strFromU8(xlsx['xl/tables/table1.xml']);
+  expect(table).toMatch(/<table [^>]*ref="A1:B3"/);
   expect(sheet).toContain('<v>32.07</v>');
   expect(sheet).toContain('<c r="B3"><v>0</v></c>');
   expect(Object.values({ ...parts, ...xlsx }).some(v => strFromU8(v).includes('example.invalid'))).toBe(false);

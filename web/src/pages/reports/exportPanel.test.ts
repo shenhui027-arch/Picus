@@ -101,6 +101,30 @@ it.each([
   }
 });
 
+it('localizes the exported summary without inventing a peak time for sample indices', async () => {
+  vi.stubGlobal('document', {
+    createElement: () => ({ getContext: () => null, click: vi.fn(), remove: vi.fn() }),
+    body: { appendChild: vi.fn() },
+  });
+  vi.stubGlobal('window', { setTimeout: vi.fn() });
+  const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:panel-samples');
+  try {
+    await exportPanel({
+      key: 'samples', type: 'chart', width: 'full', state: 'ok',
+      data: { kind: 'line', time_x: false, series: [{ label: 'API', points: [[0, 1], [1, 7], [2, 0]] }] },
+    }, null, 'svg', { timezone: 'UTC' }, {
+      title: '樣本',
+      resolveSliceLabel: (key, fallback) => fallback ?? key ?? '',
+      legendLabels: { series: '序列', last: '最新', peak: '峰值', avg: '平均' },
+    });
+    const svg = await (createObjectURL.mock.calls[0][0] as Blob).text();
+    expect(svg).toContain('API: 峰值 7 · 最新 0');
+  } finally {
+    createObjectURL.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   { canvas: true, segmenter: true },
   { canvas: true, segmenter: false },

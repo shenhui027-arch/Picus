@@ -137,6 +137,7 @@ function buildChartHighlightSubtitle(
       ? V
       : never
     : never,
+  legendLabels: { peak: string; last: string },
   timezone?: string,
 ): string {
   if (data.highlight?.text) return data.highlight.text;
@@ -149,12 +150,12 @@ function buildChartHighlightSubtitle(
   if (!lead || lead.maxValue === null) return '';
   const maxText = formatMetricValue(lead.maxValue, lead.unit);
   const atText =
-    lead.maxAt !== null
+    data.time_x !== false && lead.maxAt !== null
       ? formatClock(new Date(lead.maxAt).toISOString(), timezone, false)
       : '';
   const lastText = lead.lastValue !== null ? formatMetricValue(lead.lastValue, lead.unit) : '';
-  const parts = [`${lead.name}: Max ${maxText}${atText ? ` @ ${atText}` : ''}`];
-  if (lastText) parts.push(`Last ${lastText}`);
+  const parts = [`${lead.name}: ${legendLabels.peak} ${maxText}${atText ? ` @ ${atText}` : ''}`];
+  if (lastText) parts.push(`${legendLabels.last} ${lastText}`);
   return parts.join(' · ');
 }
 
@@ -190,7 +191,7 @@ async function buildChartCardSvg(
     throw new Error('Chart has no renderable data');
   }
 
-  const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, meta.timezone);
+  const subtitle = buildChartHighlightSubtitle(chartData, rendered.visuals, legendLabels, meta.timezone);
   const footer = buildAttributionText(meta);
   const fontSans = escapeXml(REPORT_PALETTE.fontSans);
   const fontMono = escapeXml(REPORT_PALETTE.fontMono);
@@ -240,8 +241,7 @@ async function buildChartCardSvg(
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<rect width="${W}" height="${H}" rx="12" fill="#ffffff" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
-    `<rect x="0" y="0" width="${W}" height="4" rx="2" fill="${REPORT_PALETTE.accent}" />`,
+    `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="11.5" fill="#ffffff" stroke="${REPORT_PALETTE.line}" stroke-width="1" />`,
     `<text x="${padX}" y="30" fill="${REPORT_PALETTE.accent}" font-size="11" font-weight="700" letter-spacing="0.8" font-family="${fontMono}">PICUS</text>`,
     tagText
       ? `<text x="${padX + 52}" y="30" fill="${REPORT_PALETTE.dim}" font-size="11.5" font-family="${fontMono}">${escapeXml(truncateText(tagText, 40))}</text>`
@@ -362,7 +362,7 @@ async function buildDomCardSvg(
   const card = document.createElement('div');
   card.className = 'report-static report-theme-light';
   card.style.cssText =
-    'width:960px;background:#ffffff;color:var(--color-fg);border:1px solid var(--color-line);border-top:4px solid var(--color-accent);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
+    'width:960px;background:#ffffff;color:var(--color-fg);border:1px solid var(--color-line);border-radius:12px;padding:22px 32px 18px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;';
 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;flex-direction:column;gap:4px;padding-bottom:12px;border-bottom:1px solid var(--color-line);';
