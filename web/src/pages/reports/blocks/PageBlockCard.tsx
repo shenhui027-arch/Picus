@@ -165,7 +165,7 @@ export function getEmptyBlockNotice(
   }
 }
 
-function BlockBody({
+export function BlockBody({
   block,
   compact,
   preview,
@@ -257,6 +257,7 @@ function BlockBody({
 
 export function PanelMoreMenu({
   block,
+  groupKeys,
   getPanelEl,
   title,
   showChartToggle,
@@ -264,6 +265,7 @@ export function PanelMoreMenu({
   onChartModeChange,
 }: {
   block: ResolvedBlock;
+  groupKeys?: string[];
   getPanelEl: () => HTMLElement | null;
   title: string;
   showChartToggle?: boolean;
@@ -287,7 +289,7 @@ export function PanelMoreMenu({
       const { exportPanel } = await import('../exportPanel');
       const outcome = await exportPanel(
         block,
-        getPanelEl(),
+        exportMeta?.reportId ? null : getPanelEl(),
         format,
         {
           ...(exportMeta ?? {}),
@@ -295,6 +297,9 @@ export function PanelMoreMenu({
         },
         {
           title,
+          chartMode,
+          groupKeys,
+          unavailable: t('export.exportFailed'),
           resolveSliceLabel,
           legendLabels: {
             series: t('chart.legend.series'),

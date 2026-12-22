@@ -8,7 +8,11 @@ import common from '../../locales/en/common.json';
 import investigate from '../../locales/en/investigate.json';
 import reports from '../../locales/en/reports.json';
 import { TooltipProvider } from '../../ui';
+import * as pageApi from './api';
+import * as documentI18n from './documentI18n';
 import { buildOfflineHtml } from './exportHtml';
+import { exportPanel } from './exportPanel';
+import { loadVersionPanel } from './exportPanelSource';
 import { exportPlan, sameProjection } from './exportPlan';
 import { ReportExportDocument } from './ReportExportDocument';
 import { buildVersionExportDoc } from './reportDoc';
@@ -63,12 +67,17 @@ function version(): VersionExport {
   };
 }
 
-function render(data: VersionExport, layout: 'document' | 'slides') {
+function translator() {
   const inst = i18next.createInstance();
   void inst.use(initReactI18next).init({
     lng: 'en', resources: { en: { reports, common, investigate } }, defaultNS: 'reports',
     interpolation: { escapeValue: false }, initAsync: false,
   });
+  return inst;
+}
+
+function render(data: VersionExport, layout: 'document' | 'slides') {
+  const inst = translator();
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={inst}>
       <QueryClientProvider client={new QueryClient()}>
@@ -81,11 +90,89 @@ function render(data: VersionExport, layout: 'document' | 'slides') {
   return buildOfflineHtml('Checkout latency', data.version, data.language, html, '');
 }
 
+it('rebuilds both frozen log views from the authorized version and refuses stale or hidden panels', async () => {
+  const data = version();
+  const block = data.snapshot.blocks[1];
+  block.title = 'Filtered logs';
+  block.data = {
+    columns: columns('level', 'line'), rows: [{ c1: 'error', c2: null }],
+    figure: { component: 'OpsView', operation: {
+      kind: 'logs', tool: 'query_logql', ref: 'E2', captured_at: end, items: [{ level: 'error' }],
+    } },
+  };
+  const read = vi.spyOn(pageApi, 'fetchVersionExport').mockResolvedValue(data);
+  const lang = vi.spyOn(documentI18n, 'loadReportI18n').mockResolvedValue(translator());
+  const live = { cloneNode: vi.fn() };
+  const meta = { reportId: data.id, version: data.version, reportTitle: 'PRIVATE_REPORT', object: 'PRIVATE_OBJECT' };
+  const interactive = { ...block, title: 'PRIVATE_TITLE', takeaway: 'PRIVATE_NOTE',
+    data: { columns: columns('level', 'line'), rows: [{ c1: 'error', c2: 'PRIVATE_LOG' }] } };
+  try {
+    for (const mode of ['chart', 'table'] as const) {
+      const panel = await loadVersionPanel(7, 3, block.key, 'table', mode);
+      expect(panel?.title).toBe('Filtered logs');
+      expect(panel?.meta.timezone).toBe('Asia/Taipei');
+      const html = renderToStaticMarkup(panel!.body);
+      expect(html).toContain('error');
+      expect(html).not.toMatch(/PRIVATE_|data-figure-target/);
+    }
+    const options = { title: 'PRIVATE_TITLE', resolveSliceLabel: () => '', unavailable: 'unavailable',
+      legendLabels: { series: '', peak: '', avg: '', last: '' } };
+    read.mockResolvedValueOnce({ ...data, snapshot: { ...data.snapshot, blocks: [interactive] } });
+    await expect(loadVersionPanel(7, 3, block.key, 'table', 'table')).resolves.toBeUndefined();
+    read.mockResolvedValueOnce({ ...data, version: 4 });
+    await expect(exportPanel(interactive, live as unknown as HTMLElement, 'svg', meta, options)).rejects.toThrow('unavailable');
+    data.snapshot.sources = [];
+    await expect(exportPanel(interactive, live as unknown as HTMLElement, 'clipboard-png2x', meta, options)).rejects.toThrow('unavailable');
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenLastCalledWith(7, 3);
+    expect(live.cloneNode).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+    lang.mockRestore();
+  }
+});
+
 function verify(output: string) {
   for (const expected of ['32.07%', '24.019 ms', '08:00:15–08:00:45', 'Asia/Taipei', 'm3:E8',
     reports.export.partial, reports.export.queryOmitted]) expect(output.includes(expected), expected).toBe(true);
   expect(output.match(/PRIVATE_\w+|QAPROMCANARY|HIDDENQAFIELD|America\/Los_Angeles|display:ui-2/g)).toBeNull();
 }
+
+it('exports the requested chart version without reusing reader text, samples or file metadata', async () => {
+  const data = version();
+  data.language = 'zh-TW';
+  const block = data.snapshot.blocks[0];
+  block.type = 'chart';
+  block.title = 'API';
+  block.data = { kind: 'line', time_x: false, series: [{ label: '服務', points: [[0, 5], [1, 0]] }] };
+  const read = vi.spyOn(pageApi, 'fetchVersionExport').mockResolvedValue(data);
+  const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:authorized');
+  const link = { download: '', click: vi.fn(), remove: vi.fn() };
+  vi.stubGlobal('document', {
+    createElement: (tag: string) => tag === 'canvas' ? { getContext: () => null } : link,
+    body: { appendChild: vi.fn() },
+  });
+  vi.stubGlobal('window', { setTimeout: vi.fn() });
+  try {
+    await exportPanel({ ...block, title: 'PRIVATE_TITLE',
+      data: { kind: 'bar', categories: [{ label: 'PRIVATE_SAMPLE', value: 20 }] },
+    }, null, 'svg', { reportId: 7, version: 3, reportTitle: 'PRIVATE_REPORT', object: 'PRIVATE_OBJECT',
+      sourceSummary: 'PRIVATE_SOURCE', timezone: 'America/Los_Angeles' }, {
+      title: 'PRIVATE_HEADING', resolveSliceLabel: () => 'PRIVATE_SLICE',
+      legendLabels: { peak: 'PRIVATE_PEAK', avg: 'PRIVATE_AVG', last: 'PRIVATE_LAST', series: 'PRIVATE_SERIES' },
+    });
+    const output = await (url.mock.calls[0][0] as Blob).text();
+    expect(read).toHaveBeenCalledWith(7, 3);
+    expect(output).toContain('服務: 峰值 5 · 當前 0');
+    expect(output).toContain('Checkout latency · v3 · Asia/Taipei');
+    expect(output).not.toMatch(/PRIVATE_|America\/Los_Angeles/);
+    expect(link.download).toBe('API.svg');
+  } finally {
+    vi.unstubAllGlobals();
+    read.mockRestore();
+    url.mockRestore();
+  }
+});
 
 it('keeps verified figures beside their data in both offline layouts and escapes node labels', () => {
   const data = version();

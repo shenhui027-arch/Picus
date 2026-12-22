@@ -209,7 +209,7 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
 
 // Older snapshots can still carry placeholders for blocks the reader cannot see.
 // Keep the same visible order in the document, its quality notes and its manifest.
-function visibleSnapshot(snapshot: PageSnapshot, partial?: boolean) {
+export function visibleSnapshot(snapshot: PageSnapshot, partial?: boolean) {
   const allowed = partial ? new Set((snapshot.sources ?? []).map(source => source.ref)) : undefined;
   const visible = (refs?: string[]) => !allowed || !refs || refs.every(ref => allowed.has(ref));
   const blocks = (snapshot.blocks ?? []).filter(block => block.state !== 'hidden' && visible(block.refs));
