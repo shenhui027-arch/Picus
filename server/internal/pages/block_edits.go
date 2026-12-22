@@ -257,6 +257,32 @@ func (s EditSort) apply(data map[string]any) error {
 	return nil
 }
 
+// Each valid query bound overrides the corresponding observed sample bound.
+func editWindowBounds(raw any, first, last float64) (float64, float64) {
+	window := record(raw)
+	bound := func(v any) (float64, bool) {
+		if _, ok := v.(json.Number); ok {
+			return editNumber(v)
+		}
+		return timestamp(v)
+	}
+	if start, ok := bound(window["start"]); ok {
+		first = start
+	}
+	if end, ok := bound(window["end"]); ok {
+		last = end
+	}
+	if pair := list(raw); len(pair) == 2 {
+		if start, ok := editNumber(pair[0]); ok {
+			first = start
+		}
+		if end, ok := editNumber(pair[1]); ok {
+			last = end
+		}
+	}
+	return first, last
+}
+
 func (e BlockEdit) projectSeries(b *ResolvedBlock) error {
 	data := record(b.Data)
 	// Time series carry their own identities in labels. A discrete row key
@@ -355,27 +381,7 @@ func (e BlockEdit) projectSeries(b *ResolvedBlock) error {
 	}
 	if w := e.Window; w != nil {
 		// A view may narrow an existing query window, never extend it.
-		window := record(data["window"])
-		bound := func(v any) (float64, bool) {
-			if _, ok := v.(json.Number); ok {
-				return editNumber(v)
-			}
-			return timestamp(v)
-		}
-		if start, ok := bound(window["start"]); ok {
-			first = start
-		}
-		if end, ok := bound(window["end"]); ok {
-			last = end
-		}
-		if pair := list(data["window"]); len(pair) == 2 {
-			if start, ok := editNumber(pair[0]); ok {
-				first = start
-			}
-			if end, ok := editNumber(pair[1]); ok {
-				last = end
-			}
-		}
+		first, last = editWindowBounds(data["window"], first, last)
 		if samples == 0 || float64(*w.FromMS) < first || float64(*w.ToMS) > last {
 			return errInvalidEdit
 		}
