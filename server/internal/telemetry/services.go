@@ -25,9 +25,10 @@ import (
 
 // Thresholds of the service health verdict.
 const (
-	errorRateDegraded = 0.01 // at or above: degraded
-	p99DegradedSecs   = 2.0  // at or above: degraded
-	rateWindow        = 5 * time.Minute
+	errorRateDegraded   = 0.01 // at or above: degraded
+	p99DegradedSecs     = 2.0  // require matching operation traffic before degrading
+	slowOperationMinRPS = 0.1  // exclusive lower bound for the service health verdict
+	rateWindow          = 5 * time.Minute
 	// knownLookback is the least span-metrics history a service is remembered over: a traced service
 	// without requests in the selected range is listed as idle instead of falling back to a component.
 	knownLookback = 7 * 24 * time.Hour
@@ -87,7 +88,7 @@ func errorRateCause(ratio float64) cause {
 }
 
 // ownStatus is the verdict from a service's own metrics alone. errorRate and p99 are nil when undefined.
-func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason cause) {
+func ownStatus(rps float64, errorRate, p99, slowRPS *float64) (status string, reason cause) {
 	switch {
 	case rps <= 0:
 		return statusIdle, cause{Code: "no_requests", Params: map[string]any{"minutes": int(rateWindow.Minutes())}}
@@ -97,7 +98,11 @@ func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason caus
 	case errorRate != nil && *errorRate >= errorRateDegraded:
 		return statusDegraded, errorRateCause(*errorRate)
 	case p99 != nil && *p99 >= p99DegradedSecs:
-		return statusDegraded, cause{Code: "slow_p99", Params: map[string]any{"seconds": fmt.Sprintf("%.1f", *p99)}}
+		params := map[string]any{"seconds": fmt.Sprintf("%.1f", *p99)}
+		if slowRPS == nil || *slowRPS <= slowOperationMinRPS {
+			return statusUnknown, cause{Code: "slow_p99_unconfirmed", Params: params}
+		}
+		return statusDegraded, cause{Code: "slow_p99", Params: params}
 	}
 	return statusOK, cause{}
 }
@@ -105,7 +110,7 @@ func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason caus
 // withDownstream uses a callee's own verdict as evidence of degradation, even if the caller's
 // error rate is missing. A failure is not passed on hop after hop.
 func withDownstream(status string, reason cause, deps []dependency) (string, cause) {
-	if status != statusOK && reason.Code != "error_rate_missing" && reason.Code != errorRateUnavailable.Code {
+	if status != statusOK && reason.Code != "error_rate_missing" && reason.Code != errorRateUnavailable.Code && reason.Code != "slow_p99_unconfirmed" {
 		return status, reason
 	}
 	var down []string
@@ -203,6 +208,7 @@ type fetched struct {
 	rps                  map[serviceIdentity]float64
 	errorRate            map[serviceIdentity]float64
 	p99                  map[serviceIdentity]float64
+	slowOperationRPS     map[serviceIdentity]float64
 	instances            map[serviceIdentity]float64
 	errorTrend           map[serviceIdentity][]point
 	edgeTotal            map[edge]float64
@@ -221,6 +227,7 @@ type fetched struct {
 	historyErr           error // services seen only before the window could not be read
 	traceProbeErr        error
 	errorRateUnavailable bool
+	slowRatesUnavailable bool
 	trendUnavailable     bool
 }
 
@@ -546,13 +553,11 @@ func (m *Module) fetchServices(requestCtx context.Context, prom v1.API, base con
 		}
 		return nil
 	})
-	spanInstant(func(trace traceMetrics) string {
-		latency := fmt.Sprintf(`histogram_quantile(0.99, sum by (%s, le) (rate(%s{%s}[%s])))`, trace.serviceDims(), trace.span.duration, k, win)
-		if trace.span.durationMillis {
-			latency += " / 1000"
-		}
-		return latency
-	}, byService(&data.p99))
+	group.Go(func() error {
+		return data.readServiceLatency(dialects, win, func(query string) (model.Vector, error) {
+			return readVector(ctx, query)
+		})
+	})
 	spanInstant(func(trace traceMetrics) string {
 		return fmt.Sprintf(`count by (%[1]s) (group by (%[1]s, service_instance_id) (last_over_time(%[2]s{%[3]s,service_instance_id!=""}[%[4]s])))`, trace.serviceDims(), trace.span.requests, k, win)
 	}, byService(&data.instances))
@@ -724,7 +729,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []componentItem
 			own[id] = verdict{status: statusIdle, reason: reason}
 			continue
 		}
-		status, reason := ownStatus(*rps, errorRate, p99)
+		status, reason := ownStatus(*rps, errorRate, p99, optional(data.slowOperationRPS, id))
 		if status == statusOK && errorRate == nil {
 			status, reason = statusUnknown, cause{Code: "error_rate_missing"}
 			if data.errorRateUnavailable {
@@ -861,7 +866,7 @@ func livenessRank(liveness string) int {
 
 func optional(values map[serviceIdentity]float64, key serviceIdentity) *float64 {
 	v, ok := values[key]
-	if !ok || math.IsInf(v, 0) {
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
 	}
 	return &v

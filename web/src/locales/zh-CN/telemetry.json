@@ -220,6 +220,7 @@
       "service_offline_since": "服务已下线（{{since}}）",
       "error_rate": "错误率 {{percent}}",
       "slow_p99": "P99 延迟 {{seconds}} 秒",
+      "slow_p99_unconfirmed": "P99 延迟 {{seconds}} 秒，操作级样本不足以确认服务变慢",
       "downstream_down": "下游 {{names}} 故障",
       "metrics_stale": "入站样本缺失或过期",
       "no_inbound_requests": "仅见非入站样本",

@@ -14,8 +14,8 @@ import (
 // diff between two versions, each answer naming the commit it read; a secret file is never read.
 func TestReadCodeAtVersion(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	first := s.Commit("first", map[string]*string{
 		"pool/pool.go":    str("package pool\n\nfunc Get() error {\n\treturn nil\n}\n"),
 		"deploy/prod.env": str("KEY=hunter2\n"),

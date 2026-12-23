@@ -45,8 +45,8 @@ func TestSortTagsNewestVersionFirst(t *testing.T) {
 // branch; switching to another version moves the graph, and removing the source removes the notes.
 func TestVersionInUseIndexesTheTag(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	server := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	first := server.Commit("change", map[string]*string{"b.go": str("package a\n\nfunc B() { /* one */ }\n"), "CHANGELOG.md": str("# 3.5.15\n")})
 	server.Tag("3.5.15", "")
 	second := server.Commit("change", map[string]*string{"b.go": str("package a\n\nfunc B() { /* two */ }\n"), "CHANGELOG.md": str("# 3.5.16\n")})
@@ -125,8 +125,8 @@ func TestPreReleasesSortByNumber(t *testing.T) {
 func TestVersionEdgeCases(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	env.startRepoSync()
 	server, web := newGitServer(t, "")
+	env.startRepoSync()
 	first := server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/3.5.md": str("# 3.5 one\n")})
 	server.tag("3.5.15", true)
 	tip := server.commit(map[string]*string{"CHANGELOG.md": str("# 2\n"), "releases/3.5.md": str("# 3.5 two\n")})
@@ -236,9 +236,9 @@ func TestNotesRules(t *testing.T) {
 func TestNotesStandApart(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
+	server, web := newGitServer(t, "")
 	env.startRepoSync()
 	defer func(timeout time.Duration) { repoNotesTimeout = timeout }(repoNotesTimeout)
-	server, web := newGitServer(t, "")
 	code := server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "b/x.go": str("package b\n\nfunc X() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/1.md": str("# 1\n")})
 	server.tag("1.0.0", false)
 	tip := server.commit(map[string]*string{"CHANGELOG.md": str("# 2\n")})
@@ -299,8 +299,8 @@ func TestNotesStandApart(t *testing.T) {
 func TestNotesSkippedDoNotPileUp(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	env.startRepoSync()
 	server, web := newGitServer(t, "")
+	env.startRepoSync()
 	big := strings.Repeat("a line of release notes\n", repoFileMax/20)
 	server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/big.md": str(big)})
 	server.tag("1.0.0", false)

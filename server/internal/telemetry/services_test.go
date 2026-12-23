@@ -13,10 +13,97 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"picus/internal/rcaeval"
 )
 
 func ptr(v float64) *float64 { return &v }
+
+func TestServiceLatencyNeedsMatchingTraffic(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, reason string
+		volume               float64
+	}{
+		{"sparse slow operation", statusUnknown, "slow_p99_unconfirmed", 0.007},
+		{"exact volume boundary", statusUnknown, "slow_p99_unconfirmed", 0.1},
+		{"confirmed", statusDegraded, "slow_p99", 1.5},
+		{"missing operation data", statusUnknown, "slow_p99_unconfirmed", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := promFixture(fresh)
+			prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query := r.FormValue("query")
+				if r.URL.Path == "/api/v1/query" && strings.Contains(query, "traces_service_graph_request_failed_total") {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, promVector())
+					return
+				}
+				if r.URL.Path == "/api/v1/query" && strings.Contains(query, "span_name") && strings.Contains(query, "histogram_quantile") {
+					w.Header().Set("Content-Type", "application/json")
+					samples := []string{promSample(10, "service", "order-api", "service_namespace", "电商", "deployment_environment", "prod")}
+					if tc.volume >= 0 {
+						samples = append(samples, promSample(tc.volume, "service", "order-api", "service_namespace", "电商", "deployment_environment", "demo"))
+					}
+					fmt.Fprint(w, promVector(samples...))
+					return
+				}
+				if r.URL.Path == "/api/v1/query" && strings.Contains(query, "STATUS_CODE_ERROR") && !strings.Contains(query, "service_graph") {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, promVector(promSample(0, "service", "order-api", "service_namespace", "电商", "deployment_environment", "demo")))
+					return
+				}
+				base.ServeHTTP(w, r)
+			}))
+			t.Cleanup(prom.Close)
+			out := getServices(t, newModule(prom.URL, "", ""))
+			for _, item := range out.Items {
+				if item.Name != "order-api" {
+					continue
+				}
+				if item.Status != tc.status || item.ReasonCode != tc.reason || item.P99 == nil || *item.P99 != 4.2 || item.RPS == nil || *item.RPS != 20 {
+					t.Fatalf("unexpected service verdict or lost measured values: %+v", item)
+				}
+				return
+			}
+			t.Fatal("missing monitored service")
+		})
+	}
+}
+
+func TestServiceLatencyKeepsEvidenceInOriginatingDialect(t *testing.T) {
+	sources := traceMetricSet{
+		traceMetrics: traceMetrics{service: "service", span: traceMetricGroup{duration: "seconds_bucket"}},
+		alt:          &traceMetrics{service: "service_name", span: traceMetricGroup{duration: "millis_bucket", durationMillis: true}},
+	}
+	data := new(fetched)
+	primary := serviceIdentity{name: "gateway"}
+	other := serviceIdentity{name: "worker"}
+	err := data.readServiceLatency(sources, "5m", func(query string) (model.Vector, error) {
+		switch {
+		case strings.HasPrefix(query, "histogram_quantile") && strings.Contains(query, "seconds_bucket"):
+			return model.Vector{{Metric: model.Metric{"service": "gateway"}, Value: 4}}, nil
+		case strings.HasPrefix(query, "histogram_quantile") && strings.Contains(query, "millis_bucket"):
+			return model.Vector{
+				{Metric: model.Metric{"service_name": "gateway"}, Value: 9},
+				{Metric: model.Metric{"service_name": "worker"}, Value: 2},
+			}, nil
+		case strings.Contains(query, "seconds_bucket"):
+			return nil, errors.New("partial operation evidence")
+		default:
+			return model.Vector{
+				{Metric: model.Metric{"service_name": "gateway"}, Value: 50},
+				{Metric: model.Metric{"service_name": "worker"}, Value: 3},
+			}, nil
+		}
+	})
+	if err != nil || !data.slowRatesUnavailable || data.p99[primary] != 4 || data.p99[other] != 2 {
+		t.Fatalf("optional failure changed the service percentiles: %v, %v", err, data.p99)
+	}
+	if !maps.Equal(data.slowOperationRPS, map[serviceIdentity]float64{other: 3}) {
+		t.Fatalf("traffic crossed metric sources: %v", data.slowOperationRPS)
+	}
+}
 
 func TestServiceOverviewShowsConfirmedOfflineService(t *testing.T) {
 	prom := httptest.NewServer(promFixture(fresh))
@@ -108,7 +195,7 @@ func TestOwnStatus(t *testing.T) {
 		{"healthy", 10, ptr(0.009), ptr(1.9), "ok", ""},
 	}
 	for _, tc := range cases {
-		status, reason := ownStatus(tc.rps, tc.errRate, tc.p99)
+		status, reason := ownStatus(tc.rps, tc.errRate, tc.p99, ptr(tc.rps))
 		if text := ReasonText(reason.Code, reason.Params); status != tc.status || text != tc.reason {
 			t.Errorf("%s: got %s %q, want %s %q", tc.name, status, text, tc.status, tc.reason)
 		}
@@ -291,6 +378,8 @@ func promFixture(opts promOptions) http.Handler {
 		case strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)"):
 			body = vector(sample(1, "service", "shop-web"), sample(1, "service", "order-api"),
 				sample(1, "service", "pay-api"), sample(1, "service", "idle-svc"))
+		case strings.Contains(q, "span_name") && strings.Contains(q, "histogram_quantile"):
+			body = vector(sample(20, "service", "order-api"))
 		case strings.HasPrefix(q, "histogram_quantile"):
 			// idle-svc's buckets still carry an old value; with no requests it must not show.
 			body = vector(sample(0.5, "service", "shop-web"), sample(4.2, "service", "order-api"), sample(0.3, "service", "pay-api"),

@@ -26,8 +26,8 @@ type testCall struct {
 // published whole; files that did not change are not parsed again.
 func TestCodeGraph(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	s.Commit("first", map[string]*string{
 		"go.mod":       str("module example.com/shop\n\ngo 1.24\n"),
 		"pool/pool.go": str("package pool\n\nfunc Get() error {\n\treturn nil\n}\n\nfunc Run() {}\n"),

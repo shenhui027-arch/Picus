@@ -57,9 +57,9 @@ func TestTraceMessageReferencesAreBounded(t *testing.T) {
 
 func TestTraceSymbolCoverageAndRetaggedCursor(t *testing.T) {
 	env := newTestEnv(t)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	env.startRepoSync()
 	env.module.traceIntervals = 1
-	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	base := s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\nfunc reuseConn() {}\n")})
 	s.Tag("1.0.0", "")
 	tip := ""
@@ -120,12 +120,12 @@ func TestTraceSymbolCoverageAndRetaggedCursor(t *testing.T) {
 // and the backport by its PR number. The cursor is the initiator's alone and cannot be forged.
 func TestTraceVersionsEndToEnd(t *testing.T) {
 	env := newTestEnv(t)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	env.startRepoSync()
 	env.module.traceIntervals = 2
 	if env.module.history == nil { // the real start: history comes up with the repository sync
 		t.Fatal("version history did not start")
 	}
-	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	pool := func(body string) map[string]*string {
 		return map[string]*string{"pool/pool.go": str("package pool\n\n" + body + "\n")}
 	}
@@ -226,6 +226,7 @@ func (f fakeAnswers) AnsweredOption(_ context.Context, _ auth.User, _ int64, cur
 // request) there is never an answer.
 func TestTraceNeedsTheAnswer(t *testing.T) {
 	env := newTestEnv(t)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	env.startRepoSync()
 	env.module.traceIntervals = 1
 	if env.module.history == nil { // the real start: history comes up with the repository sync
@@ -233,7 +234,6 @@ func TestTraceNeedsTheAnswer(t *testing.T) {
 	}
 	answers := fakeAnswers{}
 	env.module.UseQuestions(answers)
-	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	for i := range 6 {
 		s.Commit(fmt.Sprintf("pool: change %d", i), map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool\n\n// %d\n", i))})
 		s.Tag(fmt.Sprintf("1.0.%d", i), "")
@@ -324,11 +324,11 @@ func (e *testEnv) inRunWith(ctx context.Context, user, target string) *httptest.
 // and the rest of its batch goes on without a new answer, but no further.
 func TestTraceLimitsAndPause(t *testing.T) {
 	env := newTestEnv(t)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	env.startRepoSync()
 	env.module.traceIntervals = 1
 	answers := fakeAnswers{}
 	env.module.UseQuestions(answers)
-	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	for i := range 8 {
 		s.Commit(fmt.Sprintf("pool: change %d", i), map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool // %d", i))})
 		s.Tag(fmt.Sprintf("1.0.%d", i), "")

@@ -13,8 +13,8 @@ import (
 // skipped without holding up the others, and a note emptied on the branch leaves the knowledge base.
 func TestReleaseNotesAreDocuments(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	s.Commit("first", map[string]*string{
 		"main.go":          str("package main\n\nfunc main() {}\n"),
 		"CHANGELOG.md":     str("# 1.0.0\n\n修复连接池耗尽。\n"),

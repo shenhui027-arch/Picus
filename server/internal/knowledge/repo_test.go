@@ -182,7 +182,8 @@ func newGitServer(t *testing.T, token string) (*gitServer, *httptest.Server) {
 	return server, web
 }
 
-// startRepoSync starts the sync loop on an empty set of sources.
+// Start after creating the Git test servers. Cleanup runs in reverse, so Stop joins
+// the sync loop before the servers restore go-git's process-wide transport map.
 func (e *testEnv) startRepoSync() {
 	e.t.Helper()
 	if _, err := e.pool.Exec(context.Background(), `TRUNCATE knowledge_repos RESTART IDENTITY CASCADE`); err != nil {
@@ -219,9 +220,9 @@ func (e *testEnv) waitSynced() Repo {
 func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	env.startRepoSync()
 	const token = "test-token-0123456789"
 	server := gitfetchtest.New(t, gitfetchtest.Options{Token: token})
+	env.startRepoSync()
 	first := server.Commit("first", map[string]*string{
 		"internal/pool/pool.go": str("package pool\n\n// ErrPoolExhausted is returned when no connection is free.\nvar ErrPoolExhausted = errors.New(\"exhausted\")\n"),
 		"docs/runbook.md":       str("# 故障处理\n\n连接池耗尽时调大 max_connections。\n"),
@@ -287,11 +288,11 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 // A stored token goes only to the server it was saved for, and never over plain http.
 func TestStoredTokenStaysWithItsServer(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	const token = "test-token-0123456789"
 	home, homeWeb := newGitServer(t, token)
 	home.commit(map[string]*string{"README.md": str("home\n")})
 	other, otherWeb := newGitServer(t, "")
+	env.startRepoSync()
 	other.commit(map[string]*string{"README.md": str("other\n")})
 	send := func(method, target string, body map[string]any) *httptest.ResponseRecorder {
 		data, _ := json.Marshal(body)

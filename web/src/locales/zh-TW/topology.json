@@ -272,6 +272,7 @@
     "no_traffic": "最近沒有請求",
     "traffic_unknown": "流量未知",
     "metrics_stale": "呼叫鏈指標停止更新",
+    "slow_p99_unconfirmed": "P99 偏高，操作級樣本不足以確認服務變慢",
     "not_traced": "未發現呼叫鏈資料",
     "high_usage": "{{metrics}}",
     "offline": "Edge 離線",

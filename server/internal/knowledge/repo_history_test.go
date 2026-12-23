@@ -20,13 +20,13 @@ import (
 // e-mails are gone.
 func TestVersionHistoryRoutes(t *testing.T) {
 	env := newTestEnv(t)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	env.startRepoSync()
 	// The real start: history comes up with the sync loop, from the data directory.
 	if env.module.history == nil || env.module.historyCache == nil {
 		t.Fatal("version history did not start with the repository sync")
 	}
 	root := filepath.Join(env.module.dataDir, historyCacheDir)
-	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() {}\n")})
 	s.Tag("1.0.0", "1.0.0")
 	fix := s.Commit("pool: fail when exhausted\n\nSigned-off-by: Dev <dev@example.com>\n",
@@ -106,8 +106,8 @@ func TestNotesFallBackWhenByPathIsTooLarge(t *testing.T) {
 	env := newTestEnv(t)
 	defer func(limits gitfetch.Limits) { historyLimits = limits }(historyLimits)
 	historyLimits.StepBytes = 20 << 10
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	s.Commit("first", map[string]*string{"a.go": str("package a\n")})
 	s.Tag("1.0.0", "")
 	random := rand.New(rand.NewPCG(1, 2))
@@ -131,8 +131,8 @@ func TestNotesByPathPastSkippedFiles(t *testing.T) {
 	env := newTestEnv(t)
 	defer func(n int) { repoNotesFilesMax = n }(repoNotesFilesMax)
 	repoNotesFilesMax = 3
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	s.Commit("first", map[string]*string{"a.go": str("package a\n")})
 	s.Tag("1.0.0", "")
 	s.Commit("notes", map[string]*string{

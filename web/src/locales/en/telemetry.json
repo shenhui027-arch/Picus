@@ -221,6 +221,7 @@
       "service_offline_since": "Service offline since {{since}}",
       "error_rate": "Error rate {{percent}}",
       "slow_p99": "P99 latency {{seconds}} s",
+      "slow_p99_unconfirmed": "P99 latency {{seconds}} s. Not enough operation samples to confirm a slowdown.",
       "downstream_down": "Downstream {{names}} down",
       "metrics_stale": "Missing or stale samples",
       "no_inbound_requests": "Only non-inbound samples",

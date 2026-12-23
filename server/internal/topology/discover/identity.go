@@ -159,7 +159,7 @@ func AlignInferred(o Observation, known []KnownService) Observation {
 	targets := map[string]int{}
 	for i, n := range o.Nodes {
 		source, _ := n.Attrs[AttrIdentitySource].(string)
-		if n.Kind != KindService || !inferredSource(source) || keys[n.Key] {
+		if n.Kind != KindService || !IsInferredSource(source) || keys[n.Key] {
 			continue
 		}
 		candidates := byName[n.Name]
@@ -254,7 +254,8 @@ func runsHere(s KnownService, o Observation) bool {
 	return false
 }
 
-func inferredSource(source string) bool {
+// IsInferredSource distinguishes a placement hint from an explicit service identity.
+func IsInferredSource(source string) bool {
 	switch source {
 	case edgeproto.IdentitySourceLabel, edgeproto.IdentitySourceJVM, edgeproto.IdentitySourceSystemd:
 		return true

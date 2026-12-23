@@ -358,7 +358,8 @@
       "no_requests",
       "request_rate_unavailable",
       "service_offline",
-      "slow_p99"
+      "slow_p99",
+      "slow_p99_unconfirmed"
     ],
     "services.warnings": [
       "ambiguous_callers",

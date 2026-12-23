@@ -21,11 +21,8 @@ import (
 // What the topology module reads from the metrics store. Each call has its own timeout, and a
 // failure comes back as an error whose text is the Chinese reason the console shows.
 
-// Thresholds of the service verdict, for callers that explain it.
-const (
-	ErrorRateDegraded  = errorRateDegraded
-	P99DegradedSeconds = p99DegradedSecs
-)
+// ErrorRateDegraded is the error rate threshold for callers explaining the verdict.
+const ErrorRateDegraded = errorRateDegraded
 
 // ServiceState is one service's current verdict, as the /services overview judges it, with the
 // figures behind it rather than a worded reason.

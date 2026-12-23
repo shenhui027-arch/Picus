@@ -19,8 +19,8 @@ func TestReasonTextIsTheOldWording(t *testing.T) {
 		_ = json.Unmarshal(raw, &back)
 		return back.Code, back.Params
 	}
-	_, slow := ownStatus(1, nil, ptr(4.2))
-	_, idle := ownStatus(0, nil, nil)
+	_, slow := ownStatus(1, nil, ptr(4.2), ptr(1))
+	_, idle := ownStatus(0, nil, nil, nil)
 	for _, c := range []struct {
 		cause cause
 		want  string
