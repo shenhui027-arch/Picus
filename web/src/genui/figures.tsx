@@ -1,5 +1,5 @@
-import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDownRight, ArrowUpRight, ChevronDown } from 'lucide-react';
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../ui/Tooltip';
 import { bindRangeGesture } from '../ui/rangeGesture';
@@ -9,7 +9,8 @@ import { useFigureSelection } from './useFigureSelection';
 import { sampleRange, sampleTimes } from '../ui/chart/sampleRange';
 import { lastValue } from './evidence';
 import { formatClock, formatNumber, formatPercent } from '../lib/format';
-import { useA2uiReply } from './context';
+import { HasDetailTable, LayoutContext, useA2uiReply, usePanelState } from './context';
+import { useSource } from './source';
 import { exactReading, reportUnit, statReading } from './format';
 import { chartRanges, snapshotSeriesName, SnapshotNote, SourceNote, type Snapshot } from './evidence';
 
@@ -301,6 +302,12 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
   const { t } = useTranslation('assistant');
   const linked = useLinkedRows(componentId);
   const rows = barRows(props, evidence?.items ?? null);
+  const source = useSource(componentId);
+  const reading = useContext(LayoutContext).readings.get(source?.component_id ?? componentId);
+  const details = useContext(HasDetailTable) ? undefined : reading?.rank;
+  const heading = reading?.titleCovered ? undefined : props.title;
+  const [expanded, setExpanded] = usePanelState(componentId, 'expanded', false);
+  const rowsId = useId();
   const target = useFigureRows(props.query && !evidence ? '' : componentId, props.title || t('a2ui.figure.barList'),
     props.query ? 'series' : 'items', rows.map(row => row.sourceIndex));
   const total = props.items?.length ?? evidence?.items.length ?? 0;
@@ -312,11 +319,18 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
 
   return (
     <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 picus-a2ui-card px-3 py-2.5">
-      {props.title && <span className="text-[13px] font-medium text-fg">{props.title}</span>}
+      {(heading || details) && <div className="flex flex-wrap items-center justify-end gap-1">
+        {heading && <span className="mr-auto text-[13px] font-medium text-fg">{heading}</span>}
+        {details && <button type="button" aria-expanded={expanded} aria-controls={rowsId} onClick={() => setExpanded(!expanded)}
+          className="flex min-h-6 items-center gap-1 text-xs text-accent-fg hover:underline">
+          {t('a2ui.ops.status')} · RPS <ChevronDown aria-hidden size={13} className={expanded ? 'rotate-180' : ''} />
+        </button>}
+      </div>}
       {rows.length > 0 && (
-        <ol className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
+        <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
           {rows.map(row => {
             const mark = target.row(row.sourceIndex);
+            const detail = expanded && details?.[row.sourceIndex];
             const tone = row.tone ?? props.tone ?? 'neutral';
             const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
             return (
@@ -325,9 +339,11 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
               }>
                 <li tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
                   className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
-                  <span className="truncate text-fg">{row.label}</span>
+                  <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{row.label}</span>
                   <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
-                    <span className="block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }} />
+                    <span className="relative block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }}>
+                      {percent && width > 0 && width < 2 && <span className="absolute inset-y-0 right-0.5 w-1 translate-x-full rounded-full bg-inherit" />}
+                    </span>
                   </span>
                   <span className="text-right font-medium tabular-nums text-fg">
                     {percent ? statReading(String(row.value), unit).reading
@@ -336,6 +352,9 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
                       : formatNumber(row.value, { minimumFractionDigits: digits, maximumFractionDigits: digits })}
                     {unit && <span className="ml-0.5 text-xs font-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
                   </span>
+                  {detail && <span className="col-span-full text-xs tabular-nums text-muted">
+                    {t('a2ui.ops.status')} {String(detail.status)} · {figure(Number(detail.rps))} RPS
+                  </span>}
                 </li>
               </Tooltip>
             );

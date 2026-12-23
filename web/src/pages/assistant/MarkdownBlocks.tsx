@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import type { AnswerPanel } from '../../genui/host';
 import { CopyButton } from '../../ui';
 import { cx } from '../../ui/cx';
 import { CitationChipGroup } from '../evidence/CitationChip';
@@ -345,7 +346,44 @@ const urlTransform: Options['urlTransform'] = (url, key, node) =>
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
 const rehypePlugins: Options['rehypePlugins'] = [rehypeAssistantContent];
 
+// Only actual citation chips produced by the Markdown pass can anchor a panel.
+// A reference inside a code sample, link, quote from another turn or raw HTML cannot.
+function placePanels(panels: AnswerPanel[]) {
+  return (tree: HastNode) => {
+    const pending = new Set(panels.keys());
+    const slot = (index: number): HastNode => ({ type: 'element', tagName: 'div', properties: { dataAnswerSlot: index }, children: [] });
+    const result: HastNode[] = [];
+    for (const block of tree.children ?? []) {
+      result.push(block);
+      if (block.type !== 'element' || !pending.size) continue;
+      const refs = new Set<string>();
+      function collect(node: HastNode) {
+        const list = node.tagName === 'sup' && node.properties?.dataCiteRefs;
+        if (typeof list === 'string') list.split(',').forEach(ref => refs.add(ref));
+        node.children?.forEach(collect);
+      }
+      collect(block);
+      for (const index of pending) {
+        if (!panels[index].refs.some(ref => refs.has(ref))) continue;
+        result.push(slot(index));
+        pending.delete(index);
+      }
+    }
+    for (const index of pending) result.push(slot(index));
+    tree.children = result;
+  };
+}
+
+const AnswerSlots = createContext<AnswerPanel[]>([]);
+
+function PanelSlot({ index }: { index: unknown }) {
+  const slots = useContext(AnswerSlots);
+  return typeof index === 'number' ? slots[index]?.content : null;
+}
+
 const assistantComponents: Components = {
+  div: ({ node, children }) => node?.properties?.dataAnswerSlot !== undefined
+    ? <PanelSlot index={node.properties.dataAnswerSlot} /> : <div>{children}</div>,
   h1: ({ node: _node, ...props }) => <h2 {...props} className="mt-1 scroll-mt-2 text-base font-semibold leading-6 text-fg" />,
   h2: ({ node: _node, ...props }) => <h3 {...props} className="mt-1 scroll-mt-2 text-[15px] font-semibold leading-6 text-fg" />,
   h3: ({ node: _node, ...props }) => <h4 {...props} className="scroll-mt-2 text-sm font-semibold leading-[22px] text-fg" />,
@@ -393,17 +431,21 @@ const assistantComponents: Components = {
   },
 };
 
-function MarkdownContent({ body }: { body: string }) {
+function MarkdownContent({ body, panels }: { body: string; panels?: AnswerPanel[] }) {
+  const plugins: Options['rehypePlugins'] = panels?.length
+    ? [rehypeAssistantContent, () => placePanels(panels)] : rehypePlugins;
   return (
     <div className="flex min-w-0 flex-col gap-3 break-words text-[14.5px] leading-[24px]">
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={assistantComponents}
-        urlTransform={urlTransform}
-      >
-        {body}
-      </ReactMarkdown>
+      <AnswerSlots.Provider value={panels ?? []}>
+        <ReactMarkdown
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={plugins}
+          components={assistantComponents}
+          urlTransform={urlTransform}
+        >
+          {body}
+        </ReactMarkdown>
+      </AnswerSlots.Provider>
     </div>
   );
 }
@@ -414,7 +456,7 @@ function MarkdownContent({ body }: { body: string }) {
  * - Tier 2: carded compact tables, 2-column KV metric grids, superscript `[E5]`/`[m42:E5]` citation pills
  * - Default-collapsed amber count bar for unconfirmed / gaps sections
  */
-export function MarkdownBlocks({ body }: { body: string }) {
+export function MarkdownBlocks({ body, panels }: { body: string; panels?: AnswerPanel[] }) {
   const { t } = useTranslation('assistant');
   const [unconfirmedOpen, setUnconfirmedOpen] = useState(false);
 
@@ -422,7 +464,7 @@ export function MarkdownBlocks({ body }: { body: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {mainBody && <MarkdownContent body={mainBody} />}
+      {mainBody ? <MarkdownContent body={mainBody} panels={panels} /> : panels?.map(p => p.content)}
       {unconfirmed && (
         <div className="rounded-xl border border-warn/30 bg-warn-soft/35">
           <button

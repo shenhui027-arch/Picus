@@ -1,0 +1,189 @@
+{
+  "input": {
+    "components": [
+      {
+        "id": "root",
+        "component": "Section",
+        "title": "服务错误率 Top 2",
+        "children": [
+          "bars",
+          "table"
+        ]
+      },
+      {
+        "id": "bars",
+        "component": "BarList",
+        "source": "E2"
+      },
+      {
+        "id": "table",
+        "component": "Table",
+        "title": "服务明细",
+        "source": "E2"
+      }
+    ]
+  },
+  "source": {
+    "top_error_rate": 2,
+    "window": {
+      "start": "2026-12-17T15:36:57+08:00",
+      "end": "2026-12-17T15:41:57+08:00"
+    },
+    "rate_window_seconds": 300,
+    "services": [
+      {
+        "service_label": "orders/lab/checkout-017",
+        "status": "down",
+        "rps": 1,
+        "error_rate": 0.3206897
+      },
+      {
+        "service_label": "payments/lab/checkout-242",
+        "status": "down",
+        "rps": 8,
+        "error_rate": 0.3201206
+      }
+    ]
+  },
+  "display": {
+    "components": [
+      {
+        "children": [
+          "bars",
+          "table"
+        ],
+        "component": "Section",
+        "id": "root",
+        "title": "服务错误率 Top 2"
+      },
+      {
+        "component": "BarList",
+        "id": "bars",
+        "items": [
+          {
+            "hint": "[E2] · 2026-12-17T07:41:57Z · 300s · SERVER / CONSUMER",
+            "label": "orders/lab/checkout-017",
+            "value": 32.06897
+          },
+          {
+            "hint": "[E2] · 2026-12-17T07:41:57Z · 300s · SERVER / CONSUMER",
+            "label": "payments/lab/checkout-242",
+            "value": 32.01206
+          }
+        ],
+        "limit": 2,
+        "unit": "%"
+      },
+      {
+        "columns": [
+          "Service",
+          "Status",
+          "RPS",
+          "Error rate"
+        ],
+        "component": "Table",
+        "id": "table",
+        "rows": [
+          [
+            "orders/lab/checkout-017",
+            "down",
+            1,
+            "32.07%"
+          ],
+          [
+            "payments/lab/checkout-242",
+            "down",
+            8,
+            "32.01%"
+          ]
+        ],
+        "title": "服务明细"
+      }
+    ],
+    "presentation": {
+      "bindings": {
+        "bars": {
+          "ref": "E2",
+          "tool": "get_service_overview",
+          "metric": "error_rate",
+          "row_keys": [
+            "orders/lab/checkout-017",
+            "payments/lab/checkout-242"
+          ],
+          "unit": "%",
+          "start": 1797493017,
+          "end": 1797493317,
+          "inputs": 2,
+          "origin": "source"
+        },
+        "table": {
+          "ref": "E2",
+          "tool": "get_service_overview",
+          "metric": "error_rate",
+          "row_keys": [
+            "orders/lab/checkout-017",
+            "payments/lab/checkout-242"
+          ],
+          "unit": "%",
+          "start": 1797493017,
+          "end": 1797493317,
+          "inputs": 2,
+          "origin": "source"
+        }
+      },
+      "service_rankings": {
+        "bars": {
+          "ref": "E2",
+          "end": 1797493317,
+          "seconds": 300,
+          "table_id": "table",
+          "rows": [
+            {
+              "service_label": "orders/lab/checkout-017",
+              "name": "",
+              "namespace": "",
+              "environment": "",
+              "status": "down",
+              "rps": 1,
+              "error_rate": 0.3206897
+            },
+            {
+              "service_label": "payments/lab/checkout-242",
+              "name": "",
+              "namespace": "",
+              "environment": "",
+              "status": "down",
+              "rps": 8,
+              "error_rate": 0.3201206
+            }
+          ]
+        }
+      },
+      "version": 1,
+      "snapshots": {}
+    }
+  },
+  "legacy": {
+    "figure": {
+      "id": "root",
+      "component": "BarList",
+      "title": "Failures",
+      "unit": "%",
+      "items": [
+        {
+          "label": "cart",
+          "value": 2
+        }
+      ]
+    },
+    "endTimes": [
+      1797493317,
+      1797493317,
+      1797493917
+    ],
+    "visible": [
+      1,
+      3
+    ]
+  }
+}

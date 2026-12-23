@@ -1,8 +1,15 @@
 import { createContext, useContext, useLayoutEffect, useState } from 'react';
 import type { FollowupRef, FollowupSelection } from './followup';
 import type { LayoutMode } from './surface';
+import type { Reading } from './reading';
 
-export const LayoutContext = createContext<ReadonlyMap<string, LayoutMode>>(new Map());
+export const HasDetailTable = createContext(false);
+
+export const LayoutContext = createContext<{
+  modes: ReadonlyMap<string, LayoutMode>;
+  lanes: ReadonlyMap<string, LayoutMode[]>;
+  readings: ReadonlyMap<string, Reading>;
+}>({ modes: new Map(), lanes: new Map(), readings: new Map() });
 
 /** What an interface needs from the reply it is in. */
 export interface A2uiReply {

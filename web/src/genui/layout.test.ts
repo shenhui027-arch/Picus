@@ -60,13 +60,11 @@ it('allows short category comparisons but reserves full reading width for dense 
 });
 
 it('keeps adjacent compact figures paired without squeezing their table or unrelated sections', () => {
-  const { modes } = rendererSurface({ components: [
+  const { modes, lanes } = rendererSurface({ components: [
     { id: 'root', component: 'Grid', children: ['a', 'b', 'detail', 'c'] },
     { id: 'a', component: 'Stat' }, { id: 'b', component: 'Sparkline' },
     { id: 'detail', component: 'Table' }, { id: 'c', component: 'Stat' },
   ] });
   expect(modes.get('root')).toBe('stack');
-  expect([modes.get('a'), modes.get('b')]).toEqual(['compact', 'compact']);
-  expect(modes.has('detail')).toBe(false);
-  expect(modes.has('c')).toBe(false);
+  expect(lanes.get('root')).toEqual(['compact', 'compact', 'stack', 'compact']);
 });

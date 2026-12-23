@@ -22,7 +22,7 @@ func bindFields(c map[string]json.RawMessage, d genui.Dataset) (map[string]json.
 	var b genui.Binding
 	for _, k := range []string{"query", "items", "rows", "columns", "value", "max", "limit", "points", "links", "values", "data", "range", "legend", "denominator", "window"} {
 		if _, ok := c[k]; ok {
-			return nil, b, fmt.Errorf("source 与 %s 不能同时使用", k)
+			return nil, b, fmt.Errorf("source 与 %s 不能同时使用。请保留 source，删除 %s，数据与条数由证据确定", k, k)
 		}
 	}
 	var name, kind, metric, aggregate string

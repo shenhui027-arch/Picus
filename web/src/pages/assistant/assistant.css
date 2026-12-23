@@ -41,6 +41,14 @@
 }
 /* Only one anchor at a time. A late chart can otherwise pull the bottom back up by its own height. */
 .assistant-scroll[data-at-bottom] { overflow-anchor: none; }
+/* Only chart comparisons may borrow the surrounding space. Keep prose and the composer aligned. */
+.assistant-chat[data-variant=page] .assistant-scroll { container: reply / inline-size; }
+@container reply (width >= 832px) {
+  .assistant-reply [data-panel-group]:has([data-plot="plot"]) {
+    width: max(100%, min(1040px, 100cqi - 2 * var(--chat-inset)));
+    align-self: center;
+  }
+}
 .assistant-chat[data-variant=panel] .assistant-scroll {
   overscroll-behavior: contain;
   scrollbar-color: var(--color-line-strong) transparent;

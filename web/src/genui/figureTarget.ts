@@ -6,10 +6,12 @@ import './figureTarget.css';
 
 type Choice = ReturnType<typeof useFigureSelection>;
 
+const controls = 'a,button,input,textarea,select,summary,[contenteditable],a2ui-basic-button';
+
 function fromControl(event: MouseEvent | KeyboardEvent) {
   const target = event.target;
   return !(target instanceof Element) || !event.currentTarget.contains(target)
-    || !!target.closest('a,button,input,textarea,select,[contenteditable],a2ui-basic-button')
+    || !!target.closest(controls)
     || target.closest('[data-figure-target]') !== event.currentTarget;
 }
 
@@ -68,7 +70,7 @@ export function useFigureRows(componentId: string, label: string, field: 'items'
     return bindRangeGesture(list, event => {
       dragged.current = false;
       const target = event.target;
-      if (!(target instanceof Element) || target.closest('a,button,input')) return;
+      if (!(target instanceof Element) || target.closest(controls)) return;
       const row = target.closest<HTMLElement>('[data-figure-target]');
       if (!row || row === list) return;
       const start = Number(row.dataset.figureTarget);

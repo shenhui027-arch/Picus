@@ -78,16 +78,20 @@ export function SnapshotSlot({ id, title, children }: { id: string; title?: stri
 
 const seconds = z.number().int().positive().max(8_640_000_000_000);
 const reference = z.string().regex(/^E[1-9]\d*$/);
-const binding = z.object({
+export const binding = z.object({
   ref: reference, tool: z.enum(['get_service_overview', 'log_stats', 'query_promql']),
   metric: z.string().min(1), start: seconds, end: seconds, origin: z.enum(['source', 'derived']),
   filter: z.record(z.string()).optional(), filtered: z.boolean().optional(),
   aggregate: z.enum(['sum', 'avg', 'min', 'max', 'count', 'share']).optional(),
   inputs: z.number().int().positive(), denominator: z.number().positive().finite().optional(),
   row_keys: z.array(z.string().min(1)).min(1),
+  datasource_id: z.string().min(1).optional(), unit: z.string().optional(),
 }).refine(b => b.end >= b.start && new Set(b.row_keys).size === b.row_keys.length &&
   (b.aggregate !== 'share' && b.aggregate !== 'avg' || b.denominator !== undefined));
 const ranking = z.object({ ref: reference, end: seconds, seconds, table_id: z.string().optional(), rows: z.array(z.unknown()).min(1) });
+
+/** A shared caption belongs to exactly one verified group, never the whole reply. */
+export const SharedNote = createContext(false);
 
 // Only server projections can identify a source. An E-number in a model's
 // caption or hint is ordinary text, even when a matching tool step exists.
@@ -95,7 +99,8 @@ export function SourceNote({ componentId }: { componentId: string }) {
   const source = useContext(SourceContext);
   const { t } = useTranslation(['assistant', 'reports']);
   const { timezone } = useA2uiReply();
-  if (!source) return null;
+  const shared = useContext(SharedNote);
+  if (shared || !source) return null;
   const id = source.originals.get(componentId) ?? componentId;
   const raw = source.bindings && Object.hasOwn(source.bindings, id) ? source.bindings[id] : undefined;
   const bound = binding.safeParse(raw);
@@ -128,6 +133,7 @@ export function SourceNote({ componentId }: { componentId: string }) {
 export function SnapshotNote({ evidence, unit }: { evidence?: Snapshot; unit?: string }) {
   const { t } = useTranslation('assistant');
   const { timezone } = useA2uiReply();
+  if (useContext(SharedNote)) return null;
   if (!evidence) return <p className="m-0 py-2 text-xs text-muted">{t('a2ui.noSnapshot')}</p>;
   const date = (seconds: number) => formatDateTime(seconds * 1000, timezone, { dateStyle: 'short', timeStyle: 'medium' });
   return (

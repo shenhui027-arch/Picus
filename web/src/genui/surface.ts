@@ -1,4 +1,5 @@
 import type { assistantCatalog } from './catalog';
+import type { Snapshot } from './evidence';
 import { validDiagramLinks } from './diagramData';
 import { isObject, mediaAllowed, type Json, type UiArgs } from './format';
 
@@ -100,9 +101,29 @@ function templateRows(rows: unknown[], data: Json | undefined, path: string): un
 
 export type LayoutMode = 'compact' | 'smallPlot' | 'plot' | 'stack' | 'flow';
 
+// Estimate the space required by *frozen* labels. Never query live data to place a historical chart.
+function figureSize(node: Json, snapshot?: Snapshot): LayoutMode {
+  const type = String(node.component);
+  if (capabilities.layouts.compact.includes(type)) return 'compact';
+  if (capabilities.layouts.stack.includes(type) || type === 'Topology' || type === 'Diagram') return 'stack';
+  if (!capabilities.layouts.plot.includes(type)) return 'flow';
+  const short = (label: unknown) => typeof label === 'string' && label.replace(/[^\x00-\x7f]/gu, 'xx').length <= 16;
+  if (type === 'BarList' || ['pie', 'donut', 'bar'].includes(String(node.kind))) {
+    if (Array.isArray(node.items) && node.items.length <= 8 &&
+      node.items.every(item => isObject(item) && !item.series && short(item.label))) return 'smallPlot';
+  }
+  if (snapshot && (type === 'BarList' || node.kind === 'line' || node.kind === 'area')) {
+    if (snapshot.items.length > 3) return 'stack';
+    if (snapshot.items.length <= 2 && (!node.legend || short(node.legend)) &&
+      snapshot.items.every(item => short(Object.values(item.labels).join(' ')))) return 'smallPlot';
+  }
+  return 'plot';
+}
+
 // prepareSurface stores parents before their children. Measure each subtree once, from the leaves up.
 // A comparison fits beside another plot, but a group of comparisons needs its own row.
-function layoutSurface(args: UiArgs) {
+function layoutSurface(args: UiArgs, originals: Map<string, string>, evidence?: ReadonlyMap<string, Snapshot>) {
+  const lanes = new Map<string, LayoutMode[]>();
   const modes = new Map<string, LayoutMode>();
   const footprint = new Map<string, LayoutMode>();
   const components = args.components.slice();
@@ -118,48 +139,36 @@ function layoutSurface(args: UiArgs) {
       continue;
     }
     if (!layouts.has(type)) {
-      // Short single-series categories fit a half-width panel. Query labels are unknown until playback.
-      const small = type === 'Chart' && ['pie', 'donut', 'bar'].includes(String(node.kind))
-        && Array.isArray(node.items) && node.items.length <= 8
-        && node.items.every(item => isObject(item) && !item.series && typeof item.label === 'string'
-          && item.label.replace(/[^\x00-\x7f]/gu, 'xx').length <= 16);
-      footprint.set(id, small ? 'smallPlot' : capabilities.layouts.compact.includes(type) ? 'compact'
-        : capabilities.layouts.plot.includes(type) ? 'plot'
-        : capabilities.layouts.stack.includes(type) ? 'stack' : 'flow');
+      footprint.set(id, figureSize(node, evidence?.get(originals.get(id) ?? id)));
       continue;
     }
     const template = isObject(node.children) ? node.children : undefined;
     const ids = Array.isArray(node.children) ? node.children : template ? [template.componentId] : [];
-    const children = ids.map(key => footprint.get(String(key)));
+    const children = ids.map(key => footprint.get(String(key)) ?? 'flow');
+    // The SDK resolves children to runtime handles. Plan by definition order before that remap.
+    if (!template) lanes.set(id, children);
     const plots = children.includes('plot') || children.includes('smallPlot');
+    const hasFlow = children.includes('flow');
     const comparison = plots && children.every(mode => mode === 'plot' || mode === 'smallPlot' || mode === 'compact');
     const full = children.includes('stack') || (plots && !comparison);
     const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
-    if (plain && ((type === 'Column' && comparison) || (type === 'Row' && (plots || full || children.every(child => child === 'compact'))))) {
-      components[i] = { ...node, component: 'Grid', columns: plots || full ? 2 : Math.min(4, Math.max(1, children.length)) };
+    if (plain && !template && ((type === 'Column' && (comparison || full || children.includes('compact'))) ||
+      (type === 'Row' && (plots || full || children.includes('compact'))))) {
+      const columns = plots || full || hasFlow ? 2 : Math.min(4, Math.max(1, children.length));
+      components[i] = { ...node, component: 'Grid', columns };
     }
     const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'
       : children.length && children.every(child => child === 'compact') ? 'compact' : 'flow';
     modes.set(id, mode);
-    // A full-width table must not turn an adjacent row of small figures into a
-    // stack. Keep compounds full-width and pack only neighbouring leaf figures.
-    if (mode === 'stack' && components[i].component === 'Grid') {
-      for (const [index, child] of children.entries()) {
-        if (child !== 'compact' && child !== 'smallPlot' && child !== 'plot') continue;
-        if (children[index - 1] !== child && children[index + 1] !== child) continue;
-        const key = String(ids[index]);
-        if (!modes.has(key)) modes.set(key, child);
-      }
-    }
     const group = !!template || children.length > 1;
     footprint.set(id, plots && group ? 'stack' : mode === 'compact' ? 'flow' : mode);
   }
-  return { modes, render: { ...args, components } };
+  return { modes, lanes, render: { ...args, components } };
 }
 
 // The SDK requires UAX #31 identifiers. Older turns and tool responses use
 // IDs such as cpu-1. Remap references only in the renderer, never in the audit record.
-export function rendererSurface(args: UiArgs) {
+export function rendererSurface(args: UiArgs, evidence?: ReadonlyMap<string, Snapshot>) {
   const originals = new Map<string, string>();
   const names = new Map<string, string>();
   const used = new Set(args.components.map(c => String(c.id)));
@@ -186,7 +195,7 @@ export function rendererSurface(args: UiArgs) {
   for (const c of args.components) {
     if (c.component === 'Table' && typeof c.id === 'string' && conflicts.has(c.id)) warnings.add(names.get(c.id) ?? c.id);
   }
-  return { ...layoutSurface(renamed), names, originals, warnings };
+  return { ...layoutSurface(renamed, originals, evidence), names, originals, warnings };
 }
 
 /** Validate reachable definitions only. Repeated references cannot expand a DAG into a tree of copies. */

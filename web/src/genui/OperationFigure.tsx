@@ -38,6 +38,19 @@ export function OperationFigure({ op, title, frame, row, action, componentId, ti
   const order = operationOrder(op, filter);
   const label = caption + ' · ' + op.ref;
   const targets = useFigureRows(componentId ?? '', label, 'items', order);
+  const results = (
+    <>
+      {op.kind === 'logs' && <div className="mb-2 flex items-center gap-2">
+        <Input size="sm" type="search" value={filter} aria-label={t('a2ui.ops.searchLogs')} placeholder={t('a2ui.ops.searchLogs')}
+          onChange={event => setFilter(event.target.value)} />
+        <output className="shrink-0 text-muted">{order.length} / {op.items.length}</output>
+      </div>}
+      <div className="picus-op-scroll">
+        {order.length ? <Body op={op} order={order} row={row ?? targets.row} timezone={timezone} />
+          : <div role="status" className="py-3 text-muted">{t('a2ui.ops.noMatches')}</div>}
+      </div>
+    </>
+  );
   return <div className="picus-op min-w-0 rounded-lg border border-line bg-panel p-3 text-xs text-fg"
     role="group" data-operation={op.kind} data-evidence-ref={op.ref} aria-label={label} {...(componentId ? targets.frame : frame)}>
     <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -46,15 +59,12 @@ export function OperationFigure({ op, title, frame, row, action, componentId, ti
       <time dateTime={op.captured_at} className="text-muted">{formatDateTime(op.captured_at, timezone)}</time>
       {op.partial && <span className="text-warn">{t('a2ui.ops.partial')}</span>}{action}
     </header>
-    {op.kind === 'logs' && <div className="mb-2 flex items-center gap-2">
-      <Input size="sm" type="search" value={filter} aria-label={t('a2ui.ops.searchLogs')} placeholder={t('a2ui.ops.searchLogs')}
-        onChange={event => setFilter(event.target.value)} />
-      <output className="shrink-0 text-muted">{order.length} / {op.items.length}</output>
-    </div>}
-    <div className="picus-op-scroll">
-      {order.length ? <Body op={op} order={order} row={row ?? targets.row} timezone={timezone} />
-        : <div role="status" className="py-3 text-muted">{t('a2ui.ops.noMatches')}</div>}
-    </div>
+    {componentId && op.kind === 'logs' && op.items.length > 3 ? (
+      <details>
+        <summary className="cursor-pointer text-accent-fg hover:underline">{t('a2ui.details', { count: op.items.length })}</summary>
+        <div className="pt-2">{results}</div>
+      </details>
+    ) : results}
   </div>;
 }
 

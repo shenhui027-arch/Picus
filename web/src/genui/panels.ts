@@ -1,6 +1,7 @@
 import { hashKey } from '@tanstack/react-query';
 import type { PanelViews } from './context';
 import type { Step } from './host';
+import type { FollowupSelection } from './followup';
 import type { assistantCatalog } from './catalog';
 import { readSnapshot, type Snapshot } from './evidence';
 import { uiArgs, type UiArgs } from './format';
@@ -24,7 +25,10 @@ function figureKey({ args, evidence }: Panel): string | undefined {
   const { id, ...figure } = nodes[nodes.length - 1];
   if (!['Chart', 'Sparkline', 'BarList'].includes(String(figure.component))) return;
   if (figure.query && !evidence.has(String(id))) return;
-  return hashKey([figure, args.data, args.presentation?.snapshots[String(id)], args.presentation?.bindings?.[String(id)]]);
+  const p = args.presentation;
+  // Older frozen rankings predate bindings. Never collapse them across sources or windows.
+  if (p?.ranking_conflicts?.length || p?.scope_conflicts?.length || Object.keys(p?.failures ?? {}).length) return;
+  return hashKey([figure, args.data, p?.snapshots[String(id)], p?.bindings?.[String(id)], p?.service_rankings]);
 }
 
 /** Project a reply's immutable steps into visible panels. The original steps remain available for audit. */
@@ -64,6 +68,30 @@ export function projectPanels(steps: Pick<Step, 'id' | 'seq' | 'arguments'>[], c
   return panels;
 }
 
+/** Rebase only an unchanged frozen selection. A row number cannot identify new evidence. */
+export function revisedSelections(steps: Step[], panels: Panel[], selections: FollowupSelection[], messageId: number) {
+  const updates = [];
+  for (const selection of selections) {
+    const { ref } = selection;
+    if (ref.message_id !== messageId || !ref.step_id || !ref.component_id) continue;
+    const old = uiArgs(steps.find(step => step.id === ref.step_id)?.arguments);
+    if (!old?.panel_id) continue;
+    const current = panels.find(p => !p.invalid && p.args.panel_id === old.panel_id);
+    if (!current || current.id === ref.step_id) continue;
+    const identity = (args: UiArgs) => {
+      const node = args.components.find(c => c.id === ref.component_id);
+      if (!node) return;
+      const { title: _title, ...content } = node;
+      return hashKey([content, args.data, args.presentation]);
+    };
+    const original = identity(old);
+    const next = original && original === identity(current.args)
+      ? { ...selection, ref: { ...ref, step_id: current.id } } : null;
+    updates.push({ ref, next });
+  }
+  return updates;
+}
+
 /** A replacement can move or rename renderer nodes. Only an unchanged original id and type share a view. */
 export function projectViews(panels: Panel[], previous: PanelViews) {
   const next: PanelViews = new Map();
@@ -72,7 +100,7 @@ export function projectViews(panels: Panel[], previous: PanelViews) {
     if (!args.panel_id || invalid) continue;
     const views: PanelViews = new Map();
     for (const { id, component } of args.components) {
-      if (component !== 'Table' && component !== 'Chart') continue;
+      if (component !== 'Table' && component !== 'Chart' && component !== 'BarList') continue;
       const identity = JSON.stringify([key, id, component]);
       const view = previous.get(identity) ?? new Map<string, unknown>();
       next.set(identity, view);

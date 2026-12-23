@@ -25,6 +25,19 @@ it('aligns numeric columns with their header and preserves explicit and mixed co
   expect(alignment).toEqual([...row, ...row, ...row]);
 });
 
+it('places a verified panel once after a cited block, keeping other runs, code, links and unbound views separate', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: {}, evidence: {} } } });
+  const panels = ['E2', 'E1', 'E3'].map(key => ({ key, refs: [key], content: <strong key={key}>view-{key}</strong> }));
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <MarkdownBlocks body={'`[E2]` [m3:E2] [link [E2]](https://example.com)\n\nPrimary [E1]\n\nDetails [E2][E1]\n\nNext steps'} panels={panels} />
+    </I18nextProvider>,
+  );
+  expect(html.match(/view-E\d/g)).toEqual(['view-E1', 'view-E2', 'view-E3']);
+  expect(html).toMatch(/Primary.*<\/p>.*view-E1.*Details.*<\/p>.*view-E2.*Next steps.*view-E3/s);
+});
+
 it('renders each citation group once and continues through the rest of the reply', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant: {}, evidence: {} } } });

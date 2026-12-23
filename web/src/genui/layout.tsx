@@ -1,5 +1,9 @@
-import { Check, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
-import { Children, type CSSProperties, type ReactNode } from 'react';
+import { Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
+import { Children, Fragment, useContext, useId, type CSSProperties, type ReactNode } from 'react';
+import { HasDetailTable, LayoutContext, usePanelState } from './context';
+import { SharedNote, SnapshotNote, SourceNote } from './evidence';
+import { SourceContext } from './source';
+import { groupReadings, type Group } from './reading';
 import { useTranslation } from 'react-i18next';
 import { CopyButton } from '../ui/CopyButton';
 import { highlight, type TokenKind } from './highlight';
@@ -39,23 +43,108 @@ function cellBasis(n: number, mode?: LayoutMode) {
   return mode === 'stack' ? '100%' : `min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n})))`;
 }
 
-export function GridView({ columns = 2, kids, mode, cells }: {
-  columns?: number; kids: ReactNode[]; mode?: LayoutMode; cells?: (LayoutMode | undefined)[];
+function GridView({ columns = 2, kids, mode }: {
+  columns?: number; kids: ReactNode[]; mode?: LayoutMode;
 }) {
   const n = Math.min(Math.max(Math.round(columns), 1), 4);
   return (
-    <div data-compact={mode === 'compact' ? n : undefined} className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': cellBasis(n, mode) } as CSSProperties}>
-      {Children.map(kids, (child, index) => {
-        const cell = cells?.[index];
-        const compact = cell === 'compact' || cell === 'smallPlot' || cell === 'plot';
-        return <div className="flex flex-col" style={compact ? { flexBasis: cellBasis(n, cell) } : undefined}>{child}</div>;
-      })}
+    <div data-plot={mode === 'plot' || mode === 'smallPlot' ? mode : undefined} data-compact={mode === 'compact' ? n : undefined} className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': cellBasis(n, mode) } as CSSProperties}>
+      {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
     </div>
   );
 }
 
+// Fold only the duplicate view. Opening uses the original element (and selection source),
+// never a reconstruction from rounded chart labels or a new query.
+function MoreEvidence({ children, rows, duplicate, shared, owner }: {
+  children: ReactNode; rows?: number; duplicate: boolean; shared: boolean; owner: string;
+}) {
+  const { t } = useTranslation('assistant');
+  const id = useId();
+  const [open, setOpen] = usePanelState(owner, 'expanded', false);
+  return (
+    <div className="min-w-0">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={id}
+        className="flex min-h-7 items-center gap-1.5 rounded text-xs font-medium text-accent-fg hover:underline">
+        <ChevronDown size={14} aria-hidden className={open ? 'rotate-180' : ''} />
+        {duplicate ? t('a2ui.sameView') : rows ? t('a2ui.details', { count: rows }) : t('a2ui.otherView')}
+      </button>
+      <div id={id} hidden={!open} className="pt-1">
+        {open && <SharedNote.Provider value={shared}>{children}</SharedNote.Provider>}
+      </div>
+    </div>
+  );
+}
+
+export function ReadingGroup({ group, kids, ids, shared }: { group: Group; kids: ReactNode[]; ids: string[]; shared: boolean }) {
+  const main = kids[group.main];
+  if (!group.more.length) return main;
+  return <div className="flex min-w-0 flex-col gap-1">
+    <HasDetailTable.Provider value={group.more.some(item => !!item.rows)}>{main}</HasDetailTable.Provider>
+    {group.more.map(({ index, rows, duplicate }) =>
+      <MoreEvidence key={ids[index]} owner={ids[index]} shared={shared} rows={rows} duplicate={duplicate}>{kids[index]}</MoreEvidence>)}
+  </div>;
+}
+
+function metricStrip(kids: ReactNode[]) {
+  return <div className="picus-a2ui-strip flex flex-wrap gap-px picus-a2ui-card">
+    {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
+  </div>;
+}
+
+type Lane = { mode: LayoutMode; groups: Group[] };
+
+function runs(groups: Group[], sizes: LayoutMode[]) {
+  const lanes: Lane[] = [];
+  for (const group of groups) {
+    const mode = sizes[group.main];
+    const previous = lanes.at(-1);
+    if (previous && mode === previous.mode && (mode === 'compact' || mode === 'smallPlot' || mode === 'plot')) {
+      previous.groups.push(group);
+    } else {
+      lanes.push({ mode, groups: [group] });
+    }
+  }
+  return lanes;
+}
+
+/** Resolve widths from the original definition list, and render SDK handles in exactly the same order. */
+export function ReadingFlow({ componentId, definitions, kids, grid, columns }: {
+  componentId: string; definitions: unknown; kids: ReactNode[]; grid?: boolean; columns?: number;
+}) {
+  const { lanes, modes, readings } = useContext(LayoutContext);
+  const source = useContext(SourceContext);
+  const cells = lanes.get(componentId);
+  const mode = modes.get(componentId);
+  if (!cells || !Array.isArray(definitions) || definitions.length !== kids.length || cells.length !== kids.length) {
+    return grid ? <GridView mode={mode} columns={columns} kids={kids} /> : kids;
+  }
+  const ids: string[] = definitions;
+  const proof = ids.map(id => readings.get(source?.originals.get(id) ?? id));
+  const groups = groupReadings(proof);
+  if (grid && cells.every(cell => cell === 'flow')) return <GridView mode={mode} columns={columns} kids={kids} />;
+  return runs(groups, cells).map(lane => {
+    const first = lane.groups[0].main;
+    const id = ids[first];
+    const head = proof[first];
+    const common = lane.groups.length > 1 && head?.note && lane.groups.every(g => proof[g.main]?.note === head.note);
+    const entries = lane.groups.map(group => <ReadingGroup key={ids[group.main]} group={group} kids={kids} ids={ids} shared />);
+    const metric = lane.mode === 'compact';
+    const plot = lane.mode === 'smallPlot' || lane.mode === 'plot';
+    const content = metric && !grid && entries.length > 1 ? metricStrip(entries)
+      : (metric || plot) && entries.length > 1 ? <GridView mode={lane.mode} columns={columns} kids={entries} />
+      : entries;
+    return <Fragment key={id}>{common ? (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <SharedNote.Provider value>{content}</SharedNote.Provider>
+        {head.snapshot ? <SnapshotNote evidence={head.snapshot} unit={head.unit} /> : <SourceNote componentId={id} />}
+      </div>
+    ) : content}</Fragment>;
+  });
+}
+
 /** A titled part of an interface. */
-export function SectionView({ componentId = '', title, subtitle, icon, kids }: { componentId?: string; title: string; subtitle?: string; icon?: string; kids: ReactNode[] }) {
+export function SectionView({ componentId = '', title, subtitle, icon, kids }: { componentId?: string; title: string; subtitle?: string; icon?: string; kids: ReactNode }) {
   const choice = useFigureSelection(componentId, title);
   return (
     <section className="flex flex-col gap-3 pt-1">
@@ -95,7 +184,7 @@ export function CalloutView({ componentId = '', tone = 'info', title, text }: { 
 }
 
 /** The headline of an answer: what is going on in one line, its status, and the figures under it. */
-export function SummaryView({ componentId = '', title, text, tone = 'neutral', status, kids, compact }: { componentId?: string; compact?: boolean; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode[] }) {
+export function SummaryView({ componentId = '', title, text, tone = 'neutral', status, kids }: { componentId?: string; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode }) {
   const style = toneStyle[tone];
   const choice = useFigureSelection(componentId, title);
   return (
@@ -116,10 +205,7 @@ export function SummaryView({ componentId = '', title, text, tone = 'neutral', s
           )}
         </div>
       </div>
-      {/* Only direct figures share a strip. Sections and groups use the full reading width. */}
-      {compact ? <div className="picus-a2ui-strip flex flex-wrap gap-px picus-a2ui-card">
-        {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
-      </div> : kids}
+      {kids}
     </div>
   );
 }

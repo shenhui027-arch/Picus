@@ -28,7 +28,7 @@ const serviceOverviewSchema = `{
 func (t *toolset) getServiceOverview() agent.Tool {
 	return tool("get_service_overview", "应用性能", []string{"服务错误率排行", "服务健康", "故障总览", "service health", "RED"},
 		brief("当前服务错误率排行用 top_error_rate。查服务健康时返回状态、请求量、错误率、P99 和下游依赖的状态。", agent.RoleAssistant, agent.RoleInvestigation),
-		"当前服务错误率排行必须传 top_error_rate，直接取前 N 名，用 service_label 展示，勿合并命名空间或环境。show_ui 用标题“服务错误率 Top N”，BarList 和 Table 共用 source 填本次证据号（如 E17），由平台生成图表数据，不传 items、rows、columns、unit 或 limit。排行只返回服务身份、status、rps、error_rate（0–1），total 是筛选前的服务数。"+
+		"当前服务错误率排行必须传 top_error_rate，直接取前 N 名，用 service_label 展示，勿合并命名空间或环境。默认只列一份排行；如需明细，共用本次证据与顺序。排行只返回服务身份、status、rps、error_rate（0–1），total 是筛选前的服务数。"+
 			"调查起步时查服务当前健康和异常下游。services 是有调用链的服务，含状态和原因、rps（次/秒）、error_rate（0–1）、p99_seconds（秒）、实例数和下游状态。"+
 			"状态 ok 正常，degraded 降级，down 故障，unknown 指标停更或缺失。idle 需结合原因和 rps 判断：rps 为 0 是确认零请求，为 null 是近期没有可用样本或速率、流量未知。无请求时错误率和延迟为 null。warnings 说明指标缺失。trace_metrics 给出当前指标名、延迟单位和查询匹配器。"+
 			"status_counts 单独计数：idle 是确认零请求，traffic_unknown 是局部流量未知。"+
