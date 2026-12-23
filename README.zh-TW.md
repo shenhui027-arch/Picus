@@ -23,7 +23,11 @@
 
 Picus（啄木鳥）是自架、純內網可用的智慧維運平台。它接入你已有的 Prometheus、Loki、Tempo、Alertmanager、Grafana，把主機、容器、Kubernetes、網路設備、資料庫與中介軟體、服務**自動連成一張即時拓樸**；告警一來，AI 沿著拓樸與證據一路查下去，給出**帶引用號的根因報告**；證據不夠時，它直接寫出「還缺什麼」，而不是編一個答案。
 
-![事件與 AI 調查](docs/images/zh-TW/incident.png)
+[![在 Picus 中點選環圈圖裡的支付服務，追問請求變慢的原因](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+
+結帳為什麼變慢了？Picus 一邊回答，一邊繪製趨勢、環圈圖與呼叫拓撲。點選占慢請求 54% 的 `payment`，手動送出追問，就能比較前後兩個時段的 P99 與其他下游服務的延遲。
+
+[下載 30 秒實錄 · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真實對話，使用合成資料。影片介面為簡體中文。
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已發行。助手會隨回答逐步繪製圖表，平台新增統一維運指令和 Linux 原生安裝套件。詳見[更新日誌](CHANGELOG.md)。
@@ -35,6 +39,8 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 | 發現 | 關聯 | 調查 | 處置 |
 |---|---|---|---|
 | **拓樸自動生成**<br>呼叫鏈、Edge、SNMP / LLDP / ARP、Kubernetes 四類來源融合成一張圖；服務下線立刻顯示「斷開」，影響面一眼可見。不用手工畫圖，也不用維護 CMDB。 | **一個故障只查一次**<br>相關告警依拓樸、呼叫依賴、同主機等關係**融合成故障組**，一組只調查一次；報告給出根因物件、候選排序，並交代同期告警的關係。 | **有證據才下結論**<br>每條依據帶引用號，可展開原始結果；AI 先嘗試**推翻**排第一的候選，證據不足就寫「無法確定」並列出缺口。 | **改動全部人工審批**<br>清理檔案、重啟服務、遠端終端都是審批單；終端按時間窗開出，**全程錄製、可回放**，申請 root 的終端不能自批。 |
+
+![事件與 AI 調查](docs/images/zh-TW/incident.png)
 
 ## 為什麼選 Picus
 
@@ -75,7 +81,7 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 
 ### 框選曲線，帶著慢請求一起追問
 
-在 P99 曲線上拖曳選取時段，再按住 Shift 選取表格裡的兩筆慢請求。輸入框會同時引用這 18 個取樣點和兩筆請求紀錄。可以移除單筆引用，或清空後重選，點選傳送才會送出追問。
+在 P99 曲線上拖曳選取時段，再按住 Shift 選取表格裡的兩筆慢請求。輸入框會同時引用這 20 個取樣點和兩筆請求紀錄。可以移除單筆引用，或清空後重選，點選傳送才會送出追問。
 
 ![Picus 中的 DeepSeek 回答，已框選延遲峰值與兩筆請求，等待送出追問](docs/images/zh-TW/interactive-ui.png)
 
@@ -84,6 +90,8 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 ### 頁面產物：報告就是頁面，匯出即可貼 PPT
 
 ![調查報告與指標趨勢](docs/images/zh-TW/report.png)
+
+[查看 16:9 投影片預覽](docs/images/zh-TW/slides.png)
 
 | | |
 |---|---|
@@ -149,7 +157,7 @@ Picus 把一次故障處理拆成四段，每一段都有據可查。
 | **主機與資源用量** | **服務監控** |
 | ![主機與資源用量](docs/images/zh-TW/devices.png) | ![服務監控](docs/images/zh-TW/services.png) |
 
-[介面導覽](docs/product-tour.zh-TW.md) · 截圖取自 0.1.4-rc.42，支援深色和淺色主題。演練資料已去識別化，助手對話、終端和主機安全使用模擬範例。
+[介面導覽](docs/product-tour.zh-TW.md) · 畫面取自 `v0.1.5` 主控台，支援深淺兩種主題。演練資料已去識別化，敏感情境使用模擬範例。
 
 ## 支援的元件與版本
 

@@ -23,7 +23,11 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
 Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prometheus, Loki, Tempo, Alertmanager and Grafana you already run, and **automatically weaves hosts, containers, Kubernetes, network devices, databases, middleware and services into one live topology**. When an alert arrives, AI follows the topology and the evidence and produces a **root-cause report with numbered references**. When the evidence is not enough, it says what is missing instead of inventing an answer.
 
-![Incident investigation](docs/images/en/incident.png)
+[![Select payment in a donut chart and ask Picus to compare latency across services](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+
+Why did checkout slow down? Picus draws the trends, the donut chart and the call graph as it answers. Select `payment`, which accounts for 54% of slow requests, then send a follow-up to compare its P99 latency with the previous window and other downstream services.
+
+[Download the 30-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Recorded in Chinese with DeepSeek Flash using synthetic data.
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) is available. The assistant draws charts as replies arrive. This release also adds a unified CLI and a native Linux package. See the [changelog](CHANGELOG.md).
@@ -35,6 +39,8 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 | Discover | Correlate | Investigate | Act |
 |---|---|---|---|
 | **A topology that maps itself**<br>Traces, Edge, SNMP / LLDP / ARP and Kubernetes are fused into one graph. A service that goes away shows as disconnected immediately, so the blast radius is visible at a glance. No hand-drawn diagrams, no CMDB to maintain. | **One incident, one investigation**<br>Related alerts are **fused into an incident group** by topology, call dependency and shared host, and each group is investigated once. The report names the root-cause object, ranks the candidates and explains how concurrent alerts relate. | **Conclusions need evidence**<br>Every piece of evidence carries a reference number and expands to the raw result. The AI first tries to **refute** the top candidate; when evidence is insufficient it says "cannot determine" and lists the gaps. | **Every change needs manual approval**<br>Cleaning files, restarting services and remote terminals are approval requests. Terminals open in time windows with **full recording and replay**, and a terminal that asks for root can never be self-approved. |
+
+![Incident investigation](docs/images/en/incident.png)
 
 ## Why Picus
 
@@ -75,7 +81,7 @@ Picus splits incident handling into four stages, and every stage leaves a trail 
 
 ### Ask about a chart interval and two slow requests together
 
-Drag across the P99 spike and Shift-click two slow requests in the table. The composer keeps both selections together, with 18 samples from the chart and two rows from the table. Remove either reference or clear both. Nothing is sent until you press Send.
+Drag across the P99 spike and Shift-click two slow requests in the table. The composer keeps both selections together, with 20 samples from the chart and two rows from the table. Remove either reference or clear both. Nothing is sent until you press Send.
 
 ![Picus with a DeepSeek response, a selected latency spike and two requests attached to an unsent question](docs/images/en/interactive-ui.png)
 
@@ -84,6 +90,8 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 ### Page artifacts: a report is a page, and exporting it is paste-ready for a deck
 
 ![Investigation report and trends](docs/images/en/report.png)
+
+[View the 16:9 slide preview](docs/images/en/slides.png)
 
 | | |
 |---|---|
@@ -149,7 +157,7 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 | **Hosts and resource usage** | **Service monitoring** |
 | ![Hosts and resource usage](docs/images/en/devices.png) | ![Service monitoring](docs/images/en/services.png) |
 
-[Product tour](docs/product-tour.en.md) · Screenshots show 0.1.4-rc.42 in dark and light themes. Lab data has been anonymized. Assistant conversations, terminal sessions and host security findings use synthetic examples.
+[Product tour](docs/product-tour.en.md) · Screenshots show the `v0.1.5` console in dark and light themes. The tour uses anonymized drill data and synthetic examples for sensitive scenarios.
 
 ## Supported components and versions
 

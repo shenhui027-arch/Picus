@@ -2,9 +2,9 @@
 
 [Picus](../README.en.md) · [简体中文](界面导览.md) · **English** · [繁體中文](product-tour.zh-TW.md)
 
-Captured locally with the `0.1.4-rc.42` console using sanitized drill data. Conversations and sensitive fields use examples. Some descriptions have been localized.
+Captured in a 1920 × 945 browser viewport using the `v0.1.5` console. The tour replays sanitized drill data locally and uses synthetic examples for conversations, traces, terminal sessions and host security. Some descriptions are localized.
 
-[On-call overview](#on-call-overview) · [Observability](#observability) · [Service topology](#service-topology) · [Service performance](#service-performance) · [Trace waterfall](#trace-waterfall) · [Incident investigation](#incident-investigation) · [AI assistant](#ai-assistant) · [Knowledge center](#knowledge-center) · [Workflows](#workflows)
+[On-call overview](#on-call-overview) · [Observability](#observability) · [Service topology](#service-topology) · [Service performance](#service-performance) · [Trace waterfall](#trace-waterfall) · [Incident investigation](#incident-investigation) · [Report export and slide preview](#report-export-and-slide-preview) · [AI assistant](#ai-assistant) · [Knowledge center](#knowledge-center) · [Workflows](#workflows)
 
 ## On-call overview
 
@@ -27,7 +27,7 @@ Use traffic peaks and service health to decide whether the change affects severa
 
 ## Service topology
 
-Follow calls across services. Switch to architecture or deployment to check shared dependencies. Check telemetry coverage before interpreting a quiet link as a failure.
+Select a service to inspect its dependencies and metric trends in the right sidebar. Switch to the architecture view to check shared dependencies. Check telemetry coverage before interpreting a quiet link as a failure.
 
 ![Service topology](images/en/topology.png)
 
@@ -51,11 +51,19 @@ Read the proposed cause and check the TCP round-trip time in E22. It supports a 
 
 ![Incident investigation](images/en/incident.png)
 
+## Report export and slide preview
+
+Open a published investigation report and choose the 16:9 preview. Check the title, time range and evidence before exporting to PPTX. This example has three incomplete blocks. The preview flags them for review before sharing.
+
+![Report export and slide preview](images/en/slides.png)
+
 ## AI assistant
 
 This simulated conversation compares timings before and after the slowdown. Select chart data to include it in a follow-up question, then review and send it yourself.
 
 ![AI assistant](images/en/assistant.png)
+
+[Download the DeepSeek Flash recording](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) to see how a chart selection leads to a comparison of P99 latency across downstream services. The conversation is in Chinese.
 
 ## Knowledge center
 
