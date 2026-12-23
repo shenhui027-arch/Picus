@@ -98,6 +98,9 @@
   }
   [data-ui-stream] :is([data-draw-chart="pie"], [data-draw-chart="gauge"]) [data-chart-status="ready"],
   [data-ui-stream] [data-draw-chart] .chart-ring-enter {
+    /* Resolve the gradient on the element at each angle. A mask inside
+       keyframes can stay frozen at the first frame until the effect ends. */
+    mask-image: conic-gradient(black var(--picus-draw-angle, 360deg), transparent 0);
     animation: picus-draw-ring calc(var(--motion-slow) * 3.7) cubic-bezier(.32,.02,.46,1) backwards;
   }
 }
@@ -114,8 +117,8 @@
   to { clip-path: inset(0); }
 }
 @keyframes picus-draw-ring {
-  from { --picus-draw-angle: 0deg; mask-image: conic-gradient(black var(--picus-draw-angle), transparent 0); }
-  to { --picus-draw-angle: 360deg; mask-image: conic-gradient(black var(--picus-draw-angle), transparent 0); }
+  from { --picus-draw-angle: 0deg; }
+  to { --picus-draw-angle: 360deg; }
 }
 @keyframes picus-spark-draw {
   from { clip-path: inset(-2px calc(100% + 2px) -2px -2px); }
