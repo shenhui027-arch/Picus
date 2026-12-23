@@ -96,7 +96,12 @@ func TestShowUIWholeRecordsBeforeComponentClose(t *testing.T) {
 		prefix += `["a} ] \"",23.1]`
 		for _, tail := range []string{"", `,["partial",18.`, `,["escaped \" } ]`} {
 			v := s.preview(prefix+tail, nil)
-			var panel struct{ Components []struct{ Rows [][]any } }
+			var panel struct {
+				Components []struct {
+					ID   string
+					Rows [][]any
+				}
+			}
 			expected := n
 			if n > 4 {
 				expected = 4
@@ -104,7 +109,7 @@ func TestShowUIWholeRecordsBeforeComponentClose(t *testing.T) {
 			if n > 7 {
 				expected = 8
 			}
-			if json.Unmarshal(v, &panel) != nil || len(panel.Components) != 2 || len(panel.Components[1].Rows) != expected || strings.Contains(string(v), "partial") {
+			if json.Unmarshal(v, &panel) != nil || len(panel.Components) != 3 || panel.Components[2].ID != "rows" || len(panel.Components[2].Rows) != expected || strings.Contains(string(v), "partial") {
 				t.Fatalf("%d rows from %q: %s", n, tail, v)
 			}
 		}
