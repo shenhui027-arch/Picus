@@ -51,7 +51,9 @@ it('caps row references without blocking deselection and quotes multiline copies
 
 it('only enables a saved table, projects the correct draft and mounts a single page', async () => {
   const i18n = createInstance();
-  await i18n.init({ lng: 'en', resources: { en: { assistant: { a2ui: { rankingMismatch: 'ranking warning' } } } } });
+  await i18n.init({ lng: 'en', resources: { en: { assistant: { a2ui: {
+    rankingMismatch: 'ranking warning', provenance: { count: 'Row count' }, table: { compare: 'Compare selected ({{count}})' },
+  } } } } });
   const rows = Array.from({ length: 22 }, (_, i) => ['service-' + i, i ? null : '95.11%']);
   const onSelect = vi.fn();
   const render = (componentId: string, step = 7, title?: string, caption?: string) => {
@@ -83,7 +85,14 @@ it('only enables a saved table, projects the correct draft and mounts a single p
   expect(html).toContain('95.11');
   expect(html).toContain('—');
   expect(html).not.toContain('service-10');
-  expect(render('_picus_0', 81)).not.toContain('aria-checked="true"');
+  // An untitled interactive table retains its heading even with no current selection.
+  const idle = render('_picus_0', 81);
+  const picked = render('_picus_0');
+  expect(idle).not.toContain('aria-checked="true"');
+  expect(idle).toContain('Row count 22');
+  expect(picked).toContain('Row count 22');
+  expect(idle).not.toContain('Compare selected');
+  expect(picked).toContain('aria-label="Compare selected (2)"');
   expect(render('unknown')).not.toContain('role="checkbox"');
   expect(onSelect).not.toHaveBeenCalled();
 });

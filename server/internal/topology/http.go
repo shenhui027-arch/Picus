@@ -607,7 +607,7 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 		}
 		rps, errRate, p99 := item("rps", s.RPS, "per_second"), item("error_rate", s.ErrorRate, "ratio"), item("latency_p99", s.P99Seconds, "seconds")
 		if s.ErrorRate != nil {
-			errRate.Tone = tone(*s.ErrorRate, failedWarn, failedBad)
+			errRate.Tone = failureLevel(*s.ErrorRate, "neutral")
 		}
 		if s.ReasonCode == "slow_p99" && s.P99Seconds != nil {
 			p99.Tone = "warn"
@@ -636,7 +636,7 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 			calls.Value = &total
 			if total > 0 {
 				r := failed / total
-				ratio.Value, ratio.Tone = &r, tone(r, failedWarn, failedBad)
+				ratio.Value, ratio.Tone = &r, failureLevel(r, "neutral")
 			}
 		}
 		out = append(out, calls, ratio)
@@ -671,16 +671,6 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 		out = append(out, interfaces, item("neighbors", &count, "count"))
 	}
 	return out
-}
-
-func tone(v, warn, bad float64) string {
-	switch {
-	case v >= bad:
-		return "bad"
-	case v >= warn:
-		return "warn"
-	}
-	return "neutral"
 }
 
 func newImpactCounts() map[string]int {

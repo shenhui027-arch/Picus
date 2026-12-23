@@ -94,6 +94,9 @@ type Tool struct {
 	// RunWithSteps replaces Run for a checked call that depends on earlier steps. It runs
 	// serially and validates the raw arguments itself, including malformed submissions.
 	RunWithSteps func(ctx context.Context, user auth.User, args json.RawMessage, steps []Step) (ToolResult, error)
+	// Preview is the console display tool's pure projection of completed,
+	// checked content. It cannot run a tool, create a step or consume a slot.
+	Preview func(prefix string, steps []Step) json.RawMessage
 }
 
 // TurnState is Tool.TurnState.
@@ -481,6 +484,7 @@ const (
 	EventThinking  = "thinking"   // Delta holds a piece of the model's thinking, not part of the answer
 	EventStepStart = "step_start" // Step holds a tool or delegate step that began
 	EventStepEnd   = "step_end"   // Step holds the same step, finished
+	EventUIPreview = "ui_preview" // temporary, read-only content scoped to this model attempt
 	EventNotice    = "notice"     // Message says a limit was hit, or that older results were compressed
 	// EventRetry: a model call failed for a passing reason and is sent again after a wait. What it
 	// had streamed (text and thinking) is void: Discard says whether there was text to take back.
@@ -489,10 +493,11 @@ const (
 
 // Event is progress reported while a run is going.
 type Event struct {
-	Type    string `json:"type"`
-	Delta   string `json:"delta,omitempty"`
-	Step    *Step  `json:"step,omitempty"`
-	Message string `json:"message,omitempty"`
+	Preview json.RawMessage `json:"preview,omitempty"`
+	Type    string          `json:"type"`
+	Delta   string          `json:"delta,omitempty"`
+	Step    *Step           `json:"step,omitempty"`
+	Message string          `json:"message,omitempty"`
 	// ParentStepID is set on text produced by a specialist, so a viewer can keep it apart from
 	// the answer of the coordinator.
 	ParentStepID *int64 `json:"parent_step_id,omitempty"`

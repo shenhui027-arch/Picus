@@ -29,6 +29,22 @@ describe('surfaceMessages', () => {
     expect(surfaceMessages({ components: card.components })).toHaveLength(2);
   });
 
+  it('updates a live parent and a new child, leaving earlier charts and identical confirmations alone', () => {
+    const root = { id: 'root', component: 'Column', children: ['chart'] };
+    const chart = { id: 'chart', component: 'Sparkline', values: [1, 2, 3] };
+    const first = { components: [root, chart] };
+    const parent = { ...root, children: ['chart', 'summary'] };
+    const summary = { id: 'summary', component: 'Text', text: 'Summary' };
+    const second = { components: [parent, { ...chart }, summary] };
+    expect(surfaceMessages(second, first)).toEqual([
+      { version: '1.0', updateComponents: { surfaceId: 'ui', components: [parent, summary] } },
+    ]);
+    expect(surfaceMessages(second, second)).toEqual([]);
+    expect(surfaceMessages({ ...second, data: card.data }, second)).toEqual([
+      { version: '1.0', updateDataModel: { surfaceId: 'ui', value: card.data } },
+    ]);
+  });
+
   it('lists the components used and the buttons that only open a modal', () => {
     expect(componentNames(uiArgs(card)!)).toEqual(['Stat']);
     expect([...modalTriggers({ components: [{ id: 'root', component: 'Modal', trigger: 'b', content: 't' }] })]).toEqual(['b']);

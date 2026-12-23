@@ -335,10 +335,24 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 			}))
 			defer server.Close()
 
-			var pieces []string
-			resp, err := tc.client(server.URL).Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
+			var pieces, prefixes []string
+			req := toolRequest()
+			lookup := -1
+			req.OnToolInput = func(index int, name, prefix string) {
+				if name == "lookup" {
+					if lookup != -1 && lookup != index {
+						t.Fatal("call index changed between fragments")
+					}
+					lookup = index
+					prefixes = append(prefixes, prefix)
+				}
+			}
+			resp, err := tc.client(server.URL).Chat(context.Background(), req, func(d string) { pieces = append(pieces, d) })
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !slices.Equal(prefixes, []string{`{"host":`, `{"host":"web-3"}`}) {
+				t.Fatalf("tool prefixes: %q", prefixes)
 			}
 			if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
 				t.Fatalf("text pieces %q, text %q", pieces, resp.Text)

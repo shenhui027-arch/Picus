@@ -58,13 +58,21 @@ export function uiArgs(value: unknown): UiArgs | null {
   return args;
 }
 
-/** The protocol messages that draw the interface: its surface, its components and their data. */
-export function surfaceMessages(args: UiArgs): A2uiMessage[] {
-  const messages: A2uiMessage[] = [
-    { version: '1.0', createSurface: { surfaceId, catalogId } },
-    { version: '1.0', updateComponents: { surfaceId, components: args.components } },
-  ];
-  if (args.data) messages.push({ version: '1.0', updateDataModel: { surfaceId, value: args.data } });
+/** A live surface gets only new or changed definitions, never another create
+ * or an empty update when its final checked tree matches the last frame. */
+export function surfaceMessages(args: UiArgs, previous?: UiArgs): A2uiMessage[] {
+  const messages: A2uiMessage[] = [];
+  let components = args.components;
+  if (!previous) {
+    messages.push({ version: '1.0', createSurface: { surfaceId, catalogId } });
+  } else {
+    const known = new Map(previous.components.map(c => [c.id, JSON.stringify(c)]));
+    components = components.filter(c => known.get(c.id) !== JSON.stringify(c));
+  }
+  if (components.length) messages.push({ version: '1.0', updateComponents: { surfaceId, components } });
+  if (args.data && JSON.stringify(args.data) !== JSON.stringify(previous?.data)) {
+    messages.push({ version: '1.0', updateDataModel: { surfaceId, value: args.data } });
+  }
   return messages;
 }
 

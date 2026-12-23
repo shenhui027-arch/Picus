@@ -17,6 +17,8 @@ func forward(s *stream, e agent.Event) {
 		s.send("text", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventThinking:
 		s.send("thinking", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
+	case agent.EventUIPreview:
+		s.send(e.Type, map[string]any{"preview": e.Preview})
 	case agent.EventStepStart, agent.EventStepEnd:
 		step := publicStep(*e.Step)
 		step.Result, step.FullResult = "", "" // fetched with the step when its row is opened

@@ -305,7 +305,7 @@ const AssistantMessage = memo(function AssistantMessage({ message: original, tim
           <strong>Picus</strong>
           {message.model_name && <span className="truncate">{message.model_name}</span>}
         </div>
-        {hasVisibleSteps || (live && message.status === 'streaming') ? (
+        {hasVisibleSteps || message.steps?.some(isShowUi) || (live && message.status === 'streaming') ? (
           <ReplyBody message={message} live={live} loadStep={loadStep} />
         ) : (
           <ReplyContent body={message.status !== 'streaming' ? message.content : ''} steps={message.steps} live={live} />

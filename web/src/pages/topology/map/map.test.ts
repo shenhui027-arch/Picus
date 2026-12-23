@@ -58,6 +58,26 @@ const mkLink = (
 });
 
 describe('layoutLayered', () => {
+  it('routes long calls through free space in both directions after spreading the ports', () => {
+    const nodes = [0, 1, 2, 2, 2, 3, 3].map((rank, i) => ({ key: String(i), w: 156, h: 46, rank }));
+    const links = [[0, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [2, 5], [3, 5], [3, 6], [6, 0]]
+      .map(([from, to]) => ({ from: String(from), to: String(to) }));
+    const layout = layoutLayered(nodes, links, { ...baseOpts, direction: 'TB', rankGap: 86, nodeGap: 14, captionSpace: 42 });
+    for (const { from, to } of links) {
+      const { points } = layout.routes.get(`${from}>${to}`)!;
+      for (const [i, a] of points.slice(0, -1).entries()) {
+        const b = points[i + 1];
+        expect(a.x === b.x || a.y === b.y).toBe(true);
+        for (const [key, box] of layout.nodes) {
+          if (key === from || key === to) continue;
+          const hit = Math.min(a.x, b.x) < box.x + box.w + 3 && Math.max(a.x, b.x) > box.x - 3 &&
+            Math.min(a.y, b.y) < box.y + box.h + 3 && Math.max(a.y, b.y) > box.y - 3;
+          expect(hit, `${from} → ${to} should clear ${key}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it('keeps stable order without cross-rank links', () => {
     const nodes = ['c', 'a', 'b'].map(key => ({ key, w: 168, h: 44, rank: 0 }));
     const links = [{ from: 'c', to: 'a', weight: 1 }];

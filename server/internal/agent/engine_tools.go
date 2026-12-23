@@ -768,6 +768,41 @@ func (r *run) storeFailed(err error) outcome {
 	return outcome{status: StatusFailed, err: msgStoreFailed, errReason: llm.Reason{Code: "store_failed"}}
 }
 
+// Only a live console coordinator may preview a display. Keep interleaved
+// calls separate and start fresh on every model attempt. The raw prefix
+// never enters an event, the audit record, or the next model turn.
+func (r *run) displayInput(l *loop) func(int, string, string) {
+	tool := r.tools[DisplayToolName]
+	if r.req.Kind != KindChat || r.req.OnEvent == nil || l.parent != nil || r.closing ||
+		!l.allows(DisplayToolName) || l.waiting(DisplayToolName) || tool.Preview == nil {
+		return nil
+	}
+	var previous string
+	call, offset := -1, 0
+	return func(index int, name, prefix string) {
+		if name != DisplayToolName || (call != -1 && call != index) || len(prefix) <= offset {
+			return
+		}
+		call = index
+		delta := prefix[offset:]
+		offset = len(prefix)
+		if !strings.Contains(delta, "}") {
+			return
+		}
+		panel := tool.Preview(prefix, r.steps)
+		if len(panel) == 0 || string(panel) == previous {
+			return
+		}
+		var masked int
+		raw := r.e.redact(string(panel), &masked)
+		if masked != 0 || !json.Valid([]byte(raw)) {
+			return
+		}
+		previous = raw
+		r.emit(Event{Type: EventUIPreview, Preview: json.RawMessage(raw)})
+	}
+}
+
 func (r *run) emit(ev Event) {
 	if r.req.OnEvent != nil {
 		r.req.OnEvent(ev)

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Search, Square, SquareCheck, SquareMinus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, ListFilter, Search, Square, SquareCheck, SquareMinus, X } from 'lucide-react';
 import { useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, CopyButton, IconButton, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, Tooltip } from '../ui';
@@ -132,35 +132,48 @@ export function TableView(props: TableProps) {
     useTableDisplay(props, selected, i18n.language);
   const { body, preview, overflow, choose, cancel, keyDown } =
     useTableSelection({ scope, order: indices, shown, selected, whole, commit });
+  const filterable = search || rows.length > tablePageSize;
+  const compareLabel = comparing ? t('a2ui.table.back') : t('a2ui.table.compare', { count: selected.length });
+  const fade = 'motion-safe:animate-[ui-fade-in_var(--motion-fast)_ease-out]';
 
   return (
     <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel} onKeyDown={keyDown}>
-      {(heading || mismatch || overflow || search || rows.length > tablePageSize || own) && (
-        <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium">
-          {heading && (canAsk
-            ? <Tooltip content={t('a2ui.table.gesture')}>
-                <button type="button" aria-pressed={whole} className="min-w-0 rounded px-1 text-left [overflow-wrap:anywhere] hover:text-accent-fg aria-pressed:text-accent-fg" onClick={() => commit()}>{heading}</button>
-              </Tooltip>
-            : <span className="px-1 [overflow-wrap:anywhere]">{heading}</span>)}
-          <span className="flex-1" />
-          {selected.length > 0 && (
-            <Button size="sm" variant="ghost" aria-pressed={comparing} onClick={() => { setComparing(!comparing); setPage(1); }}>
-              {comparing ? t('a2ui.table.back') : t('a2ui.table.compare', { count: selected.length })}
-            </Button>
+      {/* Keep the baseline and hit targets fixed when selection tools appear. */}
+      {(heading || canAsk || filterable) && (
+        <div className="@container flex min-h-(--row-height) min-w-0 items-center gap-1.5 px-2 text-[13px] font-medium">
+          {heading && canAsk ? (
+            <Tooltip content={<>{heading}<br />{t('a2ui.table.gesture')}</>}>
+              <button type="button" aria-pressed={whole} className="min-w-0 truncate rounded px-1 text-left hover:text-selection-ink aria-pressed:text-selection-ink" onClick={() => commit()}>{heading}</button>
+            </Tooltip>
+          ) : heading ? (
+            <span className="min-w-0 px-1 [overflow-wrap:anywhere]">{heading}</span>
+          ) : canAsk && (
+            <span className="truncate px-1 text-xs tabular-nums text-muted">{t('a2ui.provenance.count')} {rows.length}</span>
           )}
-          {!comparing && (search || rows.length > tablePageSize) && (
-            <IconButton label={t('a2ui.table.filter')} aria-expanded={search} onClick={() => { setSearch(!search); setQuery(''); setPage(1); }}>
-              <Search size={15} aria-hidden />
-            </IconButton>
-          )}
-          {own && <IconButton label={t('a2ui.table.clear')} onClick={() => commit([])}><X size={14} aria-hidden /></IconButton>}
-          {caption && caption !== heading && <span className="basis-full px-1 text-xs font-normal text-muted [overflow-wrap:anywhere]">{caption}</span>}
-          {search && !comparing && <SearchBox className="basis-full" value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
-            onChange={value => { setQuery(value); setPage(1); }} />}
-          {mismatch && <span className="basis-full px-1 text-xs leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
-          {(atLimit || overflow) && <span role="status" className="basis-full px-1 text-xs text-warn">{t('a2ui.table.limit', { count: tableSelectionLimit })}</span>}
+          <div className="ml-auto flex min-w-0 max-w-[calc(100%-5em)] shrink-0 items-center gap-1.5 empty:hidden">
+            {selected.length > 0 && (
+              <Button size="sm" variant="ghost" className={`min-w-0 shrink text-selection-ink tabular-nums hover:bg-selection-ink/10 hover:text-selection-ink ${fade}`}
+                aria-pressed={comparing} aria-label={compareLabel} title={compareLabel} onClick={() => { setComparing(!comparing); setPage(1); }}>
+                <span className={comparing ? 'truncate' : 'truncate @max-[19rem]:hidden'}>{compareLabel}</span>
+                {!comparing && <span aria-hidden className="inline-flex items-center gap-1 @[19rem]:hidden"><ListFilter size={14} />{selected.length}</span>}
+              </Button>
+            )}
+            {!comparing && filterable && (
+              <IconButton label={t('a2ui.table.filter')} aria-expanded={search} onClick={() => { setSearch(!search); setQuery(''); setPage(1); }}>
+                <Search size={15} aria-hidden />
+              </IconButton>
+            )}
+            {own && <IconButton label={t('a2ui.table.clear')} className={fade} onClick={() => commit([])}><X size={14} aria-hidden /></IconButton>}
+          </div>
         </div>
       )}
+      <div className="grid grid-cols-1 gap-1.5 px-2 pb-1.5 text-xs empty:hidden">
+        {caption && caption !== heading && <span className="px-1 text-muted [overflow-wrap:anywhere]">{caption}</span>}
+        {search && !comparing && <SearchBox value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
+          onChange={value => { setQuery(value); setPage(1); }} />}
+        {mismatch && <span className="px-1 leading-5 text-warn">{t('a2ui.rankingMismatch')}</span>}
+        {(atLimit || overflow) && <span role="status" className="px-1 text-warn">{t('a2ui.table.limit', { count: tableSelectionLimit })}</span>}
+      </div>
       <div className="overflow-x-auto overscroll-x-contain">
         <table aria-label={heading || t('a2ui.table.all', { count: rows.length })} className="w-full border-collapse text-[13px] leading-5">
           <thead className="bg-panel-2/60">
@@ -168,7 +181,7 @@ export function TableView(props: TableProps) {
               {canAsk && <th scope="col" className="w-9 pl-1">
                 <Tooltip content={t('a2ui.table.gesture')}>
                   <button type="button" aria-label={t('a2ui.table.whole')} aria-pressed={whole}
-                    className="grid size-7 place-items-center rounded-md text-dim hover:text-fg aria-pressed:text-accent-fg" onClick={() => commit()}>
+                    className="grid size-7 place-items-center rounded-md text-dim hover:text-fg aria-pressed:text-selection-ink" onClick={() => commit()}>
                     {whole ? <SquareCheck size={15} /> : selected.length ? <SquareMinus size={15} /> : <Square size={15} />}
                   </button>
                 </Tooltip>
@@ -188,19 +201,20 @@ export function TableView(props: TableProps) {
               <th scope="col" className="w-9" />
             </tr>
           </thead>
-          <tbody ref={body} className={preview ? 'select-none' : undefined} onMouseDown={e => { if (canAsk && e.shiftKey && e.button === 0) e.preventDefault(); }}>
+          <tbody ref={body} data-figure-dragging={preview ? true : undefined} className={preview ? 'select-none' : undefined} onMouseDown={e => { if (canAsk && e.shiftKey && e.button === 0) e.preventDefault(); }}>
             {shown.map(index => {
               const checked = preview ? preview.includes(index) : whole || selected.includes(index);
               const disabled = !canAsk || (atLimit && !checked);
               const cells = columns.map((column, c) => tableReading(String(rows[index][c] ?? ''), column));
               return (
-                <tr key={index} data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
-                  className={`border-t border-panel-2 motion-fast transition-colors data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-accent-soft' : 'hover:bg-panel-2/50'}`}>
+                <tr key={index} data-figure-row={canAsk || undefined} data-figure-picked={checked || undefined}
+                  data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
+                  className={`border-t border-panel-2 motion-fast transition-colors data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? '' : 'hover:bg-panel-2/50'}`}>
                   {canAsk && (
                     <td className="pt-1 pl-1 align-top">
                       <button type="button" role="checkbox" aria-checked={checked} disabled={disabled}
                         aria-label={t('a2ui.table.selectRow', { row: index + 1 })} onClick={event => choose(index, event.shiftKey)}
-                        className="grid size-7 place-items-center rounded-md text-dim hover:text-fg disabled:opacity-40 aria-checked:text-accent-fg">
+                        className="grid size-7 place-items-center rounded-md text-dim hover:text-fg disabled:opacity-40 aria-checked:text-selection-ink">
                         {checked ? <SquareCheck size={15} aria-hidden /> : <Square size={15} aria-hidden />}
                       </button>
                     </td>

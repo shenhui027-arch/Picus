@@ -1,8 +1,9 @@
+import { BookOpen, Box, ChevronRight, CircleCheck, Clock, FileInput } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import {
-  HierarchyTreemapChart, HorizontalBarChart, SankeyFlowChart, TrendComboChart,
+  HierarchyTreemapChart, HorizontalBarChart, Panel, SankeyFlowChart, toneInk, TrendComboChart,
   type HierarchyNode, type SankeyLink, type SankeyNode, type Tone, type TrendSeries,
 } from '../../ui';
 import {
@@ -231,8 +232,8 @@ const docTypeToneMap: Record<DocType, Tone> = {
   manual: 'neutral',
 };
 
-/** Honest source -> type -> state/service Sankey built strictly from loaded documents. */
-export function KnowledgeFlowSankey({
+/** Show one continuous path for a single route and a Sankey only when the loaded documents branch. */
+export function KnowledgeFlowPanel({
   docs,
   totalDocs,
 }: {
@@ -284,36 +285,54 @@ export function KnowledgeFlowSankey({
   }, [docs, t]);
 
   if (links.length === 0) return null;
+  const title = t('overview.reuseFlowTitle');
+  const scope = totalDocs > docs.length && t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs });
   // Each path produces two edges. A single source → type → outcome has no branches.
   if (links.length === 2) {
-    const first = links[0];
-    const nameOf = (key: string) => nodes.find(n => n.key === key)?.name ?? key;
+    // Nodes are inserted in path order: source, document type, then state or service.
+    const outcome = links[1].target;
+    const icons = [FileInput, BookOpen, outcome === 'out:indexed' ? CircleCheck : outcome === 'out:review' ? Clock : Box];
     return (
-      <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-        <span className="min-w-0 [overflow-wrap:anywhere]">{nameOf(first.source)} → {nameOf(first.target)} → {nameOf(links[1].target)}</span>
-        <span className="font-medium tabular-nums text-fg">{first.value} {t('overview.docUnit')}</span>
-        {totalDocs > docs.length && (
-          <span className="ml-auto text-[11px] text-dim">{t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs })}</span>
-        )}
-      </p>
+      <Panel className="basis-full">
+        <div className="grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-3 px-[var(--panel-gutter)] py-4 @min-[700px]/knowledge:grid-cols-[auto_1fr_auto]">
+          <h2 className="text-[15px] font-semibold tracking-[-.01em]">{title}</h2>
+          <ol className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-2 text-[13px] font-medium
+                         @min-[700px]/knowledge:col-span-1 @min-[700px]/knowledge:row-auto @min-[700px]/knowledge:border-l
+                         @min-[700px]/knowledge:border-line @min-[700px]/knowledge:pl-5 @min-[800px]/knowledge:gap-4">
+            {nodes.map((node, i) => {
+              const Icon = icons[i];
+              return (
+                <li key={node.key} className="flex min-w-0 flex-auto items-center gap-2 first:flex-initial @min-[800px]/knowledge:gap-4">
+                  {i > 0 && (
+                    <span aria-hidden className="flex min-w-3 flex-1 items-center text-dim before:h-px before:flex-1 before:bg-line-strong">
+                      <ChevronRight size={14} className="-ml-2 shrink-0" />
+                    </span>
+                  )}
+                  <span className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+                    <Icon aria-hidden size={16} className="hidden shrink-0 @min-[352px]/knowledge:block" style={{ color: toneInk[node.tone ?? 'neutral'] }} />
+                    {node.name}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          <span className="text-right text-xs tabular-nums text-muted [overflow-wrap:anywhere]">
+            {scope || (
+              <><strong className="text-base font-semibold text-fg">{docs.length}</strong> {t('overview.docUnit', { count: docs.length })}</>
+            )}
+          </span>
+        </div>
+      </Panel>
     );
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <SankeyFlowChart
-        sourceKey="knowledge-reuse-flow"
-        ariaLabel={t('overview.reuseFlowTitle')}
-        nodes={nodes}
-        links={links}
-        height={240}
-      />
-      {totalDocs > docs.length && (
-        <p className="text-right text-[11px] text-dim">
-          {t('overview.reuseFlowScope', { shown: docs.length, total: totalDocs })}
-        </p>
-      )}
-    </div>
+    <Panel title={title} className="grow basis-[472px]">
+      <div className="flex flex-col gap-1.5 p-3">
+        <SankeyFlowChart sourceKey="knowledge-reuse-flow" ariaLabel={title} nodes={nodes} links={links} height={240} />
+        {scope && <p className="text-right text-[11px] text-dim">{scope}</p>}
+      </div>
+    </Panel>
   );
 }
 

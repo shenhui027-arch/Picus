@@ -40,7 +40,7 @@ import { AttrTags, indexTone, needsReview, repoTone, TypeBadge, useKnowledgeAcce
 import { ImportDialog } from './ImportDialog';
 import {
   deriveDailyFromLoaded,
-  KnowledgeFlowSankey,
+  KnowledgeFlowPanel,
   KnowledgeGrowthChart,
   RepoLanguageTreemap,
   ServiceCoverageChart,
@@ -231,7 +231,7 @@ export function KnowledgeOverview() {
                 label={t('tabs.documents')}
                 badge={stats.isError ? { tone: 'bad', label: t('common:overview.states.error') } : docsBadge}
                 value={s ? formatNumber(docs) : '—'}
-                unit={s ? t('overview.docUnit') : undefined}
+                unit={s ? t('overview.docUnit', { count: docs }) : undefined}
                 live={docs > 0}
                 detail={
                   !s ? t('common:overview.defaultErrorHint') : docs === 0 ? t('overview.docsEmpty') : t('overview.addedThisWeek', { count: s.added_this_week })
@@ -533,7 +533,7 @@ export function KnowledgeOverview() {
                   center={
                     <span className="flex flex-col items-center leading-tight">
                       <span className="text-base tabular-nums">{formatNumber(docs)}</span>
-                      <span className="text-[10px] font-normal text-dim">{t('overview.docUnit')}</span>
+                      <span className="text-[10px] font-normal text-dim">{t('overview.docUnit', { count: docs })}</span>
                     </span>
                   }
                 />
@@ -636,35 +636,18 @@ export function KnowledgeOverview() {
         </Panel>
       </div>
 
-      {(() => {
-        const hasRecent = (recent.data?.items.length ?? 0) > 0;
-        const hasLangSymbols = repoItems.some(r => isFullRepo(r) && r.graph?.stats.languages && Object.values(r.graph.stats.languages).some(l => l.symbols > 0));
-        if (!hasRecent && !hasLangSymbols) return null;
-        return (
-          <div className="grid grid-cols-1 gap-4 @min-[960px]/knowledge:grid-cols-2">
-            {hasRecent && (
-              <Panel
-                title={t('overview.reuseFlowTitle')}
-                className={hasLangSymbols ? '' : '@min-[960px]/knowledge:col-span-2'}
-              >
-                <div className="p-3">
-                  <KnowledgeFlowSankey docs={recent.data!.items} totalDocs={recent.data!.total} />
-                </div>
-              </Panel>
-            )}
-            {hasLangSymbols && (
-              <Panel
-                title={t('overview.languageDist')}
-                className={hasRecent ? '' : '@min-[960px]/knowledge:col-span-2'}
-              >
-                <div className="p-3">
-                  <RepoLanguageTreemap repos={repoItems} />
-                </div>
-              </Panel>
-            )}
-          </div>
-        );
-      })()}
+      {(recent.data?.items.length || languageSegments.length) > 0 && (
+        <div className="flex flex-wrap gap-4">
+          {recent.data && <KnowledgeFlowPanel docs={recent.data.items} totalDocs={recent.data.total} />}
+          {languageSegments.length > 0 && (
+            <Panel title={t('overview.languageDist')} className="grow basis-[472px]">
+              <div className="p-3">
+                <RepoLanguageTreemap repos={repoItems} />
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
       </>
       )}
 

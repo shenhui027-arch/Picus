@@ -220,6 +220,36 @@ func runRow(t *testing.T, id int64) (status, stop string, stepsN, calls int) {
 
 // --- tests ---
 
+func TestDisplayInputIsScopedToOneAttempt(t *testing.T) {
+	var events []Event
+	r := run{e: &Engine{}, req: Request{Kind: KindChat, OnEvent: func(ev Event) { events = append(events, ev) }},
+		tools: map[string]Tool{DisplayToolName: {Preview: func(prefix string, steps []Step) json.RawMessage {
+			return json.RawMessage(`{"components":[{"id":"root","component":"Divider"}]}`)
+		}}}}
+	l := &loop{tools: []string{DisplayToolName}}
+	send := r.displayInput(l)
+	send(0, "query_metrics", "private}")
+	send(1, DisplayToolName, "partial")
+	send(2, DisplayToolName, "other}")
+	if len(events) != 0 {
+		t.Fatal("received unrelated or interleaved input")
+	}
+	send(1, DisplayToolName, "partial}")
+	send(1, DisplayToolName, "partial}}")
+	if len(events) != 1 || events[0].Type != EventUIPreview || events[0].Step != nil ||
+		events[0].Delta != "" || strings.Contains(string(events[0].Preview), "partial") {
+		t.Fatalf("expected a single projected event: %+v", events)
+	}
+	r.displayInput(l)(0, DisplayToolName, "}")
+	if len(events) != 2 {
+		t.Fatal("a retry must restart the display")
+	}
+	l.parent = new(int64)
+	if r.displayInput(l) != nil {
+		t.Fatal("a specialist must not draw on the console")
+	}
+}
+
 func TestToolLoopAnswersWithEvidence(t *testing.T) {
 	e := newEngine(t)
 	var metrics, logs counter

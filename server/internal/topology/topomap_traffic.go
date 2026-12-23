@@ -358,7 +358,7 @@ func mapLinks(g *graph, components map[string]*MapComponent, keys map[int64]stri
 			ratio := failures[pair] / *link.RPS
 			link.ErrRate = &ratio
 			if link.Status != statusBad {
-				link.Status = tone(ratio, failedWarn, failedBad)
+				link.Status = failureLevel(ratio, statusOK)
 			}
 		}
 		family := components[link.To].Family

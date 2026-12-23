@@ -149,12 +149,14 @@ function layoutSurface(args: UiArgs, originals: Map<string, string>, evidence?: 
     if (!template) lanes.set(id, children);
     const plots = children.includes('plot') || children.includes('smallPlot');
     const hasFlow = children.includes('flow');
-    const comparison = plots && children.every(mode => mode === 'plot' || mode === 'smallPlot' || mode === 'compact');
-    const full = children.includes('stack') || (plots && !comparison);
+    const full = children.includes('stack') || (plots && hasFlow);
     const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
-    if (plain && !template && ((type === 'Column' && (comparison || full || children.includes('compact'))) ||
+    // A Column may start with one sentence and later acquire a chart or
+    // table. Keep its renderer stable as the remaining children arrive.
+    if (plain && !template && (type === 'Column' ||
       (type === 'Row' && (plots || full || children.includes('compact'))))) {
-      const columns = plots || full || hasFlow ? 2 : Math.min(4, Math.max(1, children.length));
+      const columns = children.every(child => child === 'flow') ? 1
+        : plots || full || hasFlow ? 2 : Math.min(4, Math.max(1, children.length));
       components[i] = { ...node, component: 'Grid', columns };
     }
     const mode = full ? 'stack' : children.includes('plot') ? 'plot' : plots ? 'smallPlot'

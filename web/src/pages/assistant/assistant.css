@@ -112,14 +112,17 @@
   background: var(--color-panel);
   border: 1px solid var(--color-line-strong);
   border-radius: 16px;
+  outline: 3px solid transparent;
+  transition: border-color var(--motion-base) var(--ease-smooth), outline-color var(--motion-base) var(--ease-smooth);
 }
 .assistant-composer:focus-within {
-  border-color: var(--color-accent-fg);
-  outline: 3px solid color-mix(in srgb, var(--color-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-selection-ink) 65%, var(--color-line-strong));
+  outline-color: color-mix(in srgb, var(--color-selection-ink) 10%, transparent);
 }
 .assistant-composer[data-disabled] { border-color: var(--color-line); }
 .assistant-field { display: block; padding: 15px 17px 8px; }
 .assistant-field textarea { max-height: min(240px, 30dvh); line-height: 24px; caret-color: var(--color-accent-fg); }
+.assistant-field textarea:not(:placeholder-shown) { field-sizing: content; }
 .assistant-chat[data-variant=page][data-welcome] .assistant-field textarea { min-height: 68px; }
 .assistant-toolbar { flex-wrap: wrap; gap: 4px; padding: 4px 10px 10px; }
 .assistant-toolbar .assistant-model { max-width: min(260px, 32cqw); color: var(--color-fg); }

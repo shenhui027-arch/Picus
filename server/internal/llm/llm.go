@@ -83,6 +83,9 @@ type Request struct {
 	// OnReasoning, when set, receives the model's thinking text as it streams, for a person to
 	// follow; it never becomes part of the answer.
 	OnReasoning func(delta string)
+	// OnToolInput observes a single call's growing JSON prefix, never a tool
+	// result. It is private to the caller; the prefix is untrusted and incomplete.
+	OnToolInput func(index int, name, prefix string)
 }
 
 // Thinking efforts for Request.Reasoning.

@@ -91,7 +91,7 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 			"output_config": map[string]any{"effort": value},
 		})
 	}
-	return c.stream(ctx, params, onText, req.OnReasoning)
+	return c.stream(ctx, params, req, onText)
 }
 
 // thinkingBudget is the budget a budget-style request thinks with under a cap of maxTokens. The API
@@ -106,7 +106,8 @@ func thinkingBudget(maxTokens, budget int) int {
 	return budget
 }
 
-func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNewParams, onText, onReasoning func(string)) (Response, error) {
+func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNewParams, req Request, onText func(string)) (Response, error) {
+	onReasoning := req.OnReasoning
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
 
@@ -212,6 +213,9 @@ func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNe
 					b.args.WriteString(event.Delta.PartialJSON)
 					if b.args.Len() > maxArgumentBytes || responseBytes > maxResponseBytes {
 						return Response{}, errTooLarge
+					}
+					if req.OnToolInput != nil && event.Delta.PartialJSON != "" {
+						req.OnToolInput(int(event.Index), b.name, b.args.String())
 					}
 				}
 			}

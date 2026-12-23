@@ -36,6 +36,40 @@ func runShowUI(t *testing.T, s *showing, args string) (agent.ToolResult, error) 
 	return s.tool().RunWithSteps(context.Background(), auth.User{}, json.RawMessage(args), nil)
 }
 
+func TestShowUIPreview(t *testing.T) {
+	s := &showing{}
+	// The last fragment is inside an escaped JSON string. Only complete,
+	// reachable, read-only components may be forwarded to the browser.
+	prefix, _, _ := strings.Cut(a2uiCard, `"id":"detail"`)
+	preview := s.tool().Preview(prefix+`"id":"detail","text":"} ] \"unfinished`, nil)
+	var got showUIArgs
+	if err := json.Unmarshal(preview, &got); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	var ids []string
+	for _, c := range got.Components {
+		ids = append(ids, string(c["id"]))
+	}
+	if !slices.Equal(ids, []string{`"root"`, `"col"`, `"title"`, `"rate"`}) || s.shown != 0 {
+		t.Fatalf("unexpected content or consumed a final display: %s", preview)
+	}
+	for _, bad := range []string{
+		`{"components":[{"id":"orphan","component":"Text","text":"outside"}`,
+		`{"components":[{"id":"root","component":"Summary","title":"loop","children":["root"]}`,
+		`{"components":[{"id":"root","component":"Text","text":"duplicate"},{"id":"root","component":"Divider"}`,
+		`{"components":[{"id":"root","component":"Text","text":"ok"},{???`,
+		`{"components":[{"id":"root","component":"Chart","kind":"line","query":"cpu"}`,
+	} {
+		if v := s.preview(bad, nil); v != nil {
+			t.Fatalf("unexpected preview %s", v)
+		}
+	}
+	s.shown = a2uiMaxPerReply
+	if v := s.preview(prefix, nil); v != nil {
+		t.Fatal("preview bypassed the display limit")
+	}
+}
+
 func TestShowUIAccepts(t *testing.T) {
 	res, err := runShowUI(t, &showing{}, a2uiCard)
 	if err != nil {

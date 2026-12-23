@@ -29,7 +29,7 @@ export const figureInk: Record<FigureTone, string> = {
   good: 'var(--color-ok)',
   warn: 'var(--color-warn)',
   bad: 'var(--color-bad)',
-  neutral: 'var(--color-accent-fg)',
+  neutral: 'var(--picus-figure-neutral)',
 };
 
 /** A number as an operations figure reads: a few significant digits, thousands grouped. */
@@ -213,10 +213,10 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
                 style={{ left: `${timePosition(a) * 100}%`, width: `${(timePosition(b) - timePosition(a)) * 100}%` }} />
             ))}
             {spans.map(([a, b], i) => (
-              <span key={i} aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-accent-fg bg-accent/15"
+              <span key={i} aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-selection-ink bg-selection-ink/15"
                 style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
             ))}
-            <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="pointer-events-none size-full overflow-visible" aria-hidden>
+            <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="chart-wipe pointer-events-none size-full overflow-visible" aria-hidden>
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={ink} stopOpacity="0.24" />
@@ -327,7 +327,7 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
         </button>}
       </div>}
       {rows.length > 0 && (
-        <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
+        <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
           {rows.map(row => {
             const mark = target.row(row.sourceIndex);
             const detail = expanded && details?.[row.sourceIndex];
@@ -338,10 +338,10 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
                 <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
                 <li tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
-                  className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
+                  className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1.5 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{row.label}</span>
                   <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
-                    <span className="relative block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }}>
+                    <span className="chart-bar-enter relative block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }}>
                       {percent && width > 0 && width < 2 && <span className="absolute inset-y-0 right-0.5 w-1 translate-x-full rounded-full bg-inherit" />}
                     </span>
                   </span>
