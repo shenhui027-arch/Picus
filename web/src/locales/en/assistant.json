@@ -555,7 +555,6 @@
     "singleValue": "Only one value available for this trend",
     "topRows": "Showing top {{shown}} of {{total}}",
     "details": "Show details · {{count}} rows",
-    "updateFailed": "Update failed. Showing the last verified result. See the call history for details.",
     "sameView": "Show repeated view of this evidence",
     "otherView": "Show alternate chart",
     "updateFailed": "Update failed. Showing the last verified result. See the tool history for details.",

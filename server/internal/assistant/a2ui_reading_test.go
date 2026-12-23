@@ -59,11 +59,19 @@ func TestReadingProjection(t *testing.T) {
 	}
 	panels[0].prepareReport()
 	sources := map[string]pages.Source{}
-	var doc pages.Document
-	if issue := (pageRefs{panels: panels}).appendFigures(&doc, sources); issue != nil || len(sources) != 2 {
+	doc := pages.Document{Header: pages.Header{Title: "Service errors"}}
+	refs := pageRefs{panels: panels, user: auth.User{ID: 9, Role: "viewer"}, conversation: 825}
+	if issue := refs.appendFigures(&doc, sources); issue != nil || len(sources) != 2 {
 		t.Fatalf("projection changed the export: %v", issue)
 	}
-	for _, source := range sources {
+	shown, err := pages.Resolve(doc, "zh-CN", sources)
+	if err != nil || len(shown.Blocks) != 2 || len(shown.Sources) != 2 {
+		t.Fatalf("cannot resolve both frozen views: %v", err)
+	}
+	for _, source := range shown.Sources {
+		if source.OwnerID == nil || *source.OwnerID != 9 || source.SourceID != 825 || source.StepID != 7 || source.MinRole != "viewer" {
+			t.Fatal("lost source or access scope")
+		}
 		if source.Meta.WindowStart != "2026-12-17T07:36:57Z" || source.Meta.WindowEnd != "2026-12-17T07:41:57Z" || source.Meta.Samples != 2 {
 			t.Fatal("lost frozen window or rows")
 		}
