@@ -9,7 +9,7 @@ import knowledge from '../../locales/en/knowledge.json';
 import ui from '../../locales/en/ui.json';
 import { TooltipProvider } from '../../ui';
 import type { KnowledgeDocument } from './api';
-import { deriveDailyFromLoaded } from './KnowledgeCharts';
+import { deriveDailyFromLoaded, KnowledgeFlowPanel } from './KnowledgeCharts';
 import { KnowledgeOverview } from './KnowledgeOverview';
 
 const makeDoc = (overrides: Partial<KnowledgeDocument>): KnowledgeDocument => ({
@@ -56,6 +56,25 @@ it('derives exact daily buckets and baseline only when all documents are loaded'
   expect(derived!.daily[13].documents).toBe(1);
   expect(derived!.daily[13].chunks).toBe(4);
   expect(derived!.bySource).toEqual({ manual: 1, case: 1, repo: 1 });
+});
+
+it('shows one ordered path for matching documents and keeps the chart for distinct destinations', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', fallbackLng: false, resources: { en: { knowledge, ui } } });
+  const render = (docs: KnowledgeDocument[], total = docs.length) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <TooltipProvider><KnowledgeFlowPanel docs={docs} totalDocs={total} /></TooltipProvider>
+    </I18nextProvider>,
+  );
+  const doc = makeDoc({ incident_id: 7, type: 'case' });
+  const other = { ...doc, id: 2, incident_id: 8 };
+  const path = render([doc, other], 9);
+  const stages = Array.from(path.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs), match => match[1].replace(/<[^>]+>/g, ''));
+  expect(stages).toEqual([knowledge.overview.sources.case, knowledge.type.case, knowledge.list.status.indexed]);
+  expect(path).toContain(i18n.t('knowledge:overview.reuseFlowScope', { shown: 2, total: 9 }));
+  expect(render([doc]).replace(/<[^>]+>/g, '')).toMatch(/1 document$/);
+  expect(render([doc, { ...other, needs_review: true }])).toContain(`aria-label="${ui.chart.toggleView}"`);
+  expect(render([])).toBe('');
 });
 
 it('renders 4 KPI cards, defaults to cumulative line mode, and shows governance counts without duplicate mini donut', async () => {

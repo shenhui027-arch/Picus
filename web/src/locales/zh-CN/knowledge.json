@@ -651,7 +651,7 @@
     "trendUnavailable": "当前暂无按天趋势统计",
     "trendClientDerived": "统计范围：当前已加载文档与仓库（不含历史向量化记录）",
     "reuseFlowTitle": "知识复用流向",
-    "reuseFlowScope": "统计范围：当前已加载 {{shown}} / {{total}} 篇文档",
+    "reuseFlowScope": "已加载 {{shown}} / {{total}} 篇",
     "indexHealth": "RAG 索引与来源健康",
     "keywordBaseMode": "关键词检索（基础模式）",
     "keywordBaseHint": "未配置向量模型，当前仅基于分词与倒排索引检索；接入 Embedding 模型后可开启语义召回与向量覆盖监控。",
