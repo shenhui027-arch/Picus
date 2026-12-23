@@ -8,7 +8,7 @@
 
 **告警一響，AI 沿著拓樸取證，把「根因、證據、還缺什麼」擺到你面前。結論人工確認，操作人工審批。**
 
-[![Picus 0.1.4](https://img.shields.io/badge/Picus-0.1.4-2EA44F?style=flat)](CHANGELOG.md)
+[![Picus 0.1.5](https://img.shields.io/badge/Picus-0.1.5-2EA44F?style=flat)](CHANGELOG.md)
 [![server](https://img.shields.io/badge/server-Go%201.27-00ADD8?style=flat&logo=go&logoColor=white)](server/go.mod)
 [![web](https://img.shields.io/badge/web-React%2019%20%C2%B7%20TypeScript-2F74C0?style=flat&logo=react&logoColor=white)](web/package.json)
 [![database](https://img.shields.io/badge/database-PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](docs/蓝图.md)
@@ -26,7 +26,7 @@ Picus（啄木鳥）是自架、純內網可用的智慧維運平台。它接入
 ![事件與 AI 調查](docs/images/zh-TW/incident.png)
 
 > [!NOTE]
-> 最新正式版為 [v0.1.4](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4)，平台與 Edge 同版。**v0.1.5 仍是候選版**，可從原始碼建置，變更見[更新日誌](CHANGELOG.md)。
+> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已發行。助手會隨回答逐步繪製圖表，平台新增統一維運指令和 Linux 原生安裝套件。詳見[更新日誌](CHANGELOG.md)。
 
 ## 從告警到處置
 
@@ -189,36 +189,36 @@ Doris 目前**沒有**原生唯讀操作；SQL Server、Oracle、MongoDB、etcd�
 
 **Compose 安裝條件** · Linux（x86_64 或 aarch64）、Docker Engine 20.10+ 與 compose 外掛 2.24+。記憶體 4 GB（不裝內建可觀測堆疊時 2 GB），資料碟可用 20 GB。被管機器不需要開任何入站連接埠，只需能連到主控台位址。
 
-從 [v0.1.4 發行頁面](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4) 下載 Linux amd64 平台套件及對應的 `.sha256`。arm64 平台套件需[自行建置](docs/部署.md#2-拿到发布包)。線上安裝會下載第三方映像檔。
+從 [v0.1.5 發行頁面](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 下載 Linux amd64 平台套件及對應的 `.sha256`。arm64 平台套件需[自行建置](docs/部署.md#2-拿到发布包)。線上安裝會下載第三方映像檔。
 
 ```bash
-sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
-tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
+sha256sum -c picus-0.1.5-linux-amd64.tar.gz.sha256
+tar xzf picus-0.1.5-linux-amd64.tar.gz && cd picus-0.1.5-linux-amd64
 sudo sh install.sh install
 ```
 
 **離線安裝**。GitHub 未提供包含第三方資料庫和可觀測堆疊的 `images` 套件。在與目標機器同架構的連網機器上驗證並解壓縮平台套件，略過線上安裝指令，在解壓縮目錄執行以下指令。
 
 ```bash
-sh install.sh bundle --output ../picus-0.1.4-images-amd64.tar.gz
+sh install.sh bundle --output ../picus-0.1.5-images-amd64.tar.gz
 ```
 
 將平台套件、剛產生的 `images` 套件和兩份 `.sha256` 檔案複製到內網同一目錄，再執行以下指令。
 
 ```bash
-sha256sum -c picus-0.1.4-linux-amd64.tar.gz.sha256
-sha256sum -c picus-0.1.4-images-amd64.tar.gz.sha256
-tar xzf picus-0.1.4-linux-amd64.tar.gz && cd picus-0.1.4-linux-amd64
-sudo sh install.sh install --bundle ../picus-0.1.4-images-amd64.tar.gz
+sha256sum -c picus-0.1.5-linux-amd64.tar.gz.sha256
+sha256sum -c picus-0.1.5-images-amd64.tar.gz.sha256
+tar xzf picus-0.1.5-linux-amd64.tar.gz && cd picus-0.1.5-linux-amd64
+sudo sh install.sh install --bundle ../picus-0.1.5-images-amd64.tar.gz
 ```
 
 裝好後，瀏覽器開啟 `http://<伺服器位址>:5280`，以 `admin` 登入。`application.yaml` 裡的 `security.initial_admin_password` 留空時，初始密碼是產品預設值 `123456`，**請登入後立刻修改**。接著在「設定 → Edge 代理」產生一次性權杖，在被管機器上執行頁面給出的安裝命令；在「設定 → 模型」設定大模型，調查與對話才會啟用。
 
-Kubernetes 節點可用 DaemonSet 部署 Edge，離線映像為 `picus-edge-0.1.4-oci.tar`，步驟見 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。同一節點可同時裝主機版和 DaemonSet 版，平台歸成一台裝置並自動分工，見[同一節點裝兩種 Edge](docs/部署.md#同一节点装两种-edge)。連接埠、資料目錄、備份與還原、升級、解除安裝、TLS、Edge 安裝參數見 [docs/部署.md](docs/部署.md)（簡體中文）。
+Kubernetes 節點可用 DaemonSet 部署 Edge，離線映像為 `picus-edge-0.1.5-oci.tar`，步驟見 [docs/Edge-Kubernetes.md](docs/Edge-Kubernetes.md)。同一節點可同時裝主機版和 DaemonSet 版，平台歸成一台裝置並自動分工，見[同一節點裝兩種 Edge](docs/部署.md#同一节点装两种-edge)。連接埠、資料目錄、備份與還原、升級、解除安裝、TLS、Edge 安裝參數見 [docs/部署.md](docs/部署.md)（簡體中文）。
 
-**試用 v0.1.5 候選版**
+**升級到 v0.1.5 與原生安裝**
 
-Compose 站台從 v0.1.4 升級時，先在候選套件目錄執行 `sudo sh install.sh upgrade-check --dir /opt/picus`，再依[升級與回復說明](docs/部署.md#9-升级)操作。升級後用 [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) 檢查站台。回復會遺失升級後寫入的資料，外部資料庫須自行備份和還原。
+Compose 站台從 v0.1.4 升級時，先在新版平台套件目錄執行 `sudo sh install.sh upgrade-check --dir /opt/picus`，再依[升級與回復說明](docs/部署.md#9-升级)操作。升級後用 [`sudo /opt/picus/bin/picus doctor`](docs/部署.md#7-日常运维) 檢查站台。回復會遺失升級後寫入的資料，外部資料庫須自行備份和還原。
 
 [Linux 原生套件](docs/部署.md#原生部署)僅支援全新安裝。執行時需要 systemd 和獨立的 PostgreSQL 14 或更新版本，向量檢索另需相容的 pgvector 0.8.0 或更新版本。原生套件不含資料庫和可觀測堆疊，也不支援 Compose 的備份、升級與回復指令。
 
@@ -282,12 +282,12 @@ Compose 站台的通用設定都在一個 `application.yaml` 裡（安裝目錄�
 
 ## 已知限制
 
-以下限制適用於 **0.1.4**。
+以下限制適用於 **0.1.5**。
 
 - 鏈路 RTT 的「持續升高」判定依賴故障前至少 30 分鐘的同鏈路歷史；短連線鏈路歷史稀疏時判為基準不足，此時依靠現場取樣與模型推理。
 - 工具會依需要載入。若調查預算用盡後仍缺少關鍵證據，報告會保留缺口，可能無法判定根因。
 - 異常規則需要至少半天的歷史資料才開始判定；新接入的服務在此之前只有靜態告警。
-- 內建規則包的名稱與註解只有簡體中文。
+- 內建規則名稱和註解支援三種語言，在地覆寫的內容保留原文。
 - 在未關聯事件的對話裡提出的處置不會出現在該事件的複盤裡。
 - 磁碟寫滿時，`HostDiskSpaceCritical` 觸發偏晚（驗收中 10 分鐘內只觸發了 `HostDiskSpaceLow`）；調查的根因缺少檔案級明細。
 - 同一台主機上並行的技能工具呼叫會被拒絕，模型會自行重試。
@@ -316,9 +316,7 @@ Compose 站台的通用設定都在一個 `application.yaml` 裡（安裝目錄�
 
 ## 路線圖
 
-**0.1.4 發行基準**涵蓋平台與 Edge。以下列出後續工作，版本與日期尚未確定。
-
-**v0.1.5 候選版**。統一 `bin/picus`、`conf/` 和 `logs/`，支援 Linux 原生部署及 systemd。新調查的演算法候選、支持證據、反證與排除理由隨介面語言顯示。歷史記錄缺少結構化欄位時保留原文，日誌和觀測值也保留原文。內建異常規則按識別碼顯示三語名稱與註解。經現場覆寫的規則保留設定原文。
+後續工作朝以下方向推進，版本與日期待定。
 
 - **降低調查成本**。減少重複的上下文與工具結果，讓調查預算優先用於關鍵證據。
 - **補齊元件容器實測**：完成 SQL Server、Oracle、MongoDB、etcd、RocketMQ（及 Doris 准入核實）的容器變體實測並納入支援表。

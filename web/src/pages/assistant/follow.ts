@@ -175,33 +175,36 @@ export function useFramePacer(apply: (events: StreamEvent[]) => void) {
     [tick],
   );
 
-  /** Resolves once everything queued is on screen; at once when the page is hidden (no frames there). */
-  const flush = useCallback(
-    () =>
-      new Promise<void>(resolve => {
-        if (queue.current.length === 0 || document.hidden) {
-          cancelAnimationFrame(frame.current);
-          frame.current = 0;
-          const rest = queue.current.splice(0);
-          if (rest.length > 0) applyRef.current(rest);
-          resolve();
-          return;
-        }
-        drained.current = resolve;
-      }),
-    [],
-  );
-
-  /** Drops whatever is still queued (the stream belongs to a conversation the reader left). */
-  const reset = useCallback(() => {
+  // A tab can lose its next frame after flush starts. Only drain on hide while
+  // finishing a reply; a conversation change must discard the old queue.
+  const finish = useCallback((discard: boolean) => {
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     nextPreview.current = 0;
+    const rest = queue.current;
     queue.current = [];
+    if (!discard && rest.length > 0) applyRef.current(rest);
     drained.current?.();
     drained.current = null;
   }, []);
 
+  const flush = useCallback(() => new Promise<void>(resolve => {
+    if (queue.current.length === 0 || document.hidden) {
+      finish(false);
+      resolve();
+      return;
+    }
+    const onVisibility = () => { if (document.hidden) finish(false); };
+    document.addEventListener('visibilitychange', onVisibility);
+    const previous = drained.current;
+    drained.current = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      previous?.();
+      resolve();
+    };
+  }), [finish]);
+
+  const reset = useCallback(() => finish(true), [finish]);
   useEffect(() => reset, [reset]);
   return { push, flush, reset };
 }

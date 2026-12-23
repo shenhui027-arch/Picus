@@ -4,7 +4,15 @@
 
 ## [Unreleased]
 
-**v0.1.5 候选版，尚未正式发布。** 最新正式版为 [v0.1.4](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4)。候选包从源码构建，离线部署所需的第三方数据库和观测栈镜像由部署方自行打包，见[离线安装](docs/部署.md#4-离线安装)。
+## [0.1.5]
+
+[下载平台、原生包和 Edge](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5)。第三方数据库和观测栈镜像由部署方自行打包，见[离线安装](docs/部署.md#4-离线安装)。
+
+### 助手与可视化
+
+- 助手在回答时逐步呈现指标、表格、图表和拓扑。预览过渡到定稿时保留已展示的内容和交互状态，打开历史回答直接显示结果。
+- 合并同一证据的重复展示，优化指标混排、图表并排、知识复用流向和选区反馈。
+- 修复回答收尾时切到后台导致助手等待绘制帧的问题。返回前台不会重放已处理的内容。
 
 ### 部署与运维
 
@@ -295,6 +303,8 @@
 
 安装包与校验文件见 [Releases](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.0)，安装步骤见 [docs/部署.md](docs/部署.md)。
 
+[0.1.5]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5
+[0.1.4]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.4
 [0.1.3]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.3
 [0.1.2]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.2
 [0.1.1]: https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.1
