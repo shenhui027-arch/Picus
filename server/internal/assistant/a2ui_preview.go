@@ -3,6 +3,8 @@ package assistant
 import (
 	"encoding/json"
 	"io"
+	"math/bits"
+	"slices"
 	"strings"
 
 	"picus/internal/agent"
@@ -20,8 +22,15 @@ func (s *showing) preview(prefix string, steps []agent.Step) json.RawMessage {
 	if s.shown >= a2uiMaxPerReply {
 		return nil
 	}
-	parts := previewTree(prefix)
+	parts, pending := previewTree(prefix)
 	if len(parts) == 0 {
+		// A shape alone can reserve the right space before a query,
+		// input, template or media object is safe to mount. No IDs, data,
+		// URLs, tool arguments or executable controls cross this boundary.
+		if pending != "" && slices.Contains(genui.ComponentNames(), pending) {
+			frame, _ := json.Marshal(map[string]string{"pending": pending})
+			return frame
+		}
 		return nil
 	}
 	raw, err := json.Marshal(map[string]any{"components": parts})
@@ -39,7 +48,7 @@ func (s *showing) preview(prefix string, steps []agent.Step) json.RawMessage {
 			"components": args.Components,
 			"presentation": uiPresentation{
 				Version: genui.PresentationVersion, Snapshots: map[string]uiSnapshot{},
-				uiBindings: uiBindings{Bindings: args.bound.Bindings}, Rankings: args.rankings,
+				uiBindings: uiBindings{Bindings: args.bound.Bindings, Operations: args.bound.Operations}, Rankings: args.rankings,
 			},
 		})
 		if err != nil || len(raw) > a2uiMaxBytes {
@@ -51,11 +60,11 @@ func (s *showing) preview(prefix string, steps []agent.Step) json.RawMessage {
 
 // Decode the components array with the JSON decoder, including when a token
 // boundary falls inside a quoted brace, an escaped string or a nested table.
-func previewTree(prefix string) []map[string]any {
+func previewTree(prefix string) ([]map[string]any, string) {
 	dec := json.NewDecoder(strings.NewReader(prefix))
 	dec.UseNumber()
 	if tok, _ := dec.Token(); tok != json.Delim('{') {
-		return nil
+		return nil, ""
 	}
 	for {
 		key, _ := dec.Token()
@@ -63,31 +72,40 @@ func previewTree(prefix string) []map[string]any {
 			break
 		}
 		if (key != "panel_id" && key != "data") || dec.Decode(new(json.RawMessage)) != nil {
-			return nil
+			return nil, ""
 		}
 	}
 	if tok, _ := dec.Token(); tok != json.Delim('[') {
-		return nil
+		return nil, ""
 	}
 	nodes := map[string]map[string]any{}
+	var pending string
 	for dec.More() {
 		// A chunk can end on the object boundary or its separator. There
 		// is then no next value to decode, even on a still-open array.
-		if rest := strings.TrimSpace(prefix[dec.InputOffset():]); rest == "" || rest == "," {
+		rest := strings.TrimSpace(prefix[dec.InputOffset():])
+		if rest == "" || rest == "," {
 			break
 		}
 		var c map[string]any
-		if err := dec.Decode(&c); err != nil {
+		err := dec.Decode(&c)
+		if err != nil {
 			if err != io.ErrUnexpectedEOF && err != io.EOF {
-				return nil
+				return nil, ""
 			}
-			break // the unfinished tail will be retried on the next chunk
+			c, pending = partialRows(strings.TrimPrefix(rest, ","))
+			if c == nil {
+				break
+			}
 		}
 		id, _ := c["id"].(string)
 		if id == "" || nodes[id] != nil || len(nodes) >= genui.MaxComponents {
-			return nil
+			return nil, ""
 		}
 		nodes[id] = c
+		if err != nil {
+			break
+		}
 	}
 	// The original child order wins even when the declarations arrive out of
 	// order. Network-backed content, templates and controls wait for commit.
@@ -107,9 +125,13 @@ func previewTree(prefix string) []map[string]any {
 		}
 		name, _ := c["component"].(string)
 		switch name {
-		case "Column", "Row", "Grid", "Section", "List", "Card", "Summary",
+		case "Column", "Row", "Grid", "Section", "List", "Card", "Summary", "Tabs",
 			"Text", "Badge", "Callout", "Stat", "KeyValue", "BarList", "Sparkline",
-			"Chart", "Table", "CodeBlock", "Steps", "Timeline", "Diagram", "Divider", "Icon":
+			"Chart", "Table", "CodeBlock", "Steps", "Timeline", "Diagram", "Divider", "Icon", "OpsView":
+		case "Topology":
+			if c["nodes"] == nil || c["edges"] == nil {
+				return false
+			}
 		default:
 			return false
 		}
@@ -121,6 +143,23 @@ func previewTree(prefix string) []map[string]any {
 		// Keep parent-first order even if declarations arrived out of order.
 		start := len(parts)
 		parts = append(parts, c)
+		if name == "Tabs" {
+			tabs, _ := c["tabs"].([]any)
+			var ready []any
+			for _, entry := range tabs {
+				tab, _ := entry.(map[string]any)
+				child, _ := tab["child"].(string)
+				if child == "" || !visit(child) {
+					break
+				}
+				ready = append(ready, entry)
+			}
+			if len(ready) == 0 {
+				parts = parts[:start]
+				return false
+			}
+			c["tabs"] = ready
+		}
 		if name == "Card" {
 			child, _ := c["child"].(string)
 			if !visit(child) {
@@ -136,9 +175,13 @@ func previewTree(prefix string) []map[string]any {
 					invalid = true
 					return false
 				}
-				if visit(child) {
-					ready = append(ready, child)
+				// Never insert a newly checked control or live query before
+				// content already on screen. Unresolved children reserve their
+				// place in the reading order until they can be admitted.
+				if !visit(child) {
+					break
 				}
+				ready = append(ready, child)
 			}
 			if len(ready) > 0 {
 				c["children"] = ready
@@ -154,8 +197,74 @@ func previewTree(prefix string) []map[string]any {
 		}
 		return true
 	}
-	if !visit("root") || invalid {
-		return nil
+	ready := visit("root")
+	if invalid {
+		return nil, ""
 	}
-	return parts
+	if !ready {
+		if root := nodes["root"]; root != nil {
+			pending, _ = root["component"].(string)
+		}
+		return nil, pending
+	}
+	return parts, ""
+}
+
+// An open object may expose whole, independently meaningful records. Never
+// repair JSON by appending delimiters: a truncated number, escaped string or
+// half row must not become a measurement. Plots need their complete domain.
+func partialRows(tail string) (map[string]any, string) {
+	dec := json.NewDecoder(strings.NewReader(tail))
+	dec.UseNumber()
+	if tok, _ := dec.Token(); tok != json.Delim('{') {
+		return nil, ""
+	}
+	c := map[string]any{}
+	for dec.More() {
+		k, err := dec.Token()
+		key, ok := k.(string)
+		if err != nil || !ok {
+			break
+		}
+		name, _ := c["component"].(string)
+		if (key == "rows" && name == "Table") ||
+			(key == "items" && (name == "KeyValue" || name == "Steps" || name == "Timeline")) {
+			if tok, _ := dec.Token(); tok != json.Delim('[') {
+				break
+			}
+			var rows []any
+			for dec.More() {
+				var record any
+				if dec.Decode(&record) != nil {
+					break
+				}
+				switch record.(type) {
+				case []any, map[string]any:
+					rows = append(rows, record)
+				default:
+					return nil, ""
+				}
+			}
+			// Bound cumulative snapshots on large answers. The complete
+			// node always replaces the preview, including its last batch.
+			if n := len(rows); n > 0 && c["id"] != nil {
+				if n > 4 {
+					rows = rows[:1<<(bits.Len(uint(n))-1)]
+				}
+				c[key] = rows
+				return c, ""
+			}
+			break
+		}
+		var v any
+		if dec.Decode(&v) != nil {
+			break
+		}
+		c[key] = v
+	}
+	if c["id"] == "root" {
+		name, _ := c["component"].(string)
+		return nil, name
+	}
+	return nil, ""
 }

@@ -1,10 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { figureTarget } from '../../genui/figureTarget';
 import type { useFigureSelection } from '../../genui/useFigureSelection';
 import { Tooltip } from '../../ui/Tooltip';
 import { estimateTextWidth } from '../../pages/topology/map/visual';
 import { layoutLayered, type LayeredResult } from '../../pages/topology/map/layoutLayered';
+import { motionMs } from '../../pages/topology/motion';
+import './graph.css';
 
 /**
  * A node-and-arrow picture for an interface: the live topology and the drawn diagram both use it.
@@ -61,6 +63,21 @@ function GraphLabel({ text, ...props }: ComponentPropsWithoutRef<'div'> & { text
 const nodeW = 156;
 const nodeH = 46;
 const pad = 8;
+
+// One wave per hop. A wide fan-out should take no longer than a small one.
+function drawDelay(level: number, index: number) {
+  const wave = Math.min(level, 3) * 1.9 + Math.min(index, 6) * 0.12;
+  return { '--draw-delay': `calc(var(--motion-slow) * ${wave})` } as CSSProperties;
+}
+
+// A separate full-canvas mask for every edge is expensive on a tall graph.
+function routeBounds(points: { x: number; y: number }[]) {
+  const xs = points.map(p => p.x);
+  const ys = points.map(p => p.y);
+  const x = Math.min(...xs) - pad;
+  const y = Math.min(...ys) - pad;
+  return { x, y, width: Math.max(...xs) + pad - x, height: Math.max(...ys) + pad - y };
+}
 
 const statusStroke: Record<GraphStatus, string> = {
   ok: 'var(--color-line-strong)',
@@ -166,8 +183,9 @@ const tierLabel = 76;
  * bottom, drawn as a band with its name, and links run between the rows; otherwise ranks follow the
  * links from left to right (or top to bottom).
  */
-export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelection, edgeSelection }: {
+export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, nodeSelection, edgeSelection }: {
   nodes: GraphNode[]; links: GraphLink[]; direction?: 'LR' | 'TB'; tiers?: string[];
+  hops?: ReadonlyMap<string, number>;
   nodeSelection?: ReturnType<typeof useFigureSelection>;
   edgeSelection?: ReturnType<typeof useFigureSelection>;
 }) {
@@ -177,14 +195,36 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
   const active = hovered ?? focused;
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
-  useEffect(() => {
+  const [drawing, setDrawing] = useState<'ready' | 'playing'>();
+  useLayoutEffect(() => {
+    const host = frame.current!;
+    // Resolve orientation before the first paint, not midway through a stroke.
+    setAvailable(host.clientWidth);
     const observer = new ResizeObserver(([entry]) => setAvailable(entry.contentRect.width));
-    observer.observe(frame.current!);
-    return () => observer.disconnect();
+    observer.observe(host);
+    // Measure once per mounted picture. Hover, selection, refetch and the
+    // transition to a saved reply must not start a second drawing.
+    const duration = motionMs('slow');
+    let raf = 0;
+    let timer: number | undefined;
+    if (duration && host.closest('[data-ui-stream]')) {
+      // A cold module load can consume a whole frame. Give layout and scroll
+      // anchoring one paint to settle before starting the animation clock.
+      setDrawing('ready');
+      raf = requestAnimationFrame(() => {
+        raf = requestAnimationFrame(() => {
+          setDrawing('playing');
+          timer = window.setTimeout(() => setDrawing(undefined), 10 * duration);
+        });
+      });
+    }
+    return () => { observer.disconnect(); cancelAnimationFrame(raf); window.clearTimeout(timer); };
   }, []);
   const labelled = links.some(l => l.label);
+  const ranks = useMemo(() => tiers ? new Map(nodes.map(n => [n.key, Math.max(0, tiers.indexOf(n.group ?? ''))]))
+    : graphRanks(nodes.map(n => n.key), links), [nodes, links, tiers]);
+  const levels = hops?.size ? hops : ranks;
   const layout = useMemo(() => {
-    const ranks = tiers ? new Map(nodes.map(n => [n.key, Math.max(0, tiers.indexOf(n.group ?? ''))])) : graphRanks(nodes.map(n => n.key), links);
     // Prefer the requested direction. Turn long paths downwards when this leaves more nodes in view.
     const singleColumn = !tiers && new Set(ranks.values()).size === nodes.length;
     const columnWidth = Math.max(nodeW, Math.min(320, available - pad * 2));
@@ -209,7 +249,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
     if (!available || across.width + pad * 2 <= available) return across;
     const down = draw('TB');
     return down.width < across.width ? down : across;
-  }, [nodes, links, direction, tiers, labelled, available]);
+  }, [nodes, links, direction, tiers, labelled, available, ranks]);
 
   // A tier's band spans the picture's width around its row of cards.
   const bands = useMemo(() => {
@@ -243,7 +283,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
   return (
     <div ref={frame} className="overflow-x-auto overscroll-x-contain">
       {/* Keep text at its intended size even inside a narrow reply. */}
-      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="picus-a2ui-graph mx-auto block max-w-none" role="group">
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="picus-a2ui-graph mx-auto block max-w-none" data-drawing={drawing} role="group">
         <defs>
           <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
             <path d="M0,0.5 L7,4 L0,7.5 Z" fill="context-stroke" />
@@ -260,14 +300,18 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
         <g transform={`translate(${pad + shift} ${top})`}>
           {links.map((link, index) => {
             const route = layout.routes.get(`${layoutKey(link.from)}>${layoutKey(link.to)}`);
-            if (!route) return null;
+            if (!route?.path) return null;
             const status = link.status ?? 'ok';
             const adjacent = active === link.from || active === link.to;
             const stroke = adjacent && (status === 'ok' || status === 'unknown') ? 'var(--color-selection-ink)' : linkStroke[status] ?? linkStroke.unknown;
             const caption = captions[index];
             const flowing = Boolean(link.flowing) && !link.dashed;
+            const from = levels.get(link.from) ?? 0;
+            const to = levels.get(link.to) ?? 0;
+            const mask = drawing ? `url(#${marker}-edge-${index})` : undefined;
             return (
               <g key={index} {...(edgeSelection && figureTarget(edgeSelection, index))}
+                style={drawing ? drawDelay(Math.min(from, to), index) : undefined}
                 aria-label={edgeSelection?.enabled ? [link.from, link.to, link.label].filter(Boolean).join(' → ') : undefined}
                 opacity={active && !adjacent && !edgeSelection?.indices.includes(index) ? 0.45 : 1}>
                 <path
@@ -278,7 +322,16 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
                   strokeWidth={adjacent ? 2.2 : status === 'bad' ? 1.8 : 1.5}
                   strokeDasharray={link.dashed ? '5 4' : undefined}
                   markerEnd={`url(#${marker})`}
+                  mask={mask}
                 />
+                {/* Reveal the measured route itself. The mask can open in
+                    either direction without reversing traffic or its arrow. */}
+                {drawing && (
+                  <mask id={`${marker}-edge-${index}`} maskUnits="userSpaceOnUse" {...routeBounds(route.points)} style={{ maskType: 'alpha' }}>
+                    <path d={route.path} fill="none" stroke="currentColor" strokeWidth={12} pathLength={1}
+                      strokeLinecap="round" strokeDasharray={1} data-incoming={from > to || undefined} />
+                  </mask>
+                )}
                 {edgeSelection?.enabled && !(link.label && !caption) && <path d={route.path} fill="none" stroke="transparent" strokeWidth={12} />}
                 {link.label && !caption && (
                   <Tooltip content={link.label}>
@@ -288,7 +341,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
                 )}
                 {/* Measured traffic: small beads drifting along the solid line toward the callee. */}
                 {flowing && (
-                  <path d={route.path} fill="none" stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeDasharray="0.1 14" className="picus-a2ui-flow" />
+                  <path d={route.path} mask={mask} fill="none" stroke={stroke} strokeWidth={2.4} strokeLinecap="round" strokeDasharray="0.1 14" className="picus-a2ui-flow" />
                 )}
                 {link.label && caption && (
                   <foreignObject x={caption.x} y={caption.y} width={caption.w} height={caption.h} className="overflow-visible">
@@ -307,7 +360,8 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
             if (!box) return null;
             const status = node.status ?? 'unknown';
             return (
-              <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}>
+              <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}
+                style={drawing ? drawDelay(levels.get(node.key) ?? 0, node.focus ? 0 : index) : undefined}>
                 <GraphLabel
                   {...(nodeSelection && figureTarget(nodeSelection, index))}
                   text={node.sub ? `${node.label} · ${node.sub}` : node.label}

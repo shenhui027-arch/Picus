@@ -1,3 +1,4 @@
+import { drawRecord } from './drawing';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChartMark } from '../../packages/ui/src/chartSelection';
@@ -38,6 +39,12 @@ export function OperationFigure({ op, title, frame, row, action, componentId, ti
   const order = operationOrder(op, filter);
   const label = caption + ' · ' + op.ref;
   const targets = useFigureRows(componentId ?? '', label, 'items', order);
+  const positions = new Map(order.map((index, position) => [index, position]));
+  const item = (index: number) => {
+    const target: Target | undefined = (row ?? targets.row)(index);
+    const entrance = drawRecord(positions.get(index) ?? 0);
+    return { ...target, ...entrance, style: { ...target?.style, ...entrance.style } };
+  };
   const results = (
     <>
       {op.kind === 'logs' && <div className="mb-2 flex items-center gap-2">
@@ -46,7 +53,7 @@ export function OperationFigure({ op, title, frame, row, action, componentId, ti
         <output className="shrink-0 text-muted">{order.length} / {op.items.length}</output>
       </div>}
       <div className="picus-op-scroll">
-        {order.length ? <Body op={op} order={order} row={row ?? targets.row} timezone={timezone} />
+        {order.length ? <Body op={op} order={order} row={item} timezone={timezone} />
           : <div role="status" className="py-3 text-muted">{t('a2ui.ops.noMatches')}</div>}
       </div>
     </>

@@ -1,3 +1,4 @@
+import { drawRecord } from './drawing';
 import { Info } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -26,13 +27,13 @@ export function StatView(props: {
   const { reading, suffix } = statReading(display(props.value), props.unit);
   const tile = (
     <div data-tile tabIndex={hint ? 0 : undefined} {...figureTarget(choice)}
-      className="flex min-w-[min(7.5rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_8rem] flex-col gap-1 picus-a2ui-card px-3 py-2.5 focus-visible:-outline-offset-2">
+      className="flex min-w-[min(7.5rem,100%)] flex-none flex-col gap-1 picus-a2ui-card px-3 py-2.5 focus-visible:-outline-offset-2">
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
         {props.tone && props.tone !== 'neutral' && <span className={`size-1.5 shrink-0 rounded-full ${toneDot[props.tone]}`} aria-hidden />}
         <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
         {hint && <Info size={13} aria-hidden className="ml-auto shrink-0 text-dim" />}
       </span>
-      <span className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
+      <span data-draw-value className="text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg [overflow-wrap:anywhere]">
         {reading}
         {suffix && <span className="ml-1 text-[13px] font-normal tracking-normal text-muted">{suffix}</span>}
       </span>
@@ -54,7 +55,7 @@ export function KeyValueView(props: {
   return (
     <dl {...target.frame} className="m-0 grid grid-cols-[fit-content(65%)_minmax(0,1fr)] gap-x-4 divide-y divide-line picus-a2ui-card px-3 text-[13px] leading-5 [overflow-wrap:anywhere]">
       {props.items.map((item, index) => (
-        <div key={index} {...target.row(index)} data-linked={linked.has(index) || undefined}
+        <div key={index} {...drawRecord(index)} {...target.row(index)} data-linked={linked.has(index) || undefined}
           className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 col-span-full grid grid-cols-subgrid items-baseline py-2">
           <dt className="text-muted">{item.label}</dt>
           <dd className="m-0 text-fg tabular-nums">{formatPercentLiteral(display(item.value)) || '—'}</dd>

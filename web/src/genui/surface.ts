@@ -153,9 +153,8 @@ function layoutSurface(args: UiArgs, originals: Map<string, string>, evidence?: 
     const plain = Object.keys(node).every(key => ['id', 'component', 'children', 'weight'].includes(key));
     // A Column may start with one sentence and later acquire a chart or
     // table. Keep its renderer stable as the remaining children arrive.
-    if (plain && !template && (type === 'Column' ||
-      (type === 'Row' && (plots || full || children.includes('compact'))))) {
-      const columns = children.every(child => child === 'flow') ? 1
+    if (plain && !template && (type === 'Column' || type === 'Row')) {
+      const columns = children.every(child => child === 'flow') ? (type === 'Row' ? Math.min(4, Math.max(2, children.length)) : 1)
         : plots || full || hasFlow ? 2 : Math.min(4, Math.max(1, children.length));
       components[i] = { ...node, component: 'Grid', columns };
     }

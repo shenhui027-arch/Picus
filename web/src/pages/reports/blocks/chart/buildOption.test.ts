@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { readChartTheme } from '../../../../ui/chart/theme';
+import { chartReveal } from '../../../../ui/chart/echartsCore';
 import { formatMetricValue, formatRelativePercent, formatScaledValue, formatSignedDelta, pickScale } from '../../format';
 import type { ChartBlockData, ChartKind } from '../../types';
 import { compileChartOption, insertGapNulls, type ChartBlockDataExt } from '../../../../ui/chart/buildOption';
@@ -471,6 +472,12 @@ it('replaces gauge with bullet bar and 2-4 slice pie/donut with 100% proportiona
       { type: 'bar', stack: 'share', itemStyle: { color: rt.colors.bad, borderRadius: 0 } },
     ],
   });
+  expect(chartReveal(bullet!.option)).toBe('horizontal');
+  expect(chartReveal(propBar!.option)).toBe('horizontal');
+  const single = compileChartOption({ kind: 'pie', slices: [{ label: 'API', value: 5 }] }, rt, opts);
+  expect(chartReveal(single!.option)).toBe('radial');
+  const vertical = compileChartOption({ kind: 'bar', categories: [{ label: 'API', value: 5 }] }, rt, opts);
+  expect(chartReveal(vertical!.option)).toBe('vertical');
 });
 
 it('formats numbers according to §3.7 rules including Unicode minus and 0.00%', () => {

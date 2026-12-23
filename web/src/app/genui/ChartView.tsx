@@ -1,3 +1,4 @@
+import { drawRecord } from '../../genui/drawing';
 import type { ChartItem, ChartProps } from '../../genui/host';
 import { ChartLine, ChartPie, MousePointer2, Table } from 'lucide-react';
 import { Suspense, useState } from 'react';
@@ -134,7 +135,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
             <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_fit-content(35%)_auto] gap-x-2 @min-[30rem]:gap-x-4 overflow-y-auto text-[13px] tabular-nums">
               {segments.map(({ label, value, color }, index) => (
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
-                  <li tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
+                  <li {...drawRecord(index)} tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
                     data-figure-row={pick.enabled || undefined} data-figure-picked={pick.indices.includes(index) || undefined}
                     onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
                     onContextMenu={e => {
@@ -233,9 +234,9 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
     pick.setIndices(next);
   }
   return (
-    <figure data-picked={pick.active || undefined} data-figure-picked={pick.whole || undefined}
+    <figure data-draw-chart={props.kind} data-picked={pick.active || undefined} data-figure-picked={pick.whole || undefined}
       onContextMenu={e => { if (!e.defaultPrevented && e.altKey && pick.active) { e.preventDefault(); pick.clear(); } }}
-      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 motion-base transition-colors data-picked:border-selection-ink/50">
+      className="m-0 flex min-w-[min(16rem,100%)] flex-none flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 motion-base transition-colors data-picked:border-selection-ink/50">
       {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} linked={linked.rows} table={table} setTable={setTable} /> : (
         <>
           {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">

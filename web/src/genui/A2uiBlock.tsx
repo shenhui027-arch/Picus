@@ -13,6 +13,8 @@ import { EvidenceContext, FailureContext, RankingWarnings } from './evidence';
 import { LinkedFigures } from './linked';
 import { groupReadings, readPanel, type Reading } from './reading';
 import { ReadingGroup } from './layout';
+import { FlowRow } from './FlowRow';
+import { SequenceContext, useEntranceQueue } from './flowSequence';
 import { A2uiReplyContext, LayoutContext, PanelViewContext, useA2uiReply, type PanelViews } from './context';
 import { TextMarkdown } from './markdown';
 import { actionMessage, componentNames, modalTriggers, surfaceMessages, uiArgs, type UiArgs } from './format';
@@ -34,17 +36,14 @@ const BasicBlock = lazy(async () => {
 });
 
 export default function A2uiBlock({ steps, ...props }: Omit<BlockProps, 'views'>) {
-  const { viewId, messageId = viewId } = useA2uiReply();
-  // A mixed reply may load the basic catalog midway through streaming.
+  const { viewId, messageId = viewId, streamed } = useA2uiReply();
   const views = useMemo(() => ({ current: new Map<string, Map<string, unknown>>() }), [messageId]);
-  // A preview can still gain a basic component. Load once so that a late
-  // Button or Row never swaps out the renderer halfway through the reply.
-  const mixed = useRef(false);
-  const own = !mixed.current && !props.preview && steps.every(step => {
+  // Even a fully checked first call can be followed by a mixed panel. Keep
+  // the same renderer from the first live frame through the stored reply.
+  const own = !streamed && !props.preview && steps.every(step => {
     const args = uiArgs(step.arguments);
     return !args || componentNames(args).every(name => assistantCatalog.components.has(name));
   });
-  useLayoutEffect(() => { mixed.current = !own; }, [own]);
   return own
     ? <Panels key={messageId} steps={steps} views={views} {...props} catalog={assistantCatalog} />
     : <BasicBlock key={messageId} steps={steps} views={views} {...props} />;
@@ -53,6 +52,7 @@ export default function A2uiBlock({ steps, ...props }: Omit<BlockProps, 'views'>
 function Panels({ steps, views, catalog, compose, failed, preview }: BlockProps & { catalog: typeof assistantCatalog }) {
   const { t } = useTranslation('assistant');
   const reply = useA2uiReply();
+  const sequence = useEntranceQueue(reply.streamed);
   const { selections, messageId, onSelect } = reply;
   const panels = useMemo(() => projectPanels(steps, catalog), [steps, catalog]);
   useLayoutEffect(() => {
@@ -90,8 +90,10 @@ function Panels({ steps, views, catalog, compose, failed, preview }: BlockProps 
       key: ids[g.main],
       refs: plan[g.main]?.refs ?? [],
       content: (
-        <div key={g.main} data-panel-group="" data-ui-preview={drawing ? '' : undefined} className="flex min-w-0 flex-col gap-2">
-          <ReadingGroup group={g} kids={kids} ids={ids} shared={!!plan[g.main]?.whole?.note} />
+        <div key={g.main} data-panel-group="" data-ui-stream={sequence ? '' : undefined}
+          data-ui-instant={reply.streamed && !sequence ? '' : undefined}
+          data-ui-preview={drawing ? '' : undefined} className="flex min-w-0 flex-col gap-2">
+          <FlowRow inline kids={[<ReadingGroup key="panel" group={g} kids={kids} ids={ids} shared={!!plan[g.main]?.whole?.note} />]} />
           {drawing && <span role="status" className="text-xs text-dim">{t('a2ui.preview')}</span>}
           {slot && failed?.has(slot) && <span role="status" className="text-xs text-warn">{t('a2ui.updateFailed')}</span>}
         </div>
@@ -100,7 +102,9 @@ function Panels({ steps, views, catalog, compose, failed, preview }: BlockProps 
   });
   return (
     <LinkedFigures panels={panels}>
-      {compose ? compose(slots) : <div className="flex min-w-0 flex-col gap-3">{slots.map(s => s.content)}</div>}
+      <SequenceContext.Provider value={sequence}>
+        {compose ? compose(slots) : <div className="flex min-w-0 flex-col gap-3">{slots.map(s => s.content)}</div>}
+      </SequenceContext.Provider>
       {preview && !pending && <A2uiPlaceholder />}
     </LinkedFigures>
   );

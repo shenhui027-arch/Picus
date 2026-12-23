@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
+import { createContext, Suspense, useContext, type ComponentType, type ReactNode } from 'react';
 import type { chartRanges, Snapshot } from './evidence';
 
 import capabilities from './components.json';
@@ -92,6 +92,7 @@ export function hostView<K extends keyof SurfaceViews>(name: K) {
   return function HostView(props: React.ComponentProps<SurfaceViews[K]> & React.Attributes) {
     const View = useContext(SurfaceHost)?.[name] as ComponentType<typeof props> | undefined;
     if (!View) throw new Error('Missing surface adapter: ' + name);
-    return <View {...props} />;
+    // A late adapter must never suspend the already visible surface above it.
+    return <Suspense fallback={<div aria-busy className="min-h-24 rounded-xl bg-bg/45" />}><View {...props} /></Suspense>;
   };
 }

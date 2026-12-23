@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { bindRangeGesture } from '../rangeGesture';
 import { Button } from '../Button';
 import { ChartSkeleton, type ChartSkeletonVariant } from './ChartSkeleton';
-import { loadECharts, visualMapFlags, type EChartsCoreOption, type EChartsType } from './echartsCore';
+import { chartReveal, loadECharts, visualMapFlags, type EChartsCoreOption, type EChartsType } from './echartsCore';
 import { prefersReducedMotion, readMotionDurations } from './theme';
 import { scatterBox } from './scatterBox';
 
@@ -496,6 +496,8 @@ export function EChart({
       )}
       <div
         ref={hostRef}
+        data-chart-status={status}
+          data-chart-reveal={status === 'ready' ? chartReveal(option) : undefined}
         className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'}
         role="img"
         aria-label={ariaLabel}

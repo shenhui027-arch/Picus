@@ -370,20 +370,25 @@ function placePanels(panels: AnswerPanel[]) {
       }
     }
     for (const index of pending) result.push(slot(index));
-    tree.children = result;
+    tree.children = [{ type: 'element', tagName: 'div', properties: { dataAnswerFlow: true }, children: result }];
   };
 }
 
 const AnswerSlots = createContext<AnswerPanel[]>([]);
 
-function PanelSlot({ index }: { index: unknown }) {
+// Resolve placeholders as keyed siblings of the prose. A citation can then
+// move a panel without replacing its SVG, open table or running animation.
+function AnswerFlow({ children }: { children: ReactNode }) {
   const slots = useContext(AnswerSlots);
-  return typeof index === 'number' ? slots[index]?.content : null;
+  return Children.toArray(children).map(child => {
+    const index = isValidElement<{ node?: HastNode }>(child) && child.props.node?.properties?.dataAnswerSlot;
+    return typeof index === 'number' ? slots[index]?.content : child;
+  });
 }
 
 const assistantComponents: Components = {
-  div: ({ node, children }) => node?.properties?.dataAnswerSlot !== undefined
-    ? <PanelSlot index={node.properties.dataAnswerSlot} /> : <div>{children}</div>,
+  div: ({ node, children }) => node?.properties?.dataAnswerFlow
+    ? <AnswerFlow>{children}</AnswerFlow> : <div>{children}</div>,
   h1: ({ node: _node, ...props }) => <h2 {...props} className="mt-1 scroll-mt-2 text-base font-semibold leading-6 text-fg" />,
   h2: ({ node: _node, ...props }) => <h3 {...props} className="mt-1 scroll-mt-2 text-[15px] font-semibold leading-6 text-fg" />,
   h3: ({ node: _node, ...props }) => <h4 {...props} className="scroll-mt-2 text-sm font-semibold leading-[22px] text-fg" />,
@@ -464,7 +469,7 @@ export function MarkdownBlocks({ body, panels }: { body: string; panels?: Answer
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {mainBody ? <MarkdownContent body={mainBody} panels={panels} /> : panels?.map(p => p.content)}
+      {(mainBody || !!panels?.length) && <MarkdownContent body={mainBody} panels={panels} />}
       {unconfirmed && (
         <div className="rounded-xl border border-warn/30 bg-warn-soft/35">
           <button

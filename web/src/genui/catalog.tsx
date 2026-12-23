@@ -1,6 +1,6 @@
 import { createComponentImplementation, type ReactCatalogComponent } from '@a2ui/react';
 import { Catalog } from '@a2ui/web_core';
-import { BASIC_FUNCTIONS } from '@a2ui/web_core/catalogs/basic/v1';
+import { BASIC_FUNCTIONS, ColumnApi, ListApi, RowApi } from '@a2ui/web_core/catalogs/basic/v1';
 import { CommonSchemas } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
 import { Badge as UiBadge, type Tone as UiTone } from '../ui/Badge';
@@ -11,6 +11,7 @@ import { useFigureSelection } from './useFigureSelection';
 import { OperationView } from './OperationView';
 import { operationKinds } from './OperationFigure';
 import { TableView } from './TableView';
+import { FlowRow } from './FlowRow';
 import { chartRanges, EvidenceContext, SnapshotSlot, SourceNote } from './evidence';
 import { chartKinds, hostView } from './host';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
@@ -107,7 +108,7 @@ const BadgeApi = {
 
 const Badge = createComponentImplementation(BadgeApi, ({ props, context }) => {
   const choice = useFigureSelection(referenceId(context), props.text);
-  return <UiBadge {...figureTarget(choice)} className="self-start justify-self-start" tone={uiTone(props.tone)}>{props.text}</UiBadge>;
+  return <UiBadge data-draw-note {...figureTarget(choice)} className="self-start justify-self-start" tone={uiTone(props.tone)}>{props.text}</UiBadge>;
 });
 
 const KeyValueApi = {
@@ -130,7 +131,7 @@ const IconApi = {
   schema: z.object({ name: z.union([z.string(), z.object({ svgPath: z.string() })]) }),
 };
 
-const Icon = createComponentImplementation(IconApi, ({ props }) => <IconView name={props.name} />);
+const Icon = createComponentImplementation(IconApi, ({ props }) => <span data-draw-note className="inline-flex"><IconView name={props.name} /></span>);
 
 const range = z.enum(Object.keys(chartRanges) as [keyof typeof chartRanges, ...(keyof typeof chartRanges)[]]).optional();
 const xy = z.union([z.string(), z.number()]);
@@ -139,6 +140,26 @@ const xy = z.union([z.string(), z.number()]);
 type Kid = string | { id: string; basePath?: string };
 const drawKids = (kids: unknown, buildChild: (id: string, basePath?: string) => ReactNode): ReactNode[] =>
   (Array.isArray(kids) ? (kids as Kid[]) : []).map(kid => (typeof kid === 'string' ? buildChild(kid) : buildChild(kid.id, kid.basePath)));
+
+// Keep the SDK's schemas, child resolution and per-instance data paths.
+// Explicitly aligned containers and expanded templates need the same turns
+// as the automatic grid, even when they arrive in a single update.
+function lane(api: typeof RowApi | typeof ColumnApi | typeof ListApi) {
+  return createComponentImplementation(api, ({ props, context, buildChild }) => {
+    const entries = Array.isArray(props.children) ? props.children as Kid[] : [];
+    const weights = entries.map(kid => {
+      const id = typeof kid === 'string' ? kid : kid.id;
+      const weight = context.surfaceComponents.get(id)?.properties.weight;
+      return typeof weight === 'number' ? weight : undefined;
+    });
+    const list = api.name === 'List';
+    const horizontal = api.name === 'Row' || ('direction' in props && props.direction === 'horizontal');
+    const justify = 'justify' in props ? props.justify : undefined;
+    return <FlowRow className="picus-a2ui-lane" role={list ? 'list' : undefined}
+      data-horizontal={horizontal || undefined} weights={weights} kids={drawKids(entries, buildChild)}
+      style={{ alignItems: props.align, justifyContent: justify?.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) }} />;
+  });
+}
 
 const ChartApi = {
   name: 'Chart',
@@ -325,6 +346,7 @@ const OpsView = createComponentImplementation({
 }, ({ props, context }) => <OperationView {...props} componentId={referenceId(context)} />);
 
 const own: ReactCatalogComponent[] = [
+  lane(ColumnApi), lane(RowApi), lane(ListApi),
   Text, Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard, OpsView,
 ];
 const functions = BASIC_FUNCTIONS.filter(f => f.name !== 'openUrl');

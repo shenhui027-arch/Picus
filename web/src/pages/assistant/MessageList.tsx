@@ -282,11 +282,12 @@ const AssistantMessage = memo(function AssistantMessage({ message: original, tim
     return { ...original, content, steps };
   }, [original]);
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
+  const [streamed] = useState(live);
   const ui = useMemo<A2uiReply>(() => {
-    const reply = { viewId: message.id, onAction: historical || live ? undefined : onUiAction, timezone, historical };
+    const reply = { viewId: message.id, streamed, onAction: historical || live ? undefined : onUiAction, timezone, historical };
     if (!onSelect || !message.steps?.some(step => Number.isSafeInteger(step.id) && step.id > 0 && isShowUi(step))) return reply;
     return { ...reply, messageId: message.id, selections, onSelect };
-  }, [onUiAction, timezone, historical, live, onSelect, message, selections]);
+  }, [onUiAction, timezone, historical, live, streamed, onSelect, message, selections]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);

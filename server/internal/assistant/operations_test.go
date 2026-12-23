@@ -12,6 +12,10 @@ import (
 func TestOperationSelectionFromArchivedRows(t *testing.T) {
 	raw := json.RawMessage(`{"components":[{"component":"OpsView","id":"root","source":"E3","kind":"trace"}]}`)
 	step := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_trace", Ref: "E3", FullResult: `{"trace_id":"0123456789abcdef","spans":[{"service":"gateway","duration_ms":1},{"service":"checkout","duration_ms":2.002}]}`}
+	preview := string((&showing{}).preview(string(raw), []agent.Step{step}))
+	if !strings.Contains(preview, `"operations"`) || !strings.Contains(preview, "checkout") || strings.Contains(preview, "source_datasets") || (&showing{}).preview(string(raw), nil) != nil {
+		t.Fatalf("invalid operation preview: %s", preview)
+	}
 	res, err := (&showing{}).tool().RunWithSteps(t.Context(), auth.User{}, raw, []agent.Step{step})
 	if err != nil {
 		t.Fatal(err)

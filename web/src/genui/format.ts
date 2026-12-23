@@ -31,6 +31,17 @@ export interface UiArgs {
   presentation?: { version: 1; snapshots: Json; operations?: Json; bindings?: Json; failures?: Record<string, SnapshotFailure>; service_rankings?: Json; ranking_conflicts?: string[]; scope_conflicts?: string[] };
 }
 
+// A pending shape is ephemeral. Never interpret it as a checked argument,
+// or pass any of its other fields to the renderer.
+export type UiPreview = UiArgs | { pending: string; components?: never };
+
+export function readPreview(value: unknown): UiPreview | null {
+  if (isObject(value) && typeof value.pending === 'string' && capabilities.components.includes(value.pending)) {
+    return { pending: value.pending };
+  }
+  return uiArgs(value);
+}
+
 /** The arguments of a show_ui step, or null when they are not an interface. */
 export function uiArgs(value: unknown): UiArgs | null {
   if (!isObject(value) || !Array.isArray(value.components) || value.components.length === 0) return null;

@@ -93,7 +93,8 @@ export function Matrix({ op, order, row }: Rows) {
     </div>
     {order.map(i => {
       const r = op.items[i], state = stateOf(r);
-      return <div key={i} className="picus-op-row picus-op-grid picus-op-matrix" style={style} {...row(i)}>
+      const target = row(i);
+      return <div key={i} className="picus-op-row picus-op-grid picus-op-matrix" {...target} style={{ ...style, ...target?.style }}>
         <div><strong>{nameOf(r, i)}</strong><div className="text-muted">{scope(r)}</div></div>
         {columns.map((c, j) => {
           const n = value(r, c.key), scale = byColumn[j](r);

@@ -2,6 +2,15 @@ import type { EChartsCoreOption } from 'echarts/core';
 
 export type { EChartsCoreOption, EChartsType } from 'echarts/core';
 
+// The compiler can turn a gauge or a few pie slices into horizontal
+// bars. Reveal the finished geometry along its own axis.
+export function chartReveal(option: EChartsCoreOption) {
+  const series = Array.isArray(option.series) ? option.series[0] : option.series;
+  if (series?.type === 'pie') return 'radial';
+  const x = Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis;
+  return series?.type === 'bar' && x?.type === 'category' ? 'vertical' : 'horizontal';
+}
+
 export function visualMapFlags(option: EChartsCoreOption) {
   const raw = option.visualMap;
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];

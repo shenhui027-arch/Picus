@@ -1,3 +1,4 @@
+import { drawRecord } from '../../genui/drawing';
 import type { TimelineProps } from '../../genui/host';
 import type { TimelineTone } from '../../genui/host';
 import { ArrowUpRight, Bot, Siren, User, Wrench } from 'lucide-react';
@@ -51,7 +52,7 @@ export function IncidentCardView({ componentId = '', incident: id }: { component
   const { t: tIncidents } = useTranslation('incidents');
   const choice = useFigureSelection(componentId, t('a2ui.figure.incident', { id }) + ' · ' + t('a2ui.figure.liveReference'));
   const detail = useIncident(String(id));
-  if (detail.isPending) return <Frame><SkeletonRows rows={2} /></Frame>;
+  if (detail.isPending) return <Frame><div aria-busy><SkeletonRows rows={2} /></div></Frame>;
   if (detail.isError || !detail.data) return <Frame><Missing id={id} error={detail.error?.message} /></Frame>;
   const incident = detail.data.incident;
   const facts: [string, string][] = [
@@ -79,8 +80,8 @@ export function IncidentCardView({ componentId = '', incident: id }: { component
         </div>
       </div>
       <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-1.5 @min-[30rem]:grid-cols-4">
-        {facts.map(([label, value]) => (
-          <div key={label} className="flex min-w-0 flex-col">
+        {facts.map(([label, value], index) => (
+          <div key={label} {...drawRecord(index)} className="flex min-w-0 flex-col">
             <dt className="text-xs text-muted">{label}</dt>
             <dd className="m-0 text-[13px] font-medium tabular-nums text-fg">{value}</dd>
           </div>
@@ -107,7 +108,7 @@ function Rows({ rows, list }: { list?: ReturnType<typeof useFigureRows>; rows: {
   return (
     <ol className="m-0 grid list-none grid-cols-[fit-content(7rem)_1rem_minmax(0,1fr)] gap-x-2 p-0">
       {rows.map((row, index) => (
-        <li key={row.key} {...list?.row(row.key)} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
+        <li key={row.key} {...drawRecord(index)} {...list?.row(row.key)} className="relative col-span-full grid grid-cols-subgrid pb-3 last:pb-0">
           <time className="text-right text-xs leading-5 tabular-nums text-muted [overflow-wrap:anywhere]">{row.time}</time>
           <span className="relative flex justify-center">
             {!backwardsClock && index < rows.length - 1 && <span className="absolute bottom-[-0.75rem] top-5 w-px bg-line" aria-hidden />}
@@ -134,7 +135,7 @@ function IncidentTimeline({ componentId, id, limit, title }: { componentId: stri
   const choice = useFigureSelection(componentId, label + ' · ' + assistant('a2ui.figure.liveReference'));
   const timezone = useTimezone();
   const detail = useIncident(String(id));
-  if (detail.isPending) return <Frame title={title}><SkeletonRows rows={3} /></Frame>;
+  if (detail.isPending) return <Frame title={title}><div aria-busy><SkeletonRows rows={3} /></div></Frame>;
   if (detail.isError || !detail.data) return <Frame title={title}><Missing id={id} error={detail.error?.message} /></Frame>;
   const entries = [...detail.data.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-limit);
   return (

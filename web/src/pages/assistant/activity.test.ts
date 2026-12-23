@@ -4,7 +4,8 @@ import {
   unusedSteers, writeOpenPref, type Thought,
 } from './activity';
 import { applyEvent, stopLocally, type Live } from './live';
-import type { Message, Step } from './types';
+import { takePreview } from './follow';
+import type { Message, Step, StreamEvent } from './types';
 
 // The retry wording pulls in the app's i18n setup, which needs a page; these tests only need the events folded.
 vi.mock('./retry', () => ({ retryParams: () => ({}) }));
@@ -241,10 +242,28 @@ describe('thinking kept while streaming', () => {
     assistant_message: message([], 'streaming'),
   })!;
 
+  it('spreads buffered snapshots across frames without crossing a checked step or the next panel', () => {
+    const burst = Array.from({ length: 32 }, (_, i) => ({ type: 'ui_preview' as const, preview: i }));
+    const checked = { type: 'step_end' as const, step: call('show_ui') };
+    const pending: StreamEvent[] = [...burst, checked, ...burst];
+    const frames: StreamEvent[] = [];
+    while (pending[0]?.type === 'ui_preview') frames.push(takePreview(pending));
+    expect(frames[0]).toBe(burst[0]);
+    expect(frames.at(-1)).toBe(burst.at(-1));
+    expect(frames.length).toBeGreaterThan(2);
+    expect(frames.length).toBeLessThanOrEqual(6);
+    expect(frames).toEqual(burst.filter(snapshot => frames.includes(snapshot)));
+    expect(pending).toEqual([checked, ...burst]);
+  });
+
   it('keeps streamed UI separate from evidence until the checked step takes its place', () => {
     const first = { components: [{ component: 'Summary', id: 'root', title: 'CPU' }] };
     const next = { components: [{ ...first.components[0], children: ['cpu'] }, { component: 'Stat', id: 'cpu', label: 'CPU', value: '42%' }] };
-    const preview = applyEvent(start, { type: 'ui_preview', preview: first })!;
+    const shape = applyEvent(start, { type: 'ui_preview', preview: { pending: 'Chart', query: 'private' } })!;
+    expect(shape.assistant.uiPreview).toEqual({ pending: 'Chart' });
+    expect(applyEvent(start, { type: 'ui_preview', preview: { pending: 'Unknown' } })).toBe(start);
+    const preview = applyEvent(shape, { type: 'ui_preview', preview: first })!;
+    expect(applyEvent(preview, { type: 'ui_preview', preview: { pending: 'Column' } })).toBe(preview);
     const drawn = applyEvent(preview, { type: 'ui_preview', preview: next })!;
     expect(preview.assistant.uiPreview?.components).toEqual(first.components);
     expect(drawn.assistant.uiPreview?.components).toEqual(next.components);
