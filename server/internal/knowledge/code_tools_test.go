@@ -17,8 +17,8 @@ import (
 // source without being told it; each hit carries a ref and a link to the code page.
 func TestCodeToolsReadTheRepository(t *testing.T) {
 	env := newTestEnv(t)
-	env.startRepoSync()
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	env.startRepoSync()
 	s.Commit("first", map[string]*string{
 		"go.mod":         str("module example.com/shop\n\ngo 1.24\n"),
 		"pool/pool.go":   str("package pool\n\nimport \"errors\"\n\nfunc Get() error {\n\treturn errors.New(\"pool exhausted\")\n}\n"),
