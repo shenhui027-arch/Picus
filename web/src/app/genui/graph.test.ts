@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TooltipProvider } from '../../ui';
-import type { MapView } from '../../pages/topology/map/api';
+import { mapLinkStatus, type MapView } from '../../pages/topology/map/api';
 import { topologySlice } from './diagrams';
 import { barRows, sparkPath } from '../../genui/figures';
 import { GraphPicture, graphRanks } from './graph';
@@ -27,6 +27,16 @@ it('routes distinct endpoint pairs independently when ids contain the route sepa
 
 const comp = (key: string) => ({ key, name: key, kind: 'service', family: '', abbr: '', tier: 'app', role: '', system_ids: [], depth: 0, instances: 1, topology: '', host_ids: [], node_ids: [1], status: 'ok' }) as unknown as MapView['components'][number];
 const link = (from: string, to: string) => ({ from, to, mode: 'sync', evidence: 'trace', protocol: 'http', status: 'ok', edge_ids: [] }) as MapView['links'][number];
+
+it('paints exactly the reported links, including measured links from older servers', () => {
+  const nodes = ['proxy', 'api', 'store', 'worker'].map(key => ({ key, icon: Hexagon, label: key }));
+  const links = ['neutral', 'warn', 'future'].map((tone, i) => ({ from: nodes[i].key, to: nodes[i + 1].key, status: mapLinkStatus(tone) }));
+  expect(links.map(l => l.status)).toEqual(['ok', 'warn', 'unknown']);
+  const html = renderToStaticMarkup(createElement(TooltipProvider, { children: createElement(GraphPicture, { nodes, links }) }));
+  const paths = html.match(/<path [^>]*marker-end=[^>]*>/g) ?? [];
+  expect(paths).toHaveLength(links.length);
+  for (const path of paths) expect(path).toMatch(/stroke="var\(--color-/);
+});
 
 describe('topologySlice', () => {
   const map = { systems: [], components: ['gw', 'api', 'db', 'far'].map(comp), links: [link('gw', 'api'), link('api', 'db'), link('db', 'far')], orphans: [], coverage: { with_health: 0, total: 0 }, hosts: [] } as MapView;

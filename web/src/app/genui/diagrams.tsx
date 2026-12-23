@@ -14,7 +14,7 @@ import { iconForKey } from '../../pages/topology/icons';
 import { useTopologyMap, type MapComponent, type MapLink, type MapView } from '../../pages/topology/map/api';
 import { useFigureSelection } from '../../genui/useFigureSelection';
 import { figureTarget } from '../../genui/figureTarget';
-import { GraphPicture, type GraphLink, type GraphNode, type GraphStatus } from './graph';
+import { GraphPicture, type GraphLink, type GraphNode } from './graph';
 
 /** Components a live topology shows at most; past that the reader is sent to the topology page. */
 const maxNodes = 24;
@@ -77,11 +77,14 @@ export function TopologyView({ componentId = '', focus, depth, title }: Topology
         label: c.name,
         sub: [family?.display, c.instances > 1 ? `×${c.instances}` : ''].filter(Boolean).join(' '),
         icon: c.kind === 'service' ? Box : c.kind === 'external' ? Globe : iconForKey(family?.icon),
-        status: c.status as GraphStatus,
+        status: c.status,
         focus: c.key === slice.center?.key,
       };
     });
-    const links: GraphLink[] = slice.links.map(l => ({ from: l.from, to: l.to, label: linkLabel(l), status: l.status as GraphStatus, dashed: l.mode === 'async', weight: l.rps, flowing: (l.rps ?? 0) > 0 }));
+    const links: GraphLink[] = slice.links.map(l => ({
+      from: l.from, to: l.to, label: linkLabel(l), status: l.status, dashed: l.mode === 'async',
+      weight: l.rps, flowing: (l.rps ?? 0) > 0,
+    }));
     return { nodes, links };
   }, [slice]);
 

@@ -122,7 +122,7 @@ export function ReadingFlow({ componentId, definitions, kids, grid, columns }: {
   const ids: string[] = definitions;
   const proof = ids.map(id => readings.get(source?.originals.get(id) ?? id));
   const groups = groupReadings(proof);
-  if (grid && cells.every(cell => cell === 'flow')) return <GridView mode={mode} columns={columns} kids={kids} />;
+  if (grid && columns !== 1 && cells.every(cell => cell === 'flow')) return <GridView mode={mode} columns={columns} kids={kids} />;
   return runs(groups, cells).map(lane => {
     const first = lane.groups[0].main;
     const id = ids[first];
@@ -131,8 +131,8 @@ export function ReadingFlow({ componentId, definitions, kids, grid, columns }: {
     const entries = lane.groups.map(group => <ReadingGroup key={ids[group.main]} group={group} kids={kids} ids={ids} shared />);
     const metric = lane.mode === 'compact';
     const plot = lane.mode === 'smallPlot' || lane.mode === 'plot';
-    const content = metric && !grid && entries.length > 1 ? metricStrip(entries)
-      : (metric || plot) && entries.length > 1 ? <GridView mode={lane.mode} columns={columns} kids={entries} />
+    const content = metric && !grid ? metricStrip(entries)
+      : metric || plot ? <GridView mode={lane.mode} columns={columns} kids={entries} />
       : entries;
     return <Fragment key={id}>{common ? (
       <div className="flex min-w-0 flex-col gap-1.5">

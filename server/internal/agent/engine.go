@@ -719,6 +719,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	for {
 		partial.Reset()
 		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
+			OnToolInput: r.displayInput(l),
 			OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
 			func(delta string) {
 				partial.WriteString(delta)

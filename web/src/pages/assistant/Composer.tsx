@@ -183,7 +183,7 @@ function SelectionChip({ selection, clear }: { selection: FollowupSelection | Tr
       selection.ref.rows && t('followup.rows', { rows: selection.ref.rows.map(row => row + 1).join(', ') })].filter(Boolean).join(' · ');
   return (
     <span className="ui-swap inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs">
-      <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
+      <Icon size={13} aria-hidden className="shrink-0 text-selection-ink" />
       {ref && <span className="shrink-0 tabular-nums text-muted">#{ref.message_id}</span>}
       <Tooltip content={<span className="block max-h-[40dvh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{source}</span>}>
         <span tabIndex={0} className="min-w-0 truncate font-medium">{summary}</span>
@@ -294,7 +294,11 @@ export function Composer({
   const sources = useRef<HTMLDivElement>(null);
   const count = (selections?.length ?? 0) + (trends?.length ?? 0);
   useLayoutEffect(() => {
-    if (sources.current) sources.current.scrollTop = sources.current.scrollHeight;
+    const list = sources.current;
+    if (!list || !count) return;
+    list.scrollTop = list.scrollHeight;
+    // Let the fold animate from its last height without retaining removed selections.
+    list.style.setProperty('--last-height', `${list.offsetHeight}px`);
   }, [count]);
 
   const model = models.find(item => item.id === settings.modelId);
@@ -322,13 +326,35 @@ export function Composer({
     inputRef.current?.focus();
   }
 
-  // The box grows with the text up to a limit, then scrolls inside.
+  // Browsers with content sizing track line wraps and the welcome/chat switch
+  // themselves. Never pin the welcome minimum to an empty conversation field.
   useLayoutEffect(() => {
     const element = inputRef.current;
-    if (!element) return;
-    element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 240)}px`;
-  }, [draft, inputRef]);
+    if (!element || CSS.supports('field-sizing', 'content')) return;
+    const fit = () => {
+      element.style.removeProperty('height');
+      if (draft) element.style.height = `${element.scrollHeight}px`;
+    };
+    fit();
+    if (!draft) return;
+    let width = element.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (width === element.clientWidth) return;
+      width = element.clientWidth;
+      fit();
+    });
+    resize.observe(element);
+    return () => resize.disconnect();
+  }, [draft, inputRef, empty, variant]);
+
+  const undo = onUndoSelection && (
+    <Tooltip content={t('followup.undo')}>
+      <button type="button" onClick={onUndoSelection} aria-label={t('followup.undo')}
+        className="motion-fast flex size-7 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+        <Undo2 size={14} aria-hidden />
+      </button>
+    </Tooltip>
+  );
 
   return (
     <div className="assistant-compose">
@@ -373,34 +399,28 @@ export function Composer({
             {t('drawer.sourceGroups', { groups: originGroupCount([...trends, ...(selections?.map(item => item.ref) ?? [])]), count })}
           </p>
         )}
-        {(count > 0 || onUndoSelection) && (
-          <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
-            <div ref={sources} aria-label={t('followup.count', { count })} role="group"
-              className="flex max-h-[min(84px,16dvh)] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto overscroll-contain p-0.5 [scrollbar-width:thin]">
-              {selections?.map(item => (
-                <SelectionChip key={followupKey(item.ref)} selection={item} clear={() => onRemoveSelection?.(item.ref)} />
-              ))}
-              {trends?.map(item => (
-                <SelectionChip key={`trend:${item.key}`} selection={item} clear={() => onRemoveTrend?.(item.key)} />
-              ))}
-            </div>
-            {onUndoSelection && (
-              <Tooltip content={t('followup.undo')}>
-                <button type="button" onClick={onUndoSelection} aria-label={t('followup.undo')}
-                  className="motion-fast flex h-7 shrink-0 items-center gap-1 rounded px-1 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-fg">
-                  <Undo2 size={14} aria-hidden />
-                  {!count && t('followup.undo')}
+        <div className="chat-fold" data-open={count > 0} inert={!count}>
+          <div>
+            <div className="flex min-w-0 items-start gap-2 px-3 pt-2.5">
+              <div ref={sources} aria-label={count ? t('followup.count', { count }) : undefined} role={count ? 'group' : undefined}
+                className="flex max-h-[min(84px,16dvh)] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto overscroll-contain p-0.5 empty:h-(--last-height) [scrollbar-width:thin]">
+                {selections?.map(item => (
+                  <SelectionChip key={followupKey(item.ref)} selection={item} clear={() => onRemoveSelection?.(item.ref)} />
+                ))}
+                {trends?.map(item => (
+                  <SelectionChip key={`trend:${item.key}`} selection={item} clear={() => onRemoveTrend?.(item.key)} />
+                ))}
+              </div>
+              {count > 0 && undo}
+              {count > 1 && (
+                <button type="button" onClick={onClearSelections}
+                  className="motion-fast min-h-7 shrink-0 rounded px-1 text-xs tabular-nums text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+                  {t('followup.clear', { count })}
                 </button>
-              </Tooltip>
-            )}
-            {count > 1 && (
-              <button type="button" onClick={onClearSelections}
-                className="motion-fast min-h-7 shrink-0 rounded px-1 text-xs tabular-nums text-muted transition-colors hover:bg-panel-2 hover:text-fg">
-                {t('followup.clear', { count })}
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        )}
+        </div>
         {selectionOverflow && <p role="alert" className="m-0 px-4 pt-1 text-xs text-warn">{t('followup.limit', { count: maxFollowups })}</p>}
         {busy && onSteer && (
           <div role="status" className="ui-reveal flex items-center gap-2 border-b border-panel-2 bg-bg/40 px-4 py-1.5 text-[11.5px] text-muted">
@@ -475,7 +495,7 @@ export function Composer({
                 else if (canSteer) onSteer?.();
               }
             }}
-            className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
+            className="block min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
           />
         </label>
         <div className="assistant-toolbar">
@@ -518,6 +538,7 @@ export function Composer({
             />
           )}
           <span className="ml-auto flex items-center gap-1.5">
+            {count === 0 && undo}
             {(usage !== undefined || (!missing && capacity > 0)) && (
               <ContextRing usage={usage} capacity={capacity} replied={replied} />
             )}

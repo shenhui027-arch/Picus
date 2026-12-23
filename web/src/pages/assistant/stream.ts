@@ -36,7 +36,7 @@ export function conversationSubject(messages: readonly Message[]): PageSubject |
   return { kind, id, name, range: from && to ? { from, to } : undefined };
 }
 
-const eventTypes = new Set(['start', 'text', 'thinking', 'step_start', 'step_end', 'page', 'notice', 'retry', 'done']);
+const eventTypes = new Set(['start', 'text', 'thinking', 'ui_preview', 'step_start', 'step_end', 'page', 'notice', 'retry', 'done']);
 
 /**
  * The server's reasons for refusing a reply that the page tells apart. "assistant.no_model" is worded

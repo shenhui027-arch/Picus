@@ -30,9 +30,9 @@
   line-height: 1.45;
 }
 .picus-op-row[role=button] { cursor: pointer; }
-.picus-op-row[role=button]:hover { background: var(--color-panel-2); }
-.picus-op-row[aria-pressed=true] { background: var(--color-accent-soft); }
-.picus-op-row:focus-visible { outline: 2px solid var(--color-accent-fg); outline-offset: -2px; }
+.picus-op-row[role=button]:hover { background-color: var(--color-panel-2); }
+.picus-op-row[aria-pressed=true]:not([data-figure-row]) { background: var(--color-accent-soft); }
+.picus-op-row:focus-visible { outline: 2px solid var(--color-selection-ink); outline-offset: -2px; }
 .picus-op-row strong { font-weight: 600; }
 .picus-op-row time, .picus-op-row code { font-size: inherit; }
 

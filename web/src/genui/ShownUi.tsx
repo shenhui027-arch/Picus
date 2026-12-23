@@ -2,7 +2,7 @@ import { Suspense, useMemo } from 'react';
 import { ErrorBoundary, lazyRetry as lazy } from '../app/ErrorBoundary';
 import type { PanelComposer, Step } from './host';
 import { A2uiFallback, A2uiPlaceholder } from './A2uiPlaceholder';
-import { isObject, uiArgs } from './format';
+import { isObject, uiArgs, type UiArgs } from './format';
 
 // The renderer and its components load with the first interface.
 const A2uiBlock = lazy(() => import('./A2uiBlock'));
@@ -24,17 +24,18 @@ export function replyUpdates(steps: Step[]) {
 }
 
 /** The interfaces a reply showed, in the order it showed them. */
-export function ShownUi({ steps, live, compose }: { steps: Step[] | undefined; live?: boolean; compose?: PanelComposer }) {
+export function ShownUi({ steps, live, preview, compose }: { steps: Step[] | undefined; live?: boolean; preview?: UiArgs; compose?: PanelComposer }) {
   const { shown, failed } = useMemo(() => replyUpdates(steps ?? []), [steps]);
   // Never feed unfinished arguments into the catalog. Keep validated siblings mounted
   // while a subsequent tool call builds its own panel or replaces an existing one.
-  const pending = live && steps?.some(step => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'running');
-  if (!shown.length) return <>{compose?.([])}{pending && <A2uiPlaceholder />}</>;
+  const draft = live ? preview : undefined;
+  const pending = live && !draft && steps?.some(step => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'running');
+  if (!shown.length && !draft) return <>{compose?.([])}{pending && <A2uiPlaceholder />}</>;
   return (
     <>
-      <ErrorBoundary fallback={retry => <>{compose?.([])}<A2uiFallback args={uiArgs(shown[0].arguments) ?? { components: [] }} retry={retry} /></>}>
+      <ErrorBoundary fallback={retry => <>{compose?.([])}{shown.length ? <A2uiFallback args={uiArgs(shown[0].arguments) ?? { components: [] }} retry={retry} /> : <A2uiPlaceholder />}</>}>
         <Suspense fallback={<>{compose?.([])}<A2uiPlaceholder /></>}>
-          <A2uiBlock steps={shown} failed={failed} compose={compose} />
+          <A2uiBlock steps={shown} failed={failed} compose={compose} preview={draft} />
         </Suspense>
       </ErrorBoundary>
       {pending && <A2uiPlaceholder />}

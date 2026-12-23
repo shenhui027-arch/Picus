@@ -460,6 +460,9 @@ func TestMapLinks(t *testing.T) {
 		in.RPS == nil || *in.RPS != 50 || in.ErrRate == nil || *in.ErrRate != 0.02 || in.Status != statusWarn {
 		t.Fatalf("wrong evidence or metrics: %+v", in)
 	}
+	if out.RPS == nil || *out.RPS != 20 || out.ErrRate == nil || *out.ErrRate != 0 || out.Status != statusOK {
+		t.Fatalf("measured healthy link must carry a map status: %+v", out)
+	}
 }
 
 func TestMapLinksTraceSilence(t *testing.T) {

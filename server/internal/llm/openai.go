@@ -173,6 +173,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 			if p.args.Len() > maxArgumentBytes {
 				return Response{}, errTooLarge
 			}
+			if req.OnToolInput != nil && tc.Function.Arguments != "" {
+				req.OnToolInput(at, p.name, p.args.String())
+			}
 		}
 		if choice.FinishReason != "" {
 			finish = choice.FinishReason

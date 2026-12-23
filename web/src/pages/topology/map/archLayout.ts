@@ -19,6 +19,7 @@ import {
   layoutFoldedChips,
   measureBandItemWidth,
 } from './archTheme';
+import { pickSkipChannelX, type UsedSkipChannel } from './skipChannels';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredResult } from './layoutLayered';
 import { CARD_HEIGHT, CARD_MAX_W, estimateTextWidth, measureCardWidth, STATUS_RANK, USER_H, USER_W } from './visual';
 
@@ -597,7 +598,6 @@ export function layoutArch(source: ArchModel): ArchLayout {
 
   const SKIP_CLEARANCE_LEFT = 14;
   const SKIP_CLEARANCE_RIGHT = 16; // covers multi-instance stacked borders (+5px) and breathing room
-  const SKIP_CHANNEL_STEP = 10;
 
   // Compute merged obstacle intervals per active row (top-level boxes).
   const rowObstacles = new Map<number, { min: number; max: number }[]>();
@@ -617,97 +617,6 @@ export function layoutArch(source: ArchModel): ArchLayout {
     }
     rowObstacles.set(r, merged);
   }
-
-  interface UsedSkipChannel {
-    x: number;
-    minR: number;
-    maxR: number;
-  }
-
-  const pickSkipChannelX = (
-    minR: number,
-    maxR: number,
-    wantX: number,
-    usedChannels: UsedSkipChannel[],
-  ): number => {
-    const combined: { min: number; max: number }[] = [];
-    for (let r = minR + 1; r < maxR; r += 1) {
-      combined.push(...(rowObstacles.get(r) ?? []));
-    }
-    combined.sort((a, b) => a.min - b.min);
-    const merged: { min: number; max: number }[] = [];
-    for (const iv of combined) {
-      const last = merged[merged.length - 1];
-      if (last && iv.min <= last.max) last.max = Math.max(last.max, iv.max);
-      else merged.push({ ...iv });
-    }
-
-    const leftEdge = contentLeft - 10;
-    const boundedFree: { min: number; max: number }[] = [];
-    let cur = leftEdge;
-    for (const obs of merged) {
-      if (obs.min >= cur + 6) boundedFree.push({ min: cur, max: obs.min });
-      cur = Math.max(cur, obs.max);
-    }
-    const rightStart = Math.max(cur, contentLeft);
-
-    const isFree = (cand: number) =>
-      !usedChannels.some(
-        u => u.minR < maxR && minR < u.maxR && Math.abs(u.x - cand) < SKIP_CHANNEL_STEP,
-      );
-
-    let best: number | null = null;
-    let bestDist = Infinity;
-
-    for (const iv of boundedFree) {
-      const anchor = round(Math.max(iv.min, Math.min(iv.max, wantX)));
-      const maxSteps = Math.ceil(Math.max(anchor - iv.min, iv.max - anchor) / SKIP_CHANNEL_STEP);
-      let found: number | null = null;
-      for (let step = 0; step <= maxSteps; step += 1) {
-        const cands =
-          step === 0
-            ? [anchor]
-            : [round(anchor + step * SKIP_CHANNEL_STEP), round(anchor - step * SKIP_CHANNEL_STEP)];
-        for (const cand of cands) {
-          if (cand >= iv.min && cand <= iv.max && isFree(cand)) {
-            found = cand;
-            break;
-          }
-        }
-        if (found !== null) break;
-      }
-      if (found === null) {
-        for (const edgeCand of [round(iv.min), round(iv.max), round((iv.min + iv.max) / 2)]) {
-          if (edgeCand >= iv.min && edgeCand <= iv.max && isFree(edgeCand)) {
-            found = edgeCand;
-            break;
-          }
-        }
-      }
-      if (found !== null) {
-        const dist = Math.abs(found - wantX);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = found;
-        }
-      }
-    }
-
-    const rightAnchor = round(Math.max(rightStart, wantX));
-    for (let step = 0; ; step += 1) {
-      const cands =
-        step === 0
-          ? [rightAnchor]
-          : [round(rightAnchor + step * SKIP_CHANNEL_STEP), round(rightAnchor - step * SKIP_CHANNEL_STEP)];
-      for (const cand of cands) {
-        if (cand >= rightStart && isFree(cand)) {
-          const dist = Math.abs(cand - wantX);
-          if (dist < bestDist) return cand;
-          return best ?? cand;
-        }
-      }
-    }
-  };
 
   interface LinkRoutePlan {
     link: ArchLink;
@@ -819,7 +728,7 @@ export function layoutArch(source: ArchModel): ArchLayout {
       let channelX = isSharedSkip ? sharedSkipChannel.get(sgKey) : undefined;
       if (channelX === undefined) {
         const wantX = isSharedSkip && sg ? round((sg.fx + sg.txSum / sg.count) / 2) : round((fx + tx) / 2);
-        channelX = pickSkipChannelX(minR, maxR, wantX, usedSkipChannels);
+        channelX = pickSkipChannelX(rowObstacles, minR, maxR, wantX, usedSkipChannels, contentLeft);
         usedSkipChannels.push({ x: channelX, minR, maxR });
         if (isSharedSkip) sharedSkipChannel.set(sgKey, channelX);
       }

@@ -1,4 +1,5 @@
 import dagre, { type Graph, type GraphLabel } from '@dagrejs/dagre';
+import { pickSkipChannelX, type UsedSkipChannel } from './skipChannels';
 
 /**
  * The layered layout kernel shared by the flow (链路) and architecture (架构) views
@@ -1160,62 +1161,81 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
       curY += row.maxH + (rIdx + 1 < rankSlots.length ? options.rankGap : 0);
     }
 
+    const rowObstacles = new Map<number, { min: number; max: number }[]>();
     for (const r of uniqueRanks) {
       const keysInRank = sortedNodes
         .filter(n => n.rank === r)
         .map(n => n.key)
         .sort((a, b) => (placedNodes.get(a)!.x - placedNodes.get(b)!.x) || compare(a, b));
       order.set(r, keysInRank);
+      rowObstacles.set(rankToIdx.get(r)!, keysInRank.map(key => {
+        const box = placedNodes.get(key)!;
+        return { min: box.x - 4, max: box.x + box.w + 4 };
+      }));
     }
 
     // Orthogonal routing with corridor track packing in inter-rank gaps.
-    const gapSpans = new Map<number, { id: number; minX: number; maxX: number }[]>();
+    const usedChannels: UsedSkipChannel[] = [];
+    const gapSpans = new Map<number, { id: string; min: number; max: number }[]>();
+    const reserve = (gap: number, idx: number, x1: number, x2: number) => {
+      const list = gapSpans.get(gap) ?? [];
+      list.push({ id: String(idx), min: Math.min(x1, x2), max: Math.max(x1, x2) });
+      gapSpans.set(gap, list);
+    };
     const linkList = canonicalLinks.map((link, idx) => {
       const from = placedNodes.get(link.from)!;
       const to = placedNodes.get(link.to)!;
       const rFrom = rankToIdx.get(nodeByKey.get(link.from)!.rank)!;
       const rTo = rankToIdx.get(nodeByKey.get(link.to)!.rank)!;
-      const gapIdx = options.captionSpace && rFrom === rTo ? -1 - rFrom : Math.min(Math.max(0, Math.min(rFrom, rTo)), Math.max(0, uniqueRanks.length - 2));
+      const minR = Math.min(rFrom, rTo), maxR = Math.max(rFrom, rTo);
+      const gapIdx = options.captionSpace && rFrom === rTo ? -1 - rFrom : Math.min(minR, Math.max(0, uniqueRanks.length - 2));
       const fx = from.x + from.w / 2;
       const tx = to.x + to.w / 2;
-      if (Math.abs(fx - tx) > 1 || rFrom === rTo) {
-        const list = gapSpans.get(gapIdx) ?? [];
-        list.push({ id: idx, minX: Math.min(fx, tx), maxX: Math.max(fx, tx) });
-        gapSpans.set(gapIdx, list);
+      // A long edge needs an exit AND an entry corridor. Dropping directly
+      // onto the target's port can run through any intermediate card.
+      let channelX: number | undefined;
+      const exit = rFrom < rTo ? rFrom : rFrom - 1;
+      const enter = rFrom < rTo ? rTo - 1 : rTo;
+      if (maxR - minR > 1) {
+        channelX = pickSkipChannelX(rowObstacles, minR, maxR, (fx + tx) / 2, usedChannels);
+        usedChannels.push({ x: channelX, minR, maxR });
+        reserve(exit, idx, fx, channelX);
+        reserve(enter, idx, channelX, tx);
+      } else if (Math.abs(fx - tx) > 1 || rFrom === rTo) {
+        reserve(gapIdx, idx, fx, tx);
       }
-      return { link, idx, from, to, rFrom, rTo, gapIdx };
+      return { link, idx, from, to, rFrom, rTo, gapIdx, channelX, exit, enter };
     });
 
-    const trackCounts = new Map<number, number>();
-    const trackOf = new Map<number, number>();
+    const gapTracks = new Map<number, { indices: Map<string, number>; count: number }>();
     for (const [gapIdx, spans] of gapSpans) {
-      const packed = packCorridorTracks(
-        spans.map(s => ({ id: String(s.id), min: s.minX, max: s.maxX })),
-        12,
-      );
-      let maxT = -1;
-      for (const [idStr, tr] of packed) {
-        trackOf.set(Number(idStr), tr);
-        if (tr > maxT) maxT = tr;
-      }
-      trackCounts.set(gapIdx, maxT + 1);
+      const indices = packCorridorTracks(spans);
+      let count = 0;
+      for (const track of indices.values()) count = Math.max(count, track + 1);
+      gapTracks.set(gapIdx, { indices, count });
     }
+    const clearance = options.captionSpace ?? 0;
+    const lane = (gap: number, idx: number) => {
+      const tracks = gapTracks.get(gap);
+      const top = rankY[gap] + rankH[gap];
+      const fraction = ((tracks?.indices.get(String(idx)) ?? 0) + 1) / ((tracks?.count ?? 1) + 1);
+      return clearance ? top + clearance + (1 - fraction) * (options.rankGap - clearance - 12)
+        : top + fraction * options.rankGap;
+    };
 
     const sideBuckets = new Map<string, { point: Point; toward: number; id: string; box: { x: number; w: number } }[]>();
     const rawPts = new Map<string, Point[]>();
 
     for (const item of linkList) {
-      const { link, idx, from, to, rFrom, rTo, gapIdx } = item;
+      const { link, idx, from, to, rFrom, rTo, gapIdx, channelX, exit, enter } = item;
       const id = `${link.from}>${link.to}`;
       const down = rTo >= rFrom;
-      const clearance = options.captionSpace ?? 0;
       const start: Point = { x: from.x + from.w / 2, y: down ? from.y + from.h : from.y };
       const end: Point = { x: to.x + to.w / 2, y: down ? to.y : to.y + to.h };
-      const tracks = trackCounts.get(gapIdx) ?? 1;
-      const tr = trackOf.get(idx) ?? 0;
 
       let pts: Point[];
       if (rFrom === rTo) {
+        const tr = gapTracks.get(gapIdx)?.indices.get(String(idx)) ?? 0;
         const laneY = from.y + from.h + (clearance ? 26 : 14) + tr * 10;
         pts = [
           { x: start.x, y: from.y + from.h },
@@ -1223,15 +1243,14 @@ export function layoutLayered(nodes: LayeredNode[], links: LayeredLink[], option
           { x: end.x, y: laneY },
           { x: end.x, y: to.y + to.h },
         ];
-      } else if (!clearance && Math.abs(start.x - end.x) < 1 && Math.abs(rTo - rFrom) === 1) {
+      } else if (channelX !== undefined) {
+        const a = lane(exit, idx), b = lane(enter, idx);
+        pts = [start, { x: start.x, y: a }, { x: channelX, y: a },
+          { x: channelX, y: b }, { x: end.x, y: b }, end];
+      } else if (!clearance && Math.abs(start.x - end.x) < 1) {
         pts = [start, end];
       } else {
-        const gapTop = rankY[gapIdx] + rankH[gapIdx];
-        const gapBottom = gapIdx + 1 < rankY.length ? rankY[gapIdx + 1] : gapTop + options.rankGap;
-        const fraction = (tr + 1) / (tracks + 1);
-        const laneY = clearance
-          ? gapTop + clearance + (1 - fraction) * (gapBottom - gapTop - clearance - 12)
-          : gapTop + fraction * (gapBottom - gapTop);
+        const laneY = lane(gapIdx, idx);
         pts = [start, { x: start.x, y: laneY }, { x: end.x, y: laneY }, end];
       }
       rawPts.set(id, pts);

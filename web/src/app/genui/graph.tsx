@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef } from 'react';
 import { figureTarget } from '../../genui/figureTarget';
 import type { useFigureSelection } from '../../genui/useFigureSelection';
 import { Tooltip } from '../../ui/Tooltip';
@@ -225,13 +225,25 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
 
   const shift = tiers ? tierLabel : 0;
   const width = layout.width + pad * 2 + shift;
+  const focusKey = nodes.find(node => node.focus)?.key;
+  const focusBox = focusKey && layout.nodes.get(layoutKey(focusKey));
+  const centered = useRef<{ key: string; width: number } | null>(null);
+  // Open a narrow viewport on the requested service. Refreshing metrics or
+  // hovering a neighbour must never undo a reader's horizontal scroll.
+  useLayoutEffect(() => {
+    const host = frame.current;
+    if (!host || !focusKey || !focusBox || !available) return;
+    if (centered.current?.key === focusKey && centered.current.width === available) return;
+    centered.current = { key: focusKey, width: available };
+    if (width > available) host.scrollLeft = pad + shift + focusBox.x + (focusBox.w - available) / 2;
+  }, [focusKey, focusBox, available, width, shift]);
   const captions = useMemo(() => placeCaptions(layout, links, bands, shift), [layout, links, bands, shift]);
   const height = Math.max(layout.height, ...captions.map(c => c ? c.y + c.h : 0)) + pad * 2 + (tiers ? 24 : 0);
   const top = pad + (tiers ? 12 : 0);
   return (
     <div ref={frame} className="overflow-x-auto overscroll-x-contain">
       {/* Keep text at its intended size even inside a narrow reply. */}
-      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="mx-auto block max-w-none" role="group">
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} className="picus-a2ui-graph mx-auto block max-w-none" role="group">
         <defs>
           <marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
             <path d="M0,0.5 L7,4 L0,7.5 Z" fill="context-stroke" />
@@ -251,7 +263,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
             if (!route) return null;
             const status = link.status ?? 'ok';
             const adjacent = active === link.from || active === link.to;
-            const stroke = adjacent && (status === 'ok' || status === 'unknown') ? 'var(--color-accent-fg)' : linkStroke[status];
+            const stroke = adjacent && (status === 'ok' || status === 'unknown') ? 'var(--color-selection-ink)' : linkStroke[status] ?? linkStroke.unknown;
             const caption = captions[index];
             const flowing = Boolean(link.flowing) && !link.dashed;
             return (
@@ -262,8 +274,8 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
                   d={route.path}
                   fill="none"
                   stroke={stroke}
-                  strokeOpacity={!adjacent && (status === 'ok' || status === 'unknown') ? 0.6 : 1}
-                  strokeWidth={adjacent ? 2.2 : status === 'bad' ? 1.8 : 1.3}
+                  strokeOpacity={!adjacent && (status === 'ok' || status === 'unknown') ? 0.85 : 1}
+                  strokeWidth={adjacent ? 2.2 : status === 'bad' ? 1.8 : 1.5}
                   strokeDasharray={link.dashed ? '5 4' : undefined}
                   markerEnd={`url(#${marker})`}
                 />
@@ -303,8 +315,8 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, nodeSelect
                   onPointerLeave={() => setHovered(undefined)}
                   onFocus={() => setFocused(node.key)}
                   onBlur={() => setFocused(undefined)}
-                  className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 ${node.focus ? 'shadow-[0_0_0_3px_var(--color-accent-soft)]' : ''}`}
-                  style={{ borderColor: node.focus || active === node.key ? 'var(--color-accent)' : statusStroke[status] }}
+                  className={`motion-base flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 transition-colors ${node.focus ? 'ring-2 ring-selection-ink/15' : ''}`}
+                  style={{ borderColor: node.focus || active === node.key ? 'var(--color-selection-ink)' : statusStroke[status] }}
                 >
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-accent-fg">
                     <node.icon size={15} aria-hidden />

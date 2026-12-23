@@ -241,6 +241,28 @@ describe('thinking kept while streaming', () => {
     assistant_message: message([], 'streaming'),
   })!;
 
+  it('keeps streamed UI separate from evidence until the checked step takes its place', () => {
+    const first = { components: [{ component: 'Summary', id: 'root', title: 'CPU' }] };
+    const next = { components: [{ ...first.components[0], children: ['cpu'] }, { component: 'Stat', id: 'cpu', label: 'CPU', value: '42%' }] };
+    const preview = applyEvent(start, { type: 'ui_preview', preview: first })!;
+    const drawn = applyEvent(preview, { type: 'ui_preview', preview: next })!;
+    expect(preview.assistant.uiPreview?.components).toEqual(first.components);
+    expect(drawn.assistant.uiPreview?.components).toEqual(next.components);
+    expect(drawn.assistant.steps).toEqual(start.assistant.steps);
+    expect(applyEvent(drawn, { type: 'ui_preview', preview: null })).toBe(drawn);
+    const running = call('show_ui', { status: 'running' });
+    const checking = applyEvent(drawn, { type: 'step_start', step: running })!;
+    expect(checking.assistant.uiPreview).toBe(drawn.assistant.uiPreview);
+    for (const status of ['ok', 'error'] as const) {
+      const checked = applyEvent(checking, { type: 'step_end', step: { ...running, status, arguments: next } })!;
+      expect(checked.assistant.uiPreview).toBeUndefined();
+      expect(checked.assistant.steps).toHaveLength(1);
+    }
+    expect(stopLocally(drawn).assistant.uiPreview).toBeUndefined();
+    expect(applyEvent(drawn, { type: 'retry', message: '', retry: { attempt: 1, max: 3, wait_ms: 0, discard: false }, parent_step_id: null })!.assistant.uiPreview).toBeUndefined();
+    expect(applyEvent(drawn, { type: 'done', message: message([]) })!.assistant.uiPreview).toBeUndefined();
+  });
+
   it('records each stretch of thinking with where it sits among the calls', () => {
     let live = applyEvent(start, { type: 'thinking', delta: 'first ', parent_step_id: null })!;
     live = applyEvent(live, { type: 'thinking', delta: 'idea', parent_step_id: null })!;

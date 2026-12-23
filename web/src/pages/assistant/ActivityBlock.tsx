@@ -297,7 +297,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
       ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', {
           name: toolDisplay(running.name, running.kind === 'delegate'),
         })
-      : t('activity.thinking');
+      : t(message.uiPreview ? 'a2ui.building' : 'activity.thinking');
     head = (
       <>
         <Spin />
@@ -399,7 +399,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
         </div>
       )}
       {!!final?.retries && <Retried count={final.retries} />}
-      <ReplyContent body={body} steps={message.steps} live={live} />
+      <ReplyContent body={body} steps={message.steps} live={streaming} preview={streaming ? message.uiPreview : undefined} />
     </AssistantStepsContext.Provider>
   );
 });

@@ -1,4 +1,5 @@
 import type { FollowupRef, SelectionRef } from '../../genui/selection';
+import type { UiArgs } from '../../genui/format';
 import type { Thought } from './activity';
 import type { ReplyContext } from './stream';
 
@@ -110,6 +111,8 @@ export interface Message {
   question?: Question;
   /** Client only: the thinking streamed with this reply, which the server does not send back. */
   thoughts?: Thought[];
+  /** Local to an open stream. Never a step, saved answer or selectable source. */
+  uiPreview?: UiArgs;
   /** Client only: publish_page attempted and fell back to plain text without emitting a page. */
   page_fallback?: boolean;
 }
@@ -142,6 +145,7 @@ export type StreamEvent =
   /** The model's thinking, streamed apart from the answer; shown while it lasts, not kept. */
   | { type: 'thinking'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
+  | { type: 'ui_preview'; preview: unknown }
   | { type: 'step_end'; step: Step }
   | ({ type: 'page' } & PageReceipt)
   | ({ type: 'notice' } & Notice)

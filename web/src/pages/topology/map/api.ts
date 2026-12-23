@@ -67,10 +67,21 @@ export interface MapView {
   stale_overrides?: number[];
 }
 
+// Older servers used the summary tone "neutral" for measured links below
+// both thresholds. Normalize once, before the shared query reaches any view.
+export function mapLinkStatus(status: unknown): MapStatus {
+  if (status === 'neutral') return 'ok';
+  return status === 'ok' || status === 'warn' || status === 'bad' ? status : 'unknown';
+}
+
 /** A route prefetch and the mounted page share one request even if the page chunk arrives last. */
 export const topologyMapQuery = (app: number | null) => ({
   queryKey: ['topology', 'map', app],
-  queryFn: () => api<MapView & { summary?: GraphSummary }>(`/topology/map${app ? `?app=${app}` : ''}`),
+  queryFn: async () => {
+    const map = await api<MapView & { summary?: GraphSummary }>(`/topology/map${app ? `?app=${app}` : ''}`);
+    for (const link of map.links ?? []) link.status = mapLinkStatus(link.status);
+    return map;
+  },
   staleTime: 3000,
 });
 

@@ -1,3 +1,4 @@
+import { uiArgs } from '../../genui/format';
 import { endThoughts, thoughtPosition, type Thought } from './activity';
 import { retryParams } from './retry';
 import type { Message, Notice, PageReceipt, Step, StreamEvent } from './types';
@@ -92,6 +93,15 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   if (!live) return live;
   const steps = live.assistant.steps ?? [];
   switch (event.type) {
+    case 'ui_preview': {
+      if (live.assistant.status !== 'streaming') return live;
+      const uiPreview = uiArgs(event.preview);
+      if (!uiPreview) return live;
+      return {
+        ...live, notices: resumed(live.notices),
+        assistant: { ...live.assistant, thoughts: closeThought(live.assistant.thoughts), uiPreview },
+      };
+    }
     case 'text': {
       const thoughts = (event.parent_step_id ?? null) === null ? closeThought(live.assistant.thoughts) : live.assistant.thoughts;
       return { ...live, notices: resumed(live.notices), assistant: { ...live.assistant, thoughts, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
@@ -122,7 +132,10 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       return {
         ...live,
         pageState: isPublishFail ? 'retrying' : live.pageState,
-        assistant: { ...live.assistant, steps: upsertStep(steps, event.step) },
+        assistant: {
+          ...live.assistant, steps: upsertStep(steps, event.step),
+          uiPreview: event.step.name === 'show_ui' && event.step.parent_step_id == null ? undefined : live.assistant.uiPreview,
+        },
       };
     }
     case 'page': {
@@ -149,7 +162,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       return {
         ...live,
         notices: [...live.notices.filter(n => n.code !== retryCode), notice],
-        assistant: { ...live.assistant, thoughts: kept, steps: event.retry.discard ? dropText(steps, parent) : steps },
+        assistant: { ...live.assistant, thoughts: kept, uiPreview: parent === null ? undefined : live.assistant.uiPreview, steps: event.retry.discard ? dropText(steps, parent) : steps },
       };
     }
     case 'done': {
@@ -177,7 +190,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
  */
 export function stopLocally(live: Live): Live {
   const thoughts = live.assistant.thoughts && endThoughts(live.assistant.thoughts, Date.now());
-  return live.assistant.status === 'streaming' ? { ...live, assistant: { ...live.assistant, status: 'stopped', thoughts } } : live;
+  return live.assistant.status === 'streaming' ? { ...live, assistant: { ...live.assistant, status: 'stopped', thoughts, uiPreview: undefined } } : live;
 }
 
 /** Server steps in the order they happened. */

@@ -1,18 +1,88 @@
-.picus-a2ui [data-figure-target] {
-  cursor: pointer;
-  outline-offset: -2px;
+/* A read-only surface becomes selectable when its reply is complete. Start
+   transparent instead of transitioning from the browser's currentColor. */
+@property --picus-selection-ring {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
 }
-.picus-a2ui [data-figure-target]:not([data-figure-picked]):hover:not(:has([data-figure-target]:hover, a:hover, button:hover)),
-.picus-a2ui [data-figure-target]:focus-visible {
-  outline: 1px solid var(--color-accent-fg);
+.picus-a2ui [data-figure-target] { cursor: pointer; }
+.picus-a2ui :is([data-figure-target], [data-figure-row], [data-figure-picked]) {
+  /* Only fade the tint. During a theme switch the underlying surface and
+     the text must change together, even when the selection stays in place. */
+  --selection-tint: color-mix(in srgb, var(--picus-selection-ring, transparent) 20%, transparent);
+  --selection-wash: linear-gradient(var(--selection-tint), var(--selection-tint));
+  background-image: var(--selection-wash);
+  transition-property: --picus-selection-ring, border-color, opacity;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--ease-smooth);
+}
+/* Fade the paint in place. Linked evidence keeps its own dashed outline. */
+.picus-a2ui [data-figure-target]:where(:not([data-linked], [data-figure-row], g)) {
+  outline: 1px solid var(--picus-selection-ring, transparent);
+  outline-offset: -1px;
+}
+/* Join only adjacent rows in *display* order. There are no extra hit targets
+   or measured overlays, even when the list is filtered, sorted or resized. */
+.picus-a2ui [data-figure-row] {
+  --row-start: 1px;
+  --row-end: -1px;
+  box-shadow: inset 1px 0 var(--picus-selection-ring, transparent),
+    inset -1px 0 var(--picus-selection-ring, transparent),
+    inset 0 var(--row-start) var(--picus-selection-ring, transparent),
+    inset 0 var(--row-end) var(--picus-selection-ring, transparent);
+}
+.picus-a2ui [data-figure-row][data-figure-picked] + [data-figure-row][data-figure-picked] {
+  --row-start: 0px;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.picus-a2ui [data-figure-row][data-figure-picked]:has(+ [data-figure-row][data-figure-picked]) {
+  --row-end: 0px;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+@media (hover: hover) {
+  .picus-a2ui [data-figure-target]:not([data-figure-picked], [data-linked], :focus-visible):hover:not(:has([data-figure-target]:hover, a:hover, button:hover)) {
+    --picus-selection-ring: color-mix(in srgb, var(--color-selection-ink) 32%, transparent);
+  }
 }
 .picus-a2ui [data-figure-picked] {
-  outline: 2px solid var(--color-accent-fg);
-  background-color: var(--color-accent-soft);
+  --picus-selection-ring: color-mix(in srgb, var(--color-selection-ink) 60%, transparent);
 }
-.picus-a2ui g[data-figure-target] { outline: none !important; }
+/* A single low-contrast glint, aligned vertically across a completed range.
+   Don't compete with the pointer during a drag or keep pulsing in the chat. */
+@media (prefers-reduced-motion: no-preference) {
+  .picus-a2ui [data-figure-picked]:where(:not(g, [data-figure-dragging] *)) {
+    animation: picus-selection-sweep calc(2 * var(--motion-slow)) var(--ease-smooth);
+  }
+  @keyframes picus-selection-sweep {
+    from, to {
+      background-image: linear-gradient(90deg, transparent 38%, color-mix(in srgb, var(--color-selection-ink) 14%, transparent) 50%, transparent 62%), var(--selection-wash);
+      background-size: 270% 100%;
+    }
+    from { background-position: 100% 50%; }
+    to { background-position: 0% 50%; }
+  }
+}
+.picus-a2ui :is([data-figure-target], [data-figure-row]):focus-visible {
+  outline: 2px solid var(--color-selection-ink);
+  outline-offset: -2px;
+}
+.picus-a2ui [data-figure-dragging] :is([data-figure-target], tr) { transition-duration: 0s; }
+@media (forced-colors: active) {
+  .picus-a2ui [data-figure-picked] { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+.picus-a2ui g[data-figure-target] { outline: none; }
+.picus-a2ui-graph g[opacity] {
+  transition: opacity var(--motion-base) var(--ease-smooth);
+}
+.picus-a2ui-graph path[marker-end] {
+  transition-property: stroke, stroke-width, stroke-opacity;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--ease-smooth);
+}
 .picus-a2ui g[data-figure-target]:is(:focus-within, :hover, [data-figure-picked]) > path:first-child {
-  stroke: var(--color-accent-fg);
+  stroke: var(--color-selection-ink);
   stroke-width: 3;
   stroke-opacity: 1;
 }

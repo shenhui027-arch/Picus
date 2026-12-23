@@ -30,6 +30,18 @@ const (
 	failedWarn = 0.01
 )
 
+// Alerts share thresholds. Below them a measured link is healthy, while a
+// summary value is rendered in the default text colour.
+func failureLevel(rate float64, normal string) string {
+	switch {
+	case rate >= failedBad:
+		return statusBad
+	case rate >= failedWarn:
+		return statusWarn
+	}
+	return normal
+}
+
 const relationCalls, relationDependsOn, relationRunsOn, relationBelongsTo, relationConnects = string(discover.Calls),
 	string(discover.DependsOn), string(discover.RunsOn), string(discover.BelongsTo), string(discover.Connects)
 const relationTalksTo, relationMonitors = string(discover.TalksTo), string(discover.Monitors)

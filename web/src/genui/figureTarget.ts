@@ -100,6 +100,7 @@ export function useFigureRows(componentId: string, label: string, field: 'items'
   return {
     frame: {
       ...figureTarget(choice, undefined, true),
+      'data-figure-dragging': preview ? true : undefined,
       ref: (node: HTMLElement | null) => { host.current = node; },
       onClickCapture(event: MouseEvent) {
         if (dragged.current && event.detail) {
@@ -109,6 +110,9 @@ export function useFigureRows(componentId: string, label: string, field: 'items'
         }
       },
     },
-    row: (index: number) => figureTarget(preview ? { ...choice, indices: preview } : choice, index),
+    row(index: number) {
+      const hit = figureTarget(preview ? { ...choice, indices: preview } : choice, index);
+      return hit && { ...hit, 'data-figure-row': true };
+    },
   };
 }

@@ -42,6 +42,7 @@
   --color-bad-text: var(--picus-bad-text);
   --color-crit: var(--picus-crit);
   --color-info: var(--picus-info);
+  --color-selection-ink: color-mix(in srgb, var(--picus-info) 68%, var(--picus-muted));
   --color-info-soft: var(--picus-info-soft);
   --color-selected: var(--picus-selected);
   --color-code-bg: var(--picus-code-bg);
@@ -804,10 +805,11 @@ body {
   --a2ui-color-on-background: var(--color-fg);
   --a2ui-color-surface: var(--color-panel);
   --a2ui-color-on-surface: var(--color-fg);
-  --a2ui-color-primary: var(--color-accent);
-  --a2ui-color-primary-light: color-mix(in oklab, var(--color-accent) 80%, white);
-  --a2ui-color-primary-dark: color-mix(in oklab, var(--color-accent) 85%, black);
-  --a2ui-color-primary-hover: color-mix(in oklab, var(--color-accent) 88%, white);
+  --picus-figure-neutral: color-mix(in srgb, var(--color-accent-fg) 45%, var(--color-dim));
+  --a2ui-color-primary: var(--picus-figure-neutral);
+  --a2ui-color-primary-light: color-mix(in oklab, var(--a2ui-color-primary) 80%, white);
+  --a2ui-color-primary-dark: color-mix(in oklab, var(--a2ui-color-primary) 85%, black);
+  --a2ui-color-primary-hover: color-mix(in oklab, var(--a2ui-color-primary) 88%, white);
   --a2ui-color-on-primary: var(--color-on-accent);
   --a2ui-color-secondary: var(--color-panel-2);
   --a2ui-color-secondary-light: var(--color-panel-2);
@@ -852,6 +854,7 @@ body {
 }
 html[data-theme='light'] .picus-a2ui {
   color-scheme: light;
+  --a2ui-color-primary: var(--color-accent);
   --a2ui-card-border: 1px solid var(--color-line);
 }
 .picus-a2ui[data-idle] {
@@ -967,11 +970,20 @@ html[data-theme='light'] .picus-a2ui {
 }
 .picus-a2ui a2ui-basic-button {
   flex-shrink: 0;
-  white-space: nowrap;
+  max-width: 100%;
 }
 .picus-a2ui a2ui-basic-button button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 20px;
+}
+.picus-a2ui a2ui-basic-button a2ui-react-text > div {
+  color: inherit;
+}
+.picus-a2ui a2ui-basic-button .picus-a2ui-md code {
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .picus-a2ui a2ui-basic-row {
   flex-wrap: wrap;

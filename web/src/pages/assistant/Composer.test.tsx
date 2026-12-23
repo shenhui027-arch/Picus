@@ -12,7 +12,7 @@ import { Composer } from './Composer';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 
-async function renderComposer(selections?: FollowupSelection[], trends?: TrendAttachment[]) {
+async function renderComposer(selections?: FollowupSelection[], trends?: TrendAttachment[], onUndoSelection?: () => void) {
   const i18n = createInstance();
   await i18n.init({ lng: 'en', resources: { en: { assistant } } });
   return renderToStaticMarkup(
@@ -21,7 +21,7 @@ async function renderComposer(selections?: FollowupSelection[], trends?: TrendAt
         <MemoryRouter>
           <TooltipProvider>
             <Composer models={[]} defaultId={null} modelsLoading={false} modelsError={undefined} onRetryModels={vi.fn()}
-              selections={selections} trends={trends} onRemoveTrend={vi.fn()} onRemoveSelection={vi.fn()} onClearSelections={vi.fn()}
+              selections={selections} trends={trends} onUndoSelection={onUndoSelection} onRemoveTrend={vi.fn()} onRemoveSelection={vi.fn()} onClearSelections={vi.fn()}
               missing={false} isAdmin={false} busy={false} draft="" onDraft={vi.fn()} inputRef={{ current: null }}
               settings={{ modelId: null, reasoning: '', useKnowledge: true }} onSettings={vi.fn()}
               usage={undefined} replied={false} onSend={vi.fn()} onStop={vi.fn()} onOpenTools={vi.fn()} />
@@ -31,6 +31,14 @@ async function renderComposer(selections?: FollowupSelection[], trends?: TrendAt
     </I18nextProvider>,
   );
 }
+
+it('keeps undo reachable without an empty tray when the final reference is removed', async () => {
+  const html = await renderComposer([], [], vi.fn());
+  const tray = html.slice(0, html.indexOf('class="assistant-toolbar"'));
+  expect(tray).not.toContain(`aria-label="${assistant.followup.undo}"`);
+  expect(html.slice(tray.length)).toContain(`aria-label="${assistant.followup.undo}"`);
+  expect(tray).not.toContain(`aria-label="${assistant.followup.remove}"`);
+});
 
 it('names the knowledge base toggle even when its visible label is hidden', async () => {
   const html = await renderComposer();

@@ -22,6 +22,17 @@ func TestBoundRowsReplayAndSelection(t *testing.T) {
 	source := agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "get_service_overview", Ref: "E2", Arguments: json.RawMessage(`{"top_error_rate":2}`), FullResult: result, Truncated: true}
 	later := source
 	later.Ref, later.FullResult = "E3", strings.Replace(result, "0.3206897", "0.3400123", 1)
+	prefix, _, _ := strings.Cut(raw, `{"id":"table"`)
+	preview := (&showing{}).preview(prefix, []agent.Step{source, later})
+	var frame struct {
+		Components   []struct{ Items []struct{ Value float64 } }
+		Presentation uiPresentation
+	}
+	if json.Unmarshal(preview, &frame) != nil || len(frame.Components) != 2 || len(frame.Components[1].Items) != 2 ||
+		frame.Components[1].Items[0].Value != 32.06897 || frame.Presentation.Bindings["bars"].Ref != "E2" ||
+		len(frame.Presentation.Frozen) != 0 || len(frame.Presentation.Materialized) != 0 {
+		t.Fatalf("preview must use the bound reading, not the raw dataset: %s", preview)
+	}
 	res, err := (&showing{}).tool().RunWithSteps(t.Context(), auth.User{}, json.RawMessage(raw), []agent.Step{source, later})
 	if err != nil {
 		t.Fatal(err)

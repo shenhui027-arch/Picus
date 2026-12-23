@@ -536,6 +536,7 @@
       "empty": "No samples in this interval. Select a different range."
     },
     "building": "Loading the view…",
+    "preview": "Generating preview. Controls will be available when it’s ready.",
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",
     "scopeMismatch": "These metrics may include non-inbound spans. Check their scope before comparing them. {{metrics}}",

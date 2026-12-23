@@ -1,6 +1,11 @@
 .picus-a2ui-grid[data-compact] {
   container-type: inline-size;
 }
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui-preview] .picus-a2ui-card {
+    animation: ui-swap var(--motion-base) var(--ease-smooth) backwards;
+  }
+}
 @container (width < calc(37rem + 3px)) {
   .picus-a2ui .picus-a2ui-strip:has(> :nth-child(4):last-child) > * {
     flex-basis: min(100%, max(9.25rem, calc(50% - .5px)));

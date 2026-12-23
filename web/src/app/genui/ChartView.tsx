@@ -135,6 +135,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
               {segments.map(({ label, value, color }, index) => (
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
                   <li tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
+                    data-figure-row={pick.enabled || undefined} data-figure-picked={pick.indices.includes(index) || undefined}
                     onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
                     onContextMenu={e => {
                       if (!e.altKey || !pick.active || pick.whole) return;
@@ -143,7 +144,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
                       if (pick.indices.includes(index)) pick.toggle(index);
                     }}
                     data-linked={linked.has(index) && !pick.indices.includes(index) || undefined}
-                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors aria-checked:bg-accent-soft [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
                     onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
                     onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
                     onKeyDown={e => {
@@ -232,16 +233,16 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
     pick.setIndices(next);
   }
   return (
-    <figure data-picked={pick.active || undefined}
+    <figure data-picked={pick.active || undefined} data-figure-picked={pick.whole || undefined}
       onContextMenu={e => { if (!e.defaultPrevented && e.altKey && pick.active) { e.preventDefault(); pick.clear(); } }}
-      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 data-picked:border-accent-fg/70">
+      className="m-0 flex min-w-[min(16rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 motion-base transition-colors data-picked:border-selection-ink/50">
       {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} linked={linked.rows} table={table} setTable={setTable} /> : (
         <>
           {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
-            {enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-accent-fg aria-pressed:text-accent-fg [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
+            {enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-selection-ink aria-pressed:text-selection-ink [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
               : <span className="[overflow-wrap:anywhere]">{title}</span>}
             {enabled && <span className="inline-flex items-center gap-1">
-              {pick.indices.length > 0 && <span className="text-xs text-accent-fg">{t('a2ui.figure.selected', { count: pick.indices.length })}</span>}
+              {pick.indices.length > 0 && <span className="text-xs text-selection-ink">{t('a2ui.figure.selected', { count: pick.indices.length })}</span>}
               {times.length > 0 && <IconButton label={t('a2ui.period.choose')} aria-expanded={editing}
                 onClick={() => setEditing(!editing)}><MousePointer2 size={15} aria-hidden /></IconButton>}
               <IconButton label={t(table ? 'reports:chart.showChart' : 'reports:chart.showTable')} aria-pressed={table} onClick={() => setTable(!table)}>

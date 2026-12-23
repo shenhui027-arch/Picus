@@ -56,7 +56,7 @@ const showUISchema = `{
     "panel_id": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$","description":"同轮显式更新时复用，另作对比请换一个标识。"},
     "components": {
       "type": "array", "minItems": 1, "maxItems": 80,
-      "description": "界面的全部组件，平铺列出；每个是 {\"id\":..., \"component\":组件名, ...该组件的属性}，入口组件的 id 是 root。",
+      "description": "平铺组件，先写 root，再按阅读顺序逐组写完父组件和子组件，便于分段显示。每个是 {\"id\":..., \"component\":组件名, ...该组件的属性}。",
       "items": {"type": "object", "required": ["id", "component"], "properties": {"id": {"type": "string"}, "component": {"type": "string"}}}
     },
     "data": {"type": "object", "description": "可选。输入组件 {\"@path\":...} 绑定的数据的初值。"}
@@ -108,6 +108,7 @@ func (s *showing) tool() agent.Tool {
 		Resident:    []string{agent.RoleAssistant},
 		Schema:      json.RawMessage(showUISchema),
 		MinRole:     "viewer", Source: "builtin", ReadOnly: true,
+		Preview: s.preview,
 		RunWithSteps: func(ctx context.Context, user auth.User, raw json.RawMessage, steps []agent.Step) (agent.ToolResult, error) {
 			args, problems := bindDisplay(raw, steps)
 			if len(problems) > 0 {
