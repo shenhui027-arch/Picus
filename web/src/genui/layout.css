@@ -93,10 +93,10 @@
   [data-ui-stream] [data-draw-chart] [data-chart-status="ready"] {
     animation: picus-spark-draw calc(var(--motion-slow) * 3.5) cubic-bezier(.28,.02,.38,1) backwards;
   }
-  [data-ui-stream] :is([data-draw-chart="bar"], [data-draw-chart="stacked_bar"]) [data-chart-status="ready"] {
+  [data-ui-stream] [data-draw-chart] [data-chart-reveal="vertical"] {
     animation-name: picus-bars-up;
   }
-  [data-ui-stream] :is([data-draw-chart="pie"], [data-draw-chart="gauge"]) [data-chart-status="ready"],
+  [data-ui-stream] [data-draw-chart] [data-chart-reveal="radial"],
   [data-ui-stream] [data-draw-chart] .chart-ring-enter {
     /* Resolve the gradient on the element at each angle. A mask inside
        keyframes can stay frozen at the first frame until the effect ends. */
