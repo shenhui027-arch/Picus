@@ -316,6 +316,7 @@
   },
   "activity": {
     "thinking": "Thinking…",
+    "continuing": "Continuing the analysis…",
     "calling": "Calling {{name}}…",
     "delegating": "Handing off to {{name}}…",
     "calls_one": "{{count}} tool call",

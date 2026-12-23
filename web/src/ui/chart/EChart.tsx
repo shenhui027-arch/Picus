@@ -496,6 +496,7 @@ export function EChart({
       )}
       <div
         ref={hostRef}
+        data-chart-status={status}
         className={timeSelection || brushing ? 'h-full w-full cursor-crosshair touch-pan-y select-none' : 'h-full w-full'}
         role="img"
         aria-label={ariaLabel}

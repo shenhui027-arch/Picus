@@ -15,7 +15,7 @@ export function ChartSkeleton({
   const { t } = useTranslation();
   return (
     <div
-      role="status"
+      role="status" aria-busy
       aria-label={t('loading')}
       className={`relative overflow-hidden rounded-[var(--radius-panel)] ${className}`}
       style={{ height }}

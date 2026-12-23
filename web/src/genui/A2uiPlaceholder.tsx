@@ -4,13 +4,19 @@ import { Button } from '../ui/Button';
 import { uiText, type UiArgs } from './format';
 
 /** Where an interface block will be, while it is written (or its renderer loads). */
-export function A2uiPlaceholder() {
+export function A2uiPlaceholder({ shape = '' }: { shape?: string }) {
   const { t } = useTranslation('assistant');
+  const plot = ['Chart', 'Diagram', 'Topology', 'Image', 'Video'].includes(shape);
+  const rows = ['Table', 'Timeline', 'Steps', 'KeyValue', 'OpsView', 'IncidentCard', 'BarList'].includes(shape);
   return (
-    <div role="status" className="picus-a2ui-skeleton flex flex-col gap-2 picus-a2ui-card p-3">
+    <div role="status" data-draft-shape={shape || undefined} className="picus-a2ui-skeleton flex flex-col gap-2 picus-a2ui-card p-3">
       <span className="text-xs text-dim">{t('a2ui.building')}</span>
-      <span aria-hidden className="h-3 w-2/5 rounded bg-panel-2" />
-      <span aria-hidden className="h-3 w-4/5 rounded bg-panel-2" />
+      {plot ? <span aria-hidden className="h-44 rounded-lg bg-panel-2" /> : rows ? (
+        [1, 2, 3].map(i => <span aria-hidden key={i} className="h-5 rounded bg-panel-2" />)
+      ) : <>
+        <span aria-hidden className="h-3 w-2/5 rounded bg-panel-2" />
+        <span aria-hidden className="h-3 w-4/5 rounded bg-panel-2" />
+      </>}
     </div>
   );
 }

@@ -1,6 +1,59 @@
 import { expect, it } from 'vitest';
 import { fullCatalog } from './basicCatalog';
+import { partProjection } from './FlowRow';
+import { EntranceQueue } from './flowSequence';
 import { prepareSurface, rendererSurface } from './surface';
+
+it('gives each card its own drawing turn even when a final snapshot adds multiple siblings', () => {
+  const frames: (() => void)[] = [];
+  const queue = new EntranceQueue(draw => frames.push(draw));
+  const row: Element = { contains: (child: Node | null) => child === row } as Element;
+  const section: Element = { contains: (child: Node | null) => child === row || child === section } as Element;
+  const drawn: string[] = [];
+  const finishes: (() => void)[] = [];
+  let available = 1;
+  const trends = (done: () => void) => {
+    drawn.push('trend');
+    finishes.push(done);
+    queue.request(trends, drawn.length < available ? row : null);
+  };
+  queue.request(trends, row);
+  frames.shift()!();
+  // Preview becomes a complete row plus the next row during the first draw.
+  available = 3;
+  queue.request(() => drawn.push('rank'), section);
+  queue.request(trends, row);
+  queue.request(trends, row);
+  expect(frames).toHaveLength(0);
+  expect(drawn).toEqual(['trend']);
+  finishes[0]();
+  frames.shift()!();
+  finishes[0](); // Late completion from an obsolete turn cannot skip ahead.
+  expect(frames).toHaveLength(0);
+  expect(drawn).toEqual(['trend', 'trend']);
+  finishes[1]();
+  frames.shift()!();
+  expect(drawn).toEqual(['trend', 'trend', 'trend']);
+  finishes[2]();
+  frames.shift()!();
+  expect(drawn).toEqual(['trend', 'trend', 'trend', 'rank']);
+});
+
+it('keeps the plot inset and type size when a third sibling arrives mid-reflow', () => {
+  // The last painted rectangle, not the half-width layout it was moving to.
+  const from = { x: 466, y: 0, width: 394, height: 140 };
+  const to = { x: 271, y: 0, width: 259, height: 140 };
+  const inset = (cell: typeof from) => ({ x: cell.x + 13, y: 65, width: cell.width - 26, height: 40 });
+  for (const progress of [0, .25, .5, .75, 1]) {
+    const width = from.width + (to.width - from.width) * progress;
+    const scale = width / to.width;
+    const text = partProjection(from, to, inset(from), inset(to), false, progress);
+    const plot = partProjection(from, to, inset(from), inset(to), true, progress);
+    expect(text.scaleX * scale).toBeCloseTo(1);
+    expect((plot.left + 13) * scale).toBeCloseTo(13);
+    expect(plot.scaleX * scale * inset(to).width).toBeCloseTo(width - 26);
+  }
+});
 
 it('stacks compound sections while fitting the plots inside each section to the available width', () => {
   const chart = { component: 'Chart', kind: 'bar', items: [{ label: 'cpu', value: 42 }] };

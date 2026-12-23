@@ -1,3 +1,4 @@
+import { drawRecord } from './drawing';
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, ListFilter, Search, Square, SquareCheck, SquareMinus, X } from 'lucide-react';
 import { useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -202,12 +203,12 @@ export function TableView(props: TableProps) {
             </tr>
           </thead>
           <tbody ref={body} data-figure-dragging={preview ? true : undefined} className={preview ? 'select-none' : undefined} onMouseDown={e => { if (canAsk && e.shiftKey && e.button === 0) e.preventDefault(); }}>
-            {shown.map(index => {
+            {shown.map((index, position) => {
               const checked = preview ? preview.includes(index) : whole || selected.includes(index);
               const disabled = !canAsk || (atLimit && !checked);
               const cells = columns.map((column, c) => tableReading(String(rows[index][c] ?? ''), column));
               return (
-                <tr key={index} data-figure-row={canAsk || undefined} data-figure-picked={checked || undefined}
+                <tr key={index} {...drawRecord(position)} data-figure-row={canAsk || undefined} data-figure-picked={checked || undefined}
                   data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
                   className={`border-t border-panel-2 motion-fast transition-colors data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? '' : 'hover:bg-panel-2/50'}`}>
                   {canAsk && (

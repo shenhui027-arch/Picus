@@ -1,3 +1,4 @@
+import { drawRecord } from './drawing';
 import { ArrowDownRight, ArrowUpRight, ChevronDown } from 'lucide-react';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -163,10 +164,11 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
   const tinted = props.tone && props.tone !== 'neutral';
   const pill = tinted ? deltaPill[props.tone!] : 'bg-panel-2 text-muted';
 
-  // Narrow cells stack the figure over its line; a wide cell (a phone's single column) puts them side by side.
+  // Keep the source caption in its own flex box so it can move without
+  // stretching with the plot. A wide standalone card can sit side by side.
   return (
-    <div data-tile {...figureTarget(choice, undefined, true)} className="@container min-w-[8.5rem] flex-none [a2ui-basic-row>*>&]:flex-[1_1_10rem] picus-a2ui-card px-3 py-2.5">
-      <div className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
+    <div data-tile {...figureTarget(choice, undefined, true)} className="@container flex min-w-[8.5rem] flex-none flex-col gap-1.5 picus-a2ui-card px-3 py-2.5">
+      <div data-flow-parts className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
           {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -183,7 +185,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
           </div>
         </div>
         {path ? (
-          <div ref={plot} onClick={e => {
+          <div data-flow-plot ref={plot} onClick={e => {
             if (!choice.enabled) return;
             e.stopPropagation();
             if (!dragged.current) {
@@ -216,7 +218,7 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
               <span key={i} aria-hidden className="pointer-events-none absolute inset-y-0 min-w-0.5 border-x border-selection-ink bg-selection-ink/15"
                 style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
             ))}
-            <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="chart-wipe pointer-events-none size-full overflow-visible" aria-hidden>
+            <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="picus-spark pointer-events-none size-full overflow-visible" aria-hidden>
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={ink} stopOpacity="0.24" />
@@ -318,8 +320,8 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
   const digits = Math.max(0, ...rows.map(row => decimals(row.value)));
 
   return (
-    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none [a2ui-basic-row>*>&]:flex-[1_1_16rem] flex-col gap-2 picus-a2ui-card px-3 py-2.5">
-      {(heading || details) && <div className="flex flex-wrap items-center justify-end gap-1">
+    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none flex-col gap-2 picus-a2ui-card px-3 py-2.5">
+      {(heading || details) && <div data-flow-parts className="flex flex-wrap items-center justify-end gap-1">
         {heading && <span className="mr-auto text-[13px] font-medium text-fg">{heading}</span>}
         {details && <button type="button" aria-expanded={expanded} aria-controls={rowsId} onClick={() => setExpanded(!expanded)}
           className="flex min-h-6 items-center gap-1 text-xs text-accent-fg hover:underline">
@@ -328,7 +330,7 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
       </div>}
       {rows.length > 0 && (
         <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
-          {rows.map(row => {
+          {rows.map((row, position) => {
             const mark = target.row(row.sourceIndex);
             const detail = expanded && details?.[row.sourceIndex];
             const tone = row.tone ?? props.tone ?? 'neutral';
@@ -337,10 +339,10 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
               <Tooltip key={row.sourceIndex} content={
                 <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
               }>
-                <li tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
+                <li data-flow-parts {...drawRecord(position)} tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
                   className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1.5 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
                   <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{row.label}</span>
-                  <span aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
+                  <span data-flow-plot aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
                     <span className="chart-bar-enter relative block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }}>
                       {percent && width > 0 && width < 2 && <span className="absolute inset-y-0 right-0.5 w-1 translate-x-full rounded-full bg-inherit" />}
                     </span>

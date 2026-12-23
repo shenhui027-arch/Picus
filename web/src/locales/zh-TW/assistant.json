@@ -310,6 +310,7 @@
   },
   "activity": {
     "thinking": "正在思考…",
+    "continuing": "正在補充分析…",
     "calling": "正在呼叫 {{name}}…",
     "delegating": "正在交給{{name}}處理…",
     "calls_one": "呼叫 {{count}} 個工具",

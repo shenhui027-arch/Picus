@@ -38,14 +38,19 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
       // A resized pane or a growing composer moves the bottom even when no reply is streaming.
       // Follow the resulting chart reflow, but leave readers of earlier messages where they are.
       if (stick.current && entries.some(entry => entry.target === box)) followLayout.current = true;
-      const grew = box.scrollHeight > lastHeight.current;
+      const growth = box.scrollHeight - lastHeight.current;
       lastHeight.current = box.scrollHeight;
       const following = activeRef.current || followLayout.current;
       if (stick.current && following) {
-        box.scrollTop = box.scrollHeight;
+        // Let the viewport catch up to a large new figure. Normal lines of
+        // text and history loads still pin immediately, without scroll lag.
+        const reveal = activeRef.current && growth > nearBottom &&
+          content.querySelector('[data-message-id]:last-child [data-ui-stream]') &&
+          !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        box.scrollTo({ top: box.scrollHeight, behavior: reveal ? 'smooth' : 'auto' });
         lastTop.current = box.scrollTop;
-      } else if (grew && !stick.current && activeRef.current) setUnread(true);
-      setAtBottom(box.scrollHeight - box.scrollTop - box.clientHeight < nearBottom);
+      } else if (growth > 0 && !stick.current && activeRef.current) setUnread(true);
+      setAtBottom((stick.current && following) || box.scrollHeight - box.scrollTop - box.clientHeight < nearBottom);
     });
     observer.observe(content);
     observer.observe(box);
@@ -60,7 +65,7 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
     if (bottom) stick.current = true;
     else if (box.scrollTop < lastTop.current - 2) stick.current = false;
     lastTop.current = box.scrollTop;
-    setAtBottom(bottom);
+    setAtBottom(bottom || (stick.current && activeRef.current));
     if (bottom) setUnread(false);
   }, [scrollRef, hasMessages]);
 
@@ -94,6 +99,20 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
   return { atBottom, unread, onScroll, toBottom, settle, release, interact };
 }
 
+// Previews are cumulative. If a network buffer delivered a whole burst at
+// once, keep its first and last frames and sample the middle. Never sample
+// across a tool, retry, text or terminal event.
+export function takePreview(queue: StreamEvent[]) {
+  let count = 1;
+  while (queue[count]?.type === 'ui_preview') count++;
+  const limit = 6;
+  if (count > limit) {
+    const burst = queue.splice(0, count);
+    queue.unshift(...Array.from({ length: limit }, (_, i) => burst[Math.round(i * (count - 1) / (limit - 1))]));
+  }
+  return queue.shift()!;
+}
+
 /**
  * Plays stream events into state once per animation frame instead of once per event, and lets the
  * text out at an even pace: each frame releases a share of what is waiting (so a backlog drains
@@ -103,11 +122,12 @@ export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRe
 export function useFramePacer(apply: (events: StreamEvent[]) => void) {
   const queue = useRef<StreamEvent[]>([]);
   const frame = useRef(0);
+  const nextPreview = useRef(0);
   const applyRef = useRef(apply);
   applyRef.current = apply;
   const drained = useRef<(() => void) | null>(null);
 
-  const tick = useCallback(() => {
+  const tick = useCallback((now: number) => {
     frame.current = 0;
     const waiting = queue.current;
     const backlog = waiting.reduce((sum, event) => sum + (event.type === 'text' ? event.delta.length : 0), 0);
@@ -115,6 +135,14 @@ export function useFramePacer(apply: (events: StreamEvent[]) => void) {
     const out: StreamEvent[] = [];
     while (waiting.length > 0) {
       const event = waiting[0];
+      if (event.type === 'ui_preview' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (now < nextPreview.current) break;
+        out.push(takePreview(waiting));
+        // Only spread consecutive snapshots. Don't hold up the checked step.
+        nextPreview.current = now + 160;
+        break;
+      }
+      nextPreview.current = 0;
       if (event.type !== 'text') {
         out.push(waiting.shift()!);
         continue;
@@ -168,6 +196,7 @@ export function useFramePacer(apply: (events: StreamEvent[]) => void) {
   const reset = useCallback(() => {
     cancelAnimationFrame(frame.current);
     frame.current = 0;
+    nextPreview.current = 0;
     queue.current = [];
     drained.current?.();
     drained.current = null;

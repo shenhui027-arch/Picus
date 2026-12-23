@@ -20,36 +20,35 @@ import { GraphPicture, type GraphLink, type GraphNode } from './graph';
 const maxNodes = 24;
 
 /** The components around `focus` (by name or key) within `depth` hops, or the whole map when it is small. */
-export function topologySlice(map: MapView, focus: string | undefined, depth = 1): { components: MapComponent[]; links: MapLink[]; total: number; center?: MapComponent } | null {
+export function topologySlice(map: MapView, focus: string | undefined, depth = 1) {
   const wanted = focus?.trim().toLowerCase();
   let center: MapComponent | undefined;
-  let keep: Set<string>;
+  const hops = new Map<string, number>();
   if (wanted) {
     const exact = map.components.filter(c => c.key === focus?.trim() || c.name === focus?.trim());
     const matches = exact.length ? exact : map.components.filter(c => c.key.toLowerCase() === wanted || c.name.toLowerCase() === wanted);
     if (matches.length !== 1) return null;
     center = matches[0];
-    keep = new Set([center.key]);
+    hops.set(center.key, 0);
     let edge = [center.key];
     for (let hop = 0; hop < Math.min(Math.max(depth, 1), 3); hop += 1) {
       const next: string[] = [];
       for (const link of map.links) {
         for (const [a, b] of [[link.from, link.to], [link.to, link.from]] as const) {
-          if (edge.includes(a) && !keep.has(b)) {
-            keep.add(b);
+          if (edge.includes(a) && !hops.has(b)) {
+            hops.set(b, hop + 1);
             next.push(b);
           }
         }
       }
       edge = next;
     }
-  } else {
-    keep = new Set(map.components.map(c => c.key));
   }
   // The breadth-first insertion order keeps the focus and closest neighbors when capped.
-  const selected = new Set([...keep].slice(0, maxNodes));
+  const keep = center ? [...hops.keys()] : map.components.map(c => c.key);
+  const selected = new Set(keep.slice(0, maxNodes));
   const components = map.components.filter(c => selected.has(c.key));
-  return { components, links: map.links.filter(l => selected.has(l.from) && selected.has(l.to)), center, total: keep.size };
+  return { components, links: map.links.filter(l => selected.has(l.from) && selected.has(l.to)), center, hops, total: keep.length };
 }
 
 function linkLabel(link: MapLink): string | undefined {
@@ -93,7 +92,7 @@ export function TopologyView({ componentId = '', focus, depth, title }: Topology
   else if (map.isError) body = <p className="m-0 py-6 text-center text-xs text-bad-text">{t('a2ui.topologyFailed', { error: map.error.message })}</p>;
   else if (slice === null) body = <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.topologyMissing', { name: focus })}</p>;
   else if (!picture || picture.nodes.length === 0) body = <p className="m-0 py-6 text-center text-xs text-dim">{t('a2ui.chartEmpty')}</p>;
-  else body = <GraphPicture nodes={picture.nodes} links={picture.links} />;
+  else body = <GraphPicture nodes={picture.nodes} links={picture.links} hops={slice?.hops} />;
 
   const node = slice?.center?.node_ids[0];
   return (

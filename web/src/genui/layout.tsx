@@ -1,5 +1,7 @@
+import { drawRecord } from './drawing';
 import { Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
-import { Children, Fragment, useContext, useId, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useContext, useId, type CSSProperties, type ReactNode } from 'react';
+import { FlowRow } from './FlowRow';
 import { HasDetailTable, LayoutContext, usePanelState } from './context';
 import { SharedNote, SnapshotNote, SourceNote } from './evidence';
 import { SourceContext } from './source';
@@ -43,14 +45,18 @@ function cellBasis(n: number, mode?: LayoutMode) {
   return mode === 'stack' ? '100%' : `min(100%, max(${least}, calc((100% - ${n - 1} * 0.75rem) / ${n})))`;
 }
 
-function GridView({ columns = 2, kids, mode }: {
-  columns?: number; kids: ReactNode[]; mode?: LayoutMode;
+function GridView({ columns = 2, kids, mode, inline }: {
+  columns?: number; kids: ReactNode[]; mode?: LayoutMode; inline?: boolean;
 }) {
+  // A nested container may start as a single small plot and become a
+  // full-width section as its siblings arrive. Keep the row and cell
+  // identities; only their participation in flex layout changes.
+  if (inline) return <FlowRow kids={kids} inline />;
   const n = Math.min(Math.max(Math.round(columns), 1), 4);
   return (
-    <div data-plot={mode === 'plot' || mode === 'smallPlot' ? mode : undefined} data-compact={mode === 'compact' ? n : undefined} className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3" style={{ '--picus-cell': cellBasis(n, mode) } as CSSProperties}>
-      {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
-    </div>
+    <FlowRow kids={kids} data-plot={mode === 'plot' || mode === 'smallPlot' ? mode : undefined}
+      data-compact={mode === 'compact' ? n : undefined} className="picus-a2ui-grid flex min-w-0 flex-wrap gap-3"
+      style={{ '--picus-cell': cellBasis(n, mode) } as CSSProperties} />
   );
 }
 
@@ -77,19 +83,19 @@ function MoreEvidence({ children, rows, duplicate, shared, owner }: {
 }
 
 export function ReadingGroup({ group, kids, ids, shared }: { group: Group; kids: ReactNode[]; ids: string[]; shared: boolean }) {
-  const main = kids[group.main];
-  if (!group.more.length) return main;
-  return <div className="flex min-w-0 flex-col gap-1">
-    <HasDetailTable.Provider value={group.more.some(item => !!item.rows)}>{main}</HasDetailTable.Provider>
+  // Details can arrive in a later tool call. Keep the original chart at
+  // the same position in the tree when the detail toggle is appended.
+  const inherited = useContext(HasDetailTable);
+  const hasTable = group.more.length ? group.more.some(item => !!item.rows) : inherited;
+  return <>
+    <HasDetailTable.Provider value={hasTable}>{kids[group.main]}</HasDetailTable.Provider>
     {group.more.map(({ index, rows, duplicate }) =>
       <MoreEvidence key={ids[index]} owner={ids[index]} shared={shared} rows={rows} duplicate={duplicate}>{kids[index]}</MoreEvidence>)}
-  </div>;
+  </>;
 }
 
 function metricStrip(kids: ReactNode[]) {
-  return <div className="picus-a2ui-strip flex flex-wrap gap-px picus-a2ui-card">
-    {Children.map(kids, child => <div className="flex flex-col">{child}</div>)}
-  </div>;
+  return <FlowRow kids={kids} className="picus-a2ui-strip flex flex-wrap gap-px picus-a2ui-card" />;
 }
 
 type Lane = { mode: LayoutMode; groups: Group[] };
@@ -99,7 +105,7 @@ function runs(groups: Group[], sizes: LayoutMode[]) {
   for (const group of groups) {
     const mode = sizes[group.main];
     const previous = lanes.at(-1);
-    if (previous && mode === previous.mode && (mode === 'compact' || mode === 'smallPlot' || mode === 'plot')) {
+    if (previous && mode === previous.mode && mode !== 'stack') {
       previous.groups.push(group);
     } else {
       lanes.push({ mode, groups: [group] });
@@ -114,6 +120,7 @@ export function ReadingFlow({ componentId, definitions, kids, grid, columns }: {
 }) {
   const { lanes, modes, readings } = useContext(LayoutContext);
   const source = useContext(SourceContext);
+  const noteShared = useContext(SharedNote);
   const cells = lanes.get(componentId);
   const mode = modes.get(componentId);
   if (!cells || !Array.isArray(definitions) || definitions.length !== kids.length || cells.length !== kids.length) {
@@ -122,24 +129,21 @@ export function ReadingFlow({ componentId, definitions, kids, grid, columns }: {
   const ids: string[] = definitions;
   const proof = ids.map(id => readings.get(source?.originals.get(id) ?? id));
   const groups = groupReadings(proof);
-  if (grid && columns !== 1 && cells.every(cell => cell === 'flow')) return <GridView mode={mode} columns={columns} kids={kids} />;
+  const flowGrid = grid && columns !== 1 && cells.every(cell => cell === 'flow');
   return runs(groups, cells).map(lane => {
     const first = lane.groups[0].main;
     const id = ids[first];
     const head = proof[first];
-    const common = lane.groups.length > 1 && head?.note && lane.groups.every(g => proof[g.main]?.note === head.note);
+    const common = lane.mode !== 'flow' && lane.groups.length > 1 && head?.note && lane.groups.every(g => proof[g.main]?.note === head.note);
     const entries = lane.groups.map(group => <ReadingGroup key={ids[group.main]} group={group} kids={kids} ids={ids} shared />);
     const metric = lane.mode === 'compact';
     const plot = lane.mode === 'smallPlot' || lane.mode === 'plot';
     const content = metric && !grid ? metricStrip(entries)
-      : metric || plot ? <GridView mode={lane.mode} columns={columns} kids={entries} />
-      : entries;
-    return <Fragment key={id}>{common ? (
-      <div className="flex min-w-0 flex-col gap-1.5">
-        <SharedNote.Provider value>{content}</SharedNote.Provider>
-        {head.snapshot ? <SnapshotNote evidence={head.snapshot} unit={head.unit} /> : <SourceNote componentId={id} />}
-      </div>
-    ) : content}</Fragment>;
+      : <GridView mode={lane.mode} columns={columns} kids={entries} inline={!flowGrid && !metric && !plot} />;
+    return <Fragment key={id}>
+      <SharedNote.Provider value={noteShared || !!common}>{content}</SharedNote.Provider>
+      {common && (head.snapshot ? <SnapshotNote evidence={head.snapshot} unit={head.unit} /> : <SourceNote componentId={id} />)}
+    </Fragment>;
   });
 }
 
@@ -148,7 +152,7 @@ export function SectionView({ componentId = '', title, subtitle, icon, kids }: {
   const choice = useFigureSelection(componentId, title);
   return (
     <section className="flex flex-col gap-3 pt-1">
-      <header {...figureTarget(choice)} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <header {...figureTarget(choice)} className="picus-a2ui-heading flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {icon && (
           <span className="flex w-5 shrink-0 justify-center text-accent-fg">
             <IconView name={icon} size={16} inherit />
@@ -168,7 +172,7 @@ export function CalloutView({ componentId = '', tone = 'info', title, text }: { 
   const style = toneStyle[tone];
   const choice = useFigureSelection(componentId, title || text?.slice(0, 64) || '');
   return (
-    <div {...figureTarget(choice)}
+    <div data-draw-note {...figureTarget(choice)}
       className={`flex gap-2.5 rounded-lg border px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
       style={{ borderColor: `color-mix(in oklab, ${style.edge} 24%, var(--color-line))` }}
     >
@@ -189,7 +193,7 @@ export function SummaryView({ componentId = '', title, text, tone = 'neutral', s
   const choice = useFigureSelection(componentId, title);
   return (
     <div className="flex flex-col gap-3">
-      <div {...figureTarget(choice)} className="flex items-start gap-3">
+      <div {...figureTarget(choice)} className="picus-a2ui-heading flex items-start gap-3">
         <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${style.soft} ${style.ink}`}>
           <style.Icon size={18} aria-hidden />
         </span>
@@ -228,7 +232,7 @@ export function CodeView({ componentId = '', code, language, title }: { componen
         {language && <span className="max-w-[35%] font-mono text-[11px] uppercase text-dim">{language}</span>}
         <CopyButton text={code} label={t('a2ui.copyCode')} showText={false} size="sm" />
       </figcaption>
-      <pre tabIndex={0} aria-label={title || language || t('a2ui.figure.code')} className="m-0 max-h-80 overflow-auto overscroll-x-contain px-3 focus-visible:-outline-offset-2 py-2.5 font-mono text-xs leading-5 text-code-fg">
+      <pre data-draw-code tabIndex={0} aria-label={title || language || t('a2ui.figure.code')} className="m-0 max-h-80 overflow-auto overscroll-x-contain px-3 focus-visible:-outline-offset-2 py-2.5 font-mono text-xs leading-5 text-code-fg">
         <code>
           {highlight(code, language).map((token, index) =>
             token.kind ? (
@@ -285,7 +289,7 @@ export function StepsView({ componentId = '', items }: { componentId?: string; i
       {items.map((item, index) => {
         const state = item.state ?? 'pending';
         return (
-          <li key={index} {...target.row(index)} aria-current={state === 'current' ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
+          <li key={index} {...drawRecord(index)} {...target.row(index)} aria-current={state === 'current' ? 'step' : undefined} className="relative flex gap-2.5 pb-3 last:pb-0">
             {index < items.length - 1 && (
               <span className={`absolute bottom-0 left-[9.25px] top-6 w-[1.5px] rounded-full ${state === 'done' ? 'bg-ok/45' : 'bg-line-strong'}`} aria-hidden />
             )}

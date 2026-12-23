@@ -1,4 +1,4 @@
-import { uiArgs } from '../../genui/format';
+import { readPreview } from '../../genui/format';
 import { endThoughts, thoughtPosition, type Thought } from './activity';
 import { retryParams } from './retry';
 import type { Message, Notice, PageReceipt, Step, StreamEvent } from './types';
@@ -95,8 +95,8 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   switch (event.type) {
     case 'ui_preview': {
       if (live.assistant.status !== 'streaming') return live;
-      const uiPreview = uiArgs(event.preview);
-      if (!uiPreview) return live;
+      const uiPreview = readPreview(event.preview);
+      if (!uiPreview || ('pending' in uiPreview && live.assistant.uiPreview?.components)) return live;
       return {
         ...live, notices: resumed(live.notices),
         assistant: { ...live.assistant, thoughts: closeThought(live.assistant.thoughts), uiPreview },

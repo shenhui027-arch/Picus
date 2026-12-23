@@ -1,5 +1,5 @@
 import type { FollowupRef, SelectionRef } from '../../genui/selection';
-import type { UiArgs } from '../../genui/format';
+import type { UiPreview } from '../../genui/format';
 import type { Thought } from './activity';
 import type { ReplyContext } from './stream';
 
@@ -112,7 +112,7 @@ export interface Message {
   /** Client only: the thinking streamed with this reply, which the server does not send back. */
   thoughts?: Thought[];
   /** Local to an open stream. Never a step, saved answer or selectable source. */
-  uiPreview?: UiArgs;
+  uiPreview?: UiPreview;
   /** Client only: publish_page attempted and fell back to plain text without emitting a page. */
   page_fallback?: boolean;
 }

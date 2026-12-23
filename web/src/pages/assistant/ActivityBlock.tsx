@@ -287,7 +287,13 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
 
   const thinking = openThought(thoughts);
   const running = parts.running;
-  const recentCalls = active
+  const hasPanel = message.steps?.some(isShowUi);
+  // Once a surface is on screen keep the collapsed activity in one line.
+  // The full calls still live in the expanded timeline.
+  const surfaceVisible = hasPanel || !!message.uiPreview;
+  const tail = active && thinking ? tailOf(thinking.text) : '';
+  const progress = t(message.uiPreview ? 'a2ui.building' : hasPanel ? 'activity.continuing' : 'activity.thinking');
+  const recentCalls = active && !surfaceVisible
     ? parts.process.filter(step => step.kind === 'tool' || step.kind === 'delegate').slice(-2)
     : [];
   let head: ReactNode;
@@ -297,7 +303,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
       ? t(running.kind === 'delegate' ? 'activity.delegating' : 'activity.calling', {
           name: toolDisplay(running.name, running.kind === 'delegate'),
         })
-      : t(message.uiPreview ? 'a2ui.building' : 'activity.thinking');
+      : progress;
     head = (
       <>
         <Spin />
@@ -327,7 +333,7 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
   // Keep a streaming paragraph and non-final turns in the activity timeline. Interleave
   // only the completed final answer, never a retry, approval, or intermediate thought.
   const final = message.status === 'complete' && last?.kind === 'model' && last.status === 'ok' &&
-    last.text.trim() && message.steps?.some(isShowUi) ? last : undefined;
+    last.text.trim() && hasPanel ? last : undefined;
   const rest = final ? parts.rest.slice(0, -1) : parts.rest;
   const body = final?.text ?? (message.status !== 'streaming' && !parts.answering ? message.content : '');
   return (
@@ -337,8 +343,8 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
           open={open}
           onToggle={toggle}
           head={head}
-          announce={heardRef.current ? (active ? t('activity.thinking') : summary) : undefined}
-          side={
+          announce={heardRef.current ? (active ? progress : summary) : undefined}
+          side={<>
             <Tooltip content={t('activity.openByDefault')}>
               <button
                 type="button"
@@ -350,10 +356,11 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
                 <Pin size={12} aria-hidden className={pref ? 'fill-current' : ''} />
               </button>
             </Tooltip>
-          }
+            {!open && surfaceVisible && tail && <span className="ui-reveal min-w-0 flex-1 truncate text-xs text-dim">{tail}</span>}
+          </>}
           below={
-            active && thinking && thinking.text.trim() !== '' ? (
-              <p key={thinking.started} className="ui-reveal m-0 truncate pl-[22px] text-xs leading-5 text-dim">{tailOf(thinking.text)}</p>
+            tail ? (
+              !surfaceVisible && <p key={thinking?.started} className="ui-reveal m-0 truncate pl-[22px] text-xs leading-5 text-dim">{tail}</p>
             ) : recentCalls.length > 0 ? (
               <div className="ui-reveal flex flex-col gap-0.5 pl-[22px] text-xs leading-5 text-dim">
                 {recentCalls.map(call => {

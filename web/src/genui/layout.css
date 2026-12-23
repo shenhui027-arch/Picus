@@ -1,10 +1,125 @@
 .picus-a2ui-grid[data-compact] {
   container-type: inline-size;
 }
+.picus-a2ui a2ui-slider {
+  /* The SDK slider already takes the entire content width. */
+  --a2ui-slider-margin: 0;
+}
+.picus-a2ui-lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--a2ui-spacing-m, .75rem);
+}
+.picus-a2ui-lane[data-horizontal] {
+  flex-flow: row wrap;
+}
+.picus-a2ui-lane > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.picus-a2ui-lane[data-horizontal] > div:has(> * > [data-tile]) {
+  flex: 1 1 10rem;
+}
+.picus-a2ui-lane[data-horizontal] > div:has(> * > figure) {
+  flex: 1 1 16rem;
+}
+@property --picus-draw-angle {
+  syntax: '<angle>';
+  initial-value: 360deg;
+  inherits: false;
+}
+/* Give a run of readings the same baseline from the first sample on.
+   A standalone trend can still put its graph beside the value. */
+:is(.picus-a2ui-grid[data-compact], .picus-a2ui-strip) [data-tile] > [data-flow-parts] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: .25rem;
+}
+:is(.picus-a2ui-grid[data-compact], .picus-a2ui-strip) [data-tile] [data-flow-plot] {
+  width: 100%;
+}
 @media (prefers-reduced-motion: no-preference) {
-  [data-ui-preview] .picus-a2ui-card {
-    animation: ui-swap var(--motion-base) var(--ease-smooth) backwards;
+  /* Match the checked view to its preview. Newly attached content enters
+     in place, including components that can only load after validation. */
+  [data-ui-stream] .picus-a2ui,
+  [data-ui-instant] :is(.picus-a2ui, .chart-bar-enter, .chart-ring-enter, .chart-wipe) { animation: none; }
+  [data-ui-stream] :is(.picus-a2ui-heading, .picus-a2ui-card) {
+    animation: ui-fade-in var(--motion-slow) var(--ease-smooth) backwards;
   }
+  /* The queue admits the next cell when these effects finish, regardless
+     of how many cells arrived in the same network packet. */
+  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) > div {
+    animation: ui-fade-in calc(var(--motion-slow) * 1.7) ease-in-out backwards;
+  }
+  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) [data-tile] {
+    animation: none;
+  }
+  /* Reveal the actual time axis. A path may contain missing intervals
+     and isolated dots, so do not draw a dash per subpath. */
+  [data-ui-stream] .picus-spark {
+    animation: picus-spark-draw calc(var(--motion-slow) * 3.65) cubic-bezier(.32,.02,.48,1)
+      calc(var(--motion-slow) * 1.1) backwards;
+  }
+  [data-ui-stream] .picus-spark > path:first-of-type {
+    animation: ui-fade-in calc(var(--motion-slow) * 2.1) ease-in-out
+      calc(var(--motion-slow) * 1.9) backwards;
+  }
+  [data-ui-stream] .chart-bar-enter {
+    animation-duration: calc(var(--motion-slow) * 2.5);
+    animation-delay: calc(var(--motion-slow) * (.55 + var(--record-delay, 0)));
+    animation-timing-function: cubic-bezier(.32,.02,.48,1);
+  }
+  /* Animate the revealed ink, never the underlying values, row heights,
+     hit targets or axis domains. Existing DOM rows retain their clocks. */
+  [data-ui-stream] :is([data-draw-record], [data-draw-note], [data-draw-value], .picus-op > header) {
+    animation: picus-record-in calc(var(--motion-slow) * 1.65) var(--ease-smooth)
+      calc(var(--motion-slow) * (.35 + var(--record-delay, 0))) backwards;
+  }
+  [data-ui-stream] :is([data-draw-code], .picus-a2ui-md) {
+    animation: picus-read-down calc(var(--motion-slow) * 2.25) var(--ease-smooth) backwards;
+  }
+  [data-ui-stream] :is(.picus-op-plot, .picus-op-whisker, .picus-op-span > i, .picus-op-track > i) {
+    animation: picus-spark-draw calc(var(--motion-slow) * 2.3) var(--ease-smooth)
+      calc(var(--motion-slow) * (.65 + var(--record-delay, 0))) backwards;
+  }
+  [data-ui-stream] .picus-a2ui :is(a2ui-card, a2ui-tabs, a2ui-divider, a2ui-modal,
+    a2ui-image, a2ui-video, a2ui-audioplayer, a2ui-basic-button,
+    a2ui-basic-textfield, a2ui-checkbox, a2ui-choicepicker, a2ui-slider, a2ui-datetimeinput) {
+    animation: ui-fade-in calc(var(--motion-slow) * 1.8) var(--ease-smooth) backwards;
+  }
+  /* Start after the lazy chart adapter actually paints. Keep the mask off
+     the toolbar, legend controls, selection bands and the table view. */
+  [data-ui-stream] [data-draw-chart] [data-chart-status="ready"] {
+    animation: picus-spark-draw calc(var(--motion-slow) * 3.5) cubic-bezier(.28,.02,.38,1) backwards;
+  }
+  [data-ui-stream] :is([data-draw-chart="bar"], [data-draw-chart="stacked_bar"]) [data-chart-status="ready"] {
+    animation-name: picus-bars-up;
+  }
+  [data-ui-stream] :is([data-draw-chart="pie"], [data-draw-chart="gauge"]) [data-chart-status="ready"],
+  [data-ui-stream] [data-draw-chart] .chart-ring-enter {
+    animation: picus-draw-ring calc(var(--motion-slow) * 3.7) cubic-bezier(.32,.02,.46,1) backwards;
+  }
+}
+@keyframes picus-record-in {
+  from { opacity: 0; translate: 0 3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes picus-read-down {
+  from { opacity: 0; clip-path: inset(-2px -2px 100%); }
+  to { opacity: 1; clip-path: inset(-2px); }
+}
+@keyframes picus-bars-up {
+  from { clip-path: inset(100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes picus-draw-ring {
+  from { --picus-draw-angle: 0deg; mask-image: conic-gradient(black var(--picus-draw-angle), transparent 0); }
+  to { --picus-draw-angle: 360deg; mask-image: conic-gradient(black var(--picus-draw-angle), transparent 0); }
+}
+@keyframes picus-spark-draw {
+  from { clip-path: inset(-2px calc(100% + 2px) -2px -2px); }
+  to { clip-path: inset(-2px); }
 }
 @container (width < calc(37rem + 3px)) {
   .picus-a2ui .picus-a2ui-strip:has(> :nth-child(4):last-child) > * {

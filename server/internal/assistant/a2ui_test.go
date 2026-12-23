@@ -58,15 +58,67 @@ func TestShowUIPreview(t *testing.T) {
 		`{"components":[{"id":"root","component":"Summary","title":"loop","children":["root"]}`,
 		`{"components":[{"id":"root","component":"Text","text":"duplicate"},{"id":"root","component":"Divider"}`,
 		`{"components":[{"id":"root","component":"Text","text":"ok"},{???`,
-		`{"components":[{"id":"root","component":"Chart","kind":"line","query":"cpu"}`,
 	} {
 		if v := s.preview(bad, nil); v != nil {
 			t.Fatalf("unexpected preview %s", v)
 		}
 	}
+	for _, gated := range []string{"Chart", "Topology", "Image", "Button", "TextField", "IncidentCard", "Modal"} {
+		prefix := `{"components":[{"id":"root","component":"` + gated + `",`
+		for _, tail := range []string{"", `"query":"private","url":"/secret","value":"private"}`} {
+			if v := s.preview(prefix+tail, nil); string(v) != `{"pending":"`+gated+`"}` {
+				t.Fatalf("unexpected draft metadata %s", v)
+			}
+		}
+	}
+	// A later sibling must not jump ahead of a still missing first child.
+	gap := `{"components":[{"id":"root","component":"Column","children":["first","last"]},{"id":"last","component":"Text","text":"later"}`
+	if string(s.preview(gap, nil)) != `{"pending":"Column"}` {
+		t.Fatal("revealed a later sibling out of order")
+	}
+	both := string(s.preview(gap+`,{"id":"first","component":"Text","text":"earlier"}`, nil))
+	if !strings.Contains(both, "earlier") || !strings.Contains(both, "later") || strings.Index(both, "earlier") > strings.Index(both, "later") {
+		t.Fatalf("lost the original reading order: %s", both)
+	}
 	s.shown = a2uiMaxPerReply
 	if v := s.preview(prefix, nil); v != nil {
 		t.Fatal("preview bypassed the display limit")
+	}
+}
+
+func TestShowUIWholeRecordsBeforeComponentClose(t *testing.T) {
+	s := &showing{}
+	prefix := `{"components":[{"id":"root","component":"Column","children":["title","rows"]},{"id":"title","component":"Text","text":"load"},{"id":"rows","component":"Table","columns":["node","load"],"rows":[`
+	for n := 1; n <= 9; n++ {
+		if n > 1 {
+			prefix += ","
+		}
+		prefix += `["a} ] \"",23.1]`
+		for _, tail := range []string{"", `,["partial",18.`, `,["escaped \" } ]`} {
+			v := s.preview(prefix+tail, nil)
+			var panel struct{ Components []struct{ Rows [][]any } }
+			expected := n
+			if n > 4 {
+				expected = 4
+			}
+			if n > 7 {
+				expected = 8
+			}
+			if json.Unmarshal(v, &panel) != nil || len(panel.Components) != 2 || len(panel.Components[1].Rows) != expected || strings.Contains(string(v), "partial") {
+				t.Fatalf("%d rows from %q: %s", n, tail, v)
+			}
+		}
+	}
+	if final := s.preview(prefix+`]}]}`, nil); strings.Count(string(final), "23.1") != 9 {
+		t.Fatalf("last batch lost: %s", final)
+	}
+	for _, kind := range []string{"KeyValue", "Timeline", "Steps"} {
+		item := map[string]string{"Steps": `{"title":"ready"}`, "Timeline": `{"time":"10:00","title":"ready"}`, "KeyValue": `{"label":"ready","value":1}`}[kind]
+		raw := `{"components":[{"id":"root","component":"` + kind + `","items":[` + item + `,{"title":"partial`
+		v := string(s.preview(raw, nil))
+		if !strings.Contains(v, "ready") || strings.Contains(v, "partial") {
+			t.Fatalf("item preview: %s", v)
+		}
 	}
 }
 

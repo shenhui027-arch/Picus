@@ -44,6 +44,7 @@ describe('topologySlice', () => {
     expect(topologySlice(map, 'API', 1)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db']);
     expect(topologySlice(map, 'api', 2)!.components.map(c => c.key)).toEqual(['gw', 'api', 'db', 'far']);
     expect(topologySlice(map, 'api', 1)!.links).toHaveLength(2);
+    expect(Object.fromEntries(topologySlice(map, 'api', 2)!.hops)).toEqual({ api: 0, gw: 1, db: 1, far: 2 });
   });
   it('keeps the center and nearest neighbors even when the input lists distant nodes first', () => {
     const far = Array.from({ length: 30 }, (_, i) => 'far-' + i);

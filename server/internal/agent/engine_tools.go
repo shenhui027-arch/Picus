@@ -786,7 +786,10 @@ func (r *run) displayInput(l *loop) func(int, string, string) {
 		call = index
 		delta := prefix[offset:]
 		offset = len(prefix)
-		if !strings.Contains(delta, "}") {
+		// A closed table row is an array. Before the first paint a field
+		// boundary can also provide the type of the surface being built.
+		// Avoid rescanning a large leading data model at every comma.
+		if !strings.ContainsAny(delta, "}]") && !(previous == "" && len(prefix) <= 512 && strings.Contains(delta, ",")) {
 			return
 		}
 		panel := tool.Preview(prefix, r.steps)

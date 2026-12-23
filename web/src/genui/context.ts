@@ -16,6 +16,8 @@ export interface A2uiReply {
   timezone?: string;
   /** Stable even while a streamed reply is not yet selectable. */
   viewId?: number;
+  /** This view witnessed the reply being generated, even if an adapter loaded later. */
+  streamed?: boolean;
   historical?: boolean;
   /** A selection edits the draft, even on historical replies. It never dispatches an action. */
   messageId?: number;

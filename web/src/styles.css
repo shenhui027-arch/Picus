@@ -944,10 +944,6 @@ html[data-theme='light'] .picus-a2ui {
   flex-grow: 1;
   min-width: 0;
 }
-.picus-a2ui a2ui-basic-column,
-.picus-a2ui a2ui-basic-row {
-  min-width: 0;
-}
 /* Measured traffic drifts along a live topology's links, toward the callee. */
 .picus-a2ui-flow {
   animation: picus-a2ui-flow 1.2s linear infinite;
@@ -984,7 +980,4 @@ html[data-theme='light'] .picus-a2ui {
 }
 .picus-a2ui a2ui-basic-button .picus-a2ui-md code {
   background: color-mix(in srgb, currentColor 10%, transparent);
-}
-.picus-a2ui a2ui-basic-row {
-  flex-wrap: wrap;
 }
