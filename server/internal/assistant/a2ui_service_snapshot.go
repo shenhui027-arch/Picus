@@ -49,10 +49,10 @@ func bindServiceRankings(args *showUIArgs, steps []agent.Step) error {
 		}
 		source, ok := latestRanking(candidates, r.top)
 		if !ok || r.bar["unit"] != "%" || r.bar["query"] != nil {
-			return &agent.UserError{Message: fmt.Sprintf("服务错误率排行须先调用 get_service_overview(top_error_rate=%d)，BarList 和 Table 共用返回的 source 证据号，省略数据、单位、limit；无有效数据请用文字说明", r.top)}
+			return &agent.UserError{Message: fmt.Sprintf("服务错误率排行须先调用 get_service_overview(top_error_rate=%d)，只需 BarList 绑定返回的 source；如另有明细也用该证据。省略数据、单位、limit；无有效数据请用文字说明", r.top)}
 		}
 		if !source.matches(r) {
-			return &agent.UserError{Message: fmt.Sprintf("排行或明细与 [%s] 不一致。请用相同的 source 证据号绑定 BarList 和 Table，省略数据、单位、limit。", source.Ref)}
+			return &agent.UserError{Message: fmt.Sprintf("排行或明细与 [%s] 不一致。请只用一份排行，source 绑定该证据号；如另有明细也用该证据。省略数据、单位、limit。", source.Ref)}
 		}
 		source.TableID, _ = r.table["id"].(string)
 		if args.rankings == nil {

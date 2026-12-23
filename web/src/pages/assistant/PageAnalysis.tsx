@@ -1,11 +1,12 @@
 import { ChevronLeft, ChevronRight, PanelRightClose } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { consoleViews } from '../../app/genui/views';
+import { ReplyContent } from './ReplyContent';
+import { stripReportProposal } from './reportProposal';
+import { AssistantStepsContext, buildStepsLookup } from './MarkdownBlocks';
 import { A2uiReplyContext, type A2uiReply } from '../../genui/context';
 import { uiArgs } from '../../genui/format';
-import { SurfaceHost } from '../../genui/host';
-import { isShowUi, ShownUi } from '../../genui/ShownUi';
+import { isShowUi } from '../../genui/ShownUi';
 import type { PageSelectionRef, ReportSelectionRef } from '../../genui/selection';
 import { assistantDock } from '../../lib/assistantDock';
 import { formatClock, formatRecent } from '../../lib/format';
@@ -104,6 +105,9 @@ export function PageAnalysis({ turn, historical, onSelect, selections, onAction,
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   const { question, reply, origins } = turn;
+  const lookup = useMemo(() => buildStepsLookup(reply.steps), [reply.steps]);
+  const last = reply.steps?.at(-1);
+  const text = reply.content || (last?.kind === 'model' && last.status === 'ok' ? last.text : '');
   const ui = useMemo<A2uiReply>(() => ({
     timezone, historical, viewId: reply.id, onAction: historical ? undefined : onAction,
     messageId: onSelect ? reply.id : undefined, onSelect,
@@ -140,7 +144,9 @@ export function PageAnalysis({ turn, historical, onSelect, selections, onAction,
           </ol>
         </details>
         <A2uiReplyContext.Provider value={ui}>
-          <SurfaceHost.Provider value={consoleViews}><ShownUi steps={reply.steps} /></SurfaceHost.Provider>
+          <AssistantStepsContext.Provider value={lookup}>
+            <ReplyContent body={stripReportProposal(text)} steps={reply.steps} />
+          </AssistantStepsContext.Provider>
         </A2uiReplyContext.Provider>
         {onConvert && <Button size="sm" variant="ghost" className="self-start" onClick={() => onConvert(reply.id)}>{t('convert.actionTurn')}</Button>}
       </div>

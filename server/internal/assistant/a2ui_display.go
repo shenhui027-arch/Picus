@@ -133,7 +133,12 @@ func (p uiPanel) identity() string {
 					leaf[k] = v
 				}
 			}
-			b, _ := json.Marshal([]any{leaf, p.args.Data, snap, p.evidence.Bindings[id]})
+			// Legacy ranks predate bindings. Their source, rows and time window are
+			// part of the identity even when two rounded charts look identical.
+			if len(p.evidence.Conflicts)+len(p.evidence.ScopeConflicts)+len(p.evidence.Failures) != 0 {
+				return ""
+			}
+			b, _ := json.Marshal([]any{leaf, p.args.Data, snap, p.evidence.Bindings[id], p.evidence.Rankings})
 			return fmt.Sprintf("single:%x", sha256.Sum256(b))
 		default:
 			return ""

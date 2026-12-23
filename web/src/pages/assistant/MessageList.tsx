@@ -1,6 +1,5 @@
 import { ReportRevisions, stripReportProposal } from './ReportRevision';
-import { SurfaceHost } from '../../genui/host';
-import { consoleViews } from '../../app/genui/views';
+import { ReplyContent } from './ReplyContent';
 import { ChevronRight, CircleAlert, CircleStop, FileText, MousePointerClick, Quote, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,9 +15,9 @@ import { LinkedSession } from '../../genui/linkedSession';
 import { followupKey, type FollowupSelection } from '../../genui/followup';
 import { A2uiReplyContext, type A2uiReply } from '../../genui/context';
 import { parseAction } from '../../genui/format';
-import { isShowUi, ShownUi } from '../../genui/ShownUi';
+import { isShowUi } from '../../genui/ShownUi';
 import type { Compaction } from './api';
-import { AssistantStepsContext, MarkdownBlocks, type AssistantStepsLookup } from './MarkdownBlocks';
+import { AssistantStepsContext, type AssistantStepsLookup } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
 import { failureText } from './retry';
 import { ModelCalls } from './ModelCalls';
@@ -154,6 +153,7 @@ function QuoteMessage({ message, onSelect }: { message: Message; onSelect: Selec
             const bodies = root?.querySelectorAll('[data-message-body], [data-answer-steps] [data-model-text]');
             quote = selection.toString();
             if (!bodies || !Array.from(bodies).some(body => body.contains(range.commonAncestorContainer)) ||
+                Array.from(root?.querySelectorAll('[data-panel-group]') ?? []).some(panel => range.intersectsNode(panel)) ||
                 !quote.trim() || !message.content.includes(quote)) {
               toast({ title: t('followup.invalidQuote'), tone: 'warn' });
               return;
@@ -308,9 +308,8 @@ const AssistantMessage = memo(function AssistantMessage({ message: original, tim
         {hasVisibleSteps || (live && message.status === 'streaming') ? (
           <ReplyBody message={message} live={live} loadStep={loadStep} />
         ) : (
-          message.content !== '' && message.status !== 'streaming' && <div data-message-body><MarkdownBlocks body={message.content} /></div>
+          <ReplyContent body={message.status !== 'streaming' ? message.content : ''} steps={message.steps} live={live} />
         )}
-        <SurfaceHost.Provider value={consoleViews}><ShownUi steps={message.steps} live={live} /></SurfaceHost.Provider>
         <PagePublishBanner
           state={live ? livePageState : undefined}
           fallback={message.page_fallback}

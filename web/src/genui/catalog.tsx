@@ -14,8 +14,7 @@ import { TableView } from './TableView';
 import { chartRanges, EvidenceContext, SnapshotSlot, SourceNote } from './evidence';
 import { chartKinds, hostView } from './host';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
-import { CalloutView, CodeView, GridView, SectionView, StepsView, SummaryView } from './layout';
-import { LayoutContext } from './context';
+import { CalloutView, CodeView, ReadingFlow, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
 import { catalogId } from './format';
 import { KeyValueView, StatView } from './ScalarViews';
@@ -209,13 +208,10 @@ const GridApi = {
   schema: z.object({ children: CommonSchemas.ChildList, columns: z.number().int().min(1).max(4).optional() }),
 };
 
-const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => {
-  const modes = useContext(LayoutContext);
-  const mode = modes.get(context.componentModel.id);
-  const cells = mode === 'stack' && Array.isArray(props.children)
-    ? (props.children as Kid[]).map(child => modes.get(typeof child === 'string' ? child : child.id)) : undefined;
-  return <GridView mode={mode} cells={cells} columns={props.columns} kids={drawKids(props.children, buildChild)} />;
-});
+const Grid = createComponentImplementation(GridApi, ({ props, buildChild, context }) => (
+  <ReadingFlow grid columns={props.columns} componentId={context.componentModel.id}
+    definitions={context.componentModel.properties.children} kids={drawKids(props.children, buildChild)} />
+));
 
 const SectionApi = {
   name: 'Section',
@@ -228,7 +224,8 @@ const SectionApi = {
 };
 
 const Section = createComponentImplementation(SectionApi, ({ props, buildChild, context }) => (
-  <SectionView componentId={referenceId(context)} title={props.title} subtitle={props.subtitle} icon={props.icon} kids={drawKids(props.children, buildChild)} />
+  <SectionView componentId={referenceId(context)} title={props.title} subtitle={props.subtitle} icon={props.icon}
+    kids={<ReadingFlow componentId={context.componentModel.id} definitions={context.componentModel.properties.children} kids={drawKids(props.children, buildChild)} />} />
 ));
 
 const CalloutApi = {
@@ -250,7 +247,8 @@ const SummaryApi = {
 };
 
 const Summary = createComponentImplementation(SummaryApi, ({ props, buildChild, context }) => (
-  <SummaryView componentId={referenceId(context)} compact={useContext(LayoutContext).get(context.componentModel.id) === 'compact'} title={props.title} text={props.text} status={props.status} tone={props.tone} kids={drawKids(props.children, buildChild)} />
+  <SummaryView componentId={referenceId(context)} title={props.title} text={props.text} status={props.status} tone={props.tone}
+    kids={<ReadingFlow componentId={context.componentModel.id} definitions={context.componentModel.properties.children} kids={drawKids(props.children, buildChild)} />} />
 ));
 
 const CodeBlockApi = {

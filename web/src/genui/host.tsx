@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType } from 'react';
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
 import type { chartRanges, Snapshot } from './evidence';
 
 import capabilities from './components.json';
@@ -13,6 +13,15 @@ export interface Step {
   status: string;
   arguments: unknown;
 }
+
+/** The host can position a verified panel next to its evidence, without interpreting its arguments. */
+export interface AnswerPanel {
+  key: string;
+  refs: string[];
+  content: ReactNode;
+}
+
+export type PanelComposer = (panels: AnswerPanel[]) => ReactNode;
 
 type ChartKind = keyof typeof capabilities.charts;
 export const chartKinds = Object.keys(capabilities.charts) as [ChartKind, ...ChartKind[]];

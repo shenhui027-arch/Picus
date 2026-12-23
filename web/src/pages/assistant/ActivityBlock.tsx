@@ -9,8 +9,9 @@ import {
   storedThoughts, summaryLead, timeline, writeOpenPref, type ReplyParts, type Thought,
 } from './activity';
 import { fetchThinking, type StepThinking } from './api';
-import { AssistantStepsContext, buildStepsLookup, MarkdownBlocks } from './MarkdownBlocks';
-import { Steps, type LoadStep } from './StepRow';
+import { AssistantStepsContext, buildStepsLookup } from './MarkdownBlocks';
+import { ReplyContent } from './ReplyContent';
+import { Retried, Steps, type LoadStep } from './StepRow';
 import { isShowUi } from '../../genui/ShownUi';
 import { useToolDisplayName } from './toolDisplay';
 import type { Message, Step } from './types';
@@ -321,7 +322,14 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
   }
 
   const withChildren = (top: Step[]) => (children.length > 0 ? [...top, ...children] : top);
-  const writing = streaming && parts.rest[parts.rest.length - 1]?.kind === 'model';
+  const last = parts.rest.at(-1);
+  const writing = streaming && last?.kind === 'model';
+  // Keep a streaming paragraph and non-final turns in the activity timeline. Interleave
+  // only the completed final answer, never a retry, approval, or intermediate thought.
+  const final = message.status === 'complete' && last?.kind === 'model' && last.status === 'ok' &&
+    last.text.trim() && message.steps?.some(isShowUi) ? last : undefined;
+  const rest = final ? parts.rest.slice(0, -1) : parts.rest;
+  const body = final?.text ?? (message.status !== 'streaming' && !parts.answering ? message.content : '');
   return (
     <AssistantStepsContext.Provider value={stepsLookup}>
       {showFold && (
@@ -385,14 +393,13 @@ export const ReplyBody = memo(function ReplyBody({ message, live, loadStep }: { 
           )}
         </Fold>
       )}
-      {parts.rest.length > 0 && (
+      {rest.length > 0 && (
         <div className="contents" data-answer-steps>
-          <Steps steps={withChildren(parts.rest)} parent={null} loadStep={loadStep} writing={writing} />
+          <Steps steps={withChildren(rest)} parent={null} loadStep={loadStep} writing={writing} />
         </div>
       )}
-      {message.status !== 'streaming' && !parts.answering && message.content.trim() !== '' && (
-        <div data-message-body><MarkdownBlocks body={message.content} /></div>
-      )}
+      {!!final?.retries && <Retried count={final.retries} />}
+      <ReplyContent body={body} steps={message.steps} live={live} />
     </AssistantStepsContext.Provider>
   );
 });

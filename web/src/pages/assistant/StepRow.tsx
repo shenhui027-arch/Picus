@@ -301,7 +301,7 @@ function SteerNote({ text, system }: { text: string; system: boolean }) {
 }
 
 /** A model turn that went through only after being sent again says how many times, before what it wrote. */
-function Retried({ count }: { count: number }) {
+export function Retried({ count }: { count: number }) {
   const { t } = useTranslation('assistant');
   return (
     <p className="m-0 flex items-center gap-1.5 text-xs leading-5 text-dim">
