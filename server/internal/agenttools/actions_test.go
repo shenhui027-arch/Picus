@@ -87,6 +87,32 @@ func TestProposeActionOnlyFilesARequest(t *testing.T) {
 	}
 }
 
+func TestProposeActionAutoBindsConversationIncidentFallback(t *testing.T) {
+	p := &fakeProposer{}
+	op := auth.User{ID: 2, Username: "lina", Role: "operator"}
+	origin := actions.Origin{Kind: actions.OriginConversation, ID: 55, OnBehalfOf: "lina", OnBehalfOfID: 2, IncidentID: 42}
+	tool := ProposeAction(p, origin, 3, 42)
+	if !strings.Contains(string(tool.Schema), `"incident_id"`) || !strings.Contains(string(tool.Schema), "#42") {
+		t.Fatalf("conversation tool schema should expose incident_id with default hint #42: %s", tool.Schema)
+	}
+	// Omitting incident_id falls back to the active incident drawer context (#42).
+	omitted := json.RawMessage(`{"action":"service.restart","params":{"unit":"nginx"},"device_id":3,"reason":"重启恢复"}`)
+	if _, err := tool.Run(context.Background(), op, omitted); err != nil {
+		t.Fatalf("propose with omitted incident_id: %v", err)
+	}
+	if got := p.proposed[0].IncidentID; got != 42 {
+		t.Fatalf("fallback incident_id = %d, want 42", got)
+	}
+	// Explicitly supplying another incident_id overrides the drawer default in a conversation.
+	explicit := json.RawMessage(`{"action":"service.restart","params":{"unit":"nginx"},"device_id":3,"reason":"处理另一事件","incident_id":99}`)
+	if _, err := tool.Run(context.Background(), op, explicit); err != nil {
+		t.Fatalf("propose with explicit incident_id: %v", err)
+	}
+	if got := p.proposed[1].IncidentID; got != 99 {
+		t.Fatalf("explicit incident_id = %d, want 99", got)
+	}
+}
+
 type fixedProposer struct{ req actions.Request }
 
 func (f fixedProposer) Catalog() []actioncatalog.Action { return actioncatalog.List() }

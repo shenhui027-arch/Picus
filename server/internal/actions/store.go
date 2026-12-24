@@ -218,7 +218,7 @@ func insertRequest(ctx context.Context, db querier, n newRequest) (Request, erro
 		     reason_full, change, op_id)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending',
 		     LEAST(now() + make_interval(secs => $17), $21::timestamptz), $18,
-		     CASE WHEN $8 = 'workflow' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20, $23, $24)
+		     CASE WHEN $8 = 'workflow' AND $1 <> 'mcp.call' THEN jsonb_build_object('workflow_step_id', $22::text) ELSE $19::jsonb END, $20, $23, $24)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
 		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments,

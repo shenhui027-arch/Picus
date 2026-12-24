@@ -24,9 +24,10 @@ import (
 
 // Parameter kinds.
 const (
-	KindUnit = "unit" // a systemd service unit name
-	KindPath = "path" // an absolute directory; the Edge's Scope decides whether it may be touched
-	KindInt  = "int"  // a decimal integer between Min and Max
+	KindUnit      = "unit"      // a systemd service unit name
+	KindPath      = "path"      // an absolute directory; the Edge's Scope decides whether it may be touched
+	KindInt       = "int"       // a decimal integer between Min and Max
+	KindContainer = "container" // a Docker container name or ID; the Edge's Scope decides whether it may be restarted
 )
 
 // Risk levels.
@@ -134,6 +135,15 @@ var catalog = []Action{
 				"dir": v["dir"], "older_than_days": v["older_than_days"],
 				"recursive": "true", "follow_links": "false", "cross_filesystems": "false", "removes": "files",
 			}}}
+		},
+	},
+	{
+		ID: "docker.restart", Risk: RiskMedium, Timeout: actionTimeout, Classes: []string{ClassRestart},
+		Params: []Param{{Name: "container", Kind: KindContainer, Required: true}},
+		build: func(v map[string]string) []Step {
+			return []Step{
+				{Exec: []string{"docker", "restart", "--", v["container"]}},
+			}
 		},
 	},
 	{
@@ -253,6 +263,12 @@ func check(p Param, raw string) (string, string) {
 			return "", fmt.Sprintf("must be between %d and %d", p.Min, p.Max)
 		}
 		return raw, ""
+	case KindContainer:
+		container, ok := NormalizeContainer(raw)
+		if !ok {
+			return "", "not a restartable container name"
+		}
+		return container, ""
 	case KindPackage, KindVersion, KindDigest, KindRelFile, KindFields, KindBackupID, KindConfigFormat:
 		return checkChangeKind(p, raw)
 	}
@@ -261,6 +277,24 @@ func check(p Param, raw string) (string, string) {
 
 // unitPattern starts with a letter or digit, so a unit can never read as an option.
 var unitPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$`)
+
+// containerPattern starts with a letter or digit, so a container name can never read as a CLI flag.
+var containerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// DeniedContainer reports whether no owner's allowlist can make this container restartable:
+// restarting Picus's own containers could sever the control plane mid-action.
+func DeniedContainer(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "picus" || strings.HasPrefix(lower, "picus-") || strings.HasPrefix(lower, "picus_")
+}
+
+// NormalizeContainer validates a Docker container name or ID for restart; DeniedContainer names are refused.
+func NormalizeContainer(raw string) (string, bool) {
+	if !containerPattern.MatchString(raw) || DeniedContainer(raw) {
+		return "", false
+	}
+	return raw, true
+}
 
 const serviceSuffix = ".service"
 

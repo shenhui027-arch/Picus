@@ -409,6 +409,9 @@ func (m *Module) runNotify(ctx context.Context, run Run, cfg NotifyConfig) outco
 // {"request_id", "existing", "status": "pending"}. A refusal (*actions.Error) fails the step with
 // proposal_refused {code, param?, reason?}. device_id must resolve to a positive whole number (bad_input).
 func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) outcome {
+	if cfg.Action == actions.ActionMCPCall {
+		return m.runProposeMCP(ctx, run, cfg)
+	}
 	var value any
 	if decodeJSON(cfg.DeviceID, &value) != nil {
 		return failed("bad_input", map[string]any{"field": "device_id"})
@@ -481,4 +484,96 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 	}
 	return outcome{status: StepWaitingApproval, wait: &waitState{Kind: "approval", RequestID: req.ID},
 		output: map[string]any{"request_id": req.ID, "existing": existing, "status": "pending"}}
+}
+
+// runProposeMCP files an approval-gated external MCP write call for the workflow run.
+// The MCP tool is never executed here: it only creates a pending ConsoleOnly approval request
+// whose live tool definition hash is verified again before execution.
+func (m *Module) runProposeMCP(ctx context.Context, run Run, cfg ProposeConfig) outcome {
+	if strings.TrimSpace(cfg.MCPTool) == "" {
+		return failed("bad_input", map[string]any{"field": "mcp_tool"})
+	}
+	if m.deps.MCPWriteTools == nil {
+		return failed("proposal_refused", map[string]any{"code": "mcp_unavailable"})
+	}
+	var payload triggerPayload
+	if err := json.Unmarshal(run.Trigger, &payload); err != nil {
+		return failed("internal", nil)
+	}
+	args := cfg.MCPArguments
+	if args == nil {
+		args = map[string]any{}
+	}
+	rawArgs, err := json.Marshal(args)
+	if err != nil {
+		return failed("bad_input", map[string]any{"field": "mcp_arguments"})
+	}
+	origin := actions.Origin{Kind: actions.OriginWorkflow, ID: run.ID, OnBehalfOf: run.onBehalfOf, Author: run.author}
+	if run.onBehalfOfID != nil {
+		origin.OnBehalfOfID = *run.onBehalfOfID
+	}
+	if run.authorID != nil {
+		origin.AuthorID = *run.authorID
+	}
+	if payload.Incident != nil {
+		origin.IncidentID = payload.Incident.ID
+	}
+	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	m.proposalMu.RLock()
+	defer m.proposalMu.RUnlock()
+	err = m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
+		JOIN workflow_runs r ON r.id = s.run_id
+		WHERE r.id = $1 AND r.status = 'running' AND s.type = $2 AND s.status = 'running' AND s.wait IS NULL`,
+		run.ID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outcome{err: errRunNotFound}
+	}
+	if err != nil {
+		m.log.Error("read workflow step for mcp proposal", "run", run.ID, "error", err)
+		return failed("internal", nil)
+	}
+	restricted, checkErr := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
+	if checkErr != nil {
+		m.log.Error("check workflow delegate for mcp proposal", "run", run.ID, "error", checkErr)
+		return failed("internal", nil)
+	}
+	if restricted {
+		return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+	}
+	tools, err := m.deps.MCPWriteTools(callCtx, origin, cfg.Reason)
+	if err != nil {
+		m.log.Error("load mcp write tools for workflow", "run", run.ID, "error", err)
+		return failed("internal", nil)
+	}
+	var chosen *agent.Tool
+	for i := range tools {
+		if tools[i].Name == cfg.MCPTool {
+			chosen = &tools[i]
+			break
+		}
+	}
+	if chosen == nil {
+		return failed("proposal_refused", map[string]any{"code": "tool_unavailable", "reason": cfg.MCPTool})
+	}
+	res, err := chosen.Run(callCtx, workflowUser, rawArgs)
+	var userErr *agent.UserError
+	if errors.As(err, &userErr) {
+		reason, _ := redact.String(userErr.Message)
+		return failed("proposal_refused", map[string]any{"code": "mcp_refused", "reason": reason})
+	}
+	if err != nil {
+		m.log.Error("file workflow mcp proposal", "run", run.ID, "tool", cfg.MCPTool, "error", err)
+		return failed("internal", nil)
+	}
+	var filed struct {
+		RequestID int64 `json:"request_id"`
+		Existing  bool  `json:"existing"`
+	}
+	if err := json.Unmarshal([]byte(res.Content), &filed); err != nil || filed.RequestID <= 0 {
+		m.log.Error("decode workflow mcp proposal result", "run", run.ID, "tool", cfg.MCPTool, "error", err)
+		return failed("internal", nil)
+	}
+	return outcome{status: StepWaitingApproval, wait: &waitState{Kind: "approval", RequestID: filed.RequestID},
+		output: map[string]any{"request_id": filed.RequestID, "existing": filed.Existing, "status": "pending", "mcp_tool": cfg.MCPTool}}
 }

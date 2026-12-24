@@ -1023,6 +1023,61 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	}
 }
 
+func TestExternalWriteCallFromInvestigationAndWorkflow(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	exec := &fakeMCPExecutor{outcome: MCPOutcome{Status: StatusSucceeded, Output: "ok"}}
+	e.module.UseMCP(exec)
+
+	p := MCPProposal{
+		Call: MCPCall{ServerID: 4, Server: "工单系统", Tool: "create_ticket", Description: "建工单",
+			Arguments: json.RawMessage(`{"title":"Pod OOM"}`), DefinitionHash: "h1", Connection: "conn-1"},
+		RawArguments: json.RawMessage(`{"title":"Pod OOM","secret":"keep"}`), Context: "事件 #9 自动调查建议创建工单",
+	}
+
+	// Investigation origin: files pending ConsoleOnly request linked to the incident; never auto-executes.
+	invOrigin := Origin{Kind: OriginInvestigation, ID: 77, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice"), IncidentID: 9}
+	invReq, existing, err := e.module.ProposeMCPCall(context.Background(), p, invOrigin)
+	if err != nil || existing || invReq.Status != StatusPending || invReq.OriginKind != OriginInvestigation ||
+		invReq.OriginID == nil || *invReq.OriginID != 77 || invReq.IncidentID == nil || *invReq.IncidentID != 9 || !ConsoleOnly(invReq) {
+		t.Fatalf("investigation mcp proposal: %+v existing=%v err=%v", invReq, existing, err)
+	}
+	// Same investigation report reuses its pending proposal; another report gets a separate request.
+	if again, existing, err := e.module.ProposeMCPCall(context.Background(), p, invOrigin); err != nil || !existing || again.ID != invReq.ID {
+		t.Fatalf("duplicate investigation mcp proposal: %+v existing=%v err=%v", again, existing, err)
+	}
+	otherReport := invOrigin
+	otherReport.ID = 78
+	if other, existing, err := e.module.ProposeMCPCall(context.Background(), p, otherReport); err != nil || existing || other.ID == invReq.ID {
+		t.Fatalf("different report reused pending mcp proposal: %+v existing=%v err=%v", other, existing, err)
+	}
+	if len(exec.calls) != 0 {
+		t.Fatal("investigation mcp proposal executed before approval")
+	}
+
+	// Workflow origin: preserves RawArguments in external_arguments (never clobbered by workflow_step_id),
+	// enforces step deadline, bars author/requester self-approval, and executes once after console approval.
+	deadline := time.Now().Add(2 * time.Hour)
+	wfOrigin := Origin{Kind: OriginWorkflow, ID: 301, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice"),
+		Author: "alice", AuthorID: e.userID("alice"), StepID: "p", Deadline: &deadline, IncidentID: 9}
+	wfReq, existing, err := e.module.ProposeMCPCall(context.Background(), p, wfOrigin)
+	if err != nil || existing || wfReq.Status != StatusPending || wfReq.Source != "workflow" ||
+		wfReq.OriginKind != OriginWorkflow || wfReq.OriginAuthor != "alice" || wfReq.IncidentID == nil || *wfReq.IncidentID != 9 {
+		t.Fatalf("workflow mcp proposal: %+v existing=%v err=%v", wfReq, existing, err)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", wfReq.ID), `{}`, alice); got["code"] != "actions.self_approval" {
+		t.Fatalf("workflow mcp self approval: %v", got)
+	}
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", wfReq.ID), `{}`, carol)
+	if err := e.module.execute(context.Background(), wfReq.ID); err != nil {
+		t.Fatalf("execute approved workflow mcp call: %v", err)
+	}
+	if len(exec.calls) != 1 || !strings.Contains(exec.calls[0], `"secret"`) || !strings.Contains(exec.calls[0], `"Pod OOM"`) {
+		t.Fatalf("workflow mcp raw arguments lost or not executed: %q", exec.calls)
+	}
+}
+
 // Every action that comes to an end is told to the result hook, not only external calls: an action
 // an Edge ran, with a status, reason, exit code and output a conversation can be given. Rejection and
 // a terminal window are told and not told, as they end and do not.
