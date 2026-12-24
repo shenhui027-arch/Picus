@@ -20,6 +20,8 @@ import { IconView } from './icons';
 import { catalogId } from './format';
 import { KeyValueView, StatView } from './ScalarViews';
 import { diagramSchema } from './diagramData';
+import { ActionBarView, CompareCardView, ViewSwitchView, WhatIfView } from './InteractiveViews';
+import { VisualCanvasView } from './VisualCanvasView';
 
 /**
  * The console's A2UI catalog: all of the basic catalog's components (styled through their CSS variables,
@@ -345,9 +347,192 @@ const OpsView = createComponentImplementation({
   schema: z.object({ kind: z.enum(operationKinds), source: z.string().regex(/^E[1-9]\d*$/), title: z.string().optional() }),
 }, ({ props, context }) => <OperationView {...props} componentId={referenceId(context)} />);
 
+const ViewSwitchApi = {
+  name: 'ViewSwitch',
+  schema: z.object({
+    title: CommonSchemas.DynamicString.optional(),
+    variant: z.enum(['segmented', 'pills']).optional(),
+    defaultValue: z.string().min(1).optional(),
+    options: z.array(z.object({
+      label: CommonSchemas.DynamicString,
+      value: z.string().min(1),
+      badge: z.string().optional(),
+      child: z.string().min(1),
+    })).min(2).max(8),
+  }),
+};
+
+const ViewSwitch = createComponentImplementation(ViewSwitchApi, ({ props, context, buildChild }) => (
+  <ViewSwitchView
+    componentId={referenceId(context)}
+    title={props.title}
+    variant={props.variant}
+    defaultValue={props.defaultValue}
+    options={props.options.map(opt => ({
+      ...opt,
+      label: typeof opt.label === 'string' ? opt.label : String(opt.label ?? ''),
+    }))}
+    renderChild={id => buildChild(id)}
+  />
+));
+
+const CompareCardApi = {
+  name: 'CompareCard',
+  schema: z.object({
+    title: CommonSchemas.DynamicString,
+    subtitle: CommonSchemas.DynamicString.optional(),
+    leftLabel: z.string().min(1),
+    rightLabel: z.string().min(1),
+    items: z.array(z.object({
+      label: z.string().min(1),
+      left: cell,
+      right: cell,
+      delta: z.string().optional(),
+      unit: z.string().optional(),
+      tone: tones,
+    })).min(1).max(20),
+    summary: z.string().optional(),
+  }),
+};
+
+const CompareCard = createComponentImplementation(CompareCardApi, ({ props, context }) => (
+  <CompareCardView
+    componentId={referenceId(context)}
+    title={props.title ?? ''}
+    subtitle={props.subtitle}
+    leftLabel={props.leftLabel}
+    rightLabel={props.rightLabel}
+    items={props.items}
+    summary={props.summary}
+  />
+));
+
+const ActionBarApi = {
+  name: 'ActionBar',
+  schema: z.object({
+    title: CommonSchemas.DynamicString.optional(),
+    items: z.array(z.object({
+      label: z.string().min(1),
+      detail: z.string().optional(),
+      icon: z.string().optional(),
+      variant: z.enum(['primary', 'default']).optional(),
+      action: z.object({
+        event: z.object({
+          name: z.string().min(1),
+          userMessage: CommonSchemas.DynamicString.optional(),
+          context: z.record(z.unknown()).optional(),
+        }),
+      }),
+    })).min(1).max(6),
+  }),
+};
+
+const ActionBar = createComponentImplementation(ActionBarApi, ({ props, context }) => {
+  const rawItems = Array.isArray(context.componentModel.properties.items)
+    ? context.componentModel.properties.items
+    : [];
+  const items = props.items.map((item, index) => {
+    const raw = rawItems[index];
+    const rawEvent =
+      raw && typeof raw === 'object' && 'action' in raw && raw.action && typeof raw.action === 'object' && 'event' in raw.action
+        ? (raw.action as { event?: Record<string, unknown> }).event
+        : undefined;
+    const name = typeof rawEvent?.name === 'string' ? rawEvent.name : item.label;
+    const resolvedMsg = rawEvent?.userMessage !== undefined
+      ? context.dataContext.resolveDynamicValue<unknown>(rawEvent.userMessage)
+      : undefined;
+    const resolvedCtx = rawEvent?.context !== undefined
+      ? context.dataContext.resolveDynamicValue<unknown>(rawEvent.context)
+      : undefined;
+    return {
+      label: item.label,
+      detail: item.detail,
+      icon: item.icon,
+      variant: item.variant,
+      action: {
+        event: {
+          name,
+          userMessage: typeof resolvedMsg === 'string' ? resolvedMsg : undefined,
+          context: resolvedCtx && typeof resolvedCtx === 'object' && !Array.isArray(resolvedCtx)
+            ? (resolvedCtx as Record<string, unknown>)
+            : undefined,
+        },
+      },
+    };
+  });
+  return <ActionBarView componentId={referenceId(context)} title={props.title} items={items} />;
+});
+
+const controlKeyPattern = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/;
+
+const WhatIfApi = {
+  name: 'WhatIf',
+  schema: z.object({
+    title: CommonSchemas.DynamicString,
+    subtitle: CommonSchemas.DynamicString.optional(),
+    controls: z.array(z.object({
+      key: z.string().regex(controlKeyPattern),
+      label: z.string().min(1),
+      min: z.number().finite(),
+      max: z.number().finite(),
+      step: z.number().finite().positive().optional(),
+      value: z.number().finite(),
+      unit: z.string().optional(),
+    })).min(1).max(6),
+    metrics: z.array(z.object({
+      label: z.string().min(1),
+      expr: z.string().min(1).max(256),
+      unit: z.string().optional(),
+      max: z.number().finite().positive().optional(),
+      warnAt: z.number().finite().optional(),
+      badAt: z.number().finite().optional(),
+      invertTone: z.boolean().optional(),
+    })).min(1).max(6),
+    note: z.string().optional(),
+  }),
+};
+
+const WhatIf = createComponentImplementation(WhatIfApi, ({ props, context }) => (
+  <WhatIfView
+    componentId={referenceId(context)}
+    title={props.title ?? ''}
+    subtitle={props.subtitle}
+    controls={props.controls}
+    metrics={props.metrics}
+    note={props.note}
+  />
+));
+
+const VisualCanvasApi = {
+  name: 'VisualCanvas',
+  schema: z.object({
+    title: CommonSchemas.DynamicString,
+    subtitle: CommonSchemas.DynamicString.optional(),
+    height: z.number().int().min(120).max(640).optional(),
+    html: z.string().min(1).max(12000),
+    css: z.string().max(6000).optional(),
+    script: z.string().max(6000).optional(),
+    caption: z.string().optional(),
+  }),
+};
+
+const VisualCanvas = createComponentImplementation(VisualCanvasApi, ({ props, context }) => (
+  <VisualCanvasView
+    componentId={referenceId(context)}
+    title={props.title ?? ''}
+    subtitle={props.subtitle}
+    height={props.height}
+    html={props.html}
+    css={props.css}
+    script={props.script}
+    caption={props.caption}
+  />
+));
+
 const own: ReactCatalogComponent[] = [
   lane(ColumnApi), lane(RowApi), lane(ListApi),
   Text, Table, Stat, Badge, KeyValue, Icon, Chart, Sparkline, BarList, Grid, Section, Callout, Summary, CodeBlock, Steps, Topology, Diagram, Timeline, IncidentCard, OpsView,
+  ViewSwitch, CompareCard, ActionBar, WhatIf, VisualCanvas,
 ];
 const functions = BASIC_FUNCTIONS.filter(f => f.name !== 'openUrl');
 export const assistantCatalog = new Catalog<ReactCatalogComponent>(catalogId, '1.0', own, functions);
