@@ -31,7 +31,6 @@ export const CANVAS_FORBIDDEN_PATTERNS = [
   '<meta',
   '<base',
   '@import',
-  'url(',
   'fetch(',
   'xmlhttprequest',
   'websocket',
@@ -174,10 +173,26 @@ export function clampCanvasHeight(value: unknown): number {
   return Math.max(CANVAS_MIN_HEIGHT, Math.min(CANVAS_MAX_HEIGHT, Math.round(value)));
 }
 
+const CANVAS_SAFE_URL_RE = /^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)/;
+
+function hasForbiddenCanvasURL(lower: string): boolean {
+  let offset = 0;
+  while (offset < lower.length) {
+    const idx = lower.indexOf('url(', offset);
+    if (idx < 0) return false;
+    const after = idx + 4;
+    const match = CANVAS_SAFE_URL_RE.exec(lower.slice(after));
+    if (!match) return true;
+    offset = after + match[0].length;
+  }
+  return false;
+}
+
 function hasForbiddenPattern(source: string): boolean {
   const lower = source.toLowerCase();
   return (
     CANVAS_FORBIDDEN_PATTERNS.some(pattern => lower.includes(pattern)) ||
+    hasForbiddenCanvasURL(lower) ||
     CANVAS_FORBIDDEN_EXACT.some(pattern => source.includes(pattern))
   );
 }
@@ -363,7 +378,7 @@ export function buildCanvasSrcDoc(opts: {
     .map(([k, v]) => `  ${k}: ${sanitizeInlineStyle(v)};`)
     .join('\n');
   const safeToken = JSON.stringify(opts.token);
-  const bridgeScript = `(function(){'use strict';var TOKEN=${safeToken};function post(payload){try{window.parent.postMessage(Object.assign({token:TOKEN},payload),'*');}catch(_e){}}window.addEventListener('message',function(ev){var d=ev&&ev.data;if(!d||typeof d!=='object'||d.token!==TOKEN||d.type!=='picus-canvas:theme')return;if(d.theme==='light'||d.theme==='dark'){document.documentElement.setAttribute('data-theme',d.theme);}if(d.vars&&typeof d.vars==='object'){var r=document.documentElement.style;Object.keys(d.vars).forEach(function(k){if(k.indexOf('--')===0&&typeof d.vars[k]==='string')r.setProperty(k,d.vars[k]);});}});Object.defineProperty(window,'picusCanvas',{value:Object.freeze({resize:function(h){var n=Number(h);if(!isFinite(n))return;var clamped=Math.max(${CANVAS_MIN_HEIGHT},Math.min(${CANVAS_MAX_HEIGHT},Math.round(n)));post({type:'picus-canvas:resize',height:clamped});},ask:function(text){if(typeof text!=='string')return;var trimmed=text.trim();if(!trimmed)return;post({type:'picus-canvas:ask',text:trimmed.slice(0,${CANVAS_ASK_MAX_LEN})});}}),writable:false,configurable:false});})();`;
+  const bridgeScript = `(function(){'use strict';var TOKEN=${safeToken};var manual=false,lastH=0,raf=0;function post(payload){try{window.parent.postMessage(Object.assign({token:TOKEN},payload),'*');}catch(_e){}}function sendH(h){var n=Number(h);if(!isFinite(n))return;var clamped=Math.max(${CANVAS_MIN_HEIGHT},Math.min(${CANVAS_MAX_HEIGHT},Math.round(n)));if(clamped===lastH)return;lastH=clamped;post({type:'picus-canvas:resize',height:clamped});}function fit(){if(manual||!document.body)return;var h=Math.ceil(document.body.offsetHeight);if(h>=60&&Math.abs(h-lastH)>2)sendH(h);}function sched(){if(manual||raf)return;raf=requestAnimationFrame(function(){raf=0;fit();});}window.addEventListener('message',function(ev){var d=ev&&ev.data;if(!d||typeof d!=='object'||d.token!==TOKEN||d.type!=='picus-canvas:theme')return;if(d.theme==='light'||d.theme==='dark'){document.documentElement.setAttribute('data-theme',d.theme);}if(d.vars&&typeof d.vars==='object'){var r=document.documentElement.style;Object.keys(d.vars).forEach(function(k){if(k.indexOf('--')===0&&typeof d.vars[k]==='string')r.setProperty(k,d.vars[k]);});}});Object.defineProperty(window,'picusCanvas',{value:Object.freeze({resize:function(h){manual=true;sendH(h);},ask:function(text){if(typeof text!=='string')return;var trimmed=text.trim();if(!trimmed)return;post({type:'picus-canvas:ask',text:trimmed.slice(0,${CANVAS_ASK_MAX_LEN})});}}),writable:false,configurable:false});if(typeof ResizeObserver==='function'&&document.body){new ResizeObserver(sched).observe(document.body);}window.addEventListener('DOMContentLoaded',sched);window.addEventListener('load',sched);setTimeout(sched,0);})();`;
   const userCssBlock = opts.css?.trim() ? `<style>${sanitizeInlineStyle(opts.css)}</style>` : '';
   const userScriptBlock = opts.script?.trim()
     ? `<script>(function(){'use strict';try{\n${sanitizeInlineScript(opts.script)}\n}catch(_e){}})();</script>`

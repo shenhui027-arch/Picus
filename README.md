@@ -23,11 +23,11 @@
 
 Picus（啄木鸟）是自托管、纯内网可用的智能运维平台。它接入你已有的 Prometheus、Loki、Tempo、Alertmanager、Grafana，把主机、容器、Kubernetes、网络设备、数据库与中间件、服务**自动连成一张实时拓扑**；告警来了，AI 沿着拓扑和证据一路查下去，给出**带引用号的根因报告**；证据不够时，它直接写出「还缺什么」，而不是编一个答案。
 
-[![在 Picus 中选中环图里的支付服务，追问请求变慢的原因](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+[![Picus 智能运维助手实时生成 order-api 故障交互面板，展示语义拓扑、趋势面积图、视图切换对比与实时 What-If 推演](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
 
-结账为什么变慢了？Picus 边回答边绘制趋势、环图和调用拓扑。点选占慢请求 54% 的 `payment`，手动发送追问，就能对比前后两个时段的 P99 和其他下游服务的延迟。
+`order-api` 为什么突然抖动？Picus 边回答边流式生成整套交互式故障面板：Hero 摘要与核心 KPI、语义着色调用拓扑、ECharts 趋势面积图；在视图切换中切到对照卡（CompareCard），拖动滑块实时做 What-If 容量推演，并通过快捷动作条（ActionBar）与排查步骤引用气泡一步追问。
 
-[下载 30 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话，使用合成数据。
+[下载 33 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话，使用合成数据。
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已发布。助手会随回答逐步绘制图表，平台新增统一运维命令和 Linux 原生安装包。详见[更新日志](CHANGELOG.md)。

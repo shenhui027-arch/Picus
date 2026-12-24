@@ -38,6 +38,11 @@ describe('VisualCanvas security validator', () => {
     }
     expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: 'new Function("return 1")()' })).toBe(false);
     expect(isSafeCanvasSpec({ html: '<button id="b">Go</button>', script: 'document.getElementById("b").addEventListener("click", function() { window.picusCanvas.resize(260); });' })).toBe(true);
+    // Allow same-document SVG fragment url(#id) while rejecting external/data/relative url(...)
+    expect(isSafeCanvasSpec({ html: '<svg><defs><marker id="ah-1"/><linearGradient id="g_1"/></defs><path marker-end="url(#ah-1)" fill="url(\'#g_1\')"/></svg>', css: '.a { clip-path: url("#clip:1"); }' })).toBe(true);
+    expect(isSafeCanvasSpec({ html: '<div style="background:url(x)"></div>' })).toBe(false);
+    expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: 'body { background: url(data:image/svg+xml,foo); }' })).toBe(false);
+    expect(isSafeCanvasSpec({ html: '<svg><path marker-end="url(#ok)" style="background:url(/api/x)"/></svg>' })).toBe(false);
   });
 
   it('rejects empty HTML and payloads exceeding UTF-8 byte limits', () => {

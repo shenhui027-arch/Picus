@@ -114,6 +114,7 @@ func TestA2UIContractFields(t *testing.T) {
 		{`"VisualCanvas","title":"t","height":119,"html":"<div>ok</div>"`, "height"},
 		{`"VisualCanvas","title":"t","height":641,"html":"<div>ok</div>"`, "height"},
 		{`"VisualCanvas","title":"t","html":"<div>ok</div>","css":"body{background:url(x)}"`, "css"},
+		{`"VisualCanvas","title":"t","html":"<svg><path marker-end=\"url(#ok)\" style=\"background:url(/api/x)\"/></svg>"`, "html"},
 		{`"VisualCanvas","title":"t","html":"<div>ok</div>","script":"window.parent.postMessage(1)"`, "script"},
 	} {
 		raw := `{"components":[{"id":"root","component":` + tc.body + `}]}`
@@ -121,6 +122,9 @@ func TestA2UIContractFields(t *testing.T) {
 		if len(p) != 1 || !strings.HasPrefix(p[0], "components[0]."+tc.path+" ") {
 			t.Errorf("%s: want %s, got %v", raw, tc.path, p)
 		}
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"VisualCanvas","title":"t","html":"<svg><defs><marker id=\"ah-1\"/></defs><path marker-end=\"url(#ah-1)\" fill=\"url('#g_1')\"/></svg>"}]}`)); len(p) != 0 {
+		t.Errorf("same-document SVG url(#id) should be accepted, got %v", p)
 	}
 }
 

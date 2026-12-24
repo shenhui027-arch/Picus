@@ -21,14 +21,31 @@ var (
 	uiCanvasForbidden = []string{
 		"http://", "https://", "//",
 		"<script", "<iframe", "<object", "<embed", "<link", "<meta", "<base",
-		"@import", "url(",
+		"@import",
 		"fetch(", "xmlhttprequest", "websocket", "eventsource", "navigator.sendbeacon", "import(",
 		"document.cookie", "localstorage", "sessionstorage", "indexeddb",
 		"window.parent", "window.top", "parent.", "top.",
 		"eval(",
 	}
 	uiCanvasForbiddenExact = []string{"Function("}
+	uiCanvasSafeURL        = regexp.MustCompile(`(?i)^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)`)
 )
+
+func hasForbiddenCanvasURL(lower string) bool {
+	for offset := 0; offset < len(lower); {
+		idx := strings.Index(lower[offset:], "url(")
+		if idx < 0 {
+			return false
+		}
+		after := offset + idx + len("url(")
+		loc := uiCanvasSafeURL.FindStringIndex(lower[after:])
+		if loc == nil {
+			return true
+		}
+		offset = after + loc[1]
+	}
+	return false
+}
 
 // Data bindings may be relative to a template row. Renderer-side function
 // calls are not part of show_ui's input or action protocol.
@@ -432,6 +449,9 @@ func (n uiNode) checkVisualCanvas() error {
 			if strings.Contains(lower, bad) {
 				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
 			}
+		}
+		if hasForbiddenCanvasURL(lower) {
+			return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, "url(")
 		}
 		for _, bad := range uiCanvasForbiddenExact {
 			if strings.Contains(raw, bad) {

@@ -32,7 +32,7 @@ const (
 // same on every turn, so it stays in the cached prefix.
 const showUIDescription = "每轮≤3次，id唯一，child/children引用非根id各一次，展开≤80。\n" +
 	"视觉层级：每问一个主视图；复杂回答先给1个主Summary(结论+status+tone)+1个主视图+按需次级明细/动作，勿平铺重复。单值用短句或Stat。排行用根BarList{title:服务错误率 Top N,source:E编号}，禁加limit，按需附同源Table。对比标时窗和单位。正文引用证据，解释结论、影响和缺口，勿重复标题、时窗和数据。\n" +
-	"配方：1)故障定界/根因：Summary+Topology/Diagram(标kind/status)+关键指标对比+ActionBar排查建议；2)性能瓶颈：Stat/Sparkline概览+主Chart+BarList排行(或ViewSwitch切口径/维度)；3)多对象/前后对比：CompareCard+Chart；4)容量/阈值推演：WhatIf本地推演滑块(属模拟估算，非实测)；5)机理/动态图解：VisualCanvas自包含HTML/SVG/CSS/受控脚本(用宿主--color-*与.c-blue/.c-cyan/.c-violet/.c-rose/.c-amber/.c-emerald，无外链/网络)。\n" +
+	"配方：1)故障定界/根因：Summary+Topology/Diagram(标kind/status)+关键指标对比+ActionBar排查建议；2)性能瓶颈：Stat/Sparkline概览+主Chart+BarList排行(或ViewSwitch切口径/维度)；3)多对象/前后对比：CompareCard+Chart；4)容量/阈值推演：WhatIf本地推演滑块(属模拟估算，非实测)；5)机理/动态图解：VisualCanvas(自包含HTML/SVG/CSS/脚本，用宿主--color-*与.c-blue/.c-cyan/.c-violet/.c-rose/.c-amber/.c-emerald，勿重写.c-*)。\n" +
 	"- Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，ViewSwitch{title?,variant?:segmented|pills,defaultValue?,options:[{label,value,badge?,child}]}(2–8)，Modal{trigger,content}(Button触发不回传)，Divider。\n" +
 	"- Text{text,variant?:body|caption}，Callout{text,title?,tone?}，Table{title?,caption?,columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CompareCard{title,subtitle?,leftLabel,rightLabel,items:[{label,left,right,delta?,unit?,tone?}],summary?}(≤20)，CodeBlock{code,language?,title?}，" +
 	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name}，Image/Video/AudioPlayer{url}(站内/)。tone:good|warn|bad|neutral，Summary/Callout可info。\n" +
@@ -46,7 +46,7 @@ const showUIDescription = "每轮≤3次，id唯一，child/children引用非根
 	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group分层。\n" +
 	"- IncidentCard{incident:事件号}，Timeline{incident,limit?}或{items:[{time,title,detail?,tone?}]}。\n" +
 	"- WhatIf{title,subtitle?,controls:[{key,label,min,max,step?,value,unit?}],metrics:[{label,expr,unit?,max?,warnAt?,badAt?,invertTone?}],note?}(各≤6，expr限变量/四则/min|max|clamp|abs|round|floor|ceil|pow)。\n" +
-	"- VisualCanvas{title,subtitle?,height?:120–640,html,css?,script?,caption?}(沙箱自包含，禁外链/网络/存储/eval/Function)。\n" +
+	"- VisualCanvas{title,subtitle?,height?:120–640,html,css?,script?,caption?}(沙箱自包含，SVG允许url(#id)，禁外链/网络/存储/eval/Function)。\n" +
 	"- Button{child,variant?:primary|borderless,action}，ActionBar{title?,items:[{label,detail?,icon?,variant?:primary|default,action}]}(≤6)，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
 	`value={"@path":"/字段"}，action={"event":{"name":..,"userMessage":"意图","context":{"键":{"@path":"/字段"}}}}。` +
 	"点击收到```a2ui-action 块（name、context）。改动须审批。"
