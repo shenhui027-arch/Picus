@@ -36,7 +36,12 @@
     "Diagram",
     "Timeline",
     "IncidentCard",
-    "OpsView"
+    "OpsView",
+    "ViewSwitch",
+    "CompareCard",
+    "ActionBar",
+    "WhatIf",
+    "VisualCanvas"
   ],
   "presentationVersion": 1,
   "maxNodes": 80,
@@ -56,7 +61,11 @@
       "Table",
       "Timeline",
       "Steps",
-      "CodeBlock"
+      "CodeBlock",
+      "CompareCard",
+      "ActionBar",
+      "WhatIf",
+      "VisualCanvas"
     ]
   },
   "charts": {

@@ -1,0 +1,418 @@
+import { createInstance } from 'i18next';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { describe, expect, it, vi } from 'vitest';
+import { fullCatalog } from './basicCatalog';
+import { A2uiReplyContext, PanelViewContext } from './context';
+import { CrossHighlightProvider, normalizeEntityName, useCrossHighlight } from './crossHighlight';
+import { parseAction, uiText } from './format';
+import {
+  ActionBarView,
+  buildActionBarMessage,
+  CompareCardView,
+  computeWhatIfTone,
+  defaultControlStep,
+  formatWhatIfNumber,
+  resolveViewSwitchValue,
+  ViewSwitchView,
+  WhatIfView,
+} from './InteractiveViews';
+import { SourceContext } from './source';
+import { prepareSurface, rendererSurface } from './surface';
+
+describe('ViewSwitch', () => {
+  const options = [
+    { label: '按服务', value: 'service', badge: '4', child: 'pane-svc' },
+    { label: '按节点', value: 'host', child: 'pane-host' },
+  ];
+
+  it('renders segmented and pill variants and restores active pane from PanelViewContext', () => {
+    const render = (variant: 'segmented' | 'pills', saved?: string) => {
+      const views = saved ? new Map([['sw', new Map<string, unknown>([['value', saved]])]]) : undefined;
+      return renderToStaticMarkup(
+        <PanelViewContext.Provider value={views}>
+          <ViewSwitchView
+            componentId="sw"
+            title="维度切换"
+            variant={variant}
+            defaultValue="service"
+            options={options}
+            renderChild={id => <div data-child={id}>Child {id}</div>}
+          />
+        </PanelViewContext.Provider>,
+      );
+    };
+
+    const initial = render('segmented');
+    expect(initial).toContain('role="tablist"');
+    expect(initial).toContain('维度切换');
+    expect(initial).toContain('data-child="pane-svc"');
+    expect(initial).not.toContain('data-child="pane-host"');
+    expect(initial).toContain('ui-swap');
+
+    const switched = render('pills', 'host');
+    expect(switched).toContain('data-child="pane-host"');
+    expect(switched).not.toContain('data-child="pane-svc"');
+    expect(switched).toMatch(/aria-selected="true"[^>]*><span>按节点<\/span>/);
+  });
+
+  it('resolves fallback option cleanly when default or saved value is missing', () => {
+    expect(resolveViewSwitchValue(options, 'host')).toBe('host');
+    expect(resolveViewSwitchValue(options, 'missing')).toBe('service');
+    expect(resolveViewSwitchValue(options, 'service', 'host')).toBe('host');
+    expect(resolveViewSwitchValue(options, 'host', 'stale')).toBe('host');
+  });
+
+  it('validates children, remaps hyphenated child IDs, and reserves pane footprint in surface.ts', () => {
+    const valid = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'ViewSwitch',
+            title: '视图',
+            defaultValue: 'chart',
+            options: [
+              { label: '摘要', value: 'text', child: 'pane-text' },
+              { label: '趋势', value: 'chart', child: 'pane-chart' },
+            ],
+          },
+          { id: 'pane-text', component: 'Text', text: 'Overview' },
+          { id: 'pane-chart', component: 'Chart', kind: 'line', query: 'up' },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(valid).not.toBeNull();
+    expect(valid!.partial).toBe(false);
+
+    const { render, names } = rendererSurface(valid!.args);
+    const rootNode = render.components.find(c => c.id === 'root')!;
+    const mappedOpts = rootNode.options as { child: string }[];
+    expect(mappedOpts[0].child).toBe(names.get('pane-text'));
+    expect(mappedOpts[1].child).toBe(names.get('pane-chart'));
+
+    const wrapped = rendererSurface({
+      components: [
+        { id: 'root', component: 'Grid', children: ['sw'] },
+        ...valid!.args.components.map(c => (c.id === 'root' ? { ...c, id: 'sw' } : c)),
+      ],
+    });
+    expect(wrapped.modes.get('root')).toBe('plot');
+
+    // Rejects duplicate option values, invalid defaultValue, and < 2 options
+    const dupValues = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'ViewSwitch',
+            options: [
+              { label: 'A', value: 'same', child: 'c1' },
+              { label: 'B', value: 'same', child: 'c2' },
+            ],
+          },
+          { id: 'c1', component: 'Text', text: '1' },
+          { id: 'c2', component: 'Text', text: '2' },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(dupValues).toBeNull();
+
+    const badDefault = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'ViewSwitch',
+            defaultValue: 'unknown',
+            options: [
+              { label: 'A', value: 'a', child: 'c1' },
+              { label: 'B', value: 'b', child: 'c2' },
+            ],
+          },
+          { id: 'c1', component: 'Text', text: '1' },
+          { id: 'c2', component: 'Text', text: '2' },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(badDefault).toBeNull();
+  });
+});
+
+describe('CompareCard & CrossHighlight', () => {
+  it('renders comparison header pills, formatted rows, delta badges, summary and figure selection', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { assistant: {} } } });
+    const onSelect = vi.fn();
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CrossHighlightProvider>
+          <SourceContext.Provider value={{ stepId: 9, originals: new Map([['_picus_0', 'cmp']]) }}>
+            <A2uiReplyContext.Provider
+              value={{
+                messageId: 5,
+                onSelect,
+                selections: [
+                  {
+                    label: '发布前后对比',
+                    ref: { message_id: 5, step_id: 9, component_id: 'cmp', kind: 'component', field: 'items', rows: [0] },
+                  },
+                ],
+              }}
+            >
+              <CompareCardView
+                componentId="_picus_0"
+                title="发布前后对比"
+                subtitle="v2.3 -> v2.4"
+                leftLabel="发布前"
+                rightLabel="发布后"
+                items={[
+                  { label: 'P99 延迟', left: 120, right: 340, delta: '+183%', unit: 'ms', tone: 'bad' },
+                  { label: '错误率', left: 0.5, right: 0.4, delta: '-0.1pp', unit: '%', tone: 'good' },
+                  { label: '缺测项', left: null, right: 12 },
+                ]}
+                summary="发布后 P99 显著上升，建议回滚或检查连接池配置。"
+              />
+            </A2uiReplyContext.Provider>
+          </SourceContext.Provider>
+        </CrossHighlightProvider>
+      </I18nextProvider>,
+    );
+
+    expect(html).toContain('发布前后对比');
+    expect(html).toContain('发布前');
+    expect(html).toContain('发布后');
+    expect(html).toContain('120ms');
+    expect(html).toContain('340ms');
+    expect(html).toContain('+183%');
+    expect(html).toContain('0.50%');
+    expect(html).toContain('—');
+    expect(html).toContain('发布后 P99 显著上升');
+    expect(html).toMatch(/data-figure-target="0"[^>]*aria-pressed="true"/);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('normalizes entity names case-insensitively and provides safe defaults outside provider', () => {
+    expect(normalizeEntityName('  Order-Service  ')).toBe('order-service');
+    expect(normalizeEntityName('   ')).toBeNull();
+    expect(normalizeEntityName(null)).toBeNull();
+
+    function Probe() {
+      const { activeEntity, matchesEntity } = useCrossHighlight();
+      return <output>{`${activeEntity ?? 'none'}:${matchesEntity('api')}`}</output>;
+    }
+    expect(renderToStaticMarkup(<Probe />)).toContain('<output>none:false</output>');
+  });
+});
+
+describe('ActionBar', () => {
+  const items = [
+    {
+      label: '查看慢日志',
+      detail: '最近 15 分钟耗时 > 500ms',
+      icon: 'search',
+      variant: 'primary' as const,
+      action: { event: { name: 'inspect_logs', userMessage: '查看最近 15 分钟慢日志', context: { service: 'orders' } } },
+    },
+    {
+      label: '对比上一版本',
+      action: { event: { name: 'compare_release' } },
+    },
+  ];
+
+  it('enables buttons only on active replies and formats actionMessage payloads', () => {
+    const activeHtml = renderToStaticMarkup(
+      <A2uiReplyContext.Provider value={{ onAction: vi.fn(), historical: false }}>
+        <ActionBarView componentId="ab" title="推荐下一步" items={items} />
+      </A2uiReplyContext.Provider>,
+    );
+    expect(activeHtml).toContain('推荐下一步');
+    expect(activeHtml).toContain('查看慢日志');
+    expect(activeHtml).not.toContain('disabled=""');
+
+    const historicalHtml = renderToStaticMarkup(
+      <A2uiReplyContext.Provider value={{ onAction: vi.fn(), historical: true }}>
+        <ActionBarView componentId="ab" items={items} />
+      </A2uiReplyContext.Provider>,
+    );
+    expect(historicalHtml.match(/disabled=""/g)).toHaveLength(2);
+
+    const payload = buildActionBarMessage(items[0], { step_id: 12, component_id: 'ab' }, [
+      { component_id: 'chart', start: 100, end: 200, source: 'Prometheus' },
+    ]);
+    expect(parseAction(payload)).toEqual({
+      name: 'inspect_logs',
+      label: '查看最近 15 分钟慢日志',
+      context: { service: 'orders' },
+      source: {
+        step_id: 12,
+        component_id: 'ab',
+        evidence: [{ component_id: 'chart', start: 100, end: 200, source: 'Prometheus' }],
+      },
+    });
+  });
+
+  it('prevents ActionBar inside Button and rejects empty event names in surface.ts', () => {
+    const nested = prepareSurface(
+      {
+        components: [
+          { id: 'root', component: 'Button', child: 'ab', action: { event: { name: 'go' } } },
+          { id: 'ab', component: 'ActionBar', items },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(nested).toBeNull();
+
+    const blankEvent = prepareSurface(
+      {
+        components: [
+          { id: 'root', component: 'ActionBar', items: [{ label: 'Run', action: { event: { name: '   ' } } }] },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(blankEvent).toBeNull();
+  });
+});
+
+describe('WhatIf', () => {
+  const spec = {
+    title: '扩容容量推演',
+    subtitle: '调整副本数与流量预估 CPU 占用',
+    controls: [
+      { key: 'qps', label: '峰值 QPS', min: 100, max: 2000, step: 100, value: 800, unit: 'req/s' },
+      { key: 'replicas', label: '副本数', min: 1, max: 16, step: 1, value: 4 },
+    ],
+    metrics: [
+      { label: '单副本 CPU', expr: 'qps / (replicas * 4)', unit: '%', max: 100, warnAt: 70, badAt: 85 },
+      { label: '可用余量', expr: 'clamp(100 - qps / (replicas * 4), 0, 100)', unit: '%', max: 100, warnAt: 30, badAt: 15, invertTone: true },
+    ],
+    note: '仅按线性关系估算，未计入缓存抖动。',
+  };
+  const props = { componentId: 'sim', ...spec };
+
+  it('computes tones, steps, formatting, and live reactive outputs from slider state', () => {
+    expect(computeWhatIfTone(50, 70, 85, false)).toBe('ok');
+    expect(computeWhatIfTone(75, 70, 85, false)).toBe('warn');
+    expect(computeWhatIfTone(90, 70, 85, false)).toBe('bad');
+    expect(computeWhatIfTone(50, 30, 15, true)).toBe('ok');
+    expect(computeWhatIfTone(25, 30, 15, true)).toBe('warn');
+    expect(computeWhatIfTone(10, 30, 15, true)).toBe('bad');
+    expect(computeWhatIfTone(null, 70, 85, false)).toBe('neutral');
+    expect(defaultControlStep(0, 100)).toBe(1);
+    expect(defaultControlStep(0, 1)).toBe(0.01);
+    expect(formatWhatIfNumber(null, '%')).toBe('—');
+    expect(formatWhatIfNumber(66.666, '%')).toBe('66.67%');
+
+    const baseline = renderToStaticMarkup(<WhatIfView {...props} />);
+    expect(baseline).toContain('AI 示意推演');
+    expect(baseline).toContain('50%'); // 800 / (4 * 4) = 50
+    expect(baseline).toContain('data-whatif-tone="ok"');
+    expect(baseline).toContain('type="range"');
+    expect(baseline).toContain('仅按线性关系估算');
+
+    // Simulating user moving slider to qps=1800, replicas=5 -> 1800 / 20 = 90% (bad) & 10% headroom (bad)
+    const views = new Map([['sim', new Map<string, unknown>([['values', { qps: 1800, replicas: 5 }]])]]);
+    const updated = renderToStaticMarkup(
+      <PanelViewContext.Provider value={views}>
+        <WhatIfView {...props} />
+      </PanelViewContext.Provider>,
+    );
+    expect(updated).toContain('90%');
+    expect(updated).toContain('10%');
+    expect(updated.match(/data-whatif-tone="bad"/g)).toHaveLength(2);
+    expect(updated).not.toMatch(/disabled=""[^>]*>.*重置/);
+  });
+
+  it('validates control bounds and safe expressions in surface.ts', () => {
+    const ok = prepareSurface({ components: [{ id: 'root', component: 'WhatIf', ...spec }] }, fullCatalog);
+    expect(ok).not.toBeNull();
+    expect(ok!.partial).toBe(false);
+
+    const badExpr = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'WhatIf',
+            ...spec,
+            metrics: [{ label: 'Bad', expr: 'eval(qps)' }],
+          },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(badExpr).toBeNull();
+
+    const undeclaredVar = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'WhatIf',
+            ...spec,
+            metrics: [{ label: 'Bad', expr: 'qps + ghost' }],
+          },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(undeclaredVar).toBeNull();
+
+    const outOfRange = prepareSurface(
+      {
+        components: [
+          {
+            id: 'root',
+            component: 'WhatIf',
+            ...spec,
+            controls: [{ key: 'qps', label: 'QPS', min: 100, max: 200, value: 300 }],
+          },
+        ],
+      },
+      fullCatalog,
+    );
+    expect(outOfRange).toBeNull();
+  });
+
+  it('extracts readable uiText fallbacks for ViewSwitch, CompareCard, ActionBar, and WhatIf', () => {
+    const text = uiText({
+      components: [
+        {
+          id: 'sw',
+          component: 'ViewSwitch',
+          title: '视角',
+          options: [
+            { label: '汇总', value: 'sum', child: 'a' },
+            { label: '明细', value: 'det', child: 'b' },
+          ],
+        },
+        {
+          id: 'cmp',
+          component: 'CompareCard',
+          title: '版本对比',
+          leftLabel: '旧版',
+          rightLabel: '新版',
+          items: [{ label: '错误率', left: 1, right: 0.2, delta: '-0.8pp', unit: '%' }],
+          summary: '整体改善',
+        },
+        {
+          id: 'ab',
+          component: 'ActionBar',
+          title: '下一步',
+          items: [{ label: '排查日志', detail: '按 traceId', action: { event: { name: 'logs' } } }],
+        },
+        { id: 'sim', component: 'WhatIf', ...props },
+      ],
+    });
+    expect(text).toContain('视角：汇总 / 明细');
+    expect(text).toContain('版本对比（旧版 → 新版）');
+    expect(text).toContain('- 错误率: 1.00% → 0.20% (-0.8pp)');
+    expect(text).toContain('- 排查日志：按 traceId');
+    expect(text).toContain('- 单副本 CPU: 50.00%');
+  });
+});

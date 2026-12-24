@@ -1,0 +1,149 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { fullCatalog } from './basicCatalog';
+import { uiText } from './format';
+import { prepareSurface } from './surface';
+import {
+  buildCanvasSrcDoc,
+  CANVAS_CSP,
+  CANVAS_FORBIDDEN_PATTERNS,
+  CANVAS_MAX_CSS_BYTES,
+  CANVAS_MAX_HTML_BYTES,
+  CANVAS_MAX_SCRIPT_BYTES,
+  clampCanvasHeight,
+  isSafeCanvasSpec,
+  VisualCanvasView,
+} from './VisualCanvasView';
+
+describe('VisualCanvas security validator', () => {
+  it('accepts clean self-contained HTML, CSS, SVG, and controlled script', () => {
+    expect(
+      isSafeCanvasSpec({
+        html: '<div class="canvas-card c-blue"><svg viewBox="0 0 200 80"><rect class="svg-box c-cyan" x="10" y="10" width="80" height="40"/><text class="svg-title" x="20" y="34">Gateway</text></svg></div>',
+        css: '.stage { display: flex; gap: 12px; }',
+        script: '/* interactive toggle */ var el = document.querySelector(".canvas-card"); if (el && window.picusCanvas) { window.picusCanvas.resize(260); }',
+      }),
+    ).toBe(true);
+  });
+
+  it('rejects every forbidden security pattern case-insensitively across html, css, and script', () => {
+    for (const pattern of CANVAS_FORBIDDEN_PATTERNS) {
+      const mixed = pattern.toUpperCase();
+      expect(isSafeCanvasSpec({ html: `<div>${mixed}</div>` }), `html:${pattern}`).toBe(false);
+      expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: `body { /* ${mixed} */ }` }), `css:${pattern}`).toBe(false);
+      expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: `var x = "${mixed}";` }), `script:${pattern}`).toBe(false);
+    }
+  });
+
+  it('rejects empty HTML and payloads exceeding UTF-8 byte limits', () => {
+    expect(isSafeCanvasSpec({ html: '   ' })).toBe(false);
+    expect(isSafeCanvasSpec({ html: 'a'.repeat(CANVAS_MAX_HTML_BYTES + 1) })).toBe(false);
+    expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: 'a'.repeat(CANVAS_MAX_CSS_BYTES + 1) })).toBe(false);
+    expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: 'a'.repeat(CANVAS_MAX_SCRIPT_BYTES + 1) })).toBe(false);
+    // Multi-byte UTF-8 characters (3 bytes each in UTF-8) must obey byte limits
+    expect(isSafeCanvasSpec({ html: '测'.repeat(4001) })).toBe(false);
+  });
+});
+
+describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
+  it('builds srcDoc with strict CSP, theme variables, semantic classes, and nonce-guarded bridge', () => {
+    const doc = buildCanvasSrcDoc({
+      html: '<div class="c-emerald">Healthy</div>',
+      css: '.box { padding: 8px; }',
+      script: 'window.picusCanvas.resize(360);',
+      token: 'nonce-123',
+      theme: 'dark',
+      vars: { '--color-fg': '#f3f4f6', '--color-accent-fg': '#cefa46' },
+    });
+
+    expect(doc).toContain(`content="${CANVAS_CSP}"`);
+    expect(doc).toContain('data-theme="dark"');
+    expect(doc).toContain('--color-fg: #f3f4f6;');
+    expect(doc).toContain('--color-accent-fg: #cefa46;');
+    expect(doc).toContain('.c-blue');
+    expect(doc).toContain('.c-cyan');
+    expect(doc).toContain('.c-violet');
+    expect(doc).toContain('.c-rose');
+    expect(doc).toContain('.c-amber');
+    expect(doc).toContain('.c-emerald');
+    expect(doc).toContain('.c-slate');
+    expect(doc).toContain('.c-signal');
+    expect(doc).toContain('.svg-box');
+    expect(doc).toContain('window.picusCanvas');
+    expect(doc).toContain('"nonce-123"');
+    expect(doc).toContain('<div class="c-emerald">Healthy</div>');
+
+    // Escapes closing style/script tags as defense-in-depth
+    const escaped = buildCanvasSrcDoc({
+      html: '<div>ok</div>',
+      css: 'body { color: red; }</style><div>break</div>',
+      script: 'var a = "</script>";',
+      token: 't1',
+      theme: 'light',
+      vars: {},
+    });
+    expect(escaped).not.toContain('</style><div>break</div>');
+    expect(escaped).not.toContain('"</script>"');
+  });
+
+  it('renders strictly sandboxed iframe without allow-same-origin and blocks unsafe specs', () => {
+    expect(clampCanvasHeight(undefined)).toBe(320);
+    expect(clampCanvasHeight(50)).toBe(120);
+    expect(clampCanvasHeight(999)).toBe(640);
+
+    const safeHtml = renderToStaticMarkup(
+      <VisualCanvasView
+        componentId="vc-1"
+        title="连接池阻塞机理"
+        subtitle="请求排队示意"
+        height={280}
+        html='<div class="canvas-card c-blue">Pool</div>'
+        caption="示意动画用于辅助理解连接耗尽过程"
+      />,
+    );
+    expect(safeHtml).toContain('连接池阻塞机理');
+    expect(safeHtml).toContain('AI 示意画布');
+    expect(safeHtml).toContain('sandbox="allow-scripts"');
+    expect(safeHtml).not.toContain('allow-same-origin');
+    expect(safeHtml).toContain('height:280px');
+    expect(safeHtml).toContain('示意动画用于辅助理解连接耗尽过程');
+
+    const blockedHtml = renderToStaticMarkup(
+      <VisualCanvasView
+        componentId="vc-bad"
+        title="Unsafe"
+        html='<img src="https://evil.example/x.png" />'
+      />,
+    );
+    expect(blockedHtml).toContain('role="alert"');
+    expect(blockedHtml).not.toContain('<iframe');
+  });
+
+  it('enforces VisualCanvas bounds and security rules in surface.ts and extracts clean uiText', () => {
+    const validSpec = {
+      id: 'root',
+      component: 'VisualCanvas',
+      title: 'TCP 三次握手',
+      subtitle: '交互示意',
+      height: 300,
+      html: '<div class="canvas-card c-cyan">SYN -> SYN-ACK -> ACK</div>',
+      caption: '状态转换图解',
+    };
+    const ok = prepareSurface({ components: [validSpec] }, fullCatalog);
+    expect(ok).not.toBeNull();
+    expect(ok!.partial).toBe(false);
+
+    const badHeight = prepareSurface({ components: [{ ...validSpec, height: 80 }] }, fullCatalog);
+    expect(badHeight).toBeNull();
+
+    const badNetwork = prepareSurface(
+      { components: [{ ...validSpec, script: 'fetch("/api/secret")' }] },
+      fullCatalog,
+    );
+    expect(badNetwork).toBeNull();
+
+    const text = uiText({ components: [validSpec] });
+    expect(text).toBe('TCP 三次握手：交互示意：状态转换图解');
+    expect(text).not.toContain('canvas-card');
+  });
+});
