@@ -547,6 +547,10 @@
       "reset": "重置",
       "canvasBadge": "AI 示意畫布",
       "canvasBlocked": "該示意畫布包含受限指令或外鏈，已被沙箱安全策略攔截。",
+      "canvasAskConfirmTitle": "畫布追問確認",
+      "canvasAskConfirmLabel": "確認傳送以下追問？",
+      "canvasAskSend": "確認傳送",
+      "canvasAskDismiss": "取消",
       "tones": {
         "ok": "正常",
         "warn": "預警",

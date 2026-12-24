@@ -39,6 +39,16 @@ type summaryCache struct {
 	mu      sync.Mutex
 	entries map[int64]*summaryEntry
 	wait    time.Duration // summaryWait, shorter in tests
+	bg      *bgTracker
+}
+
+func (c *summaryCache) forget(cluster int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.entries, cluster)
+	c.mu.Unlock()
 }
 
 type summaryEntry struct {
@@ -98,9 +108,7 @@ func (c *summaryCache) of(ctx context.Context, r row, read func(context.Context,
 	if pending == nil {
 		pending = &summaryRead{done: make(chan struct{})}
 		e.reading = pending
-		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), viewTimeout)
-		go func() {
-			defer cancel()
+		started := c.bg.start(viewTimeout, func(readCtx context.Context) {
 			value := read(readCtx, r)
 			c.mu.Lock()
 			pending.value = value
@@ -112,7 +120,13 @@ func (c *summaryCache) of(ctx context.Context, r row, read func(context.Context,
 			e.reading = nil
 			close(pending.done)
 			c.mu.Unlock()
-		}()
+		})
+		if !started {
+			e.reading = nil
+			close(pending.done)
+			c.mu.Unlock()
+			return ClusterSummary{ID: r.ID, Name: r.Name, Err: &Reason{Code: "timeout"}}
+		}
 	}
 	c.mu.Unlock()
 

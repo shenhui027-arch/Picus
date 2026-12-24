@@ -72,7 +72,10 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (auth.User
 	hash := sha256.Sum256([]byte(token))
 	var id int64
 	var name string
-	err := m.pool.QueryRow(r.Context(), `SELECT id, name FROM mcp_tokens WHERE token_hash = $1`, hash[:]).Scan(&id, &name)
+	var needsTouch bool
+	err := m.pool.QueryRow(r.Context(), `SELECT id, name,
+		(last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')
+		FROM mcp_tokens WHERE token_hash = $1`, hash[:]).Scan(&id, &name, &needsTouch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deny()
 	}
@@ -80,13 +83,17 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return auth.User{}, false
 	}
-	m.touch(r.Context(), id)
+	if needsTouch {
+		m.touch(r.Context(), id)
+	}
 	return auth.User{ID: id, Username: "mcp:" + name, DisplayName: "MCP 令牌 " + name, Role: "viewer"}, true
 }
 
-// touch records every authenticated use of a token.
+// touch records an authenticated use of a token at most once per 60 seconds so hot MCP clients
+// do not write a tuple on every request.
 func (m *Module) touch(ctx context.Context, id int64) {
-	if _, err := m.pool.Exec(ctx, `UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1`, id); err != nil {
+	if _, err := m.pool.Exec(ctx, `UPDATE mcp_tokens SET last_used_at = GREATEST(last_used_at, now())
+		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')`, id); err != nil {
 		m.log.Warn("record mcp token use", "error", err)
 	}
 }

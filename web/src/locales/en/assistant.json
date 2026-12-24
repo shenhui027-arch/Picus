@@ -554,6 +554,10 @@
       "reset": "Reset",
       "canvasBadge": "AI Visual Canvas",
       "canvasBlocked": "This canvas contains restricted directives or external links and was blocked by the sandbox policy.",
+      "canvasAskConfirmTitle": "Confirm canvas follow-up",
+      "canvasAskConfirmLabel": "Send this follow-up question?",
+      "canvasAskSend": "Send",
+      "canvasAskDismiss": "Dismiss",
       "tones": {
         "ok": "Healthy",
         "warn": "Warning",

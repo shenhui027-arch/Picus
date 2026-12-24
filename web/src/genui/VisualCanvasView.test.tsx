@@ -13,8 +13,10 @@ import {
   CANVAS_MAX_CSS_BYTES,
   CANVAS_MAX_HTML_BYTES,
   CANVAS_MAX_SCRIPT_BYTES,
+  CanvasAskConfirmBar,
   clampCanvasHeight,
   isSafeCanvasSpec,
+  parseCanvasAskText,
   VisualCanvasView,
 } from './VisualCanvasView';
 
@@ -67,6 +69,9 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     });
 
     expect(doc).toContain(`content="${CANVAS_CSP}"`);
+    expect(CANVAS_CSP).toContain("base-uri 'none';");
+    expect(CANVAS_CSP).toContain("form-action 'none';");
+    expect(doc).toContain('navigator.userActivation');
     expect(doc).toContain('data-theme="dark"');
     expect(doc).toContain('--color-fg: #f3f4f6;');
     expect(doc).toContain('--color-accent-fg: #cefa46;');
@@ -162,5 +167,65 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     const text = uiText({ components: [validSpec] });
     expect(text).toBe('TCP 三次握手：交互示意：状态转换图解');
     expect(text).not.toContain('canvas-card');
+  });
+
+  it('gates picusCanvas.ask on navigator.userActivation and validates host confirmation flow', () => {
+    const doc = buildCanvasSrcDoc({
+      html: '<div>Canvas</div>',
+      token: 'tok-abc',
+      theme: 'dark',
+      vars: {},
+    });
+    const match = doc.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const bridgeCode = match![1];
+
+    const runBridge = (userActivation: { isActive: boolean } | undefined) => {
+      const posted: unknown[] = [];
+      const fakeWindow: Record<string, unknown> = {
+        parent: { postMessage: (msg: unknown) => posted.push(msg) },
+        addEventListener: () => {},
+      };
+      const fakeDoc = {
+        documentElement: { setAttribute: () => {}, style: { setProperty: () => {} } },
+        body: null,
+      };
+      const fn = new Function('window', 'document', 'navigator', 'setTimeout', 'requestAnimationFrame', bridgeCode);
+      fn(fakeWindow, fakeDoc, { userActivation }, () => 0, () => 0);
+      return { canvas: fakeWindow.picusCanvas as { ask: (t: string) => void }, posted };
+    };
+
+    // Indirect prompt injection without user activation must be dropped inside the iframe.
+    const inactive = runBridge({ isActive: false });
+    inactive.canvas.ask('auto-submitted injection');
+    expect(inactive.posted).toHaveLength(0);
+
+    // Real user gesture posts the ask request for host-side confirmation.
+    const active = runBridge({ isActive: true });
+    active.canvas.ask('  查看错误日志详情  ');
+    expect(active.posted).toEqual([{ token: 'tok-abc', type: 'picus-canvas:ask', text: '查看错误日志详情' }]);
+
+    // Graceful fallback when navigator.userActivation is unavailable (still gated by host confirmation bar).
+    const unsupported = runBridge(undefined);
+    unsupported.canvas.ask('查看指标趋势');
+    expect(unsupported.posted).toEqual([{ token: 'tok-abc', type: 'picus-canvas:ask', text: '查看指标趋势' }]);
+
+    // Host message parser validates token, type, and trims text.
+    expect(parseCanvasAskText({ token: 'tok-abc', type: 'picus-canvas:ask', text: '  查看日志 ' }, 'tok-abc')).toBe('查看日志');
+    expect(parseCanvasAskText({ token: 'wrong', type: 'picus-canvas:ask', text: '查看日志' }, 'tok-abc')).toBeNull();
+    expect(parseCanvasAskText({ token: 'tok-abc', type: 'picus-canvas:resize', height: 200 }, 'tok-abc')).toBeNull();
+    expect(parseCanvasAskText({ token: 'tok-abc', type: 'picus-canvas:ask', text: '   ' }, 'tok-abc')).toBeNull();
+
+    // Host confirmation bar renders explicit send & dismiss controls.
+    const i18n = createInstance();
+    void i18n.init({ lng: 'zh-CN', ns: ['assistant'], defaultNS: 'assistant', resources: { 'zh-CN': { assistant: assistantZh } }, initAsync: false });
+    const barHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CanvasAskConfirmBar prompt="查看错误日志详情" onConfirm={() => {}} onDismiss={() => {}} />
+      </I18nextProvider>,
+    );
+    expect(barHtml).toContain('查看错误日志详情');
+    expect(barHtml).toContain('确认发送');
+    expect(barHtml).toContain('取消');
   });
 });

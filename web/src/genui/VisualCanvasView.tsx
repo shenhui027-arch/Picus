@@ -16,7 +16,7 @@ const CANVAS_ASK_COOLDOWN_MS = 1500;
 const CANVAS_ASK_MAX_LEN = 500;
 
 export const CANVAS_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;";
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';";
 
 /** Exact forbidden substrings (case-insensitive) synced with server/internal/genui/values.go. */
 export const CANVAS_FORBIDDEN_PATTERNS = [
@@ -378,7 +378,7 @@ export function buildCanvasSrcDoc(opts: {
     .map(([k, v]) => `  ${k}: ${sanitizeInlineStyle(v)};`)
     .join('\n');
   const safeToken = JSON.stringify(opts.token);
-  const bridgeScript = `(function(){'use strict';var TOKEN=${safeToken};var manual=false,lastH=0,raf=0;function post(payload){try{window.parent.postMessage(Object.assign({token:TOKEN},payload),'*');}catch(_e){}}function sendH(h){var n=Number(h);if(!isFinite(n))return;var clamped=Math.max(${CANVAS_MIN_HEIGHT},Math.min(${CANVAS_MAX_HEIGHT},Math.round(n)));if(clamped===lastH)return;lastH=clamped;post({type:'picus-canvas:resize',height:clamped});}function fit(){if(manual||!document.body)return;var h=Math.ceil(document.body.offsetHeight);if(h>=60&&Math.abs(h-lastH)>2)sendH(h);}function sched(){if(manual||raf)return;raf=requestAnimationFrame(function(){raf=0;fit();});}window.addEventListener('message',function(ev){var d=ev&&ev.data;if(!d||typeof d!=='object'||d.token!==TOKEN||d.type!=='picus-canvas:theme')return;if(d.theme==='light'||d.theme==='dark'){document.documentElement.setAttribute('data-theme',d.theme);}if(d.vars&&typeof d.vars==='object'){var r=document.documentElement.style;Object.keys(d.vars).forEach(function(k){if(k.indexOf('--')===0&&typeof d.vars[k]==='string')r.setProperty(k,d.vars[k]);});}});Object.defineProperty(window,'picusCanvas',{value:Object.freeze({resize:function(h){manual=true;sendH(h);},ask:function(text){if(typeof text!=='string')return;var trimmed=text.trim();if(!trimmed)return;post({type:'picus-canvas:ask',text:trimmed.slice(0,${CANVAS_ASK_MAX_LEN})});}}),writable:false,configurable:false});if(typeof ResizeObserver==='function'&&document.body){new ResizeObserver(sched).observe(document.body);}window.addEventListener('DOMContentLoaded',sched);window.addEventListener('load',sched);setTimeout(sched,0);})();`;
+  const bridgeScript = `(function(){'use strict';var TOKEN=${safeToken};var manual=false,lastH=0,raf=0;function post(payload){try{window.parent.postMessage(Object.assign({token:TOKEN},payload),'*');}catch(_e){}}function sendH(h){var n=Number(h);if(!isFinite(n))return;var clamped=Math.max(${CANVAS_MIN_HEIGHT},Math.min(${CANVAS_MAX_HEIGHT},Math.round(n)));if(clamped===lastH)return;lastH=clamped;post({type:'picus-canvas:resize',height:clamped});}function fit(){if(manual||!document.body)return;var h=Math.ceil(document.body.offsetHeight);if(h>=60&&Math.abs(h-lastH)>2)sendH(h);}function sched(){if(manual||raf)return;raf=requestAnimationFrame(function(){raf=0;fit();});}window.addEventListener('message',function(ev){var d=ev&&ev.data;if(!d||typeof d!=='object'||d.token!==TOKEN||d.type!=='picus-canvas:theme')return;if(d.theme==='light'||d.theme==='dark'){document.documentElement.setAttribute('data-theme',d.theme);}if(d.vars&&typeof d.vars==='object'){var r=document.documentElement.style;Object.keys(d.vars).forEach(function(k){if(k.indexOf('--')===0&&typeof d.vars[k]==='string')r.setProperty(k,d.vars[k]);});}});Object.defineProperty(window,'picusCanvas',{value:Object.freeze({resize:function(h){manual=true;sendH(h);},ask:function(text){if(typeof navigator!=='undefined'&&navigator.userActivation&&!navigator.userActivation.isActive)return;if(typeof text!=='string')return;var trimmed=text.trim();if(!trimmed)return;post({type:'picus-canvas:ask',text:trimmed.slice(0,${CANVAS_ASK_MAX_LEN})});}}),writable:false,configurable:false});if(typeof ResizeObserver==='function'&&document.body){new ResizeObserver(sched).observe(document.body);}window.addEventListener('DOMContentLoaded',sched);window.addEventListener('load',sched);setTimeout(sched,0);})();`;
   const userCssBlock = opts.css?.trim() ? `<style>${sanitizeInlineStyle(opts.css)}</style>` : '';
   const userScriptBlock = opts.script?.trim()
     ? `<script>(function(){'use strict';try{\n${sanitizeInlineScript(opts.script)}\n}catch(_e){}})();</script>`
@@ -411,6 +411,59 @@ function createCanvasToken(): string {
   return `picus-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 }
 
+export function parseCanvasAskText(data: unknown, token: string): string | null {
+  if (!isObject(data) || data.token !== token || data.type !== 'picus-canvas:ask') {
+    return null;
+  }
+  if (typeof data.text !== 'string') return null;
+  const text = data.text.trim().slice(0, CANVAS_ASK_MAX_LEN);
+  return text || null;
+}
+
+export function CanvasAskConfirmBar({
+  prompt,
+  onConfirm,
+  onDismiss,
+}: {
+  prompt: string;
+  onConfirm: () => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation('assistant');
+  return (
+    <div
+      role="region"
+      aria-label={t('a2ui.interactive.canvasAskConfirmTitle', { defaultValue: '画布追问确认' })}
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-panel-2/70 px-3.5 py-2 text-xs"
+    >
+      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0 font-medium text-muted">
+          {t('a2ui.interactive.canvasAskConfirmLabel', { defaultValue: '确认发送以下追问？' })}
+        </span>
+        <span className="min-w-0 truncate font-medium text-fg" title={prompt}>
+          {prompt}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="rounded-md border border-line bg-panel px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+        >
+          {t('a2ui.interactive.canvasAskDismiss', { defaultValue: '取消' })}
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-text transition-opacity hover:opacity-90"
+        >
+          {t('a2ui.interactive.canvasAskSend', { defaultValue: '确认发送' })}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export interface VisualCanvasProps {
   componentId: string;
   title: string;
@@ -441,12 +494,17 @@ export function VisualCanvasView({
   const safe = useMemo(() => isSafeCanvasSpec({ html, css, script }), [html, css, script]);
   const [token] = useState(createCanvasToken);
   const [frameHeight, setFrameHeight] = useState(() => clampCanvasHeight(height));
+  const [pendingAsk, setPendingAsk] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastAskAt = useRef(0);
 
   useEffect(() => {
     setFrameHeight(clampCanvasHeight(height));
   }, [height]);
+
+  useEffect(() => {
+    setPendingAsk(null);
+  }, [componentId, html, historical]);
 
   const initialTheme = useMemo(() => readHostCanvasTheme(), []);
 
@@ -478,6 +536,8 @@ export function VisualCanvasView({
   }, [safe, token]);
 
   // Handle verified resize and rate-limited ask messages from this iframe instance only.
+  // Ask requests are staged in a host-side confirmation bar rather than auto-submitting,
+  // preventing indirect prompt injection inside a canvas from auto-driving the session.
   useEffect(() => {
     if (!safe || typeof window === 'undefined') return;
     const onMessage = (event: MessageEvent) => {
@@ -491,34 +551,42 @@ export function VisualCanvasView({
         return;
       }
 
-      if (event.data.type === 'picus-canvas:ask') {
+      const text = parseCanvasAskText(event.data, token);
+      if (text) {
         if (historical || !onAction) return;
-        if (typeof event.data.text !== 'string') return;
-        const text = event.data.text.trim().slice(0, CANVAS_ASK_MAX_LEN);
-        if (!text) return;
         const now = Date.now();
         if (now - lastAskAt.current < CANVAS_ASK_COOLDOWN_MS) return;
         lastAskAt.current = now;
-
-        const evidence = [...snapshots].map(([cid, snap]) => ({
-          component_id: sourceCtx?.originals.get(cid) ?? cid,
-          start: snap.start,
-          end: snap.end,
-          source: snap.source,
-        }));
-        onAction(
-          actionMessage({
-            name: 'canvas_ask',
-            label: text,
-            context: { prompt: text, title },
-            ...(source && { source: { ...source, evidence } }),
-          }),
-        );
+        setPendingAsk(text);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [safe, token, historical, onAction, source, sourceCtx, snapshots, title]);
+  }, [safe, token, historical, onAction]);
+
+  const confirmPendingAsk = () => {
+    if (!pendingAsk || historical || !onAction) return;
+    const text = pendingAsk;
+    setPendingAsk(null);
+    const evidence = [...snapshots].map(([cid, snap]) => ({
+      component_id: sourceCtx?.originals.get(cid) ?? cid,
+      start: snap.start,
+      end: snap.end,
+      source: snap.source,
+    }));
+    onAction(
+      actionMessage({
+        name: 'canvas_ask',
+        label: text,
+        context: { prompt: text, title },
+        ...(source && { source: { ...source, evidence } }),
+      }),
+    );
+  };
+
+  const dismissPendingAsk = () => {
+    setPendingAsk(null);
+  };
 
   if (!safe) {
     return (
@@ -558,6 +626,9 @@ export function VisualCanvasView({
           className="block w-full border-0 bg-transparent transition-[height] duration-[var(--motion-layout,280ms)] ease-[var(--ease-smooth)]"
         />
       </div>
+      {pendingAsk && !historical && onAction && (
+        <CanvasAskConfirmBar prompt={pendingAsk} onConfirm={confirmPendingAsk} onDismiss={dismissPendingAsk} />
+      )}
       {caption && (
         <div className="border-t border-line bg-panel-2/35 px-3.5 py-2 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
           {caption}
