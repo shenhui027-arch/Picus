@@ -14,7 +14,9 @@ import {
   computeWhatIfTone,
   defaultControlStep,
   formatWhatIfNumber,
+  readSegmentThumbRect,
   resolveViewSwitchValue,
+  segmentThumbStyle,
   ViewSwitchView,
   WhatIfView,
 } from './InteractiveViews';
@@ -71,6 +73,29 @@ describe('ViewSwitch', () => {
     expect(resolveViewSwitchValue(options, 'missing')).toBe('service');
     expect(resolveViewSwitchValue(options, 'service', 'host')).toBe('host');
     expect(resolveViewSwitchValue(options, 'host', 'stale')).toBe('host');
+  });
+
+  it('measures 2D segmented thumb geometry for wrapped multi-row tabs', () => {
+    const firstRow = readSegmentThumbRect({ offsetLeft: 2, offsetTop: 2, offsetWidth: 74, offsetHeight: 28 });
+    expect(firstRow).toEqual({ left: 2, top: 2, width: 74, height: 28 });
+    expect(segmentThumbStyle(firstRow!)).toEqual({
+      transform: 'translate(2px, 2px)',
+      width: '74px',
+      height: '28px',
+    });
+
+    // Wrapped onto second row in narrow dock/mobile
+    const secondRow = readSegmentThumbRect({ offsetLeft: 18, offsetTop: 32, offsetWidth: 96, offsetHeight: 30 });
+    expect(secondRow).toEqual({ left: 18, top: 32, width: 96, height: 30 });
+    expect(segmentThumbStyle(secondRow!)).toEqual({
+      transform: 'translate(18px, 32px)',
+      width: '96px',
+      height: '30px',
+    });
+
+    expect(readSegmentThumbRect(null)).toBeNull();
+    expect(readSegmentThumbRect({ offsetLeft: 0, offsetTop: 0, offsetWidth: 0, offsetHeight: 28 })).toBeNull();
+    expect(readSegmentThumbRect({ offsetLeft: 0, offsetTop: 0, offsetWidth: 80, offsetHeight: 0 })).toBeNull();
   });
 
   it('validates children, remaps hyphenated child IDs, and reserves pane footprint in surface.ts', () => {

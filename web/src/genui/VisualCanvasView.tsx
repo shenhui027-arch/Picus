@@ -464,6 +464,12 @@ export function CanvasAskConfirmBar({
   );
 }
 
+export function canvasIframeClassName(hasMeasured: boolean): string {
+  return hasMeasured
+    ? 'block w-full border-0 bg-transparent transition-[height] duration-[var(--motion-layout,280ms)] ease-[var(--ease-smooth)]'
+    : 'block w-full border-0 bg-transparent';
+}
+
 export interface VisualCanvasProps {
   componentId: string;
   title: string;
@@ -494,10 +500,13 @@ export function VisualCanvasView({
   const safe = useMemo(() => isSafeCanvasSpec({ html, css, script }), [html, css, script]);
   const [token] = useState(createCanvasToken);
   const [frameHeight, setFrameHeight] = useState(() => clampCanvasHeight(height));
+  const [hasMeasured, setHasMeasured] = useState(false);
   const [pendingAsk, setPendingAsk] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const frameReadyRef = useRef(false);
   const initializedSpecRef = useRef<string | null>(null);
+  const hasMeasuredRef = useRef(false);
+  const measureRafRef = useRef(0);
   const lastAskAt = useRef(0);
   const useSrcDocFallback = typeof window !== 'undefined' && window.location.protocol === 'file:';
   const specKey = `${token}:${html}\0${css ?? ''}\0${script ?? ''}`;
@@ -505,6 +514,17 @@ export function VisualCanvasView({
   useEffect(() => {
     setFrameHeight(clampCanvasHeight(height));
   }, [height]);
+
+  useEffect(() => {
+    hasMeasuredRef.current = false;
+    setHasMeasured(false);
+    return () => {
+      if (measureRafRef.current && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(measureRafRef.current);
+        measureRafRef.current = 0;
+      }
+    };
+  }, [specKey]);
 
   useEffect(() => {
     setPendingAsk(null);
@@ -595,6 +615,22 @@ export function VisualCanvasView({
       if (event.data.type === 'picus-canvas:resize') {
         const next = clampCanvasHeight(event.data.height);
         setFrameHeight(prev => (prev === next ? prev : next));
+        if (!hasMeasuredRef.current) {
+          hasMeasuredRef.current = true;
+          if (typeof requestAnimationFrame === 'function') {
+            if (measureRafRef.current && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(measureRafRef.current);
+            }
+            measureRafRef.current = requestAnimationFrame(() => {
+              measureRafRef.current = requestAnimationFrame(() => {
+                measureRafRef.current = 0;
+                setHasMeasured(true);
+              });
+            });
+          } else {
+            setHasMeasured(true);
+          }
+        }
         return;
       }
 
@@ -671,7 +707,7 @@ export function VisualCanvasView({
           title={title}
           onLoad={handleFrameLoad}
           style={{ height: `${frameHeight}px` }}
-          className="block w-full border-0 bg-transparent transition-[height] duration-[var(--motion-layout,280ms)] ease-[var(--ease-smooth)]"
+          className={canvasIframeClassName(hasMeasured)}
         />
       </div>
       {pendingAsk && !historical && onAction && (

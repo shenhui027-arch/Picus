@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -45,6 +46,30 @@ export interface ViewSwitchProps {
   renderChild: (id: string) => ReactNode;
 }
 
+export interface SegmentThumbRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export function readSegmentThumbRect(
+  button: Pick<HTMLElement, 'offsetLeft' | 'offsetTop' | 'offsetWidth' | 'offsetHeight'> | null | undefined,
+): SegmentThumbRect | null {
+  if (!button) return null;
+  const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = button;
+  if (width <= 0 || height <= 0) return null;
+  return { left, top, width, height };
+}
+
+export function segmentThumbStyle(thumb: SegmentThumbRect): CSSProperties {
+  return {
+    transform: `translate(${thumb.left}px, ${thumb.top}px)`,
+    width: `${thumb.width}px`,
+    height: `${thumb.height}px`,
+  };
+}
+
 export function resolveViewSwitchValue(
   options: readonly Pick<ViewSwitchOption, 'value'>[],
   defaultValue?: string,
@@ -72,20 +97,24 @@ export function ViewSwitchView({
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement | null>());
-  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
+  const [thumb, setThumb] = useState<SegmentThumbRect | null>(null);
 
   const measureThumb = useCallback(() => {
     if (variant !== 'segmented') return;
-    const activeBtn = tabRefs.current.get(activeValue);
-    if (!activeBtn) {
+    const next = readSegmentThumbRect(tabRefs.current.get(activeValue));
+    if (!next) {
       setThumb(null);
       return;
     }
-    const left = activeBtn.offsetLeft;
-    const width = activeBtn.offsetWidth;
-    if (width > 0) {
-      setThumb(prev => (prev && prev.left === left && prev.width === width ? prev : { left, width }));
-    }
+    setThumb(prev =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.width === next.width &&
+      prev.height === next.height
+        ? prev
+        : next,
+    );
   }, [variant, activeValue]);
 
   useLayoutEffect(() => {
@@ -95,7 +124,7 @@ export function ViewSwitchView({
     const observer = new ResizeObserver(measureThumb);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [measureThumb, variant, options.length]);
+  }, [measureThumb, variant, options]);
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex = -1;
@@ -128,8 +157,8 @@ export function ViewSwitchView({
           {variant === 'segmented' && thumb && (
             <span
               aria-hidden
-              className="ui-segment-thumb pointer-events-none absolute top-0.5 bottom-0.5 rounded-[6px] transition-[transform,width] duration-[var(--motion-state,150ms)] ease-[var(--ease-smooth)]"
-              style={{ transform: `translateX(${thumb.left - 2}px)`, width: `${thumb.width}px` }}
+              className="ui-segment-thumb pointer-events-none absolute top-0 left-0 rounded-[6px] transition-[transform,width,height] duration-[var(--motion-state,150ms)] ease-[var(--ease-smooth)]"
+              style={segmentThumbStyle(thumb)}
             />
           )}
           {options.map((opt, index) => {

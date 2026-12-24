@@ -57,6 +57,67 @@ html, body { margin: 0; padding: 0; background: transparent; overflow-x: auto; }
     post({ type: 'picus-canvas:resize', height: clamped });
   }
 
+  function tightenSvgViewBox(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    var svgs = root.querySelectorAll('svg');
+    for (var i = 0; i < svgs.length; i++) {
+      var svg = svgs[i];
+      if (!svg || typeof svg.getAttribute !== 'function' || typeof svg.getBBox !== 'function') continue;
+      var vb = svg.getAttribute('viewBox');
+      if (!vb) continue;
+      var parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length !== 4) continue;
+      var vx = parts[0], vy = parts[1], vw = parts[2], vh = parts[3];
+      if (!isFinite(vx) || !isFinite(vy) || !isFinite(vw) || !isFinite(vh) || vw <= 0 || vh <= 0) continue;
+
+      var hAttr = (svg.getAttribute('height') || '').trim().toLowerCase();
+      if (hAttr && hAttr !== 'auto') continue;
+      var inlineH = svg.style && typeof svg.style.height === 'string' ? svg.style.height.trim().toLowerCase() : '';
+      if (inlineH && inlineH !== 'auto') continue;
+      var inlineAR = svg.style && typeof svg.style.aspectRatio === 'string' ? svg.style.aspectRatio.trim() : '';
+      if (inlineAR) continue;
+      var par = (svg.getAttribute('preserveAspectRatio') || '').trim().toLowerCase();
+      if (par === 'none') continue;
+
+      var bbox;
+      try {
+        bbox = svg.getBBox();
+      } catch (_e) {
+        continue;
+      }
+      if (!bbox || !isFinite(bbox.y) || !isFinite(bbox.height) || bbox.height <= 20) continue;
+      if ((vy + vh) - (bbox.y + bbox.height) <= 48) continue;
+
+      var hasBgRect = false;
+      var rects = typeof svg.querySelectorAll === 'function' ? svg.querySelectorAll('rect') : [];
+      for (var j = 0; j < rects.length; j++) {
+        var rect = rects[j];
+        if (!rect) continue;
+        if (typeof rect.closest === 'function' && rect.closest('defs,clipPath,mask,pattern')) continue;
+        var rawH = typeof rect.getAttribute === 'function' ? (rect.getAttribute('height') || '').trim() : '';
+        var rectH = NaN;
+        if (rawH) {
+          rectH = rawH.slice(-1) === '%' ? (parseFloat(rawH) / 100) * vh : parseFloat(rawH);
+        }
+        if (!isFinite(rectH) && typeof rect.getBBox === 'function') {
+          try {
+            rectH = rect.getBBox().height;
+          } catch (_e) {}
+        }
+        if (isFinite(rectH) && rectH > vh * 0.85) {
+          hasBgRect = true;
+          break;
+        }
+      }
+      if (hasBgRect) continue;
+
+      var nextVh = Math.ceil(bbox.y + bbox.height + 16 - vy);
+      if (nextVh > 0 && nextVh < vh) {
+        svg.setAttribute('viewBox', vx + ' ' + vy + ' ' + vw + ' ' + nextVh);
+      }
+    }
+  }
+
   function fit() {
     if (manual || !TOKEN) return;
     var root = document.getElementById('picus-canvas-root');
@@ -126,6 +187,7 @@ html, body { margin: 0; padding: 0; background: transparent; overflow-x: auto; }
       var root = document.getElementById('picus-canvas-root');
       if (root) {
         root.innerHTML = typeof d.html === 'string' ? d.html : '';
+        tightenSvgViewBox(root);
       }
 
       var prevScript = document.getElementById('picus-user-script');

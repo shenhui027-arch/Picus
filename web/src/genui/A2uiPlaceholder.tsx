@@ -52,6 +52,47 @@ function SkeletonBody({ shape }: { shape: string }) {
       </div>
     );
   }
+  if (shape === 'WhatIf') {
+    return (
+      <div aria-hidden className="grid grid-cols-1 gap-3 pt-0.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="flex flex-col gap-3 rounded-lg border border-line/60 bg-bg/40 p-3">
+          {[0, 1, 2].map(i => (
+            <div key={i} className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="picus-shimmer h-2.5 rounded" style={{ width: `${52 - i * 8}%` }} />
+                <span className="picus-shimmer h-2.5 w-10 rounded" />
+              </div>
+              <span className="picus-shimmer h-1.5 w-full rounded-full" />
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {[0, 1, 2, 3].map(i => (
+            <div key={i} className="flex flex-col gap-2 rounded-lg border border-line/60 bg-bg/40 p-2.5">
+              <span className="picus-shimmer h-2.5 w-16 rounded" />
+              <span className="picus-shimmer h-5 w-14 rounded" />
+              <span className="picus-shimmer h-1.5 w-full rounded-full" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (shape === 'ActionBar') {
+    return (
+      <div aria-hidden className="flex flex-wrap items-center gap-2 pt-0.5">
+        {['w-20', 'w-24', 'w-16'].map((width, i) => (
+          <div
+            key={i}
+            className="inline-flex items-center gap-2 rounded-full border border-line/60 bg-bg/40 px-3 py-1.5"
+          >
+            <span className="picus-shimmer h-3.5 w-3.5 shrink-0 rounded-full" />
+            <span className={`picus-shimmer h-3 ${width} rounded`} />
+          </div>
+        ))}
+      </div>
+    );
+  }
   if (shape === 'Image' || shape === 'Video') {
     return <span aria-hidden className="picus-shimmer block h-44 rounded-lg" />;
   }

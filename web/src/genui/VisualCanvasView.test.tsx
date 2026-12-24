@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
@@ -14,6 +17,7 @@ import {
   CANVAS_MAX_HTML_BYTES,
   CANVAS_MAX_SCRIPT_BYTES,
   CanvasAskConfirmBar,
+  canvasIframeClassName,
   clampCanvasHeight,
   isSafeCanvasSpec,
   parseCanvasAskText,
@@ -127,7 +131,10 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     expect(safeHtml).toContain('sandbox="allow-scripts"');
     expect(safeHtml).not.toContain('allow-same-origin');
     expect(safeHtml).toContain('height:280px');
+    expect(safeHtml).not.toContain('transition-[height]');
     expect(safeHtml).toContain('示意动画用于辅助理解连接耗尽过程');
+    expect(canvasIframeClassName(false)).not.toContain('transition-[height]');
+    expect(canvasIframeClassName(true)).toContain('transition-[height] duration-[var(--motion-layout,280ms)] ease-[var(--ease-smooth)]');
 
     const blockedHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -244,5 +251,132 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     expect(vars['--color-bad-line']).toBe('#682d39');
     expect(vars['--color-info-soft']).toBe('#15253d');
     expect(vars['--color-series-5']).toBe('#f5b841');
+  });
+
+  it('trims over-estimated SVG viewBox bottom whitespace safely in canvas-sandbox.html', () => {
+    const sandboxPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../public/canvas-sandbox.html');
+    const sandboxHtml = readFileSync(sandboxPath, 'utf8');
+    const match = sandboxHtml.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const sandboxCode = match![1];
+
+    interface MockRect {
+      attrs: Record<string, string>;
+      inDefs?: boolean;
+      bbox?: { height: number };
+    }
+    interface MockSvg {
+      attrs: Record<string, string>;
+      style?: { height?: string; aspectRatio?: string };
+      bbox: { x: number; y: number; width: number; height: number };
+      rects?: MockRect[];
+    }
+    const makeSvg = (spec: MockSvg) => {
+      const attrs = { ...spec.attrs };
+      const rects = (spec.rects ?? []).map(r => ({
+        getAttribute: (name: string) => r.attrs[name] ?? null,
+        closest: () => (r.inDefs ? {} : null),
+        getBBox: () => r.bbox ?? { height: 0 },
+      }));
+      return {
+        attrs,
+        style: spec.style ?? {},
+        getAttribute: (name: string) => attrs[name] ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs[name] = val;
+        },
+        getBBox: () => spec.bbox,
+        querySelectorAll: (sel: string) => (sel === 'rect' ? rects : []),
+      };
+    };
+
+    const oversized = makeSvg({
+      attrs: { viewBox: '0 0 600 400' },
+      bbox: { x: 10, y: 12, width: 520, height: 180 },
+      rects: [{ attrs: { height: '60' } }],
+    });
+    const shiftedOrigin = makeSvg({
+      attrs: { viewBox: '0 -20 400 320' },
+      bbox: { x: 0, y: 0, width: 300, height: 100 },
+    });
+    const tight = makeSvg({
+      attrs: { viewBox: '0 0 600 220' },
+      bbox: { x: 10, y: 10, width: 500, height: 180 },
+    });
+    const withBgRect = makeSvg({
+      attrs: { viewBox: '0 0 600 400' },
+      bbox: { x: 0, y: 10, width: 500, height: 160 },
+      rects: [{ attrs: { height: '360' } }],
+    });
+    const withPercentBgRect = makeSvg({
+      attrs: { viewBox: '0 0 600 400' },
+      bbox: { x: 0, y: 10, width: 500, height: 160 },
+      rects: [{ attrs: { height: '100%' } }],
+    });
+    const withFixedAttr = makeSvg({
+      attrs: { viewBox: '0 0 600 400', height: '320' },
+      bbox: { x: 10, y: 10, width: 500, height: 150 },
+    });
+    const withFixedStyle = makeSvg({
+      attrs: { viewBox: '0 0 600 400' },
+      style: { height: '240px' },
+      bbox: { x: 10, y: 10, width: 500, height: 150 },
+    });
+    const tiny = makeSvg({
+      attrs: { viewBox: '0 0 600 400' },
+      bbox: { x: 10, y: 10, width: 20, height: 16 },
+    });
+
+    const svgs = [oversized, shiftedOrigin, tight, withBgRect, withPercentBgRect, withFixedAttr, withFixedStyle, tiny];
+    let messageHandler: ((ev: { source: unknown; data: unknown }) => void) | undefined;
+    const parent = { postMessage: () => {} };
+    const fakeWindow = {
+      parent,
+      addEventListener: (type: string, fn: (ev: { source: unknown; data: unknown }) => void) => {
+        if (type === 'message') messageHandler = fn;
+      },
+    };
+    const rootEl = {
+      innerHTML: '',
+      scrollHeight: 200,
+      getBoundingClientRect: () => ({ height: 200 }),
+      querySelectorAll: (sel: string) => (sel === 'svg' ? svgs : []),
+    };
+    const fakeDoc = {
+      documentElement: { setAttribute: () => {}, style: { setProperty: () => {} } },
+      body: { appendChild: () => {} },
+      getElementById: (id: string) => (id === 'picus-canvas-root' ? rootEl : { textContent: '' }),
+      addEventListener: () => {},
+      createElement: () => ({ id: '', textContent: '' }),
+    };
+
+    const run = new Function(
+      'window',
+      'document',
+      'navigator',
+      'getComputedStyle',
+      'setTimeout',
+      'requestAnimationFrame',
+      sandboxCode,
+    );
+    run(fakeWindow, fakeDoc, {}, () => ({ paddingTop: '0', paddingBottom: '0' }), () => 0, () => 0);
+
+    expect(messageHandler).toBeTypeOf('function');
+    messageHandler!({
+      source: parent,
+      data: { type: 'picus-canvas:init', token: 'tok-1', html: '<svg></svg>', css: '', semanticCss: '', script: '', theme: 'dark', vars: {} },
+    });
+
+    // Math.ceil(12 + 180 + 16 - 0) = 208
+    expect(oversized.attrs.viewBox).toBe('0 0 600 208');
+    // Math.ceil(0 + 100 + 16 - (-20)) = 136
+    expect(shiftedOrigin.attrs.viewBox).toBe('0 -20 400 136');
+    // Untouched cases
+    expect(tight.attrs.viewBox).toBe('0 0 600 220');
+    expect(withBgRect.attrs.viewBox).toBe('0 0 600 400');
+    expect(withPercentBgRect.attrs.viewBox).toBe('0 0 600 400');
+    expect(withFixedAttr.attrs.viewBox).toBe('0 0 600 400');
+    expect(withFixedStyle.attrs.viewBox).toBe('0 0 600 400');
+    expect(tiny.attrs.viewBox).toBe('0 0 600 400');
   });
 });
