@@ -63,13 +63,44 @@ func TestShowUIPreview(t *testing.T) {
 			t.Fatalf("unexpected preview %s", v)
 		}
 	}
-	for _, gated := range []string{"Chart", "Topology", "Image", "Button", "TextField", "IncidentCard", "Modal"} {
+	for _, gated := range []string{"Chart", "Topology", "Image", "Button", "ActionBar", "VisualCanvas", "TextField", "IncidentCard", "Modal"} {
 		prefix := `{"components":[{"id":"root","component":"` + gated + `",`
 		for _, tail := range []string{"", `"query":"private","url":"/secret","value":"private"}`} {
 			if v := s.preview(prefix+tail, nil); string(v) != `{"pending":"`+gated+`"}` {
 				t.Fatalf("unexpected draft metadata %s", v)
 			}
 		}
+	}
+	// ViewSwitch waits until at least 2 options are ready (respecting schema min 2),
+	// and also waits for defaultValue's option if set.
+	vsBase := `{"components":[{"id":"root","component":"ViewSwitch","variant":"pills","defaultValue":"a","options":[{"label":"A","value":"a","child":"ca"},{"label":"B","value":"b","child":"cb"},{"label":"C","value":"c","child":"cc"}]},{"id":"ca","component":"Text","text":"viewA"}`
+	if v := string(s.preview(vsBase, nil)); v != `{"pending":"ViewSwitch"}` {
+		t.Fatalf("ViewSwitch with 1 ready option should wait, got %s", v)
+	}
+	vsTwo := vsBase + `,{"id":"cb","component":"Text","text":"viewB"}`
+	if v := string(s.preview(vsTwo, nil)); !strings.Contains(v, "viewA") || !strings.Contains(v, "viewB") || strings.Contains(v, `"value":"c"`) {
+		t.Fatalf("ViewSwitch with 2 ready options: %s", v)
+	}
+	vsDefThird := `{"components":[{"id":"root","component":"ViewSwitch","defaultValue":"c","options":[{"label":"A","value":"a","child":"ca"},{"label":"B","value":"b","child":"cb"},{"label":"C","value":"c","child":"cc"}]},{"id":"ca","component":"Text","text":"viewA"},{"id":"cb","component":"Text","text":"viewB"}`
+	if v := string(s.preview(vsDefThird, nil)); v != `{"pending":"ViewSwitch"}` {
+		t.Fatalf("ViewSwitch with unready defaultValue should wait, got %s", v)
+	}
+	// CompareCard and WhatIf render in preview, while ActionBar and VisualCanvas wait for commit.
+	ccRaw := `{"components":[{"id":"root","component":"CompareCard","title":"对比","leftLabel":"前","rightLabel":"后","items":[{"label":"P99","left":10,"right":20,"tone":"warn"}]}]}`
+	if v := string(s.preview(ccRaw, nil)); !strings.Contains(v, `"CompareCard"`) || !strings.Contains(v, `"P99"`) {
+		t.Fatalf("CompareCard preview: %s", v)
+	}
+	wiRaw := `{"components":[{"id":"root","component":"WhatIf","title":"推演","controls":[{"key":"n","label":"节点","min":1,"max":10,"value":2}],"metrics":[{"label":"容量","expr":"n * 100"}]}]}`
+	if v := string(s.preview(wiRaw, nil)); !strings.Contains(v, `"WhatIf"`) || !strings.Contains(v, `"容量"`) {
+		t.Fatalf("WhatIf preview: %s", v)
+	}
+	abRaw := `{"components":[{"id":"root","component":"ActionBar","items":[{"label":"排查","action":{"event":{"name":"check"}}}]}]}`
+	if v := string(s.preview(abRaw, nil)); v != `{"pending":"ActionBar"}` {
+		t.Fatalf("ActionBar should not mount in preview, got %s", v)
+	}
+	vcRaw := `{"components":[{"id":"root","component":"VisualCanvas","title":"机理","html":"<div>ok</div>"}]}`
+	if v := string(s.preview(vcRaw, nil)); v != `{"pending":"VisualCanvas"}` {
+		t.Fatalf("VisualCanvas should not mount in preview, got %s", v)
 	}
 	// A later sibling must not jump ahead of a still missing first child.
 	gap := `{"components":[{"id":"root","component":"Column","children":["first","last"]},{"id":"last","component":"Text","text":"later"}`
@@ -151,6 +182,11 @@ func TestShowUIAccepts(t *testing.T) {
 		`{"id":"root","component":"Diagram","direction":"LR","nodes":[{"id":"gw","label":"网关","kind":"gateway","group":"接入"},{"id":"db","label":"订单库","kind":"database","status":"bad"}],"edges":[{"from":"gw","to":"db","label":"SQL","dashed":true}]}`,
 		`{"id":"root","component":"Column","children":["ic","tl","tl2"]},{"id":"ic","component":"IncidentCard","incident":42},{"id":"tl","component":"Timeline","incident":42,"limit":8},{"id":"tl2","component":"Timeline","items":[{"time":"10:02","title":"连接数到上限","tone":"bad"}]}`,
 		`{"id":"root","component":"Section","title":"t","icon":"info","children":["c","k","st"]},{"id":"c","component":"Callout","text":"注意","tone":"bad"},{"id":"k","component":"CodeBlock","code":"df -h"},{"id":"st","component":"Steps","items":[{"title":"a","state":"done"},{"title":"b"}]}`,
+		`{"id":"root","component":"ViewSwitch","title":"维度","variant":"pills","defaultValue":"b","options":[{"label":"A","value":"a","badge":"1","child":"va"},{"label":"B","value":"b","child":"vb"}]},{"id":"va","component":"Text","text":"one"},{"id":"vb","component":"Text","text":"two"}`,
+		`{"id":"root","component":"CompareCard","title":"前后对比","subtitle":"15m","leftLabel":"前","rightLabel":"后","items":[{"label":"QPS","left":100,"right":180,"delta":"+80%","unit":"req/s","tone":"warn"}],"summary":"流量上升"}`,
+		`{"id":"root","component":"ActionBar","title":"建议","items":[{"label":"查链路","detail":"慢请求","icon":"trace","variant":"primary","action":{"event":{"name":"trace","userMessage":"查慢链路","context":{"svc":"order"}}}}]}`,
+		`{"id":"root","component":"WhatIf","title":"容量","controls":[{"key":"pods","label":"副本","min":1,"max":10,"step":1,"value":3,"unit":"个"}],"metrics":[{"label":"裕度","expr":"clamp(min(pods * 10, max(20, floor(ceil(pow(pods, 2)) + abs(-1) + round(1.5)))), 0, 100)","unit":"%","max":100,"warnAt":70,"badAt":90,"invertTone":true}],"note":"仅推演"}`,
+		`{"id":"root","component":"VisualCanvas","title":"流向","subtitle":"示意","height":320,"html":"<svg viewBox=\"0 0 100 40\"><rect class=\"c-cyan\" width=\"40\" height=\"20\"/></svg>","css":"svg{color:var(--color-ink);}","script":"const r = document.querySelector('rect'); if (r) { r.setAttribute('rx', '4'); }","caption":"自包含"}`,
 	} {
 		if _, err := runShowUI(t, &showing{}, `{"components":[`+chart+`]}`); err != nil {
 			t.Errorf("%s: %v", chart, err)
@@ -246,7 +282,7 @@ func TestShowUIToolDeclaration(t *testing.T) {
 	}
 	t.Logf("description: %d runes", utf8.RuneCountInString(tool.Description))
 	// The whole catalog goes with every console turn (cached as part of the tool list): keep it short.
-	if n := utf8.RuneCountInString(tool.Description); n > 2400 {
+	if n := utf8.RuneCountInString(tool.Description); n > 3400 {
 		t.Fatalf("description is %d runes; it goes with every turn", n)
 	}
 	for _, name := range genui.ComponentNames() {

@@ -17,7 +17,7 @@ const (
 	OperationKinds      = "trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame|change"
 	ChartKinds          = "line|area|bar|stacked_bar|pie|donut|gauge|progress|heatmap|scatter|sankey"
 	CatalogID           = "https://picus.dev/a2ui/catalogs/assistant/v1.json"
-	MaxBytes            = 24 << 10
+	MaxBytes            = 32 << 10
 	MaxComponents       = 80
 	a2uiMaxIDLen        = 64
 	PresentationVersion = 1
@@ -257,6 +257,11 @@ var a2uiCatalog = map[string]uiFields{
 	"Timeline":      {"title?": uiString, "incident?": uiSafeInt, "limit?": uiInt(50), "items?": uiList(1, uiFields{"time": uiText, "title": uiText, "detail?": uiString, "tone?": uiNoteTone}.check)},
 	"OpsView":       {"source": uiText, "title?": uiCaption, "kind": uiEnum(OperationKinds)},
 	"IncidentCard":  {"incident": uiSafeInt},
+	"ViewSwitch":    {"title?": uiCaption, "variant?": uiEnum("segmented|pills"), "defaultValue?": uiText, "options": uiList(2, uiFields{"label": uiTitle, "value": uiText, "badge?": uiString, "child": CheckID}.check)},
+	"CompareCard":   {"title": uiTitle, "subtitle?": uiCaption, "leftLabel": uiText, "rightLabel": uiText, "items": uiList(1, uiFields{"label": uiText, "left": CheckCell, "right": CheckCell, "delta?": uiString, "unit?": uiString, "tone?": uiTone}.check), "summary?": uiString},
+	"ActionBar":     {"title?": uiCaption, "items": uiList(1, uiFields{"label": uiText, "detail?": uiString, "icon?": uiString, "variant?": uiEnum("primary|default"), "action": uiAction}.check)},
+	"WhatIf":        {"title": uiTitle, "subtitle?": uiCaption, "controls": uiList(1, uiFields{"key": uiText, "label": uiText, "min": uiNumber, "max": uiNumber, "step?": uiPositive, "value": uiNumber, "unit?": uiString}.check), "metrics": uiList(1, uiFields{"label": uiText, "expr": uiText, "unit?": uiString, "max?": uiPositive, "warnAt?": uiNumber, "badAt?": uiNumber, "invertTone?": uiBool}.check), "note?": uiString},
+	"VisualCanvas":  {"title": uiTitle, "subtitle?": uiCaption, "height?": uiInt(640), "html": uiText, "css?": uiString, "script?": uiString, "caption?": uiString},
 }
 
 // Inspect checks a complete panel and visits template rows in rendering order.

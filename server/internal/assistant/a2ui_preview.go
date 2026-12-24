@@ -125,8 +125,8 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		}
 		name, _ := c["component"].(string)
 		switch name {
-		case "Column", "Row", "Grid", "Section", "List", "Card", "Summary", "Tabs",
-			"Text", "Badge", "Callout", "Stat", "KeyValue", "BarList", "Sparkline",
+		case "Column", "Row", "Grid", "Section", "List", "Card", "Summary", "Tabs", "ViewSwitch",
+			"Text", "Badge", "Callout", "Stat", "KeyValue", "CompareCard", "WhatIf", "BarList", "Sparkline",
 			"Chart", "Table", "CodeBlock", "Steps", "Timeline", "Diagram", "Divider", "Icon", "OpsView":
 		case "Topology":
 			if c["nodes"] == nil || c["edges"] == nil {
@@ -159,6 +159,28 @@ func previewTree(prefix string) ([]map[string]any, string) {
 				return false
 			}
 			c["tabs"] = ready
+		}
+		if name == "ViewSwitch" {
+			options, _ := c["options"].([]any)
+			var ready []any
+			hasDefault := c["defaultValue"] == nil
+			def, _ := c["defaultValue"].(string)
+			for _, entry := range options {
+				opt, _ := entry.(map[string]any)
+				child, _ := opt["child"].(string)
+				if child == "" || !visit(child) {
+					break
+				}
+				if val, _ := opt["value"].(string); !hasDefault && val == def {
+					hasDefault = true
+				}
+				ready = append(ready, entry)
+			}
+			if len(ready) < 2 || !hasDefault {
+				parts = parts[:start]
+				return false
+			}
+			c["options"] = ready
 		}
 		if name == "Card" {
 			child, _ := c["child"].(string)
@@ -228,7 +250,7 @@ func partialRows(tail string) (map[string]any, string) {
 		}
 		name, _ := c["component"].(string)
 		if (key == "rows" && name == "Table") ||
-			(key == "items" && (name == "KeyValue" || name == "Steps" || name == "Timeline")) {
+			(key == "items" && (name == "KeyValue" || name == "Steps" || name == "Timeline" || name == "CompareCard")) {
 			if tok, _ := dec.Token(); tok != json.Delim('[') {
 				break
 			}
