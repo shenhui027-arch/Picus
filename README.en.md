@@ -23,11 +23,11 @@ English | [简体中文](README.md) | [繁體中文](README.zh-TW.md)
 
 Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prometheus, Loki, Tempo, Alertmanager and Grafana you already run, and **automatically weaves hosts, containers, Kubernetes, network devices, databases, middleware and services into one live topology**. When an alert arrives, AI follows the topology and the evidence and produces a **root-cause report with numbered references**. When the evidence is not enough, it says what is missing instead of inventing an answer.
 
-[![Picus end-to-end showcase: Overview, DeepSeek Intelligent UI panels, live What-If slider, interactive VisualCanvas mechanism diagram, frozen report, and Topology](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+[![Picus live Intelligent UI generation & usage: typing a real prompt, streaming DeepSeek Flash panels, ViewSwitch -> CompareCard, dragging What-If sliders, and live-generating an interactive VisualCanvas diagram](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
 
-Why did `order-api` suddenly degrade? Starting from the On-call Overview, Picus streams a complete interactive incident workspace: a hero summary with key KPIs, a semantically colored call topology with bidirectional ECharts cross-highlighting, `ViewSwitch` -> `CompareCard`, a live `What-If` capacity slider, an interactive sandboxed `VisualCanvas` diagram toggling between healthy and saturated states, one-click frozen report export, and live Service Topology.
+Why did `order-api` suddenly degrade? Starting from a blank composer, this recording captures real DeepSeek Flash querying live telemetry, streaming an entire Intelligent UI workspace from scratch, and interacting with it on the spot: switching `ViewSwitch` panes to inspect `CompareCard`, dragging `What-If` capacity sliders for instant metric recalculation, and following up to live-generate an interactive sandboxed `VisualCanvas` diagram and toggle between saturated and healthy states.
 
-[Download the 27-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Recorded in Chinese with DeepSeek Flash using synthetic data.
+[Download the 33-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Live-generated in Chinese with DeepSeek Flash using synthetic data.
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) is available. The assistant draws charts as replies arrive. This release also adds a unified CLI and a native Linux package. See the [changelog](CHANGELOG.md).

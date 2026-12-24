@@ -23,11 +23,11 @@
 
 Picus（啄木鸟）是自托管、纯内网可用的智能运维平台。它接入你已有的 Prometheus、Loki、Tempo、Alertmanager、Grafana，把主机、容器、Kubernetes、网络设备、数据库与中间件、服务**自动连成一张实时拓扑**；告警来了，AI 沿着拓扑和证据一路查下去，给出**带引用号的根因报告**；证据不够时，它直接写出「还缺什么」，而不是编一个答案。
 
-[![Picus 全链路实录：总览、DeepSeek 智能交互面板、实时 What-If 推演、VisualCanvas 机理画布切换与结构化报告导出](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+[![Picus 实时生成并使用 Intelligent UI 实录：从零提问、DeepSeek 流式出图、ViewSwitch 切换对比、拖动 What-If 滑块与现场生成 VisualCanvas 切换正常/阻塞态](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
 
-`order-api` 为什么突然抖动？从值班总览切入 AI 助手，Picus 边回答边流式生成整套交互式故障面板：Hero 摘要与核心 KPI、语义着色调用拓扑与 ECharts 双向联动高亮、`ViewSwitch` 切换对照卡（`CompareCard`）、拖动滑块实时做 `What-If` 容量推演、`VisualCanvas` 沙箱机理画布一键切换正常态/阻塞态，并直接冻结为结构化报告、回看服务拓扑。
+`order-api` 为什么突然抖动？视频从空白对话框开始，展示真实 DeepSeek Flash 边查监控边流式生成整套智能交互界面（Intelligent UI）并当场交互使用的全过程：流式生成 Hero 摘要、核心 KPI、调用拓扑与趋势图；点击 `ViewSwitch` 切换 `CompareCard` 对比入站与数据库指标；实时拖动 `What-If` 滑块推演连接池容量与错误率；随后在同一对话追问现场生成 `VisualCanvas` 交互机理画布并点击切换「阻塞态 / 正常态」。
 
-[下载 27 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话，使用合成数据。
+[下载 33 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话实时生成，使用合成数据。
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已发布。助手会随回答逐步绘制图表，平台新增统一运维命令和 Linux 原生安装包。详见[更新日志](CHANGELOG.md)。
