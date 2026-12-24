@@ -3,12 +3,31 @@ package genui
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-var uiEscapes = strings.NewReplacer("~0", "", "~1", "")
+var (
+	uiEscapes         = strings.NewReplacer("~0", "", "~1", "")
+	uiWhatIfKey       = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+	uiWhatIfExprChars = regexp.MustCompile(`^[0-9a-zA-Z_+\-*/().,\s]+$`)
+	uiWhatIfIdent     = regexp.MustCompile(`[a-zA-Z_][a-zA-Z0-9_]*`)
+	uiWhatIfFuncs     = map[string]bool{
+		"min": true, "max": true, "clamp": true, "abs": true,
+		"round": true, "floor": true, "ceil": true, "pow": true,
+	}
+	uiCanvasForbidden = []string{
+		"http://", "https://", "//",
+		"<script", "<iframe", "<object", "<embed", "<link", "<meta", "<base",
+		"@import", "url(",
+		"fetch(", "xmlhttprequest", "websocket", "eventsource", "navigator.sendbeacon", "import(",
+		"document.cookie", "localstorage", "sessionstorage", "indexeddb",
+		"window.parent", "window.top", "parent.", "top.",
+		"eval(", "function(",
+	}
+)
 
 // Data bindings may be relative to a template row. Renderer-side function
 // calls are not part of show_ui's input or action protocol.
@@ -271,6 +290,141 @@ func (n uiNode) check() error {
 	case "DateTimeInput":
 		if c["enableDate"] == false && c["enableTime"] != true {
 			return fmt.Errorf("%s.enableDate 与 enableTime 不能同时关闭", n.path)
+		}
+	case "ViewSwitch":
+		return n.checkViewSwitch()
+	case "CompareCard":
+		if len(c["items"].([]any)) > 20 {
+			return fmt.Errorf("%s.items 最多 20 项", n.path)
+		}
+	case "ActionBar":
+		if len(c["items"].([]any)) > 6 {
+			return fmt.Errorf("%s.items 最多 6 项", n.path)
+		}
+	case "WhatIf":
+		return n.checkWhatIf()
+	case "VisualCanvas":
+		return n.checkVisualCanvas()
+	}
+	return nil
+}
+
+func (n uiNode) checkViewSwitch() error {
+	c := n.props
+	opts := c["options"].([]any)
+	if len(opts) > 8 {
+		return fmt.Errorf("%s.options 最多 8 个选项", n.path)
+	}
+	values := map[string]bool{}
+	for i, entry := range opts {
+		val := entry.(map[string]any)["value"].(string)
+		if values[val] {
+			return fmt.Errorf("%s.options[%d].value 选项值重复", n.path, i)
+		}
+		values[val] = true
+	}
+	if def, ok := c["defaultValue"].(string); ok && !values[def] {
+		return fmt.Errorf("%s.defaultValue 必须是 options 中存在的 value", n.path)
+	}
+	return nil
+}
+
+func (n uiNode) checkWhatIf() error {
+	c := n.props
+	controls := c["controls"].([]any)
+	if len(controls) > 6 {
+		return fmt.Errorf("%s.controls 最多 6 项", n.path)
+	}
+	keys := map[string]bool{}
+	for i, entry := range controls {
+		ctrl := entry.(map[string]any)
+		key := ctrl["key"].(string)
+		if !uiWhatIfKey.MatchString(key) {
+			return fmt.Errorf("%s.controls[%d].key 必须为合法标识符（1–32 字符）", n.path, i)
+		}
+		if keys[key] {
+			return fmt.Errorf("%s.controls[%d].key 变量名重复", n.path, i)
+		}
+		keys[key] = true
+		minVal := ctrl["min"].(float64)
+		maxVal := ctrl["max"].(float64)
+		val := ctrl["value"].(float64)
+		if maxVal <= minVal {
+			return fmt.Errorf("%s.controls[%d].max 必须大于 min", n.path, i)
+		}
+		if val < minVal || val > maxVal {
+			return fmt.Errorf("%s.controls[%d].value 超出 min 和 max 的范围", n.path, i)
+		}
+	}
+	metrics := c["metrics"].([]any)
+	if len(metrics) > 6 {
+		return fmt.Errorf("%s.metrics 最多 6 项", n.path)
+	}
+	for i, entry := range metrics {
+		expr := entry.(map[string]any)["expr"].(string)
+		if err := checkWhatIfExpr(fmt.Sprintf("%s.metrics[%d].expr", n.path, i), expr, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkWhatIfExpr(path, expr string, keys map[string]bool) error {
+	if len(expr) > 256 {
+		return fmt.Errorf("%s 长度不能超过 256 字节", path)
+	}
+	if !uiWhatIfExprChars.MatchString(expr) {
+		return fmt.Errorf("%s 包含不支持的字符", path)
+	}
+	depth := 0
+	for _, ch := range expr {
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("%s 括号不匹配", path)
+			}
+		}
+	}
+	if depth != 0 {
+		return fmt.Errorf("%s 括号不匹配", path)
+	}
+	for _, ident := range uiWhatIfIdent.FindAllString(expr, -1) {
+		if !keys[ident] && !uiWhatIfFuncs[ident] {
+			return fmt.Errorf("%s 包含未声明的变量或函数 %q", path, ident)
+		}
+	}
+	return nil
+}
+
+func (n uiNode) checkVisualCanvas() error {
+	c := n.props
+	if h, ok := c["height"].(float64); ok && h < 120 {
+		return fmt.Errorf("%s.height 只能是 120–640 的整数", n.path)
+	}
+	limits := []struct {
+		key string
+		max int
+	}{
+		{"html", 12000},
+		{"css", 6000},
+		{"script", 6000},
+	}
+	for _, field := range limits {
+		raw, ok := c[field.key].(string)
+		if !ok {
+			continue
+		}
+		if len(raw) > field.max {
+			return fmt.Errorf("%s.%s 长度超过上限 %d 字节", n.path, field.key, field.max)
+		}
+		lower := strings.ToLower(raw)
+		for _, bad := range uiCanvasForbidden {
+			if strings.Contains(lower, bad) {
+				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
+			}
 		}
 	}
 	return nil
