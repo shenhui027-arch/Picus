@@ -105,7 +105,7 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
   const { t: ui } = useTranslation('ui');
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
-  const [selected, setSelected] = useState<Scope[]>([]);
+  const [selected, setSelected] = useState<Scope[]>([...scopes]);
   const [expires, setExpires] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -117,7 +117,7 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
     setSecret('');
     if (next) {
       setName('');
-      setSelected([]);
+      setSelected([...scopes]);
       setExpires(localDateInput(Date.now() + 30 * day));
       setError(null);
     }
@@ -176,7 +176,7 @@ function CreateTokenDialog({ onCreated }: { onCreated: () => void }) {
             <FormError message={error?.message} />
             <DialogFooter>
               <DialogClose asChild><Button disabled={pending}>{ui('dialog.cancel')}</Button></DialogClose>
-              <Button type="submit" variant="primary" disabled={pending || !name.trim() || !expires}>{pending && <Spinner />}{t('create')}</Button>
+              <Button type="submit" variant="primary" disabled={pending || !name.trim() || !expires || selected.length === 0}>{pending && <Spinner />}{t('create')}</Button>
             </DialogFooter>
           </form>
         )}
