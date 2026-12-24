@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
@@ -78,4 +79,80 @@ it('selects nodes and edges together in the frozen version and preserves origina
   expect(store.items('p')[0].slice?.rows).toEqual([1, 2]);
   selection().onSelect?.(null, selection().selections!.map(s => s.ref));
   expect(store.items('p')).toEqual([]);
+});
+
+it('renders frozen VisualCanvas via isolated sandbox iframe interactively and degrades to summary in static mode', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: {}, reports: {}, investigate: {} } } });
+  const canvasBlock: ResolvedBlock = {
+    type: 'table', key: 'ui-41-0', title: 'Circuit Breaker', width: 'full', state: 'ok',
+    refs: ['display:ui-41-0'],
+    data: {
+      columns: ['field', 'value'].map((label, i) => ({ key: 'c' + (i + 1), label })),
+      rows: [
+        { c1: 'title', c2: 'Circuit Breaker' },
+        { c1: 'subtitle', c2: 'Half-open probe' },
+        { c1: 'caption', c2: 'Illustrative state machine' },
+      ],
+      figure: {
+        component: 'VisualCanvas',
+        title: 'Circuit Breaker',
+        subtitle: 'Half-open probe',
+        caption: 'Illustrative state machine',
+        height: 280,
+        html: '<svg viewBox="0 0 120 40"><rect class="svg-box c-blue" width="120" height="40"/></svg>',
+      },
+    },
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, gcTime: 0 } } });
+  const renderBlock = (block: ResolvedBlock, staticMode: boolean) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}><QueryClientProvider client={client}><MemoryRouter><TooltipProvider>
+      <ChartSelectionProvider scope="reports" limit={32} renderControls={() => null}>
+        <PageRenderContext.Provider value={{
+          sources: new Map([[block.refs![0], { kind: 'show_ui' }]]),
+          exportMeta: { reportId: origin.id, version: origin.version }, timezone: 'UTC',
+        }}>
+          <PageBlockCard block={block} staticMode={staticMode} />
+        </PageRenderContext.Provider>
+      </ChartSelectionProvider>
+    </TooltipProvider></MemoryRouter></QueryClientProvider></I18nextProvider>,
+  );
+
+  const interactive = renderBlock(canvasBlock, false);
+  expect(interactive).toContain('<iframe');
+  expect(interactive).toContain('sandbox="allow-scripts"');
+  expect(interactive).not.toContain('allow-same-origin');
+  expect(interactive).toContain('src="/canvas-sandbox.html"');
+  expect(interactive).toContain('Half-open probe');
+  expect(interactive).toContain('Illustrative state machine');
+  expect(interactive).toContain('chart.showTable');
+
+  const staticHtml = renderBlock(canvasBlock, true);
+  expect(staticHtml).not.toContain('<iframe');
+  expect(staticHtml).not.toContain('<script');
+  expect(staticHtml).toContain('Circuit Breaker');
+  expect(staticHtml).toContain('Half-open probe');
+  expect(staticHtml).toContain('Illustrative state machine');
+
+  // Table-only frozen figures (WhatIf / CompareCard) and exported canvas summaries render cleanly without unavailable warning.
+  const whatIfBlock: ResolvedBlock = {
+    type: 'table', key: 'ui-41-1', title: 'Capacity Sim', width: 'full', state: 'ok',
+    refs: ['display:ui-41-1'],
+    data: {
+      columns: ['item', 'kind', 'value', 'detail'].map((label, i) => ({ key: 'c' + (i + 1), label })),
+      rows: [{ c1: 'Replicas', c2: 'input', c3: 4, c4: 'key=replicas · range=1–16' }],
+      figure: { component: 'WhatIf' },
+    },
+  };
+  const whatIfHtml = renderBlock(whatIfBlock, false);
+  expect(whatIfHtml).toContain('Replicas');
+  expect(whatIfHtml).not.toContain('a2ui.ops.unavailable');
+
+  const exportedCanvasBlock: ResolvedBlock = {
+    ...canvasBlock,
+    data: { ...(canvasBlock.data as Record<string, unknown>), figure: { component: 'VisualCanvas' } },
+  };
+  const exportedCanvasHtml = renderBlock(exportedCanvasBlock, true);
+  expect(exportedCanvasHtml).toContain('Illustrative state machine');
+  expect(exportedCanvasHtml).not.toContain('a2ui.ops.unavailable');
 });

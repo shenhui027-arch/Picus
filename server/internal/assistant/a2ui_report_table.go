@@ -81,6 +81,16 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 		if len(rows) == 0 {
 			return nil, nil, nil
 		}
+	case "WhatIf":
+		labels, rows = whatIfTable(c)
+		if len(rows) == 0 {
+			return nil, nil, nil
+		}
+	case "VisualCanvas":
+		labels, rows = visualCanvasTable(c, figure)
+		if len(rows) == 0 {
+			return nil, nil, nil
+		}
 	default:
 		switch c["component"] {
 		case "Timeline":
@@ -169,6 +179,35 @@ func compareCardTable(c map[string]any) ([]string, [][]any) {
 		rows = append(rows, row)
 	}
 	return labels, rows
+}
+
+func visualCanvasTable(c, figure map[string]any) ([]string, [][]any) {
+	title := strings.TrimSpace(stringField(c["title"]))
+	html, _ := c["html"].(string)
+	if title == "" || strings.TrimSpace(html) == "" {
+		return nil, nil
+	}
+	figure["title"] = title
+	figure["html"] = html
+	rows := [][]any{{"title", title}}
+	if subtitle := strings.TrimSpace(stringField(c["subtitle"])); subtitle != "" {
+		figure["subtitle"] = subtitle
+		rows = append(rows, []any{"subtitle", subtitle})
+	}
+	if caption := strings.TrimSpace(stringField(c["caption"])); caption != "" {
+		figure["caption"] = caption
+		rows = append(rows, []any{"caption", caption})
+	}
+	if css, ok := c["css"].(string); ok && strings.TrimSpace(css) != "" {
+		figure["css"] = css
+	}
+	if script, ok := c["script"].(string); ok && strings.TrimSpace(script) != "" {
+		figure["script"] = script
+	}
+	if height, ok := c["height"].(float64); ok && isFiniteNumber(height) && height >= 120 && height <= 640 && height == math.Trunc(height) {
+		figure["height"] = int(height)
+	}
+	return []string{"field", "value"}, rows
 }
 
 func compareCardCell(value any, unit string) any {

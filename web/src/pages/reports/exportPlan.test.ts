@@ -130,3 +130,33 @@ it('rejects unsupported semantics instead of relabelling other visuals as an edi
       .toContainEqual({ blockKey: block.key, format: 'pptx', issue: 'interactive', handling: 'static' });
   }
 });
+
+it('classifies frozen VisualCanvas as interactive-to-table and keeps WhatIf/CompareCard free of unsupported warnings', () => {
+  const blocks: ResolvedBlock[] = [
+    {
+      ...block, key: 'canvas', type: 'table', data: {
+        columns: [{ key: 'c1', label: 'field' }, { key: 'c2', label: 'value' }],
+        rows: [{ c1: 'title', c2: 'State Machine' }],
+        figure: { component: 'VisualCanvas' },
+      },
+    },
+    {
+      ...block, key: 'whatif', type: 'table', data: {
+        columns: [{ key: 'c1', label: 'item' }, { key: 'c2', label: 'kind' }, { key: 'c3', label: 'value' }, { key: 'c4', label: 'detail' }],
+        rows: [{ c1: 'Replicas', c2: 'input', c3: 4, c4: 'key=replicas · range=1–16' }],
+        figure: { component: 'WhatIf' },
+      },
+    },
+    {
+      ...block, key: 'cmp', type: 'table', data: {
+        columns: [{ key: 'c1', label: 'metric' }, { key: 'c2', label: 'Before' }, { key: 'c3', label: 'After' }],
+        rows: [{ c1: 'P99', c2: '120 ms', c3: '340 ms' }],
+        figure: { component: 'CompareCard' },
+      },
+    },
+  ];
+  const plan = exportPlan({ ...report, snapshot: { ...report.snapshot, blocks } }, 'docx');
+  expect(plan.issues).toEqual([
+    { blockKey: 'canvas', format: 'docx', issue: 'interactive', handling: 'table' },
+  ]);
+});

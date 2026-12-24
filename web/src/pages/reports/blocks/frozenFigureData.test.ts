@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { readFrozenFigure } from './frozenFigureData';
+import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure } from './frozenFigureData';
 
 const columns = (...names: string[]) => names.map((label, i) => ({ key: 'c' + (i + 1), label }));
 
@@ -30,4 +30,38 @@ it('keeps an operation tied to the complete column projection and rejects hidden
   Object.assign(data.figure.operation.items[0], { secret: 'hidden' });
   expect(readFrozenFigure(data)).toBeUndefined();
   expect(readFrozenFigure({ columns: data.columns, rows: data.rows })).toBeUndefined();
+});
+
+it('restores frozen VisualCanvas only when summary rows match and the canvas spec is safe', () => {
+  const data = {
+    columns: columns('field', 'value'),
+    rows: [
+      { c1: 'title', c2: '熔断状态机' },
+      { c1: 'subtitle', c2: '半开探测' },
+      { c1: 'caption', c2: '示意说明' },
+    ],
+    figure: {
+      component: 'VisualCanvas',
+      title: '熔断状态机',
+      subtitle: '半开探测',
+      caption: '示意说明',
+      height: 280,
+      html: '<svg viewBox="0 0 100 40"><rect class="svg-box c-blue" width="100" height="40"/></svg>',
+      css: '.svg-box { stroke-width: 2; }',
+      script: 'document.querySelector("rect")?.setAttribute("data-ok","1");',
+    },
+  };
+  expect(readFrozenFigure(data)).toEqual(data.figure);
+  expect(readFrozenFigure({ ...data, rows: data.rows.slice(0, 1) })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, rows: [{ c1: 'title', c2: '篡改标题' }, ...data.rows.slice(1)] })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, figure: { ...data.figure, html: '<script>alert(1)</script>' } })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, figure: { ...data.figure, css: 'body{background:url(https://evil.example)}' } })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, figure: { ...data.figure, script: 'fetch("/api")' } })).toBeUndefined();
+  expect(readFrozenFigure({ ...data, figure: { component: 'VisualCanvas' } })).toBeUndefined();
+
+  expect(isExportedCanvasSummary({ component: 'VisualCanvas' })).toBe(true);
+  expect(isExportedCanvasSummary(data.figure)).toBe(false);
+  expect(isTableOnlyFrozenFigure({ component: 'CompareCard' })).toBe(true);
+  expect(isTableOnlyFrozenFigure({ component: 'WhatIf' })).toBe(true);
+  expect(isTableOnlyFrozenFigure(data.figure)).toBe(false);
 });
