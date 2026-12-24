@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -82,15 +83,93 @@ type Module struct {
 	cache     *cache
 	summaries *summaryCache
 	health    clusterHealth
+	bg        *bgTracker
+}
+
+var _ httpapi.Stopper = (*Module)(nil)
+
+type bgTracker struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	stopped bool
+	wg      sync.WaitGroup
+}
+
+func newBGTracker() *bgTracker {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &bgTracker{ctx: ctx, cancel: cancel}
+}
+
+func (b *bgTracker) start(timeout time.Duration, fn func(context.Context)) bool {
+	if b == nil {
+		go func() {
+			runCtx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			fn(runCtx)
+		}()
+		return true
+	}
+	b.mu.Lock()
+	if b.stopped {
+		b.mu.Unlock()
+		return false
+	}
+	if b.ctx == nil {
+		b.ctx, b.cancel = context.WithCancel(context.Background())
+	}
+	parent := b.ctx
+	b.wg.Add(1)
+	b.mu.Unlock()
+	go func() {
+		defer b.wg.Done()
+		runCtx, cancel := context.WithTimeout(parent, timeout)
+		defer cancel()
+		fn(runCtx)
+	}()
+	return true
+}
+
+func (b *bgTracker) stop(ctx context.Context) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.stopped = true
+	cancel := b.cancel
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	done := make(chan struct{})
+	go func() {
+		b.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, devicesModule Devices, log *slog.Logger) *Module {
-	m := &Module{store: &store{pool: pool}, box: box, devices: devicesModule, log: log}
+	bg := newBGTracker()
+	m := &Module{store: &store{pool: pool}, box: box, devices: devicesModule, log: log, bg: bg}
 	m.clients = newClients(m)
 	m.cache = newCache()
-	m.summaries = &summaryCache{entries: map[int64]*summaryEntry{}, wait: summaryWait}
+	m.cache.bg = bg
+	m.summaries = &summaryCache{entries: map[int64]*summaryEntry{}, wait: summaryWait, bg: bg}
 	m.health.entries = make(map[int64]healthSnapshot)
 	return m
+}
+
+// Stop cancels in-flight background cache, summary and health persistence goroutines
+// and waits for them to finish before ctx expires.
+func (m *Module) Stop(ctx context.Context) {
+	if m == nil || m.bg == nil {
+		return
+	}
+	m.bg.stop(ctx)
 }
 
 func (m *Module) Register(r *httpapi.Router) {

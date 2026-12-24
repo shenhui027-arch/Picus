@@ -88,6 +88,7 @@ type Method = func(ctx context.Context, params json.RawMessage) (any, error)
 type Agent struct {
 	Server     string // http(s) address of the platform
 	Insecure   bool   // accept a plain http:// Server (lab on a trusted network only)
+	CAFile     string // optional PEM CA bundle for verifying the platform's private TLS CA
 	Credential string
 	Version    string
 	Log        *slog.Logger
@@ -147,6 +148,7 @@ type Agent struct {
 	connectionsStamped bool
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
+	httpClient  *http.Client
 
 	HeartbeatInterval time.Duration // default edgeproto.HeartbeatInterval
 	FactsInterval     time.Duration // default edgeproto.FactsInterval
@@ -282,7 +284,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.Log.Warn("clearing skill tool temporary files failed", "error", err)
 		}
 	}
-	wsURL, err := tunnelURL(a.Server, a.Insecure)
+	wsURL, err := a.prepareConnection()
 	if err != nil {
 		return err
 	}
@@ -425,11 +427,7 @@ func tunnelURL(server string, insecure bool) (string, error) {
 
 // session runs one tunnel until it breaks or ctx ends.
 func (a *Agent) session(ctx context.Context, wsURL string) error {
-	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-	conn, resp, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + a.Credential}},
-	})
-	cancel()
+	conn, resp, err := a.dialTunnel(ctx, wsURL)
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			if resp.Header.Get(edgeproto.RevokedHeader) == "1" {

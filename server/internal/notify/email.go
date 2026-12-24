@@ -12,12 +12,15 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/smtp"
 	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"picus/internal/httpapi"
 )
 
 type emailSettings struct {
@@ -140,8 +143,13 @@ func sendEmail(ctx context.Context, e emailSettings, password, to string, m mail
 		return fail("send", "无法结束 MIME 消息", err)
 	}
 
+	if addr, parseErr := netip.ParseAddr(strings.Trim(e.Host, "[]")); parseErr == nil {
+		if checkErr := httpapi.CheckDialAddr(net.IP(addr.AsSlice())); checkErr != nil {
+			return fail("connect", "SMTP 服务器地址不被允许", checkErr)
+		}
+	}
 	deadline, _ := ctx.Deadline()
-	dialer := net.Dialer{Timeout: 15 * time.Second, Deadline: deadline}
+	dialer := net.Dialer{Timeout: 15 * time.Second, Deadline: deadline, Control: httpapi.SafeDialControl}
 	target := net.JoinHostPort(e.Host, strconv.Itoa(e.Port))
 	tlsConfig := &tls.Config{ServerName: e.Host, InsecureSkipVerify: e.SkipVerify}
 	var conn net.Conn
@@ -154,6 +162,9 @@ func sendEmail(ctx context.Context, e emailSettings, password, to string, m mail
 		conn, err = dialer.DialContext(ctx, "tcp", target)
 	}
 	if err != nil {
+		if errors.Is(err, httpapi.ErrBlockedDial) {
+			return fail("connect", "SMTP 服务器地址不被允许", err)
+		}
 		var networkErr *net.OpError
 		if e.Security == "tls" && (!errors.As(err, &networkErr) || networkErr.Op != "dial") {
 			return fail("tls", "无法建立 TLS 连接", err)

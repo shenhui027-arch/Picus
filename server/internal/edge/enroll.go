@@ -3,6 +3,8 @@ package edge
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,13 +12,66 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"picus/internal/edgeproto"
 )
 
 const enrollTimeout = 15 * time.Second
+
+// PlatformHTTPClient builds a dedicated HTTP client for communicating with the Picus platform.
+// Redirects are refused so enrollment tokens and credentials can never be forwarded elsewhere,
+// and caFile (when non-empty) configures a custom PEM root CA pool for air-gap TLS deployments.
+func PlatformHTTPClient(caFile string) (*http.Client, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile != "" {
+		pemData, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("读取平台 CA 证书文件失败（%s）：%w", caFile, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemData) {
+			return nil, fmt.Errorf("平台 CA 证书文件 %q 中没有有效的 PEM 证书", caFile)
+		}
+		tlsConfig.RootCAs = pool
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
+}
+
+func (a *Agent) prepareConnection() (string, error) {
+	wsURL, err := tunnelURL(a.Server, a.Insecure)
+	if err != nil {
+		return "", err
+	}
+	if a.httpClient == nil {
+		client, err := PlatformHTTPClient(a.CAFile)
+		if err != nil {
+			return "", err
+		}
+		a.httpClient = client
+	}
+	return wsURL, nil
+}
+
+func (a *Agent) dialTunnel(ctx context.Context, wsURL string) (*websocket.Conn, *http.Response, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	return websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+		HTTPClient: a.httpClient,
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + a.Credential}},
+	})
+}
 
 // NormalizeServer validates a platform address and strips a trailing slash. https:// is always
 // accepted; http:// only with allowInsecure, because the credential travels in a request header.
@@ -34,7 +89,17 @@ func NormalizeServer(server string, allowInsecure bool) (string, error) {
 
 // Enroll spends a one-time token and returns the Edge's credential. The caller stores it.
 func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts, allowInsecure bool) (Credential, error) {
+	return EnrollWithCA(ctx, server, token, facts, allowInsecure, "")
+}
+
+// EnrollWithCA spends a one-time token using a dedicated HTTP client that refuses redirects
+// and optionally verifies the platform server against the PEM CA bundle at caFile.
+func EnrollWithCA(ctx context.Context, server, token string, facts edgeproto.HostFacts, allowInsecure bool, caFile string) (Credential, error) {
 	server, err := NormalizeServer(server, allowInsecure)
+	if err != nil {
+		return Credential{}, err
+	}
+	client, err := PlatformHTTPClient(caFile)
 	if err != nil {
 		return Credential{}, err
 	}
@@ -53,7 +118,7 @@ func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts
 		return Credential{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -63,6 +128,9 @@ func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return Credential{}, fmt.Errorf("注册请求被重定向（HTTP %d），已拒绝跟随", resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusCreated {
 		var e struct {
 			Error string `json:"error"`

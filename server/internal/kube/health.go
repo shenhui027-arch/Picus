@@ -97,7 +97,7 @@ func (m *Module) recordHealth(ctx context.Context, r row, started time.Time, res
 		if manual {
 			persist(ctx)
 		} else {
-			go persist(context.WithoutCancel(ctx))
+			m.bg.start(testTimeout, persist)
 		}
 	}
 	return r

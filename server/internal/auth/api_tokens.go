@@ -67,6 +67,9 @@ func (s *Service) CreateAPIToken(ctx context.Context, actor User, name string, s
 	if !expiresAt.After(now) || expiresAt.After(now.Add(apiTokenMaxLifetime)) {
 		return APIToken{}, "", ErrInvalidAPITokenExpiry
 	}
+	if len(scopes) == 0 {
+		return APIToken{}, "", ErrInvalidAPITokenScope
+	}
 	for i, scope := range scopes {
 		switch scope {
 		case ScopeIncidents, ScopeReports, ScopeTopology, ScopeTelemetry:
@@ -75,9 +78,6 @@ func (s *Service) CreateAPIToken(ctx context.Context, actor User, name string, s
 			}
 		}
 		return APIToken{}, "", ErrInvalidAPITokenScope
-	}
-	if scopes == nil {
-		scopes = []string{}
 	}
 	salt, err := randomToken(apiTokenSaltBytes)
 	if err != nil {
@@ -118,6 +118,26 @@ func (s *Service) RevokeAPIToken(ctx context.Context, actor User, id int64) erro
 	})
 }
 
+// RevokeAPITokensOf revokes every active read-only API token created by username inside tx
+// and audits each revocation. It is idempotent if called from both disable and admin-revocation hooks.
+func RevokeAPITokensOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx, `UPDATE readonly_api_tokens SET revoked_at = now()
+		WHERE created_by = $1 AND revoked_at IS NULL RETURNING id`, username)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := AuditIn(ctx, tx, actor, "api_token.revoke", fmt.Sprintf("api_token:%d", id)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UseAPIToken checks the salted hash and scope, then updates last_used_at at most once per minute
 // so hot read-only tokens do not write a tuple on every request.
 func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, error) {
@@ -149,7 +169,7 @@ func (s *Service) UseAPIToken(ctx context.Context, token, scope string) (User, e
 	if subtle.ConstantTimeCompare(hash, hashToken(token)) != 1 {
 		return User{}, ErrInvalidAPIToken
 	}
-	if len(scopes) > 0 && !slices.Contains(scopes, scope) {
+	if len(scopes) == 0 || !slices.Contains(scopes, scope) {
 		return User{}, ErrAPITokenScope
 	}
 	if needsTouch {

@@ -492,10 +492,8 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	mcpModule.SetStatsLocation(siteZone)
 	mcpModule.UseApprovals(p.actions)
 	p.actions.UseMCP(mcpModule)
-	p.auth.OnUserDisabled(mcp.RevokeTokensOf)
-	p.auth.OnUserDisabled(actions.WithdrawRequestsOf)
-	p.auth.OnAdminRevoked(workflows.DisableEnabledBy)
-	p.auth.OnUserDisabled(imbot.DisableBindingsOf)
+	p.auth.OnUserDisabled(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, actions.WithdrawRequestsOf, imbot.DisableBindingsOf)
+	p.auth.OnAdminRevoked(auth.RevokeAPITokensOf, mcp.RevokeTokensOf, workflows.DisableEnabledBy)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own

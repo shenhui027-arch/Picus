@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"picus/internal/edgeproto"
+	"picus/internal/httpapi"
 )
 
 // errWrite is what readOnly answers anything but a GET with. It never happens: it is the proof
@@ -311,7 +313,21 @@ func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 			return nil, err
 		}
 		// An address nobody answers fails in dialTimeout, not after the whole requestTimeout.
-		cfg.Dial = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+		// SafeDialControl blocks link-local, unspecified and cloud metadata endpoints at socket creation,
+		// and a no-op Proxy function prevents client-go from falling back to HTTP_PROXY/HTTPS_PROXY
+		// (client-go treats a nil rest.Config.Proxy as http.ProxyFromEnvironment).
+		dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second, Control: httpapi.SafeDialControl}
+		cfg.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if h, _, splitErr := net.SplitHostPort(address); splitErr == nil {
+				if addr, parseErr := netip.ParseAddr(h); parseErr == nil {
+					if checkErr := httpapi.CheckDialAddr(net.IP(addr.AsSlice())); checkErr != nil {
+						return nil, checkErr
+					}
+				}
+			}
+			return dialer.DialContext(ctx, network, address)
+		}
+		cfg.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 		cfg.BearerToken = creds.Token
 		cfg.TLSClientConfig = rest.TLSClientConfig{
 			Insecure: creds.Insecure,
@@ -464,7 +480,7 @@ func reasonOf(err error, resource string) *Reason {
 		return newReason("not_kubernetes", map[string]any{"status": http.StatusOK})
 	}
 
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, httpapi.ErrBlockedDial) {
 		return newReason("unreachable", detail)
 	}
 	// url.Error itself is a net.Error; only what it wraps tells a network failure.

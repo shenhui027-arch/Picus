@@ -205,6 +205,7 @@ func run(args []string) int {
 	server := fs.String("server", os.Getenv("PICUS_EDGE_SERVER"), "平台地址，如 https://picus.example.com（环境变量 PICUS_EDGE_SERVER）")
 	token := fs.String("token", os.Getenv("PICUS_EDGE_TOKEN"), "一次性注册令牌（环境变量 PICUS_EDGE_TOKEN）")
 	stateDir := fs.String("state-dir", envOr("PICUS_EDGE_STATE_DIR", "/var/lib/picus-edge"), "保存凭据的目录（环境变量 PICUS_EDGE_STATE_DIR）")
+	caFile := fs.String("ca-file", os.Getenv("PICUS_EDGE_CA_FILE"), "校验平台服务器 TLS 证书的私有 CA 文件（PEM），供内网/离线自签 CA 部署使用；为空时使用系统根证书（环境变量 PICUS_EDGE_CA_FILE）")
 	insecure := fs.Bool("insecure", os.Getenv("PICUS_EDGE_INSECURE") == "true", "允许明文 http:// 平台地址，凭据会明文传输，仅限可信内网（环境变量 PICUS_EDGE_INSECURE=true）")
 	allowActions := fs.Bool("allow-actions", os.Getenv("PICUS_EDGE_ALLOW_ACTIONS") == "true", "允许执行平台上经人审批的动作（只限内置目录里的动作，不接受任意命令）；默认不允许，只做只读采集（环境变量 PICUS_EDGE_ALLOW_ACTIONS=true）")
 	units := fs.String("action-units", os.Getenv("PICUS_EDGE_ACTION_UNITS"), "允许重启的服务单元，逗号分隔，可在结尾用 * 通配；默认空（环境变量 PICUS_EDGE_ACTION_UNITS）")
@@ -243,33 +244,14 @@ func run(args []string) int {
 		return exitUsage
 	}
 	*token = strings.TrimSpace(*token)
-	if !ok1 || !ok2 {
-		fmt.Fprintln(os.Stderr, "PICUS_EDGE_TERMINAL_MAX_FILE_MB 和 PICUS_EDGE_TERMINAL_MAX_WINDOW_MB 必须是整数")
-		return exitUsage
-	}
-	if *maxFileMB <= 0 || *maxFileMB > maxMB || *maxWindowMB <= 0 || *maxWindowMB > maxMB {
-		fmt.Fprintf(os.Stderr, "--terminal-max-file-mb 和 --terminal-max-window-mb 必须在 1 到 %d 之间\n", maxMB)
-		return exitUsage
-	}
-	if *containerSocket != "" && (!*collectContainers || !filepath.IsAbs(*containerSocket)) {
-		fmt.Fprintln(os.Stderr, "--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
+	*caFile = strings.TrimSpace(*caFile)
+	if err := validateCommonFlags(*caFile, ok1, ok2, ok3, *maxFileMB, *maxWindowMB, *backupMax, *collectContainers, *containerSocket, *changeHelper, *actionHelper); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
 	skillTools, err := skillFlags.config()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		return exitUsage
-	}
-	if !ok3 || *backupMax < 0 || *backupMax > 65536 {
-		fmt.Fprintln(os.Stderr, "--action-backup-max-mb 必须是 0 到 65536 之间的整数，0 使用默认值 512")
-		return exitUsage
-	}
-	if *changeHelper != "" && !filepath.IsAbs(*changeHelper) {
-		fmt.Fprintln(os.Stderr, "--change-helper 必须是绝对路径")
-		return exitUsage
-	}
-	if *actionHelper != "" && !filepath.IsAbs(*actionHelper) {
-		fmt.Fprintln(os.Stderr, "--action-helper 必须是绝对路径")
 		return exitUsage
 	}
 	var scope actioncatalog.Scope
@@ -383,14 +365,14 @@ func run(args []string) int {
 			return exitFailure
 		}
 		if *server == "" || *token == "" {
-			fmt.Fprintln(os.Stderr, "用法：picus-edge enroll --server <平台地址> --token <一次性令牌> [--state-dir <目录>] [--insecure]")
+			fmt.Fprintln(os.Stderr, "用法：picus-edge enroll --server <平台地址> --token <一次性令牌> [--state-dir <目录>] [--ca-file <CA 文件>] [--insecure]")
 			return exitUsage
 		}
 		if _, err := edge.NormalizeServer(*server, *insecure); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
-		if _, err := enroll(ctx, log, *server, *token, *stateDir, *insecure); err != nil {
+		if _, err := enroll(ctx, log, *server, *token, *stateDir, *insecure, *caFile); err != nil {
 			log.Error("注册失败", "error", err)
 			return exitFailure
 		}
@@ -413,7 +395,7 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
-		if cred, err = enroll(ctx, log, *server, *token, *stateDir, *insecure); err != nil {
+		if cred, err = enroll(ctx, log, *server, *token, *stateDir, *insecure, *caFile); err != nil {
 			log.Error("注册失败", "error", err)
 			return exitFailure
 		}
@@ -424,11 +406,11 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, CAFile: *caFile, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
 		Containers: containers, RestartHelper: *actionHelper, RestartHelperCheckFailure: restartHelperCheckFailure,
 		ChangeHelper: *changeHelper, ChangeHelperCheckFailure: changeHelperCheckFailure, StateDir: *stateDir,
 		SkillTools: skillTools, Managed: managed}
-	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
+	log.Info("picus-edge starting", "version", version, "server", cred.Server, "ca_file", *caFile, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
 		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes,
@@ -511,13 +493,41 @@ func exitCode(err error) int {
 	}
 }
 
+// validateCommonFlags checks CLI flag ranges, paths and optional CA file before starting.
+func validateCommonFlags(caFile string, ok1, ok2, ok3 bool, maxFileMB, maxWindowMB, backupMax int64, collectContainers bool, containerSocket, changeHelper, actionHelper string) error {
+	if caFile != "" {
+		if _, err := edge.PlatformHTTPClient(caFile); err != nil {
+			return err
+		}
+	}
+	if !ok1 || !ok2 {
+		return errors.New("PICUS_EDGE_TERMINAL_MAX_FILE_MB 和 PICUS_EDGE_TERMINAL_MAX_WINDOW_MB 必须是整数")
+	}
+	if maxFileMB <= 0 || maxFileMB > maxMB || maxWindowMB <= 0 || maxWindowMB > maxMB {
+		return fmt.Errorf("--terminal-max-file-mb 和 --terminal-max-window-mb 必须在 1 到 %d 之间", maxMB)
+	}
+	if containerSocket != "" && (!collectContainers || !filepath.IsAbs(containerSocket)) {
+		return errors.New("--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
+	}
+	if !ok3 || backupMax < 0 || backupMax > 65536 {
+		return errors.New("--action-backup-max-mb 必须是 0 到 65536 之间的整数，0 使用默认值 512")
+	}
+	if changeHelper != "" && !filepath.IsAbs(changeHelper) {
+		return errors.New("--change-helper 必须是绝对路径")
+	}
+	if actionHelper != "" && !filepath.IsAbs(actionHelper) {
+		return errors.New("--action-helper 必须是绝对路径")
+	}
+	return nil
+}
+
 // enroll collects facts, spends the token and stores the credential.
-func enroll(ctx context.Context, log *slog.Logger, server, token, stateDir string, insecure bool) (edge.Credential, error) {
+func enroll(ctx context.Context, log *slog.Logger, server, token, stateDir string, insecure bool, caFile string) (edge.Credential, error) {
 	facts, err := edge.CollectFacts(ctx)
 	if err != nil {
 		return edge.Credential{}, err
 	}
-	cred, err := edge.Enroll(ctx, server, token, facts, insecure)
+	cred, err := edge.EnrollWithCA(ctx, server, token, facts, insecure, caFile)
 	if err != nil {
 		return edge.Credential{}, err
 	}

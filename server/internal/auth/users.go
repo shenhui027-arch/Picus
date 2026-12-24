@@ -38,10 +38,10 @@ type UserChange struct {
 	Disabled    *bool
 }
 
-// OnUserDisabled registers a hook that runs inside the transaction that disables the account,
-// so other modules can withdraw what that user holds. Register at startup, before serving.
-func (s *Service) OnUserDisabled(hook func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
-	s.onDisable = append(s.onDisable, hook)
+// OnUserDisabled registers one or more hooks that run inside the transaction that disables the
+// account, so other modules can withdraw what that user holds. Register at startup, before serving.
+func (s *Service) OnUserDisabled(hooks ...func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
+	s.onDisable = append(s.onDisable, hooks...)
 }
 
 // OnPasswordReset registers a hook that runs in the reset transaction after sessions are deleted.
@@ -50,10 +50,10 @@ func (s *Service) OnPasswordReset(hook func(ctx context.Context, tx pgx.Tx, acto
 	s.onPasswordReset = append(s.onPasswordReset, hook)
 }
 
-// OnAdminRevoked registers a hook inside the transaction that demotes or disables an active
-// administrator. Register at startup, before serving.
-func (s *Service) OnAdminRevoked(hook func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
-	s.onAdminRevoked = append(s.onAdminRevoked, hook)
+// OnAdminRevoked registers one or more hooks inside the transaction that demotes or disables an
+// active administrator. Register at startup, before serving.
+func (s *Service) OnAdminRevoked(hooks ...func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
+	s.onAdminRevoked = append(s.onAdminRevoked, hooks...)
 }
 
 const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.must_change_password, u.disabled, u.created_at,
@@ -218,6 +218,9 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 			return UserRow{}, fmt.Errorf("end sessions: %w", err)
 		}
+		if err := RevokeAPITokensOf(ctx, tx, actor.Username, target.Username); err != nil {
+			return UserRow{}, err
+		}
 		for _, hook := range s.onDisable {
 			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
 				return UserRow{}, err
@@ -225,6 +228,9 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 		}
 	}
 	if wasActiveAdmin && (next.Role != "admin" || next.Disabled) {
+		if err := RevokeAPITokensOf(ctx, tx, actor.Username, target.Username); err != nil {
+			return UserRow{}, err
+		}
 		for _, hook := range s.onAdminRevoked {
 			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
 				return UserRow{}, err
