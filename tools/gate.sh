@@ -167,7 +167,7 @@ step deploy/config-release env POSTGRES_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x IMAG
 # During a --data-dir upgrade, the data directories exist before Compose starts the containers.
 step deploy/upgrade-offline env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh tools/verify-upgrade-offline.sh
 step deploy/operations env MSYS_NO_PATHCONV=1 docker run --network none --rm -v "$ROOT:/repo:ro" -w /repo alpine:3.21 sh -ec 'sh tools/test_ops_cli.sh && sh tools/test_layout015.sh'
-if command -v python3 >/dev/null; then
+if python3 -c 'import sys' >/dev/null 2>&1; then
   step deploy/native python3 -B tools/test_native_release.py
 else
   step deploy/native python -B tools/test_native_release.py

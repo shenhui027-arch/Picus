@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -79,7 +80,11 @@ func (r *Router) HandlePublicFrom(pattern string, handler func(http.ResponseWrit
 }
 
 // Fail logs an unexpected error and answers 500 without leaking its text to the client.
+// Normal client disconnects (context.Canceled) are ignored without logging or writing a 500.
 func Fail(log *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	WriteErrorCode(w, http.StatusInternalServerError, "server.internal", "服务器内部错误")
 }

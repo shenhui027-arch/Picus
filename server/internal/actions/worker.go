@@ -84,7 +84,7 @@ func (w executeWorker) Work(ctx context.Context, job *jobs.Job[executeArgs]) err
 	if errors.Is(err, errActionDispatchPending) && job.Attempt >= job.MaxAttempts {
 		// The queue drops the current job after its last attempt. Keep the receipt check scheduled.
 		opts := *executeOpts
-		opts.ScheduledAt = w.NextRetry(job)
+		opts.ScheduledAt = w.NextRetryForError(job, err)
 		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 		defer cancel()
 		return w.m.queue.Insert(retryCtx, job.Args, &opts)
@@ -92,8 +92,14 @@ func (w executeWorker) Work(ctx context.Context, job *jobs.Job[executeArgs]) err
 	return err
 }
 
-// NextRetry brings a failed attempt back soon, including when a dispatch may still be in transit.
-func (executeWorker) NextRetry(*jobs.Job[executeArgs]) time.Time { return time.Now().Add(busyRetry) }
+// NextRetryForError retries fast only when the device is busy or a dispatch may still be in transit.
+// Non-busy transient errors return the zero time so the queue applies exponential backoff.
+func (executeWorker) NextRetryForError(_ *jobs.Job[executeArgs], err error) time.Time {
+	if errors.Is(err, errDeviceBusy) || errors.Is(err, errActionDispatchPending) {
+		return time.Now().Add(busyRetry)
+	}
+	return time.Time{}
+}
 
 type expireArgs struct{}
 

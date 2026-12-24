@@ -13,7 +13,111 @@ import (
 	"picus/internal/topology/snmpprofiles"
 )
 
-// runSNMP walks the network of every enabled profile, each through its own Edge.
+const (
+	snmpProfileConcurrency = 4
+	snmpWalkConcurrency    = edgeConcurrencyPerDevice
+)
+
+type snmpRunnerState struct {
+	mu      sync.Mutex
+	running bool
+}
+
+var snmpStates sync.Map // *Module -> *snmpRunnerState
+
+func (m *Module) snmpState() *snmpRunnerState {
+	if v, ok := snmpStates.Load(m); ok {
+		return v.(*snmpRunnerState)
+	}
+	v, _ := snmpStates.LoadOrStore(m, &snmpRunnerState{})
+	return v.(*snmpRunnerState)
+}
+
+func (m *Module) cleanupSNMPState() {
+	snmpStates.Delete(m)
+}
+
+func (m *Module) beginSNMP() bool {
+	m.mu.Lock()
+	stopped := m.stopped
+	m.mu.Unlock()
+	if stopped {
+		return false
+	}
+	st := m.snmpState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.running {
+		return false
+	}
+	st.running = true
+	return true
+}
+
+func (m *Module) endSNMP() {
+	st := m.snmpState()
+	st.mu.Lock()
+	st.running = false
+	st.mu.Unlock()
+	if m.ctx != nil && m.ctx.Err() != nil {
+		snmpStates.Delete(m)
+	}
+}
+
+func (m *Module) isSNMPRunning() bool {
+	v, ok := snmpStates.Load(m)
+	if !ok {
+		return false
+	}
+	st := v.(*snmpRunnerState)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.running
+}
+
+func (m *Module) trySNMPRound(ctx context.Context, force bool) bool {
+	if !m.beginSNMP() {
+		return false
+	}
+	defer m.endSNMP()
+	m.snmpRound(ctx, force)
+	return true
+}
+
+func (m *Module) startSNMPRound(ctx context.Context, force bool) bool {
+	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return false
+	}
+	st := m.snmpState()
+	st.mu.Lock()
+	if st.running {
+		st.mu.Unlock()
+		m.mu.Unlock()
+		return false
+	}
+	st.running = true
+	st.mu.Unlock()
+	m.wg.Add(1)
+	m.mu.Unlock()
+	go func() {
+		defer m.wg.Done()
+		defer m.endSNMP()
+		m.snmpRound(ctx, force)
+	}()
+	return true
+}
+
+func (m *Module) snmpRound(ctx context.Context, force bool) {
+	m.runSNMP(ctx, force)
+	if err := m.recordPresence(ctx); err != nil && ctx.Err() == nil {
+		m.log.Error("record topology presence", "error", err)
+	}
+	m.assets.invalidate()
+}
+
+// runSNMP walks the network of every enabled profile using a bounded worker pool.
 func (m *Module) runSNMP(ctx context.Context, force bool) {
 	profiles, err := m.store.profiles(ctx, 0)
 	if err != nil {
@@ -22,34 +126,56 @@ func (m *Module) runSNMP(ctx context.Context, force bool) {
 		}
 		return
 	}
+	enabled := make([]profile, 0, len(profiles))
+	for _, p := range profiles {
+		if p.Enabled {
+			enabled = append(enabled, p)
+		}
+	}
+	if len(enabled) == 0 {
+		return
+	}
 	list, listErr := m.devices.Devices(ctx)
 	byID := map[int64]devices.Device{}
 	for _, d := range list {
 		byID[d.ID] = d
 	}
+	jobs := make(chan profile)
+	workers := min(len(enabled), snmpProfileConcurrency)
 	var wg sync.WaitGroup
-	for _, p := range profiles {
-		if !p.Enabled {
-			continue
-		}
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			m.record(ctx, string(discover.SourceSNMP), strconv.FormatInt(p.ID, 10), p.Name, func(ctx context.Context) (outcome, error) {
-				if listErr != nil {
-					return outcome{}, listErr
+			for p := range jobs {
+				if ctx.Err() != nil {
+					return
 				}
-				d, ok := byID[p.EdgeDeviceID]
-				switch {
-				case !ok:
-					return outcome{}, fail("device_missing", "")
-				case d.Status != "online":
-					return outcome{}, fail("device_offline", d.Name)
-				}
-				return m.scanProfile(ctx, p, force)
-			})
+				m.record(ctx, string(discover.SourceSNMP), strconv.FormatInt(p.ID, 10), p.Name, func(ctx context.Context) (outcome, error) {
+					if listErr != nil {
+						return outcome{}, listErr
+					}
+					d, ok := byID[p.EdgeDeviceID]
+					switch {
+					case !ok:
+						return outcome{}, fail("device_missing", "")
+					case d.Status != "online":
+						return outcome{}, fail("device_offline", d.Name)
+					}
+					return m.scanProfile(ctx, p, force)
+				})
+			}
 		}()
 	}
+profileLoop:
+	for _, p := range enabled {
+		select {
+		case jobs <- p:
+		case <-ctx.Done():
+			break profileLoop
+		}
+	}
+	close(jobs)
 	wg.Wait()
 }
 
@@ -118,24 +244,7 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 		return outcome{notes: notes}, fail("no_responders", "")
 	}
 
-	type walked struct {
-		device edgeproto.SNMPDevice
-		err    error
-	}
-	results := make([]walked, len(responders))
-	var wg sync.WaitGroup
-	for i, address := range responders {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i].err = m.callEdge(ctx, p.EdgeDeviceID, edgeproto.MethodSNMPWalkProfile,
-				edgeproto.SNMPWalkProfileParams{Address: address, Credential: credential, Profiles: snmpprofiles.Current().Wire()},
-				m.walkTimeout, &results[i].device)
-			capDevice(&results[i].device)
-			results[i].device.Address = address
-		}()
-	}
-	wg.Wait()
+	results := m.walkResponders(ctx, p.EdgeDeviceID, credential, responders)
 
 	var good []edgeproto.SNMPDevice
 	failed := map[string]bool{}
@@ -188,4 +297,58 @@ func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcom
 		return outcome{}, err
 	}
 	return result, nil
+}
+
+type snmpWalked struct {
+	device edgeproto.SNMPDevice
+	err    error
+}
+
+func (m *Module) walkResponders(ctx context.Context, edgeDeviceID int64, credential edgeproto.SNMPCredential, responders []string) []snmpWalked {
+	wireProfiles := snmpprofiles.Current().Wire()
+	results := make([]snmpWalked, len(responders))
+	indices := make(chan int)
+	workers := min(len(responders), snmpWalkConcurrency)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range indices {
+				address := responders[i]
+				results[i].err = m.callEdge(ctx, edgeDeviceID, edgeproto.MethodSNMPWalkProfile,
+					edgeproto.SNMPWalkProfileParams{Address: address, Credential: credential, Profiles: wireProfiles},
+					m.walkTimeout, &results[i].device)
+				capDevice(&results[i].device)
+				results[i].device.Address = address
+			}
+		}()
+	}
+	for i := range responders {
+		if ctx.Err() != nil {
+			results[i].err = fail("edge_busy", ctx.Err().Error())
+			results[i].device.Address = responders[i]
+			continue
+		}
+		select {
+		case indices <- i:
+		case <-ctx.Done():
+			results[i].err = fail("edge_busy", ctx.Err().Error())
+			results[i].device.Address = responders[i]
+		}
+	}
+	close(indices)
+	wg.Wait()
+	return results
+}
+
+func capDevice(dev *edgeproto.SNMPDevice) {
+	dev.Interfaces = dev.Interfaces[:min(len(dev.Interfaces), edgeproto.MaxSNMPInterfaces)]
+	dev.Addresses = dev.Addresses[:min(len(dev.Addresses), edgeproto.MaxSNMPAddresses)]
+	dev.LLDPPorts = dev.LLDPPorts[:min(len(dev.LLDPPorts), edgeproto.MaxSNMPInterfaces)]
+	dev.LLDPNeighbors = dev.LLDPNeighbors[:min(len(dev.LLDPNeighbors), edgeproto.MaxSNMPNeighbors)]
+	dev.CDPNeighbors = dev.CDPNeighbors[:min(len(dev.CDPNeighbors), edgeproto.MaxSNMPNeighbors)]
+	dev.BridgePorts = dev.BridgePorts[:min(len(dev.BridgePorts), edgeproto.MaxSNMPBridgePorts)]
+	dev.FDB = dev.FDB[:min(len(dev.FDB), edgeproto.MaxFDBEntries)]
+	dev.ARP = dev.ARP[:min(len(dev.ARP), edgeproto.MaxSNMPARPEntries)]
 }
