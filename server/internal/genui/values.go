@@ -29,6 +29,8 @@ var (
 	}
 	uiCanvasForbiddenExact = []string{"Function("}
 	uiCanvasSafeURL        = regexp.MustCompile(`(?i)^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)`)
+	uiIntentTopologyTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`)
+	uiIntentIncidentTarget = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 )
 
 func hasForbiddenCanvasURL(lower string) bool {
@@ -255,9 +257,7 @@ func (n uiNode) check() error {
 			return fmt.Errorf("%s.items 最多 20 项", n.path)
 		}
 	case "ActionBar":
-		if len(c["items"].([]any)) > 6 {
-			return fmt.Errorf("%s.items 最多 6 项", n.path)
-		}
+		return n.checkActionBar()
 	case "WhatIf":
 		return n.checkWhatIf()
 	case "VisualCanvas":
@@ -329,6 +329,43 @@ func (n uiNode) checkChart() error {
 			return err
 		}
 		return n.sankey()
+	}
+	return nil
+}
+
+func (n uiNode) checkActionBar() error {
+	items := n.props["items"].([]any)
+	if len(items) > 6 {
+		return fmt.Errorf("%s.items 最多 6 项", n.path)
+	}
+	for i, entry := range items {
+		item := entry.(map[string]any)
+		_, hasAction := item["action"]
+		intent, hasIntent := item["intent"].(string)
+		target, hasTarget := item["target"].(string)
+		if !hasAction && !hasIntent {
+			return fmt.Errorf("%s.items[%d] 必须提供 action 或 intent", n.path, i)
+		}
+		if hasTarget && !hasIntent {
+			return fmt.Errorf("%s.items[%d].target 仅适用于 intent", n.path, i)
+		}
+		if !hasIntent {
+			continue
+		}
+		switch intent {
+		case "topology_focus":
+			if !hasTarget || !uiIntentTopologyTarget.MatchString(target) || strings.Contains(target, "..") {
+				return fmt.Errorf("%s.items[%d].target 必须是合法的服务或节点名称", n.path, i)
+			}
+		case "open_incident":
+			if !hasTarget || !uiIntentIncidentTarget.MatchString(target) {
+				return fmt.Errorf("%s.items[%d].target 必须是正整数事件编号", n.path, i)
+			}
+		case "open_approvals", "open_silences", "open_workflows":
+			if hasTarget {
+				return fmt.Errorf("%s.items[%d].target 不适用于此 intent", n.path, i)
+			}
+		}
 	}
 	return nil
 }

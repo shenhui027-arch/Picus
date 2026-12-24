@@ -17,6 +17,7 @@ import {
   clampCanvasHeight,
   isSafeCanvasSpec,
   parseCanvasAskText,
+  readHostCanvasTheme,
   VisualCanvasView,
 } from './VisualCanvasView';
 
@@ -227,5 +228,21 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     expect(barHtml).toContain('查看错误日志详情');
     expect(barHtml).toContain('确认发送');
     expect(barHtml).toContain('取消');
+  });
+
+  it('keeps dark fallback tokens aligned with packages/ui palette.css', () => {
+    const { theme, vars } = readHostCanvasTheme();
+    expect(theme).toBe('dark');
+    expect(vars['--color-field']).toBe('#0f1218');
+    expect(vars['--color-fg']).toBe('#f1f5f9');
+    expect(vars['--color-muted']).toBe('#b0bac9');
+    expect(vars['--color-dim']).toBe('#94a3b8');
+    expect(vars['--color-ok-soft']).toBe('#122a23');
+    expect(vars['--color-ok-line']).toBe('#255241');
+    expect(vars['--color-warn-soft']).toBe('#2e2414');
+    expect(vars['--color-bad-soft']).toBe('#331920');
+    expect(vars['--color-bad-line']).toBe('#682d39');
+    expect(vars['--color-info-soft']).toBe('#15253d');
+    expect(vars['--color-series-5']).toBe('#f5b841');
   });
 });

@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useContext,
@@ -17,7 +17,7 @@ import { useCrossHighlight } from './crossHighlight';
 import { drawRecord } from './drawing';
 import { EvidenceContext } from './evidence';
 import { useFigureRows } from './figureTarget';
-import { actionMessage, isObject, reportUnit, statReading, type UiAction } from './format';
+import { actionMessage, isObject, reportUnit, resolveActionIntentPath, statReading, type ActionIntent, type UiAction } from './format';
 import { IconView, icons } from './icons';
 import { evaluateSafeExpr } from './safeExpr';
 import { SourceContext, useSource } from './source';
@@ -344,13 +344,15 @@ export interface ActionBarItem {
   detail?: string;
   icon?: string;
   variant?: 'primary' | 'default';
-  action: {
+  action?: {
     event: {
       name: string;
       userMessage?: string;
       context?: Record<string, unknown>;
     };
   };
+  intent?: ActionIntent;
+  target?: string;
 }
 
 export interface ActionBarProps {
@@ -364,6 +366,7 @@ export function buildActionBarMessage(
   source?: { step_id: number; component_id: string },
   evidence: NonNullable<UiAction['source']>['evidence'] = [],
 ): string {
+  if (!item.action) return '';
   const event = item.action.event;
   const label =
     typeof event.userMessage === 'string' && event.userMessage.trim()
@@ -379,14 +382,17 @@ export function buildActionBarMessage(
 }
 
 export function ActionBarView({ componentId, title, items }: ActionBarProps) {
-  const { onAction, historical } = useA2uiReply();
+  const { onAction, onNavigate, historical } = useA2uiReply();
   const source = useSource(componentId);
   const sourceCtx = useContext(SourceContext);
   const snapshots = useContext(EvidenceContext);
-  const disabled = !!historical || !onAction;
 
-  function trigger(item: ActionBarItem) {
-    if (disabled || !onAction) return;
+  function trigger(item: ActionBarItem, intentPath: string | null) {
+    if (intentPath) {
+      onNavigate?.(intentPath);
+      return;
+    }
+    if (historical || !onAction || !item.action) return;
     const evidence = [...snapshots].map(([cid, snap]) => ({
       component_id: sourceCtx?.originals.get(cid) ?? cid,
       start: snap.start,
@@ -402,12 +408,17 @@ export function ActionBarView({ componentId, title, items }: ActionBarProps) {
       <div className="flex flex-wrap gap-2">
         {items.map((item, index) => {
           const primary = item.variant === 'primary';
+          const intentPath = item.intent ? resolveActionIntentPath(item.intent, item.target) : null;
+          const itemDisabled = intentPath ? !onNavigate : !!historical || !onAction || !item.action;
+          const CueIcon = intentPath ? ArrowUpRight : ArrowRight;
           return (
             <button
               key={index}
               type="button"
-              disabled={disabled}
-              onClick={() => trigger(item)}
+              disabled={itemDisabled}
+              data-action-intent={intentPath ? item.intent : undefined}
+              data-intent-path={intentPath ?? undefined}
+              onClick={() => trigger(item, intentPath)}
               className={`group flex min-w-[min(12rem,100%)] flex-1 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all duration-[var(--motion-state,150ms)] ease-[var(--ease-smooth)] disabled:cursor-not-allowed disabled:opacity-55 ${
                 primary
                   ? 'border-accent-fg/45 bg-accent-soft/80 text-fg enabled:hover:border-accent-fg/75 enabled:hover:bg-accent-soft'
@@ -431,12 +442,12 @@ export function ActionBarView({ componentId, title, items }: ActionBarProps) {
                   <span className="text-xs leading-4 text-muted [overflow-wrap:anywhere]">{item.detail}</span>
                 )}
               </span>
-              <ArrowRight
+              <CueIcon
                 size={14}
                 aria-hidden
                 className={`shrink-0 transition-transform duration-[var(--motion-state,150ms)] ${
                   primary ? 'text-accent-fg' : 'text-dim group-hover:text-fg'
-                } group-enabled:group-hover:translate-x-0.5`}
+                } ${intentPath ? 'group-enabled:group-hover:translate-x-0.5 group-enabled:group-hover:-translate-y-0.5' : 'group-enabled:group-hover:translate-x-0.5'}`}
               />
             </button>
           );

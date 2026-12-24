@@ -19,9 +19,23 @@ import (
 // ProposeTool is the only tool the model is offered. Its arguments supply draft prose.
 const ProposeTool = "submit_skill_plan"
 
-const proposeSystem = `为已生成的运维变更技能计划写中文说明。输入包括计划步骤、去噪后的命令证据和操作员标注。命令记录只供参考。
+const proposeSystemBase = `为已生成的运维变更技能计划编写说明。输入包括计划步骤、去噪后的命令证据和操作员标注。命令记录只供参考。
 
 写清技能做什么、适用场景、风险和待确认事项。可用 step_titles 为已有步骤改写短标题，键必须是 plan_steps 中的 id。失败或部分成功时，说明证据支持的失败点。证据不足时写进 open_questions。不要写脚本、命令行、主机名、IP 或真实路径。用 ` + ProposeTool + ` 提交一次说明文字。`
+
+var proposeSystem = proposeSystemFor("zh-CN")
+
+func proposeSystemFor(language string) string {
+	lang := strings.ToLower(strings.TrimSpace(language))
+	switch {
+	case lang == "en" || strings.HasPrefix(lang, "en-"):
+		return proposeSystemBase + "\n\nOutput language: write title, description, summary, risks, manual, open_questions, and step_titles in English; keep name in lowercase kebab-case and keep plan_steps IDs unchanged."
+	case lang == "zh-tw" || lang == "zh-hk" || strings.HasPrefix(lang, "zh-hant"):
+		return proposeSystemBase + "\n\n輸出語言：請使用繁體中文編寫標題、說明、摘要、風險、人工步驟、待確認事項與步驟短標題；name 保持小寫連字號格式，plan_steps 的 id 保持不變。"
+	default:
+		return proposeSystemBase + "\n\n输出语言：请使用简体中文编写标题、说明、摘要、风险、人工步骤、待确认事项与步骤短标题；name 保持小写连字符格式，plan_steps 的 id 保持不变。"
+	}
+}
 
 const planSchema = `{
   "type": "object",
@@ -47,6 +61,7 @@ const (
 
 // ProposeInput is everything the model sees. No raw replay, no device names, no folded commands.
 type ProposeInput struct {
+	Language    string `json:"-"` // optional output locale: zh-CN (default), zh-TW, or en
 	Component   string `json:"component"`
 	Kind        string `json:"kind"`
 	FromVersion string `json:"from_version"`
@@ -250,7 +265,7 @@ func proposeRequest(in ProposeInput) (llm.Request, error) {
 		return llm.Request{}, fmt.Errorf("%w: 提炼输入超过 128 KiB", ErrProposal)
 	}
 	return llm.Request{
-		System: proposeSystem, Messages: []llm.Message{{Role: llm.RoleUser, Text: string(data)}},
+		System: proposeSystemFor(in.Language), Messages: []llm.Message{{Role: llm.RoleUser, Text: string(data)}},
 		Tools:     []llm.ToolSpec{{Name: ProposeTool, Description: "提交技能计划的说明文字", Schema: PlanSchema()}},
 		MaxTokens: maxProposeOutput,
 	}, nil

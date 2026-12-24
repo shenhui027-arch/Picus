@@ -1,7 +1,7 @@
 import type { assistantCatalog } from './catalog';
 import type { Snapshot } from './evidence';
 import { validDiagramLinks } from './diagramData';
-import { isObject, mediaAllowed, type Json, type UiArgs } from './format';
+import { isObject, isValidActionIntent, mediaAllowed, type Json, type UiArgs } from './format';
 import { validateSafeExpr } from './safeExpr';
 import { isSafeCanvasSpec } from './VisualCanvasView';
 
@@ -105,10 +105,17 @@ function validProps(name: string, props: Json, catalog: typeof assistantCatalog)
     if (!Array.isArray(props.items) || props.items.length < 1 || props.items.length > 6) return false;
     return props.items.every(item => {
       if (!isObject(item) || typeof item.label !== 'string' || !item.label.trim()) return false;
-      if (!isObject(item.action) || !isObject(item.action.event)) return false;
-      const event = item.action.event;
-      if (typeof event.name !== 'string' || !event.name.trim()) return false;
-      if (typeof event.userMessage === 'string' && !event.userMessage.trim()) return false;
+      const hasAction = 'action' in item && item.action !== undefined;
+      const hasIntent = 'intent' in item && item.intent !== undefined;
+      if (!hasAction && !hasIntent) return false;
+      if ('target' in item && item.target !== undefined && !hasIntent) return false;
+      if (hasIntent && !isValidActionIntent(item.intent, item.target)) return false;
+      if (hasAction) {
+        if (!isObject(item.action) || !isObject(item.action.event)) return false;
+        const event = item.action.event;
+        if (typeof event.name !== 'string' || !event.name.trim()) return false;
+        if (typeof event.userMessage === 'string' && !event.userMessage.trim()) return false;
+      }
       return true;
     });
   }

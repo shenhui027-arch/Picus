@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -98,6 +99,31 @@ type Service struct {
 	log              *slog.Logger
 	embeddingGuard   EmbeddingGuard
 	embeddingChanged func()
+	fastMu           sync.RWMutex
+	fastModelID      *int64
+}
+
+// SetFastDefault configures an optional dedicated fast model id (nil clears it).
+// When unset or disabled, PurposeFast automatically falls back to PurposeChat.
+func (s *Service) SetFastDefault(id *int64) {
+	s.fastMu.Lock()
+	defer s.fastMu.Unlock()
+	if id == nil {
+		s.fastModelID = nil
+		return
+	}
+	v := *id
+	s.fastModelID = &v
+}
+
+func (s *Service) fastOverride() *int64 {
+	s.fastMu.RLock()
+	defer s.fastMu.RUnlock()
+	if s.fastModelID == nil {
+		return nil
+	}
+	v := *s.fastModelID
+	return &v
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, log *slog.Logger) *Service {
@@ -207,9 +233,28 @@ func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
 	return m, nil
 }
 
-// DefaultID returns the id of the model chosen for purpose. A purpose without a default, or whose
-// default model or its provider is disabled, is ErrNoModel. It opens no key.
+// DefaultID returns the id of the model chosen for purpose. For PurposeFast, a configured fast
+// default is returned when enabled, otherwise it falls back to PurposeChat seamlessly.
+// A purpose without a default, or whose default model or its provider is disabled, is ErrNoModel.
+// It opens no key.
 func (s *Service) DefaultID(ctx context.Context, purpose string) (int64, error) {
+	id, err := s.defaultIDExact(ctx, purpose)
+	if err == nil || !errors.Is(err, ErrNoModel) || purpose != PurposeFast {
+		return id, err
+	}
+	if override := s.fastOverride(); override != nil {
+		ok, err := s.isUsableChatModel(ctx, s.pool, *override)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			return *override, nil
+		}
+	}
+	return s.defaultIDExact(ctx, PurposeChat)
+}
+
+func (s *Service) defaultIDExact(ctx context.Context, purpose string) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx,
 		`SELECT d.model_id FROM llm_defaults d
@@ -224,6 +269,18 @@ func (s *Service) DefaultID(ctx context.Context, purpose string) (int64, error) 
 	return id, nil
 }
 
+func (s *Service) isUsableChatModel(ctx context.Context, db Querier, id int64) (bool, error) {
+	var ok bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
+		                 WHERE m.id = $1 AND m.enabled AND p.enabled AND m.capability = $2)`,
+		id, CapabilityChat).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check default model: %w", err)
+	}
+	return ok, nil
+}
+
 // Default returns the model chosen for purpose, or ErrNoModel when none is.
 func (s *Service) Default(ctx context.Context, purpose string) (Client, Model, error) {
 	id, err := s.DefaultID(ctx, purpose)
@@ -234,7 +291,22 @@ func (s *Service) Default(ctx context.Context, purpose string) (Client, Model, e
 }
 
 // HasDefault reports whether a usable default model exists for purpose. db may be a transaction.
+// For PurposeFast, it also checks any configured fast override and falls back to PurposeChat.
 func (s *Service) HasDefault(ctx context.Context, db Querier, purpose string) (bool, error) {
+	ok, err := s.hasDefaultExact(ctx, db, purpose)
+	if err != nil || ok || purpose != PurposeFast {
+		return ok, err
+	}
+	if override := s.fastOverride(); override != nil {
+		ok, err := s.isUsableChatModel(ctx, db, *override)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	return s.hasDefaultExact(ctx, db, PurposeChat)
+}
+
+func (s *Service) hasDefaultExact(ctx context.Context, db Querier, purpose string) (bool, error) {
 	var ok bool
 	err := db.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM llm_defaults d

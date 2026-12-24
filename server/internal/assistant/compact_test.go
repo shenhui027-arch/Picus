@@ -440,3 +440,80 @@ func TestPageContextIsRedacted(t *testing.T) {
 		t.Fatalf("framed %s", framed)
 	}
 }
+
+type stubCompactModels struct {
+	defaults map[string]struct {
+		client llm.Client
+		model  llm.Model
+	}
+}
+
+func (s stubCompactModels) Client(context.Context, int64) (llm.Client, llm.Model, error) {
+	return nil, llm.Model{}, llm.ErrNoModel
+}
+
+func (s stubCompactModels) Model(context.Context, int64) (llm.Model, error) {
+	return llm.Model{}, llm.ErrNoModel
+}
+
+func (s stubCompactModels) DefaultID(_ context.Context, purpose string) (int64, error) {
+	if entry, ok := s.defaults[purpose]; ok {
+		return entry.model.ID, nil
+	}
+	return 0, llm.ErrNoModel
+}
+
+func (s stubCompactModels) Default(_ context.Context, purpose string) (llm.Client, llm.Model, error) {
+	if entry, ok := s.defaults[purpose]; ok {
+		return entry.client, entry.model, nil
+	}
+	return nil, llm.Model{}, llm.ErrNoModel
+}
+
+func TestCompactModelResolvesFastWithFallback(t *testing.T) {
+	ctx := context.Background()
+	chatClient := llmtest.NewScripted()
+	customClient := llmtest.NewScripted()
+	fastClient := llmtest.NewScripted()
+	chatModel := llm.Model{ID: 1, Name: "chat-default"}
+	customModel := llm.Model{ID: 2, Name: "user-picked"}
+	fastModel := llm.Model{ID: 3, Name: "fast-tier"}
+
+	// Dedicated PurposeFast overrides the conversation model.
+	m := &Module{models: stubCompactModels{defaults: map[string]struct {
+		client llm.Client
+		model  llm.Model
+	}{
+		llm.PurposeChat: {chatClient, chatModel},
+		llm.PurposeFast: {fastClient, fastModel},
+	}}}
+	gotClient, gotModel := m.compactModel(ctx, chatClient, chatModel)
+	if gotClient != fastClient || gotModel.ID != fastModel.ID {
+		t.Fatalf("dedicated fast: got %+v, want %+v", gotModel, fastModel)
+	}
+
+	// When PurposeFast falls back to PurposeChat (same ID), preserve the conversation's model.
+	mFallback := &Module{models: stubCompactModels{defaults: map[string]struct {
+		client llm.Client
+		model  llm.Model
+	}{
+		llm.PurposeChat: {chatClient, chatModel},
+		llm.PurposeFast: {chatClient, chatModel},
+	}}}
+	gotClient, gotModel = mFallback.compactModel(ctx, customClient, customModel)
+	if gotClient != customClient || gotModel.ID != customModel.ID {
+		t.Fatalf("fallback to chat should preserve conversation model: got %+v, want %+v", gotModel, customModel)
+	}
+
+	// When PurposeFast is unconfigured (ErrNoModel), fall back cleanly to the conversation model.
+	mUnset := &Module{models: stubCompactModels{defaults: map[string]struct {
+		client llm.Client
+		model  llm.Model
+	}{
+		llm.PurposeChat: {chatClient, chatModel},
+	}}}
+	gotClient, gotModel = mUnset.compactModel(ctx, chatClient, chatModel)
+	if gotClient != chatClient || gotModel.ID != chatModel.ID {
+		t.Fatalf("unset fast: got %+v, want %+v", gotModel, chatModel)
+	}
+}

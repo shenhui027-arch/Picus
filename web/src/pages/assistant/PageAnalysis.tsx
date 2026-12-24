@@ -99,9 +99,9 @@ function AnalysisToolbar({ turns, current, onPick }: {
   );
 }
 
-export function PageAnalysis({ turn, historical, onSelect, selections, onAction, onConvert }: {
+export function PageAnalysis({ turn, historical, onSelect, selections, onAction, onNavigate, onConvert }: {
   turn: Analysis; historical: boolean; onConvert?: (id: number) => void;
-} & Pick<A2uiReply, 'onSelect' | 'selections' | 'onAction'>) {
+} & Pick<A2uiReply, 'onSelect' | 'selections' | 'onAction' | 'onNavigate'>) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   const { question, reply, origins } = turn;
@@ -109,10 +109,10 @@ export function PageAnalysis({ turn, historical, onSelect, selections, onAction,
   const last = reply.steps?.at(-1);
   const text = reply.content || (last?.kind === 'model' && last.status === 'ok' ? last.text : '');
   const ui = useMemo<A2uiReply>(() => ({
-    timezone, historical, viewId: reply.id, onAction: historical ? undefined : onAction,
+    timezone, historical, viewId: reply.id, onAction: historical ? undefined : onAction, onNavigate,
     messageId: onSelect ? reply.id : undefined, onSelect,
     selections: selections?.filter(item => item.ref.message_id === reply.id),
-  }), [timezone, historical, reply.id, onAction, onSelect, selections]);
+  }), [timezone, historical, reply.id, onAction, onNavigate, onSelect, selections]);
   return (
     <section className="assistant-scroll" aria-label={t('drawer.analysis')}>
       <div className="assistant-content gap-3 [overflow-wrap:anywhere]">
