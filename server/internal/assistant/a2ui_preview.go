@@ -143,77 +143,12 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		// Keep parent-first order even if declarations arrived out of order.
 		start := len(parts)
 		parts = append(parts, c)
-		if name == "Tabs" {
-			tabs, _ := c["tabs"].([]any)
-			var ready []any
-			for _, entry := range tabs {
-				tab, _ := entry.(map[string]any)
-				child, _ := tab["child"].(string)
-				if child == "" || !visit(child) {
-					break
-				}
-				ready = append(ready, entry)
-			}
-			if len(ready) == 0 {
-				parts = parts[:start]
-				return false
-			}
-			c["tabs"] = ready
+		ok, bad := previewChildLinks(name, c, visit)
+		if bad {
+			invalid = true
+			return false
 		}
-		if name == "ViewSwitch" {
-			options, _ := c["options"].([]any)
-			var ready []any
-			hasDefault := c["defaultValue"] == nil
-			def, _ := c["defaultValue"].(string)
-			for _, entry := range options {
-				opt, _ := entry.(map[string]any)
-				child, _ := opt["child"].(string)
-				if child == "" || !visit(child) {
-					break
-				}
-				if val, _ := opt["value"].(string); !hasDefault && val == def {
-					hasDefault = true
-				}
-				ready = append(ready, entry)
-			}
-			if len(ready) < 2 || !hasDefault {
-				parts = parts[:start]
-				return false
-			}
-			c["options"] = ready
-		}
-		if name == "Card" {
-			child, _ := c["child"].(string)
-			if !visit(child) {
-				parts = parts[:start]
-				return false
-			}
-		}
-		if kids, ok := c["children"].([]any); ok {
-			var ready []string
-			for _, k := range kids {
-				child, ok := k.(string)
-				if !ok {
-					invalid = true
-					return false
-				}
-				// Never insert a newly checked control or live query before
-				// content already on screen. Unresolved children reserve their
-				// place in the reading order until they can be admitted.
-				if !visit(child) {
-					break
-				}
-				ready = append(ready, child)
-			}
-			if len(ready) > 0 {
-				c["children"] = ready
-			} else if name == "Summary" {
-				delete(c, "children")
-			} else {
-				parts = parts[:start]
-				return false
-			}
-		} else if c["children"] != nil {
+		if !ok {
 			parts = parts[:start]
 			return false
 		}
@@ -230,6 +165,78 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		return nil, pending
 	}
 	return parts, ""
+}
+
+func previewChildLinks(name string, c map[string]any, visit func(string) bool) (bool, bool) {
+	if name == "Tabs" {
+		tabs, _ := c["tabs"].([]any)
+		var ready []any
+		for _, entry := range tabs {
+			tab, _ := entry.(map[string]any)
+			child, _ := tab["child"].(string)
+			if child == "" || !visit(child) {
+				break
+			}
+			ready = append(ready, entry)
+		}
+		if len(ready) == 0 {
+			return false, false
+		}
+		c["tabs"] = ready
+	}
+	if name == "ViewSwitch" {
+		options, _ := c["options"].([]any)
+		var ready []any
+		hasDefault := c["defaultValue"] == nil
+		def, _ := c["defaultValue"].(string)
+		for _, entry := range options {
+			opt, _ := entry.(map[string]any)
+			child, _ := opt["child"].(string)
+			if child == "" || !visit(child) {
+				break
+			}
+			if val, _ := opt["value"].(string); !hasDefault && val == def {
+				hasDefault = true
+			}
+			ready = append(ready, entry)
+		}
+		if len(ready) < 2 || !hasDefault {
+			return false, false
+		}
+		c["options"] = ready
+	}
+	if name == "Card" {
+		child, _ := c["child"].(string)
+		if !visit(child) {
+			return false, false
+		}
+	}
+	if kids, ok := c["children"].([]any); ok {
+		var ready []string
+		for _, k := range kids {
+			child, ok := k.(string)
+			if !ok {
+				return false, true
+			}
+			// Never insert a newly checked control or live query before
+			// content already on screen. Unresolved children reserve their
+			// place in the reading order until they can be admitted.
+			if !visit(child) {
+				break
+			}
+			ready = append(ready, child)
+		}
+		if len(ready) > 0 {
+			c["children"] = ready
+		} else if name == "Summary" {
+			delete(c, "children")
+		} else {
+			return false, false
+		}
+	} else if c["children"] != nil {
+		return false, false
+	}
+	return true, false
 }
 
 // An open object may expose whole, independently meaningful records. Never

@@ -9,7 +9,7 @@ import (
 // In particular incident-backed Timeline and live Topology are never refetched.
 func freezeFigure(name string, props map[string]any) bool {
 	switch name {
-	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps", "Diagram", "Topology", "Stat":
+	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps", "Diagram", "Topology", "Stat", "CompareCard":
 		return true
 	case "Timeline":
 		return props["items"] != nil

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +76,11 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 			return nil, nil, nil
 		}
 		rows = append(rows, []any{c["label"], c["value"], c["unit"], c["tone"]})
+	case "CompareCard":
+		labels, rows = compareCardTable(c)
+		if len(rows) == 0 {
+			return nil, nil, nil
+		}
 	default:
 		switch c["component"] {
 		case "Timeline":
@@ -123,6 +129,73 @@ func (p uiPanel) frozenTable(c map[string]any, meta *pages.SourceMeta) (map[stri
 	}
 	meta.Samples = len(rows)
 	return map[string]any{"kind": "table", "rows": items, "partial": partial}, columns, figure
+}
+
+func compareCardTable(c map[string]any) ([]string, [][]any) {
+	items, _ := c["items"].([]any)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	leftLabel, _ := c["leftLabel"].(string)
+	rightLabel, _ := c["rightLabel"].(string)
+	hasDelta := false
+	for _, v := range items {
+		m, _ := v.(map[string]any)
+		if d, _ := m["delta"].(string); strings.TrimSpace(d) != "" {
+			hasDelta = true
+			break
+		}
+	}
+	labels := []string{"metric", leftLabel, rightLabel}
+	if hasDelta {
+		labels = append(labels, "delta")
+	}
+	rows := make([][]any, 0, len(items))
+	for _, v := range items {
+		m, _ := v.(map[string]any)
+		if m == nil || uiCell("left", m["left"]) != nil || uiCell("right", m["right"]) != nil {
+			return nil, nil
+		}
+		unit, _ := m["unit"].(string)
+		unit = strings.TrimSpace(unit)
+		row := []any{m["label"], compareCardCell(m["left"], unit), compareCardCell(m["right"], unit)}
+		if hasDelta {
+			if d, _ := m["delta"].(string); strings.TrimSpace(d) != "" {
+				row = append(row, strings.TrimSpace(d))
+			} else {
+				row = append(row, nil)
+			}
+		}
+		rows = append(rows, row)
+	}
+	return labels, rows
+}
+
+func compareCardCell(value any, unit string) any {
+	if value == nil || unit == "" {
+		return value
+	}
+	var raw string
+	switch x := value.(type) {
+	case string:
+		raw = strings.TrimSpace(x)
+		if raw == "" {
+			return value
+		}
+	case float64:
+		raw = strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		raw = x.String()
+	default:
+		return value
+	}
+	if strings.HasSuffix(raw, unit) {
+		return raw
+	}
+	if unit == "%" {
+		return raw + unit
+	}
+	return raw + " " + unit
 }
 
 // The same ordering is used by the graph, exact report selections and all table exports.

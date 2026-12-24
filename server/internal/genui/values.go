@@ -149,68 +149,7 @@ func (n uiNode) check() error {
 	c := n.props
 	switch n.name {
 	case "Chart":
-		switch c["kind"] {
-		case "line", "area":
-			return n.source("query")
-		case "bar", "stacked_bar", "pie", "donut":
-			if err := n.source("query", "items"); err != nil {
-				return err
-			}
-			pie := c["kind"] == "pie" || c["kind"] == "donut"
-			items, _ := c["items"].([]any)
-			seen := map[[2]string]bool{}
-			positive := false
-			for i, item := range items {
-				row := item.(map[string]any)
-				label := row["label"].(string)
-				series, _ := row["series"].(string)
-				value := row["value"].(float64)
-				if series == "" {
-					series = "value"
-				}
-				if pie {
-					series = ""
-					if value < 0 {
-						return fmt.Errorf("%s.items[%d].value 不能是负数", n.path, i)
-					}
-					positive = positive || value > 0
-				}
-				key := [2]string{strings.TrimSpace(label), strings.TrimSpace(series)}
-				if seen[key] {
-					return fmt.Errorf("%s.items[%d] 分类与系列重复，请区分名称", n.path, i)
-				}
-				seen[key] = true
-			}
-			if pie && len(items) > 0 && !positive {
-				return fmt.Errorf("%s.items 各项均为零，无法计算占比，请换用柱状图", n.path)
-			}
-		case "gauge", "progress":
-			return n.source("query", "value")
-		case "heatmap":
-			if err := n.source("query", "points"); err != nil {
-				return err
-			}
-			points, _ := c["points"].([]any)
-			seen := map[[2]string]bool{}
-			for i, p := range points {
-				row := p.(map[string]any)
-				key := [2]string{fmt.Sprint(row["x"]), fmt.Sprint(row["y"])}
-				if seen[key] {
-					return fmt.Errorf("%s.points[%d] 热力图坐标重复，请先聚合", n.path, i)
-				}
-				seen[key] = true
-				if _, ok := row["value"]; !ok {
-					return fmt.Errorf("%s.points[%d].value 热力图缺少数值", n.path, i)
-				}
-			}
-		case "scatter":
-			return n.source("points")
-		case "sankey":
-			if err := n.source("links"); err != nil {
-				return err
-			}
-			return n.sankey()
-		}
+		return n.checkChart()
 	case "Sparkline":
 		return n.source("query", "values")
 	case "BarList":
@@ -306,6 +245,73 @@ func (n uiNode) check() error {
 		return n.checkWhatIf()
 	case "VisualCanvas":
 		return n.checkVisualCanvas()
+	}
+	return nil
+}
+
+func (n uiNode) checkChart() error {
+	c := n.props
+	switch c["kind"] {
+	case "line", "area":
+		return n.source("query")
+	case "bar", "stacked_bar", "pie", "donut":
+		if err := n.source("query", "items"); err != nil {
+			return err
+		}
+		pie := c["kind"] == "pie" || c["kind"] == "donut"
+		items, _ := c["items"].([]any)
+		seen := map[[2]string]bool{}
+		positive := false
+		for i, item := range items {
+			row := item.(map[string]any)
+			label := row["label"].(string)
+			series, _ := row["series"].(string)
+			value := row["value"].(float64)
+			if series == "" {
+				series = "value"
+			}
+			if pie {
+				series = ""
+				if value < 0 {
+					return fmt.Errorf("%s.items[%d].value 不能是负数", n.path, i)
+				}
+				positive = positive || value > 0
+			}
+			key := [2]string{strings.TrimSpace(label), strings.TrimSpace(series)}
+			if seen[key] {
+				return fmt.Errorf("%s.items[%d] 分类与系列重复，请区分名称", n.path, i)
+			}
+			seen[key] = true
+		}
+		if pie && len(items) > 0 && !positive {
+			return fmt.Errorf("%s.items 各项均为零，无法计算占比，请换用柱状图", n.path)
+		}
+	case "gauge", "progress":
+		return n.source("query", "value")
+	case "heatmap":
+		if err := n.source("query", "points"); err != nil {
+			return err
+		}
+		points, _ := c["points"].([]any)
+		seen := map[[2]string]bool{}
+		for i, p := range points {
+			row := p.(map[string]any)
+			key := [2]string{fmt.Sprint(row["x"]), fmt.Sprint(row["y"])}
+			if seen[key] {
+				return fmt.Errorf("%s.points[%d] 热力图坐标重复，请先聚合", n.path, i)
+			}
+			seen[key] = true
+			if _, ok := row["value"]; !ok {
+				return fmt.Errorf("%s.points[%d].value 热力图缺少数值", n.path, i)
+			}
+		}
+	case "scatter":
+		return n.source("points")
+	case "sankey":
+		if err := n.source("links"); err != nil {
+			return err
+		}
+		return n.sankey()
 	}
 	return nil
 }
