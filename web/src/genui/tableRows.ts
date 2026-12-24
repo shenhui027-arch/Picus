@@ -1,4 +1,5 @@
 import { tableReading } from './format';
+import { compareInstant, parseTableInstant, type ParsedInstant } from './instant';
 
 export type TableCell = string | number | boolean | null;
 export type TableSort = { column: number; direction: 'ascending' | 'descending' };
@@ -29,12 +30,14 @@ const timeFactors = new Map([
   ['ns', 1e-6], ['μs', 1e-3], ['µs', 1e-3], ['us', 1e-3], ['ms', 1], ['s', 1000], ['min', 60000],
 ]);
 
-function measure(text: string, percentColumn: boolean) {
+type MeasuredKey =
+  | { unit: 'date'; instant: ParsedInstant }
+  | { unit: string; value: number };
+
+function measure(text: string, percentColumn: boolean): MeasuredKey | string | null {
   if (!text || /^(?:—|--|n\/a)$/i.test(text)) return null;
-  if (/^\d{4}-\d\d-\d\d(?:$|[ T])/.test(text)) {
-    const value = Date.parse(text);
-    if (Number.isFinite(value)) return { unit: 'date', value };
-  }
+  const instant = parseTableInstant(text);
+  if (instant) return { unit: 'date', instant };
   const m = /^([+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+))\s*([a-zA-Zµμ/]+|[%％次条])?$/.exec(text);
   if (!m) return text;
   const unit = m[2] ?? (percentColumn ? '%' : '');
@@ -59,7 +62,10 @@ function orderRows(rows: number[], source: TableCell[][], columns: string[], sor
   const sign = direction === 'ascending' ? 1 : -1;
   keys.sort((a, b) => {
     if (a.key === null || b.key === null) return Number(a.key === null) - Number(b.key === null);
-    if (numeric && typeof a.key !== 'string' && typeof b.key !== 'string') return sign * (a.key.value - b.key.value);
+    if (numeric && typeof a.key !== 'string' && typeof b.key !== 'string') {
+      if ('instant' in a.key && 'instant' in b.key) return sign * compareInstant(a.key.instant, b.key.instant);
+      if ('value' in a.key && 'value' in b.key) return sign * (a.key.value - b.key.value);
+    }
     return sign * collator.compare(a.text, b.text);
   });
   return keys.map(item => item.index);

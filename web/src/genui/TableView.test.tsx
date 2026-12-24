@@ -42,6 +42,27 @@ it('sorts compatible durations, preserves raw decimal precision and puts gaps la
   expect(visibleRows([['1.2%'], [1.12]], ['Rate (%)'], '', undefined, { column: 0, direction: 'ascending' }, 'en')).toEqual([1, 0]);
 });
 
+it('preserves sub-millisecond timestamp order across time zones, stability on ties, and source row indices (#835)', () => {
+  const a = '2026-12-24T09:10:00.123000001+08:00';
+  const b = '2026-12-24T01:10:00.123000002Z';
+  const aSameUtc = '2026-12-24T01:10:00.123000001Z';
+  const reversed = [[b, 'second'], [a, 'first']];
+  const asc = visibleRows(reversed, ['Time', 'Event'], '', undefined, { column: 0, direction: 'ascending' }, 'en');
+  expect(asc).toEqual([1, 0]);
+  // Selecting the first visible sorted row still references its original source index.
+  expect(selectedRows([], asc[0])).toEqual([1]);
+
+  const forward = [[a, 'first'], [b, 'second']];
+  const desc = visibleRows(forward, ['Time', 'Event'], '', undefined, { column: 0, direction: 'descending' }, 'en');
+  expect(desc).toEqual([1, 0]);
+  expect(selectedRows([], desc[0])).toEqual([1]);
+
+  // Truly identical sub-millisecond instants across offsets keep original input order.
+  const tied = [[a, 'tz'], [aSameUtc, 'utc']];
+  expect(visibleRows(tied, ['Time', 'Event'], '', undefined, { column: 0, direction: 'ascending' }, 'en')).toEqual([0, 1]);
+  expect(visibleRows(tied, ['Time', 'Event'], '', undefined, { column: 0, direction: 'descending' }, 'en')).toEqual([0, 1]);
+});
+
 it('caps row references without blocking deselection and quotes multiline copies', () => {
   const full = Array.from({ length: 100 }, (_, i) => i);
   expect(selectedRows(full, 100)).toBe(full);

@@ -62,4 +62,11 @@ it('orders only dated instants and keeps source indices for selection, including
   expect(timelineOrder([{ time: '23:59' }, { time: '00:02' }])).toEqual([0, 1]);
   expect(timelineOrder([...items, { time: '2026-02-30T12:00:00Z' }])).toEqual([0, 1, 2, 3]);
   expect(timelineOrder([...items, {}])).toEqual([0, 1, 2, 3]);
+  // Sub-millisecond ordering across time zones and stability for identical instants (#835).
+  const a = '2026-12-24T09:10:00.123000001+08:00';
+  const b = '2026-12-24T01:10:00.123000002Z';
+  const aSameUtc = '2026-12-24T01:10:00.123000001Z';
+  expect(timelineOrder([{ time: b }, { time: a }])).toEqual([1, 0]);
+  expect(timelineOrder([{ time: a }, { time: aSameUtc }])).toEqual([0, 1]);
+  expect(timelineOrder([{ time: '2026-12-24T01:10:00.123000Z' }, { time: '2026-12-24T01:10:00.123Z' }])).toEqual([0, 1]);
 });
