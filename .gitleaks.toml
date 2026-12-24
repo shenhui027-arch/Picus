@@ -12,6 +12,12 @@ paths = ['''^server/internal/topology/resources_test\.go$''']
 regexes = ['''^0123456789abcdef$''']
 
 [[rules.allowlists]]
+description = "Synthetic Kubernetes Pod name fixture in topology continuity tests"
+condition = "AND"
+paths = ['''^server/internal/topology/kube_continuity_test\.go$''']
+regexes = ['''^order-api-88f6d2c1b-hjklm$''']
+
+[[rules.allowlists]]
 description = "Synthetic WeCom AES test key in imbot callback tests"
 condition = "AND"
 paths = ['''^server/internal/imbot/callback_test\.go$''']
@@ -86,6 +92,13 @@ condition = "AND"
 paths = ['''^server/internal/redact/redact_test\.go$''']
 regexTarget = "match"
 regexes = ['''^-----BEGIN (?:RSA |PGP )?PRIVATE KEY(?: BLOCK)?-----(?:\\n|\r?\n)(?:MIIE|abc|lQOYBF)''']
+
+[[rules.allowlists]]
+description = "Synthetic split-chunk PEM fixture in terminal recording redaction tests"
+condition = "AND"
+paths = ['''^server/internal/terminal/recording_test\.go$''']
+regexTarget = "match"
+regexes = ['''(?s)^-----BEGIN RSA PRIVATE KEY-----.*MIIEowIBAAKCAQEA''']
 
 [[rules]]
 id = "curl-auth-user"
