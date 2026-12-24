@@ -23,11 +23,11 @@
 
 Picus（啄木鳥）是自架、純內網可用的智慧維運平台。它接入你已有的 Prometheus、Loki、Tempo、Alertmanager、Grafana，把主機、容器、Kubernetes、網路設備、資料庫與中介軟體、服務**自動連成一張即時拓樸**；告警一來，AI 沿著拓樸與證據一路查下去，給出**帶引用號的根因報告**；證據不夠時，它直接寫出「還缺什麼」，而不是編一個答案。
 
-[![Picus 智慧維運助手即時生成 order-api 故障互動面板，展示語意拓樸、趨勢面積圖、檢視切換對照與即時 What-If 推演](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
+[![Picus 全鏈路實錄：總覽、DeepSeek 智慧互動面板、即時 What-If 推演、VisualCanvas 機理畫布切換與結構化報告匯出](docs/images/picus-v0.1.5-preview.gif)](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)
 
-`order-api` 為什麼突然抖動？Picus 一邊回答，一邊串流生成整套互動式故障面板：Hero 摘要與核心 KPI、語意著色呼叫拓樸、ECharts 趨勢面積圖；在檢視切換中切到對照卡（CompareCard），拖曳滑桿即時進行 What-If 容量推演，並透過快捷動作列（ActionBar）與排查步驟引用氣泡一鍵追問。
+`order-api` 為什麼突然抖動？從值班總覽切入 AI 助手，Picus 一邊回答一邊串流生成整套互動式故障面板：Hero 摘要與核心 KPI、語意著色呼叫拓樸與 ECharts 雙向聯動高亮、`ViewSwitch` 切換對照卡（`CompareCard`）、拖曳滑桿即時進行 `What-If` 容量推演、`VisualCanvas` 沙箱機理畫布一鍵切換正常態/阻塞態，並直接凍結為結構化報告、回看服務拓樸。
 
-[下載 33 秒實錄 · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真實對話，使用合成資料。影片介面為簡體中文。
+[下載 27 秒實錄 · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真實對話，使用合成資料。影片介面為簡體中文。
 
 > [!NOTE]
 > [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已發行。助手會隨回答逐步繪製圖表，平台新增統一維運指令和 Linux 原生安裝套件。詳見[更新日誌](CHANGELOG.md)。

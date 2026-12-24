@@ -59,11 +59,11 @@
 
 ## AI 助理
 
-這段模擬對話用指標卡和長條圖比較慢請求前後的耗時。選取圖表資料後，可將選取範圍帶入下一個問題，確認後手動送出。
+助理隨回答串流生成互動式介面（GenUI），涵蓋 Hero 摘要與 KPI、語意呼叫拓樸、支援雙向跨元件聯動高亮的趨勢圖、多維切換（`ViewSwitch` / `CompareCard`）、參數推演滑桿（`WhatIf`）、受控快捷動作列（`ActionBar`）以及沙箱隔離的自包含機理畫布（`VisualCanvas`），並可一鍵凍結為結構化報告。
 
 ![AI 助理](images/zh-TW/assistant.png)
 
-想看選取範圍如何用在下一輪分析？[下載 DeepSeek Flash 對話實錄](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)，看助手如何比較支付服務與其他下游的 P99。影片介面為簡體中文。
+想看完整互動流程？[下載 DeepSeek Flash 對話實錄](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4)，檢視總覽、智慧互動面板、即時 `What-If` 推演、`VisualCanvas` 狀態切換與報告匯出的完整過程。影片介面為簡體中文。
 
 ## 知識中心
 
