@@ -12,6 +12,7 @@ import { catalogEntry, useCatalog } from '../../pages/topology/catalog';
 import { formatCompactMs, formatCompactRps } from '../../pages/topology/format';
 import { iconForKey } from '../../pages/topology/icons';
 import { useTopologyMap, type MapComponent, type MapLink, type MapView } from '../../pages/topology/map/api';
+import { tierTone } from '../../pages/topology/map/visual';
 import { useFigureSelection } from '../../genui/useFigureSelection';
 import { figureTarget } from '../../genui/figureTarget';
 import { GraphPicture, type GraphLink, type GraphNode } from './graph';
@@ -77,6 +78,7 @@ export function TopologyView({ componentId = '', focus, depth, title }: Topology
         sub: [family?.display, c.instances > 1 ? `×${c.instances}` : ''].filter(Boolean).join(' '),
         icon: c.kind === 'service' ? Box : c.kind === 'external' ? Globe : iconForKey(family?.icon),
         status: c.status,
+        tier: tierTone(c),
         focus: c.key === slice.center?.key,
       };
     });
@@ -96,14 +98,19 @@ export function TopologyView({ componentId = '', focus, depth, title }: Topology
 
   const node = slice?.center?.node_ids[0];
   return (
-    <figure {...figureTarget(choice, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 picus-a2ui-card px-3 py-2.5">
+    <figure {...figureTarget(choice, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2.5 picus-a2ui-card picus-a2ui-card--elevated px-4 py-3.5">
       <figcaption className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-fg">
-          <Network size={13} aria-hidden className="shrink-0 text-accent-fg" />
+        <span className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold tracking-[-0.01em] text-fg">
+          <Network size={14} aria-hidden className="shrink-0 text-accent-fg" />
           <span className="min-w-0">{title ?? (focus ? t('a2ui.topologyAround', { name: slice?.center?.name ?? focus }) : t('a2ui.topology'))}</span>
-          {map.isSuccess && picture && picture.nodes.length > 0 && <span className="shrink-0 rounded-full bg-ok-soft px-1.5 text-[10px] font-medium leading-4 text-ok">{t('a2ui.live')}</span>}
+          {map.isSuccess && picture && picture.nodes.length > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-medium leading-3.5 text-ok">
+              <span className="size-1.5 rounded-full bg-ok" aria-hidden />
+              {t('a2ui.live')}
+            </span>
+          )}
         </span>
-        <Link to={node ? `/topology?node=${node}` : '/topology'} className="inline-flex shrink-0 items-center gap-1 rounded-sm py-1 text-xs text-accent-fg hover:underline focus-visible:underline">
+        <Link to={node ? `/topology?node=${node}` : '/topology'} className="inline-flex shrink-0 items-center gap-1 rounded-sm py-1 text-xs font-medium text-accent-fg hover:underline focus-visible:underline">
           {t('a2ui.openTopology')}<ArrowUpRight size={13} aria-hidden />
         </Link>
       </figcaption>
@@ -148,15 +155,15 @@ export function DiagramView({ componentId = '', title, direction, nodes, edges }
     const named = [...new Set(nodes.flatMap(n => (n.group ? [n.group] : [])))];
     return {
       tiers: named.length > 0 ? named : undefined,
-      nodes: nodes.map(n => ({ key: n.id, label: n.label, sub: n.sub, icon: diagramKinds[n.kind ?? ''] ?? Hexagon, status: n.status, group: n.group ?? named[0] })),
+      nodes: nodes.map(n => ({ key: n.id, label: n.label, sub: n.sub, kind: n.kind, icon: diagramKinds[n.kind ?? ''] ?? Hexagon, status: n.status, group: n.group ?? named[0] })),
       links: edges.map(e => ({ from: e.from, to: e.to, label: e.label, dashed: e.dashed, status: e.status })),
     };
   }, [nodes, edges]);
   return (
-    <figure {...figureTarget(nodeSelection, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2 picus-a2ui-card px-3 py-2.5">
-      <figcaption className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+    <figure {...figureTarget(nodeSelection, undefined, true)} className="m-0 flex min-w-0 flex-col gap-2.5 picus-a2ui-card picus-a2ui-card--elevated px-4 py-3.5">
+      <figcaption className="flex items-center gap-2 text-[13.5px] font-semibold tracking-[-0.01em] text-fg">
         <span className="min-w-0">{title}</span>
-        <span className="shrink-0 rounded-full border border-panel-2 px-1.5 text-[10px] font-medium leading-4 text-dim">{t('a2ui.sketch')}</span>
+        <span className="shrink-0 rounded-full border border-line bg-panel-2/60 px-2 py-0.5 text-[10px] font-medium leading-3.5 text-dim">{t('a2ui.sketch')}</span>
       </figcaption>
       <GraphPicture nodes={picture.nodes} links={picture.links} direction={direction} tiers={picture.tiers}
         nodeSelection={nodeSelection} edgeSelection={edgeSelection} />
