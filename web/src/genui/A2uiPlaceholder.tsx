@@ -85,11 +85,12 @@ function SkeletonBody({ shape }: { shape: string }) {
 /** Where an interface block will be, while it is written (or its renderer loads). */
 export function A2uiPlaceholder({ shape = '' }: { shape?: string }) {
   const { t } = useTranslation('assistant');
+  const label = shape ? t(`a2ui.buildingShape.${shape}`, { defaultValue: t('a2ui.building') }) : t('a2ui.building');
   return (
     <div role="status" data-draft-shape={shape || undefined} className="picus-a2ui-skeleton flex flex-col gap-2.5 picus-a2ui-card picus-a2ui-card--subtle p-3.5">
       <span className="flex items-center gap-2 text-xs text-dim">
         <span aria-hidden className="home-pulse inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent-fg" />
-        {t('a2ui.building')}
+        {label}
       </span>
       <SkeletonBody shape={shape} />
     </div>

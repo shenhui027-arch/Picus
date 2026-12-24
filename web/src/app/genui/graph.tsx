@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { figureTarget } from '../../genui/figureTarget';
+import { useCrossHighlight } from '../../genui/crossHighlight';
 import type { useFigureSelection } from '../../genui/useFigureSelection';
 import { Tooltip } from '../../ui/Tooltip';
 import { estimateTextWidth, tierTokens, type TierTone } from '../../pages/topology/map/visual';
@@ -228,6 +229,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
   const marker = useId();
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
+  const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const active = hovered ?? focused;
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
@@ -397,7 +399,8 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
             const status = node.status ?? 'unknown';
             const tier = node.tier ?? nodeTierTone(node.kind);
             const palette = tierTokens(tier);
-            const borderColor = node.focus || active === node.key
+            const crossMatched = matchesEntity(node.label) || matchesEntity(node.key);
+            const borderColor = node.focus || active === node.key || crossMatched
               ? 'var(--color-selection-ink)'
               : status === 'bad' || status === 'warn'
                 ? statusStroke[status]
@@ -408,12 +411,13 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
                 <GraphLabel
                   {...(nodeSelection && figureTarget(nodeSelection, index))}
                   data-tier={tier}
+                  data-cross-highlighted={crossMatched || undefined}
                   text={node.sub ? `${node.label} · ${node.sub}` : node.label}
-                  onPointerEnter={() => setHovered(node.key)}
-                  onPointerLeave={() => setHovered(undefined)}
-                  onFocus={() => setFocused(node.key)}
-                  onBlur={() => setFocused(undefined)}
-                  className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border px-2.5 transition-[border-color,box-shadow,background-color] duration-[var(--motion-state,150ms)] ${node.focus ? 'ring-2 ring-selection-ink/20' : ''}`}
+                  onPointerEnter={() => { setHovered(node.key); setActiveEntity(node.label); }}
+                  onPointerLeave={() => { setHovered(undefined); setActiveEntity(null); }}
+                  onFocus={() => { setFocused(node.key); setActiveEntity(node.label); }}
+                  onBlur={() => { setFocused(undefined); setActiveEntity(null); }}
+                  className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border px-2.5 transition-[border-color,box-shadow,background-color] duration-[var(--motion-state,150ms)] ${node.focus || crossMatched ? 'ring-2 ring-selection-ink/25' : ''}`}
                   style={{
                     borderColor,
                     background: `linear-gradient(135deg, color-mix(in srgb, ${palette.wash} 70%, var(--color-panel)), var(--color-panel) 78%)`,

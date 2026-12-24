@@ -1,5 +1,8 @@
+import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it } from 'vitest';
+import assistantZh from '../locales/zh-CN/assistant.json';
 import { fullCatalog } from './basicCatalog';
 import { uiText } from './format';
 import { prepareSurface } from './surface';
@@ -26,13 +29,15 @@ describe('VisualCanvas security validator', () => {
     ).toBe(true);
   });
 
-  it('rejects every forbidden security pattern case-insensitively across html, css, and script', () => {
+  it('rejects every forbidden security pattern across html, css, and script while allowing normal function() callbacks', () => {
     for (const pattern of CANVAS_FORBIDDEN_PATTERNS) {
       const mixed = pattern.toUpperCase();
       expect(isSafeCanvasSpec({ html: `<div>${mixed}</div>` }), `html:${pattern}`).toBe(false);
       expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: `body { /* ${mixed} */ }` }), `css:${pattern}`).toBe(false);
       expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: `var x = "${mixed}";` }), `script:${pattern}`).toBe(false);
     }
+    expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: 'new Function("return 1")()' })).toBe(false);
+    expect(isSafeCanvasSpec({ html: '<button id="b">Go</button>', script: 'document.getElementById("b").addEventListener("click", function() { window.picusCanvas.resize(260); });' })).toBe(true);
   });
 
   it('rejects empty HTML and payloads exceeding UTF-8 byte limits', () => {
@@ -91,15 +96,20 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     expect(clampCanvasHeight(50)).toBe(120);
     expect(clampCanvasHeight(999)).toBe(640);
 
+    const i18n = createInstance();
+    void i18n.init({ lng: 'zh-CN', ns: ['assistant'], defaultNS: 'assistant', resources: { 'zh-CN': { assistant: assistantZh } }, initAsync: false });
+
     const safeHtml = renderToStaticMarkup(
-      <VisualCanvasView
-        componentId="vc-1"
-        title="连接池阻塞机理"
-        subtitle="请求排队示意"
-        height={280}
-        html='<div class="canvas-card c-blue">Pool</div>'
-        caption="示意动画用于辅助理解连接耗尽过程"
-      />,
+      <I18nextProvider i18n={i18n}>
+        <VisualCanvasView
+          componentId="vc-1"
+          title="连接池阻塞机理"
+          subtitle="请求排队示意"
+          height={280}
+          html='<div class="canvas-card c-blue">Pool</div>'
+          caption="示意动画用于辅助理解连接耗尽过程"
+        />
+      </I18nextProvider>,
     );
     expect(safeHtml).toContain('连接池阻塞机理');
     expect(safeHtml).toContain('AI 示意画布');
@@ -109,11 +119,13 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     expect(safeHtml).toContain('示意动画用于辅助理解连接耗尽过程');
 
     const blockedHtml = renderToStaticMarkup(
-      <VisualCanvasView
-        componentId="vc-bad"
-        title="Unsafe"
-        html='<img src="https://evil.example/x.png" />'
-      />,
+      <I18nextProvider i18n={i18n}>
+        <VisualCanvasView
+          componentId="vc-bad"
+          title="Unsafe"
+          html='<img src="https://evil.example/x.png" />'
+        />
+      </I18nextProvider>,
     );
     expect(blockedHtml).toContain('role="alert"');
     expect(blockedHtml).not.toContain('<iframe');

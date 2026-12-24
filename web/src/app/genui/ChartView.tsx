@@ -10,6 +10,7 @@ import { Button, Donut, IconButton, Select, SelectContent, SelectItem, SelectTri
 import { formatDateTime } from '../../lib/format';
 import { useA2uiReply, usePanelState } from '../../genui/context';
 import { useLinkedFigure } from '../../genui/linked';
+import { useCrossHighlight } from '../../genui/crossHighlight';
 import { useFigureSelection } from '../../genui/useFigureSelection';
 import { sampleExtents, sampleRange, sampleTimes, selectedSpans } from '../../ui/chart/sampleRange';
 import { tableSelectionLimit } from '../../genui/tableRows';
@@ -101,6 +102,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
   const { t } = useTranslation('reports');
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
+  const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const active = hover ?? focus;
   const segments = (data.slices ?? []).map(({ label, value }, index) => {
     const name = label || String(index + 1);
@@ -161,9 +163,10 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
                       if (pick.indices.includes(index)) pick.toggle(index);
                     }}
                     data-linked={linked.has(index) && !pick.indices.includes(index) || undefined}
-                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 data-[active=true]:bg-panel-2/65 transition-colors duration-[var(--motion-state,150ms)] [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded-lg border-b border-line/60 px-2 py-1 last:border-none hover:bg-panel-2/60 focus-visible:bg-panel-2/60 focus-visible:outline-offset-[-2px]"
-                    onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
-                    onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
+                    data-cross-highlighted={matchesEntity(label) || undefined}
+                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 data-[cross-highlighted=true]:bg-info-soft/50 data-[active=true]:bg-panel-2/65 transition-colors duration-[var(--motion-state,150ms)] [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded-lg border-b border-line/60 px-2 py-1 last:border-none hover:bg-panel-2/60 focus-visible:bg-panel-2/60 focus-visible:outline-offset-[-2px]"
+                    onPointerEnter={() => { setHover(index); setActiveEntity(label); }} onPointerLeave={() => { setHover(null); setActiveEntity(null); }}
+                    onFocus={() => { setHover(null); setFocus(index); setActiveEntity(label); }} onBlur={() => { setFocus(null); setActiveEntity(null); }}
                     onKeyDown={e => {
                       if (e.key === 'Escape') {
                         setHover(null);

@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useContext,
@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { formatPercentLiteral } from '../lib/format';
 import { useA2uiReply, usePanelState } from './context';
 import { useCrossHighlight } from './crossHighlight';
@@ -17,7 +18,7 @@ import { drawRecord } from './drawing';
 import { EvidenceContext } from './evidence';
 import { useFigureRows } from './figureTarget';
 import { actionMessage, isObject, reportUnit, statReading, type UiAction } from './format';
-import { IconView } from './icons';
+import { IconView, icons } from './icons';
 import { evaluateSafeExpr } from './safeExpr';
 import { SourceContext, useSource } from './source';
 
@@ -62,6 +63,7 @@ export function ViewSwitchView({
   options,
   renderChild,
 }: ViewSwitchProps) {
+  const { t } = useTranslation('assistant');
   const baseId = useId();
   const initial = useMemo(() => resolveViewSwitchValue(options, defaultValue), [options, defaultValue]);
   const [stored, setStored] = usePanelState<string>(componentId, 'value', initial);
@@ -116,7 +118,7 @@ export function ViewSwitchView({
         <div
           ref={listRef}
           role="tablist"
-          aria-label={title || '视图切换'}
+          aria-label={title || t('a2ui.interactive.viewSwitch', { defaultValue: '视图切换' })}
           className={
             variant === 'segmented'
               ? 'relative inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-line bg-panel-2/75 p-0.5'
@@ -247,6 +249,7 @@ export function CompareCardView({
   items,
   summary,
 }: CompareCardProps) {
+  const { t } = useTranslation('assistant');
   const target = useFigureRows(componentId, title, 'items', items.map((_, i) => i));
   const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const hasDelta = items.some(item => !!item.delta?.trim());
@@ -273,10 +276,10 @@ export function CompareCardView({
               : 'grid-cols-[minmax(6rem,1.4fr)_minmax(4.5rem,1fr)_minmax(4.5rem,1fr)]'
           }`}
         >
-          <span>指标项</span>
+          <span>{t('a2ui.interactive.metric', { defaultValue: '指标项' })}</span>
           <span className="text-right">{leftLabel}</span>
           <span className="text-right">{rightLabel}</span>
-          {hasDelta && <span className="text-right">变化</span>}
+          {hasDelta && <span className="text-right">{t('a2ui.interactive.delta', { defaultValue: '变化' })}</span>}
         </div>
 
         <ul className="m-0 list-none divide-y divide-line/65 p-0">
@@ -417,7 +420,7 @@ export function ActionBarView({ componentId, title, items }: ActionBarProps) {
                     primary ? 'bg-accent-fg/15 text-accent-fg' : 'bg-panel-2 text-muted group-hover:text-fg'
                   }`}
                 >
-                  <IconView name={item.icon} size={15} inherit />
+                  {icons[item.icon] ? <IconView name={item.icon} size={15} inherit /> : <Sparkles size={15} aria-hidden />}
                 </span>
               )}
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -534,6 +537,7 @@ function buildDefaults(controls: WhatIfControl[]): Record<string, number> {
 }
 
 export function WhatIfView({ componentId, title, subtitle, controls, metrics, note }: WhatIfProps) {
+  const { t } = useTranslation('assistant');
   const defaults = useMemo(() => buildDefaults(controls), [controls]);
   const [stored, setStored] = usePanelState<Record<string, number>>(componentId, 'values', defaults);
 
@@ -587,7 +591,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
         <div className="flex shrink-0 items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full border border-line bg-panel-2/75 px-2 py-0.5 text-[11px] font-medium text-muted">
             <SlidersHorizontal size={11} aria-hidden className="text-accent-fg" />
-            AI 示意推演
+            {t('a2ui.interactive.simulationBadge', { defaultValue: 'AI 示意推演' })}
           </span>
           <button
             type="button"
@@ -596,7 +600,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
             className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RotateCcw size={11} aria-hidden />
-            重置
+            {t('a2ui.interactive.reset', { defaultValue: '重置' })}
           </button>
         </div>
       </div>
@@ -664,7 +668,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium ${style.badge}`}
                     >
                       <span className={`size-1.5 rounded-full ${style.dot}`} aria-hidden />
-                      {style.label}
+                      {t(`a2ui.interactive.tones.${tone}`, { defaultValue: style.label })}
                     </span>
                   )}
                 </div>

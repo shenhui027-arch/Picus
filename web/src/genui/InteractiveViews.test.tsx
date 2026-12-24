@@ -2,6 +2,7 @@ import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
+import assistantZh from '../locales/zh-CN/assistant.json';
 import { fullCatalog } from './basicCatalog';
 import { A2uiReplyContext, PanelViewContext } from './context';
 import { CrossHighlightProvider, normalizeEntityName, useCrossHighlight } from './crossHighlight';
@@ -20,6 +21,12 @@ import {
 import { SourceContext } from './source';
 import { prepareSurface, rendererSurface } from './surface';
 
+function makeTestI18n() {
+  const instance = createInstance();
+  void instance.init({ lng: 'zh-CN', ns: ['assistant'], defaultNS: 'assistant', resources: { 'zh-CN': { assistant: assistantZh } }, initAsync: false });
+  return instance;
+}
+
 describe('ViewSwitch', () => {
   const options = [
     { label: '按服务', value: 'service', badge: '4', child: 'pane-svc' },
@@ -27,19 +34,22 @@ describe('ViewSwitch', () => {
   ];
 
   it('renders segmented and pill variants and restores active pane from PanelViewContext', () => {
+    const i18n = makeTestI18n();
     const render = (variant: 'segmented' | 'pills', saved?: string) => {
       const views = saved ? new Map([['sw', new Map<string, unknown>([['value', saved]])]]) : undefined;
       return renderToStaticMarkup(
-        <PanelViewContext.Provider value={views}>
-          <ViewSwitchView
-            componentId="sw"
-            title="维度切换"
-            variant={variant}
-            defaultValue="service"
-            options={options}
-            renderChild={id => <div data-child={id}>Child {id}</div>}
-          />
-        </PanelViewContext.Provider>,
+        <I18nextProvider i18n={i18n}>
+          <PanelViewContext.Provider value={views}>
+            <ViewSwitchView
+              componentId="sw"
+              title="维度切换"
+              variant={variant}
+              defaultValue="service"
+              options={options}
+              renderChild={id => <div data-child={id}>Child {id}</div>}
+            />
+          </PanelViewContext.Provider>
+        </I18nextProvider>,
       );
     };
 
@@ -308,7 +318,12 @@ describe('WhatIf', () => {
     expect(formatWhatIfNumber(null, '%')).toBe('—');
     expect(formatWhatIfNumber(66.666, '%')).toBe('66.67%');
 
-    const baseline = renderToStaticMarkup(<WhatIfView {...props} />);
+    const i18n = makeTestI18n();
+    const baseline = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <WhatIfView {...props} />
+      </I18nextProvider>,
+    );
     expect(baseline).toContain('AI 示意推演');
     expect(baseline).toContain('50%'); // 800 / (4 * 4) = 50
     expect(baseline).toContain('data-whatif-tone="ok"');
@@ -318,9 +333,11 @@ describe('WhatIf', () => {
     // Simulating user moving slider to qps=1800, replicas=5 -> 1800 / 20 = 90% (bad) & 10% headroom (bad)
     const views = new Map([['sim', new Map<string, unknown>([['values', { qps: 1800, replicas: 5 }]])]]);
     const updated = renderToStaticMarkup(
-      <PanelViewContext.Provider value={views}>
-        <WhatIfView {...props} />
-      </PanelViewContext.Provider>,
+      <I18nextProvider i18n={i18n}>
+        <PanelViewContext.Provider value={views}>
+          <WhatIfView {...props} />
+        </PanelViewContext.Provider>
+      </I18nextProvider>,
     );
     expect(updated).toContain('90%');
     expect(updated).toContain('10%');

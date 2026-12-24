@@ -1,5 +1,6 @@
 import { ShieldAlert, Sparkles } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useA2uiReply } from './context';
 import { EvidenceContext } from './evidence';
 import { actionMessage, isObject } from './format';
@@ -46,8 +47,10 @@ export const CANVAS_FORBIDDEN_PATTERNS = [
   'parent.',
   'top.',
   'eval(',
-  'function(',
 ] as const;
+
+/** Case-sensitive forbidden patterns (block `new Function(...)` while allowing `function()` callbacks). */
+export const CANVAS_FORBIDDEN_EXACT = ['Function('] as const;
 
 const MIRRORED_CSS_VARS = [
   '--color-bg',
@@ -173,7 +176,10 @@ export function clampCanvasHeight(value: unknown): number {
 
 function hasForbiddenPattern(source: string): boolean {
   const lower = source.toLowerCase();
-  return CANVAS_FORBIDDEN_PATTERNS.some(pattern => lower.includes(pattern));
+  return (
+    CANVAS_FORBIDDEN_PATTERNS.some(pattern => lower.includes(pattern)) ||
+    CANVAS_FORBIDDEN_EXACT.some(pattern => source.includes(pattern))
+  );
 }
 
 /** Shared security validator used in both surface.ts and VisualCanvasView.tsx. */
@@ -222,6 +228,7 @@ function sanitizeInlineScript(script: string): string {
 
 const SEMANTIC_CANVAS_CSS = `
 :root {
+  color-scheme: dark;
   --color-ink: var(--color-fg);
   --c-blue-fg: #93c5fd; --c-blue-bg: rgba(59, 130, 246, 0.16); --c-blue-border: rgba(96, 165, 250, 0.42); --c-blue-solid: #60a5fa;
   --c-cyan-fg: #67e8f9; --c-cyan-bg: rgba(6, 182, 212, 0.16); --c-cyan-border: rgba(34, 211, 238, 0.42); --c-cyan-solid: #22d3ee;
@@ -233,6 +240,7 @@ const SEMANTIC_CANVAS_CSS = `
   --c-signal-fg: var(--color-accent-fg); --c-signal-bg: var(--color-accent-soft); --c-signal-border: color-mix(in srgb, var(--color-accent-fg) 46%, transparent); --c-signal-solid: var(--color-accent-fg);
 }
 html[data-theme="light"] {
+  color-scheme: light;
   --c-blue-fg: #1d4ed8; --c-blue-bg: #eff6ff; --c-blue-border: #93c5fd; --c-blue-solid: #2563eb;
   --c-cyan-fg: #0e7490; --c-cyan-bg: #ecfeff; --c-cyan-border: #67e8f9; --c-cyan-solid: #0891b2;
   --c-violet-fg: #6d28d9; --c-violet-bg: #f5f3ff; --c-violet-border: #c4b5fd; --c-violet-solid: #7c3aed;
@@ -246,7 +254,7 @@ html[data-theme="light"] {
 html, body {
   margin: 0;
   padding: 0;
-  background: transparent;
+  background: var(--color-panel, transparent);
   color: var(--color-fg);
   font-family: var(--font-sans);
   font-size: 13px;
@@ -409,6 +417,7 @@ export function VisualCanvasView({
   script,
   caption,
 }: VisualCanvasProps) {
+  const { t } = useTranslation('assistant');
   const { onAction, historical } = useA2uiReply();
   const source = useSource(componentId);
   const sourceCtx = useContext(SourceContext);
@@ -503,7 +512,7 @@ export function VisualCanvasView({
           <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-medium text-fg">{title}</span>
-            <span className="text-muted">该示意画布包含受限指令或外链，已被沙箱安全策略拦截。</span>
+            <span className="text-muted">{t('a2ui.interactive.canvasBlocked', { defaultValue: '该示意画布包含受限指令或外链，已被沙箱安全策略拦截。' })}</span>
           </div>
         </div>
       </figure>
@@ -519,7 +528,7 @@ export function VisualCanvasView({
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-2/75 px-2 py-0.5 text-[11px] font-medium text-muted">
           <Sparkles size={11} aria-hidden className="text-accent-fg" />
-          AI 示意画布
+          {t('a2ui.interactive.canvasBadge', { defaultValue: 'AI 示意画布' })}
         </span>
       </figcaption>
       <div className="relative bg-panel/40">

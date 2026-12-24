@@ -25,8 +25,9 @@ var (
 		"fetch(", "xmlhttprequest", "websocket", "eventsource", "navigator.sendbeacon", "import(",
 		"document.cookie", "localstorage", "sessionstorage", "indexeddb",
 		"window.parent", "window.top", "parent.", "top.",
-		"eval(", "function(",
+		"eval(",
 	}
+	uiCanvasForbiddenExact = []string{"Function("}
 )
 
 // Data bindings may be relative to a template row. Renderer-side function
@@ -423,6 +424,11 @@ func (n uiNode) checkVisualCanvas() error {
 		lower := strings.ToLower(raw)
 		for _, bad := range uiCanvasForbidden {
 			if strings.Contains(lower, bad) {
+				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
+			}
+		}
+		for _, bad := range uiCanvasForbiddenExact {
+			if strings.Contains(raw, bad) {
 				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
 			}
 		}

@@ -10,6 +10,7 @@ import { rendererSurface } from './surface';
 import { SourceContext } from './source';
 import { projectPanels, projectViews, revisedSelections, type Panel } from './panels';
 import { EvidenceContext, FailureContext, RankingWarnings } from './evidence';
+import { CrossHighlightProvider } from './crossHighlight';
 import { LinkedFigures } from './linked';
 import { groupReadings, readPanel, type Reading } from './reading';
 import { ReadingGroup } from './layout';
@@ -101,12 +102,14 @@ function Panels({ steps, views, catalog, compose, failed, preview }: BlockProps 
     };
   });
   return (
-    <LinkedFigures panels={panels}>
-      <SequenceContext.Provider value={sequence}>
-        {compose ? compose(slots) : <div className="flex min-w-0 flex-col gap-3">{slots.map(s => s.content)}</div>}
-      </SequenceContext.Provider>
-      {preview && !pending && <A2uiPlaceholder />}
-    </LinkedFigures>
+    <CrossHighlightProvider>
+      <LinkedFigures panels={panels}>
+        <SequenceContext.Provider value={sequence}>
+          {compose ? compose(slots) : <div className="flex min-w-0 flex-col gap-3">{slots.map(s => s.content)}</div>}
+        </SequenceContext.Provider>
+        {preview && !pending && <A2uiPlaceholder />}
+      </LinkedFigures>
+    </CrossHighlightProvider>
   );
 }
 

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, CopyButton, IconButton, Pagination, Popover, PopoverContent, PopoverTrigger, SearchBox, Tooltip } from '../ui';
 import { clickedRow, useTableSelection } from './useTableSelection';
 import { useLinkedRows } from './linked';
+import { useCrossHighlight } from './crossHighlight';
 import { useA2uiReply, usePanelState } from './context';
 import { RankingWarnings } from './evidence';
 import { tableReading } from './format';
@@ -150,6 +151,7 @@ export function TableView(props: TableProps) {
   const heading = title || caption;
   const { t, i18n } = useTranslation('assistant');
   const linked = useLinkedRows(componentId);
+  const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const mismatch = useContext(RankingWarnings).has(componentId);
   const { canAsk, scope, own, selected, whole, atLimit, commit } = useMessageRows(props, heading);
   const { search, setSearch, query, setQuery, sort, toggleSort, setPage, comparing, setComparing, indices, current, shown, numeric } =
@@ -230,10 +232,16 @@ export function TableView(props: TableProps) {
               const checked = preview ? preview.includes(index) : whole || selected.includes(index);
               const disabled = !canAsk || (atLimit && !checked);
               const cells = columns.map((column, c) => tableReading(String(rows[index][c] ?? ''), column));
+              const entityCell = cells.find((val, c) => !numeric[c] && val && val !== '—');
+              const crossMatched = !checked && cells.some((val, c) => !numeric[c] && matchesEntity(val));
               return (
                 <tr key={index} {...drawRecord(position)} data-figure-row={canAsk || undefined} data-figure-picked={checked || undefined}
-                  data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
-                  className={`border-t border-line/60 transition-colors duration-[var(--motion-state,150ms)] data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-selection-ink/[0.07]' : 'hover:bg-panel-2/55'}`}>
+                  data-linked={(!checked && linked.has(index)) || undefined}
+                  data-cross-highlighted={crossMatched || undefined}
+                  onMouseEnter={() => { if (entityCell) setActiveEntity(entityCell); }}
+                  onMouseLeave={() => { if (entityCell) setActiveEntity(null); }}
+                  onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
+                  className={`border-t border-line/60 transition-colors duration-[var(--motion-state,150ms)] data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 data-[cross-highlighted=true]:bg-info-soft/45 ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-selection-ink/[0.07]' : 'hover:bg-panel-2/55'}`}>
                   {canAsk && (
                     <td className="pt-1.5 pl-1.5 align-top">
                       <button type="button" role="checkbox" aria-checked={checked} disabled={disabled}
