@@ -1,5 +1,6 @@
 import { formatDateTime } from '../../lib/format';
 import type { ChartTheme } from './theme';
+import { areaLinearGradient, hexWithAlpha } from './chartUtils';
 import { chartWindow, formatScaledValue, formatUnitLabel } from './metricFormat';
 import type { ChartBlockData } from './chartData';
 import { classifySeries, pickScale, type ReportChartTheme, type ValueScale } from './reportChartTheme';
@@ -517,8 +518,16 @@ export function buildLineOrAreaOption(
       ? {
           silent: true,
           symbol: 'circle',
-          symbolSize: 6,
-          itemStyle: { color: peakColor },
+          symbolSize: isStatic ? 6 : 7,
+          itemStyle: isStatic
+            ? { color: peakColor }
+            : {
+                color: peakColor,
+                borderColor: rt.colors.background,
+                borderWidth: 2,
+                shadowBlur: 6,
+                shadowColor: hexWithAlpha(peakColor, 0.35),
+              },
           label: {
             show: true,
             position: peakBelow ? 'bottom' : 'top',
@@ -570,6 +579,19 @@ export function buildLineOrAreaOption(
     }
 
     const gapBrokenPoints = insertGapNulls(s.points, seriesSteps[idx]);
+    const isContextSeries = vis.role === 'previous' || vis.role === 'baseline' || vis.role === 'forecast';
+    const softInteractiveWash = !isStatic && !filled && !isContextSeries && series.length <= 2;
+    const areaStyle = filled
+      ? useThresholdVisualMap
+        ? { opacity: rt.line.areaOpacity }
+        : isStatic
+          ? { color: vis.color, opacity: rt.line.areaOpacity }
+          : { color: areaLinearGradient(vis.color, Math.max(rt.line.areaOpacity + 0.08, 0.22), 0.01) }
+      : softInteractiveWash
+        ? useThresholdVisualMap
+          ? { opacity: 0.08 }
+          : { color: areaLinearGradient(vis.color, series.length === 1 ? 0.18 : 0.12, 0) }
+        : undefined;
     return {
       name: vis.name,
       type: 'line' as const,
@@ -590,11 +612,7 @@ export function buildLineOrAreaOption(
             type: vis.dash,
           },
       itemStyle: useThresholdVisualMap ? undefined : { color: vis.color },
-      areaStyle: filled
-        ? useThresholdVisualMap
-          ? { opacity: rt.line.areaOpacity }
-          : { color: vis.color, opacity: rt.line.areaOpacity }
-        : undefined,
+      areaStyle,
       endLabel: useEndLabel
         ? {
             show: true,
@@ -606,7 +624,7 @@ export function buildLineOrAreaOption(
           }
         : undefined,
       labelLayout: useEndLabel ? { moveOverlap: 'shiftY' as const } : undefined,
-      emphasis: { focus: 'series' as const },
+      emphasis: { focus: 'series' as const, ...(isStatic ? {} : { lineStyle: { width: rt.line.width + 0.75 } }) },
       markLine,
       markArea,
       markPoint,

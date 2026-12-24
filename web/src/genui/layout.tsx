@@ -1,6 +1,6 @@
 import { drawRecord } from './drawing';
 import { Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
-import { Fragment, useContext, useId, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { FlowRow } from './FlowRow';
 import { HasDetailTable, LayoutContext, usePanelState } from './context';
 import { SharedNote, SnapshotNote, SourceNote } from './evidence';
@@ -68,15 +68,45 @@ function MoreEvidence({ children, rows, duplicate, shared, owner }: {
   const { t } = useTranslation('assistant');
   const id = useId();
   const [open, setOpen] = usePanelState(owner, 'expanded', false);
+  const [mounted, setMounted] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [open, mounted]);
+
+  const showChildren = open || mounted;
   return (
     <div className="min-w-0">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={id}
-        className="flex min-h-7 items-center gap-1.5 rounded text-xs font-medium text-accent-fg hover:underline">
-        <ChevronDown size={14} aria-hidden className={open ? 'rotate-180' : ''} />
+        className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 text-xs font-medium text-accent-fg transition-colors duration-[var(--motion-state,150ms)] hover:bg-accent-soft/60 hover:underline">
+        <ChevronDown size={14} aria-hidden className={`transition-transform duration-[var(--motion-state,150ms)] ease-[var(--ease-smooth)] ${open ? 'rotate-180' : ''}`} />
         {duplicate ? t('a2ui.sameView') : rows ? t('a2ui.details', { count: rows }) : t('a2ui.otherView')}
       </button>
-      <div id={id} hidden={!open} className="pt-1">
-        {open && <SharedNote.Provider value={shared}>{children}</SharedNote.Provider>}
+      <div
+        id={id}
+        className="chat-fold"
+        data-open={open}
+        aria-hidden={!open || undefined}
+        inert={!open || undefined}
+        onTransitionEnd={event => {
+          if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !open) {
+            setMounted(false);
+          }
+        }}
+      >
+        <div className="min-w-0">
+          {showChildren && (
+            <div className="pt-1.5">
+              <SharedNote.Provider value={shared}>{children}</SharedNote.Provider>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -173,9 +203,13 @@ export function CalloutView({ componentId = '', tone = 'info', title, text }: { 
   const choice = useFigureSelection(componentId, title || text?.slice(0, 64) || '');
   return (
     <div data-draw-note {...figureTarget(choice)}
-      className={`flex gap-2.5 rounded-lg border px-3 py-2.5 text-[13px] leading-5 ${style.soft}`}
-      style={{ borderColor: `color-mix(in oklab, ${style.edge} 24%, var(--color-line))` }}
+      className="relative flex gap-3 overflow-hidden rounded-xl border px-3.5 py-3 pl-4 text-[13px] leading-5"
+      style={{
+        borderColor: `color-mix(in oklab, ${style.edge} 24%, var(--color-line))`,
+        background: `color-mix(in oklab, ${style.edge} 7%, var(--color-panel))`,
+      }}
     >
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-[3px]" style={{ backgroundColor: style.edge }} />
       <style.Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${style.ink}`} />
       <div className="flex min-w-0 flex-col gap-0.5">
         {title && <span className="font-semibold text-fg">{title}</span>}
@@ -191,16 +225,37 @@ export function CalloutView({ componentId = '', tone = 'info', title, text }: { 
 export function SummaryView({ componentId = '', title, text, tone = 'neutral', status, kids }: { componentId?: string; title: string; text?: string; tone?: LayoutTone; status?: string; kids: ReactNode }) {
   const style = toneStyle[tone];
   const choice = useFigureSelection(componentId, title);
+  const tinted = tone !== 'neutral';
+  const alertPulse = tone === 'warn' || tone === 'bad';
   return (
     <div className="flex flex-col gap-3">
-      <div {...figureTarget(choice)} className="picus-a2ui-heading flex items-start gap-3">
-        <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${style.soft} ${style.ink}`}>
-          <style.Icon size={18} aria-hidden />
+      <div
+        {...figureTarget(choice)}
+        data-tone={tone}
+        className="picus-a2ui-heading picus-a2ui-card picus-a2ui-card--hero relative flex items-start gap-3.5 overflow-hidden px-4 py-3.5"
+        style={tinted ? {
+          borderColor: `color-mix(in oklab, ${style.edge} 28%, var(--color-line))`,
+          background: `linear-gradient(135deg, color-mix(in oklab, ${style.edge} 10%, var(--color-panel)), var(--color-panel) 65%)`,
+        } : undefined}
+      >
+        <span
+          className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${style.soft} ${style.ink}`}
+          style={{ boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${style.edge} 26%, transparent)` }}
+        >
+          <style.Icon size={19} aria-hidden />
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="m-0 text-base font-semibold leading-6 text-fg">{title}</h2>
-            {status && <span className={`rounded-full px-2 py-px text-[11px] font-medium ${style.soft} ${style.ink}`}>{status}</span>}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 className="m-0 text-[17px] font-semibold leading-6 tracking-[-0.015em] text-fg">{title}</h2>
+            {status && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold leading-4 ${style.soft} ${style.ink}`}
+                style={{ boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${style.edge} 24%, transparent)` }}
+              >
+                {alertPulse && <span className="home-pulse size-1.5 shrink-0 rounded-full bg-current" aria-hidden />}
+                {status}
+              </span>
+            )}
           </div>
           {text && (
             <div className="text-[13px] leading-5 text-muted">

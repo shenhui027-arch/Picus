@@ -118,7 +118,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
 
   return (
     <>
-      <figcaption className="flex min-w-0 items-center justify-between gap-2 text-[13px] font-medium text-fg">
+      <figcaption className="flex min-w-0 items-center justify-between gap-2 text-[13.5px] font-semibold tracking-[-0.01em] text-fg">
         {pick.enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-accent-fg [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
           : <span className="[overflow-wrap:anywhere]">{title || t('chart.kinds.donut')}</span>}
         {valid && (
@@ -129,14 +129,30 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
       </figcaption>
       {table || !valid ? <ChartDataTable data={data} /> : (
         <div className="@container">
-          <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
-            <Donut onSegment={pick.enabled ? pick.toggle : undefined} segments={highlighted} size={148} thickness={18}
-              center={center.length <= 10 ? <span className={center.length > 7 ? 'text-sm' : 'text-lg'}>{center}</span> : undefined} />
-            <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_fit-content(35%)_auto] gap-x-2 @min-[30rem]:gap-x-4 overflow-y-auto text-[13px] tabular-nums">
+          <div className="mx-auto flex max-w-xl flex-col items-center gap-5 py-2 @min-[25rem]:flex-row @min-[25rem]:gap-8">
+            <div className={`relative shrink-0 transition-transform duration-[var(--motion-state,150ms)] ease-[var(--ease-smooth)] ${active !== null ? 'scale-[1.02]' : ''}`}>
+              <Donut
+                onSegment={pick.enabled ? pick.toggle : undefined}
+                segments={highlighted}
+                size={154}
+                thickness={19}
+                className="[&_svg]:drop-shadow-[0_2px_8px_rgb(0_0_0/10%)]"
+                center={center.length <= 10 ? (
+                  <span className="flex flex-col items-center leading-tight">
+                    <span className={center.length > 7 ? 'text-sm font-semibold' : 'text-lg font-semibold tracking-tight'}>{center}</span>
+                    {selected && selected.label.length <= 14 && (
+                      <span className="mt-0.5 max-w-[84px] truncate text-[10px] font-medium text-muted">{selected.label}</span>
+                    )}
+                  </span>
+                ) : undefined}
+              />
+            </div>
+            <ul className="grid max-h-64 w-full min-w-0 grid-cols-[minmax(0,1fr)_fit-content(35%)_auto] gap-x-2.5 gap-y-0.5 @min-[30rem]:gap-x-4 overflow-y-auto text-[13px] tabular-nums">
               {segments.map(({ label, value, color }, index) => (
                 <Tooltip key={index} content={<span className="[overflow-wrap:anywhere]">{label} · {exactReading(value, data.unit)} · {formatShare(value, total)}</span>}>
                   <li {...drawRecord(index)} tabIndex={0} role={pick.enabled ? 'checkbox' : undefined} aria-checked={pick.enabled ? pick.indices.includes(index) : undefined}
                     data-figure-row={pick.enabled || undefined} data-figure-picked={pick.indices.includes(index) || undefined}
+                    data-active={active === index || undefined}
                     onClick={pick.enabled ? e => pick.toggle(index, e.shiftKey) : undefined}
                     onContextMenu={e => {
                       if (!e.altKey || !pick.active || pick.whole) return;
@@ -145,7 +161,7 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
                       if (pick.indices.includes(index)) pick.toggle(index);
                     }}
                     data-linked={linked.has(index) && !pick.indices.includes(index) || undefined}
-                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded border-b border-line last:border-none hover:bg-panel-2/50 focus-visible:bg-panel-2/50 focus-visible:outline-offset-[-2px]"
+                    className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 data-[active=true]:bg-panel-2/65 transition-colors duration-[var(--motion-state,150ms)] [&[role=checkbox]]:cursor-pointer col-span-full grid min-h-8 grid-cols-subgrid items-center rounded-lg border-b border-line/60 px-2 py-1 last:border-none hover:bg-panel-2/60 focus-visible:bg-panel-2/60 focus-visible:outline-offset-[-2px]"
                     onPointerEnter={() => setHover(index)} onPointerLeave={() => setHover(null)}
                     onFocus={() => { setHover(null); setFocus(index); }} onBlur={() => setFocus(null)}
                     onKeyDown={e => {
@@ -158,10 +174,10 @@ function DonutFigure({ title, data, pick, linked, table, setTable }: {
                     }}
                   >
                     <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
-                      <span aria-hidden className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
+                      <span aria-hidden className={`size-2.5 shrink-0 rounded-full transition-transform duration-[var(--motion-instant,90ms)] ${active === index ? 'scale-125' : ''}`} style={{ backgroundColor: color }} />
                       {label}
                     </span>
-                    <span className="text-right font-medium">{formatMetricValue(value, data.unit)}</span>
+                    <span className="text-right font-medium text-fg">{formatMetricValue(value, data.unit)}</span>
                     <span className="text-right text-muted">{formatShare(value, total)}</span>
                   </li>
                 </Tooltip>
@@ -236,10 +252,10 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
   return (
     <figure data-draw-chart={props.kind} data-picked={pick.active || undefined} data-figure-picked={pick.whole || undefined}
       onContextMenu={e => { if (!e.defaultPrevented && e.altKey && pick.active) { e.preventDefault(); pick.clear(); } }}
-      className="m-0 flex min-w-[min(16rem,100%)] flex-none flex-col gap-1.5 picus-a2ui-card px-3 py-2.5 motion-base transition-colors data-picked:border-selection-ink/50">
+      className="m-0 flex min-w-[min(16rem,100%)] flex-none flex-col gap-2.5 picus-a2ui-card picus-a2ui-card--elevated px-4 py-3.5 motion-base transition-colors data-picked:border-selection-ink/50">
       {data?.kind === 'donut' ? <DonutFigure title={title} data={data} pick={pick} linked={linked.rows} table={table} setTable={setTable} /> : (
         <>
-          {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium text-fg">
+          {(props.title || enabled) && <figcaption className="flex flex-wrap items-center justify-between gap-2 text-[13.5px] font-semibold tracking-[-0.01em] text-fg">
             {enabled ? <button type="button" aria-pressed={pick.whole} className="text-left hover:text-selection-ink aria-pressed:text-selection-ink [overflow-wrap:anywhere]" onClick={() => pick.toggle()}>{title}</button>
               : <span className="[overflow-wrap:anywhere]">{title}</span>}
             {enabled && <span className="inline-flex items-center gap-1">

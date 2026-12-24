@@ -1,8 +1,8 @@
-/* Keep the final geometry for the entire entrance. Only ink is revealed. */
+/* Keep the final geometry for the entire entrance. Nodes lift softly in place while edges draw along their routes. */
 @media (prefers-reduced-motion: no-preference) {
   :where([data-ui-stream]) .picus-a2ui-graph[data-drawing] mask path {
-    animation: picus-draw-link calc(var(--motion-slow) * 2.05) cubic-bezier(.32,.02,.4,.94)
-      calc(var(--draw-delay) + var(--motion-slow) * .5) backwards;
+    animation: picus-draw-link 400ms cubic-bezier(.22, 1, .36, 1)
+      calc(var(--draw-delay) + 55ms) backwards;
   }
   .picus-a2ui-graph[data-drawing] mask path[data-incoming] {
     --draw-from: -1;
@@ -10,10 +10,10 @@
   /* Animate the HTML box. Clipping the SVG foreignObject itself can keep
      the entire label invisible in Chromium until its last frame. */
   :where([data-ui-stream]) .picus-a2ui-graph[data-drawing] foreignObject > div {
-    animation: picus-draw-node var(--motion-slow) var(--ease-smooth) var(--draw-delay) backwards;
+    animation: picus-draw-node var(--motion-enter, 260ms) var(--ease-smooth) var(--draw-delay) backwards;
   }
   .picus-a2ui-graph[data-drawing] g > g > foreignObject > div {
-    animation-delay: calc(var(--draw-delay) + var(--motion-slow) * 2);
+    animation-delay: calc(var(--draw-delay) + 180ms);
   }
   .picus-a2ui-graph[data-drawing="ready"] :is(mask path, foreignObject > div) {
     animation-play-state: paused;
@@ -22,11 +22,11 @@
 
 @keyframes picus-draw-link {
   from { stroke-dashoffset: var(--draw-from, 1); opacity: 0; }
-  10% { opacity: 1; }
-  to { stroke-dashoffset: 0; }
+  12% { opacity: 1; }
+  to { stroke-dashoffset: 0; opacity: 1; }
 }
 
 @keyframes picus-draw-node {
-  from { opacity: 0; clip-path: inset(0 20% round 10px); }
-  to { opacity: 1; clip-path: inset(0 round 10px); }
+  from { opacity: 0; transform: translateY(4px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }

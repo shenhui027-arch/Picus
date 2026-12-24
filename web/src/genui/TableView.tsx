@@ -19,6 +19,29 @@ interface TableProps {
   caption?: string;
 }
 
+type CellStatusTone = 'ok' | 'warn' | 'bad';
+
+const statusTokens: Record<CellStatusTone, ReadonlySet<string>> = {
+  ok: new Set(['ok', 'healthy', 'up', 'running', 'active', 'normal', 'passed', 'pass', 'ready', 'online', '正常', '健康', '成功', '运行中', '在线']),
+  warn: new Set(['warn', 'warning', 'degraded', 'slow', 'pending', 'retrying', '告警', '降级', '警告', '待处理', '缓慢']),
+  bad: new Set(['bad', 'down', 'error', 'failed', 'fail', 'critical', 'offline', 'unhealthy', 'crash', 'timeout', '异常', '故障', '失败', '离线', '不可用']),
+};
+
+const statusPillStyle: Record<CellStatusTone, { pill: string; dot: string }> = {
+  ok: { pill: 'bg-ok-soft text-ok', dot: 'bg-ok' },
+  warn: { pill: 'bg-warn-soft text-warn', dot: 'bg-warn' },
+  bad: { pill: 'bg-bad-soft text-bad-text', dot: 'bg-bad' },
+};
+
+function statusCellTone(value: string): CellStatusTone | null {
+  const key = value.trim().toLowerCase();
+  if (!key || key.length > 16) return null;
+  if (statusTokens.ok.has(key)) return 'ok';
+  if (statusTokens.warn.has(key)) return 'warn';
+  if (statusTokens.bad.has(key)) return 'bad';
+  return null;
+}
+
 function CopyRow({ columns, cells, index }: { columns: string[]; cells: string[]; index: number }) {
   const { t } = useTranslation('assistant', { keyPrefix: 'a2ui.table' });
   const label = t('copyRow', { row: index + 1 });
@@ -138,10 +161,10 @@ export function TableView(props: TableProps) {
   const fade = 'motion-safe:animate-[ui-fade-in_var(--motion-fast)_ease-out]';
 
   return (
-    <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card" onContextMenu={cancel} onKeyDown={keyDown}>
+    <div className="min-w-0 max-w-full overflow-hidden picus-a2ui-card picus-a2ui-card--elevated" onContextMenu={cancel} onKeyDown={keyDown}>
       {/* Keep the baseline and hit targets fixed when selection tools appear. */}
       {(heading || canAsk || filterable) && (
-        <div className="@container flex min-h-(--row-height) min-w-0 items-center gap-1.5 px-2 text-[13px] font-medium">
+        <div className="@container flex min-h-(--row-height) min-w-0 items-center gap-1.5 px-3 py-1.5 text-[13.5px] font-semibold tracking-[-0.01em]">
           {heading && canAsk ? (
             <Tooltip content={<>{heading}<br />{t('a2ui.table.gesture')}</>}>
               <button type="button" aria-pressed={whole} className="min-w-0 truncate rounded px-1 text-left hover:text-selection-ink aria-pressed:text-selection-ink" onClick={() => commit()}>{heading}</button>
@@ -149,7 +172,7 @@ export function TableView(props: TableProps) {
           ) : heading ? (
             <span className="min-w-0 px-1 [overflow-wrap:anywhere]">{heading}</span>
           ) : canAsk && (
-            <span className="truncate px-1 text-xs tabular-nums text-muted">{t('a2ui.provenance.count')} {rows.length}</span>
+            <span className="truncate px-1 text-xs font-medium tabular-nums text-muted">{t('a2ui.provenance.count')} {rows.length}</span>
           )}
           <div className="ml-auto flex min-w-0 max-w-[calc(100%-5em)] shrink-0 items-center gap-1.5 empty:hidden">
             {selected.length > 0 && (
@@ -168,7 +191,7 @@ export function TableView(props: TableProps) {
           </div>
         </div>
       )}
-      <div className="grid grid-cols-1 gap-1.5 px-2 pb-1.5 text-xs empty:hidden">
+      <div className="grid grid-cols-1 gap-1.5 px-3 pb-2 text-xs empty:hidden">
         {caption && caption !== heading && <span className="px-1 text-muted [overflow-wrap:anywhere]">{caption}</span>}
         {search && !comparing && <SearchBox value={query} label={t('a2ui.table.filter')} placeholder={t('a2ui.table.filter')}
           onChange={value => { setQuery(value); setPage(1); }} />}
@@ -177,12 +200,12 @@ export function TableView(props: TableProps) {
       </div>
       <div className="overflow-x-auto overscroll-x-contain">
         <table aria-label={heading || t('a2ui.table.all', { count: rows.length })} className="w-full border-collapse text-[13px] leading-5">
-          <thead className="bg-panel-2/60">
+          <thead className="border-y border-line/80 bg-panel-2/70">
             <tr>
-              {canAsk && <th scope="col" className="w-9 pl-1">
+              {canAsk && <th scope="col" className="w-9 pl-1.5">
                 <Tooltip content={t('a2ui.table.gesture')}>
                   <button type="button" aria-label={t('a2ui.table.whole')} aria-pressed={whole}
-                    className="grid size-7 place-items-center rounded-md text-dim hover:text-fg aria-pressed:text-selection-ink" onClick={() => commit()}>
+                    className="grid size-7 place-items-center rounded-md text-dim transition-colors duration-[var(--motion-instant,90ms)] hover:text-fg aria-pressed:text-selection-ink" onClick={() => commit()}>
                     {whole ? <SquareCheck size={15} /> : selected.length ? <SquareMinus size={15} /> : <Square size={15} />}
                   </button>
                 </Tooltip>
@@ -191,9 +214,9 @@ export function TableView(props: TableProps) {
                 const direction = sort?.column === c ? sort.direction : undefined;
                 const Icon = !direction ? ArrowUpDown : direction === 'ascending' ? ArrowUp : ArrowDown;
                 return (
-                  <th key={c} scope="col" aria-sort={direction} className="whitespace-nowrap px-3 py-1 text-xs font-medium text-muted">
+                  <th key={c} scope="col" aria-sort={direction} className="whitespace-nowrap px-3.5 py-1.5 text-[11.5px] font-semibold tracking-[0.01em] text-muted">
                     <button type="button" onClick={() => toggleSort(c)}
-                      className={`flex min-h-7 w-full items-center gap-1 rounded-sm hover:text-fg ${numeric[c] ? 'justify-end' : ''}`}>
+                      className={`flex min-h-7 w-full items-center gap-1 rounded-sm transition-colors duration-[var(--motion-instant,90ms)] hover:text-fg ${direction ? 'text-fg' : ''} ${numeric[c] ? 'justify-end' : ''}`}>
                       {column}<Icon size={12} aria-hidden className={direction ? 'text-accent-fg' : 'text-dim'} />
                     </button>
                   </th>
@@ -210,29 +233,39 @@ export function TableView(props: TableProps) {
               return (
                 <tr key={index} {...drawRecord(position)} data-figure-row={canAsk || undefined} data-figure-picked={checked || undefined}
                   data-linked={(!checked && linked.has(index)) || undefined} onClick={event => { if (!disabled && clickedRow(event)) choose(index, event.shiftKey); }}
-                  className={`border-t border-panel-2 motion-fast transition-colors data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? '' : 'hover:bg-panel-2/50'}`}>
+                  className={`border-t border-line/60 transition-colors duration-[var(--motion-state,150ms)] data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 ${disabled ? '' : 'cursor-pointer'} ${checked ? 'bg-selection-ink/[0.07]' : 'hover:bg-panel-2/55'}`}>
                   {canAsk && (
-                    <td className="pt-1 pl-1 align-top">
+                    <td className="pt-1.5 pl-1.5 align-top">
                       <button type="button" role="checkbox" aria-checked={checked} disabled={disabled}
                         aria-label={t('a2ui.table.selectRow', { row: index + 1 })} onClick={event => choose(index, event.shiftKey)}
-                        className="grid size-7 place-items-center rounded-md text-dim hover:text-fg disabled:opacity-40 aria-checked:text-selection-ink">
+                        className="grid size-7 place-items-center rounded-md text-dim transition-colors duration-[var(--motion-instant,90ms)] hover:text-fg disabled:opacity-40 aria-checked:text-selection-ink">
                         {checked ? <SquareCheck size={15} aria-hidden /> : <Square size={15} aria-hidden />}
                       </button>
                     </td>
                   )}
-                  {cells.map((value, c) => (
-                    <td key={c} className={`min-w-[4.5em] px-3 py-2 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
-                      <span className="inline-block w-max max-w-64 align-top [overflow-wrap:anywhere]">{value}</span>
-                    </td>
-                  ))}
-                  <td data-row-action className="pr-1 pt-1 align-top" onClick={event => event.stopPropagation()}>
+                  {cells.map((value, c) => {
+                    const statusTone = !numeric[c] ? statusCellTone(value) : null;
+                    return (
+                      <td key={c} className={`min-w-[4.5em] px-3.5 py-2.5 align-top ${numeric[c] ? 'whitespace-nowrap text-right tabular-nums' : ''}`}>
+                        {statusTone ? (
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium leading-4 ${statusPillStyle[statusTone].pill}`}>
+                            <span className={`size-1.5 shrink-0 rounded-full ${statusPillStyle[statusTone].dot}`} aria-hidden />
+                            <span>{value}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-block w-max max-w-64 align-top [overflow-wrap:anywhere]">{value}</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td data-row-action className="pr-1.5 pt-1.5 align-top" onClick={event => event.stopPropagation()}>
                     <CopyRow columns={columns} cells={cells} index={index} />
                   </td>
                 </tr>
               );
             })}
             {!shown.length && (
-              <tr><td colSpan={columns.length + (canAsk ? 2 : 1)} className="px-3 py-4 text-center text-xs text-muted">
+              <tr><td colSpan={columns.length + (canAsk ? 2 : 1)} className="px-3.5 py-5 text-center text-xs text-muted">
                 {t(query ? 'a2ui.table.noMatch' : 'a2ui.table.empty')}
               </td></tr>
             )}

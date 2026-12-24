@@ -1,7 +1,9 @@
+import { Clock, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 import { formatDateTime, seriesName } from '../lib/format';
+import { Tooltip, TooltipProvider } from '../ui/Tooltip';
 import { useA2uiReply } from './context';
 import { SourceContext } from './source';
 import type { Json, UiArgs } from './format';
@@ -107,7 +109,9 @@ export function SourceNote({ componentId }: { componentId: string }) {
   const date = (s: number) => formatDateTime(s * 1000, timezone, { dateStyle: 'short', timeStyle: 'medium' });
   const tool = (name: string) => t(`reports:evidence.tools.${name}`, { defaultValue: name });
   const parts: string[] = [];
+  let kind: 'verified' | 'model' | 'unavailable' = 'model';
   if (bound.success) {
+    kind = 'verified';
     const b = bound.data;
     const metric = ['avg', 'min', 'max'].includes(b.metric) ? t(`a2ui.provenance.${b.metric}`)
       : t(`reports:pages.slots.${b.metric}`, { defaultValue: b.metric });
@@ -122,26 +126,70 @@ export function SourceNote({ componentId }: { componentId: string }) {
       const result = ranking.safeParse(value);
       if (!result.success || (key !== id && result.data.table_id !== id)) continue;
       const { ref, end, seconds } = result.data;
+      kind = 'verified';
       parts.push(t('a2ui.snapshot', { source: `[${ref}] ${tool('get_service_overview')}`, start: date(end - seconds), end: date(end) }));
       break;
     }
-    if (!parts.length) parts.push(t(raw === undefined ? 'a2ui.provenance.model' : 'a2ui.provenance.unavailable'));
+    if (!parts.length) {
+      kind = raw === undefined ? 'model' : 'unavailable';
+      parts.push(t(raw === undefined ? 'a2ui.provenance.model' : 'a2ui.provenance.unavailable'));
+    }
   }
-  return <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{parts.join(' · ')}</span>;
+  const fullText = parts.join(' · ');
+  const pillClass = kind === 'verified'
+    ? 'inline-flex w-fit max-w-full items-center gap-1.5 rounded-md border border-line/60 bg-panel-2/45 px-2 py-0.5 text-[11px] leading-4 text-muted tabular-nums'
+    : kind === 'unavailable'
+      ? 'inline-flex w-fit max-w-full items-center gap-1 rounded-full border border-warn/30 bg-warn-soft/55 px-2 py-0.5 text-[10.5px] font-medium leading-4 text-warn'
+      : 'inline-flex w-fit max-w-full items-center gap-1 rounded-full border border-line/70 bg-panel-2/50 px-2 py-0.5 text-[10.5px] font-medium leading-4 text-dim';
+  return (
+    <TooltipProvider>
+      <Tooltip content={<span className="tabular-nums [overflow-wrap:anywhere]">{fullText}</span>}>
+        <span tabIndex={0} title={fullText} data-provenance={kind} className={pillClass}>
+          {kind === 'verified' ? (
+            <ShieldCheck size={11} aria-hidden className="shrink-0 text-ok/85" />
+          ) : kind === 'unavailable' ? (
+            <ShieldAlert size={10} aria-hidden className="shrink-0" />
+          ) : (
+            <Sparkles size={10} aria-hidden className="shrink-0 opacity-80" />
+          )}
+          <span className="min-w-0 truncate">{fullText}</span>
+        </span>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
 export function SnapshotNote({ evidence, unit }: { evidence?: Snapshot; unit?: string }) {
   const { t } = useTranslation('assistant');
   const { timezone } = useA2uiReply();
   if (useContext(SharedNote)) return null;
-  if (!evidence) return <p className="m-0 py-2 text-xs text-muted">{t('a2ui.noSnapshot')}</p>;
+  if (!evidence) {
+    return (
+      <p className="m-0 inline-flex w-fit items-center gap-1 rounded-full border border-line/70 bg-panel-2/50 px-2 py-0.5 text-[11px] leading-4 text-muted">
+        <ShieldAlert size={11} aria-hidden className="shrink-0 text-dim" />
+        <span>{t('a2ui.noSnapshot')}</span>
+      </p>
+    );
+  }
   const date = (seconds: number) => formatDateTime(seconds * 1000, timezone, { dateStyle: 'short', timeStyle: 'medium' });
+  const parts = [t('a2ui.snapshot', { source: evidence.source, start: date(evidence.start), end: date(evidence.end) })];
+  if (evidence.denominator !== undefined) parts.push(t('a2ui.provenance.denominator', { value: evidence.denominator }));
+  if (unit?.trim()) parts.push(t('a2ui.provenance.unit'));
+  const fullText = parts.join(' · ');
   return (
-    <span className="text-xs break-words text-dim">
-      {t('a2ui.snapshot', { source: evidence.source, start: date(evidence.start), end: date(evidence.end) })}
-      {evidence.denominator !== undefined && <> · {t('a2ui.provenance.denominator', { value: evidence.denominator })}</>}
-      {unit?.trim() && <> · {t('a2ui.provenance.unit')}</>}
-    </span>
+    <TooltipProvider>
+      <Tooltip content={<span className="tabular-nums [overflow-wrap:anywhere]">{fullText}</span>}>
+        <span
+          tabIndex={0}
+          title={fullText}
+          data-provenance="snapshot"
+          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-md border border-line/60 bg-panel-2/45 px-2 py-0.5 text-[11px] leading-4 text-dim tabular-nums"
+        >
+          <Clock size={11} aria-hidden className="shrink-0 text-muted" />
+          <span className="min-w-0 truncate">{fullText}</span>
+        </span>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
