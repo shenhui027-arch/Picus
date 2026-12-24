@@ -1,10 +1,21 @@
 import { readFileSync } from 'node:fs';
+import { createInstance } from 'i18next';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
 import { expect, it } from 'vitest';
 import { fullCatalog } from './basicCatalog';
+import { LayoutContext } from './context';
+import { SourceNote } from './evidence';
+import { Sparkline } from './figures';
 import type { Json, UiArgs } from './format';
+import { ReadingFlow } from './layout';
 import { projectPanels, revisedSelections } from './panels';
 import { groupReadings, readPanel } from './reading';
+import { StatView } from './ScalarViews';
 import { replyUpdates } from './ShownUi';
+import { SourceContext } from './source';
+import { rendererSurface } from './surface';
 
 const fixture = JSON.parse(readFileSync(new URL('../../../server/internal/assistant/testdata/reading.json', import.meta.url), 'utf8'));
 const saved = fixture.display as UiArgs;
@@ -98,4 +109,98 @@ it('keeps the last successful slot, then rebases unchanged selections or clears 
   const changed = structuredClone(a);
   (changed.components[0].rows as string[][]).reverse();
   expect(refresh(changed)).toEqual([{ ref, next: null }]);
+});
+
+it('keeps readings active alongside interactive and visual components without collapsing panels as duplicates', () => {
+  const verifiedBinding = saved.presentation!.bindings!.bars;
+  const richPanel: UiArgs = {
+    components: [
+      { id: 'root', component: 'Summary', title: 'order-api incident', children: ['kpi', 'topo', 'diag', 'vs', 'wi', 'canvas', 'bar', 'verified'] },
+      { id: 'kpi', component: 'Grid', columns: 2, children: ['s1', 's2'] },
+      { id: 's1', component: 'Stat', label: 'P99 Latency', value: '1420', unit: 'ms', tone: 'bad' },
+      { id: 's2', component: 'Stat', label: 'Error Rate', value: '18.4', unit: '%', tone: 'bad' },
+      { id: 'topo', component: 'Topology', focus: 'order-api', depth: 2 },
+      { id: 'diag', component: 'Diagram', nodes: [{ id: 'a', label: 'order-api' }, { id: 'b', label: 'mysql' }], edges: [{ from: 'a', to: 'b' }] },
+      { id: 'vs', component: 'ViewSwitch', options: [{ label: 'Before/After', value: 'cmp', child: 'cmp' }, { label: 'Notes', value: 'txt', child: 'txt' }] },
+      { id: 'cmp', component: 'CompareCard', title: 'Latency', leftLabel: 'Baseline', rightLabel: 'Incident', items: [{ label: 'P99', left: '120ms', right: '1420ms', delta: '+1083%' }] },
+      { id: 'txt', component: 'Text', text: 'DB pool exhausted' },
+      { id: 'wi', component: 'WhatIf', title: 'Pool Sizing', controls: [{ key: 'pool', label: 'Pool', min: 10, max: 100, value: 20 }], metrics: [{ label: 'Wait', expr: '1000 / pool', unit: 'ms' }] },
+      { id: 'canvas', component: 'VisualCanvas', title: 'Queue Flow', html: '<div class="canvas-card">Pool</div>' },
+      { id: 'bar', component: 'ActionBar', items: [{ label: 'Check DB', action: { event: { name: 'check_db' } } }] },
+      { ...saved.components.find(node => node.id === 'bars')!, id: 'verified' },
+    ],
+    presentation: { version: 1, snapshots: {}, bindings: { verified: verifiedBinding } },
+  };
+  const [first, second] = plan(richPanel, richPanel);
+  expect(first.refs).toEqual(['E2']);
+  expect(first.readings.get('verified')?.note).toBeTruthy();
+  expect(first.readings.get('s1')?.note).toBe('model');
+  expect(first.readings.get('s2')?.note).toBe('model');
+  expect(first.whole).toBeUndefined();
+  expect(groupReadings([first.whole, second.whole])).toHaveLength(2);
+});
+
+it('groups 3 side-by-side illustrative Stat and Sparkline cards under a single provenance note without dropping cards', async () => {
+  const args: UiArgs = {
+    components: [
+      { id: 'root', component: 'Grid', columns: 3, children: ['s1', 's2', 's3'] },
+      { id: 's1', component: 'Stat', label: 'P99 Latency', value: '1420', unit: 'ms', tone: 'bad' },
+      { id: 's2', component: 'Stat', label: 'P99 Latency', value: '1420', unit: 'ms', tone: 'bad' },
+      { id: 's3', component: 'Sparkline', label: 'DB Pool', values: [70, 88, 99, 100], unit: '%', tone: 'warn' },
+    ],
+  };
+  const [panel] = projectPanels([step(1, args)], fullCatalog);
+  const { readings, whole } = readPanel(panel);
+  const proof = ['s1', 's2', 's3'].map(id => readings.get(id));
+  expect(proof.map(r => r?.note)).toEqual(['model', 'model', 'model']);
+  expect(new Set(proof.map(r => r?.same)).size).toBe(3);
+  expect(groupReadings(proof)).toEqual([
+    { main: 0, more: [] },
+    { main: 1, more: [] },
+    { main: 2, more: [] },
+  ]);
+  expect(whole).toBeUndefined();
+
+  // Invalid bindings and query-backed sparklines without snapshots must not be grouped as model illustrations.
+  const mixedArgs: UiArgs = {
+    components: [
+      { id: 'root', component: 'Grid', columns: 2, children: ['badBind', 'missingSnap'] },
+      { id: 'badBind', component: 'Stat', label: 'Broken', value: '1' },
+      { id: 'missingSnap', component: 'Sparkline', label: 'No snap', query: 'up' },
+    ],
+    presentation: { version: 1, snapshots: {}, bindings: { badBind: { ref: 'invalid' } } },
+  };
+  const [mixed] = plan(mixedArgs);
+  expect(mixed.readings.get('badBind')).toBeUndefined();
+  expect(mixed.readings.get('missingSnap')).toBeUndefined();
+
+  const { modes, lanes, originals } = rendererSurface(panel.args, panel.evidence);
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { assistant: { a2ui: {
+    trend: 'Trend',
+    provenance: { model: 'AI illustration' },
+  } } } } });
+  const html = renderToStaticMarkup(
+    createElement(I18nextProvider, { i18n },
+      createElement(LayoutContext.Provider, { value: { modes, lanes, readings } },
+        createElement(SourceContext.Provider, { value: { stepId: 1, originals } },
+          createElement(ReadingFlow, {
+            componentId: 'root',
+            definitions: ['s1', 's2', 's3'],
+            grid: true,
+            columns: 3,
+            kids: [
+              createElement(StatView, { key: 's1', componentId: 's1', label: 'P99 Latency', value: '1420', unit: 'ms', source: createElement(SourceNote, { componentId: 's1' }) }),
+              createElement(StatView, { key: 's2', componentId: 's2', label: 'Error Rate', value: '18.4', unit: '%', source: createElement(SourceNote, { componentId: 's2' }) }),
+              createElement(Sparkline, { key: 's3', componentId: 's3', label: 'DB Pool', values: [70, 88, 99, 100], unit: '%' }),
+            ],
+          }),
+        ),
+      ),
+    ),
+  );
+  expect(html).toContain('P99 Latency');
+  expect(html).toContain('Error Rate');
+  expect(html).toContain('DB Pool');
+  expect(html.match(/data-provenance="model"/g)).toHaveLength(1);
 });

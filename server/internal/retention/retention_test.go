@@ -240,3 +240,78 @@ func TestRetention(t *testing.T) {
 	check(4, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('current-applied', 'recent-failed', 'recent-unknown', 'running')`, target)
 	check(0, `SELECT count(*) FROM managed_deliveries WHERE target_id = $1 AND sha256 IN ('old-applied', 'old-failed', 'old-unknown')`, target)
 }
+
+func TestRetentionExtraTablesAndRowCap(t *testing.T) {
+	pool := database.Pool(t)
+	ctx := t.Context()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := jobs.New(pool, log)
+	cfg := config.Defaults()
+	w := worker{
+		pool: pool, log: log, cfg: cfg.Retention,
+		incidents:       incidents.New(pool, nil, cfg, log),
+		changes:         changerun.New(pool, queue, nil, actions.New(pool, queue, nil, nil, log), log, changerun.Options{}),
+		agent:           agent.New(pool, log),
+		maxRowsPerTable: 5,
+		batchPause:      -1,
+	}
+	now := time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC)
+	old, recent := now.AddDate(0, 0, -400), now.AddDate(0, 0, -5)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	countOf := func(query string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := pool.QueryRow(ctx, query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// topology_removals: 8 old rows (tests per-run row cap of 5) + 1 recent row.
+	exec(`INSERT INTO topology_removals (kind, key, removed_at)
+		SELECT 'host', 'old-' || g, $1 FROM generate_series(1, 8) g`, old)
+	exec(`INSERT INTO topology_removals (kind, key, removed_at) VALUES ('host', 'recent', $1)`, recent)
+
+	// edge_enrollment_tokens: 1 expired old + 1 recent + 1 future.
+	exec(`INSERT INTO edge_enrollment_tokens (token_hash, created_by, expires_at)
+		VALUES ('\x01'::bytea, 'admin', $1), ('\x02'::bytea, 'admin', $2), ('\x03'::bytea, 'admin', $3)`,
+		old, recent, now.Add(time.Hour))
+
+	// action_requests: old completed manual (deleted), recent completed manual (kept),
+	// old pending manual (kept), old completed change_run (kept).
+	exec(`INSERT INTO action_requests (action, steps, risk, device_id, reason, source, requested_by, status, expires_at, finished_at)
+		VALUES ('files.cleanup', '[]', 'low', 1, 'old-done', 'manual', 'op', 'succeeded', $1, $1),
+		       ('files.cleanup', '[]', 'low', 1, 'recent-done', 'manual', 'op', 'succeeded', $2, $2),
+		       ('files.cleanup', '[]', 'low', 1, 'old-pending', 'manual', 'op', 'pending', $1, NULL),
+		       ('files.cleanup', '[]', 'low', 1, 'old-change', 'change_run', 'op', 'succeeded', $1, $1)`,
+		old, recent)
+
+	if err := w.purge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	// Cap of 5 means 8 - 5 = 3 old topology_removals remain plus 1 recent = 4 total.
+	if got := countOf(`SELECT count(*) FROM topology_removals`); got != 4 {
+		t.Fatalf("topology_removals after capped run = %d, want 4", got)
+	}
+	// Second run cleans up the remaining 3 old rows, leaving only the recent one.
+	if err := w.purge(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(`SELECT count(*) FROM topology_removals`); got != 1 {
+		t.Fatalf("topology_removals after second run = %d, want 1", got)
+	}
+	if got := countOf(`SELECT count(*) FROM edge_enrollment_tokens`); got != 2 {
+		t.Fatalf("edge_enrollment_tokens remaining = %d, want 2", got)
+	}
+	if got := countOf(`SELECT count(*) FROM action_requests WHERE reason = 'old-done'`); got != 0 {
+		t.Fatalf("old completed manual action_request still exists: %d", got)
+	}
+	if got := countOf(`SELECT count(*) FROM action_requests WHERE reason IN ('recent-done', 'old-pending', 'old-change')`); got != 3 {
+		t.Fatalf("preserved action_requests = %d, want 3", got)
+	}
+}

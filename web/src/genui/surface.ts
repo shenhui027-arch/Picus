@@ -1,13 +1,16 @@
 import type { assistantCatalog } from './catalog';
 import type { Snapshot } from './evidence';
 import { validDiagramLinks } from './diagramData';
-import { isObject, mediaAllowed, type Json, type UiArgs } from './format';
+import { isObject, isValidActionIntent, mediaAllowed, type Json, type UiArgs } from './format';
+import { validateSafeExpr } from './safeExpr';
+import { isSafeCanvasSpec } from './VisualCanvasView';
 
 import capabilities from './components.json';
 
 const layouts = new Set(['Row', 'Column', 'List', 'Grid', 'Section', 'Summary']);
-const inputs = new Set(['Button', 'TextField', 'CheckBox', 'ChoicePicker', 'Slider', 'DateTimeInput', 'Modal', 'Tabs', 'Video', 'AudioPlayer']);
+const inputs = new Set(['Button', 'ActionBar', 'TextField', 'CheckBox', 'ChoicePicker', 'Slider', 'DateTimeInput', 'Modal', 'Tabs', 'Video', 'AudioPlayer']);
 const maxNodes = capabilities.maxNodes;
+const whatIfKeyPattern = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/;
 
 function sourceValid(name: string, props: Json) {
   const modes = ['query', 'value', 'values', 'items', 'links', 'points'].filter(key => key in props);
@@ -79,6 +82,66 @@ function validProps(name: string, props: Json, catalog: typeof assistantCatalog)
     return props.rows.every(row => row.length === columns.length);
   }
   if (name === 'Button') return isObject(props.action) && isObject(props.action.event) && typeof props.action.event.name === 'string' && !!props.action.event.name.trim();
+  if (name === 'ViewSwitch') {
+    if (!Array.isArray(props.options) || props.options.length < 2 || props.options.length > 8) return false;
+    const seen = new Set<string>();
+    for (const opt of props.options) {
+      if (!isObject(opt) || typeof opt.value !== 'string' || !opt.value.trim() || seen.has(opt.value)) return false;
+      if (typeof opt.label === 'string' && !opt.label.trim()) return false;
+      if (typeof opt.child !== 'string' || !opt.child.trim()) return false;
+      seen.add(opt.value);
+    }
+    if (props.defaultValue !== undefined && (typeof props.defaultValue !== 'string' || !seen.has(props.defaultValue))) return false;
+    return true;
+  }
+  if (name === 'CompareCard') {
+    if (typeof props.title === 'string' && !props.title.trim()) return false;
+    if (typeof props.leftLabel !== 'string' || !props.leftLabel.trim()) return false;
+    if (typeof props.rightLabel !== 'string' || !props.rightLabel.trim()) return false;
+    if (!Array.isArray(props.items) || props.items.length < 1 || props.items.length > 20) return false;
+    return props.items.every(item => isObject(item) && typeof item.label === 'string' && !!item.label.trim());
+  }
+  if (name === 'ActionBar') {
+    if (!Array.isArray(props.items) || props.items.length < 1 || props.items.length > 6) return false;
+    return props.items.every(item => {
+      if (!isObject(item) || typeof item.label !== 'string' || !item.label.trim()) return false;
+      const hasAction = 'action' in item && item.action !== undefined;
+      const hasIntent = 'intent' in item && item.intent !== undefined;
+      if (!hasAction && !hasIntent) return false;
+      if ('target' in item && item.target !== undefined && !hasIntent) return false;
+      if (hasIntent && !isValidActionIntent(item.intent, item.target)) return false;
+      if (hasAction) {
+        if (!isObject(item.action) || !isObject(item.action.event)) return false;
+        const event = item.action.event;
+        if (typeof event.name !== 'string' || !event.name.trim()) return false;
+        if (typeof event.userMessage === 'string' && !event.userMessage.trim()) return false;
+      }
+      return true;
+    });
+  }
+  if (name === 'WhatIf') {
+    if (typeof props.title === 'string' && !props.title.trim()) return false;
+    if (!Array.isArray(props.controls) || props.controls.length < 1 || props.controls.length > 6) return false;
+    if (!Array.isArray(props.metrics) || props.metrics.length < 1 || props.metrics.length > 6) return false;
+    const keys = new Set<string>();
+    for (const c of props.controls) {
+      if (!isObject(c) || typeof c.key !== 'string' || !whatIfKeyPattern.test(c.key) || keys.has(c.key)) return false;
+      if (typeof c.label !== 'string' || !c.label.trim()) return false;
+      if (typeof c.min !== 'number' || typeof c.max !== 'number' || typeof c.value !== 'number') return false;
+      if (!Number.isFinite(c.min) || !Number.isFinite(c.max) || !Number.isFinite(c.value)) return false;
+      if (c.max <= c.min || c.value < c.min || c.value > c.max) return false;
+      if (c.step !== undefined && (typeof c.step !== 'number' || !Number.isFinite(c.step) || c.step <= 0)) return false;
+      keys.add(c.key);
+    }
+    return props.metrics.every(m =>
+      isObject(m) && typeof m.label === 'string' && !!m.label.trim() &&
+      typeof m.expr === 'string' && validateSafeExpr(m.expr, keys),
+    );
+  }
+  if (name === 'VisualCanvas') {
+    if (typeof props.title === 'string' && !props.title.trim()) return false;
+    return isSafeCanvasSpec({ html: props.html, css: props.css, script: props.script });
+  }
   return true;
 }
 
@@ -131,9 +194,11 @@ function layoutSurface(args: UiArgs, originals: Map<string, string>, evidence?: 
     const node = components[i];
     const type = String(node.component);
     const id = String(node.id);
-    // Cards and tab panes expose one child at a time. Reserve space for the widest pane.
-    if (type === 'Card' || type === 'Tabs') {
-      const panes = Array.isArray(node.tabs) ? node.tabs.filter(isObject).map(tab => tab.child) : [node.child];
+    // Cards, tab panes, and view switches expose one child at a time. Reserve space for the widest pane.
+    if (type === 'Card' || type === 'Tabs' || type === 'ViewSwitch') {
+      const panes = Array.isArray(node.tabs) ? node.tabs.filter(isObject).map(tab => tab.child)
+        : Array.isArray(node.options) ? node.options.filter(isObject).map(opt => opt.child)
+        : [node.child];
       const sizes = panes.map(key => footprint.get(String(key)));
       footprint.set(id, sizes.includes('stack') ? 'stack' : sizes.includes('plot') ? 'plot' : sizes.includes('smallPlot') ? 'smallPlot' : 'flow');
       continue;
@@ -188,6 +253,7 @@ export function rendererSurface(args: UiArgs, evidence?: ReadonlyMap<string, Sna
     if (Array.isArray(c.children)) node.children = c.children.map(ref);
     if (isObject(c.children)) node.children = { ...c.children, componentId: ref(c.children.componentId) };
     if (Array.isArray(c.tabs)) node.tabs = c.tabs.map(tab => isObject(tab) ? { ...tab, child: ref(tab.child) } : tab);
+    if (Array.isArray(c.options)) node.options = c.options.map(opt => isObject(opt) && 'child' in opt ? { ...opt, child: ref(opt.child) } : opt);
     return node;
   }) };
   // Match original table IDs first so a stale ID cannot alias an SDK-generated name.
@@ -241,6 +307,17 @@ export function prepareSurface(args: UiArgs, catalog: typeof assistantCatalog): 
       if (tabs.length !== props.tabs.length) partial = true;
       valid = tabs.length > 0;
       props.tabs = tabs;
+    } else if (component === 'ViewSwitch' && Array.isArray(props.options)) {
+      const seen = new Set<string>();
+      const options = props.options.filter(option => {
+        if (!isObject(option) || typeof option.value !== 'string' || !option.value.trim() || seen.has(option.value)) return false;
+        if (!child(option.child)) return false;
+        seen.add(option.value);
+        return true;
+      });
+      if (options.length !== props.options.length) partial = true;
+      valid = options.length >= 2 && options.length <= 8;
+      props.options = options;
     } else if (component === 'Card' || component === 'Button') {
       valid = child(props.child);
     } else if (component === 'Modal') {

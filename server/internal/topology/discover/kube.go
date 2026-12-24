@@ -43,7 +43,8 @@ type Workload struct {
 	Desired          int32
 	Ready            int32
 	Restarts         int32
-	Pods             []string       // pod names
+	Pods             []string       // currently running pod names
+	RecentPods       []string       // recently retired pod names still mapped to this workload for trace continuity
 	Nodes            map[string]int // pods per node name
 	ServiceAddresses []netip.AddrPort
 }
@@ -144,6 +145,13 @@ func FromCluster(c Cluster, hints ServiceHints) Observation {
 		for _, pod := range w.Pods {
 			if name, ok := normHostname(pod); ok {
 				byPod[name] = ref
+			}
+		}
+		for _, pod := range w.RecentPods {
+			if name, ok := normHostname(pod); ok {
+				if _, exists := byPod[name]; !exists {
+					byPod[name] = ref
+				}
 			}
 		}
 	}

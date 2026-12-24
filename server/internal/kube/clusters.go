@@ -351,6 +351,7 @@ func (m *Module) updateCluster(w http.ResponseWriter, r *http.Request, actor aut
 	}
 	m.clients.forget(saved.ID)
 	m.cache.forget(saved.ID)
+	m.summaries.forget(saved.ID)
 	_, saved = m.testSaved(r.Context(), saved)
 	names, apis := m.deviceMaps(r.Context())
 	httpapi.WriteJSON(w, http.StatusOK, view(saved, names, apis))
@@ -373,6 +374,7 @@ func (m *Module) deleteCluster(w http.ResponseWriter, r *http.Request, actor aut
 	}
 	m.clients.forget(id)
 	m.cache.forget(id)
+	m.summaries.forget(id)
 	m.health.forget(id)
 	w.WriteHeader(http.StatusNoContent)
 }

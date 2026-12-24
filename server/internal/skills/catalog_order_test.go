@@ -33,7 +33,7 @@ func TestEnabledCatalogSnapshotKeepsNameOrder(t *testing.T) {
 		want += "\n- " + name + "：description of " + name
 	}
 	for range 20 {
-		if _, got := skillTools(ctx, c, states, nil); got != want {
+		if _, got := skillTools(ctx, c, states, nil, nil); got != want {
 			t.Fatalf("catalog changed between identical requests:\n%s\n%s", want, got)
 		}
 	}
@@ -50,11 +50,11 @@ func TestInvestigationCatalogLimit(t *testing.T) {
 			t.Fatalf("routing snapshot has %d skills", len(enabled))
 		}
 	})
-	_, note := skillTools(ctx, c, nil, nil)
+	_, note := skillTools(ctx, c, nil, nil, nil)
 	if !strings.HasPrefix(note, agent.SkillCatalogHeading+"\n- skill-00：description of skill-00\n") ||
 		strings.Contains(note, fmt.Sprintf("\n- skill-%02d：", maxListed)) ||
 		strings.Count(note, "\n- ") != maxListed || strings.Count(note, "description of ") != maxListed ||
-		!strings.HasSuffix(note, "\n（还有 2 个技能没有列出，可以按名称用 load_skill 加载）") {
+		!strings.HasSuffix(note, "\n（还有 2 个已启用技能未展开，可用 search_skills 按关键字搜索全部技能，或按名称用 load_skill 加载）") {
 		t.Fatalf("catalog = %q", note)
 	}
 }

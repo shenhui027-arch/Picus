@@ -73,7 +73,10 @@ type Deps struct {
 	Models    Models
 	Runner    Runner
 	Actions   Actions
-	Withdraw  func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error
+	// MCPWriteTools builds approval-gated external MCP write tools for a workflow propose step;
+	// nil disables MCP write proposals in workflows.
+	MCPWriteTools func(ctx context.Context, origin actions.Origin, ask string) ([]agent.Tool, error)
+	Withdraw      func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error
 	// WithdrawOne cancels one pending request of the run (a step that timed out); actions.WithdrawOne.
 	WithdrawOne    func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID, requestID int64, reason string) (bool, error)
 	Notifier       Notifier
@@ -298,13 +301,32 @@ func (m *Module) callable(name string) bool {
 }
 
 func (m *Module) definitionCatalog() Catalog {
-	cat := Catalog{Tools: map[string]bool{}, Channels: map[int64]bool{}}
+	cat := Catalog{Tools: map[string]bool{}, MCPWriteTools: map[string]bool{}, Channels: map[int64]bool{}}
 	for _, tool := range m.queryTools() {
 		if workflowUser.Can(tool.MinRole) {
 			cat.Tools[tool.Name] = true
 		}
 	}
 	return cat
+}
+
+func (m *Module) loadMCPWriteTools(ctx context.Context, cat *Catalog) error {
+	if m.deps.MCPWriteTools == nil {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	tools, err := m.deps.MCPWriteTools(callCtx, actions.Origin{Kind: actions.OriginWorkflow}, "")
+	if err != nil {
+		return fmt.Errorf("read workflow mcp write tools: %w", err)
+	}
+	if cat.MCPWriteTools == nil {
+		cat.MCPWriteTools = map[string]bool{}
+	}
+	for _, tool := range tools {
+		cat.MCPWriteTools[tool.Name] = true
+	}
+	return nil
 }
 
 // catalog reads what definitions may refer to right now.
@@ -320,6 +342,9 @@ func (m *Module) catalog(ctx context.Context) (Catalog, error) {
 		for _, channel := range channels {
 			cat.Channels[channel.ID] = channel.Enabled
 		}
+	}
+	if err := m.loadMCPWriteTools(ctx, &cat); err != nil {
+		return cat, err
 	}
 	return cat, nil
 }

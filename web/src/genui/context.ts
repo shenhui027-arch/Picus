@@ -25,6 +25,8 @@ export interface A2uiReply {
   onSelect?: (selection: FollowupSelection | null, replace?: FollowupRef | FollowupRef[]) => void;
   /** Only the latest reply can send a UI action. */
   onAction?: (content: string) => void;
+  /** Navigates directly to a governed in-app console route for typed ActionBar intents. */
+  onNavigate?: (path: string) => void;
 }
 
 export const A2uiReplyContext = createContext<A2uiReply>({});

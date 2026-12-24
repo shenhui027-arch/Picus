@@ -157,4 +157,5 @@ var ErrNoModel = errors.New("no model configured")
 const (
 	PurposeChat          = "chat"          // the assistant page
 	PurposeInvestigation = "investigation" // automatic incident investigation
+	PurposeFast          = "fast"          // optional lightweight model for compaction and drafting (falls back to chat)
 )

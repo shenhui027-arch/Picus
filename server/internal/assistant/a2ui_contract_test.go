@@ -98,12 +98,42 @@ func TestA2UIContractFields(t *testing.T) {
 		{`"Diagram","nodes":[{"id":"x","label":"X"}],"edges":[{"from":"x","to":"x","dashed":1}]`, "edges[0].dashed"},
 		{`"Timeline","incident":1,"limit":51`, "limit"},
 		{`"IncidentCard","incident":9007199254740992`, "incident"},
+		{`"ViewSwitch","variant":"tabs","options":[{"label":"A","value":"a","child":"x"},{"label":"B","value":"b","child":"y"}]`, "variant"},
+		{`"ViewSwitch","options":[{"label":"A","value":"a","child":"x"},{"label":"B","value":"a","child":"y"}]`, "options[1].value"},
+		{`"ViewSwitch","defaultValue":"z","options":[{"label":"A","value":"a","child":"x"},{"label":"B","value":"b","child":"y"}]`, "defaultValue"},
+		{`"CompareCard","title":"t","leftLabel":"L","rightLabel":"R","items":[{"label":"x","left":{},"right":1}]`, "items[0].left"},
+		{`"ActionBar","items":[{"label":"go","variant":"danger","action":{"event":{"name":"x"}}}]`, "items[0].variant"},
+		{`"ActionBar","items":[{"label":"go"}]`, "items[0]"},
+		{`"ActionBar","items":[{"label":"go","intent":"open_url"}]`, "items[0].intent"},
+		{`"ActionBar","items":[{"label":"go","target":"order-api","action":{"event":{"name":"x"}}}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"topology_focus"}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"topology_focus","target":"https://evil.test"}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"topology_focus","target":"order..api"}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"open_incident","target":"abc"}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"open_incident","target":"0"}]`, "items[0].target"},
+		{`"ActionBar","items":[{"label":"go","intent":"open_approvals","target":"42"}]`, "items[0].target"},
+		{`"WhatIf","title":"t","controls":[{"key":"9a","label":"x","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"1"}]`, "controls[0].key"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":5},{"key":"a","label":"y","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"a"}]`, "controls[1].key"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":5,"max":5,"value":5}],"metrics":[{"label":"m","expr":"a"}]`, "controls[0].max"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":11}],"metrics":[{"label":"m","expr":"a"}]`, "controls[0].value"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"a + b"}]`, "metrics[0].expr"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"a; alert(1)"}]`, "metrics[0].expr"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"(a + 1"}]`, "metrics[0].expr"},
+		{`"WhatIf","title":"t","controls":[{"key":"a","label":"x","min":0,"max":10,"value":5}],"metrics":[{"label":"m","expr":"a + 1)"}]`, "metrics[0].expr"},
+		{`"VisualCanvas","title":"t","height":119,"html":"<div>ok</div>"`, "height"},
+		{`"VisualCanvas","title":"t","height":641,"html":"<div>ok</div>"`, "height"},
+		{`"VisualCanvas","title":"t","html":"<div>ok</div>","css":"body{background:url(x)}"`, "css"},
+		{`"VisualCanvas","title":"t","html":"<svg><path marker-end=\"url(#ok)\" style=\"background:url(/api/x)\"/></svg>"`, "html"},
+		{`"VisualCanvas","title":"t","html":"<div>ok</div>","script":"window.parent.postMessage(1)"`, "script"},
 	} {
 		raw := `{"components":[{"id":"root","component":` + tc.body + `}]}`
 		_, p := checkShowUI(json.RawMessage(raw))
 		if len(p) != 1 || !strings.HasPrefix(p[0], "components[0]."+tc.path+" ") {
 			t.Errorf("%s: want %s, got %v", raw, tc.path, p)
 		}
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"VisualCanvas","title":"t","html":"<svg><defs><marker id=\"ah-1\"/></defs><path marker-end=\"url(#ah-1)\" fill=\"url('#g_1')\"/></svg>"}]}`)); len(p) != 0 {
+		t.Errorf("same-document SVG url(#id) should be accepted, got %v", p)
 	}
 }
 
@@ -128,6 +158,10 @@ func TestA2UIContractTree(t *testing.T) {
 		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"List","children":{"componentId":"b","path":"chosen"}},{"id":"b","component":"ChoicePicker","options":[{"label":"x","value":"a"}],"value":{"@path":"."}}],"data":{"rows":[{"chosen":[["a"],[]]}]}}`, ""},
 		{`{"components":[{"id":"root","component":"List","children":{"componentId":"a","path":"/rows"}},{"id":"a","component":"Chart","kind":"area","query":"up"}],"data":{"rows":[1,2,3,4,5,6,7,8,9]}}`, ".query"},
 		{`{"components":[{"id":"root","component":"Tabs","tabs":[{"child":"a","title":"A"},{"child":"b","title":"B"}]},{"id":"a","component":"CheckBox","label":"x","value":false},{"id":"b","component":"Slider","value":0,"min":-1,"max":1}]}`, ""},
+		{`{"components":[{"id":"root","component":"ViewSwitch","options":[{"label":{"@path":"/bad"},"value":"a","child":"x"},{"label":"B","value":"b","child":"y"}]},{"id":"x","component":"Text","text":"X"},{"id":"y","component":"Text","text":"Y"}],"data":{"bad":123}}`, ".options[0].label"},
+		{`{"components":[{"id":"root","component":"ViewSwitch","options":[{"label":"A","value":"a","child":"x"},{"label":"B","value":"b","child":"x"}]},{"id":"x","component":"Text","text":"X"}]}`, "重复引用"},
+		{`{"components":[{"id":"root","component":"ActionBar","items":[{"label":"Run","action":{"event":{"name":"go","userMessage":{"@path":"/msg"}}}}]}],"data":{"msg":42}}`, ".items[0].action.event.userMessage"},
+		{`{"components":[{"id":"root","component":"Button","child":"ab","action":{"event":{"name":"outer"}}},{"id":"ab","component":"ActionBar","items":[{"label":"Run","action":{"event":{"name":"inner"}}}]}]}`, "Button 内不能嵌套 ActionBar"},
 	} {
 		_, p := checkShowUI(json.RawMessage(tc.json))
 		if (tc.want == "") != (len(p) == 0) || !strings.Contains(strings.Join(p, " "), tc.want) {
@@ -181,5 +215,106 @@ func TestA2UIContractDepth(t *testing.T) {
 	raw := `{"components":[{"id":"root","component":"Stat","label":"value","value":` + deep + `}]}`
 	if _, p := checkShowUI(json.RawMessage(raw)); len(p) == 0 {
 		t.Fatal("deeply nested value was accepted")
+	}
+}
+
+func TestVisualCanvasSecurityAndLimits(t *testing.T) {
+	forbidden := []string{
+		"http://example.com", "HTTPS://example.com", "//cdn.example.com/a.js",
+		"<SCRIPT>x</script>", "<iframe src=\"x\">", "<object data=\"x\">", "<embed src=\"x\">",
+		"<link rel=\"stylesheet\">", "<meta http-equiv=\"refresh\">", "<base href=\"/\">",
+		"@IMPORT 'a.css';", "background: URL(a.png)",
+		"FETCH('/api')", "new XMLHttpRequest()", "new WebSocket('x')", "new EventSource('x')",
+		"navigator.sendBeacon('/x')", "import('mod')",
+		"document.cookie", "localStorage.getItem('k')", "sessionStorage.clear()", "indexedDB.open('db')",
+		"window.parent", "window.top", "parent.postMessage(1)", "top.location",
+		"eval('1')", "new Function('return 1')()",
+	}
+	for _, sample := range forbidden {
+		for _, field := range []string{"html", "css", "script"} {
+			body := map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": "<div>ok</div>"}
+			body[field] = sample
+			raw, _ := json.Marshal(map[string]any{"components": []any{body}})
+			if _, p := checkShowUI(raw); len(p) == 0 {
+				t.Errorf("field %s accepted forbidden pattern %q", field, sample)
+			}
+		}
+	}
+	// Size limits for html (>12000), css (>6000), script (>6000).
+	for _, tc := range []struct {
+		field string
+		size  int
+	}{{"html", 12001}, {"css", 6001}, {"script", 6001}} {
+		body := map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": "<div>ok</div>"}
+		body[tc.field] = strings.Repeat("a", tc.size)
+		raw, _ := json.Marshal(map[string]any{"components": []any{body}})
+		if _, p := checkShowUI(raw); len(p) == 0 {
+			t.Errorf("%s of %d bytes was accepted", tc.field, tc.size)
+		}
+	}
+}
+
+func TestNewComponentCardLimits(t *testing.T) {
+	// ViewSwitch > 8 options.
+	opts := make([]map[string]any, 9)
+	comps := []map[string]any{{"id": "root", "component": "ViewSwitch", "options": opts}}
+	for i := range opts {
+		cid := fmt.Sprintf("c%d", i)
+		opts[i] = map[string]any{"label": cid, "value": cid, "child": cid}
+		comps = append(comps, map[string]any{"id": cid, "component": "Text", "text": cid})
+	}
+	raw, _ := json.Marshal(map[string]any{"components": comps})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("ViewSwitch with 9 options was accepted")
+	}
+	// CompareCard > 20 items.
+	ccItems := make([]map[string]any, 21)
+	for i := range ccItems {
+		ccItems[i] = map[string]any{"label": fmt.Sprintf("m%d", i), "left": 1, "right": 2}
+	}
+	raw, _ = json.Marshal(map[string]any{"components": []any{map[string]any{
+		"id": "root", "component": "CompareCard", "title": "t", "leftLabel": "L", "rightLabel": "R", "items": ccItems,
+	}}})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("CompareCard with 21 items was accepted")
+	}
+	// ActionBar > 6 items.
+	abItems := make([]map[string]any, 7)
+	for i := range abItems {
+		abItems[i] = map[string]any{"label": fmt.Sprintf("a%d", i), "action": map[string]any{"event": map[string]any{"name": "go"}}}
+	}
+	raw, _ = json.Marshal(map[string]any{"components": []any{map[string]any{
+		"id": "root", "component": "ActionBar", "items": abItems,
+	}}})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("ActionBar with 7 items was accepted")
+	}
+	// WhatIf > 6 controls, > 6 metrics, expr > 256 bytes.
+	ctrls := make([]map[string]any, 7)
+	for i := range ctrls {
+		ctrls[i] = map[string]any{"key": fmt.Sprintf("k%d", i), "label": "x", "min": 0, "max": 10, "value": 5}
+	}
+	raw, _ = json.Marshal(map[string]any{"components": []any{map[string]any{
+		"id": "root", "component": "WhatIf", "title": "t", "controls": ctrls, "metrics": []any{map[string]any{"label": "m", "expr": "k0"}},
+	}}})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("WhatIf with 7 controls was accepted")
+	}
+	metrics := make([]map[string]any, 7)
+	for i := range metrics {
+		metrics[i] = map[string]any{"label": fmt.Sprintf("m%d", i), "expr": "k0"}
+	}
+	raw, _ = json.Marshal(map[string]any{"components": []any{map[string]any{
+		"id": "root", "component": "WhatIf", "title": "t", "controls": ctrls[:1], "metrics": metrics,
+	}}})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("WhatIf with 7 metrics was accepted")
+	}
+	longExpr := strings.Repeat("k0+", 86) + "1" // 259 bytes
+	raw, _ = json.Marshal(map[string]any{"components": []any{map[string]any{
+		"id": "root", "component": "WhatIf", "title": "t", "controls": ctrls[:1], "metrics": []any{map[string]any{"label": "m", "expr": longExpr}},
+	}}})
+	if _, p := checkShowUI(raw); len(p) == 0 {
+		t.Fatal("WhatIf with expr > 256 bytes was accepted")
 	}
 }

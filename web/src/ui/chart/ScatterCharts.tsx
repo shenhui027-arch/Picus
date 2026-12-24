@@ -216,6 +216,7 @@ export function BubbleScatterChart({
         symbolScale = Math.min(symbolScale, Math.max(0.35, (spacing - 1) / 28));
       }
       const hideTopLabels = spanY > 0 && (maxY - validQuadrant.yThreshold) / spanY < 0.22;
+      const hideBottomLabels = spanY > 0 && (validQuadrant.yThreshold - minY) / spanY < 0.22;
 
       const qArea = (
         x0: number,
@@ -246,8 +247,8 @@ export function BubbleScatterChart({
       markAreaData = [
         qArea(minX, validQuadrant.xThreshold, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topLeft, validQuadrant.tones?.topLeft ?? 'warn', 'insideTopLeft', hideTopLabels),
         qArea(validQuadrant.xThreshold, maxX, validQuadrant.yThreshold, maxY, validQuadrant.labels?.topRight, validQuadrant.tones?.topRight ?? 'bad', 'insideTopRight', hideTopLabels),
-        qArea(minX, validQuadrant.xThreshold, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomLeft, validQuadrant.tones?.bottomLeft ?? 'ok', 'insideBottomLeft'),
-        qArea(validQuadrant.xThreshold, maxX, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomRight, validQuadrant.tones?.bottomRight ?? 'info', 'insideBottomRight'),
+        qArea(minX, validQuadrant.xThreshold, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomLeft, validQuadrant.tones?.bottomLeft ?? 'ok', 'insideBottomLeft', hideBottomLabels),
+        qArea(validQuadrant.xThreshold, maxX, minY, validQuadrant.yThreshold, validQuadrant.labels?.bottomRight, validQuadrant.tones?.bottomRight ?? 'info', 'insideBottomRight', hideBottomLabels),
       ];
     }
 

@@ -3,14 +3,18 @@ package assistant
 import (
 	"encoding/json"
 	"maps"
+	"strings"
 )
 
 // Only components with values in the historical display can be published.
 // In particular incident-backed Timeline and live Topology are never refetched.
 func freezeFigure(name string, props map[string]any) bool {
 	switch name {
-	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps", "Diagram", "Topology", "Stat":
+	case "Chart", "Sparkline", "BarList", "Table", "OpsView", "KeyValue", "Steps", "Diagram", "Topology", "Stat", "CompareCard", "WhatIf":
 		return true
+	case "VisualCanvas":
+		html, ok := props["html"].(string)
+		return ok && strings.TrimSpace(html) != ""
 	case "Timeline":
 		return props["items"] != nil
 	}
@@ -41,7 +45,7 @@ func (p uiPanel) reportFigures() []map[string]any {
 		}
 		c := maps.Clone(node.props)
 		c["id"], c["component"] = id, node.name
-		for _, key := range []string{"title", "label", "caption", "unit", "value"} {
+		for _, key := range []string{"title", "subtitle", "summary", "label", "caption", "unit", "value"} {
 			if binding, ok := c[key].(map[string]any); ok {
 				if path, ok := binding["@path"].(string); ok {
 					c[key], _ = resolveUIPath(p.args.Data, base, path)

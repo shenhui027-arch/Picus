@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	// minPoolMaxConns exceeds jobs.maxWorkers (10) so background workers cannot starve HTTP requests.
-	minPoolMaxConns        int32 = 16
+	// minPoolMaxConns leaves generous headroom above jobs.maxWorkers (10) and concurrent
+	// background loops so workers cannot starve HTTP requests.
+	minPoolMaxConns        int32 = 32
 	defaultMaxConnLifetime       = 30 * time.Minute
 	defaultMaxConnIdleTime       = 5 * time.Minute
 	defaultHealthCheck           = time.Minute

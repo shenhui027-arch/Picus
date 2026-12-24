@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -53,17 +52,18 @@ func (f *failure) Error() string { return f.Code + ": " + f.Detail }
 
 func fail(code, detail string) error { return &failure{Code: code, Detail: detail} }
 
-// loop runs discovery until Stop: a first round shortly after start, then the traces, devices
-// and Edge sources every interval and SNMP every snmpInterval. A tick that finds a round still
-// running is skipped; an SNMP tick skipped that way is done with the next round.
+// loop runs discovery until Stop: regular sources every interval and SNMP on its own independent
+// runner every snmpInterval so slow or unreachable SNMP scans never block regular discovery.
 func (m *Module) loop() {
 	defer m.wg.Done()
+	defer m.cleanupSNMPState()
 	select {
 	case <-m.ctx.Done():
 		return
 	case <-time.After(firstRunDelay):
 	}
-	m.tryRound(true, true)
+	m.startSNMPRound(m.ctx, false)
+	m.tryRound(true, false)
 	tick := time.NewTicker(m.interval)
 	defer tick.Stop()
 	var snmpTick <-chan time.Time
@@ -72,17 +72,14 @@ func (m *Module) loop() {
 		defer t.Stop()
 		snmpTick = t.C
 	}
-	snmpDue := false
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-tick.C:
-			if m.tryRound(true, snmpDue) {
-				snmpDue = false
-			}
+			m.tryRound(true, false)
 		case <-snmpTick:
-			snmpDue = !m.tryRound(false, true)
+			m.startSNMPRound(m.ctx, false)
 		}
 	}
 }
@@ -150,7 +147,12 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 		})
 	}
 	if snmp {
-		start(&wg, func(ctx context.Context) { m.runSNMP(ctx, force) })
+		if regular {
+			m.startSNMPRound(ctx, force)
+		} else {
+			m.trySNMPRound(ctx, force)
+			return
+		}
 	}
 	wg.Wait()
 	if regular {
@@ -481,30 +483,6 @@ func (m *Module) containerNames(ctx context.Context) discover.ContainerNames {
 	return discover.NewContainerNames(ids, append(pods, stored...))
 }
 
-// rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer
-// configured; a cluster that could not be read keeps its last set.
-func (m *Module) rememberPods(inventories []kube.Inventory) {
-	m.podsMu.Lock()
-	defer m.podsMu.Unlock()
-	next := map[int64]map[string]bool{}
-	for _, inv := range inventories {
-		if inv.Err != nil {
-			if last, ok := m.pods[inv.ClusterID]; ok {
-				next[inv.ClusterID] = last
-			}
-			continue
-		}
-		pods := map[string]bool{}
-		for _, w := range inv.Workloads {
-			for _, pod := range w.Pods {
-				pods[strings.ToLower(pod)] = true
-			}
-		}
-		next[inv.ClusterID] = pods
-	}
-	m.pods = next
-}
-
 // inventories asks package kube what every cluster holds; a panic in it fails this run of the
 // source, not the server.
 func (m *Module) inventories(ctx context.Context, k Kube) (list []kube.Inventory, err error) {
@@ -571,7 +549,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 				}
 				return outcome{}, &failure{Code: "cluster_unreachable", Params: params}
 			}
-			cluster := clusterOf(inv)
+			cluster := clusterOf(inv, m.recentPodsByWorkload(inv.ClusterID))
 			result, _, err := m.applyObservation(ctx, discover.FromCluster(cluster, hints))
 			if err == nil {
 				linkClusters = append(linkClusters, cluster)
@@ -580,24 +558,6 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 		})
 	}
 	return linkClusters
-}
-
-func clusterOf(inv kube.Inventory) discover.Cluster {
-	c := discover.Cluster{ID: inv.ClusterID, Name: inv.Cluster, Truncated: inv.Truncated, Orphans: inv.Orphans}
-	if len(inv.ServiceEndpoints) > 0 {
-		c.ServiceEndpoints = make(map[netip.AddrPort]discover.ClusterService, len(inv.ServiceEndpoints))
-		for endpoint, service := range inv.ServiceEndpoints {
-			c.ServiceEndpoints[endpoint] = discover.ClusterService{Namespace: service.Namespace, Name: service.Name}
-		}
-	}
-	for _, n := range inv.Nodes {
-		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, InternalIPs: n.InternalIPs, Ready: n.Ready})
-	}
-	for _, w := range inv.Workloads {
-		c.Workloads = append(c.Workloads, discover.Workload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,
-			Desired: w.Desired, Ready: w.Ready, Restarts: w.Restarts, Pods: w.Pods, Nodes: w.Nodes, ServiceAddresses: w.ServiceAddresses})
-	}
-	return c
 }
 
 func managedHost(d devices.Device) discover.ManagedHost {
@@ -626,6 +586,8 @@ func (m *Module) runDevices(ctx context.Context) {
 
 // runEdges asks every online Edge what it sees; an offline one is not asked and keeps its last run.
 func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cluster) {
+	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+	defer cancel()
 	list, err := m.devices.Devices(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -660,12 +622,17 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 	var wg sync.WaitGroup
 	var linksMu sync.Mutex
 	var links []discover.HostLinks
+edgeLoop:
 	for _, d := range list {
 		if d.Status != "online" {
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break edgeLoop
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -886,15 +853,4 @@ func capHost(seen *edgeproto.HostObservation) {
 		}
 		seen.Truncated["containers"] += dropped
 	}
-}
-
-func capDevice(dev *edgeproto.SNMPDevice) {
-	dev.Interfaces = dev.Interfaces[:min(len(dev.Interfaces), edgeproto.MaxSNMPInterfaces)]
-	dev.Addresses = dev.Addresses[:min(len(dev.Addresses), edgeproto.MaxSNMPAddresses)]
-	dev.LLDPPorts = dev.LLDPPorts[:min(len(dev.LLDPPorts), edgeproto.MaxSNMPInterfaces)]
-	dev.LLDPNeighbors = dev.LLDPNeighbors[:min(len(dev.LLDPNeighbors), edgeproto.MaxSNMPNeighbors)]
-	dev.CDPNeighbors = dev.CDPNeighbors[:min(len(dev.CDPNeighbors), edgeproto.MaxSNMPNeighbors)]
-	dev.BridgePorts = dev.BridgePorts[:min(len(dev.BridgePorts), edgeproto.MaxSNMPBridgePorts)]
-	dev.FDB = dev.FDB[:min(len(dev.FDB), edgeproto.MaxFDBEntries)]
-	dev.ARP = dev.ARP[:min(len(dev.ARP), edgeproto.MaxSNMPARPEntries)]
 }

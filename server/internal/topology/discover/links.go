@@ -165,11 +165,7 @@ func FromConnections(hosts []HostLinks, clusters ...Cluster) Observation {
 				if to.Ref == "" {
 					continue
 				}
-				if pod, ok := idx.podIPs[remote]; ok && !c.Local && pod.host == peer && pod.scope == scope && local.pod[c.Container] {
-					if w, ok := idx.tables[peer].podWorkloads[scope]; ok {
-						to = w
-					}
-				}
+				to = idx.normalizePodTarget(to, remote, peer, scope, c, local)
 				targets = []Node{to}
 			}
 
@@ -182,6 +178,7 @@ func FromConnections(hosts []HostLinks, clusters ...Cluster) Observation {
 			if from.Ref == "" && c.Container != "" {
 				from = local.containers[c.Container]
 			}
+			from = local.normalizePodSource(from, c)
 			if from.Ref == "" {
 				from = processNode(local.host, c.Process, collector)
 			}
@@ -277,17 +274,18 @@ type acceptedSocket struct {
 }
 
 type connectionTable struct {
-	host         Node
-	containers   map[string]Node
-	images       map[string]string
-	instances    map[string]Node // by container id and PID, empty node when several instances match
-	collectors   map[string]bool
-	listeners    map[netip.AddrPort][]Node // a zero address matches any address on that port
-	scoped       map[string]map[netip.AddrPort][]Node
-	containerIPs map[netip.Addr][]containerAddr
-	pod          map[string]bool
-	podWorkloads map[string]Node // by network namespace
-	accepted     map[acceptedSocket]bool
+	host               Node
+	containers         map[string]Node
+	images             map[string]string
+	instances          map[string]Node // by container id and PID, empty node when several instances match
+	collectors         map[string]bool
+	listeners          map[netip.AddrPort][]Node // a zero address matches any address on that port
+	scoped             map[string]map[netip.AddrPort][]Node
+	containerIPs       map[netip.Addr][]containerAddr
+	pod                map[string]bool
+	podWorkloads       map[string]Node // by network namespace
+	containerWorkloads map[string]Node // by container ID
+	accepted           map[acceptedSocket]bool
 }
 
 type endpointTargets struct {
@@ -340,7 +338,6 @@ func indexConnections(hosts []HostLinks, clusters []Cluster) connectionIndex {
 				endpoints[endpoint] = targets
 			}
 		}
-		backends := map[string]Node{}
 		for endpoint, targets := range endpoints {
 			if len(targets.workloads) <= 1 {
 				continue
@@ -353,19 +350,8 @@ func indexConnections(hosts []HostLinks, clusters []Cluster) connectionIndex {
 				slices.SortFunc(targets.workloads, func(a, b Node) int { return strings.Compare(a.Ref, b.Ref) })
 			}
 			endpoints[endpoint] = targets
-			for _, target := range targets.workloads {
-				backends[target.Key] = target
-			}
 		}
-		pods := map[podID]Node{}
-		for _, w := range cluster.Workloads {
-			if target, ok := backends[WorkloadKey(cluster.ID, w.Namespace, w.Kind, w.Name)]; ok {
-				for _, name := range w.Pods {
-					pods[podID{w.Namespace, name}] = target
-				}
-			}
-		}
-		workloadsByPod[cluster.ID] = pods
+		workloadsByPod[cluster.ID] = clusterPodWorkloads(cluster)
 	}
 	hostClusters := make([]int64, len(hosts))
 	for i, h := range hosts {
@@ -381,6 +367,7 @@ func indexConnections(hosts []HostLinks, clusters []Cluster) connectionIndex {
 		table.containerIPs = map[netip.Addr][]containerAddr{}
 		table.pod = map[string]bool{}
 		table.podWorkloads = map[string]Node{}
+		table.containerWorkloads = map[string]Node{}
 		table.accepted = map[acceptedSocket]bool{}
 		for _, c := range h.Seen.Connections {
 			if !c.Inbound || c.LocalPort == 0 || c.NetScope != edgeproto.NetScopeHost {
@@ -455,13 +442,9 @@ func indexConnections(hosts []HostLinks, clusters []Cluster) connectionIndex {
 			if isPod {
 				table.pod[c.ID] = true
 			}
+			table.recordContainerWorkload(c, isPod, workloadsByPod[hostClusters[i]])
 			if c.NetScope == "" {
 				continue
-			}
-			if isPod && c.Pod != "" {
-				if w, ok := workloadsByPod[hostClusters[i]][podID{c.Namespace, c.Pod}]; ok {
-					table.podWorkloads[c.NetScope] = w
-				}
 			}
 			entry := containerAddr{scope: c.NetScope}
 			addresses := map[netip.Addr]bool{}
@@ -554,4 +537,68 @@ func indexConnections(hosts []HostLinks, clusters []Cluster) connectionIndex {
 		tables: tables, byIP: byIP, podIPs: podIPs,
 		hostClusters: hostClusters, workloadsByEndpoint: workloadsByEndpoint,
 	}
+}
+
+func (idx *connectionIndex) normalizePodTarget(to Node, remote netip.Addr, peer int, scope string, c Conn, local *connectionTable) Node {
+	if c.Local {
+		return to
+	}
+	if scope != "" {
+		if w, ok := idx.tables[peer].podWorkloads[scope]; ok {
+			if to.Kind == KindContainer || (idx.podIPs[remote].host == peer && idx.podIPs[remote].scope == scope && local.pod[c.Container]) {
+				return w
+			}
+		}
+		return to
+	}
+	if to.Kind == KindContainer {
+		if w, ok := idx.tables[peer].containerWorkloads[to.Key]; ok {
+			return w
+		}
+	}
+	return to
+}
+
+func (t *connectionTable) normalizePodSource(from Node, c Conn) Node {
+	if c.Local || from.Kind != KindContainer {
+		return from
+	}
+	if w, ok := t.containerWorkloads[c.Container]; ok {
+		return w
+	}
+	if c.Scope != "" {
+		if w, ok := t.podWorkloads[c.Scope]; ok {
+			return w
+		}
+	}
+	return from
+}
+
+func (t *connectionTable) recordContainerWorkload(c edgeproto.Container, isPod bool, pods map[podID]Node) {
+	if c.Pod == "" {
+		return
+	}
+	if w, ok := pods[podID{c.Namespace, c.Pod}]; ok {
+		t.containerWorkloads[c.ID] = w
+		if isPod && c.NetScope != "" {
+			t.podWorkloads[c.NetScope] = w
+		}
+	}
+}
+
+func clusterPodWorkloads(cluster Cluster) map[podID]Node {
+	pods := map[podID]Node{}
+	for _, w := range cluster.Workloads {
+		key := WorkloadKey(cluster.ID, w.Namespace, w.Kind, w.Name)
+		target := Node{Ref: "wl:" + key, Kind: KindWorkload, Key: key, Name: w.Name, Weak: true}
+		for _, name := range w.Pods {
+			pods[podID{w.Namespace, name}] = target
+		}
+		for _, name := range w.RecentPods {
+			if _, exists := pods[podID{w.Namespace, name}]; !exists {
+				pods[podID{w.Namespace, name}] = target
+			}
+		}
+	}
+	return pods
 }

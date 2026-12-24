@@ -1,4 +1,4 @@
-import { picusBody, picusCrest } from './picusPaths';
+import { picusBody, picusCrest } from './picusPaths.js';
 import type { ComponentProps, CSSProperties } from 'react';
 import { cx } from './cx.js';
 

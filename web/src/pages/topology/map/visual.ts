@@ -12,7 +12,7 @@ export const RANK_GAP = 44;
 export const NODE_GAP = 10;
 export const GROUP_GAP = 16;
 export const LANE_HEADER_H = 32;
-export const GROUP_PAD = { top: 38, right: 12, bottom: 12, left: 12 };
+export const GROUP_PAD = { top: 42, right: 12, bottom: 12, left: 12 };
 
 const ARROW_LEN = 7;
 const round = (v: number) => Math.round(v * 10) / 10;

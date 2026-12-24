@@ -469,15 +469,12 @@ func (m *Module) compact(ctx context.Context, user auth.User, id int64, in *runI
 	previous compaction, turns []historyTurn, before int) (compaction, error) {
 	lim := contextLimits(in.model)
 	messages, _ := fit(previous, turns, summaryInstruction(previous.Summary != "", lim.summaryChars()), "", -1)
-	// The turns go exactly as a reply would send them, thinking included where the model replays it:
-	// the shared prefix is what makes the request cheap, and providers that require the thinking of
-	// earlier answers with tools refuse a request without it. The summary is asked of the text only,
-	// and once stored, the summarized turns (and their thinking) are no longer sent.
+	client, model := m.compactModel(ctx, in.client, in.model)
+	// Prefer a dedicated fast model when configured; otherwise keep the reply's model so the shared prefix stays cached.
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
-	// No thinking effort and no cap below the model's own: a summary cut short is no summary. A
-	// passing failure is sent again the way a turn of a run is.
-	resp, err := agent.Chat(ctx, in.client, llm.Request{System: system, Messages: messages, Tools: specs,
+	// No thinking effort and no cap below the model's own: a summary cut short is no summary.
+	resp, err := agent.Chat(ctx, client, llm.Request{System: system, Messages: messages, Tools: specs,
 		InputTokens: agent.EstimateTokens(system, specs, messages)})
 	text := strings.TrimSpace(resp.Text)
 	switch {
@@ -500,7 +497,7 @@ func (m *Module) compact(ctx context.Context, user auth.User, id int64, in *runI
 		}
 	}
 	c := compaction{UptoMessageID: turns[len(turns)-1].upto, Summary: text, Refs: refs}
-	stored, err := m.storeCompaction(ctx, user, id, c, in.language, in.model.ID, in.model.Name, resp.Usage, before)
+	stored, err := m.storeCompaction(ctx, user, id, c, in.language, model.ID, model.Name, resp.Usage, before)
 	if err != nil {
 		m.retireUsage(id, resp.Usage)
 	}

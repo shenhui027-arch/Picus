@@ -30,15 +30,23 @@ function figure(panel: Panel, node: Json, result: ReturnType<typeof binding.safe
   const { id, title, ...body } = node;
   const name = String(id);
   const p = panel.args.presentation;
-  if (!p || (title != null && typeof title !== 'string')) return;
+  if (title != null && typeof title !== 'string') return;
   const snapshot = panel.evidence.get(name);
   const unit = typeof node.unit === 'string' ? node.unit : undefined;
-  if (snapshot) {
+  if (snapshot && p) {
     const note = hashKey([snapshot.source, snapshot.start, snapshot.end, snapshot.denominator, snapshot.bucket_reduce, !!unit?.trim()]);
     return { same: hashKey([body, p.snapshots[name]]), note, snapshot, unit };
   }
-  if (!p.bindings || !Object.hasOwn(p.bindings, name) || node.query) return;
-  const raw = p.bindings[name];
+  const raw = p?.bindings && Object.hasOwn(p.bindings, name) ? p.bindings[name] : undefined;
+  if (raw === undefined) {
+    if ((node.component === 'Stat' || node.component === 'Sparkline') && !node.query) {
+      const ranked = p?.service_rankings && Object.entries(p.service_rankings).some(([k, v]) =>
+        k === name || (isObject(v) && v.table_id === name));
+      if (!ranked) return { same: hashKey(['model', name, body]), note: 'model' };
+    }
+    return;
+  }
+  if (!p || node.query) return;
   if (!result.success) return;
   const b = result.data;
   const count = b.row_keys.length;
@@ -123,20 +131,21 @@ export function readPanel(panel: Panel) {
   const readings = new Map<string, Reading>();
   const refs = new Set<string>();
   const nodes = args.components;
-  const safe = !invalid && !partial && p && !p.ranking_conflicts?.length && !p.scope_conflicts?.length &&
-    !Object.keys(p.failures ?? {}).length && !args.data && nodes.every(c => !isObject(c.children) &&
+  const safe = !invalid && !partial && !p?.ranking_conflicts?.length && !p?.scope_conflicts?.length &&
+    !Object.keys(p?.failures ?? {}).length && !args.data && nodes.every(c => !isObject(c.children) &&
       ['Grid', 'Summary', 'Section', 'Row', 'Column', 'Chart', 'Stat', 'Table', 'Sparkline', 'BarList',
-        'Text', 'Callout', 'Card', 'Timeline', 'OpsView', 'Steps', 'CodeBlock', 'KeyValue', 'Badge'].includes(String(c.component)));
+        'Text', 'Callout', 'Card', 'Timeline', 'OpsView', 'Steps', 'CodeBlock', 'KeyValue', 'Badge',
+        'ViewSwitch', 'CompareCard', 'ActionBar', 'WhatIf', 'VisualCanvas', 'Diagram', 'Topology'].includes(String(c.component)));
   if (safe) {
     const byId = new Map(nodes.map(node => [String(node.id), node]));
     for (const c of nodes) {
       const id = String(c.id);
-      const b = binding.safeParse(p.bindings?.[id]);
+      const b = binding.safeParse(p?.bindings?.[id]);
       const item = figure(panel, c, b);
       if (item) readings.set(id, item);
       if (b.success) refs.add(b.data.ref);
       if (c.component === 'OpsView') {
-        const op = readOperation(p.operations?.[id]);
+        const op = readOperation(p?.operations?.[id]);
         if (op && op.ref === c.source && op.kind === c.kind && !op.partial) refs.add(op.ref);
       }
     }
@@ -166,12 +175,12 @@ export function readPanel(panel: Panel) {
   // Identity for a whole read-only panel follows the prepared tree's reading
   // order, never the input definition order or a renderer-generated handle.
   let whole: Reading | undefined;
-  if (safe && !args.panel_id && readings.size) {
+  if (safe && p && !args.panel_id && readings.size) {
     const keys: unknown[] = [];
     let complete = true;
     for (const { id, children, ...props } of nodes) {
       const single = readings.get(String(id));
-      if (single) keys.push(single.same);
+      if (single && single.note !== 'model') keys.push(single.same);
       else if (Array.isArray(children)) keys.push([props, children.length]);
       else complete = false;
     }

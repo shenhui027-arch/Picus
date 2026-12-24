@@ -1,20 +1,94 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink, useNavigate } from 'react-router';
+import { NavLink, useLocation, useNavigate } from 'react-router';
 import { useNavCounts } from '../../app/navApi';
+import { isRoutePreloaded, prefetchRouteData, preloadRoute } from '../../app/pages';
 import { formatNumber } from '../../lib/format';
 import { useIsAdmin } from '../../lib/session';
 import { Button, PageHeader, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SnapshotTime } from './blocks';
 
-function Tab({ to, label, count, end = true }: { to: string; label: string; count?: number; end?: boolean }) {
+const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
+
+function subscribeReducedMotion(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const media = window.matchMedia(reducedMotionQuery);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+const useReducedMotion = () =>
+  useSyncExternalStore(
+    subscribeReducedMotion,
+    () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(reducedMotionQuery).matches : false),
+    () => false,
+  );
+
+/** Only animate a View Transition when motion is allowed, the target differs, and the chunk is preloaded. */
+export function canAnimateRouteChange(targetPath: string, currentPathname: string, reducedMotion: boolean): boolean {
+  if (reducedMotion || targetPath === currentPathname) return false;
+  if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function') return false;
+  return isRoutePreloaded(targetPath);
+}
+
+function usePreloadHandlers(path: string) {
+  const queryClient = useQueryClient();
+  const hoverTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== undefined) window.clearTimeout(hoverTimerRef.current);
+  }, []);
+  const cancelHover = useCallback(() => {
+    if (hoverTimerRef.current !== undefined) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = undefined;
+    }
+  }, []);
+  const onMouseEnter = useCallback(() => {
+    preloadRoute(path);
+    cancelHover();
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = undefined;
+      prefetchRouteData(queryClient, path);
+    }, 80);
+  }, [path, queryClient, cancelHover]);
+  const onFocus = useCallback(() => {
+    preloadRoute(path);
+    prefetchRouteData(queryClient, path);
+  }, [path, queryClient]);
+  const onPointerDown = useCallback(() => {
+    cancelHover();
+    preloadRoute(path);
+    prefetchRouteData(queryClient, path);
+  }, [path, queryClient, cancelHover]);
+  return { onMouseEnter, onMouseLeave: cancelHover, onFocus, onPointerDown };
+}
+
+function Tab({
+  to,
+  label,
+  count,
+  end = true,
+  pathname,
+  reducedMotion,
+}: {
+  to: string;
+  label: string;
+  count?: number;
+  end?: boolean;
+  pathname: string;
+  reducedMotion: boolean;
+}) {
+  const preload = usePreloadHandlers(to);
+  const useVt = canAnimateRouteChange(to, pathname, reducedMotion);
   return (
     <NavLink
       to={to}
       end={end}
-      viewTransition
+      viewTransition={useVt}
+      {...preload}
       className={({ isActive }) => cx(
         'motion-fast inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap border-b-2 px-3 transition-colors',
         isActive ? 'border-accent-fg font-semibold text-fg' : 'border-transparent font-medium text-muted hover:text-fg',
@@ -48,6 +122,8 @@ export function ResourcesHeader({
 }) {
   const { t } = useTranslation(['devices', 'common']);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const reducedMotion = useReducedMotion();
   const isAdmin = useIsAdmin();
   // On narrow screens the sidebar only subscribes while its drawer is open.
   const navCounts = useNavCounts().data?.items;
@@ -69,10 +145,10 @@ export function ResourcesHeader({
         {isAdmin && !hideEnroll && <Button variant="primary" onClick={() => navigate('/settings/edge')}>{t('enroll')}</Button>}
       </div>} />
       <nav aria-label={t('tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <Tab to="/assets" label={t('tabs.overview')} />
-        <Tab to="/devices" label={t('tabs.hosts')} count={counts?.hosts ?? hosts} />
-        <Tab to="/devices/middleware" label={t('tabs.middleware')} count={counts?.middleware ?? middleware} />
-        <Tab to="/kube" end={false} label={t('tabs.clusters')} count={kubeCount ?? clusters} />
+        <Tab to="/assets" label={t('tabs.overview')} pathname={pathname} reducedMotion={reducedMotion} />
+        <Tab to="/devices" label={t('tabs.hosts')} count={counts?.hosts ?? hosts} pathname={pathname} reducedMotion={reducedMotion} />
+        <Tab to="/devices/middleware" label={t('tabs.middleware')} count={counts?.middleware ?? middleware} pathname={pathname} reducedMotion={reducedMotion} />
+        <Tab to="/kube" end={false} label={t('tabs.clusters')} count={kubeCount ?? clusters} pathname={pathname} reducedMotion={reducedMotion} />
       </nav>
     </>
   );

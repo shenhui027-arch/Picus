@@ -6,6 +6,7 @@ import { Tooltip } from '../ui/Tooltip';
 import { bindRangeGesture } from '../ui/rangeGesture';
 import { figureTarget, useFigureRows } from './figureTarget';
 import { useLinkedFigure, useLinkedRows } from './linked';
+import { useCrossHighlight } from './crossHighlight';
 import { useFigureSelection } from './useFigureSelection';
 import { sampleRange, sampleTimes } from '../ui/chart/sampleRange';
 import { lastValue } from './evidence';
@@ -14,6 +15,7 @@ import { HasDetailTable, LayoutContext, useA2uiReply, usePanelState } from './co
 import { useSource } from './source';
 import { exactReading, reportUnit, statReading } from './format';
 import { chartRanges, snapshotSeriesName, SnapshotNote, SourceNote, type Snapshot } from './evidence';
+import { useCountUp } from './useCountUp';
 
 /** Status tones as the model writes them, and their ink. */
 export type FigureTone = 'good' | 'warn' | 'bad' | 'neutral';
@@ -53,7 +55,12 @@ export interface SparklineProps {
 }
 
 /** The path of a line through `values`, scaled into a width × height box, and the area under it. */
-export function sparkPath(values: number[], width: number, height: number, evidence?: Snapshot): { line: string; area: string } | null {
+export function sparkPath(
+  values: number[],
+  width: number,
+  height: number,
+  evidence?: Snapshot,
+): { line: string; area: string; end: { x: number; y: number } | null; coords: ({ x: number; y: number } | null)[] } | null {
   if (values.length < 2) return null;
   const min = Math.min(...values);
   const span = Math.max(...values) - min || 1;
@@ -63,10 +70,17 @@ export function sparkPath(values: number[], width: number, height: number, evide
   let line = '';
   let area = '';
   let first = '';
+  const coords: ({ x: number; y: number } | null)[] = [];
   for (const [i, [t, v]] of points.entries()) {
-    if (v === null) continue;
-    const x = ((t - start) / duration * width).toFixed(1);
-    const y = (2 + (1 - (v - min) / span) * (height - 8)).toFixed(1);
+    if (v === null) {
+      coords.push(null);
+      continue;
+    }
+    const nx = (t - start) / duration * width;
+    const ny = 2 + (1 - (v - min) / span) * (height - 8);
+    coords.push({ x: nx, y: ny });
+    const x = nx.toFixed(1);
+    const y = ny.toFixed(1);
     const segment = `${first ? 'L' : 'M'}${x},${y}`;
     line += segment;
     area += segment;
@@ -79,14 +93,15 @@ export function sparkPath(values: number[], width: number, height: number, evide
       first = x;
     }
   }
-  return { line, area };
+  const end = coords.at(-1) ?? null;
+  return { line, area, end, coords };
 }
 
 /** A figure with its recent trend: the latest value, the change over the window, and a small line. */
 export function Sparkline({ componentId = '', evidence, ...props }: SparklineProps & { componentId?: string; evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const gradient = useId();
-  const { timezone } = useA2uiReply();
+  const { timezone, streamed } = useA2uiReply();
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const values = props.values ?? evidence?.items[0].points.flatMap(([, v]) => v === null ? [] : [v]) ?? [];
@@ -155,6 +170,8 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
   if (preview) spans.push(preview);
   const end = samples?.at(-1);
   const latest = evidence ? (end?.[0] === evidence.end * 1000 ? end[1] ?? undefined : undefined) : values.at(-1);
+  const animatedLatest = useCountUp(latest, Boolean(streamed), 280);
+  const shownLatest = animatedLatest ?? latest;
   const percent = unit === 'ratio' || unit === '%';
   const first = evidence ? (samples?.[0]?.[0] === evidence.start * 1000 ? samples[0][1] : null) : values[0];
   const change = values.length > 1 && first !== null && first !== 0 && latest !== undefined
@@ -163,21 +180,22 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
 
   const tinted = props.tone && props.tone !== 'neutral';
   const pill = tinted ? deltaPill[props.tone!] : 'bg-panel-2 text-muted';
+  const activeDot = path ? (cursor !== null ? path.coords[index] : latest !== undefined ? path.end : null) : null;
 
   // Keep the source caption in its own flex box so it can move without
   // stretching with the plot. A wide standalone card can sit side by side.
   return (
-    <div data-tile {...figureTarget(choice, undefined, true)} className="@container flex min-w-[8.5rem] flex-none flex-col gap-1.5 picus-a2ui-card px-3 py-2.5">
-      <div data-flow-parts className="flex flex-col gap-1 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
+    <div data-tile {...figureTarget(choice, undefined, true)} className="@container flex min-w-[8.5rem] flex-none flex-col gap-2 picus-a2ui-card px-3.5 py-3">
+      <div data-flow-parts className="flex flex-col gap-1.5 @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-4">
         <div className="flex min-w-0 flex-col gap-0.5 @min-[18rem]:flex-1">
-          {props.label && <span className="text-xs text-muted [overflow-wrap:anywhere]">{props.label}</span>}
+          {props.label && <span className="text-xs font-medium text-muted [overflow-wrap:anywhere]">{props.label}</span>}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="picus-a2ui-figure [overflow-wrap:anywhere] text-[22px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
-              {latest === undefined ? '—' : percent ? statReading(String(latest), unit).reading : figure(latest)}
-              {latest !== undefined && unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
+            <span className="picus-a2ui-figure [overflow-wrap:anywhere] text-[24px] font-semibold leading-7 tracking-tight tabular-nums text-fg">
+              {shownLatest === undefined ? '—' : percent ? statReading(String(shownLatest), unit).reading : figure(shownLatest)}
+              {shownLatest !== undefined && unit && <span className="ml-0.5 text-[13px] font-normal tracking-normal text-muted">{unit === 'ratio' ? '%' : unit}</span>}
             </span>
             {change !== null && Number.isFinite(change) && Math.abs(change) >= 0.5 && (
-              <span className={`flex items-center rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums ${pill}`}>
+              <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${pill}`}>
                 {change > 0 ? <ArrowUpRight size={11} aria-hidden /> : <ArrowDownRight size={11} aria-hidden />}
                 <span className="sr-only">{change > 0 ? '+' : '−'}</span>{formatPercent(Math.abs(change), 'percent')}
               </span>
@@ -221,13 +239,24 @@ export function Sparkline({ componentId = '', evidence, ...props }: SparklinePro
             <svg viewBox="0 0 120 40" preserveAspectRatio="none" className="picus-spark pointer-events-none size-full overflow-visible" aria-hidden>
               <defs>
                 <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={ink} stopOpacity="0.24" />
+                  <stop offset="0%" stopColor={ink} stopOpacity="0.30" />
+                  <stop offset="55%" stopColor={ink} stopOpacity="0.10" />
                   <stop offset="100%" stopColor={ink} stopOpacity="0" />
                 </linearGradient>
               </defs>
               <path d={path.area} fill={`url(#${gradient})`} />
-              <path d={path.line} fill="none" stroke={ink} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              <path d={path.line} fill="none" stroke={ink} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             </svg>
+            {activeDot && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                style={{ left: `${(activeDot.x / 120) * 100}%`, top: `${(activeDot.y / 40) * 100}%` }}
+              >
+                <span className="block size-3.5 rounded-full opacity-25" style={{ backgroundColor: ink }} />
+                <span className="absolute inset-0 m-auto block size-2 rounded-full ring-2 ring-panel" style={{ backgroundColor: ink }} />
+              </span>
+            )}
             <input type="range" className="pointer-events-none sr-only" min={0} max={last} value={Math.min(focus ?? last, last)}
               aria-label={props.label || t('a2ui.trend')} aria-valuetext={describe(Math.min(focus ?? last, last))}
               onFocus={() => { setHover(null); setFocus(last); }}
@@ -303,6 +332,7 @@ export function barRows(props: BarListProps, series: { labels: Record<string, st
 export function BarList({ componentId = '', evidence, ...props }: BarListProps & { componentId?: string; evidence?: Snapshot }) {
   const { t } = useTranslation('assistant');
   const linked = useLinkedRows(componentId);
+  const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const rows = barRows(props, evidence?.items ?? null);
   const source = useSource(componentId);
   const reading = useContext(LayoutContext).readings.get(source?.component_id ?? componentId);
@@ -318,36 +348,64 @@ export function BarList({ componentId = '', evidence, ...props }: BarListProps &
   const top = props.max ?? (unit === '%' ? 100 : unit === 'ratio' ? 1 : Math.max(...rows.map(r => r.value), 0));
   const percent = unit === 'ratio' || unit === '%';
   const digits = Math.max(0, ...rows.map(row => decimals(row.value)));
+  const sum = rows.reduce((acc, row) => acc + Math.max(0, row.value), 0);
 
   return (
-    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none flex-col gap-2 picus-a2ui-card px-3 py-2.5">
-      {(heading || details) && <div data-flow-parts className="flex flex-wrap items-center justify-end gap-1">
-        {heading && <span className="mr-auto text-[13px] font-medium text-fg">{heading}</span>}
+    <div {...target.frame} className="@container flex min-w-[min(14rem,100%)] flex-none flex-col gap-2.5 picus-a2ui-card picus-a2ui-card--elevated px-4 py-3.5">
+      {(heading || details) && <div data-flow-parts className="flex flex-wrap items-center justify-end gap-1.5">
+        {heading && <span className="mr-auto text-[13.5px] font-semibold tracking-[-0.01em] text-fg">{heading}</span>}
         {details && <button type="button" aria-expanded={expanded} aria-controls={rowsId} onClick={() => setExpanded(!expanded)}
           className="flex min-h-6 items-center gap-1 text-xs text-accent-fg hover:underline">
-          {t('a2ui.ops.status')} · RPS <ChevronDown aria-hidden size={13} className={expanded ? 'rotate-180' : ''} />
+          {t('a2ui.ops.status')} · RPS <ChevronDown aria-hidden size={13} className={`transition-transform duration-[var(--motion-state,150ms)] ${expanded ? 'rotate-180' : ''}`} />
         </button>}
       </div>}
       {rows.length > 0 && (
-        <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 p-0 @min-[24rem]:grid-cols-[minmax(0,30%)_minmax(0,1fr)_auto]">
+        <ol id={rowsId} className="m-0 grid list-none grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 p-0 @min-[24rem]:grid-cols-[minmax(0,32%)_minmax(0,1fr)_auto]">
           {rows.map((row, position) => {
             const mark = target.row(row.sourceIndex);
             const detail = expanded && details?.[row.sourceIndex];
             const tone = row.tone ?? props.tone ?? 'neutral';
+            const barInk = figureInk[tone];
             const width = top > 0 ? Math.max(0, Math.min(100, (row.value / top) * 100)) : 0;
+            const shareText = !percent && sum > 0 && row.value >= 0 ? formatPercent(row.value / sum) : null;
+            const valueTone = tone === 'bad' ? 'text-bad-text' : tone === 'warn' ? 'text-warn' : 'text-fg';
+            const crossMatched = matchesEntity(row.label);
             return (
               <Tooltip key={row.sourceIndex} content={
-                <span className="[overflow-wrap:anywhere]">{row.label} · {exactReading(row.value, unit)}{row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}</span>
+                <span className="[overflow-wrap:anywhere]">
+                  #{position + 1} · {row.label} · {exactReading(row.value, unit)}
+                  {shareText && <span className="ml-1.5 text-muted">({shareText})</span>}
+                  {row.hint && <span className="ml-1.5 text-muted">{row.hint}</span>}
+                </span>
               }>
-                <li data-flow-parts {...drawRecord(position)} tabIndex={0} {...mark} data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
-                  className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 motion-fast transition-colors col-span-full grid grid-cols-subgrid items-center gap-y-1 rounded-md px-1.5 py-1.5 text-[13px] leading-5 hover:bg-panel-2/50 focus-visible:bg-panel-2/50">
-                  <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{row.label}</span>
-                  <span data-flow-plot aria-hidden className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-panel-2 @min-[24rem]:col-span-1 @min-[24rem]:row-auto @min-[24rem]:h-2">
-                    <span className="chart-bar-enter relative block h-full rounded-full motion-safe:transition-[width]" style={{ width: `${width}%`, background: figureInk[tone] }}>
+                <li data-flow-parts {...drawRecord(position)} tabIndex={0} {...mark}
+                  data-linked={linked.has(row.sourceIndex) && !mark?.['aria-pressed'] || undefined}
+                  data-cross-highlighted={crossMatched || undefined}
+                  onPointerEnter={() => setActiveEntity(row.label)}
+                  onPointerLeave={() => setActiveEntity(null)}
+                  onFocus={() => setActiveEntity(row.label)}
+                  onBlur={() => setActiveEntity(null)}
+                  className="data-linked:bg-accent-soft/60 data-linked:outline-1 data-linked:-outline-offset-1 data-linked:outline-dashed data-linked:outline-accent-fg/60 data-[cross-highlighted=true]:bg-info-soft/50 transition-colors duration-[var(--motion-state,150ms)] col-span-full grid grid-cols-subgrid items-center gap-y-1.5 rounded-lg px-2 py-2 text-[13px] leading-5 hover:bg-panel-2/60 focus-visible:bg-panel-2/60">
+                  <span className="flex min-w-0 items-center gap-2 text-fg [overflow-wrap:anywhere]">
+                    <span
+                      aria-hidden
+                      className={`size-1.5 shrink-0 rounded-full ${position === 0 ? 'ring-2 ring-current/25' : 'opacity-75'}`}
+                      style={{ backgroundColor: barInk, color: barInk }}
+                    />
+                    <span className="min-w-0">{row.label}</span>
+                  </span>
+                  <span data-flow-plot aria-hidden className="col-span-full row-start-2 h-2 overflow-hidden rounded-full bg-panel-2/85 @min-[24rem]:col-span-1 @min-[24rem]:row-auto">
+                    <span
+                      className="chart-bar-enter relative block h-full rounded-full motion-safe:transition-[width]"
+                      style={{
+                        width: `${width}%`,
+                        background: `linear-gradient(90deg, color-mix(in srgb, ${barInk} 76%, transparent), ${barInk})`,
+                      }}
+                    >
                       {percent && width > 0 && width < 2 && <span className="absolute inset-y-0 right-0.5 w-1 translate-x-full rounded-full bg-inherit" />}
                     </span>
                   </span>
-                  <span className="text-right font-medium tabular-nums text-fg">
+                  <span className={`text-right font-medium tabular-nums ${valueTone}`}>
                     {percent ? statReading(String(row.value), unit).reading
                       : row.value !== 0 && Math.abs(row.value) < 0.01
                       ? figure(row.value)

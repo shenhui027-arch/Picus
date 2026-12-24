@@ -244,14 +244,14 @@ services:
 
   # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and
   # generate a one-time token, then start it once with:
-  #   EDGE_DEMO_TOKEN=<token> docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env --profile demo up -d edge-demo
+  #   EDGE_DEMO_TOKEN=<token> docker compose -f deploy/compose.yaml --env-file deploy/config/dev/compose.env --profile edge-demo up -d edge-demo
   # The credential is kept in the edge-demo-state volume, so later restarts no longer need the token.
   # To see the simulated network devices: in Settings -> Network discovery add an SNMP profile, pick Edge
   # edge-demo-01, targets snmp-demo:1161 and snmp-demo:1162, community public.
   edge-demo:
     logging: *logging
     container_name: edge-demo
-    profiles: [demo]
+    profiles: [edge-demo]
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -269,7 +269,9 @@ services:
     command: ["run", "--server", "http://picus:8080", "--token", "${EDGE_DEMO_TOKEN:-}", "--insecure", "--allow-actions", "--action-clean-dirs", "/tmp"]
     volumes:
       - edge-demo-state:/var/lib/picus-edge
-    depends_on: [picus]
+    depends_on:
+      picus:
+        condition: service_healthy
 
   # Two simulated switches answering SNMP (demo data only), for the topology page. Read through edge-demo.
   snmp-demo:

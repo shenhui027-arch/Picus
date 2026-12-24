@@ -530,6 +530,34 @@
       "empty": "所選時段沒有采樣資料，請重新選擇。"
     },
     "building": "正在載入介面…",
+    "buildingShape": {
+      "Chart": "正在繪製圖表…",
+      "Diagram": "正在繪製架構圖…",
+      "Topology": "正在關聯服務拓撲…",
+      "VisualCanvas": "正在構建互動示意畫布…",
+      "Table": "正在整理明細表格…",
+      "CompareCard": "正在整理指標對比…",
+      "WhatIf": "正在構建參數推演面板…"
+    },
+    "interactive": {
+      "viewSwitch": "檢視切換",
+      "metric": "指標項",
+      "delta": "變化",
+      "simulationBadge": "AI 示意推演",
+      "reset": "重置",
+      "canvasBadge": "AI 示意畫布",
+      "canvasBlocked": "該示意畫布包含受限指令或外鏈，已被沙箱安全策略攔截。",
+      "canvasAskConfirmTitle": "畫布追問確認",
+      "canvasAskConfirmLabel": "確認傳送以下追問？",
+      "canvasAskSend": "確認傳送",
+      "canvasAskDismiss": "取消",
+      "tones": {
+        "ok": "正常",
+        "warn": "預警",
+        "bad": "超限",
+        "neutral": "參考"
+      }
+    },
     "preview": "正在生成，完成後可互動",
     "failed": "這部分介面無法顯示",
     "action": "介面操作",

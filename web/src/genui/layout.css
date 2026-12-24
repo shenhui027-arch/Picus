@@ -45,76 +45,79 @@
   [data-ui-stream] .picus-a2ui,
   [data-ui-instant] :is(.picus-a2ui, .chart-bar-enter, .chart-ring-enter, .chart-wipe) { animation: none; }
   [data-ui-stream] :is(.picus-a2ui-heading, .picus-a2ui-card) {
-    animation: ui-fade-in var(--motion-slow) var(--ease-smooth) backwards;
+    animation: picus-card-in var(--motion-enter, 260ms) var(--ease-smooth) backwards;
   }
-  /* The queue admits the next cell when these effects finish, regardless
-     of how many cells arrived in the same network packet. */
+  /* Siblings in a grid or summary strip enter in a brisk parallel micro-wave. */
   [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) > div {
-    animation: ui-fade-in calc(var(--motion-slow) * 1.7) ease-in-out backwards;
+    animation: picus-card-in var(--motion-enter, 260ms) var(--ease-smooth) backwards;
   }
-  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) [data-tile] {
+  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) [data-tile],
+  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) > div > .picus-a2ui-card,
+  [data-ui-stream] :is(.picus-a2ui-grid, .picus-a2ui-strip) > div > * > .picus-a2ui-card {
     animation: none;
   }
   /* Reveal the actual time axis. A path may contain missing intervals
      and isolated dots, so do not draw a dash per subpath. */
   [data-ui-stream] .picus-spark {
-    animation: picus-spark-draw calc(var(--motion-slow) * 3.65) cubic-bezier(.32,.02,.48,1)
-      calc(var(--motion-slow) * 1.1) backwards;
+    animation: picus-spark-draw 440ms var(--ease-smooth) 60ms backwards;
   }
   [data-ui-stream] .picus-spark > path:first-of-type {
-    animation: ui-fade-in calc(var(--motion-slow) * 2.1) ease-in-out
-      calc(var(--motion-slow) * 1.9) backwards;
+    animation: ui-fade-in 300ms var(--ease-smooth) 160ms backwards;
   }
   [data-ui-stream] .chart-bar-enter {
-    animation-duration: calc(var(--motion-slow) * 2.5);
-    animation-delay: calc(var(--motion-slow) * (.55 + var(--record-delay, 0)));
-    animation-timing-function: cubic-bezier(.32,.02,.48,1);
+    animation-duration: var(--motion-emphasis, 340ms);
+    animation-delay: calc(20ms + var(--record-delay, 0ms));
+    animation-timing-function: var(--ease-smooth);
   }
   /* Animate the revealed ink, never the underlying values, row heights,
      hit targets or axis domains. Existing DOM rows retain their clocks. */
   [data-ui-stream] :is([data-draw-record], [data-draw-note], [data-draw-value], .picus-op > header) {
-    animation: picus-record-in calc(var(--motion-slow) * 1.65) var(--ease-smooth)
-      calc(var(--motion-slow) * (.35 + var(--record-delay, 0))) backwards;
+    animation: picus-record-in var(--motion-enter, 260ms) var(--ease-smooth)
+      calc(20ms + var(--record-delay, 0ms)) backwards;
   }
   [data-ui-stream] :is([data-draw-code], .picus-a2ui-md) {
-    animation: picus-read-down calc(var(--motion-slow) * 2.25) var(--ease-smooth) backwards;
+    animation: picus-read-down var(--motion-enter, 260ms) var(--ease-smooth) backwards;
   }
   [data-ui-stream] :is(.picus-op-plot, .picus-op-whisker, .picus-op-span > i, .picus-op-track > i) {
-    animation: picus-spark-draw calc(var(--motion-slow) * 2.3) var(--ease-smooth)
-      calc(var(--motion-slow) * (.65 + var(--record-delay, 0))) backwards;
+    animation: picus-spark-draw 380ms var(--ease-smooth)
+      calc(20ms + var(--record-delay, 0ms)) backwards;
   }
   [data-ui-stream] .picus-a2ui :is(a2ui-card, a2ui-tabs, a2ui-divider, a2ui-modal,
     a2ui-image, a2ui-video, a2ui-audioplayer, a2ui-basic-button,
     a2ui-basic-textfield, a2ui-checkbox, a2ui-choicepicker, a2ui-slider, a2ui-datetimeinput) {
-    animation: ui-fade-in calc(var(--motion-slow) * 1.8) var(--ease-smooth) backwards;
+    animation: picus-card-in var(--motion-enter, 260ms) var(--ease-smooth) backwards;
   }
-  /* Start after the lazy chart adapter actually paints. Keep the mask off
+  /* Start after the lazy chart adapter actually paints. Keep the reveal off
      the toolbar, legend controls, selection bands and the table view. */
   [data-ui-stream] [data-draw-chart] [data-chart-status="ready"] {
-    animation: picus-spark-draw calc(var(--motion-slow) * 3.5) cubic-bezier(.28,.02,.38,1) backwards;
+    animation: picus-spark-draw 440ms var(--ease-smooth) backwards;
   }
   [data-ui-stream] [data-draw-chart] [data-chart-reveal="vertical"] {
-    animation-name: picus-bars-up;
+    animation: picus-bars-up var(--motion-emphasis, 340ms) var(--ease-smooth) backwards;
   }
   [data-ui-stream] [data-draw-chart] [data-chart-reveal="radial"],
   [data-ui-stream] [data-draw-chart] .chart-ring-enter {
     /* Resolve the gradient on the element at each angle. A mask inside
        keyframes can stay frozen at the first frame until the effect ends. */
     mask-image: conic-gradient(black var(--picus-draw-angle, 360deg), transparent 0);
-    animation: picus-draw-ring calc(var(--motion-slow) * 3.7) cubic-bezier(.32,.02,.46,1) backwards;
+    animation: picus-draw-ring 460ms var(--ease-smooth) backwards;
   }
 }
+@keyframes picus-card-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 @keyframes picus-record-in {
-  from { opacity: 0; translate: 0 3px; }
-  to { opacity: 1; translate: 0 0; }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @keyframes picus-read-down {
-  from { opacity: 0; clip-path: inset(-2px -2px 100%); }
-  to { opacity: 1; clip-path: inset(-2px); }
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes picus-bars-up {
-  from { clip-path: inset(100% 0 0); }
-  to { clip-path: inset(0); }
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes picus-draw-ring {
   from { --picus-draw-angle: 0deg; }

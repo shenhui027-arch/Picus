@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"picus/internal/actions"
 )
 
 // cfg encodes a step config.
@@ -137,5 +139,83 @@ func TestRunCondition(t *testing.T) {
 	}
 	if o := runCondition("abc", "1", OpGt); o.status != StepFailed || o.reasonCode != "bad_input" {
 		t.Errorf("gt on text should fail with bad_input: %+v", o)
+	}
+}
+
+func TestValidateProposeMCPCall(t *testing.T) {
+	cat := Catalog{
+		Tools:         map[string]bool{"get_stat": true},
+		MCPWriteTools: map[string]bool{"mcp_jira_create_ticket": true},
+		Channels:      map[int64]bool{1: true},
+	}
+	valid := Definition{
+		Trigger: Trigger{Type: TriggerIncident, Events: []string{"created"}},
+		Steps: []Step{{
+			ID:   "p",
+			Type: StepPropose,
+			Config: cfg(ProposeConfig{
+				Action:       actions.ActionMCPCall,
+				MCPTool:      "mcp_jira_create_ticket",
+				MCPArguments: map[string]any{"title": "Incident {{ trigger.incident.title }}", "priority": "P1"},
+				Reason:       "Create ticket for incident",
+			}),
+		}},
+		Edges: []Edge{{From: TriggerNode, To: "p"}},
+	}
+	if issues := Validate(valid, cat); len(issues) != 0 {
+		t.Fatalf("valid mcp.call propose definition has issues: %+v", issues)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		config ProposeConfig
+		code   string
+		field  string
+	}{
+		{
+			name:   "missing mcp_tool",
+			config: ProposeConfig{Action: actions.ActionMCPCall, Reason: "r"},
+			code:   "required", field: "mcp_tool",
+		},
+		{
+			name:   "unknown mcp_tool",
+			config: ProposeConfig{Action: actions.ActionMCPCall, MCPTool: "mcp_jira_delete_all", Reason: "r"},
+			code:   "unknown_tool", field: "mcp_tool",
+		},
+		{
+			name:   "unexpected device_id on mcp.call",
+			config: ProposeConfig{Action: actions.ActionMCPCall, MCPTool: "mcp_jira_create_ticket", DeviceID: json.RawMessage(`3`), Reason: "r"},
+			code:   "bad_config", field: "device_id",
+		},
+		{
+			name:   "unexpected params on mcp.call",
+			config: ProposeConfig{Action: actions.ActionMCPCall, MCPTool: "mcp_jira_create_ticket", Params: map[string]string{"unit": "nginx"}, Reason: "r"},
+			code:   "bad_param", field: "params.unit",
+		},
+		{
+			name:   "unexpected mcp_tool on catalog action",
+			config: ProposeConfig{Action: "diag.collect", DeviceID: json.RawMessage(`3`), MCPTool: "mcp_jira_create_ticket", Reason: "r"},
+			code:   "bad_config", field: "mcp_tool",
+		},
+		{
+			name:   "change-only action refused in propose step",
+			config: ProposeConfig{Action: "package.switch_version", DeviceID: json.RawMessage(`3`), Reason: "r"},
+			code:   "unknown_action", field: "action",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Definition{
+				Trigger: Trigger{Type: TriggerManual},
+				Steps:   []Step{{ID: "p", Type: StepPropose, Config: cfg(tc.config)}},
+				Edges:   []Edge{{From: TriggerNode, To: "p"}},
+			}
+			issues := Validate(d, cat)
+			for _, issue := range issues {
+				if issue.Step == "p" && issue.Field == tc.field && issue.Code == tc.code {
+					return
+				}
+			}
+			t.Fatalf("missing issue (%s, %s): got %+v", tc.field, tc.code, issues)
+		})
 	}
 }

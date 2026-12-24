@@ -6,7 +6,7 @@ import { TooltipProvider } from '../../ui';
 import { mapLinkStatus, type MapView } from '../../pages/topology/map/api';
 import { topologySlice } from './diagrams';
 import { barRows, sparkPath } from '../../genui/figures';
-import { GraphPicture, graphRanks } from './graph';
+import { GraphPicture, graphRanks, nodeTierTone } from './graph';
 
 describe('graphRanks', () => {
   it('ranks along the links and survives a cycle', () => {
@@ -89,4 +89,39 @@ it.each([true, false])('separates three labelled inputs at the collector (tiers:
   expect(inputs[0].x + inputs[0].width).toBeLessThan(inputs[1].x);
   expect(inputs[1].x + inputs[1].width).toBeLessThan(inputs[2].x);
   expect(labels[3].y).toBeGreaterThan(inputs[0].y + 46);
+});
+
+describe('semantic topology tier palettes', () => {
+  it('maps diagram node kinds to semantic tier tones and applies tier palette tokens', () => {
+    expect(nodeTierTone('gateway')).toBe('access');
+    expect(nodeTierTone('client')).toBe('access');
+    expect(nodeTierTone('user')).toBe('access');
+    expect(nodeTierTone('network')).toBe('access');
+    expect(nodeTierTone('service')).toBe('app');
+    expect(nodeTierTone('function')).toBe('app');
+    expect(nodeTierTone('cache')).toBe('mw');
+    expect(nodeTierTone('queue')).toBe('mw');
+    expect(nodeTierTone('database')).toBe('data');
+    expect(nodeTierTone('storage')).toBe('data');
+    expect(nodeTierTone('host')).toBe('neutral');
+    expect(nodeTierTone('external')).toBe('neutral');
+    expect(nodeTierTone('cloud')).toBe('neutral');
+
+    const nodes = [
+      { key: 'gw', label: 'Ingress', kind: 'gateway', icon: Hexagon, status: 'ok' as const },
+      { key: 'api', label: 'API', kind: 'service', icon: Hexagon, status: 'warn' as const },
+      { key: 'redis', label: 'Redis', kind: 'cache', icon: Hexagon, status: 'ok' as const },
+      { key: 'pg', label: 'Postgres', kind: 'database', icon: Hexagon, status: 'bad' as const },
+    ];
+    const html = renderToStaticMarkup(createElement(TooltipProvider, {
+      children: createElement(GraphPicture, { nodes, links: [{ from: 'gw', to: 'api' }, { from: 'api', to: 'redis' }, { from: 'api', to: 'pg' }] }),
+    }));
+    expect(html).toContain('data-tier="access"');
+    expect(html).toContain('data-tier="app"');
+    expect(html).toContain('data-tier="mw"');
+    expect(html).toContain('data-tier="data"');
+    expect(html).toContain('var(--color-topo-tier-access-soft)');
+    expect(html).toContain('var(--color-topo-tier-mw-fg)');
+    expect(html).toContain('var(--color-topo-tier-data-line)');
+  });
 });

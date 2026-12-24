@@ -77,7 +77,18 @@ func (n uiNode) checkBindings(data, base any) error {
 	case "Button":
 		event := n.props["action"].(map[string]any)["event"].(map[string]any)
 		return text("action.event.userMessage", event["userMessage"])
-	case "ChoicePicker", "Tabs":
+	case "ActionBar":
+		for i, item := range n.props["items"].([]any) {
+			action, _ := item.(map[string]any)["action"].(map[string]any)
+			if action == nil {
+				continue
+			}
+			event := action["event"].(map[string]any)
+			if err := text(fmt.Sprintf("items[%d].action.event.userMessage", i), event["userMessage"]); err != nil {
+				return err
+			}
+		}
+	case "ChoicePicker", "Tabs", "ViewSwitch":
 		list, key := "options", "label"
 		if n.name == "Tabs" {
 			list, key = "tabs", "title"
@@ -156,7 +167,7 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, string
 		}
 		if inButton {
 			switch n.name {
-			case "Button", "Modal", "Tabs", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Video", "AudioPlayer":
+			case "Button", "ActionBar", "Modal", "Tabs", "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Video", "AudioPlayer":
 				return fmt.Errorf("%s Button 内不能嵌套 %s", ref, n.name)
 			}
 		}
@@ -204,6 +215,15 @@ func checkA2UITree(nodes map[string]uiNode, data any, figure func(string, string
 			for i, tab := range tabs {
 				if err := child(fmt.Sprintf("tabs[%d].child", i), tab.(map[string]any)["child"], bases); err != nil {
 					return err
+				}
+			}
+		}
+		if n.name == "ViewSwitch" {
+			if options, ok := c["options"].([]any); ok {
+				for i, opt := range options {
+					if err := child(fmt.Sprintf("options[%d].child", i), opt.(map[string]any)["child"], bases); err != nil {
+						return err
+					}
 				}
 			}
 		}

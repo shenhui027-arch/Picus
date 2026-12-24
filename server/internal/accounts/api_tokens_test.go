@@ -85,6 +85,7 @@ func TestReadOnlyAPITokens(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"missing expiry"}`,
 		fmt.Sprintf(`{"name":"too far","expires_at":%q}`, time.Now().Add(366*24*time.Hour).Format(time.RFC3339)),
+		fmt.Sprintf(`{"name":"empty scopes","scopes":[],"expires_at":%q}`, time.Now().Add(time.Hour).Format(time.RFC3339)),
 		fmt.Sprintf(`{"name":"bad scope","scopes":["actions"],"expires_at":%q}`, time.Now().Add(time.Hour).Format(time.RFC3339)),
 	} {
 		call(http.MethodPost, management, body, adminSession, "", http.StatusBadRequest)
@@ -103,7 +104,7 @@ func TestReadOnlyAPITokens(t *testing.T) {
 		return out.APIToken, out.Token
 	}
 	scoped, token := create("incidents script", `["incidents"]`)
-	unscoped, all := create("all scopes", `[]`)
+	unscoped, all := create("all scopes", `["incidents","reports","topology","telemetry"]`)
 	var salt string
 	var storedHash []byte
 	if err := testPool.QueryRow(ctx, `SELECT salt, token_hash FROM readonly_api_tokens WHERE id = $1`, scoped.ID).Scan(&salt, &storedHash); err != nil {

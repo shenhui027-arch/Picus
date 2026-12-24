@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+<style id="picus-base">
+html, body { margin: 0; padding: 0; background: transparent; overflow-x: auto; }
+#picus-canvas-root { display: flow-root; }
+</style>
+<style id="picus-vars"></style>
+<style id="picus-semantic"></style>
+<style id="picus-user"></style>
+</head>
+<body>
+<div id="picus-canvas-root"></div>
+<script>
+(function () {
+  'use strict';
+  if (window.parent === window) return;
+
+  var TOKEN = '';
+  var MIN_H = 120;
+  var MAX_H = 640;
+  var ASK_MAX = 500;
+  var manual = false;
+  var lastH = 0;
+  var raf = 0;
+  var ro = null;
+
+  function post(payload) {
+    if (!TOKEN) return;
+    try {
+      window.parent.postMessage(Object.assign({ token: TOKEN }, payload), '*');
+    } catch (_e) {}
+  }
+
+  function applyTheme(theme, vars) {
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+    if (vars && typeof vars === 'object') {
+      var r = document.documentElement.style;
+      Object.keys(vars).forEach(function (k) {
+        if (k.indexOf('--') === 0 && typeof vars[k] === 'string') {
+          r.setProperty(k, vars[k]);
+        }
+      });
+    }
+  }
+
+  function sendH(h) {
+    var n = Number(h);
+    if (!isFinite(n)) return;
+    var clamped = Math.max(MIN_H, Math.min(MAX_H, Math.round(n)));
+    if (clamped === lastH) return;
+    lastH = clamped;
+    post({ type: 'picus-canvas:resize', height: clamped });
+  }
+
+  function tightenSvgViewBox(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    var svgs = root.querySelectorAll('svg');
+    for (var i = 0; i < svgs.length; i++) {
+      var svg = svgs[i];
+      if (!svg || typeof svg.getAttribute !== 'function' || typeof svg.getBBox !== 'function') continue;
+      var vb = svg.getAttribute('viewBox');
+      if (!vb) continue;
+      var parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length !== 4) continue;
+      var vx = parts[0], vy = parts[1], vw = parts[2], vh = parts[3];
+      if (!isFinite(vx) || !isFinite(vy) || !isFinite(vw) || !isFinite(vh) || vw <= 0 || vh <= 0) continue;
+
+      var hAttr = (svg.getAttribute('height') || '').trim().toLowerCase();
+      if (hAttr && hAttr !== 'auto') continue;
+      var inlineH = svg.style && typeof svg.style.height === 'string' ? svg.style.height.trim().toLowerCase() : '';
+      if (inlineH && inlineH !== 'auto') continue;
+      var inlineAR = svg.style && typeof svg.style.aspectRatio === 'string' ? svg.style.aspectRatio.trim() : '';
+      if (inlineAR) continue;
+      var par = (svg.getAttribute('preserveAspectRatio') || '').trim().toLowerCase();
+      if (par === 'none') continue;
+
+      var bbox;
+      try {
+        bbox = svg.getBBox();
+      } catch (_e) {
+        continue;
+      }
+      if (!bbox || !isFinite(bbox.y) || !isFinite(bbox.height) || bbox.height <= 20) continue;
+      if ((vy + vh) - (bbox.y + bbox.height) <= 48) continue;
+
+      var hasBgRect = false;
+      var rects = typeof svg.querySelectorAll === 'function' ? svg.querySelectorAll('rect') : [];
+      for (var j = 0; j < rects.length; j++) {
+        var rect = rects[j];
+        if (!rect) continue;
+        if (typeof rect.closest === 'function' && rect.closest('defs,clipPath,mask,pattern')) continue;
+        var rawH = typeof rect.getAttribute === 'function' ? (rect.getAttribute('height') || '').trim() : '';
+        var rectH = NaN;
+        if (rawH) {
+          rectH = rawH.slice(-1) === '%' ? (parseFloat(rawH) / 100) * vh : parseFloat(rawH);
+        }
+        if (!isFinite(rectH) && typeof rect.getBBox === 'function') {
+          try {
+            rectH = rect.getBBox().height;
+          } catch (_e) {}
+        }
+        if (isFinite(rectH) && rectH > vh * 0.85) {
+          hasBgRect = true;
+          break;
+        }
+      }
+      if (hasBgRect) continue;
+
+      var nextVh = Math.ceil(bbox.y + bbox.height + 16 - vy);
+      if (nextVh > 0 && nextVh < vh) {
+        svg.setAttribute('viewBox', vx + ' ' + vy + ' ' + vw + ' ' + nextVh);
+      }
+    }
+  }
+
+  function fit() {
+    if (manual || !TOKEN) return;
+    var root = document.getElementById('picus-canvas-root');
+    if (!root) return;
+    var style = getComputedStyle(document.body);
+    var padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    var rectH = Math.ceil(root.getBoundingClientRect().height);
+    var scrollH = Math.ceil(root.scrollHeight);
+    var h = Math.max(rectH, scrollH) + Math.ceil(padY);
+    if (h >= 60 && Math.abs(h - lastH) > 2) {
+      sendH(h);
+    }
+  }
+
+  function sched() {
+    if (manual || raf || !TOKEN) return;
+    raf = requestAnimationFrame(function () {
+      raf = 0;
+      fit();
+    });
+  }
+
+  Object.defineProperty(window, 'picusCanvas', {
+    value: Object.freeze({
+      resize: function (h) {
+        manual = true;
+        sendH(h);
+      },
+      ask: function (text) {
+        if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.isActive) {
+          return;
+        }
+        if (typeof text !== 'string') return;
+        var trimmed = text.trim();
+        if (!trimmed) return;
+        post({ type: 'picus-canvas:ask', text: trimmed.slice(0, ASK_MAX) });
+      }
+    }),
+    writable: false,
+    configurable: false
+  });
+
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== window.parent) return;
+    var d = ev && ev.data;
+    if (!d || typeof d !== 'object') return;
+
+    if (d.type === 'picus-canvas:theme') {
+      if (!TOKEN || d.token !== TOKEN) return;
+      applyTheme(d.theme, d.vars);
+      return;
+    }
+
+    if (d.type === 'picus-canvas:init') {
+      if (typeof d.token !== 'string' || !d.token) return;
+      if (TOKEN && d.token !== TOKEN) return;
+      TOKEN = d.token;
+      manual = false;
+      lastH = 0;
+
+      applyTheme(d.theme, d.vars);
+      var semEl = document.getElementById('picus-semantic');
+      if (semEl && typeof d.semanticCss === 'string') semEl.textContent = d.semanticCss;
+      var userEl = document.getElementById('picus-user');
+      if (userEl) userEl.textContent = typeof d.css === 'string' ? d.css : '';
+
+      var root = document.getElementById('picus-canvas-root');
+      if (root) {
+        root.innerHTML = typeof d.html === 'string' ? d.html : '';
+        tightenSvgViewBox(root);
+      }
+
+      var prevScript = document.getElementById('picus-user-script');
+      if (prevScript && prevScript.parentNode) prevScript.parentNode.removeChild(prevScript);
+      if (typeof d.script === 'string' && d.script.trim()) {
+        var s = document.createElement('script');
+        s.id = 'picus-user-script';
+        s.textContent = "(function(){'use strict';try{\n" + d.script + "\n}catch(_e){}})();";
+        document.body.appendChild(s);
+      }
+
+      if (ro) ro.disconnect();
+      if (typeof ResizeObserver === 'function' && root) {
+        ro = new ResizeObserver(sched);
+        ro.observe(root);
+      }
+      sched();
+      setTimeout(sched, 40);
+      setTimeout(sched, 160);
+    }
+  });
+
+  document.addEventListener('change', sched, true);
+  document.addEventListener('click', function () { setTimeout(sched, 20); }, true);
+  window.addEventListener('resize', sched);
+  window.parent.postMessage({ type: 'picus-canvas:ready' }, '*');
+})();
+</script>
+</body>
+</html>

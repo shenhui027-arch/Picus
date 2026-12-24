@@ -10,7 +10,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -95,10 +94,10 @@ func (r *run) prepare(l *loop, call llm.ToolCall) (p *pending, reply llm.Message
 }
 
 // concurrent reports whether the calls of a turn may run at the same time: there are at least two,
-// the engine runs more than one at once, and every one is a read-only tool of the run. Anything
-// else (the final tool, a delegation, load_tools, read_result, which may read a result of the same
-// turn, a tool not marked read-only) has the whole turn run in order. A name the run does not have
-// holds nothing back: it is refused before anything runs.
+// the engine runs more than one at once, and every one is a read-only tool, read_result, or a
+// read-only specialist delegation. Anything else (the final tool, load_tools, search_tools, a tool
+// not marked read-only) has the whole turn run in order. A name the run does not have holds nothing
+// back: it is refused before anything runs.
 func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
 	if r.e.concurrency <= 1 || len(calls) < 2 {
 		return false
@@ -106,106 +105,21 @@ func (r *run) concurrent(l *loop, calls []llm.ToolCall) bool {
 	for _, call := range calls {
 		switch {
 		case l.final != nil && call.Name == l.final.Name,
-			len(l.specialists) > 0 && call.Name == delegateToolName,
-			call.Name == LoadToolsName, call.Name == SearchToolsName, call.Name == readResultToolName:
+			call.Name == LoadToolsName, call.Name == SearchToolsName:
 			return false
+		case len(l.specialists) > 0 && call.Name == delegateToolName:
+			if !r.delegateReadOnly(l, call) {
+				return false
+			}
+			continue
+		case call.Name == readResultToolName && r.canReadResult(l):
+			continue
 		}
 		if tool, ok := r.tools[call.Name]; ok && (!tool.ReadOnly || tool.RunWithSteps != nil) {
 			return false
 		}
 	}
 	return true
-}
-
-// callBatch carries out the read-only calls of one turn at the same time, Engine.concurrency at
-// most. Everything that has to be in order is: each call is checked, given its ref and its step in
-// the order the model asked, and the replies come back in that order too. Only the running is
-// concurrent, and each step is closed (and announced) as its call finishes. A call that fails, times
-// out or panics fails alone; when the run is cancelled or out of time every call still running is
-// told through its context. stop is the first, in the order of the calls, that ends the run.
-// Calls that need turn state wait for every call that sets it before taking a slot.
-func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, dones []*result, stop *outcome) {
-	replies, dones = make([]llm.Message, len(calls)), make([]*result, len(calls))
-	var ready []*pending
-	for i, call := range calls {
-		p, reply, stop := r.prepare(l, call)
-		if stop != nil {
-			// The record failed before anything ran: the steps begun so far are closed as not carried out.
-			for _, p := range ready {
-				r.steps[p.idx].Status, r.steps[p.idx].Error = StepError, msgStoreFailed
-				_ = r.end(p.idx, true)
-			}
-			return nil, nil, stop
-		}
-		if p == nil {
-			replies[i] = reply
-			continue
-		}
-		p.order = i
-		ready = append(ready, p)
-	}
-
-	var setCount int
-	var hasNeeds bool
-	for _, p := range ready {
-		switch p.tool.TurnState {
-		case TurnStateSets:
-			setCount++
-		case TurnStateNeeds:
-			hasNeeds = true
-		}
-	}
-	var setsDone chan struct{}
-	var sets sync.WaitGroup
-	if setCount > 0 && hasNeeds {
-		setsDone = make(chan struct{})
-		sets.Add(setCount)
-		go func() {
-			sets.Wait()
-			close(setsDone)
-		}()
-	}
-
-	type ran struct {
-		p               *pending
-		res             ToolResult
-		err             error
-		timedOut        bool
-		approvalUnknown bool
-		took            time.Duration
-	}
-	finished := make(chan ran, len(ready))
-	slots := make(chan struct{}, r.e.concurrency)
-	for _, p := range ready {
-		go func() {
-			if setsDone != nil {
-				switch p.tool.TurnState {
-				case TurnStateSets:
-					defer sets.Done()
-				case TurnStateNeeds:
-					<-setsDone
-				}
-			}
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			started := time.Now()
-			res, err, timedOut, approvalUnknown := r.execute(p.tool, p.args)
-			finished <- ran{p, res, err, timedOut, approvalUnknown, time.Since(started)}
-		}()
-	}
-	stops := make([]*outcome, len(calls))
-	// Steps are closed here, one at a time, as their calls come back: only this goroutine writes the
-	// record and sends events.
-	for range ready {
-		f := <-finished
-		replies[f.p.order], dones[f.p.order], stops[f.p.order] = r.finish(l, f.p, f.res, f.err, f.timedOut, f.approvalUnknown, f.took)
-	}
-	for _, s := range stops {
-		if s != nil {
-			return replies, dones, s
-		}
-	}
-	return replies, dones, nil
 }
 
 // finish closes the step of a call that was carried out, from what it returned, and makes the reply
@@ -585,18 +499,31 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 // partial findings if the run enters the closing turn. The specialist works within the time of the
 // run and has no allowance of its own; an answer in text without tool calls is its conclusion.
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
+	item, reply, stop := r.prepareDelegate(l, call)
+	if item == nil {
+		return reply, stop
+	}
+	started := time.Now()
+	out := r.loop(item.subLoop)
+	return r.finishDelegate(item, out, time.Since(started), r)
+}
+
+func (r *run) prepareDelegate(l *loop, call llm.ToolCall) (*batchItem, llm.Message, *outcome) {
+	if reply, stop, refused := r.refuseClosing(l, call); refused {
+		return nil, reply, stop
+	}
 	r.toolCalls++
 	_, schema := delegateSpec(l.specialists)
 	args, refused, stop := r.arguments(l, call, StepDelegate, schema)
 	if refused != nil {
-		return *refused, stop
+		return nil, *refused, stop
 	}
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
-	refuse := func(name, why, toModel string) (llm.Message, *outcome) {
+	refuse := func(name, why, toModel string) (*batchItem, llm.Message, *outcome) {
 		reply.Text, reply.IsError = toModel, true
 		step := Step{Kind: StepDelegate, Name: name, Status: StepError, Error: why, Result: reply.Text}
 		step.Arguments = r.storableArgs(call.Arguments, &step.Redacted)
-		return reply, r.record(l, step)
+		return nil, reply, r.record(l, step)
 	}
 	var in struct {
 		Specialist string `json:"specialist"`
@@ -628,9 +555,8 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	idx, err := r.begin(delegation, true)
 	if err != nil {
 		out := r.storeFailed(err)
-		return reply, &out
+		return nil, reply, &out
 	}
-	started := time.Now()
 	parent := r.steps[idx].ID
 	tools := r.specialistTools[sp.Key]
 	var skillNote string
@@ -656,9 +582,14 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		messages: []llm.Message{{Role: llm.RoleUser, Text: joinPrompt(in.Task, r.req.DelegateBrief, skillNote, taskLanguage, promptNow(r.e.now()))}},
 		tools:    tools,
 	}
-	out := r.loop(sub)
-	step := &r.steps[idx]
-	step.DurationMS = time.Since(started).Milliseconds()
+	return &batchItem{kind: batchDelegate, idx: idx, call: call, specialist: sp, subLoop: sub, parentID: parent}, reply, nil
+}
+
+func (r *run) finishDelegate(item *batchItem, out outcome, took time.Duration, owner *run) (llm.Message, *outcome) {
+	reply := llm.Message{Role: llm.RoleTool, ToolCallID: item.call.ID}
+	step := &r.steps[item.idx]
+	step.DurationMS = took.Milliseconds()
+	var stop *outcome
 
 	switch {
 	case out.status == StatusCancelled:
@@ -676,7 +607,7 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		text := strings.TrimSpace(out.text)
 		step.Status = StepOK
 		if out.closed {
-			reply.Text = fmt.Sprintf(msgPartialFindings, sp.Name) + r.partialFindings(parent, text)
+			reply.Text = fmt.Sprintf(msgPartialFindings, item.specialist.Name) + owner.partialFindings(item.parentID, text)
 			step.Summary = firstLine(reply.Text)
 		} else {
 			if text == "" || out.errReason.Code == ErrorNoAnswer {
@@ -687,11 +618,11 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 				text += "\n\n（注意：专家的回答达到长度上限被截断。）"
 			}
 			step.Summary = firstLine(text)
-			reply.Text = fmt.Sprintf("%s 的结论（其中的引用号对应它取得的依据，可直接引用）：\n%s", sp.Name, text)
+			reply.Text = fmt.Sprintf("%s 的结论（其中的引用号对应它取得的依据，可直接引用）：\n%s", item.specialist.Name, text)
 		}
 	}
 	step.Result = reply.Text
-	if err := r.end(idx, true); err != nil && stop == nil {
+	if err := r.end(item.idx, true); err != nil && stop == nil {
 		out := r.storeFailed(err)
 		stop = &out
 	}
@@ -716,6 +647,9 @@ func (r *run) begin(s Step, announce bool) (int, error) {
 	s.Seq = len(r.steps) + 1
 	s.Status = StepRunning
 	s.StartedAt = r.e.now()
+	if shared := batchState(r); shared != nil {
+		s.Seq, s.Ref = shared.next(s.Ref != "")
+	}
 	if err := r.e.insertStep(r.callerCtx, &s); err != nil {
 		return 0, err
 	}

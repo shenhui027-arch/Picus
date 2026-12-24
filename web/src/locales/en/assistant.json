@@ -537,6 +537,34 @@
       "empty": "No samples in this interval. Select a different range."
     },
     "building": "Loading the view…",
+    "buildingShape": {
+      "Chart": "Rendering chart…",
+      "Diagram": "Drawing architecture diagram…",
+      "Topology": "Loading service topology…",
+      "VisualCanvas": "Building interactive canvas…",
+      "Table": "Preparing data table…",
+      "CompareCard": "Building metric comparison…",
+      "WhatIf": "Preparing simulation controls…"
+    },
+    "interactive": {
+      "viewSwitch": "Switch view",
+      "metric": "Metric",
+      "delta": "Delta",
+      "simulationBadge": "AI Simulation",
+      "reset": "Reset",
+      "canvasBadge": "AI Visual Canvas",
+      "canvasBlocked": "This canvas contains restricted directives or external links and was blocked by the sandbox policy.",
+      "canvasAskConfirmTitle": "Confirm canvas follow-up",
+      "canvasAskConfirmLabel": "Send this follow-up question?",
+      "canvasAskSend": "Send",
+      "canvasAskDismiss": "Dismiss",
+      "tones": {
+        "ok": "Healthy",
+        "warn": "Warning",
+        "bad": "Over limit",
+        "neutral": "Reference"
+      }
+    },
     "preview": "Generating preview. Controls will be available when it’s ready.",
     "failed": "This part of the view could not be shown",
     "action": "Action in the view",

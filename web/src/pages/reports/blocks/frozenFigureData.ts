@@ -5,6 +5,7 @@ import { isObject } from '../../../genui/format';
 import type { DiagramProps, TimelineItem } from '../../../genui/host';
 import type { StepItem } from '../../../genui/layout';
 import { readOperation, type Operation } from '../../../genui/OperationFigureData';
+import { clampCanvasHeight, isSafeCanvasSpec } from '../../../genui/VisualCanvasView';
 import type { TableBlockData } from '../types';
 
 export type FrozenFigure =
@@ -13,7 +14,25 @@ export type FrozenFigure =
   | { component: 'Steps'; items: StepItem[] }
   | { component: 'Timeline'; items: TimelineItem[] }
   | { component: 'KeyValue'; items: { label: string; value: unknown }[] }
-  | { component: 'Stat'; label: string; value: unknown; unit?: string; tone?: 'good' | 'warn' | 'bad' | 'neutral' };
+  | { component: 'Stat'; label: string; value: unknown; unit?: string; tone?: 'good' | 'warn' | 'bad' | 'neutral' }
+  | {
+      component: 'VisualCanvas';
+      title: string;
+      subtitle?: string;
+      caption?: string;
+      height?: number;
+      html: string;
+      css?: string;
+      script?: string;
+    };
+
+export function isTableOnlyFrozenFigure(figure: unknown): boolean {
+  return isObject(figure) && (figure.component === 'CompareCard' || figure.component === 'WhatIf');
+}
+
+export function isExportedCanvasSummary(figure: unknown): boolean {
+  return isObject(figure) && figure.component === 'VisualCanvas' && figure.html === undefined;
+}
 
 const text = z.string().nullish();
 const cell = z.union([z.number(), z.string(), z.boolean(), z.null()]);
@@ -106,6 +125,33 @@ export function readFrozenFigure(data: TableBlockData): FrozenFigure | undefined
       if (parsed.success && matches('label', 'value', 'unit', 'tone') && rows.length === 1) return { component,
         label: parsed.data.c1, value: parsed.data.c2, unit: parsed.data.c3 ?? undefined, tone: parsed.data.c4 ?? undefined };
       break;
+    }
+    case 'VisualCanvas': {
+      if (!matches('field', 'value')) return;
+      const title = typeof figure.title === 'string' ? figure.title.trim() : '';
+      const html = typeof figure.html === 'string' ? figure.html : '';
+      if (!title || !html.trim()) return;
+      const subtitle = figure.subtitle === undefined ? undefined : typeof figure.subtitle === 'string' ? figure.subtitle.trim() || undefined : null;
+      const caption = figure.caption === undefined ? undefined : typeof figure.caption === 'string' ? figure.caption.trim() || undefined : null;
+      const css = figure.css === undefined ? undefined : typeof figure.css === 'string' ? figure.css : null;
+      const script = figure.script === undefined ? undefined : typeof figure.script === 'string' ? figure.script : null;
+      if (subtitle === null || caption === null || css === null || script === null) return;
+      if (figure.height !== undefined && (typeof figure.height !== 'number' || !Number.isFinite(figure.height))) return;
+      if (!isSafeCanvasSpec({ html, css, script })) return;
+      const expected: [string, string][] = [['title', title]];
+      if (subtitle) expected.push(['subtitle', subtitle]);
+      if (caption) expected.push(['caption', caption]);
+      if (rows.length !== expected.length || !expected.every(([k, v], i) => rows[i].c1 === k && rows[i].c2 === v)) return;
+      return {
+        component,
+        title,
+        subtitle,
+        caption,
+        height: figure.height !== undefined ? clampCanvasHeight(figure.height) : undefined,
+        html,
+        css,
+        script,
+      };
     }
   }
 }

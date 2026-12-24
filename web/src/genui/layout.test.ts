@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { fullCatalog } from './basicCatalog';
+import { drawRecord } from './drawing';
 import { partProjection } from './FlowRow';
 import { EntranceQueue } from './flowSequence';
 import { prepareSurface, rendererSurface } from './surface';
@@ -37,6 +38,60 @@ it('gives each card its own drawing turn even when a final snapshot adds multipl
   finishes[2]();
   frames.shift()!();
   expect(drawn).toEqual(['trend', 'trend', 'trend', 'rank']);
+});
+
+it('releases siblings in a parallel staggered micro-wave capped under 400ms without waiting on slow strokes', () => {
+  let clock = 0;
+  const frames: (() => void)[] = [];
+  const timers = new Map<number, { at: number; cb: () => void }>();
+  let nextId = 1;
+  const queue = new EntranceQueue(
+    draw => frames.push(draw),
+    50,
+    (cb, ms) => {
+      const id = nextId++;
+      timers.set(id, { at: clock + ms, cb });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    },
+    id => { timers.delete(id as unknown as number); },
+    () => clock,
+  );
+  const row: Element = { contains: (child: Node | null) => child === row } as Element;
+  const times: number[] = [];
+  const finishes: (() => void)[] = [];
+  const total = 10;
+  const reveal = (done: () => void) => {
+    times.push(clock);
+    finishes.push(done);
+    queue.request(reveal, times.length < total ? row : null);
+  };
+  queue.request(reveal, row);
+  // Drain frames + wave timers without ever calling finishes[] (simulating slow decorative strokes).
+  while (frames.length || timers.size) {
+    while (frames.length) frames.shift()!();
+    if (!timers.size) break;
+    const [[id, next]] = [...timers.entries()].sort((a, b) => a[1].at - b[1].at);
+    timers.delete(id);
+    clock = next.at;
+    next.cb();
+  }
+  expect(times).toHaveLength(total);
+  expect(times[0]).toBe(0);
+  expect(times[1]).toBe(50);
+  expect(times[2]).toBe(100);
+  expect(times[total - 1]).toBeLessThanOrEqual(380);
+  // Obsolete finish callbacks arriving after the wave release must be ignored.
+  for (const done of finishes) done();
+  expect(frames).toHaveLength(0);
+});
+
+it('staggers drawRecord delays at ~45ms initially and caps smoothly under 380ms', () => {
+  const ms = (pos: number) => parseFloat(String((drawRecord(pos).style as Record<string, string>)['--record-delay']));
+  expect(ms(0)).toBe(0);
+  expect(ms(1)).toBe(45);
+  expect(ms(2)).toBeGreaterThan(ms(1));
+  expect(ms(10)).toBeGreaterThan(ms(2));
+  expect(ms(1000)).toBeLessThan(380);
 });
 
 it('keeps the plot inset and type size when a third sibling arrives mid-reflow', () => {

@@ -4,6 +4,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,22 +107,125 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
 	})
 	mux.HandleFunc("/", s.serveConsole)
-	return gzipMiddleware(securityHeaders(sameOriginFetchMiddleware(s.apiTokenAccess(router))))
+	csp := buildConsoleCSP(s.console)
+	return gzipMiddleware(securityHeadersWithCSP(csp, sameOriginFetchMiddleware(s.apiTokenAccess(router))))
 }
 
-const consoleCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+// themeBootstrapScriptHash is the SHA-256 hash of the inline theme bootstrap script in web/index.html.
+const themeBootstrapScriptHash = "'sha256-LZD+lqBqrxDeLKT8WXek/ei/IKIXWfIffdFwjXDymOQ='"
+
+const consoleCSPPrefix = "default-src 'self'; script-src 'self' "
+const consoleCSPSuffix = "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+
+const consoleCSP = consoleCSPPrefix + themeBootstrapScriptHash + consoleCSPSuffix
+
+// canvasSandboxPath is the dedicated sandboxed VisualCanvas host document. Serving it with its
+// own HTTP CSP prevents Chromium/Firefox from intersecting the console's strict SHA-256 script-src
+// into srcdoc frames while keeping the console itself free of 'unsafe-inline' and isolating the
+// canvas in an opaque origin via <iframe sandbox="allow-scripts"> (no allow-same-origin).
+const canvasSandboxPath = "/canvas-sandbox.html"
+const canvasSandboxCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+func buildConsoleCSP(console fs.FS) string {
+	if console != nil {
+		if raw, err := fs.ReadFile(console, "index.html"); err == nil {
+			if hashes := extractInlineScriptHashes(raw); len(hashes) > 0 {
+				return consoleCSPPrefix + strings.Join(hashes, " ") + consoleCSPSuffix
+			}
+		}
+	}
+	return consoleCSP
+}
+
+// extractInlineScriptHashes returns CSP 'sha256-...' tokens for every non-empty inline <script>
+// block (without a src attribute) in html.
+func extractInlineScriptHashes(html []byte) []string {
+	lower := strings.ToLower(string(html))
+	var hashes []string
+	for pos := 0; pos < len(lower); {
+		open := strings.Index(lower[pos:], "<script")
+		if open < 0 {
+			break
+		}
+		open += pos
+		after := open + len("<script")
+		if after >= len(lower) {
+			break
+		}
+		c := lower[after]
+		if c != '>' && c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '/' {
+			pos = after
+			continue
+		}
+		gt := strings.IndexByte(lower[after:], '>')
+		if gt < 0 {
+			break
+		}
+		tagEnd := after + gt
+		attrs := lower[after:tagEnd]
+		closeRel := strings.Index(lower[tagEnd+1:], "</script")
+		if closeRel < 0 {
+			break
+		}
+		bodyStart := tagEnd + 1
+		bodyEnd := bodyStart + closeRel
+		pos = bodyEnd + len("</script")
+		if hasScriptSrcAttr(attrs) {
+			continue
+		}
+		body := html[bodyStart:bodyEnd]
+		if len(body) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(body)
+		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	}
+	return hashes
+}
+
+func hasScriptSrcAttr(attrs string) bool {
+	for i := 0; i < len(attrs); i++ {
+		if !strings.HasPrefix(attrs[i:], "src") {
+			continue
+		}
+		if i > 0 {
+			prev := attrs[i-1]
+			if prev != ' ' && prev != '\t' && prev != '\r' && prev != '\n' {
+				continue
+			}
+		}
+		j := i + 3
+		for j < len(attrs) && (attrs[j] == ' ' || attrs[j] == '\t' || attrs[j] == '\r' || attrs[j] == '\n') {
+			j++
+		}
+		if j < len(attrs) && attrs[j] == '=' {
+			return true
+		}
+	}
+	return false
+}
 
 // securityHeaders sets the headers every response carries. Nothing embeds the console in a frame,
 // so framing is refused. API answers are per user and live, so they are not stored unless a handler
 // says otherwise; the console's files keep the caching serveConsole gives them.
 func securityHeaders(next http.Handler) http.Handler {
+	return securityHeadersWithCSP(consoleCSP, next)
+}
+
+func securityHeadersWithCSP(csp string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("X-Frame-Options", "DENY")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		h.Set("Content-Security-Policy", consoleCSP)
+		if r.URL.Path == canvasSandboxPath {
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+			h.Set("Content-Security-Policy", canvasSandboxCSP)
+		} else {
+			h.Set("Referrer-Policy", "same-origin")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Content-Security-Policy", csp)
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
 		}
@@ -132,14 +238,63 @@ func sameOriginFetchMiddleware(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-				if site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); site != "" && !strings.EqualFold(site, "same-origin") {
-					WriteErrorCode(w, http.StatusForbidden, "request.cross_site", "禁止跨站发起变更请求")
-					return
+				if site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); site != "" {
+					if !strings.EqualFold(site, "same-origin") {
+						WriteErrorCode(w, http.StatusForbidden, "request.cross_site", "禁止跨站发起变更请求")
+						return
+					}
+				} else if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+					if !sameOriginHost(origin, r) {
+						WriteErrorCode(w, http.StatusForbidden, "request.cross_site", "禁止跨站发起变更请求")
+						return
+					}
 				}
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func sameOriginHost(origin string, r *http.Request) bool {
+	if strings.EqualFold(origin, "null") {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if r.TLS != nil && u.Scheme != "https" {
+		return false
+	}
+	reqHost := strings.TrimSpace(r.Host)
+	if reqHost == "" {
+		return false
+	}
+	defaultPort := "80"
+	if u.Scheme == "https" {
+		defaultPort = "443"
+	}
+	originHost, ok1 := canonicalOriginHost(u.Host, defaultPort)
+	targetHost, ok2 := canonicalOriginHost(reqHost, defaultPort)
+	return ok1 && ok2 && originHost == targetHost
+}
+
+func canonicalOriginHost(hostPort, defaultPort string) (string, bool) {
+	if hostPort == "" {
+		return "", false
+	}
+	if h, p, err := net.SplitHostPort(hostPort); err == nil {
+		if h == "" || p == "" {
+			return "", false
+		}
+		return net.JoinHostPort(strings.ToLower(h), p), true
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(hostPort, "["), "]")
+	if host == "" {
+		return "", false
+	}
+	return net.JoinHostPort(strings.ToLower(host), defaultPort), true
 }
 
 type userKey struct{}

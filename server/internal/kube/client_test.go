@@ -10,11 +10,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"picus/internal/edgeproto"
+	"picus/internal/httpapi"
 )
 
 type countingTransport struct{ calls int }
@@ -198,5 +200,108 @@ func TestParseKubeconfigRefusesWhatWouldRunOrRead(t *testing.T) {
 	}
 	if _, _, err := parseKubeconfig(kubeconfig("", "    token: t"), "other"); reasonCode(err) != "kubeconfig_invalid" {
 		t.Errorf("missing context: %v", err)
+	}
+}
+
+func TestDirectClientBlocksSSRFAndIgnoresHTTPProxy(t *testing.T) {
+	var proxyHits atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer proxy.Close()
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "")
+
+	var apiHits atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"PodList","apiVersion":"v1","items":[]}`))
+	}))
+	defer api.Close()
+
+	c, err := (&Module{}).build(row{Mode: "direct", APIURL: api.URL}, credentials{Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.set.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{Limit: 1}); err != nil {
+		t.Fatalf("direct list failed: %v", err)
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("direct client used HTTP_PROXY %d times", proxyHits.Load())
+	}
+	if apiHits.Load() != 1 {
+		t.Fatalf("expected 1 direct hit, got %d", apiHits.Load())
+	}
+
+	for _, blocked := range []string{
+		"http://169.254.169.254:6443",
+		"http://100.100.100.200:6443",
+		"http://0.0.0.0:6443",
+	} {
+		bc, err := (&Module{}).build(row{Mode: "direct", APIURL: blocked}, credentials{Token: "test-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = bc.set.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{Limit: 1})
+		if !errors.Is(err, httpapi.ErrBlockedDial) {
+			t.Errorf("%s: err = %v, want httpapi.ErrBlockedDial", blocked, err)
+		}
+		if got := reasonOf(err, resPods); got == nil || got.Code != "unreachable" {
+			t.Errorf("%s: reason = %+v, want unreachable", blocked, got)
+		}
+	}
+}
+
+func TestCacheCapsEntriesAndModuleStopCancelsBackgroundWork(t *testing.T) {
+	c := newCache()
+	c.maxEntries = 2
+	for i := int64(1); i <= 4; i++ {
+		key := cacheKey{cluster: i, resource: resPods}
+		_, err := cached(context.Background(), c, key, func(context.Context) (listing[int], error) {
+			return listing[int]{items: []int{int(i)}, at: time.Now()}, nil
+		})
+		if err != nil {
+			t.Fatalf("key %d: %v", i, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	c.mu.Lock()
+	size := len(c.entries)
+	c.mu.Unlock()
+	if size > 2 {
+		t.Fatalf("cache grew to %d entries, want <= 2", size)
+	}
+
+	m := New(nil, nil, nil, nil)
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	go func() {
+		_, _ = cached(context.Background(), m.cache, cacheKey{cluster: 99, resource: resNodes}, func(ctx context.Context) (listing[int], error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return listing[int]{}, ctx.Err()
+		})
+	}()
+	<-started
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	m.Stop(stopCtx)
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("background cache fetch was not cancelled by Module.Stop")
+	}
+
+	// New background fetches are rejected after Stop.
+	_, err := cached(context.Background(), m.cache, cacheKey{cluster: 100, resource: resNodes}, func(context.Context) (listing[int], error) {
+		return listing[int]{}, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("after Stop: err = %v, want context.Canceled", err)
 	}
 }

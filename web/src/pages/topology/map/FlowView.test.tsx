@@ -13,7 +13,7 @@ import { instanceNames, relationDisplayName } from './instanceNames';
 import { FlowEdge, type FlowEdgeData } from './FlowEdge';
 import { buildFlowLayout, matchFlowComponents, pickAutoCollapsedSystems, projectFlowMap } from './flowModel';
 import { computeFitViewport, MIN_FIT_ZOOM } from './mapViewport';
-import { FlowView, pathBarArrowStep, zoomDetailTier } from './FlowView';
+import { FlowView, pathBarArrowStep, shouldCollapsePathBar, zoomDetailTier } from './FlowView';
 import { layoutLayered, LONG_SPAN_MIN_COLS } from './layoutLayered';
 import { pickDefaultIncidentFocus, pickIncidentFocus, pickIncidentHit } from './pathMode';
 
@@ -724,4 +724,13 @@ it('steps the Path Bar on bare Left/Right but not on keys a control already hand
   // A Segmented view switch prevents the default on its arrow keys before they reach the window.
   expect(pathBarArrowStep({ key: 'ArrowRight', defaultPrevented: true })).toBe(0);
   expect(pathBarArrowStep({ key: 'ArrowLeft', defaultPrevented: true })).toBe(0);
+});
+
+it('collapses the path banner behind a compact pill on narrow (<640px) viewports until expanded', () => {
+  expect(shouldCollapsePathBar(375, false)).toBe(true);
+  expect(shouldCollapsePathBar(639, false)).toBe(true);
+  expect(shouldCollapsePathBar(375, true)).toBe(false);
+  expect(shouldCollapsePathBar(640, false)).toBe(false);
+  expect(shouldCollapsePathBar(1280, false)).toBe(false);
+  expect(shouldCollapsePathBar(0, false)).toBe(false);
 });

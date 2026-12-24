@@ -43,13 +43,17 @@ type listing[T any] struct {
 	at        time.Time
 }
 
+const maxCacheEntries = 256
+
 // cache keeps listings for cacheTTL, keyed by (cluster id, resource, namespace); namespace "" is
 // every namespace. Concurrent askers of the same key share one fetch. A failed fetch is not kept.
-// Entries past their TTL are dropped when the cache is next written, so an idle cluster holds no
-// memory for long.
+// Entries past their TTL are dropped when the cache is next written, and completed entries are
+// evicted oldest-first when maxEntries is reached, so memory stays bounded.
 type cache struct {
-	mu      sync.Mutex
-	entries map[cacheKey]*cacheEntry
+	mu         sync.Mutex
+	entries    map[cacheKey]*cacheEntry
+	maxEntries int
+	bg         *bgTracker
 }
 
 type cacheKey struct {
@@ -66,7 +70,33 @@ type cacheEntry struct {
 	at    time.Time
 }
 
-func newCache() *cache { return &cache{entries: map[cacheKey]*cacheEntry{}} }
+func newCache() *cache {
+	return &cache{entries: map[cacheKey]*cacheEntry{}, maxEntries: maxCacheEntries}
+}
+
+func (c *cache) evictOverflowLocked() {
+	limit := c.maxEntries
+	if limit <= 0 {
+		limit = maxCacheEntries
+	}
+	for len(c.entries) >= limit {
+		var oldestKey cacheKey
+		var oldestAt time.Time
+		found := false
+		for k, old := range c.entries {
+			if !old.done() {
+				continue
+			}
+			if !found || old.at.Before(oldestAt) {
+				oldestKey, oldestAt, found = k, old.at, true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(c.entries, oldestKey)
+	}
+}
 
 // forget drops everything cached of a cluster.
 func (c *cache) forget(cluster int64) {
@@ -105,11 +135,10 @@ func cached[T any](ctx context.Context, c *cache, key cacheKey, fetch func(ctx c
 				delete(c.entries, k)
 			}
 		}
+		c.evictOverflowLocked()
 		e = &cacheEntry{ready: make(chan struct{})}
 		c.entries[key] = e
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), viewTimeout)
-		go func() {
-			defer cancel()
+		started := c.bg.start(viewTimeout, func(fetchCtx context.Context) {
 			value, err := fetch(fetchCtx)
 			c.mu.Lock()
 			e.value, e.err, e.at = value, err, time.Now()
@@ -118,7 +147,12 @@ func cached[T any](ctx context.Context, c *cache, key cacheKey, fetch func(ctx c
 			}
 			c.mu.Unlock()
 			close(e.ready)
-		}()
+		})
+		if !started {
+			delete(c.entries, key)
+			c.mu.Unlock()
+			return listing[T]{}, context.Canceled
+		}
 	}
 	c.mu.Unlock()
 

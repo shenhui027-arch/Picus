@@ -118,10 +118,12 @@ func listIncidents(ctx context.Context, q db, f listFilter) ([]Incident, int, er
 	return items, total, rows.Err()
 }
 
+const maxTimelineEntries = 500
+
 func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry, error) {
 	rows, err := q.Query(ctx,
 		`SELECT id, at, kind, actor, code, params, text, observed_at, previous_versions
-		 FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
+		 FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC LIMIT $2`, incidentID, maxTimelineEntries)
 	if err != nil {
 		return nil, fmt.Errorf("list timeline: %w", err)
 	}

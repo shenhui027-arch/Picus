@@ -86,13 +86,13 @@ type caching struct{ *fakeModel }
 
 func (caching) CachesPrefix() bool { return true }
 
-// A service that caches prefixes gets every tool in full from the first turn, with no load_tools, so
-// no turn of the run changes the start of the request.
+// A service that caches prefixes gets every tool in full when neither an explicit resident set
+// nor role-tagged resident tools are present.
 func TestCachedPrefixKeepsTheTools(t *testing.T) {
 	e := newEngine(t)
 	var b counter
 	model := caching{script(use("", call("tool_b", `{}`)), say("好。"))}
-	res := mustRun(t, e, context.Background(), Request{Kind: KindChat, User: viewer, Model: model, Role: RoleAssistant, Tools: loadingTools(&b)})
+	res := mustRun(t, e, context.Background(), Request{Kind: KindChat, User: viewer, Model: model, Role: RoleInvestigation, Tools: loadingTools(&b)})
 	if res.Status != StatusCompleted || b.n() != 1 {
 		t.Fatalf("result %+v, tool_b ran %d times", res, b.n())
 	}
@@ -106,6 +106,97 @@ func TestCachedPrefixKeepsTheTools(t *testing.T) {
 	}
 	if llm.StableTools(script()) || !llm.StableTools(model) || !llm.StableTools(checking{script()}) {
 		t.Fatal("StableTools")
+	}
+}
+
+// On prefix-caching providers (DeepSeek / OpenAI), RoleAssistant keeps lazy tool loading active
+// against its compact role-tagged resident core set, while preserving the resident prefix order
+// across turns as additional tools are loaded on demand.
+func TestCachedPrefixAssistantLazyTools(t *testing.T) {
+	e := NewMemory(nil)
+	var logCalls, traceCalls counter
+	tools := []Tool{
+		func() Tool {
+			tl := tool("query_logql", "viewer", &logCalls, "logs")
+			tl.Category = "日志"
+			return tl
+		}(),
+		func() Tool {
+			tl := tool("query_promql", "viewer", nil, "metrics")
+			tl.Resident = []string{RoleAssistant}
+			return tl
+		}(),
+		func() Tool {
+			tl := tool("query_traces", "viewer", &traceCalls, "traces")
+			tl.Category = "调用链"
+			return tl
+		}(),
+		func() Tool {
+			tl := tool("get_service_overview", "viewer", nil, "overview")
+			tl.Resident = []string{RoleAssistant}
+			return tl
+		}(),
+		func() Tool {
+			tl := tool("query_kube", "viewer", nil, "pods")
+			tl.Category = "容器"
+			return tl
+		}(),
+		func() Tool {
+			tl := tool("show_ui", "viewer", nil, "ui")
+			tl.Resident = []string{RoleAssistant}
+			return tl
+		}(),
+	}
+	model := caching{script(
+		use("", call(LoadToolsName, `{"names":["query_traces"]}`)),
+		use("", call("query_traces", `{}`), call(LoadToolsName, `{"names":["query_logql"]}`)),
+		use("", call("query_logql", `{}`)),
+		say("已完成排查。"),
+	)}
+	req := Request{Kind: KindChat, User: viewer, Model: model, Role: RoleAssistant, Tools: tools}
+	system, prefixSpecs := e.Prefix(&req)
+	res := mustRun(t, e, context.Background(), req)
+	if res.Status != StatusCompleted || traceCalls.n() != 1 || logCalls.n() != 1 {
+		t.Fatalf("result %+v, trace=%d, log=%d", res, traceCalls.n(), logCalls.n())
+	}
+
+	first := model.request(t, 0)
+	if first.System != system || !reflect.DeepEqual(first.Tools, prefixSpecs) {
+		t.Fatal("first turn prefix differed from Prefix()")
+	}
+	firstNames := toolNames(first.Tools)
+	wantResident := []string{"query_promql", "get_service_overview", "show_ui"}
+	if len(firstNames) < len(wantResident) || !slices.Equal(firstNames[:len(wantResident)], wantResident) {
+		t.Fatalf("first turn resident prefix = %v, want prefix %v", firstNames, wantResident)
+	}
+	if !slices.Contains(firstNames, LoadToolsName) || !slices.Contains(firstNames, SearchToolsName) {
+		t.Fatalf("first turn missing load/search meta tools: %v", firstNames)
+	}
+	for _, unloaded := range []string{"query_logql", "query_traces", "query_kube"} {
+		if slices.Contains(firstNames, unloaded) {
+			t.Fatalf("unloaded tool %s leaked into first turn: %v", unloaded, firstNames)
+		}
+	}
+
+	second := model.request(t, 1)
+	third := model.request(t, 2)
+	for i, reqTurn := range []llm.Request{second, third} {
+		if reqTurn.System != first.System {
+			t.Fatalf("turn %d changed system prompt", i+1)
+		}
+		names := toolNames(reqTurn.Tools)
+		if !slices.Equal(names[:len(wantResident)], wantResident) {
+			t.Fatalf("turn %d shifted resident prefix: %v", i+1, names)
+		}
+		if slices.Contains(names, "query_kube") {
+			t.Fatalf("turn %d unexpectedly exposed unloaded tool query_kube: %v", i+1, names)
+		}
+	}
+	if !slices.Contains(toolNames(second.Tools), "query_traces") || slices.Contains(toolNames(second.Tools), "query_logql") {
+		t.Fatalf("turn 2 tools = %v", toolNames(second.Tools))
+	}
+	if !slices.Contains(toolNames(third.Tools), "query_traces") || !slices.Contains(toolNames(third.Tools), "query_logql") {
+		t.Fatalf("turn 3 tools = %v", toolNames(third.Tools))
 	}
 }
 

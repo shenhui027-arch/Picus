@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -338,10 +341,36 @@ func TestSecurityHeadersIncludeCSPAndPermissionsPolicy(t *testing.T) {
 		t.Fatalf("unexpected Permissions-Policy: %q", pp)
 	}
 	csp := h.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self' ws: wss:", "frame-ancestors 'none'"} {
+	for _, want := range []string{"default-src 'self'", "script-src 'self' " + themeBootstrapScriptHash, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self' ws: wss:", "frame-ancestors 'none'"} {
 		if !strings.Contains(csp, want) {
 			t.Fatalf("CSP %q missing %q", csp, want)
 		}
+	}
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("CSP script-src must not allow unsafe-inline: %q", csp)
+	}
+}
+
+func TestConsoleCSPMatchesWebIndexHTML(t *testing.T) {
+	indexPath := filepath.Join("..", "..", "..", "web", "index.html")
+	raw, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	hashes := extractInlineScriptHashes(raw)
+	if len(hashes) != 1 {
+		t.Fatalf("expected 1 inline script hash in web/index.html, got %v", hashes)
+	}
+	if hashes[0] != themeBootstrapScriptHash {
+		t.Fatalf("themeBootstrapScriptHash = %s, web/index.html hash = %s", themeBootstrapScriptHash, hashes[0])
+	}
+	handler := newTestServer(fstest.MapFS{
+		"index.html": {Data: raw},
+	})
+	csp := get(t, handler, "/").Header().Get("Content-Security-Policy")
+	want := "script-src 'self' " + hashes[0] + ";"
+	if !strings.Contains(csp, want) {
+		t.Fatalf("CSP %q missing %q", csp, want)
 	}
 }
 
@@ -350,18 +379,38 @@ func TestSameOriginFetchMiddleware(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		method    string
+		host      string
 		site      string
+		origin    string
+		tls       bool
 		wantError int
 	}{
-		{"cross-site empty POST", http.MethodPost, "cross-site", http.StatusForbidden},
-		{"same-site empty DELETE", http.MethodDelete, "same-site", http.StatusForbidden},
-		{"same-origin empty POST passes to auth", http.MethodPost, "same-origin", http.StatusUnauthorized},
-		{"absent header passes to auth", http.MethodPost, "", http.StatusUnauthorized},
+		{"cross-site empty POST", http.MethodPost, "picus.example.com", "cross-site", "", false, http.StatusForbidden},
+		{"same-site empty DELETE", http.MethodDelete, "picus.example.com", "same-site", "", false, http.StatusForbidden},
+		{"same-origin empty POST passes to auth", http.MethodPost, "picus.example.com", "same-origin", "", false, http.StatusUnauthorized},
+		{"absent headers pass to auth", http.MethodPost, "picus.example.com", "", "", false, http.StatusUnauthorized},
+		{"absent Sec-Fetch-Site with cross-origin Origin rejected", http.MethodPost, "picus.example.com", "", "https://evil.example.com", false, http.StatusForbidden},
+		{"absent Sec-Fetch-Site with null Origin rejected", http.MethodPut, "picus.example.com", "", "null", false, http.StatusForbidden},
+		{"absent Sec-Fetch-Site with mismatched port Origin rejected", http.MethodPatch, "picus.example.com", "", "http://picus.example.com:8443", false, http.StatusForbidden},
+		{"absent Sec-Fetch-Site with scheme downgrade on TLS rejected", http.MethodPost, "picus.example.com", "", "http://picus.example.com", true, http.StatusForbidden},
+		{"absent Sec-Fetch-Site with matching Origin passes to auth", http.MethodPost, "picus.example.com", "", "https://picus.example.com", true, http.StatusUnauthorized},
+		{"absent Sec-Fetch-Site with matching default port Origin passes", http.MethodPost, "picus.example.com", "", "https://picus.example.com:443", false, http.StatusUnauthorized},
+		{"GET ignores cross-origin Origin", http.MethodGet, "picus.example.com", "", "https://evil.example.com", false, http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/api/v1/auth/password", nil)
+			if tc.method == http.MethodGet {
+				req = httptest.NewRequest(tc.method, "/api/v1/auth/me", nil)
+			}
+			req.Host = tc.host
+			if tc.tls {
+				req.TLS = &tls.ConnectionState{}
+			}
 			if tc.site != "" {
 				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
 			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -464,5 +513,31 @@ func TestGzipMiddlewareStreamingAndBypass(t *testing.T) {
 	handler.ServeHTTP(wsRec, wsReq)
 	if !wsRec.hijacked {
 		t.Fatal("expected Hijacker to pass through gzipMiddleware")
+	}
+}
+
+func TestCanvasSandboxUsesIsolatedCSPAndSameOriginFraming(t *testing.T) {
+	srv := newTestServer(fstest.MapFS{
+		"index.html":          {Data: []byte("<html></html>")},
+		"canvas-sandbox.html": {Data: []byte("<!doctype html><html></html>")},
+	})
+
+	canvasRes := get(t, srv, "/canvas-sandbox.html")
+	if canvasRes.Code != http.StatusOK {
+		t.Fatalf("canvas sandbox status = %d", canvasRes.Code)
+	}
+	if got := canvasRes.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Fatalf("canvas X-Frame-Options = %q, want SAMEORIGIN", got)
+	}
+	if got := canvasRes.Header().Get("Content-Security-Policy"); got != canvasSandboxCSP {
+		t.Fatalf("canvas CSP = %q, want %q", got, canvasSandboxCSP)
+	}
+
+	rootRes := get(t, srv, "/")
+	if got := rootRes.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("root X-Frame-Options = %q, want DENY", got)
+	}
+	if got := rootRes.Header().Get("Content-Security-Policy"); strings.Contains(got, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("root CSP must not regress to unsafe-inline: %q", got)
 	}
 }

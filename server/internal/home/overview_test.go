@@ -242,3 +242,90 @@ func TestNavSearchFiltersRoutesAndLimitsResults(t *testing.T) {
 		})
 	}
 }
+
+func TestNavSearchFindsChangeSkillsAndUsageByRole(t *testing.T) {
+	fixtures := searchFixtures{}
+	m := New(Deps{Devices: fixtures, Incidents: fixtures, Investigations: fixtures, Assistant: fixtures},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler := httpapi.ReadOnly(m)
+
+	search := func(role, q string) []navSearchItem {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/nav/search?q="+q+"&limit=5", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r.WithContext(httpapi.WithUser(r.Context(), auth.User{ID: 7, Role: role})))
+		var body navSearchResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET nav/search = %d %s", w.Code, w.Body)
+		}
+		return body.Items
+	}
+
+	hasRoute := func(items []navSearchItem, key, path string) bool {
+		for _, item := range items {
+			if item.Kind == "route" && item.Key == key && item.Path == path {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !hasRoute(search("viewer", "usage"), "usage", "/usage") {
+		t.Errorf("viewer search for usage should include /usage route")
+	}
+	if hasRoute(search("viewer", "change-skills"), "changeSkills", "/change-skills") {
+		t.Errorf("viewer search must not expose operator-only /change-skills route")
+	}
+	if !hasRoute(search("operator", "change-skills"), "changeSkills", "/change-skills") {
+		t.Errorf("operator search for change-skills should include /change-skills route")
+	}
+}
+
+func TestNavCountsChangeSkillsAndUsage(t *testing.T) {
+	db := testdb.New("home")
+	t.Cleanup(db.Close)
+	pool := db.Pool(t)
+
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO users (id, username, password_hash, role) OVERRIDING SYSTEM VALUE VALUES
+			(10, 'op', 'x', 'operator'),
+			(11, 'adm', 'x', 'admin');
+		INSERT INTO change_skill_revisions
+			(skill_name, revision, component, source_outcome, source_closed_at, status, evidence, plan, author_id)
+		VALUES
+			('restart-redis', 1, 'redis', 'success', now(), 'draft', '{}', '{}', 10),
+			('restart-nginx', 1, 'nginx', 'success', now(), 'archived', '{}', '{}', 10);
+		INSERT INTO change_skill_revisions
+			(skill_name, revision, component, source_outcome, source_closed_at, status, evidence, plan, author_id, reviewer_id, published_at, content_digest)
+		VALUES
+			('restart-nginx', 2, 'nginx', 'success', now(), 'published', '{}', '{}', 10, 11, now(), 'sha256:abc');
+		INSERT INTO agent_runs (id, kind, user_id, username, model_name, status, started_at) OVERRIDING SYSTEM VALUE VALUES
+			(1, 'chat', 10, 'op', 'm1', 'completed', now()),
+			(2, 'chat', 11, 'adm', 'm1', 'completed', now()),
+			(3, 'investigation', NULL, '', 'm1', 'completed', now()),
+			(4, 'chat', 10, 'op', 'm1', 'completed', now() - interval '30 days');
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := New(Deps{Pool: pool}, log)
+
+	cs, err := m.countNavPage(t.Context(), "changeSkills", auth.User{ID: 10, Role: "operator"})
+	wantCS := map[string]int{"total": 2, "draft": 1, "published": 1}
+	if err != nil || cs.State != StateOK || !maps.Equal(cs.Counts, wantCS) {
+		t.Fatalf("changeSkills nav count = %+v, err = %v, want %v", cs, err, wantCS)
+	}
+
+	opUsage, err := m.countNavPage(t.Context(), "usage", auth.User{ID: 10, Role: "operator"})
+	if err != nil || opUsage.State != StateOK || opUsage.Counts["total"] != 1 {
+		t.Fatalf("operator usage nav count = %+v, err = %v, want total=1", opUsage, err)
+	}
+
+	admUsage, err := m.countNavPage(t.Context(), "usage", auth.User{ID: 11, Role: "admin"})
+	if err != nil || admUsage.State != StateOK || admUsage.Counts["total"] != 3 {
+		t.Fatalf("admin usage nav count = %+v, err = %v, want total=3", admUsage, err)
+	}
+}

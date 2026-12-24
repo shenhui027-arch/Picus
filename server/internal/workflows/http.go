@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -81,6 +82,19 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 	return item, err
 }
 
+func (m *Module) saveCatalog(ctx context.Context, def Definition) (Catalog, error) {
+	cat := m.definitionCatalog()
+	if m.deps.MCPWriteTools != nil && slices.ContainsFunc(def.Steps, func(s Step) bool {
+		var cfg ProposeConfig
+		return s.Type == StepPropose && json.Unmarshal(s.Config, &cfg) == nil && cfg.Action == actions.ActionMCPCall
+	}) {
+		if err := m.loadMCPWriteTools(ctx, &cat); err != nil {
+			return cat, err
+		}
+	}
+	return cat, nil
+}
+
 func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool, baseVersion int, baseUpdatedAt *time.Time, presetKey string) (Workflow, bool, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -89,10 +103,14 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 	if utf8.RuneCountInString(name) > 80 {
 		return Workflow{}, false, apiError(http.StatusBadRequest, "name_too_long", "工作流名称最多 80 字")
 	}
+	baseCat, err := m.saveCatalog(ctx, def)
+	if err != nil {
+		return Workflow{}, false, err
+	}
 	var result Workflow
 	created := false
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		cat := m.definitionCatalog()
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		cat := baseCat
 		version, action, changed := 1, "workflow.create", true
 		enableNew := id == 0 && keepEnabled != nil && *keepEnabled
 		if enableNew && !user.Can("admin") {
@@ -146,21 +164,8 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 			}
 			cat.requireEnabledChannels = cur.Enabled && keepEnabled != nil && *keepEnabled
 		}
-		if m.deps.Notifier != nil {
-			var ids []int64
-			for _, step := range def.Steps {
-				var config NotifyConfig
-				if step.Type == StepNotify && json.Unmarshal(step.Config, &config) == nil && config.ChannelID > 0 {
-					ids = append(ids, config.ChannelID)
-				}
-			}
-			callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-			states, err := m.deps.Notifier.LockChannelStates(callCtx, tx, ids)
-			cancel()
-			if err != nil {
-				return err
-			}
-			cat.Channels = states
+		if err := m.loadSaveChannels(ctx, tx, &cat, def); err != nil {
+			return err
 		}
 		ownerID := user.ID
 		if id != 0 {
@@ -256,6 +261,27 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 		return err
 	})
 	return result, created && err == nil, err
+}
+
+func (m *Module) loadSaveChannels(ctx context.Context, tx pgx.Tx, cat *Catalog, def Definition) error {
+	if m.deps.Notifier == nil {
+		return nil
+	}
+	var ids []int64
+	for _, step := range def.Steps {
+		var config NotifyConfig
+		if step.Type == StepNotify && json.Unmarshal(step.Config, &config) == nil && config.ChannelID > 0 {
+			ids = append(ids, config.ChannelID)
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	states, err := m.deps.Notifier.LockChannelStates(callCtx, tx, ids)
+	if err != nil {
+		return err
+	}
+	cat.Channels = states
+	return nil
 }
 
 // setEnabled turns the trigger on or off, recording who did (enabled_by, enabled_by_id) and, for a

@@ -1,5 +1,6 @@
 import { timelineOrder } from './timelineOrder';
 import { formatPercent, formatPercentLiteral } from '../lib/format';
+import { evaluateSafeExpr } from './safeExpr';
 import capabilities from './components.json';
 
 /**
@@ -10,6 +11,50 @@ import capabilities from './components.json';
  */
 
 export const catalogId: string = capabilities.catalogId;
+
+/** Typed platform navigation intents supported by ActionBar items (strictly in-app governed routes). */
+export const actionIntents = [
+  'topology_focus',
+  'open_approvals',
+  'open_silences',
+  'open_workflows',
+  'open_incident',
+] as const;
+
+export type ActionIntent = (typeof actionIntents)[number];
+
+const safeTopologyTarget = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+const safeIncidentTarget = /^[1-9]\d{0,15}$/;
+
+export function isValidActionIntent(intent: unknown, target?: unknown): intent is ActionIntent {
+  if (typeof intent !== 'string' || !(actionIntents as readonly string[]).includes(intent)) return false;
+  switch (intent as ActionIntent) {
+    case 'topology_focus':
+      return typeof target === 'string' && safeTopologyTarget.test(target) && !target.includes('..');
+    case 'open_incident':
+      return typeof target === 'string' && safeIncidentTarget.test(target);
+    case 'open_approvals':
+    case 'open_silences':
+    case 'open_workflows':
+      return target === undefined;
+  }
+}
+
+export function resolveActionIntentPath(intent: ActionIntent, target?: string): string | null {
+  if (!isValidActionIntent(intent, target)) return null;
+  switch (intent) {
+    case 'topology_focus':
+      return `/topology?focus=${encodeURIComponent(target!)}`;
+    case 'open_approvals':
+      return '/approvals';
+    case 'open_silences':
+      return '/incidents?view=silences';
+    case 'open_workflows':
+      return '/workflows';
+    case 'open_incident':
+      return `/incidents/${target!}`;
+  }
+}
 
 /** The surface every show_ui call draws: each call has a renderer of its own. */
 const surfaceId = 'ui';
@@ -207,6 +252,68 @@ export function uiText(args: UiArgs): string {
           lines.push([columns.join('\t'), ...c.rows.filter(Array.isArray).map(row => row.map((v, i) => tableReading(cell(v), columns[i] ?? '')).join('\t'))].join('\n'));
         }
         break;
+      case 'ViewSwitch': {
+        const optionLabels = Array.isArray(c.options)
+          ? c.options.filter(isObject).map(opt => cell(opt.label)).filter(Boolean)
+          : [];
+        const head = [cell(c.title), optionLabels.join(' / ')].filter(Boolean).join('：');
+        if (head) lines.push(head);
+        break;
+      }
+      case 'CompareCard': {
+        const header = [cell(c.title), [cell(c.leftLabel), cell(c.rightLabel)].filter(Boolean).join(' → ')].filter(Boolean).join('（') +
+          (cell(c.title) && (cell(c.leftLabel) || cell(c.rightLabel)) ? '）' : '');
+        const rows = Array.isArray(c.items)
+          ? c.items.filter(isObject).map(item => {
+              const unit = cell(item.unit);
+              const fmt = (v: unknown) => {
+                const raw = cell(v).trim();
+                if (!raw) return '—';
+                if (unit) {
+                  const { reading, suffix } = statReading(raw, unit);
+                  return reading + suffix;
+                }
+                return formatPercentLiteral(raw) || '—';
+              };
+              const delta = cell(item.delta).trim();
+              return `- ${cell(item.label)}: ${fmt(item.left)} → ${fmt(item.right)}${delta ? ` (${delta})` : ''}`;
+            })
+          : [];
+        const parts = [header, ...rows, cell(c.summary)].filter(Boolean);
+        if (parts.length) lines.push(parts.join('\n'));
+        break;
+      }
+      case 'ActionBar': {
+        const items = Array.isArray(c.items)
+          ? c.items.filter(isObject).map(item => `- ${[cell(item.label), cell(item.detail)].filter(Boolean).join('：')}`)
+          : [];
+        const parts = [cell(c.title), ...items].filter(Boolean);
+        if (parts.length) lines.push(parts.join('\n'));
+        break;
+      }
+      case 'WhatIf': {
+        const vars: Record<string, number> = {};
+        const controls = Array.isArray(c.controls) ? c.controls.filter(isObject) : [];
+        for (const ctrl of controls) {
+          if (typeof ctrl.key === 'string' && typeof ctrl.value === 'number' && Number.isFinite(ctrl.value)) {
+            vars[ctrl.key] = ctrl.value;
+          }
+        }
+        const metrics = Array.isArray(c.metrics)
+          ? c.metrics.filter(isObject).map(m => {
+              const val = typeof m.expr === 'string' ? evaluateSafeExpr(m.expr, vars) : null;
+              return `- ${cell(m.label)}: ${exactReading(val, cell(m.unit))}`;
+            })
+          : [];
+        const parts = [[cell(c.title), cell(c.subtitle)].filter(Boolean).join('：'), ...metrics, cell(c.note)].filter(Boolean);
+        if (parts.length) lines.push(parts.join('\n'));
+        break;
+      }
+      case 'VisualCanvas': {
+        const text = [cell(c.title), cell(c.subtitle), cell(c.caption)].filter(Boolean).join('：');
+        if (text) lines.push(text);
+        break;
+      }
     }
   }
   return lines.filter(Boolean).join('\n\n');

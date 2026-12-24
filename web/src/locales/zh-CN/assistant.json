@@ -530,6 +530,34 @@
       "empty": "所选时段没有采样数据，请重新选择。"
     },
     "building": "正在加载界面…",
+    "buildingShape": {
+      "Chart": "正在绘制图表…",
+      "Diagram": "正在绘制架构图…",
+      "Topology": "正在关联服务拓扑…",
+      "VisualCanvas": "正在构建交互示意画布…",
+      "Table": "正在整理明细表格…",
+      "CompareCard": "正在整理指标对比…",
+      "WhatIf": "正在构建参数推演面板…"
+    },
+    "interactive": {
+      "viewSwitch": "视图切换",
+      "metric": "指标项",
+      "delta": "变化",
+      "simulationBadge": "AI 示意推演",
+      "reset": "重置",
+      "canvasBadge": "AI 示意画布",
+      "canvasBlocked": "该示意画布包含受限指令或外链，已被沙箱安全策略拦截。",
+      "canvasAskConfirmTitle": "画布追问确认",
+      "canvasAskConfirmLabel": "确认发送以下追问？",
+      "canvasAskSend": "确认发送",
+      "canvasAskDismiss": "取消",
+      "tones": {
+        "ok": "正常",
+        "warn": "预警",
+        "bad": "超限",
+        "neutral": "参考"
+      }
+    },
     "preview": "正在生成，完成后可交互",
     "failed": "这部分界面无法显示",
     "action": "界面操作",

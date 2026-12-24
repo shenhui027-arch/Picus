@@ -42,7 +42,7 @@
   --color-bad-text: var(--picus-bad-text);
   --color-crit: var(--picus-crit);
   --color-info: var(--picus-info);
-  --color-selection-ink: color-mix(in srgb, var(--picus-info) 68%, var(--picus-muted));
+  --color-selection-ink: var(--picus-info);
   --color-info-soft: var(--picus-info-soft);
   --color-selected: var(--picus-selected);
   --color-code-bg: var(--picus-code-bg);
@@ -124,7 +124,11 @@
 
 .report-theme-light, html[data-theme='light'] {
   color-scheme: light;
-  --panel-shadow: 0 1px 2px rgb(16 17 23 / 4%), inset 0 1px 0 rgb(255 255 255 / 80%);
+  --panel-shadow: 0 1px 2px rgb(16 17 23 / 5%), inset 0 1px 0 rgb(255 255 255 / 85%);
+  --picus-card-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), 0 1px 2px rgb(16 17 23 / 5%), 0 4px 12px rgb(16 17 23 / 4%);
+  --picus-card-shadow-hero: inset 0 1px 0 rgb(255 255 255 / 92%), 0 2px 6px rgb(16 17 23 / 6%), 0 10px 24px rgb(16 17 23 / 6%);
+  --picus-card-shadow-elevated: inset 0 1px 0 rgb(255 255 255 / 90%), 0 2px 5px rgb(16 17 23 / 5%), 0 8px 18px rgb(16 17 23 / 5%);
+  --picus-card-shadow-inset: inset 0 1px 2px rgb(16 17 23 / 6%);
 }
 
 :root {
@@ -134,12 +138,21 @@
   --page-inset: 14px;
   --panel-gutter: 12px;
   --radius-panel: 8px;
-  --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), 0 1px 3px rgb(0 0 0 / 28%);
+  --panel-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 1px 3px rgb(0 0 0 / 34%);
+  --picus-card-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 1px 2px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 16%);
+  --picus-card-shadow-hero: inset 0 1px 0 rgb(255 255 255 / 7%), 0 2px 6px rgb(0 0 0 / 32%), 0 10px 26px rgb(0 0 0 / 24%);
+  --picus-card-shadow-elevated: inset 0 1px 0 rgb(255 255 255 / 6%), 0 2px 5px rgb(0 0 0 / 30%), 0 8px 20px rgb(0 0 0 / 20%);
+  --picus-card-shadow-inset: inset 0 1px 2px rgb(0 0 0 / 28%);
   --control-height: 32px;
   --row-height: 36px;
   --motion-fast: var(--picus-fast);
   --motion-base: var(--picus-base);
   --motion-slow: var(--picus-slow);
+  --motion-instant: 90ms;
+  --motion-state: 150ms;
+  --motion-enter: 260ms;
+  --motion-layout: 280ms;
+  --motion-emphasis: 340ms;
 }
 
 @media (min-width: 48rem) {
@@ -161,6 +174,11 @@
     --motion-fast: 0ms;
     --motion-base: 0ms;
     --motion-slow: 0ms;
+    --motion-instant: 0ms;
+    --motion-state: 0ms;
+    --motion-enter: 0ms;
+    --motion-layout: 0ms;
+    --motion-emphasis: 0ms;
   }
   *,
   ::before,
@@ -553,7 +571,18 @@ body {
 @keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
 @keyframes ui-skeleton { 50% { opacity: 0.45; } }
-.ui-skeleton { background: color-mix(in srgb, var(--color-line) 72%, var(--color-panel-2)); }
+.ui-skeleton {
+  background-color: color-mix(in oklab, var(--color-panel-2) 86%, var(--color-line));
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    color-mix(in oklab, var(--color-fg) 8%, transparent) 48%,
+    color-mix(in oklab, var(--color-fg) 13%, transparent) 52%,
+    transparent 74%
+  );
+  background-size: 240% 100%;
+  background-position: 200% 0;
+}
 .page-enter { overflow-x: clip; }
 
 .app-page-stage { view-transition-name: picus-page; }
@@ -589,7 +618,7 @@ body {
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
+  .ui-skeleton { animation: picus-shimmer-sweep 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
 }
 
 /* The route fades once. Data and controls are available together, without a delay per row.
@@ -805,7 +834,7 @@ body {
   --a2ui-color-on-background: var(--color-fg);
   --a2ui-color-surface: var(--color-panel);
   --a2ui-color-on-surface: var(--color-fg);
-  --picus-figure-neutral: color-mix(in srgb, var(--color-accent-fg) 45%, var(--color-dim));
+  --picus-figure-neutral: var(--color-series-1);
   --a2ui-color-primary: var(--picus-figure-neutral);
   --a2ui-color-primary-light: color-mix(in oklab, var(--a2ui-color-primary) 80%, white);
   --a2ui-color-primary-dark: color-mix(in oklab, var(--a2ui-color-primary) 85%, black);
@@ -852,8 +881,10 @@ body {
   --a2ui-slider-thumb-color: var(--color-accent);
   --a2ui-slider-track-color: var(--color-line-strong);
 }
-html[data-theme='light'] .picus-a2ui {
+html[data-theme='light'] .picus-a2ui,
+.report-theme-light .picus-a2ui {
   color-scheme: light;
+  --picus-figure-neutral: var(--color-accent);
   --a2ui-color-primary: var(--color-accent);
   --a2ui-card-border: 1px solid var(--color-line);
 }
@@ -881,12 +912,39 @@ html[data-theme='light'] .picus-a2ui {
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
-.picus-a2ui-skeleton > span[aria-hidden] {
+.picus-a2ui-skeleton > span[aria-hidden]:not(.picus-shimmer) {
   animation: picus-a2ui-pulse 1.4s ease-in-out infinite;
 }
 @keyframes picus-a2ui-pulse {
   50% {
     opacity: 0.45;
+  }
+}
+@keyframes picus-shimmer-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.picus-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: color-mix(in oklab, var(--color-panel-2) 86%, var(--color-line));
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    color-mix(in oklab, var(--color-fg) 8%, transparent) 48%,
+    color-mix(in oklab, var(--color-fg) 13%, transparent) 52%,
+    transparent 74%
+  );
+  background-size: 240% 100%;
+  background-position: 200% 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picus-shimmer {
+    animation: picus-shimmer-sweep 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
 }
 /* The step under way in a Steps list breathes, so it reads as in progress. */
@@ -905,8 +963,54 @@ html[data-theme='light'] .picus-a2ui {
 @layer components {
   .picus-a2ui-card {
     border: 1px solid var(--color-line);
-    border-radius: var(--radius-xl);
-    background: var(--color-panel);
+    border-radius: 12px;
+    background-color: var(--color-panel);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-panel-2) 22%, var(--color-panel)),
+      var(--color-panel)
+    );
+    box-shadow: var(--picus-card-shadow);
+    transition:
+      border-color var(--motion-state) var(--ease-smooth),
+      box-shadow var(--motion-state) var(--ease-smooth);
+  }
+  @media (hover: hover) {
+    .picus-a2ui-card:hover {
+      border-color: color-mix(in oklab, var(--color-line-strong) 72%, var(--color-line));
+    }
+  }
+  .picus-a2ui-card--hero {
+    border-color: color-mix(in oklab, var(--color-line-strong) 65%, var(--color-line));
+    background-color: var(--color-panel);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-panel-2) 38%, var(--color-panel)),
+      var(--color-panel)
+    );
+    box-shadow: var(--picus-card-shadow-hero);
+  }
+  .picus-a2ui-card--elevated {
+    border-color: color-mix(in oklab, var(--color-line-strong) 45%, var(--color-line));
+    background-color: var(--color-panel);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-panel-2) 28%, var(--color-panel)),
+      var(--color-panel)
+    );
+    box-shadow: var(--picus-card-shadow-elevated);
+  }
+  .picus-a2ui-card--subtle {
+    border-color: color-mix(in oklab, var(--color-line) 75%, transparent);
+    background-color: color-mix(in oklab, var(--color-panel) 72%, var(--color-bg));
+    background-image: none;
+    box-shadow: none;
+  }
+  .picus-a2ui-card--inset {
+    border-color: color-mix(in oklab, var(--color-line) 80%, transparent);
+    background-color: color-mix(in oklab, var(--color-bg) 68%, var(--color-panel));
+    background-image: none;
+    box-shadow: var(--picus-card-shadow-inset);
   }
 }
 /* The figures under a Summary: one strip of cells divided by hairlines (each cell draws its right and
@@ -954,10 +1058,16 @@ html[data-theme='light'] .picus-a2ui {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ui-skeleton,
   .picus-a2ui-skeleton > span[aria-hidden],
+  .picus-shimmer,
   .picus-a2ui-current,
   .picus-a2ui-flow {
     animation: none;
+  }
+  .ui-skeleton,
+  .picus-shimmer {
+    background-image: none;
   }
 }
 .picus-a2ui {

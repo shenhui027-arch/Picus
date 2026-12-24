@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -153,6 +154,18 @@ func (p tableProjection) figure(raw map[string]any, labels []string, rows, origi
 			return nil
 		}
 		return dst
+	case "CompareCard":
+		if len(labels) < 3 || len(labels) > 4 || labels[0] != "metric" || (len(labels) == 4 && labels[3] != "delta") {
+			return nil
+		}
+		return dst
+	case "WhatIf":
+		if !slices.Equal(labels, []string{"item", "kind", "value", "detail"}) {
+			return nil
+		}
+		return dst
+	case "VisualCanvas":
+		return p.visualCanvasFigure(raw, labels, rows, originals)
 	case "Diagram", "Topology":
 		if !slices.Equal(labels, []string{"type", "id", "label", "from", "to", "details"}) {
 			return nil
@@ -203,6 +216,108 @@ func (p tableProjection) figure(raw map[string]any, labels []string, rows, origi
 		dst["operation"] = op
 	default:
 		return nil
+	}
+	return dst
+}
+
+func (p tableProjection) visualCanvasFigure(raw map[string]any, labels []string, rows, originals []any) map[string]any {
+	if !slices.Equal(labels, []string{"field", "value"}) {
+		return nil
+	}
+	for _, k := range []string{"title", "subtitle", "caption", "html", "css", "script"} {
+		if v, exists := raw[k]; exists && v != nil {
+			if _, ok := v.(string); !ok {
+				return nil
+			}
+		}
+	}
+	title := strings.TrimSpace(str(raw["title"]))
+	html := str(raw["html"])
+	if title == "" || strings.TrimSpace(html) == "" {
+		return nil
+	}
+	subtitle := strings.TrimSpace(str(raw["subtitle"]))
+	caption := strings.TrimSpace(str(raw["caption"]))
+	expected := [][2]string{{"title", title}}
+	if subtitle != "" {
+		expected = append(expected, [2]string{"subtitle", subtitle})
+	}
+	if caption != "" {
+		expected = append(expected, [2]string{"caption", caption})
+	}
+	if len(rows) != len(expected) || len(originals) != len(expected) {
+		return nil
+	}
+	for i, pair := range expected {
+		orig, row := record(originals[i]), record(rows[i])
+		if str(orig["c1"]) != pair[0] || str(orig["c2"]) != pair[1] || row["c1"] != pair[0] || row["c2"] == nil {
+			return nil
+		}
+	}
+	comp := map[string]any{"id": "root", "component": "VisualCanvas", "title": title, "html": html}
+	if subtitle != "" {
+		comp["subtitle"] = subtitle
+	}
+	if caption != "" {
+		comp["caption"] = caption
+	}
+	css := str(raw["css"])
+	if strings.TrimSpace(css) != "" {
+		comp["css"] = css
+	}
+	script := str(raw["script"])
+	if strings.TrimSpace(script) != "" {
+		comp["script"] = script
+	}
+	var height int
+	if rawHeight, exists := raw["height"]; exists && rawHeight != nil {
+		var h float64
+		switch v := rawHeight.(type) {
+		case json.Number:
+			n, err := v.Float64()
+			if err != nil {
+				return nil
+			}
+			h = n
+		case float64:
+			h = v
+		default:
+			return nil
+		}
+		if math.IsNaN(h) || math.IsInf(h, 0) || h < 120 || h > 640 || h != math.Trunc(h) {
+			return nil
+		}
+		height = int(h)
+		comp["height"] = height
+	}
+	wire, err := json.Marshal(map[string]any{"components": []any{comp}})
+	if err != nil {
+		return nil
+	}
+	if _, problems := genui.Inspect(wire, nil); len(problems) != 0 {
+		return nil
+	}
+	dst := map[string]any{"component": "VisualCanvas"}
+	if !p.interactive {
+		// Downloadable exports (HTML/PDF/DOCX/PPTX) stay script-free and render the verified summary table.
+		return dst
+	}
+	dst["title"] = title
+	dst["html"] = html
+	if subtitle != "" {
+		dst["subtitle"] = subtitle
+	}
+	if caption != "" {
+		dst["caption"] = caption
+	}
+	if strings.TrimSpace(css) != "" {
+		dst["css"] = css
+	}
+	if strings.TrimSpace(script) != "" {
+		dst["script"] = script
+	}
+	if height > 0 {
+		dst["height"] = height
 	}
 	return dst
 }

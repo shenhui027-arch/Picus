@@ -31,20 +31,23 @@ const (
 // showUIDescription tells the model what the tool shows and how. It is the tool's declaration, the
 // same on every turn, so it stays in the cached prefix.
 const showUIDescription = "每轮≤3次，id唯一，child/children引用非根id各一次，展开≤80。\n" +
-	"每问一个主视图。单值用短句或Stat。排行用根BarList{title:服务错误率 Top N,source:E编号}，禁加limit，按需附同源Table。对比标时窗和单位。正文引用证据，解释结论、影响和缺口，勿重复标题、时窗和数据。\n" +
-	"- Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，Modal{trigger,content}(Button触发不回传)，Divider。\n" +
-	"- Text{text,variant?:body|caption}，Callout{text,title?,tone?}，Table{title?,caption?,columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CodeBlock{code,language?,title?}，" +
+	"视觉层级：每问1主视图；复杂答用Summary+主视图+按需明细/动作，勿重复。单值用短句或Stat。排行用根BarList{title:服务错误率 Top N,source:E编号}，禁加limit，按需附同源Table。对比标时窗和单位。正文引用证据，解释结论、影响和缺口，勿重复标题、时窗和数据。\n" +
+	"配方：1)排障：Summary+Topology/Diagram+指标对比+ActionBar；2)性能瓶颈：Stat/Sparkline概览+主Chart+BarList排行(或ViewSwitch切口径/维度)；3)多对象/前后对比：CompareCard+Chart；4)容量推演：WhatIf模拟滑块(非实测)；5)机理图解：VisualCanvas(自包含HTML/SVG，用宿主--color-*与.c-blue/cyan/violet/rose/amber/emerald，勿重写)。\n" +
+	"- Summary{title,text?,status?,tone?,children?}，Grid{children,columns?:1–4}，Section{title,subtitle?,icon?,children}，Column/Row/List{children}，Card{child}，Tabs{tabs:[{title,child}]}，ViewSwitch{title?,variant?:segmented|pills,defaultValue?,options:[{label,value,badge?,child}]}(2–8)，Modal{trigger,content}(Button触发不回传)，Divider。\n" +
+	"- Text{text,variant?:body|caption}，Callout{text,title?,tone?}，Table{title?,caption?,columns,rows:[[..]]}，Stat{label,value,unit?,hint?,tone?}，Badge{text,tone?}，KeyValue{items:[{label,value}]}，CompareCard{title,subtitle?,leftLabel,rightLabel,items:[{label,left,right,delta?,unit?,tone?}],summary?}(≤20)，CodeBlock{code,language?,title?}，" +
 	"Steps{items:[{title,detail?,state?:done|current|pending|failed}]}，Icon{name}，Image/Video/AudioPlayer{url}(站内/)。tone:good|warn|bad|neutral，Summary/Callout可info。\n" +
-	"- 来源互斥。仅query(PromQL)可带range:15m|1h(默认)|6h|24h|7d、legend。限8组件4组查询及时窗，Sparkline/仪表/进度单序列，其余≤8。\n" +
+	"- 来源互斥。仅query可带range:15m|1h|6h|24h|7d、legend。限8组件4组查询+时窗，Sparkline/仪表/进度单序列，余≤8。\n" +
 	"- Chart{kind,title?,unit?}：line|area用query；bar|stacked_bar|pie|donut用query或items:[{label,value,series?}]；gauge|progress用query或value；heatmap用query或points:[{x,y,value}]；scatter用points:[{x,y,series?}]；sankey用links:[{from,to,value}]。\n" +
 	"- Sparkline{label?,query或values:[数≥2个],unit?,tone?}，BarList{title?,unit?,query或items:[{label,value,hint?}],limit?}。\n" +
 	"- Table/BarList/KeyValue/Stat/Chart(柱/堆叠柱/饼/环/仪表/进度)优先用本轮source:E编号，禁传数据、unit、limit。metric?:error_rate或日志services|levels或PromQL value|avg|min|max。\n" +
-	"- 日志和PromQL按filter:{service|level|原标签:字符串}精确筛后可aggregate:sum|avg|min|max|count(行数)|share(占比)。Stat单值，仪表单百分数。内嵌值仅示意。\n" +
+	"- 日志/PromQL按filter:{service|level|标签:串}筛后可aggregate:sum|avg|min|max|count|share。Stat单值，仪表单百分数。内嵌值仅示意。\n" +
 	"- OpsView{source:E编号,kind,title?}：trace|logs|resources|dependencies|timeline|distribution|comparison|evidence|forecast|matrix|flame(热点)|change。\n" +
 	"- Topology{focus:服务名,depth?:1–3}或冻结Diagram。示意Diagram{title?,direction?:LR|TB,nodes:[{id,label,kind?,sub?,group?,status?:ok|warn|bad}],edges:[{from,to,label?,dashed?}]}，" +
 	"kind：service|gateway|database|cache|queue|storage|host|user|client|external|cloud|function|network，group分层。\n" +
 	"- IncidentCard{incident:事件号}，Timeline{incident,limit?}或{items:[{time,title,detail?,tone?}]}。\n" +
-	"- Button{child,variant?:primary|borderless,action}，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
+	"- WhatIf{title,subtitle?,controls:[{key,label,min,max,step?,value,unit?}],metrics:[{label,expr,unit?,max?,warnAt?,badAt?,invertTone?}],note?}(各≤6，expr限变量/四则/min|max|clamp|abs|round|floor|ceil|pow)。\n" +
+	"- VisualCanvas{title,subtitle?,height?:120–640,html,css?,script?,caption?}(沙箱，SVG允url(#id)，禁外链/网络/存储/eval/Function)。\n" +
+	"- Button{child,variant?:primary|borderless,action}，ActionBar{title?,items:[{label,detail?,icon?,variant?:primary|default,action?,intent?:topology_focus|open_approvals|open_silences|open_workflows|open_incident,target?}]}(≤6，intent直达受控页)，TextField/CheckBox{label,value}，ChoicePicker{label,options:[{label,value}],value,variant?:mutuallyExclusive|multipleSelection}，Slider{label,min,max,value}，DateTimeInput{label,value,enableDate,enableTime}。" +
 	`value={"@path":"/字段"}，action={"event":{"name":..,"userMessage":"意图","context":{"键":{"@path":"/字段"}}}}。` +
 	"点击收到```a2ui-action 块（name、context）。改动须审批。"
 

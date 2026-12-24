@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"picus/internal/auth"
 	"picus/internal/topology/discover"
@@ -37,9 +38,59 @@ func (old rekeyInstance) sameContainer(next rekeyInstance) bool {
 	oldPod, _ := old.attrs[discover.AttrPod].(string)
 	nextPod, _ := next.attrs[discover.AttrPod].(string)
 	if oldPod != "" && nextPod != "" {
-		return oldPod == nextPod && old.attrs[discover.AttrNamespace] == next.attrs[discover.AttrNamespace]
+		if old.attrs[discover.AttrNamespace] != next.attrs[discover.AttrNamespace] {
+			return false
+		}
+		return oldPod == nextPod || sameKubeWorkloadPod(oldPod, nextPod)
 	}
 	return true
+}
+
+// sameKubeWorkloadPod reports whether two Pod names in the same namespace are ephemeral instances
+// of the same Deployment or DaemonSet (e.g. "redis-7f9b8c7d4-abc12" and "redis-6a1b2c3d4-xyz89").
+func sameKubeWorkloadPod(a, b string) bool {
+	stemA, kindA, okA := kubePodWorkloadStem(a)
+	stemB, kindB, okB := kubePodWorkloadStem(b)
+	return okA && okB && kindA == kindB && stemA == stemB
+}
+
+func kubePodWorkloadStem(pod string) (stem, kind string, ok bool) {
+	pod = strings.ToLower(strings.TrimSpace(pod))
+	last := strings.LastIndexByte(pod, '-')
+	if last <= 0 || !isKubePodHash(pod[last+1:], 5, 5) {
+		return "", "", false
+	}
+	prefix := pod[:last]
+	if prev := strings.LastIndexByte(prefix, '-'); prev > 0 && isKubePodHash(prefix[prev+1:], 5, 10) {
+		return prefix[:prev], "deployment", true
+	}
+	return prefix, "daemonset", true
+}
+
+// isKubePodHash matches Kubernetes generated pod/ReplicaSet suffixes: lowercase ASCII alnum of
+// length [minLen, maxLen] that either contains a digit or uses only Kubernetes's SafeEncodeString
+// alphabet (no vowels a/e/i/o/u, avoiding false matches on human words like "primary" or "local").
+func isKubePodHash(s string, minLen, maxLen int) bool {
+	if len(s) < minLen || len(s) > maxLen {
+		return false
+	}
+	hasDigit := false
+	allSafeEncode := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		isLower := c >= 'a' && c <= 'z'
+		if !isDigit && !isLower {
+			return false
+		}
+		if isDigit {
+			hasDigit = true
+		}
+		if !strings.ContainsRune("bcdfghjklmnpqrstvwxz2456789", rune(c)) {
+			allSafeEncode = false
+		}
+	}
+	return hasDigit || allSafeEncode
 }
 
 // rekeyInstances runs under applyLock, immediately before the regular owned-node upsert.

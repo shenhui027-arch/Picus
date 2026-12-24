@@ -153,6 +153,36 @@ func TestPropose(t *testing.T) {
 	}
 }
 
+func TestProposeTriLingualPrompts(t *testing.T) {
+	for _, tc := range []struct {
+		lang      string
+		wantSub   string
+		forbidSub string
+	}{
+		{"", "简体中文", "Output language:"},
+		{"zh-CN", "简体中文", "繁體中文"},
+		{"zh-TW", "繁體中文", "简体中文"},
+		{"en", "in English", "简体中文"},
+		{"en-GB", "in English", "简体中文"},
+	} {
+		client := llmtest.NewScripted(llmtest.Tools(llmtest.Call("", ProposeTool, `{"name":"nginx-restart","title":"Restart NGINX"}`)))
+		_, _, err := Propose(context.Background(), client, ProposeInput{Language: tc.lang, Component: "nginx"})
+		if err != nil {
+			t.Fatalf("lang %q: %v", tc.lang, err)
+		}
+		sys := client.Requests()[0].System
+		if !strings.Contains(sys, tc.wantSub) {
+			t.Errorf("lang %q: system missing %q: %s", tc.lang, tc.wantSub, sys)
+		}
+		if strings.Contains(sys, tc.forbidSub) {
+			t.Errorf("lang %q: system unexpectedly contains %q", tc.lang, tc.forbidSub)
+		}
+		if strings.Contains(sys, "写中文说明") {
+			t.Errorf("lang %q: hardcoded Chinese prompt still present", tc.lang)
+		}
+	}
+}
+
 // A model that answers in text instead of calling the tool can still supply prose.
 func TestProposeTextFallback(t *testing.T) {
 	client := llmtest.NewScripted(llmtest.Text("说明如下：\n```json\n", `{"name":"nginx-restart"}`, "\n```"))

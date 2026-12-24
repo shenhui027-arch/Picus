@@ -12,11 +12,16 @@ import {
   detectHubs,
   ENTRY_PILL_W,
   flowEdgeStyle,
+  GROUP_GAP,
+  GROUP_PAD,
   isMiddlewareInternalLink,
+  LANE_HEADER_H,
   measureCardWidth,
   measureTextWidth,
   middleEllipsis,
   middleEllipsisToWidth,
+  NODE_GAP,
+  RANK_GAP,
 } from './visual';
 
 const baseOpts: LayeredOptions = {
@@ -427,6 +432,68 @@ describe('visual helpers', () => {
     const geom = buildFlowEdgeGeometry(res.routes.get('accounting>pg')!.points);
     expect(geom.line).toContain('Q');
     expect(geom.mid.y).toBe(res.routes.get('accounting>pg')!.points[2].y);
+  });
+
+  it('routes inter-group LR edges around swimlane headers and keeps top corridors clear of header text', () => {
+    const nodes: LayeredNode[] = [
+      { key: 'u-order', w: 72, h: 32, rank: -1, group: 'lane:0:order' },
+      { key: 'order-api', w: 168, h: 44, rank: 0, group: 'lane:0:order' },
+      { key: 'checkout', w: 168, h: 44, rank: 1, group: 'lane:0:order' },
+      { key: 'u-pay', w: 72, h: 32, rank: -1, group: 'lane:1:pay' },
+      { key: 'payment-api', w: 168, h: 44, rank: 0, group: 'lane:1:pay' },
+      { key: 'ledger', w: 168, h: 44, rank: 1, group: 'lane:1:pay' },
+      { key: 'u-notify', w: 72, h: 32, rank: -1, group: 'lane:2:notify' },
+      { key: 'mailer', w: 168, h: 44, rank: 0, group: 'lane:2:notify' },
+    ];
+    const links: LayeredLink[] = [
+      { from: 'u-order', to: 'order-api', weight: 10 },
+      { from: 'order-api', to: 'checkout', weight: 6 },
+      { from: 'u-pay', to: 'payment-api', weight: 10 },
+      { from: 'payment-api', to: 'ledger', weight: 6 },
+      { from: 'u-notify', to: 'mailer', weight: 5 },
+      // Inter-group edges: down (order -> pay), up (ledger -> order-api), and skipping middle group (checkout -> mailer).
+      { from: 'checkout', to: 'payment-api', weight: 4 },
+      { from: 'ledger', to: 'order-api', weight: 2 },
+      { from: 'checkout', to: 'mailer', weight: 1 },
+    ];
+
+    const res = layoutLayered(nodes, links, {
+      direction: 'LR',
+      rankGap: RANK_GAP,
+      nodeGap: NODE_GAP,
+      groupGap: GROUP_GAP,
+      groupPad: GROUP_PAD,
+    });
+
+    const segmentHitsBox = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+      box: { x: number; y: number; w: number; h: number },
+    ) => {
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      return maxX > box.x + 0.5 && minX < box.x + box.w - 0.5 && maxY > box.y + 0.5 && minY < box.y + box.h - 0.5;
+    };
+
+    for (const [id, route] of res.routes) {
+      const [fromKey, toKey] = id.split('>');
+      for (let i = 0; i < route.points.length - 1; i += 1) {
+        const a = route.points[i];
+        const b = route.points[i + 1];
+        expect(a.x >= 0 && b.x >= 0, `route ${id} seg ${i} must keep non-negative X`).toBe(true);
+        for (const [groupKey, groupBox] of res.groups) {
+          const headerBox = { x: groupBox.x, y: groupBox.y, w: groupBox.w, h: LANE_HEADER_H + 6 };
+          expect(segmentHitsBox(a, b, headerBox), `route ${id} seg ${i} crossed header of ${groupKey}`).toBe(false);
+        }
+        for (const [nodeKey, box] of res.nodes) {
+          if (nodeKey === fromKey && i === 0) continue;
+          if (nodeKey === toKey && i === route.points.length - 2) continue;
+          expect(segmentHitsBox(a, b, box), `route ${id} seg ${i} hit card ${nodeKey}`).toBe(false);
+        }
+      }
+    }
   });
 
   it('picks unhealthy component for incident focus and busiest entry for breadcrumb start', () => {

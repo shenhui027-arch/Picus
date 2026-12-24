@@ -49,23 +49,49 @@ export function partProjection(from: Box, to: Box, start: Box, end: Box, plot: b
   };
 }
 
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function readLayoutDuration(row: HTMLElement): number {
+  if (typeof getComputedStyle === 'function') {
+    const raw = getComputedStyle(row).getPropertyValue('--motion-layout').trim();
+    if (raw) return parseFloat(raw) || 0;
+  }
+  return readMotionDurations(row).slow;
+}
+
 function project(before: Positions, after: Positions, play: (el: HTMLElement, frames: Keyframe[]) => void) {
   let edge = 0;
   for (const [cell, { box: to, parts }] of after) {
     const previous = before.get(cell);
-    // A new neighbour enters through the space being opened, never on
-    // top of an existing card. A fresh flex line starts at the left edge.
-    const from = previous?.box ?? { ...to, x: to.x ? to.x + Math.max(0, edge) : 0 };
-    const dx = from.x - to.x, dy = from.y - to.y;
-    edge = dx + from.width - to.width;
-    const sx = from.width / to.width, sy = from.height / to.height;
-    if (!dx && !dy && sx === 1 && sy === 1) continue;
+    // Let newly arrived siblings enter calmly in place (or with a gentle
+    // nudge) instead of flying across the row during rapid micro-waves.
+    if (!previous) {
+      const nudge = to.x ? Math.min(Math.max(0, edge), 20) : 0;
+      edge = 0;
+      if (nudge >= 1) {
+        play(cell, [
+          { transformOrigin: '0 0', transform: `translate(${nudge}px,0)` },
+          { transformOrigin: '0 0', transform: 'translate(0,0)' },
+        ]);
+      }
+      continue;
+    }
+    const rawFrom = previous.box;
+    const dx = rawFrom.x - to.x, dy = rawFrom.y - to.y;
+    edge = dx + rawFrom.width - to.width;
+    // Bound scale ratios so rapid mid-flight arrivals never squash cards.
+    const sx = clamp(rawFrom.width / to.width, 0.72, 1.35);
+    const sy = clamp(rawFrom.height / to.height, 0.75, 1.35);
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+    const from = { x: rawFrom.x, y: rawFrom.y, width: to.width * sx, height: to.height * sy };
     play(cell, [
       { transformOrigin: '0 0', transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})` },
       { transformOrigin: '0 0', transform: 'translate(0,0) scale(1,1)' },
     ]);
     for (const [part, end] of parts) {
-      const start = previous?.parts.get(part);
+      const start = previous.parts.get(part);
       if (!start) continue;
       // The inverse of a linear scale isn't linear. Sample it once per
       // transition so the compositor can move the whole row without layout
@@ -131,10 +157,10 @@ export class FlowRow extends Component<Props, State> {
     if (!this.queue) this.stopMotion();
     if (!row || !before) return;
     this.stopMotion();
-    const duration = readMotionDurations(row).slow * 1.65;
+    const duration = readLayoutDuration(row);
     if (!duration) return;
     const play = (el: HTMLElement, frames: Keyframe[]) => {
-      const motion = el.animate(frames, { duration, easing: 'cubic-bezier(.32,0,.24,1)' });
+      const motion = el.animate(frames, { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
       this.motion.add(motion);
       motion.onfinish = motion.oncancel = () => this.motion.delete(motion);
     };

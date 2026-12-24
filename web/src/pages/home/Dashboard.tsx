@@ -44,6 +44,65 @@ function computeHalfDelta(points: [number, number | null][] | undefined, polarit
   return { ratio: Math.abs(ratio) < 0.0005 ? 0 : ratio, polarity };
 }
 
+export interface LongFaultWindow {
+  id: number;
+  label: string;
+  tone: 'bad' | 'warn';
+  startRatio: number;
+  clippedLeft: boolean;
+}
+
+/**
+ * Separates active incident windows on the traffic chart: long-running windows (>=55% of the plot
+ * or already active before the window started) render as a crisp top accent bar + start hairline so
+ * they never flood the #cefa46 throughput area with a muddy red-olive wash.
+ */
+export function partitionIncidentMarks(
+  rpsSeries: [number, number | null][],
+  activeItems: readonly Pick<ActiveIncident, 'id' | 'started_at' | 'severity' | 'service' | 'object'>[],
+  prefix: string,
+): { areas: MetricMarkArea[]; faults: LongFaultWindow[]; faultPoints: MetricMarkPoint[] } {
+  if (rpsSeries.length < 2) return { areas: [], faults: [], faultPoints: [] };
+  const winStart = rpsSeries[0][0];
+  const winEnd = rpsSeries[rpsSeries.length - 1][0];
+  const lastIdx = rpsSeries.length - 1;
+  const areas: MetricMarkArea[] = [];
+  const faults: LongFaultWindow[] = [];
+  const faultPoints: MetricMarkPoint[] = [];
+
+  for (const inc of activeItems) {
+    const startedMs = Date.parse(inc.started_at);
+    if (!Number.isFinite(startedMs) || startedMs > winEnd) continue;
+    const clippedLeft = startedMs <= winStart;
+    const fromIndex = clippedLeft ? 0 : nearestIndex(rpsSeries, startedMs);
+    if (fromIndex < 0) continue;
+    const spanRatio = (lastIdx - fromIndex) / lastIdx;
+    const label = `${prefix} ${inc.severity}`;
+    const tone: 'bad' | 'warn' = inc.severity === 'P1' || inc.severity === 'P2' ? 'bad' : 'warn';
+    if (clippedLeft || spanRatio >= 0.55) {
+      faults.push({
+        id: inc.id,
+        label,
+        tone,
+        startRatio: fromIndex / lastIdx,
+        clippedLeft,
+      });
+      if (!clippedLeft && faultPoints.length < 2) {
+        faultPoints.push({
+          index: fromIndex,
+          label,
+          detail: inc.service || inc.object || label,
+          tone,
+        });
+      }
+    } else {
+      areas.push({ fromIndex, toIndex: lastIdx, label, tone });
+    }
+    if (areas.length + faults.length >= 3) break;
+  }
+  return { areas, faults, faultPoints };
+}
+
 function nearestIndex(points: [number, number | null][], targetMs: number): number {
   let best = -1;
   let bestDiff = Infinity;
@@ -97,15 +156,16 @@ function Metrics({
   const errorDelta = computeHalfDelta(errorPoints, 'up-bad');
   const p99Delta = computeHalfDelta(p99Points, 'up-bad');
 
+  const hasSeverityBadges = Boolean(counts && (['P1', 'P2', 'P3', 'P4'] as Severity[]).some(key => counts[key]));
   const severityFootnote = stale ? (
     <span className="text-warn">{t('notes.previous')}</span>
-  ) : (
+  ) : hasSeverityBadges ? (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {(['P1', 'P2', 'P3', 'P4'] as Severity[]).map(key => counts?.[key]
         ? <span className={cx('dashboard-severity', severityClass[key])} key={key}>{key} · {formatNumber(counts[key]!)}</span>
         : null)}
     </span>
-  );
+  ) : null;
 
   const capsules = [
     { key: 'review', to: reviewHref, icon: Sparkles, label: t('dashboard.review'), value: reviewCount, tone: reviewCount && reviewCount > 0 ? 'text-warn' : 'text-fg' },
@@ -117,7 +177,7 @@ function Metrics({
   const cards = (
     <>
       <KpiSparkCard
-        className="dashboard-kpi"
+        className="dashboard-kpi dashboard-kpi-incidents"
         label={<span className="inline-flex items-center gap-1.5"><StatusDot tone={incidentTone} size="xs" /><span>{t('incidents.title')}</span></span>}
         value={total}
         loading={state === 'loading' && total === null}
@@ -532,53 +592,41 @@ export function Dashboard() {
   const usePulseFallback = !traceMetrics && !traffic.loading && !hasTrafficPoints && !traffic.failed && !traffic.partial
     && Boolean(changesSummary.data?.daily?.length || incidentSummary.data?.daily?.length);
 
-  const { markAreas, markPoints } = useMemo<{ markAreas: MetricMarkArea[]; markPoints: MetricMarkPoint[] }>(() => {
-    if (rpsSeries.length < 2) return { markAreas: [], markPoints: [] };
-    const winStart = rpsSeries[0][0];
-    const winEnd = rpsSeries[rpsSeries.length - 1][0];
-    const areas: MetricMarkArea[] = [];
-    for (const inc of activeItems) {
-      const startedMs = Date.parse(inc.started_at);
-      if (!Number.isFinite(startedMs) || startedMs > winEnd) continue;
-      const fromIndex = startedMs <= winStart ? 0 : nearestIndex(rpsSeries, startedMs);
-      if (fromIndex < 0) continue;
-      areas.push({
-        fromIndex,
-        toIndex: rpsSeries.length - 1,
-        label: `${t('dashboard.markIncident')} ${inc.severity}`,
-        tone: inc.severity === 'P1' || inc.severity === 'P2' ? 'bad' : 'warn',
-      });
-      if (areas.length >= 3) break;
+  const { markAreas, markPoints, longFaults } = useMemo(() => {
+    const { areas, faults, faultPoints } = partitionIncidentMarks(rpsSeries, activeItems, t('dashboard.markIncident'));
+    const pts: MetricMarkPoint[] = [...faultPoints];
+    if (rpsSeries.length >= 2) {
+      const winStart = rpsSeries[0][0];
+      const winEnd = rpsSeries[rpsSeries.length - 1][0];
+      for (const ch of (changes.data?.items ?? []).slice(0, 12)) {
+        const atMs = Date.parse(ch.at);
+        if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
+        const index = nearestIndex(rpsSeries, atMs);
+        if (index < 0) continue;
+        pts.push({
+          index,
+          label: t('dashboard.markChange'),
+          detail: ch.subject || ch.action,
+          tone: ch.status === 'failed' ? 'bad' : 'accent',
+        });
+        if (pts.length >= 4) break;
+      }
+      for (const obj of abnormalRestarts.slice(0, 6)) {
+        const rawAt = obj.last?.up_at || obj.last?.down_at;
+        const atMs = rawAt ? Date.parse(rawAt) : NaN;
+        if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
+        const index = nearestIndex(rpsSeries, atMs);
+        if (index < 0) continue;
+        pts.push({
+          index,
+          label: t('dashboard.markRestart'),
+          detail: obj.name,
+          tone: 'warn',
+        });
+        if (pts.length >= 7) break;
+      }
     }
-    const pts: MetricMarkPoint[] = [];
-    for (const ch of (changes.data?.items ?? []).slice(0, 12)) {
-      const atMs = Date.parse(ch.at);
-      if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
-      const index = nearestIndex(rpsSeries, atMs);
-      if (index < 0) continue;
-      pts.push({
-        index,
-        label: t('dashboard.markChange'),
-        detail: ch.subject || ch.action,
-        tone: ch.status === 'failed' ? 'bad' : 'accent',
-      });
-      if (pts.length >= 4) break;
-    }
-    for (const obj of abnormalRestarts.slice(0, 6)) {
-      const rawAt = obj.last?.up_at || obj.last?.down_at;
-      const atMs = rawAt ? Date.parse(rawAt) : NaN;
-      if (!Number.isFinite(atMs) || atMs < winStart || atMs > winEnd) continue;
-      const index = nearestIndex(rpsSeries, atMs);
-      if (index < 0) continue;
-      pts.push({
-        index,
-        label: t('dashboard.markRestart'),
-        detail: obj.name,
-        tone: 'warn',
-      });
-      if (pts.length >= 7) break;
-    }
-    return { markAreas: areas, markPoints: pts };
+    return { markAreas: areas, markPoints: pts, longFaults: faults };
   }, [rpsSeries, activeItems, changes.data?.items, abnormalRestarts, t]);
 
   return (
@@ -622,13 +670,43 @@ export function Dashboard() {
                 timezone={timezone}
               />
             ) : (
-              <TrafficChart
-                traffic={traffic}
-                title={t('dashboard.traffic')}
-                syncGroup="home-pulse"
-                markAreas={markAreas}
-                markPoints={markPoints}
-              />
+              <>
+                <TrafficChart
+                  traffic={traffic}
+                  title={t('dashboard.traffic')}
+                  syncGroup="home-pulse"
+                  markAreas={markAreas}
+                  markPoints={markPoints}
+                />
+                {longFaults.length > 0 && hasTrafficPoints && (
+                  <div className="dashboard-fault-overlay" aria-hidden={false}>
+                    {longFaults.map(fault => (
+                      <div
+                        key={fault.id}
+                        className="dashboard-fault-span"
+                        data-tone={fault.tone}
+                        style={{ left: `${(fault.startRatio * 100).toFixed(2)}%` }}
+                      >
+                        <span aria-hidden className="dashboard-fault-accent" />
+                        <span aria-hidden className="dashboard-fault-hairline" />
+                      </div>
+                    ))}
+                    <div className="dashboard-fault-pills">
+                      {longFaults.map(fault => (
+                        <Link
+                          key={fault.id}
+                          to={`/incidents/${fault.id}`}
+                          className="dashboard-fault-pill"
+                          data-tone={fault.tone}
+                        >
+                          <StatusDot tone={fault.tone} size="xs" />
+                          <span>{fault.label}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </section>
           <IncidentList status={status} daily={incidentSummary.isError ? undefined : incidentSummary.data?.daily} retry={() => void incidents.refetch()} />

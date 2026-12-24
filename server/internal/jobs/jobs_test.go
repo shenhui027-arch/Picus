@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -333,5 +334,192 @@ func TestPeriodicEnqueueDedupsAndUnblocksCrashedLastAttempt(t *testing.T) {
 	}
 	if attempt != 0 {
 		t.Fatalf("rescheduled periodic job attempt = %d, want 0", attempt)
+	}
+}
+
+type bgArgs struct {
+	ID int `json:"id"`
+}
+
+func (bgArgs) Kind() string { return "inspection_device" }
+
+type hiArgs struct {
+	ID int `json:"id"`
+}
+
+func (hiArgs) Kind() string { return "notify_send" }
+
+type fnWorker[T Args] struct {
+	work      func(ctx context.Context, job *Job[T]) error
+	retryFunc func(job *Job[T], err error) time.Time
+}
+
+func (w fnWorker[T]) Work(ctx context.Context, job *Job[T]) error { return w.work(ctx, job) }
+func (w fnWorker[T]) NextRetryForError(job *Job[T], err error) time.Time {
+	if w.retryFunc != nil {
+		return w.retryFunc(job, err)
+	}
+	return time.Time{}
+}
+
+func TestKindPriorityClassification(t *testing.T) {
+	high := []string{"notify_send", "action_execute", "managed_execute", "workflow_tick", "alert_dispatch"}
+	for _, k := range high {
+		if got := kindPriority(k); got != priorityHigh {
+			t.Errorf("kindPriority(%q) = %d, want %d", k, got, priorityHigh)
+		}
+	}
+	bg := []string{"inspection_device", "hostsec_scan", "host_security_device", "embedding_batch", "retention_cleanup", "data_retention"}
+	for _, k := range bg {
+		if got := kindPriority(k); got != priorityBackground {
+			t.Errorf("kindPriority(%q) = %d, want %d", k, got, priorityBackground)
+		}
+	}
+	if got := kindPriority("test_ping"); got != priorityNormal {
+		t.Errorf("kindPriority(test_ping) = %d, want %d", got, priorityNormal)
+	}
+}
+
+func TestBackgroundCapLeavesHeadroomForHighPriority(t *testing.T) {
+	queue, _ := newQueue(t, nil)
+	ctx := context.Background()
+
+	var bgRunning, bgPeak atomic.Int32
+	bgStarted := make(chan int, 16)
+	bgRelease := make(chan struct{})
+	hiDone := make(chan int, 8)
+
+	AddWorker[bgArgs](queue, fnWorker[bgArgs]{
+		work: func(_ context.Context, job *Job[bgArgs]) error {
+			n := bgRunning.Add(1)
+			for {
+				p := bgPeak.Load()
+				if n <= p || bgPeak.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			bgStarted <- job.Args.ID
+			<-bgRelease
+			bgRunning.Add(-1)
+			return nil
+		},
+	})
+	AddWorker[hiArgs](queue, fnWorker[hiArgs]{
+		work: func(_ context.Context, job *Job[hiArgs]) error {
+			hiDone <- job.Args.ID
+			return nil
+		},
+	})
+
+	// Enqueue 8 background jobs; only maxBackgroundPerKind (<= 4) may run at once.
+	for i := 1; i <= 8; i++ {
+		if err := queue.Insert(ctx, bgArgs{ID: i}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startQueue(t, queue)
+	t.Cleanup(func() {
+		select {
+		case <-bgRelease:
+		default:
+			close(bgRelease)
+		}
+	})
+
+	for range maxBackgroundPerKind {
+		select {
+		case <-bgStarted:
+		case <-time.After(10 * time.Second):
+			t.Fatal("background jobs did not start")
+		}
+	}
+	// Give dispatcher another cycle to ensure no more background jobs sneak past the cap.
+	time.Sleep(150 * time.Millisecond)
+	if peak := bgPeak.Load(); peak > int32(maxBackgroundPerKind) || peak > int32(maxBackgroundWorkers) {
+		t.Fatalf("background peak concurrency = %d, want <= %d", peak, maxBackgroundPerKind)
+	}
+
+	// While background jobs remain blocked, high-priority jobs must still run immediately.
+	for i := 1; i <= 3; i++ {
+		if err := queue.Insert(ctx, hiArgs{ID: i}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		select {
+		case <-hiDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("high-priority job starved while background jobs were blocked")
+		}
+	}
+	close(bgRelease)
+	eventually(t, "all jobs to drain", func() bool { return waiting(t) == 0 })
+}
+
+func TestHighPriorityRunsBeforeNormal(t *testing.T) {
+	queue, _ := newQueue(t, nil)
+	ctx := context.Background()
+
+	// Insert normal job with an earlier run_at, then high-priority job with a later run_at.
+	early := time.Now().Add(-10 * time.Second)
+	late := time.Now().Add(-1 * time.Second)
+	if err := queue.Insert(ctx, pingArgs{ID: 1}, &InsertOpts{ScheduledAt: early}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Insert(ctx, hiArgs{ID: 2}, &InsertOpts{ScheduledAt: late}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := queue.take(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].kind != (hiArgs{}).Kind() {
+		t.Fatalf("first claimed row = %+v, want kind %q", rows, (hiArgs{}).Kind())
+	}
+}
+
+func TestNextRetryForErrorSelectsFastVsDefaultBackoff(t *testing.T) {
+	queue, _ := newQueue(t, nil)
+	ctx := context.Background()
+	errFast := errors.New("busy")
+	errSlow := errors.New("db down")
+	var attempts atomic.Int32
+	AddWorker[hiArgs](queue, fnWorker[hiArgs]{
+		work: func(_ context.Context, job *Job[hiArgs]) error {
+			attempts.Add(1)
+			if job.Args.ID == 1 {
+				return errFast
+			}
+			return errSlow
+		},
+		retryFunc: func(_ *Job[hiArgs], err error) time.Time {
+			if errors.Is(err, errFast) {
+				return time.Now().Add(2 * time.Second)
+			}
+			return time.Time{}
+		},
+	})
+	if err := queue.Insert(ctx, hiArgs{ID: 1}, &InsertOpts{MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Insert(ctx, hiArgs{ID: 2}, &InsertOpts{MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := queue.take(ctx, 2)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("take = %d, %v", len(rows), err)
+	}
+	for _, r := range rows {
+		queue.run(ctx, r)
+	}
+	var fastDelay, slowDelay float64
+	if err := testPool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM (run_at - now())) FROM jobs WHERE args->>'id' = '1'`).Scan(&fastDelay); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM (run_at - now())) FROM jobs WHERE args->>'id' = '2'`).Scan(&slowDelay); err != nil {
+		t.Fatal(err)
+	}
+	if fastDelay >= 5 || slowDelay < 10 {
+		t.Fatalf("fastDelay=%.2fs slowDelay=%.2fs; want fast < 5s and slow >= 10s", fastDelay, slowDelay)
 	}
 }

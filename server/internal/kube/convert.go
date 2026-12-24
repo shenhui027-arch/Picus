@@ -183,16 +183,6 @@ func nodeItemOf(n *corev1.Node) nodeItem {
 	}
 }
 
-// ownerItem is a cached ReplicaSet: only what links a pod to its Deployment.
-type ownerItem struct {
-	namespace, name string
-	controller      *OwnerRef
-}
-
-func replicaSetItemOf(rs *appsv1.ReplicaSet) ownerItem {
-	return ownerItem{namespace: rs.Namespace, name: rs.Name, controller: controllerOf(rs.OwnerReferences)}
-}
-
 // owners resolves a pod's owning workload: a ReplicaSet owned by a Deployment leads to the
 // Deployment, a Job owned by a CronJob to the CronJob; a ReplicaSet or Job that is not in the maps
 // (not listed, or truncated) is reported as itself.
@@ -452,12 +442,13 @@ func workloadKey(kind, namespace, name string) string { return kind + "/" + name
 // workloadItem is a cached workload: its view (Restarts unset) and what its detail and the
 // ownership links need. controller is set for a Job a CronJob owns.
 type workloadItem struct {
-	view       Workload
-	selector   map[string]string
-	labels     map[string]string
-	strategy   string
-	conditions []Condition
-	controller *OwnerRef
+	view               Workload
+	selector, labels   map[string]string
+	strategy, revision string
+	conditions         []Condition
+	controller         *OwnerRef
+	updatedAt          *time.Time
+	generation         int64
 }
 
 // The workload items. Desired is spec.replicas (default 1) for a Deployment or StatefulSet and
@@ -491,10 +482,11 @@ func deploymentItemOf(d *appsv1.Deployment) workloadItem {
 			Updated: d.Status.UpdatedReplicas, Available: d.Status.AvailableReplicas,
 			Images: imagesOf(d.Spec.Template.Spec.Containers), CreatedAt: d.CreationTimestamp.Time},
 		selector: selectorLabels(d.Spec.Selector), labels: copyLabels(d.Labels), strategy: string(d.Spec.Strategy.Type),
-		conditions: make([]Condition, 0, len(d.Status.Conditions)),
+		conditions: make([]Condition, 0, len(d.Status.Conditions)), revision: deploymentRevision(d.Annotations), generation: d.Generation,
 	}
 	for _, c := range d.Status.Conditions {
 		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+		it.updatedAt = newerTimePtr(newerTimePtr(it.updatedAt, c.LastUpdateTime), c.LastTransitionTime)
 	}
 	return it
 }
@@ -507,10 +499,11 @@ func statefulSetItemOf(s *appsv1.StatefulSet) workloadItem {
 			Updated: s.Status.UpdatedReplicas, Available: s.Status.AvailableReplicas,
 			Images: imagesOf(s.Spec.Template.Spec.Containers), CreatedAt: s.CreationTimestamp.Time},
 		selector: selectorLabels(s.Spec.Selector), labels: copyLabels(s.Labels), strategy: string(s.Spec.UpdateStrategy.Type),
-		conditions: make([]Condition, 0, len(s.Status.Conditions)),
+		conditions: make([]Condition, 0, len(s.Status.Conditions)), revision: statefulSetRevision(s), generation: s.Generation,
 	}
 	for _, c := range s.Status.Conditions {
 		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+		it.updatedAt = newerTimePtr(it.updatedAt, c.LastTransitionTime)
 	}
 	return it
 }
@@ -523,10 +516,11 @@ func daemonSetItemOf(d *appsv1.DaemonSet) workloadItem {
 			Updated: d.Status.UpdatedNumberScheduled, Available: d.Status.NumberAvailable,
 			Images: imagesOf(d.Spec.Template.Spec.Containers), CreatedAt: d.CreationTimestamp.Time},
 		selector: selectorLabels(d.Spec.Selector), labels: copyLabels(d.Labels), strategy: string(d.Spec.UpdateStrategy.Type),
-		conditions: make([]Condition, 0, len(d.Status.Conditions)),
+		conditions: make([]Condition, 0, len(d.Status.Conditions)), revision: daemonSetRevision(d), generation: d.Generation,
 	}
 	for _, c := range d.Status.Conditions {
 		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+		it.updatedAt = newerTimePtr(it.updatedAt, c.LastTransitionTime)
 	}
 	return it
 }

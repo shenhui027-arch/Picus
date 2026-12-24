@@ -59,11 +59,11 @@ Open a published investigation report and choose the 16:9 preview. Check the tit
 
 ## AI assistant
 
-This simulated conversation compares timings before and after the slowdown. Select chart data to include it in a follow-up question, then review and send it yourself.
+The assistant streams interactive declarative panels (GenUI) as it answers: hero summaries with KPIs, semantically colored call topologies, ECharts trends with bidirectional cross-highlighting, `ViewSwitch` / `CompareCard` comparisons, live `WhatIf` sliders, governed `ActionBar` shortcuts, and sandboxed `VisualCanvas` mechanism diagrams—all convertible into structured reports.
 
 ![AI assistant](images/en/assistant.png)
 
-[Download the DeepSeek Flash recording](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) to see how a chart selection leads to a comparison of P99 latency across downstream services. The conversation is in Chinese.
+[Download the DeepSeek Flash recording](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) to see the full workflow across Overview, interactive GenUI panels, live `What-If` simulation, interactive `VisualCanvas` state toggling, structured report export, and Service Topology. The conversation is in Chinese.
 
 ## Knowledge center
 

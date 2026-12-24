@@ -143,7 +143,7 @@ func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
 		return nil, fmt.Errorf("list defaults: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil, PurposeEmbedding: nil, PurposeRerank: nil}
+	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil, PurposeFast: nil, PurposeEmbedding: nil, PurposeRerank: nil}
 	for rows.Next() {
 		var purpose string
 		var id int64
@@ -152,7 +152,21 @@ func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
 		}
 		out[purpose] = &id
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if out[PurposeFast] == nil {
+		if override := s.fastOverride(); override != nil {
+			ok, err := s.isUsableChatModel(ctx, s.pool, *override)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out[PurposeFast] = override
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) createProvider(ctx context.Context, actor string, in providerInput) (int64, error) {
@@ -362,10 +376,15 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var fastPending bool
+	var fastVal *int64
 	for purpose, id := range want {
 		if id == nil {
 			if _, err := tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = $1`, purpose); err != nil {
 				return err
+			}
+			if purpose == PurposeFast {
+				fastPending, fastVal = true, nil
 			}
 			continue
 		}
@@ -382,8 +401,33 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 		if !usable {
 			return errDisabled
 		}
-		if (purpose == PurposeChat || purpose == PurposeInvestigation) && capability != CapabilityChat {
+		if (purpose == PurposeChat || purpose == PurposeInvestigation || purpose == PurposeFast) && capability != CapabilityChat {
 			return errNotChat
+		}
+		if purpose == PurposeFast {
+			if _, err := tx.Exec(ctx, `SAVEPOINT llm_fast_default`); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx,
+				`INSERT INTO llm_defaults (purpose, model_id) VALUES ($1, $2)
+				 ON CONFLICT (purpose) DO UPDATE SET model_id = EXCLUDED.model_id`, purpose, *id)
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+				if _, rbErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT llm_fast_default`); rbErr != nil {
+					return rbErr
+				}
+				v := *id
+				fastPending, fastVal = true, &v
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `RELEASE SAVEPOINT llm_fast_default`); err != nil {
+				return err
+			}
+			fastPending, fastVal = true, nil
+			continue
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO llm_defaults (purpose, model_id) VALUES ($1, $2)
@@ -394,7 +438,13 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 	if err := auth.AuditIn(ctx, tx, actor, "llm.defaults.set", "llm_defaults"); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if fastPending {
+		s.SetFastDefault(fastVal)
+	}
+	return nil
 }
 
 func (s *Service) setEmbedding(ctx context.Context, actor string, in embeddingRequest) error {

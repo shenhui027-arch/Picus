@@ -107,12 +107,38 @@ func QuarantineRestored(ctx context.Context, tx pgx.Tx) (int64, error) {
 	return count, err
 }
 
-var executeOpts = &jobs.InsertOpts{MaxAttempts: 3}
+const (
+	executeJobTimeout = 75 * time.Second
+	targetBusyRetry   = 3 * time.Second
+	recordTimeout     = 10 * time.Second
+)
+
+var errTargetBusy = errors.New("another delivery is running on the target")
+
+var executeOpts = &jobs.InsertOpts{MaxAttempts: 25}
 
 type executeWorker struct{ m *Module }
 
+func (executeWorker) Timeout() time.Duration { return executeJobTimeout }
+
+func (executeWorker) NextRetryForError(_ *jobs.Job[executeArgs], err error) time.Time {
+	if errors.Is(err, errTargetBusy) {
+		return time.Now().Add(targetBusyRetry)
+	}
+	return time.Time{}
+}
+
 func (w executeWorker) Work(ctx context.Context, job *jobs.Job[executeArgs]) error {
-	return w.m.execute(ctx, job.Args.DeliveryID)
+	err := w.m.execute(ctx, job.Args.DeliveryID)
+	if errors.Is(err, errTargetBusy) && job.Attempt >= job.MaxAttempts {
+		// Another delivery is still running on this target; keep the retry scheduled rather than dropping it.
+		opts := *executeOpts
+		opts.ScheduledAt = time.Now().Add(targetBusyRetry)
+		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		defer cancel()
+		return w.m.queue.Insert(retryCtx, job.Args, &opts)
+	}
+	return err
 }
 
 func (m *Module) execute(ctx context.Context, id int64) error {
@@ -126,7 +152,9 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	}
 	lock, _ := m.runMu.LoadOrStore(delivery.TargetID, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
-	mu.Lock()
+	if !mu.TryLock() {
+		return errTargetBusy
+	}
 	defer mu.Unlock()
 
 	auditTarget := fmt.Sprintf("managed_delivery:%d", id)

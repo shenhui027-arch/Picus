@@ -109,10 +109,11 @@ type Module struct {
 	traceJoinsMu sync.Mutex
 	prevJoins    map[int64]traceJoin // immutable after publication by recordPresence
 
-	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
-	// the traces source to tell pods from machines without asking the clusters itself.
+	// pods are the pod names (lower case) of each cluster as the kube source recently read them,
+	// retained briefly after pod recreation so traces reporting a retiring pod still attach to its
+	// owning workload instead of spawning a disconnected host node.
 	podsMu sync.Mutex
-	pods   map[int64]map[string]bool
+	pods   map[int64]map[string]rememberedPod
 
 	mu      sync.Mutex
 	running bool // a discovery round is in progress

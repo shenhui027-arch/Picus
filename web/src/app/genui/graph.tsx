@@ -1,9 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from 'react';
 import { figureTarget } from '../../genui/figureTarget';
+import { useCrossHighlight } from '../../genui/crossHighlight';
 import type { useFigureSelection } from '../../genui/useFigureSelection';
 import { Tooltip } from '../../ui/Tooltip';
-import { estimateTextWidth } from '../../pages/topology/map/visual';
+import { estimateTextWidth, tierTokens, type TierTone } from '../../pages/topology/map/visual';
 import { layoutLayered, type LayeredResult } from '../../pages/topology/map/layoutLayered';
 import { motionMs } from '../../pages/topology/motion';
 import './graph.css';
@@ -24,8 +25,44 @@ export interface GraphNode {
   icon: LucideIcon;
   status?: GraphStatus;
   group?: string;
+  /** Semantic component kind (gateway, service, cache, database, etc.) mapped to tier palette. */
+  kind?: string;
+  /** Explicit semantic tier tone; takes precedence over `kind` when provided. */
+  tier?: TierTone;
   /** The node the picture is about, drawn stronger. */
   focus?: boolean;
+}
+
+/** Maps a diagram/topology node kind to its semantic tier palette token family. */
+export function nodeTierTone(kind?: string): TierTone {
+  switch ((kind ?? '').trim().toLowerCase()) {
+    case 'gateway':
+    case 'client':
+    case 'user':
+    case 'network':
+    case 'access':
+      return 'access';
+    case 'service':
+    case 'function':
+    case 'app':
+    case 'application':
+    case 'workload':
+      return 'app';
+    case 'cache':
+    case 'queue':
+    case 'middleware':
+    case 'mw':
+      return 'mw';
+    case 'database':
+    case 'storage':
+    case 'data':
+      return 'data';
+    case 'host':
+    case 'external':
+    case 'cloud':
+    default:
+      return 'neutral';
+  }
 }
 
 export interface GraphLink {
@@ -64,10 +101,10 @@ const nodeW = 156;
 const nodeH = 46;
 const pad = 8;
 
-// One wave per hop. A wide fan-out should take no longer than a small one.
+// One crisp wave per hop (~110ms) so multi-hop graphs reveal fluidly without dragging.
 function drawDelay(level: number, index: number) {
-  const wave = Math.min(level, 3) * 1.9 + Math.min(index, 6) * 0.12;
-  return { '--draw-delay': `calc(var(--motion-slow) * ${wave})` } as CSSProperties;
+  const delayMs = Math.min(level, 4) * 110 + Math.min(index, 6) * 20;
+  return { '--draw-delay': `${delayMs}ms` } as CSSProperties;
 }
 
 // A separate full-canvas mask for every edge is expensive on a tall graph.
@@ -87,9 +124,9 @@ const statusStroke: Record<GraphStatus, string> = {
 };
 
 const statusDot: Record<GraphStatus, string> = {
-  ok: 'bg-ok',
-  warn: 'bg-warn',
-  bad: 'bg-bad',
+  ok: 'bg-ok ring-2 ring-ok/25',
+  warn: 'bg-warn ring-2 ring-warn/30',
+  bad: 'bg-bad ring-2 ring-bad/30',
   unknown: 'bg-line-strong',
 };
 
@@ -192,6 +229,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
   const marker = useId();
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
+  const { setActiveEntity, matchesEntity } = useCrossHighlight();
   const active = hovered ?? focused;
   const frame = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
@@ -214,7 +252,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
       raf = requestAnimationFrame(() => {
         raf = requestAnimationFrame(() => {
           setDrawing('playing');
-          timer = window.setTimeout(() => setDrawing(undefined), 10 * duration);
+          timer = window.setTimeout(() => setDrawing(undefined), Math.max(1500, 5 * duration));
         });
       });
     }
@@ -346,7 +384,7 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
                 {link.label && caption && (
                   <foreignObject x={caption.x} y={caption.y} width={caption.w} height={caption.h} className="overflow-visible">
                     <div className="flex h-5 items-center justify-center">
-                      <GraphLabel tabIndex={edgeSelection?.enabled ? -1 : 0} text={link.label} className={`max-w-full truncate rounded-full border border-panel-2 bg-panel px-1.5 font-mono text-[11px] leading-4 tabular-nums ${status === 'bad' ? 'text-bad-text' : status === 'warn' ? 'text-warn' : 'text-muted'}`}>
+                      <GraphLabel tabIndex={edgeSelection?.enabled ? -1 : 0} text={link.label} className={`max-w-full truncate rounded-full border border-line bg-panel/95 px-2 font-mono text-[11px] leading-4 tabular-nums shadow-xs ${status === 'bad' ? 'border-bad/35 text-bad-text' : status === 'warn' ? 'border-warn/35 text-warn' : 'text-muted'}`}>
                         {link.label}
                       </GraphLabel>
                     </div>
@@ -359,27 +397,48 @@ export function GraphPicture({ nodes, links, direction = 'LR', tiers, hops, node
             const box = layout.nodes.get(layoutKey(node.key));
             if (!box) return null;
             const status = node.status ?? 'unknown';
+            const tier = node.tier ?? nodeTierTone(node.kind);
+            const palette = tierTokens(tier);
+            const crossMatched = matchesEntity(node.label) || matchesEntity(node.key);
+            const borderColor = node.focus || active === node.key || crossMatched
+              ? 'var(--color-selection-ink)'
+              : status === 'bad' || status === 'warn'
+                ? statusStroke[status]
+                : `color-mix(in srgb, ${palette.line} 72%, var(--color-line))`;
             return (
-              <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h}
+              <foreignObject key={node.key} x={box.x} y={box.y} width={box.w} height={box.h} className="overflow-visible"
                 style={drawing ? drawDelay(levels.get(node.key) ?? 0, node.focus ? 0 : index) : undefined}>
                 <GraphLabel
                   {...(nodeSelection && figureTarget(nodeSelection, index))}
+                  data-tier={tier}
+                  data-cross-highlighted={crossMatched || undefined}
                   text={node.sub ? `${node.label} · ${node.sub}` : node.label}
-                  onPointerEnter={() => setHovered(node.key)}
-                  onPointerLeave={() => setHovered(undefined)}
-                  onFocus={() => setFocused(node.key)}
-                  onBlur={() => setFocused(undefined)}
-                  className={`motion-base flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border bg-panel px-2.5 transition-colors ${node.focus ? 'ring-2 ring-selection-ink/15' : ''}`}
-                  style={{ borderColor: node.focus || active === node.key ? 'var(--color-selection-ink)' : statusStroke[status] }}
+                  onPointerEnter={() => { setHovered(node.key); setActiveEntity(node.label); }}
+                  onPointerLeave={() => { setHovered(undefined); setActiveEntity(null); }}
+                  onFocus={() => { setFocused(node.key); setActiveEntity(node.label); }}
+                  onBlur={() => { setFocused(undefined); setActiveEntity(null); }}
+                  className={`flex h-full focus-visible:-outline-offset-2 items-center gap-2 rounded-[10px] border px-2.5 transition-[border-color,box-shadow,background-color] duration-[var(--motion-state,150ms)] ${node.focus || crossMatched ? 'ring-2 ring-selection-ink/25' : ''}`}
+                  style={{
+                    borderColor,
+                    background: `linear-gradient(135deg, color-mix(in srgb, ${palette.wash} 70%, var(--color-panel)), var(--color-panel) 78%)`,
+                    boxShadow: 'var(--picus-shadow-node)',
+                  }}
                 >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-accent-fg">
+                  <span
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg"
+                    style={{
+                      backgroundColor: palette.soft,
+                      color: palette.fg,
+                      boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${palette.line} 40%, transparent)`,
+                    }}
+                  >
                     <node.icon size={15} aria-hidden />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-xs font-medium leading-4 text-fg">{node.label}</span>
                     {node.sub && <span className="truncate text-[11px] leading-4 text-muted">{node.sub}</span>}
                   </span>
-                  {node.status && <span className={`size-1.5 shrink-0 rounded-full ${statusDot[status]}`} aria-hidden />}
+                  {node.status && <span className={`size-2 shrink-0 rounded-full ${statusDot[status]}`} aria-hidden />}
                 </GraphLabel>
               </foreignObject>
             );

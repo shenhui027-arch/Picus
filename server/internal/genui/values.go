@@ -3,12 +3,51 @@ package genui
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-var uiEscapes = strings.NewReplacer("~0", "", "~1", "")
+var (
+	uiEscapes         = strings.NewReplacer("~0", "", "~1", "")
+	uiWhatIfKey       = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+	uiWhatIfExprChars = regexp.MustCompile(`^[0-9a-zA-Z_+\-*/().,\s]+$`)
+	uiWhatIfIdent     = regexp.MustCompile(`[a-zA-Z_][a-zA-Z0-9_]*`)
+	uiWhatIfFuncs     = map[string]bool{
+		"min": true, "max": true, "clamp": true, "abs": true,
+		"round": true, "floor": true, "ceil": true, "pow": true,
+	}
+	uiCanvasForbidden = []string{
+		"http://", "https://", "//",
+		"<script", "<iframe", "<object", "<embed", "<link", "<meta", "<base",
+		"@import",
+		"fetch(", "xmlhttprequest", "websocket", "eventsource", "navigator.sendbeacon", "import(",
+		"document.cookie", "localstorage", "sessionstorage", "indexeddb",
+		"window.parent", "window.top", "parent.", "top.",
+		"eval(",
+	}
+	uiCanvasForbiddenExact = []string{"Function("}
+	uiCanvasSafeURL        = regexp.MustCompile(`(?i)^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)`)
+	uiIntentTopologyTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`)
+	uiIntentIncidentTarget = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
+)
+
+func hasForbiddenCanvasURL(lower string) bool {
+	for offset := 0; offset < len(lower); {
+		idx := strings.Index(lower[offset:], "url(")
+		if idx < 0 {
+			return false
+		}
+		after := offset + idx + len("url(")
+		loc := uiCanvasSafeURL.FindStringIndex(lower[after:])
+		if loc == nil {
+			return true
+		}
+		offset = after + loc[1]
+	}
+	return false
+}
 
 // Data bindings may be relative to a template row. Renderer-side function
 // calls are not part of show_ui's input or action protocol.
@@ -129,68 +168,7 @@ func (n uiNode) check() error {
 	c := n.props
 	switch n.name {
 	case "Chart":
-		switch c["kind"] {
-		case "line", "area":
-			return n.source("query")
-		case "bar", "stacked_bar", "pie", "donut":
-			if err := n.source("query", "items"); err != nil {
-				return err
-			}
-			pie := c["kind"] == "pie" || c["kind"] == "donut"
-			items, _ := c["items"].([]any)
-			seen := map[[2]string]bool{}
-			positive := false
-			for i, item := range items {
-				row := item.(map[string]any)
-				label := row["label"].(string)
-				series, _ := row["series"].(string)
-				value := row["value"].(float64)
-				if series == "" {
-					series = "value"
-				}
-				if pie {
-					series = ""
-					if value < 0 {
-						return fmt.Errorf("%s.items[%d].value 不能是负数", n.path, i)
-					}
-					positive = positive || value > 0
-				}
-				key := [2]string{strings.TrimSpace(label), strings.TrimSpace(series)}
-				if seen[key] {
-					return fmt.Errorf("%s.items[%d] 分类与系列重复，请区分名称", n.path, i)
-				}
-				seen[key] = true
-			}
-			if pie && len(items) > 0 && !positive {
-				return fmt.Errorf("%s.items 各项均为零，无法计算占比，请换用柱状图", n.path)
-			}
-		case "gauge", "progress":
-			return n.source("query", "value")
-		case "heatmap":
-			if err := n.source("query", "points"); err != nil {
-				return err
-			}
-			points, _ := c["points"].([]any)
-			seen := map[[2]string]bool{}
-			for i, p := range points {
-				row := p.(map[string]any)
-				key := [2]string{fmt.Sprint(row["x"]), fmt.Sprint(row["y"])}
-				if seen[key] {
-					return fmt.Errorf("%s.points[%d] 热力图坐标重复，请先聚合", n.path, i)
-				}
-				seen[key] = true
-				if _, ok := row["value"]; !ok {
-					return fmt.Errorf("%s.points[%d].value 热力图缺少数值", n.path, i)
-				}
-			}
-		case "scatter":
-			return n.source("points")
-		case "sankey":
-			if err := n.source("links"); err != nil {
-				return err
-			}
-			return n.sankey()
-		}
+		return n.checkChart()
 	case "Sparkline":
 		return n.source("query", "values")
 	case "BarList":
@@ -271,6 +249,251 @@ func (n uiNode) check() error {
 	case "DateTimeInput":
 		if c["enableDate"] == false && c["enableTime"] != true {
 			return fmt.Errorf("%s.enableDate 与 enableTime 不能同时关闭", n.path)
+		}
+	case "ViewSwitch":
+		return n.checkViewSwitch()
+	case "CompareCard":
+		if len(c["items"].([]any)) > 20 {
+			return fmt.Errorf("%s.items 最多 20 项", n.path)
+		}
+	case "ActionBar":
+		return n.checkActionBar()
+	case "WhatIf":
+		return n.checkWhatIf()
+	case "VisualCanvas":
+		return n.checkVisualCanvas()
+	}
+	return nil
+}
+
+func (n uiNode) checkChart() error {
+	c := n.props
+	switch c["kind"] {
+	case "line", "area":
+		return n.source("query")
+	case "bar", "stacked_bar", "pie", "donut":
+		if err := n.source("query", "items"); err != nil {
+			return err
+		}
+		pie := c["kind"] == "pie" || c["kind"] == "donut"
+		items, _ := c["items"].([]any)
+		seen := map[[2]string]bool{}
+		positive := false
+		for i, item := range items {
+			row := item.(map[string]any)
+			label := row["label"].(string)
+			series, _ := row["series"].(string)
+			value := row["value"].(float64)
+			if series == "" {
+				series = "value"
+			}
+			if pie {
+				series = ""
+				if value < 0 {
+					return fmt.Errorf("%s.items[%d].value 不能是负数", n.path, i)
+				}
+				positive = positive || value > 0
+			}
+			key := [2]string{strings.TrimSpace(label), strings.TrimSpace(series)}
+			if seen[key] {
+				return fmt.Errorf("%s.items[%d] 分类与系列重复，请区分名称", n.path, i)
+			}
+			seen[key] = true
+		}
+		if pie && len(items) > 0 && !positive {
+			return fmt.Errorf("%s.items 各项均为零，无法计算占比，请换用柱状图", n.path)
+		}
+	case "gauge", "progress":
+		return n.source("query", "value")
+	case "heatmap":
+		if err := n.source("query", "points"); err != nil {
+			return err
+		}
+		points, _ := c["points"].([]any)
+		seen := map[[2]string]bool{}
+		for i, p := range points {
+			row := p.(map[string]any)
+			key := [2]string{fmt.Sprint(row["x"]), fmt.Sprint(row["y"])}
+			if seen[key] {
+				return fmt.Errorf("%s.points[%d] 热力图坐标重复，请先聚合", n.path, i)
+			}
+			seen[key] = true
+			if _, ok := row["value"]; !ok {
+				return fmt.Errorf("%s.points[%d].value 热力图缺少数值", n.path, i)
+			}
+		}
+	case "scatter":
+		return n.source("points")
+	case "sankey":
+		if err := n.source("links"); err != nil {
+			return err
+		}
+		return n.sankey()
+	}
+	return nil
+}
+
+func (n uiNode) checkActionBar() error {
+	items := n.props["items"].([]any)
+	if len(items) > 6 {
+		return fmt.Errorf("%s.items 最多 6 项", n.path)
+	}
+	for i, entry := range items {
+		item := entry.(map[string]any)
+		_, hasAction := item["action"]
+		intent, hasIntent := item["intent"].(string)
+		target, hasTarget := item["target"].(string)
+		if !hasAction && !hasIntent {
+			return fmt.Errorf("%s.items[%d] 必须提供 action 或 intent", n.path, i)
+		}
+		if hasTarget && !hasIntent {
+			return fmt.Errorf("%s.items[%d].target 仅适用于 intent", n.path, i)
+		}
+		if !hasIntent {
+			continue
+		}
+		switch intent {
+		case "topology_focus":
+			if !hasTarget || !uiIntentTopologyTarget.MatchString(target) || strings.Contains(target, "..") {
+				return fmt.Errorf("%s.items[%d].target 必须是合法的服务或节点名称", n.path, i)
+			}
+		case "open_incident":
+			if !hasTarget || !uiIntentIncidentTarget.MatchString(target) {
+				return fmt.Errorf("%s.items[%d].target 必须是正整数事件编号", n.path, i)
+			}
+		case "open_approvals", "open_silences", "open_workflows":
+			if hasTarget {
+				return fmt.Errorf("%s.items[%d].target 不适用于此 intent", n.path, i)
+			}
+		}
+	}
+	return nil
+}
+
+func (n uiNode) checkViewSwitch() error {
+	c := n.props
+	opts := c["options"].([]any)
+	if len(opts) > 8 {
+		return fmt.Errorf("%s.options 最多 8 个选项", n.path)
+	}
+	values := map[string]bool{}
+	for i, entry := range opts {
+		val := entry.(map[string]any)["value"].(string)
+		if values[val] {
+			return fmt.Errorf("%s.options[%d].value 选项值重复", n.path, i)
+		}
+		values[val] = true
+	}
+	if def, ok := c["defaultValue"].(string); ok && !values[def] {
+		return fmt.Errorf("%s.defaultValue 必须是 options 中存在的 value", n.path)
+	}
+	return nil
+}
+
+func (n uiNode) checkWhatIf() error {
+	c := n.props
+	controls := c["controls"].([]any)
+	if len(controls) > 6 {
+		return fmt.Errorf("%s.controls 最多 6 项", n.path)
+	}
+	keys := map[string]bool{}
+	for i, entry := range controls {
+		ctrl := entry.(map[string]any)
+		key := ctrl["key"].(string)
+		if !uiWhatIfKey.MatchString(key) {
+			return fmt.Errorf("%s.controls[%d].key 必须为合法标识符（1–32 字符）", n.path, i)
+		}
+		if keys[key] {
+			return fmt.Errorf("%s.controls[%d].key 变量名重复", n.path, i)
+		}
+		keys[key] = true
+		minVal := ctrl["min"].(float64)
+		maxVal := ctrl["max"].(float64)
+		val := ctrl["value"].(float64)
+		if maxVal <= minVal {
+			return fmt.Errorf("%s.controls[%d].max 必须大于 min", n.path, i)
+		}
+		if val < minVal || val > maxVal {
+			return fmt.Errorf("%s.controls[%d].value 超出 min 和 max 的范围", n.path, i)
+		}
+	}
+	metrics := c["metrics"].([]any)
+	if len(metrics) > 6 {
+		return fmt.Errorf("%s.metrics 最多 6 项", n.path)
+	}
+	for i, entry := range metrics {
+		expr := entry.(map[string]any)["expr"].(string)
+		if err := checkWhatIfExpr(fmt.Sprintf("%s.metrics[%d].expr", n.path, i), expr, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkWhatIfExpr(path, expr string, keys map[string]bool) error {
+	if len(expr) > 256 {
+		return fmt.Errorf("%s 长度不能超过 256 字节", path)
+	}
+	if !uiWhatIfExprChars.MatchString(expr) {
+		return fmt.Errorf("%s 包含不支持的字符", path)
+	}
+	depth := 0
+	for _, ch := range expr {
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("%s 括号不匹配", path)
+			}
+		}
+	}
+	if depth != 0 {
+		return fmt.Errorf("%s 括号不匹配", path)
+	}
+	for _, ident := range uiWhatIfIdent.FindAllString(expr, -1) {
+		if !keys[ident] && !uiWhatIfFuncs[ident] {
+			return fmt.Errorf("%s 包含未声明的变量或函数 %q", path, ident)
+		}
+	}
+	return nil
+}
+
+func (n uiNode) checkVisualCanvas() error {
+	c := n.props
+	if h, ok := c["height"].(float64); ok && h < 120 {
+		return fmt.Errorf("%s.height 只能是 120–640 的整数", n.path)
+	}
+	limits := []struct {
+		key string
+		max int
+	}{
+		{"html", 12000},
+		{"css", 6000},
+		{"script", 6000},
+	}
+	for _, field := range limits {
+		raw, ok := c[field.key].(string)
+		if !ok {
+			continue
+		}
+		if len(raw) > field.max {
+			return fmt.Errorf("%s.%s 长度超过上限 %d 字节", n.path, field.key, field.max)
+		}
+		lower := strings.ToLower(raw)
+		for _, bad := range uiCanvasForbidden {
+			if strings.Contains(lower, bad) {
+				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
+			}
+		}
+		if hasForbiddenCanvasURL(lower) {
+			return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, "url(")
+		}
+		for _, bad := range uiCanvasForbiddenExact {
+			if strings.Contains(raw, bad) {
+				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
+			}
 		}
 	}
 	return nil

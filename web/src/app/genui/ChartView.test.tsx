@@ -9,6 +9,8 @@ import { ChartView } from './ChartView';
 import { sampleRange, sampleTimes, selectedSpans } from '../../ui/chart/sampleRange';
 import { SourceContext, useSource } from '../../genui/source';
 import { BarList, Sparkline } from '../../genui/figures';
+import { buildLineOrAreaOption } from '../../ui/chart/buildLineOption';
+import { reportChartTheme } from '../../ui/chart/reportChartTheme';
 
 it('selects only observed timestamps from the original component, including reverse drags', () => {
   const times = sampleTimes({
@@ -173,4 +175,42 @@ it('isolates a failed, renamed chart instead of selecting or displaying a confli
   expect(html).toContain('unit_conflict');
   expect(html).not.toContain('stale');
   expect(html).toContain('healthy');
+});
+
+it('applies a delicate vertical gradient wash to interactive single/dual line charts without altering static exports', () => {
+  const start = 1763956800000;
+  const data = {
+    kind: 'line' as const,
+    unit: 'ms',
+    series: [{
+      label: 'p99',
+      points: [
+        [start, 20],
+        [start + 60_000, 25],
+        [start + 120_000, 90],
+        [start + 180_000, 22],
+      ] as [number, number][],
+    }],
+  };
+  const opts = { compact: true, resolveSliceLabel: () => '' };
+  const interactive = buildLineOrAreaOption(data, false, reportChartTheme('screen-dark'), opts);
+  const s0 = (interactive?.option.series as Record<string, unknown>[])[0];
+  expect(s0.areaStyle).toMatchObject({
+    color: {
+      type: 'linear',
+      x: 0,
+      y: 0,
+      x2: 0,
+      y2: 1,
+      colorStops: [
+        { offset: 0, color: expect.stringContaining('0.18') },
+        { offset: 1, color: expect.stringContaining('0)') },
+      ],
+    },
+  });
+  expect(s0.markPoint).toMatchObject({ symbolSize: 7, itemStyle: { borderWidth: 2 } });
+
+  const staticExport = buildLineOrAreaOption(data, false, reportChartTheme('print-a4'), { ...opts, mode: 'print-a4' });
+  const staticSeries = (staticExport?.option.series as Record<string, unknown>[])[0];
+  expect(staticSeries.areaStyle).toBeUndefined();
 });

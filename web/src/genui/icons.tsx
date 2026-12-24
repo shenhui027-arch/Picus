@@ -1,8 +1,10 @@
 import {
-  ArrowLeft, ArrowRight, Bell, BellOff, Calendar, CalendarDays, Camera, Check, CircleAlert, CircleHelp, CircleUser, CreditCard, Download, Ellipsis,
-  EllipsisVertical, Eye, EyeOff, FastForward, Folder, Heart, HeartOff, House, Image, Info, Lock, LockOpen, Mail, MapPin, Menu, Paperclip, Pause,
-  Pencil, Phone, Play, Plus, Printer, RefreshCw, Rewind, Search, Send, Settings, Share2, ShoppingCart, SkipBack, SkipForward, Smartphone, Square,
-  Star, StarHalf, StarOff, Trash2, TriangleAlert, Upload, User, Volume, Volume1, Volume2, VolumeOff, X, type LucideIcon,
+  Activity, ArrowLeft, ArrowRight, BarChart3, Bell, BellOff, Bug, Calendar, CalendarDays, Camera, Check, CircleAlert, CircleHelp, CircleUser,
+  Clock, Cpu, CreditCard, Database, Download, Ellipsis, EllipsisVertical, Eye, EyeOff, FastForward, FileText, Folder, Gauge, GitBranch, Heart,
+  HeartOff, House, Image, Info, Layers, Lock, LockOpen, Mail, MapPin, Menu, Network, Paperclip, Pause, Pencil, Phone, Play, Plus, Printer,
+  RefreshCw, Rewind, Search, Send, Server, Settings, Share2, ShieldCheck, ShoppingCart, SkipBack, SkipForward, SlidersHorizontal, Smartphone,
+  Sparkles, Square, Star, StarHalf, StarOff, Terminal, Trash2, TriangleAlert, Upload, User, Volume, Volume1, Volume2, VolumeOff, Wrench, X,
+  Zap, type LucideIcon,
 } from 'lucide-react';
 
 /**
@@ -19,6 +21,11 @@ export const icons: Record<string, LucideIcon> = {
   shoppingCart: ShoppingCart, skipNext: SkipForward, skipPrevious: SkipBack, star: Star, starHalf: StarHalf, starOff: StarOff, stop: Square,
   upload: Upload, visibility: Eye, visibilityOff: EyeOff, volumeDown: Volume1, volumeMute: Volume, volumeOff: VolumeOff, volumeUp: Volume2,
   warning: TriangleAlert,
+  // Operations & intelligent UI glyphs (camelCase + kebab-case aliases)
+  activity: Activity, barChart: BarChart3, 'bar-chart': BarChart3, bug: Bug, clock: Clock, cpu: Cpu, database: Database,
+  fileText: FileText, 'file-text': FileText, gauge: Gauge, gitBranch: GitBranch, 'git-branch': GitBranch, layers: Layers,
+  network: Network, server: Server, shieldCheck: ShieldCheck, 'shield-check': ShieldCheck, sliders: SlidersHorizontal,
+  sparkles: Sparkles, terminal: Terminal, wrench: Wrench, zap: Zap,
 };
 
 const toneClass: Record<string, string> = {
