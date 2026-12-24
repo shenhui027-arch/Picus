@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"picus/internal/llm"
@@ -56,6 +57,21 @@ func DefinitionHash(req Request, instructions string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
 
+// RoleResidentTools returns the names of tools resident for role, in registration order,
+// or nil when role is empty or no tool declares it.
+func RoleResidentTools(tools []Tool, role string) []string {
+	if role == "" {
+		return nil
+	}
+	var names []string
+	for _, tool := range tools {
+		if tool.ResidentFor(role) {
+			names = append(names, tool.Name)
+		}
+	}
+	return names
+}
+
 // coordinator sets up the tools of the run and returns the coordinator's loop without messages:
 // its tools (those to be loaded on demand among them), the specialists it may ask, and its system
 // prompt. The tools of the run are fixed here, against the role the run acts for. Nothing in the
@@ -90,11 +106,29 @@ func (r *run) coordinator() *loop {
 		// tool is in full from the start.
 		role, resident = "", nil
 	case llm.StableTools(r.req.Model) && resident == nil:
-		// A service that caches the prefix reads it afresh when the tools change: loading is worth it
-		// only against a set fixed for the run, so without one every tool is in full.
-		role = ""
+		// A service that caches the prefix reads it afresh when the tools change: when the role has
+		// declared resident tools, pin that compact set for the run; otherwise keep every tool in full.
+		if roleResident := RoleResidentTools(tools, role); len(roleResident) > 0 {
+			resident = roleResident
+		} else {
+			role = ""
+		}
 	}
 	loadable := r.declare(l, role, resident, r.req.Loaded)
+	if len(l.declared) > 0 {
+		var fixed, loaded, waiting []string
+		for _, name := range l.tools {
+			switch {
+			case !l.declared[name]:
+				fixed = append(fixed, name)
+			case l.loaded[name]:
+				loaded = append(loaded, name)
+			default:
+				waiting = append(waiting, name)
+			}
+		}
+		l.tools = slices.Concat(fixed, loaded, waiting)
+	}
 	l.system = joinPrompt(promptRules, promptCoordinator, delegation, finalPrompt, loadable, r.req.Instructions)
 	return l
 }

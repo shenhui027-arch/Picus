@@ -15,7 +15,7 @@ func DefaultLimits(kind string) Limits {
 	if kind == KindWorkflow {
 		return Limits{
 			MaxDuration:        15 * time.Minute,
-			MaxResultBytes:     12 << 10,
+			MaxResultBytes:     16 << 10,
 			ToolTimeout:        toolTimeout,
 			MaxFinalRejections: DefaultFinalRejections,
 		}
@@ -32,7 +32,7 @@ func DefaultLimits(kind string) Limits {
 	}
 	return Limits{
 		MaxDuration:        5 * time.Minute,
-		MaxResultBytes:     12 << 10,
+		MaxResultBytes:     16 << 10,
 		ToolTimeout:        toolTimeout,
 		MaxFinalRejections: DefaultFinalRejections,
 	}

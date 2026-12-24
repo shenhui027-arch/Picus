@@ -167,7 +167,7 @@ func TestPrefetchSharesLoadedSkillState(t *testing.T) {
 	m := &Module{}
 	tools, _ := skillTools(t.Context(), c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 		return loadSkill(ctx, c, nil, nil, raw, false, true, nil, m.rememberLoaded)
-	})
+	}, nil)
 	// Stand in for the database-backed runner to check the state it receives from the engine.
 	tools = append(tools, runSkillToolDefinition(nil, func(ctx context.Context, _ auth.User, _ json.RawMessage) (agent.ToolResult, error) {
 		id, _ := agent.RunID(ctx)

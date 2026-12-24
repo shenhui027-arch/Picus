@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,9 +20,13 @@ import (
 )
 
 const (
-	LoadToolName   = "load_skill"
-	maxListed      = 40 // skills named in the system prompt
-	maxSuggestions = 8  // names offered when a skill is not found
+	LoadToolName        = "load_skill"
+	SearchToolName      = "search_skills"
+	maxListed           = 80 // skills named in the system prompt
+	maxSuggestions      = 8  // names offered when a skill is not found
+	compactOpsThreshold = 6  // catalog ops beyond this render as a compact name list after the body
+	defaultSearchLimit  = 15
+	maxSearchLimit      = 50
 )
 
 type catalogSnapshotKey struct{}
@@ -35,16 +40,30 @@ const loadSkillSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "name": {"type": "string", "description": "技能名称，照系统提示词里「可用技能」清单里的写法。"},
-    "file": {"type": "string", "description": "技能附带文件的相对路径，照加载技能时返回的「附带文件」清单里的写法；给了它就只返回这个文件的内容。"}
+    "name": {"type": "string", "description": "技能名称，照系统提示词里「可用技能」清单或 search_skills 返回的写法。"},
+    "file": {"type": "string", "description": "技能附带文件的相对路径，照加载技能时返回的「附带文件」清单里的写法；给了它就只返回这个文件的内容。"},
+    "ops_detail": {"type": "boolean", "description": "为 true 时只返回本技能自带只读工具的完整说明和参数定义，不重复技能正文。"},
+    "op": {"type": "string", "description": "可选，按操作名或关键字筛选本技能自带工具的完整说明和参数定义（不重复正文）。"}
   },
   "required": ["name"]
 }`
 
-const loadSkillDescription = "加载一个技能的全文。技能是针对一类问题写好的排查方法（适用场景、步骤、判断依据、后续建议），清单在系统提示词的「可用技能」里。" +
+const loadSkillDescription = "加载一个技能的全文。技能是针对一类问题写好的排查方法（适用场景、步骤、判断依据、后续建议），清单在系统提示词的「可用技能」里，也可用 search_skills 检索全部已启用技能。" +
 	"何时用：觉得某个技能和当前问题相关时，先加载它，再参考里面的只读步骤。" +
-	"参数：name 是清单里的技能名称。返回技能的说明、建议使用的工具和正文；技能自带的只读工具列在返回里，用 run_skill_tool 调用；其余步骤用你已有的工具。" +
+	"参数：name 是清单里的技能名称。返回技能说明、正文和自带只读工具摘要（用 run_skill_tool 调用）；需要查看某项自带工具的完整参数定义时，传 op 或 ops_detail=true。" +
 	"要阅读附带文件，把清单里的相对路径作为 file 参数传入。"
+
+const searchSkillsSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "query": {"type": "string", "description": "关键字，按技能名、标题、分类、说明和适用组件匹配；留空则按分类或名称列出已启用技能。"},
+    "category": {"type": "string", "description": "可选，只看这个分类下的技能（如 数据库、中间件、可观测性、容器）。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "最多返回多少条，默认 15。"}
+  }
+}`
+
+const searchSkillsDescription = "按关键字或分类搜索全部已启用的技能（包括系统提示里未展开的技能），返回匹配的技能名称、分类和简述；找到后用 load_skill 加载正文。"
 
 // Static loads skills once as a tool source with every skill enabled and no database.
 func Static(dirs ...Dir) (agent.Source, error) {
@@ -62,9 +81,14 @@ func Static(dirs ...Dir) (agent.Source, error) {
 }
 
 func (c catalog) Tools(ctx context.Context) ([]agent.Tool, string, error) {
-	tools, note := skillTools(ctx, c, nil, func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-		return loadSkill(ctx, c, nil, nil, raw, true, true, nil, nil)
-	})
+	tools, note := skillTools(ctx, c, nil,
+		func(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+			return loadSkill(ctx, c, nil, nil, raw, true, true, nil, nil)
+		},
+		func(_ context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+			return searchSkills(c, nil, raw)
+		},
+	)
 	// Without devices nothing can run: the definition is there so that a replayed recording of a
 	// call is answered under the tool's real description, and any other call is told why not.
 	if len(tools) != 0 && slices.ContainsFunc(slices.Collect(maps.Values(c.skills)), func(e entry) bool { return len(e.Tools) != 0 || len(catalogTools(e, true)) != 0 }) {
@@ -82,7 +106,7 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("list enabled skills: %w", err)
 	}
-	tools, note := skillTools(ctx, c, states, m.runLoadSkill)
+	tools, note := skillTools(ctx, c, states, m.runLoadSkill, m.runSearchSkills)
 	if len(tools) == 0 || !m.toolsEnabled || m.hosts == nil {
 		return tools, note, nil
 	}
@@ -109,7 +133,9 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	return tools, note, nil
 }
 
-func skillTools(ctx context.Context, c catalog, states map[string]state, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) ([]agent.Tool, string) {
+func skillTools(ctx context.Context, c catalog, states map[string]state,
+	runLoad func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error),
+	runSearch func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) ([]agent.Tool, string) {
 	names := enabledNames(c, states)
 	if len(names) == 0 {
 		return nil, ""
@@ -121,21 +147,35 @@ func skillTools(ctx context.Context, c catalog, states map[string]state, run fun
 		}
 		visit(available)
 	}
-	tool := agent.Tool{
+	resident := []string{agent.RoleAssistant, agent.RoleInvestigation}
+	load := agent.Tool{
 		Name:        LoadToolName,
 		Category:    "技能",
 		Tags:        []string{"排查手册", "技能正文", "skill", "runbook"},
 		Description: loadSkillDescription,
 		Brief:       "按名称加载系统提示里列出的技能，返回它的步骤正文。",
-		Resident:    []string{agent.RoleAssistant, agent.RoleInvestigation},
+		Resident:    resident,
 		Schema:      json.RawMessage(loadSkillSchema),
 		MinRole:     "viewer",
 		Source:      "skill",
 		ReadOnly:    true,
 		TurnState:   agent.TurnStateSets,
-		Run:         run,
+		Run:         runLoad,
 	}
-	return []agent.Tool{tool}, catalogNote(c, names)
+	search := agent.Tool{
+		Name:        SearchToolName,
+		Category:    "技能",
+		Tags:        []string{"搜索技能", "排查手册", "skill", "search"},
+		Description: searchSkillsDescription,
+		Brief:       "按关键字或分类搜索全部已启用技能，找到后用 load_skill 加载。",
+		Resident:    resident,
+		Schema:      json.RawMessage(searchSkillsSchema),
+		MinRole:     "viewer",
+		Source:      "skill",
+		ReadOnly:    true,
+		Run:         runSearch,
+	}
+	return []agent.Tool{load, search}, catalogNote(c, names)
 }
 
 func catalogNote(c catalog, names []string) string {
@@ -145,7 +185,7 @@ func catalogNote(c catalog, names []string) string {
 		fmt.Fprintf(&note, "\n- %s：%s", name, oneLine(c.skills[name].Meta.Description))
 	}
 	if overflow := len(names) - maxListed; overflow > 0 {
-		fmt.Fprintf(&note, "\n（还有 %d 个技能没有列出，可以按名称用 load_skill 加载）", overflow)
+		fmt.Fprintf(&note, "\n（还有 %d 个已启用技能未展开，可用 search_skills 按关键字搜索全部技能，或按名称用 load_skill 加载）", overflow)
 	}
 	return note.String()
 }
@@ -183,6 +223,128 @@ func findSkill(c catalog, folded string) (entry, bool) {
 	return entry{}, false
 }
 
+func (m *Module) runSearchSkills(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	states, err := m.states(ctx)
+	if err != nil {
+		return agent.ToolResult{}, fmt.Errorf("search enabled skills: %w", err)
+	}
+	return searchSkills(m.snapshot(), states, raw)
+}
+
+func searchSkills(c catalog, states map[string]state, raw json.RawMessage) (agent.ToolResult, error) {
+	var args struct {
+		Query    string `json:"query"`
+		Category string `json:"category"`
+		Limit    int    `json:"limit"`
+	}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return agent.ToolResult{}, &agent.UserError{Message: "参数不对：query、category 应为字符串，limit 应为正整数。"}
+		}
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	limit = min(limit, maxSearchLimit)
+	query := strings.TrimSpace(args.Query)
+	category := strings.TrimSpace(args.Category)
+	terms := strings.Fields(strings.ToLower(query))
+
+	type scored struct {
+		name  string
+		entry entry
+		score int
+	}
+	names := enabledNames(c, states)
+	var hits []scored
+	for _, name := range names {
+		e := c.skills[name]
+		if category != "" && !strings.EqualFold(strings.TrimSpace(e.Meta.Category()), category) {
+			continue
+		}
+		if len(terms) == 0 {
+			hits = append(hits, scored{name: name, entry: e, score: 1})
+			continue
+		}
+		if score := scoreSkillMatch(e, terms); score > 0 {
+			hits = append(hits, scored{name: name, entry: e, score: score})
+		}
+	}
+	slices.SortFunc(hits, func(a, b scored) int {
+		if d := cmp.Compare(b.score, a.score); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	if len(hits) == 0 {
+		var categories []string
+		for _, name := range names {
+			if cat := strings.TrimSpace(c.skills[name].Meta.Category()); cat != "" && !slices.Contains(categories, cat) {
+				categories = append(categories, cat)
+			}
+		}
+		slices.Sort(categories)
+		msg := fmt.Sprintf("没有匹配到已启用技能（当前共 %d 个已启用技能）。", len(names))
+		if len(categories) > 0 {
+			msg += "可用分类：" + strings.Join(categories, "、") + "。"
+		}
+		return agent.ToolResult{Content: msg, Summary: "搜索技能：无命中"}, nil
+	}
+	shown := hits[:min(len(hits), limit)]
+	var out strings.Builder
+	fmt.Fprintf(&out, "命中 %d 个已启用技能（共 %d 个，展示前 %d 个；需要时用 load_skill 加载正文）：", len(hits), len(names), len(shown))
+	for _, h := range shown {
+		meta := h.entry.Meta
+		cat := strings.TrimSpace(meta.Category())
+		if cat != "" {
+			fmt.Fprintf(&out, "\n- %s（%s）：%s", h.name, cat, oneLine(meta.Description))
+		} else {
+			fmt.Fprintf(&out, "\n- %s：%s", h.name, oneLine(meta.Description))
+		}
+	}
+	return agent.ToolResult{Content: out.String(), Summary: fmt.Sprintf("搜索技能：命中 %d 个", len(hits))}, nil
+}
+
+func scoreSkillMatch(e entry, terms []string) int {
+	name := strings.ToLower(e.Meta.Name)
+	var titleParts []string
+	for _, t := range e.Meta.titles() {
+		titleParts = append(titleParts, strings.ToLower(t))
+	}
+	titles := strings.Join(titleParts, " ")
+	cat := strings.ToLower(e.Meta.Category())
+	compat := strings.ToLower(e.Meta.Compatibility)
+	desc := strings.ToLower(strings.Join([]string{
+		e.Meta.Description,
+		e.Meta.Metadata["description.en"],
+		e.Meta.Metadata["description.zh-TW"],
+		e.Meta.Metadata["picus-alerts"],
+		e.Meta.Metadata[metaTools],
+	}, " "))
+	total := 0
+	for _, term := range terms {
+		termScore := 0
+		switch {
+		case name == term:
+			termScore = 100
+		case strings.Contains(name, term):
+			termScore = 40
+		case strings.Contains(titles, term):
+			termScore = 30
+		case strings.Contains(compat, term) || strings.Contains(cat, term):
+			termScore = 20
+		case strings.Contains(desc, term):
+			termScore = 10
+		}
+		if termScore == 0 {
+			return 0
+		}
+		total += termScore
+	}
+	return total
+}
+
 func (m *Module) runLoadSkill(ctx context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
@@ -200,8 +362,10 @@ func (m *Module) runLoadSkill(ctx context.Context, _ auth.User, raw json.RawMess
 
 func loadSkill(ctx context.Context, c catalog, states map[string]state, readToolStates func(context.Context) (map[string]toolState, error), raw json.RawMessage, showTools, diagnostics bool, inventory deviceInventory, count func(context.Context, string)) (agent.ToolResult, error) {
 	var args struct {
-		Name string  `json:"name"`
-		File *string `json:"file"`
+		Name      string  `json:"name"`
+		File      *string `json:"file"`
+		OpsDetail bool    `json:"ops_detail"`
+		Op        string  `json:"op"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Name) == "" {
 		return agent.ToolResult{}, &agent.UserError{Message: "参数不对：需要 name，也就是技能的名称。"}
@@ -232,11 +396,14 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, readTool
 			}
 		}
 	}
-	if count != nil {
-		count(ctx, name)
-	}
 	if showTools {
 		enabledTools = append(enabledTools, catalogTools(e, diagnostics)...)
+	}
+	if args.OpsDetail || strings.TrimSpace(args.Op) != "" {
+		return renderOpsDetail(name, enabledTools, strings.TrimSpace(args.Op)), nil
+	}
+	if count != nil {
+		count(ctx, name)
 	}
 	content := renderForModel(e, enabledTools)
 	compatible, _ := ParseCompatibility(e.Meta.Compatibility)
@@ -244,6 +411,44 @@ func loadSkill(ctx context.Context, c catalog, states map[string]state, readTool
 		content += "\n\n" + strings.Join(notices, "\n")
 	}
 	return agent.ToolResult{Content: content, Summary: "加载技能：" + name}, nil
+}
+
+func renderOpsDetail(skillName string, tools []declaredTool, filter string) agent.ToolResult {
+	if len(tools) == 0 {
+		return agent.ToolResult{Content: fmt.Sprintf("技能「%s」没有可用的自带只读工具。", skillName), Summary: "查看技能工具：" + skillName}
+	}
+	needle := strings.ToLower(filter)
+	var matched []declaredTool
+	for _, t := range tools {
+		if needle == "" || strings.Contains(strings.ToLower(t.nameForCall()), needle) ||
+			strings.Contains(strings.ToLower(t.Title), needle) || strings.Contains(strings.ToLower(t.Description), needle) {
+			matched = append(matched, t)
+		}
+	}
+	if len(matched) == 0 {
+		names := make([]string, 0, len(tools))
+		for _, t := range tools {
+			names = append(names, t.nameForCall())
+		}
+		return agent.ToolResult{
+			Content: fmt.Sprintf("技能「%s」没有匹配「%s」的自带工具。可用操作：%s。", skillName, filter, strings.Join(names, "、")),
+			Summary: "查看技能工具：无匹配",
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "技能：%s 自带工具详情（共 %d/%d 个；用 run_skill_tool 调用，skill 填本技能名）：\n", skillName, len(matched), len(tools))
+	for _, t := range matched {
+		writeDetailedTool(&out, t)
+	}
+	return agent.ToolResult{Content: strings.TrimRight(out.String(), "\n"), Summary: fmt.Sprintf("查看技能工具：%s（%d 个）", skillName, len(matched))}
+}
+
+func writeDetailedTool(out *strings.Builder, t declaredTool) {
+	label := t.nameForCall()
+	if t.Op != nil && t.Title != "" {
+		label += "（" + oneLine(t.Title) + "）"
+	}
+	fmt.Fprintf(out, "- %s：%s\n  %s\n", label, oneLine(t.Description), toolParamLine(t.Params))
 }
 
 func readSkillFile(e entry, file string) (agent.ToolResult, error) {
@@ -299,22 +504,42 @@ func renderSkillForModel(e entry, options skillRenderOptions) string {
 	if len(e.Files) > 0 {
 		fmt.Fprintf(&out, "附带文件：%s（%s）\n", strings.Join(e.Files, "、"), options.attachmentHint)
 	}
-	if tools := options.ownTools; len(tools) > 0 {
-		out.WriteString("自带工具（只读，在目标主机上执行；用 run_skill_tool 调用，skill 填本技能名）：\n")
-		for _, t := range tools {
-			label := t.nameForCall()
-			if t.Op != nil && t.Title != "" {
-				label += "（" + oneLine(t.Title) + "）"
-			}
-			fmt.Fprintf(&out, "- %s：%s\n  %s\n", label, oneLine(t.Description), toolParamLine(t.Params))
-		}
-	}
 	if options.downgrade != "" {
 		out.WriteString(options.downgrade + "\n")
 	}
 	out.WriteString("\n")
 	out.WriteString(e.Body)
-	return out.String()
+	if tools := options.ownTools; len(tools) > 0 {
+		out.WriteString("\n\n自带工具（只读，在目标主机上执行；用 run_skill_tool 调用，skill 填本技能名）：\n")
+		var custom, ops []declaredTool
+		for _, t := range tools {
+			if t.Op == nil && t.Diagnostic == nil {
+				custom = append(custom, t)
+			} else {
+				ops = append(ops, t)
+			}
+		}
+		for _, t := range custom {
+			writeDetailedTool(&out, t)
+		}
+		if len(ops) <= compactOpsThreshold {
+			for _, t := range ops {
+				writeDetailedTool(&out, t)
+			}
+		} else {
+			labels := make([]string, 0, len(ops))
+			for _, t := range ops {
+				label := t.nameForCall()
+				if t.Title != "" {
+					label += "（" + oneLine(t.Title) + "）"
+				}
+				labels = append(labels, label)
+			}
+			fmt.Fprintf(&out, "- 内置操作（%d 个）：%s\n", len(ops), strings.Join(labels, "、"))
+			fmt.Fprintf(&out, "（查看具体操作的参数与说明：调用 load_skill 并传 name=%q 和 op=\"操作名\"，或 ops_detail=true）", name)
+		}
+	}
+	return strings.TrimRight(out.String(), "\n")
 }
 
 func toolParamLine(params []skilltool.Param) string {

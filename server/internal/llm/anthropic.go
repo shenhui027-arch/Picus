@@ -57,6 +57,11 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 		}
 	}
 
+	params := c.buildParams(req, effort, value, limit, budget)
+	return c.stream(ctx, params, req, onText)
+}
+
+func (c *anthropicClient) buildParams(req Request, effort catalog.Level, value string, limit, budget int) anthropic.MessageNewParams {
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: int64(limit),
@@ -76,6 +81,7 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 		}
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &tool})
 	}
+	applyAnthropicCacheControl(&params)
 	if toolChoice(req) == ToolChoiceNone {
 		params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
 	}
@@ -91,7 +97,33 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 			"output_config": map[string]any{"effort": value},
 		})
 	}
-	return c.stream(ctx, params, req, onText)
+	return params
+}
+
+// applyAnthropicCacheControl attaches ephemeral prompt-cache breakpoints to the static prefix
+// (last system block and last tool definition) and to the last content block of the penultimate
+// user/tool-result message so multi-turn conversations reuse Anthropic's prompt cache.
+func applyAnthropicCacheControl(params *anthropic.MessageNewParams) {
+	ephemeral := anthropic.NewCacheControlEphemeralParam()
+	if n := len(params.System); n > 0 {
+		params.System[n-1].CacheControl = ephemeral
+	}
+	if n := len(params.Tools); n > 0 && params.Tools[n-1].OfTool != nil {
+		params.Tools[n-1].OfTool.CacheControl = ephemeral
+	}
+	lastUser, prevUser := -1, -1
+	for i := range params.Messages {
+		if params.Messages[i].Role == anthropic.MessageParamRoleUser && len(params.Messages[i].Content) > 0 {
+			prevUser = lastUser
+			lastUser = i
+		}
+	}
+	if prevUser >= 0 {
+		blocks := params.Messages[prevUser].Content
+		if cc := blocks[len(blocks)-1].GetCacheControl(); cc != nil {
+			*cc = ephemeral
+		}
+	}
 }
 
 // thinkingBudget is the budget a budget-style request thinks with under a cap of maxTokens. The API
