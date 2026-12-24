@@ -5,8 +5,9 @@ import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { navCountsKey, recordHostSnapshot, recordMiddlewareSnapshot, useNavCounts, type NavCountEntry } from '../../app/navApi';
+import * as Pages from '../../app/pages';
 import devices from '../../locales/en/devices.json';
-import { ResourcesHeader } from './ResourcesHeader';
+import { canAnimateRouteChange, ResourcesHeader } from './ResourcesHeader';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 
@@ -75,4 +76,27 @@ it('allows horizontal tab scrolling without vertical overflow or a negative tab 
   expect(tabs).toContain('href="/devices/middleware"');
   expect(tabs).toContain('href="/kube"');
   expect(tabs).toMatch(/<a\b(?=[^>]*\bhref="\/devices")(?=[^>]*\baria-current="page")(?=[^>]*\bborder-accent-fg\b)/);
+});
+
+it('guards View Transitions on reduced motion, active path, browser support, and preloaded chunks', () => {
+  const originalDocument = globalThis.document;
+  const preloaded = vi.spyOn(Pages, 'isRoutePreloaded').mockReturnValue(true);
+  try {
+    // SSR / no startViewTransition
+    expect(canAnimateRouteChange('/devices/middleware', '/assets', false)).toBe(false);
+
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { startViewTransition: vi.fn() },
+    });
+    expect(canAnimateRouteChange('/devices/middleware', '/assets', false)).toBe(true);
+    expect(canAnimateRouteChange('/devices/middleware', '/assets', true)).toBe(false);
+    expect(canAnimateRouteChange('/assets', '/assets', false)).toBe(false);
+
+    preloaded.mockReturnValue(false);
+    expect(canAnimateRouteChange('/devices/middleware', '/assets', false)).toBe(false);
+  } finally {
+    preloaded.mockRestore();
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument });
+  }
 });

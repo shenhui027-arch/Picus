@@ -9,6 +9,7 @@ import home from '../../locales/en/home.json';
 import { TooltipProvider } from '../../ui';
 import { isHomeOrigin } from '../incidents/origin';
 import type { HomeIncidents } from './api';
+import { partitionIncidentMarks } from './Dashboard';
 import { HomePage } from './HomePage';
 import { situation } from './situation';
 
@@ -119,4 +120,32 @@ it('accepts only exact home addresses and positive, safe selection IDs for the d
   for (const path of ['//example.org', '/?incident=0', '/?incident=1x', '/?incident=1&next=/admin', '/?incident=9999999999999999']) {
     expect(isHomeOrigin(path)).toBe(false);
   }
+});
+
+it('renders long-running incident windows as top accent bars instead of full-width markArea wash', () => {
+  const base = Date.parse('2026-12-24T10:00:00Z');
+  const series: [number, number | null][] = Array.from({ length: 11 }, (_, i) => [base + i * 60_000, 12 + i]);
+  const fullSpan = partitionIncidentMarks(
+    series,
+    [{ id: 1, severity: 'P1', started_at: '2026-12-24T09:00:00Z', service: 'checkout', object: 'pod-1' }],
+    'Incident',
+  );
+  expect(fullSpan.areas).toHaveLength(0);
+  expect(fullSpan.faults).toEqual([{ id: 1, label: 'Incident P1', tone: 'bad', startRatio: 0, clippedLeft: true }]);
+  expect(fullSpan.faultPoints).toHaveLength(0);
+
+  const partial = partitionIncidentMarks(
+    series,
+    [
+      { id: 2, severity: 'P2', started_at: '2026-12-24T10:02:00Z', service: 'pay', object: '' },
+      { id: 3, severity: 'P3', started_at: '2026-12-24T10:08:00Z', service: 'cart', object: '' },
+    ],
+    'Incident',
+  );
+  // 80% span -> top accent bar + start point, no markArea tint.
+  expect(partial.faults).toEqual([{ id: 2, label: 'Incident P2', tone: 'bad', startRatio: 0.2, clippedLeft: false }]);
+  expect(partial.faultPoints).toHaveLength(1);
+  expect(partial.faultPoints[0].index).toBe(2);
+  // 20% span -> compact localized markArea.
+  expect(partial.areas).toEqual([{ fromIndex: 8, toIndex: 10, label: 'Incident P3', tone: 'warn' }]);
 });

@@ -25,26 +25,22 @@ import '@xyflow/react/dist/base.css';
 import { useColorMode } from '../../../ui/useColorMode';
 import {
   Undo2,
-  GitBranch,
   Search,
-  X,
 } from 'lucide-react';
 import {
   Button,
-  IconButton,
-  StatusDot,
   Switch,
 } from '../../../ui';
 import { formatPercent } from '../../../lib/format';
 import { useHomeIncidents } from '../../home/api';
 import { useResetLayout, useSaveLayout, useTopologyLayout } from './api';
 import { dropIntoOrder, flowLayoutScope, laneAt, layoutHints, positionsFromOrder } from './flowEdit';
-import { observationWindow, tracesHref } from '../../telemetry/links';
+import { observationWindow } from '../../telemetry/links';
 import { formatCompactMs, formatCompactRps, reasonText } from '../format';
 import { motionMs, viewMotion } from '../motion';
 import '../topology.css';
 import type { MapComponent, MapView } from './api';
-import { UserBadge } from './ComponentBadge';
+import { FlowPathBar, shouldCollapsePathBar } from './FlowPathBar';
 import { MapLegend, MapZoom } from './MapControls';
 import { CoveragePopover } from './CoveragePopover';
 import { ALL_KINDS, DisplayOptions, type ComponentKind, SystemPicker } from './MapFilters';
@@ -64,7 +60,6 @@ import {
   componentTechLine,
   edgeTypes,
   FlowActionsContext,
-  linkMetricsText,
   miniMapColor,
   miniMapStyle,
   nodeTypes,
@@ -93,6 +88,8 @@ export function zoomDetailTier(zoom: number): 'full' | 'mid' | 'far' {
   if (zoom < ZOOM_DETAIL_MID) return 'mid';
   return 'full';
 }
+
+export { shouldCollapsePathBar } from './FlowPathBar';
 
 /** Three-tier zoom detail classes on the container (no inverse font scaling). */
 function ZoomDetail({ target }: { target: RefObject<HTMLDivElement | null> }) {
@@ -196,6 +193,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return key && map.links.some(l => l.from === key || l.to === key) ? key : null;
   });
   const [forkChoices, setForkChoices] = useState(() => saved?.forkChoices ?? new Map<string, string>());
+  const [mobilePathExpanded, setMobilePathExpanded] = useState(false);
   const [dismissedAutoIncident, setDismissedAutoIncident] = useState(Boolean(saved || (selectedId !== null && !incidentNodes)));
   const [hovered, setHovered] = useState<
     | { kind: 'node'; key: string; x: number; y: number }
@@ -354,6 +352,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
       setFocusKey(null);
       setForkChoices(new Map());
     }
+    if (!focusKey) setMobilePathExpanded(false);
   }, [focusKey, rawCompByKey]);
 
   // Path mode selection & breadcrumbs.
@@ -413,6 +412,8 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     [projection.trayGroups],
   );
   const hasPathBar = Boolean(focusKey && crumbs.length > 0);
+  const isNarrowViewport = viewportSize.width > 0 && viewportSize.width < 640;
+  const compactPathBar = shouldCollapsePathBar(viewportSize.width, mobilePathExpanded);
   const pathBarRef = useRef<HTMLDivElement>(null);
   const [pathBarHeight, setPathBarHeight] = useState(0);
   useLayoutEffect(() => {
@@ -426,7 +427,7 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     const obs = new ResizeObserver(measure);
     obs.observe(el);
     return () => obs.disconnect();
-  }, [hasPathBar, viewportSize.width, crumbs.length]);
+  }, [hasPathBar, viewportSize.width, crumbs.length, compactPathBar]);
   // Budget a label, per-hop metrics and separator per hop. Stack metrics under
   // their destination before falling back to horizontal scrolling on long paths.
   const stackPathMetrics = viewportSize.width >= 640 && viewportSize.width < 170 + crumbs.length * 206;
@@ -434,11 +435,14 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     () => ({
       x: viewportSize.width < 640 ? 12 : 20,
       top: hasPathBar
-        ? Math.max(pathBarHeight > 0 ? pathBarHeight + (stableStructure.tcpOnlyGraph ? 56 : 20) : 0, viewportSize.width < 640 ? 74 : stackPathMetrics ? 114 : 96)
+        ? Math.max(
+            pathBarHeight > 0 ? pathBarHeight + (stableStructure.tcpOnlyGraph ? 56 : 20) : 0,
+            isNarrowViewport ? (compactPathBar ? 52 : 96) : stackPathMetrics ? 114 : 96,
+          )
         : 22,
       bottom: totalOrphans > 0 ? (viewportSize.width < 640 ? 96 : 74) : 64,
     }),
-    [hasPathBar, pathBarHeight, stableStructure.tcpOnlyGraph, stackPathMetrics, totalOrphans, viewportSize.width],
+    [hasPathBar, pathBarHeight, stableStructure.tcpOnlyGraph, isNarrowViewport, compactPathBar, stackPathMetrics, totalOrphans, viewportSize.width],
   );
 
   const fitScope = useMemo(() => `${selectedSystem}|${map.systems.map(s => s.id).sort(compare).join(',')}`, [selectedSystem, map.systems]);
@@ -803,19 +807,6 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
     return atFocus ?? crumbs.find(c => c.forks.length >= 2) ?? null;
   }, [crumbs, focusKey]);
 
-  // Keep the active hop in view when the inspector resizes the map. Scroll only
-  // the path strip, so selecting a node never shifts the canvas or the page.
-  const pathStrip = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const strip = pathStrip.current;
-    const current = strip?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (!strip || !current) return;
-    const left = current.offsetLeft;
-    const right = left + current.offsetWidth;
-    if (left < strip.scrollLeft) strip.scrollLeft = left;
-    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
-  }, [focusKey, viewportSize.width, crumbs.length, forkChoices]);
-
   const entry = activeEntry ? rawCompByKey.get(activeEntry) : undefined;
   const entryServiceName = entry?.fullName ?? entry?.name;
 
@@ -967,119 +958,38 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
           {/* Path Mode Breadcrumb Bar (§5.4) */}
           {focusKey && crumbs.length > 0 && (
-            <div
-              ref={pathBarRef}
-              className={`topo-fade-in absolute left-4 right-4 z-30 flex flex-col gap-1 rounded-xl border border-line-strong bg-panel/95 px-3 py-1.5 sm:px-3.5 sm:py-2 shadow-float backdrop-blur-sm ${
-                stableStructure.tcpOnlyGraph ? 'top-12' : 'top-3'
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-text">
-                  {t('map.pathLabel')}
-                </span>
-                <div ref={pathStrip} className="relative flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-                  {hasPathEntry ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] text-muted">
-                      <UserBadge />
-                      {t('map.userNode')}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-[11px] text-muted">{t('map.entryPathMissing')}</span>
-                  )}
-                  {crumbs.map((crumb, idx) => {
-                    const comp = rawCompByKey.get(crumb.key);
-                    const isCur = crumb.key === focusKey;
-                    const hopMetric = crumb.rps !== undefined
-                      ? linkMetricsText({ rps: crumb.rps, p95_ms: crumb.p95Ms })
-                      : idx > 0
-                        ? t('map.hopConnected')
-                        : '';
-                    return (
-                      <div key={crumb.key} className={stackPathMetrics && hopMetric ? 'grid shrink-0 grid-cols-[auto_auto] items-center justify-items-center gap-x-1.5' : 'flex shrink-0 items-center gap-1.5'}>
-                        {(idx > 0 || hasPathEntry) && <span aria-hidden className="row-span-2 text-dim">›</span>}
-                        {hopMetric && (
-                          <span className="col-start-2 row-start-2 font-mono text-[11px] tabular-nums text-dim">{hopMetric}</span>
-                        )}
-                        <button
-                          type="button"
-                          aria-current={isCur ? 'step' : undefined}
-                          title={comp?.fullName}
-                          onClick={() => handleSelectKey(crumb.key)}
-                          className={`motion-fast col-start-2 row-start-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
-                            isCur
-                              ? 'border-accent bg-accent-soft text-accent-text'
-                              : 'border-line bg-panel-2/60 text-fg hover:border-line-strong'
-                          }`}
-                        >
-                          {(comp?.status === 'bad' || comp?.status === 'warn') && (
-                            <StatusDot tone={comp.status} size="xs" />
-                          )}
-                          <span>{comp?.name ?? crumb.key}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-                <IconButton
-                  size="sm"
-                  label={t('map.exitPathMode')}
-                  onClick={() => {
-                    setFocusKey(null);
-                    setForkChoices(new Map());
-                    setDismissedAutoIncident(true);
-                  }}
-                  className="shrink-0"
-                >
-                  <X size={14} aria-hidden />
-                </IconButton>
-              </div>
-
-              {(activeForkCrumb || entryServiceName) && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-panel-2 pt-1.5 text-xs">
-                  {activeForkCrumb && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-dim">
-                        {t('map.forkAfter', { name: rawCompByKey.get(activeForkCrumb.key)?.name ?? activeForkCrumb.key })}
-                      </span>
-                      {activeForkCrumb.forks.map(targetKey => {
-                        const targetComp = rawCompByKey.get(targetKey);
-                        const chosen = crumbs.some(c => c.key === targetKey);
-                        return (
-                          <button
-                            key={targetKey}
-                            type="button"
-                            title={targetComp?.fullName}
-                            onClick={() => {
-                              setForkChoices(prev => {
-                                const next = new Map(prev);
-                                next.set(activeForkCrumb.key, targetKey);
-                                return next;
-                              });
-                            }}
-                            className={`motion-fast rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                              chosen
-                                ? 'border-accent bg-accent-soft text-accent-text'
-                                : 'border-line text-muted hover:border-line-strong hover:text-fg'
-                            }`}
-                          >
-                            {targetComp?.name ?? targetKey}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {entryServiceName && (
-                    <Link
-                      to={tracesHref(entryServiceName, seconds, interval)}
-                      className="motion-fast ml-auto inline-flex items-center gap-1 rounded-md border border-line-strong bg-panel-2/70 px-2 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-panel-2"
-                    >
-                      <GitBranch size={12} aria-hidden />
-                      {t('map.viewPathTrace')}
-                    </Link>
-                  )}
-                </div>
-              )}
-            </div>
+            <FlowPathBar
+              barRef={pathBarRef}
+              focusKey={focusKey}
+              crumbs={crumbs}
+              rawCompByKey={rawCompByKey}
+              hasPathEntry={hasPathEntry}
+              tcpOnlyGraph={stableStructure.tcpOnlyGraph}
+              stackPathMetrics={stackPathMetrics}
+              isNarrowViewport={isNarrowViewport}
+              compact={compactPathBar}
+              activeForkCrumb={activeForkCrumb}
+              entryServiceName={entryServiceName}
+              seconds={seconds}
+              interval={interval}
+              viewportWidth={viewportSize.width}
+              forkChoices={forkChoices}
+              onSelectKey={handleSelectKey}
+              onSelectFork={(crumbKey, targetKey) => {
+                setForkChoices(prev => {
+                  const next = new Map(prev);
+                  next.set(crumbKey, targetKey);
+                  return next;
+                });
+              }}
+              onExpand={() => setMobilePathExpanded(true)}
+              onCollapse={() => setMobilePathExpanded(false)}
+              onExit={() => {
+                setFocusKey(null);
+                setForkChoices(new Map());
+                setDismissedAutoIncident(true);
+              }}
+            />
           )}
 
           <ReactFlow<FlowCanvasNode, FlowCanvasEdge>

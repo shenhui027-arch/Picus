@@ -571,7 +571,18 @@ body {
 @keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
 @keyframes ui-skeleton { 50% { opacity: 0.45; } }
-.ui-skeleton { background: color-mix(in srgb, var(--color-line) 72%, var(--color-panel-2)); }
+.ui-skeleton {
+  background-color: color-mix(in oklab, var(--color-panel-2) 86%, var(--color-line));
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    color-mix(in oklab, var(--color-fg) 8%, transparent) 48%,
+    color-mix(in oklab, var(--color-fg) 13%, transparent) 52%,
+    transparent 74%
+  );
+  background-size: 240% 100%;
+  background-position: 200% 0;
+}
 .page-enter { overflow-x: clip; }
 
 .app-page-stage { view-transition-name: picus-page; }
@@ -607,7 +618,7 @@ body {
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) backwards; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
+  .ui-skeleton { animation: picus-shimmer-sweep 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
 }
 
 /* The route fades once. Data and controls are available together, without a delay per row.
@@ -1047,12 +1058,14 @@ html[data-theme='light'] .picus-a2ui,
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .ui-skeleton,
   .picus-a2ui-skeleton > span[aria-hidden],
   .picus-shimmer,
   .picus-a2ui-current,
   .picus-a2ui-flow {
     animation: none;
   }
+  .ui-skeleton,
   .picus-shimmer {
     background-image: none;
   }

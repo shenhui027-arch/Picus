@@ -177,6 +177,57 @@ it('reduces crowded quadrant marks without moving data, changing drill targets o
   }
 });
 
+it('hides bottom quadrant labels when yThreshold sits near the axis floor so they never collide with the threshold label', async () => {
+  const chart = vi.spyOn(EChartMod, 'EChart').mockImplementation(() => <div />);
+  try {
+    const labels = { topLeft: 'High err', topRight: 'Critical', bottomLeft: 'Healthy', bottomRight: 'Slow' };
+    await withUi(
+      <QuadrantScatterChart
+        sourceKey="svc-floor"
+        xName="P99"
+        yName="Error %"
+        points={[{ key: 'a', label: 'api', x: 120, y: 2 }, { key: 'b', label: 'pay', x: 480, y: 25 }]}
+        xThreshold={200}
+        yThreshold={0}
+        quadrantLabels={labels}
+        ariaLabel="Service quadrant"
+      />,
+    );
+    const readAreas = (callIdx: number) => (chart.mock.calls[callIdx][0].option.series as
+      { markArea?: { data: [{ name: string; label?: { show?: boolean } }, unknown][] } }[])[0].markArea!.data;
+
+    const floorAreas = readAreas(0);
+    expect(floorAreas.map(([a]) => [a.name, a.label?.show])).toEqual([
+      ['High err', true],
+      ['Critical', true],
+      ['Healthy', false],
+      ['Slow', false],
+    ]);
+
+    await withUi(
+      <QuadrantScatterChart
+        sourceKey="svc-mid"
+        xName="P99"
+        yName="Error %"
+        points={[{ key: 'a', label: 'api', x: 120, y: 2 }, { key: 'b', label: 'pay', x: 480, y: 25 }]}
+        xThreshold={200}
+        yThreshold={15}
+        quadrantLabels={labels}
+        ariaLabel="Service quadrant mid"
+      />,
+    );
+    const midAreas = readAreas(1);
+    expect(midAreas.map(([a]) => [a.name, a.label?.show])).toEqual([
+      ['High err', true],
+      ['Critical', true],
+      ['Healthy', true],
+      ['Slow', true],
+    ]);
+  } finally {
+    chart.mockRestore();
+  }
+});
+
 it('does not present a synthetic trend as the line chart loading state', async () => {
   const html = await withUi(<ChartSkeleton variant="line" height={180} />);
   expect(html).toContain('role="status"');
