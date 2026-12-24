@@ -1,5 +1,5 @@
 import type { ActionListBlockData, ChartBlockData, KvBlockData, KvPair, ResolvedBlock, TableBlockData, VersionExport } from './types';
-import { readFrozenFigure } from './blocks/frozenFigureData';
+import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure } from './blocks/frozenFigureData';
 import { resolveExportTimezone } from './format';
 import { editableChart } from './deckChartData';
 
@@ -116,6 +116,8 @@ export function exportPlan(data: VersionExport, format: ExportFormat = 'pdf', si
       if (table.figure) {
         const figure = readFrozenFigure(table);
         if (!restricted && figure && ['OpsView', 'Diagram', 'Topology'].includes(figure.component)) add('interactive', 'static');
+        else if (!restricted && (figure?.component === 'VisualCanvas' || isExportedCanvasSummary(table.figure))) add('interactive', 'table');
+        else if (!restricted && isTableOnlyFrozenFigure(table.figure)) { /* native frozen table snapshot */ }
         else add('unsupported', 'table');
       }
     }

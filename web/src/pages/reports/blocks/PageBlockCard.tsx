@@ -50,7 +50,7 @@ import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { widthCols } from './dashLayout';
 import { FrozenFigureBlock } from './FrozenFigure';
-import { readFrozenFigure, type FrozenFigure } from './frozenFigureData';
+import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure, type FrozenFigure } from './frozenFigureData';
 import { InterpolatedText, RefChips, referenceAction, usePageRenderContext } from './RichText';
 import {
   ChartBlock,
@@ -221,6 +221,8 @@ export function BlockBody({
       }
       return <>
         {!figure && (data as { figure?: unknown }).figure != null &&
+          !isTableOnlyFrozenFigure((data as { figure?: unknown }).figure) &&
+          !isExportedCanvasSummary((data as { figure?: unknown }).figure) &&
           <p role="status" className="mb-2 mt-0 text-xs text-muted">{t('assistant:a2ui.ops.unavailable')}</p>}
         <TableBlock data={data as TableBlockData} blockKey={block.key} truncated={block.truncated} />
       </>;
@@ -519,7 +521,7 @@ export function PageBlockCard({
   const reference = referenceTopologyLabel(block, ref => sources.get(ref)?.meta, (key, params) => t(key, params ?? {}), timezone);
   const displayType = figure ? {
     Topology: 'topology', Diagram: 'topology', Stat: 'stats', Steps: 'action_list',
-    Timeline: 'timeline', KeyValue: 'kv', OpsView: 'evidence',
+    Timeline: 'timeline', KeyValue: 'kv', OpsView: 'evidence', VisualCanvas: 'table',
   }[figure.component] : block.type;
   const heading = investigation && block.title_key === 'pages.stats.gaps' ? t('detail.evidenceGaps')
     : investigation && block.title_key === 'pages.stats.evidence' ? t('blocks.defaultTitle.evidence')
