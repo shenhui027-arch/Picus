@@ -79,7 +79,11 @@ func (n uiNode) checkBindings(data, base any) error {
 		return text("action.event.userMessage", event["userMessage"])
 	case "ActionBar":
 		for i, item := range n.props["items"].([]any) {
-			event := item.(map[string]any)["action"].(map[string]any)["event"].(map[string]any)
+			action, _ := item.(map[string]any)["action"].(map[string]any)
+			if action == nil {
+				continue
+			}
+			event := action["event"].(map[string]any)
 			if err := text(fmt.Sprintf("items[%d].action.event.userMessage", i), event["userMessage"]); err != nil {
 				return err
 			}

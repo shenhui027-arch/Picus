@@ -17,7 +17,7 @@ import { chartKinds, hostView } from './host';
 import { BarList as BarListView, Sparkline as SparklineView } from './figures';
 import { CalloutView, CodeView, ReadingFlow, SectionView, StepsView, SummaryView } from './layout';
 import { IconView } from './icons';
-import { catalogId } from './format';
+import { actionIntents, catalogId } from './format';
 import { KeyValueView, StatView } from './ScalarViews';
 import { diagramSchema } from './diagramData';
 import { ActionBarView, CompareCardView, ViewSwitchView, WhatIfView } from './InteractiveViews';
@@ -422,7 +422,9 @@ const ActionBarApi = {
           userMessage: CommonSchemas.DynamicString.optional(),
           context: z.record(z.unknown()).optional(),
         }),
-      }),
+      }).optional(),
+      intent: z.enum(actionIntents).optional(),
+      target: z.string().min(1).optional(),
     })).min(1).max(6),
   }),
 };
@@ -437,7 +439,6 @@ const ActionBar = createComponentImplementation(ActionBarApi, ({ props, context 
       raw && typeof raw === 'object' && 'action' in raw && raw.action && typeof raw.action === 'object' && 'event' in raw.action
         ? (raw.action as { event?: Record<string, unknown> }).event
         : undefined;
-    const name = typeof rawEvent?.name === 'string' ? rawEvent.name : item.label;
     const resolvedMsg = rawEvent?.userMessage !== undefined
       ? context.dataContext.resolveDynamicValue<unknown>(rawEvent.userMessage)
       : undefined;
@@ -449,15 +450,19 @@ const ActionBar = createComponentImplementation(ActionBarApi, ({ props, context 
       detail: item.detail,
       icon: item.icon,
       variant: item.variant,
-      action: {
-        event: {
-          name,
-          userMessage: typeof resolvedMsg === 'string' ? resolvedMsg : undefined,
-          context: resolvedCtx && typeof resolvedCtx === 'object' && !Array.isArray(resolvedCtx)
-            ? (resolvedCtx as Record<string, unknown>)
-            : undefined,
+      intent: item.intent,
+      target: item.target,
+      ...(rawEvent ? {
+        action: {
+          event: {
+            name: typeof rawEvent.name === 'string' ? rawEvent.name : item.label,
+            userMessage: typeof resolvedMsg === 'string' ? resolvedMsg : undefined,
+            context: resolvedCtx && typeof resolvedCtx === 'object' && !Array.isArray(resolvedCtx)
+              ? (resolvedCtx as Record<string, unknown>)
+              : undefined,
+          },
         },
-      },
+      } : {}),
     };
   });
   return <ActionBarView componentId={referenceId(context)} title={props.title} items={items} />;

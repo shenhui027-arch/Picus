@@ -6,7 +6,7 @@ import assistantZh from '../locales/zh-CN/assistant.json';
 import { fullCatalog } from './basicCatalog';
 import { A2uiReplyContext, PanelViewContext } from './context';
 import { CrossHighlightProvider, normalizeEntityName, useCrossHighlight } from './crossHighlight';
-import { parseAction, uiText } from './format';
+import { isValidActionIntent, parseAction, resolveActionIntentPath, uiText } from './format';
 import {
   ActionBarView,
   buildActionBarMessage,
@@ -286,6 +286,62 @@ describe('ActionBar', () => {
       fullCatalog,
     );
     expect(blankEvent).toBeNull();
+  });
+
+  it('validates typed platform route intents and renders direct navigation cues', () => {
+    expect(resolveActionIntentPath('topology_focus', 'order-api')).toBe('/topology?focus=order-api');
+    expect(resolveActionIntentPath('topology_focus', 'redis@host:6379')).toBe('/topology?focus=redis%40host%3A6379');
+    expect(resolveActionIntentPath('open_approvals')).toBe('/approvals');
+    expect(resolveActionIntentPath('open_silences')).toBe('/incidents?view=silences');
+    expect(resolveActionIntentPath('open_workflows')).toBe('/workflows');
+    expect(resolveActionIntentPath('open_incident', '42')).toBe('/incidents/42');
+
+    // Reject arbitrary external URLs, path traversal, and invalid IDs
+    expect(isValidActionIntent('topology_focus', 'https://evil.example')).toBe(false);
+    expect(isValidActionIntent('topology_focus', '../admin')).toBe(false);
+    expect(isValidActionIntent('topology_focus', 'a..b')).toBe(false);
+    expect(isValidActionIntent('topology_focus')).toBe(false);
+    expect(isValidActionIntent('open_incident', '0')).toBe(false);
+    expect(isValidActionIntent('open_incident', 'abc')).toBe(false);
+    expect(isValidActionIntent('open_approvals', 'extra')).toBe(false);
+
+    const intentItems = [
+      { label: '查看拓扑', detail: '聚焦 order-api', variant: 'primary' as const, intent: 'topology_focus' as const, target: 'order-api' },
+      { label: '审批中心', intent: 'open_approvals' as const },
+      { label: '事件 #42', intent: 'open_incident' as const, target: '42' },
+    ];
+    const validIntentSurface = prepareSurface(
+      { components: [{ id: 'root', component: 'ActionBar', items: intentItems }] },
+      fullCatalog,
+    );
+    expect(validIntentSurface).not.toBeNull();
+    expect(validIntentSurface!.partial).toBe(false);
+
+    const badUrlSurface = prepareSurface(
+      { components: [{ id: 'root', component: 'ActionBar', items: [{ label: 'Bad', intent: 'topology_focus', target: 'https://evil.example' }] }] },
+      fullCatalog,
+    );
+    expect(badUrlSurface).toBeNull();
+
+    // Intent items stay navigable even on historical replies when onNavigate is wired
+    const historicalWithNav = renderToStaticMarkup(
+      <A2uiReplyContext.Provider value={{ onNavigate: vi.fn(), historical: true }}>
+        <ActionBarView componentId="ab" items={intentItems} />
+      </A2uiReplyContext.Provider>,
+    );
+    expect(historicalWithNav).toContain('data-action-intent="topology_focus"');
+    expect(historicalWithNav).toContain('data-intent-path="/topology?focus=order-api"');
+    expect(historicalWithNav).toContain('data-intent-path="/approvals"');
+    expect(historicalWithNav).toContain('data-intent-path="/incidents/42"');
+    expect(historicalWithNav).not.toContain('disabled=""');
+
+    // Without onNavigate handler, intent items disable safely
+    const withoutNav = renderToStaticMarkup(
+      <A2uiReplyContext.Provider value={{ historical: false }}>
+        <ActionBarView componentId="ab" items={intentItems} />
+      </A2uiReplyContext.Provider>,
+    );
+    expect(withoutNav.match(/disabled=""/g)).toHaveLength(3);
   });
 });
 

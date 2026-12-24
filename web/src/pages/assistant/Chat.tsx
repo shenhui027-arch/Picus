@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowDown, ArrowUpLeft, ArrowUpRight, Bell, BookOpen, ChartLine, Info, MessageSquareOff, PanelRightClose, PanelRightOpen, Server } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { PicusMark } from '../../app/PicusMark';
 import { ApiError } from '../../lib/api';
 import { assistantDock, type DockPrompt, type PageSubject } from '../../lib/assistantDock';
@@ -134,7 +134,7 @@ interface ChatProps {
 
 /** One conversation: its messages, the stream of the reply being written, and the input. Shared by the page and the drawer. */
 export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDismissSubject, prompt, initialTemplateKey, onTemplateConsumed, inputRef: givenInputRef }: ChatProps) {
-  const client = useQueryClient();
+  const client = useQueryClient(), navigate = useNavigate();
   const { t, i18n } = useTranslation('assistant');
   const isAdmin = useIsAdmin();
   const models = useChatModels();
@@ -443,7 +443,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     void replyRef.current(null, { messageId, optionId, label });
   }, [inputRef]);
   const sendUiAction = useCallback((content: string) => void replyRef.current(content, undefined, true), []);
-
+  const navigateUi = useCallback((path: string) => void navigate(path), [navigate]);
   const onTemplateConsumedRef = useRef(onTemplateConsumed);
   onTemplateConsumedRef.current = onTemplateConsumed;
 
@@ -716,7 +716,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         onRetry={retryLast}
         answering={answering}
         onAnswer={working ? undefined : answerOne}
-        onUiAction={working ? undefined : sendUiAction}
+        onUiAction={working ? undefined : sendUiAction} onUiNavigate={navigateUi}
         selections={selections}
         onSelect={onSelect}
         compactions={detail.data?.compactions}
@@ -772,7 +772,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
           {analysis.current ? (
             <PageAnalysis key={analysis.current.reply.id} turn={analysis.current}
               historical={analysis.current.reply.id !== messages.at(-1)?.message.id}
-              selections={selections} onSelect={onSelect} onAction={sendUiAction} onConvert={onConvertMessage} />
+              selections={selections} onSelect={onSelect} onAction={sendUiAction} onNavigate={navigateUi} onConvert={onConvertMessage} />
           ) : <>
           <div ref={scrollRef} onScroll={follow.onScroll} className="assistant-scroll" data-at-bottom={follow.atBottom || undefined}>
             <div ref={contentRef} className="assistant-content" onPointerDownCapture={follow.interact} onKeyDownCapture={follow.interact}>

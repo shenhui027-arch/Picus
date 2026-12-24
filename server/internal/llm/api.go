@@ -605,8 +605,15 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	}
 	_, chatPresent := body[PurposeChat]
 	_, investigationPresent := body[PurposeInvestigation]
-	if len(body) != 2 || !chatPresent || !investigationPresent {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.defaults_incomplete", "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
+	validKeys := true
+	for k := range body {
+		if k != PurposeChat && k != PurposeInvestigation && k != PurposeFast {
+			validKeys = false
+			break
+		}
+	}
+	if !validKeys || !chatPresent || !investigationPresent {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.defaults_incomplete", "请同时给出 chat 和 investigation 两个用途（可选 fast），不指定的用 null")
 		return
 	}
 	err := s.setDefaults(r.Context(), user.Username, body)

@@ -251,13 +251,15 @@ function buildMessageLookup(message: Message, conversationByRef: Map<string, Ste
   return { byRef };
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message: original, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, reportRefs, onReusePrompt }: {
+const AssistantMessage = memo(function AssistantMessage({ message: original, timezone, live, livePageState, notices, loadStep, onRetry, answering, onAnswer, onUiAction, onUiNavigate, selections, onSelect, historical, conversationId, feedback, conversationByRef, onConvertMessage, previousUserPrompt, reportRefs, onReusePrompt }: {
   message: Message; timezone: string | undefined; live: boolean; livePageState?: PagePublishState; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
   answering: Answering | null;
   /** Given while the question can be answered here. */
   onAnswer?: AnswerQuestion;
   /** Given while what the reader does with an interface block can be sent. */
   onUiAction?: (content: string) => void;
+  /** Navigates directly to a governed in-app console route for typed ActionBar intents. */
+  onUiNavigate?: (path: string) => void;
   selections?: FollowupSelection[];
   onSelect?: A2uiReply['onSelect'];
   historical: boolean;
@@ -284,10 +286,10 @@ const AssistantMessage = memo(function AssistantMessage({ message: original, tim
   const lookup = useMemo(() => buildMessageLookup(message, conversationByRef), [conversationByRef, message]);
   const [streamed] = useState(live);
   const ui = useMemo<A2uiReply>(() => {
-    const reply = { viewId: message.id, streamed, onAction: historical || live ? undefined : onUiAction, timezone, historical };
+    const reply = { viewId: message.id, streamed, onAction: historical || live ? undefined : onUiAction, onNavigate: live ? undefined : onUiNavigate, timezone, historical };
     if (!onSelect || !message.steps?.some(step => Number.isSafeInteger(step.id) && step.id > 0 && isShowUi(step))) return reply;
     return { ...reply, messageId: message.id, selections, onSelect };
-  }, [onUiAction, timezone, historical, live, streamed, onSelect, message, selections]);
+  }, [onUiAction, onUiNavigate, timezone, historical, live, streamed, onSelect, message, selections]);
   const pages = message.pages ?? [];
   const hasVisibleSteps = (message.steps ?? []).some(step => !isHiddenTool(step));
   const publishFailure = pageFailureReason(message);
@@ -406,6 +408,7 @@ export function MessageList({
   answering,
   onAnswer,
   onUiAction,
+  onUiNavigate,
   selections,
   onSelect,
   compactions,
@@ -430,6 +433,8 @@ export function MessageList({
   onAnswer?: AnswerQuestion;
   /** Sends what the reader did with an interface block; absent while a reply is being written. */
   onUiAction?: (content: string) => void;
+  /** Navigates directly to a governed console route for typed ActionBar intents. */
+  onUiNavigate?: (path: string) => void;
   selections?: FollowupSelection[];
   onSelect?: A2uiReply['onSelect'];
   /** Where older turns were summarized for the model; each is a divider after the last message it covers. */
@@ -506,6 +511,7 @@ export function MessageList({
                   onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
                   historical={message !== messages.at(-1)?.message}
                   onUiAction={onUiAction}
+                  onUiNavigate={onUiNavigate}
                   selections={bySource.get(message.id)}
                   onSelect={select}
                   conversationId={conversationId}

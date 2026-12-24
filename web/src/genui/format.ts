@@ -12,6 +12,50 @@ import capabilities from './components.json';
 
 export const catalogId: string = capabilities.catalogId;
 
+/** Typed platform navigation intents supported by ActionBar items (strictly in-app governed routes). */
+export const actionIntents = [
+  'topology_focus',
+  'open_approvals',
+  'open_silences',
+  'open_workflows',
+  'open_incident',
+] as const;
+
+export type ActionIntent = (typeof actionIntents)[number];
+
+const safeTopologyTarget = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+const safeIncidentTarget = /^[1-9]\d{0,15}$/;
+
+export function isValidActionIntent(intent: unknown, target?: unknown): intent is ActionIntent {
+  if (typeof intent !== 'string' || !(actionIntents as readonly string[]).includes(intent)) return false;
+  switch (intent as ActionIntent) {
+    case 'topology_focus':
+      return typeof target === 'string' && safeTopologyTarget.test(target) && !target.includes('..');
+    case 'open_incident':
+      return typeof target === 'string' && safeIncidentTarget.test(target);
+    case 'open_approvals':
+    case 'open_silences':
+    case 'open_workflows':
+      return target === undefined;
+  }
+}
+
+export function resolveActionIntentPath(intent: ActionIntent, target?: string): string | null {
+  if (!isValidActionIntent(intent, target)) return null;
+  switch (intent) {
+    case 'topology_focus':
+      return `/topology?focus=${encodeURIComponent(target!)}`;
+    case 'open_approvals':
+      return '/approvals';
+    case 'open_silences':
+      return '/incidents?view=silences';
+    case 'open_workflows':
+      return '/workflows';
+    case 'open_incident':
+      return `/incidents/${target!}`;
+  }
+}
+
 /** The surface every show_ui call draws: each call has a renderer of its own. */
 const surfaceId = 'ui';
 
