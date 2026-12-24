@@ -199,6 +199,7 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
   const [editing, setEditing] = useState(false);
   const [table, setTable] = usePanelState(componentId, 'table', false);
   const linked = useLinkedFigure(componentId);
+  const { activeEntity, setActiveEntity } = useCrossHighlight();
   const [empty, setEmpty] = useState(false);
   const data = chartData(props, evidence?.items ?? null, evidence && [evidence.start * 1000, evidence.end * 1000], evidence?.bucket_reduce);
   const title = props.title || t('reports:chart.kinds.' + props.kind, { defaultValue: t('a2ui.period.title') });
@@ -296,6 +297,8 @@ export function ChartView({ evidence, componentId = '', ...props }: ChartProps &
               <div className={enabled && scalar && !table ? 'cursor-pointer' : undefined}
                 onClick={enabled && scalar && !table ? () => pick.toggle() : undefined}>
                 <ChartBlock data={data} compact hideToolbar={enabled}
+                  highlightEntity={activeEntity}
+                  onHoverEntity={setActiveEntity}
                   highlightedRows={data.categories || data.slices ? new Set([...pick.indices, ...linked.rows]) : undefined}
                   onMark={enabled && !times.length && !scalar ? selectMarks : undefined}
                   scatterSelection={enabled && props.kind === 'scatter' && !dated ? {

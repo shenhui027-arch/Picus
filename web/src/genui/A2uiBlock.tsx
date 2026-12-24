@@ -18,7 +18,18 @@ import { FlowRow } from './FlowRow';
 import { SequenceContext, useEntranceQueue } from './flowSequence';
 import { A2uiReplyContext, LayoutContext, PanelViewContext, useA2uiReply, type PanelViews } from './context';
 import { TextMarkdown } from './markdown';
-import { actionMessage, componentNames, modalTriggers, surfaceMessages, uiArgs, type UiArgs } from './format';
+import { actionMessage, componentNames, isObject, modalTriggers, surfaceMessages, uiArgs, type Json, type UiArgs } from './format';
+
+/** Whether a surface contains any chat-submitting action that becomes inactive in historical replies. */
+export function hasInteractiveActions(components: readonly Json[], triggers: ReadonlySet<string>): boolean {
+  return components.some(c => {
+    if (c.component === 'Button') return !triggers.has(String(c.id));
+    if (c.component === 'ActionBar' && Array.isArray(c.items)) {
+      return c.items.some(item => isObject(item) && isObject(item.action) && !item.intent);
+    }
+    return false;
+  });
+}
 
 /** What a button says it does: its event's userMessage, else the text on it, else the event name. */
 function actionLabel(surface: SurfaceModel<ReactCatalogComponent> | undefined, action: ActionPayload): string {
@@ -126,7 +137,7 @@ function Surface({ panel, views, catalog, readings, drawing }: {
     const { render, names, originals, warnings, modes, lanes } = rendererSurface(args, evidence);
     const snapshots = new Map([...evidence].map(([key, value]) => [names.get(key) ?? key, value]));
     const triggers = modalTriggers(render);
-    const interactive = render.components.some(c => c.component === 'Button' && !triggers.has(String(c.id)));
+    const interactive = hasInteractiveActions(render.components, triggers);
     const source = {
       stepId: id, originals, operations: args.presentation?.operations,
       bindings: args.presentation?.bindings, rankings: args.presentation?.service_rankings,

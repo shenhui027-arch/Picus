@@ -1,5 +1,5 @@
 import { BarChart3, ExternalLink, History, Table as TableIcon } from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useColorMode, usePaletteKey } from '../../../../ui/useColorMode';
 import { useTimezone } from '../../../../lib/session';
@@ -7,6 +7,7 @@ import { dayKey, formatClock } from '../../../../lib/format';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '../../../../ui';
 import { cx } from '../../../../ui/cx';
 import { EChart, type EChartProps } from '../../../../ui/chart/EChart';
+import type { EChartsCoreOption, EChartsType } from '../../../../ui/chart/echartsCore';
 import { useChartPick } from '../../../../ui/chart/useChartPick';
 import { formatMetricValue, formatUnitLabel } from '../../format';
 import { usePageLabels } from '../../labels';
@@ -78,6 +79,117 @@ function FlatMiniSparkline({
   );
 }
 
+export function matchesCrossHighlightEntity(
+  entity: string | null | undefined,
+  candidate: string | undefined,
+): boolean {
+  const needle = typeof entity === 'string' ? entity.trim().toLowerCase() : '';
+  const target = typeof candidate === 'string' ? candidate.trim().toLowerCase() : '';
+  if (!needle || !target) return false;
+  if (target === needle) return true;
+  if (needle.length >= 2 && target.includes(needle)) return true;
+  if (target.length >= 2 && needle.includes(target)) return true;
+  return false;
+}
+
+export type ChartHighlightTarget =
+  | { seriesName: string }
+  | { seriesIndex: number; name: string }
+  | { seriesIndex: number; dataIndex: number };
+
+function categoryAxisLabels(option: EChartsCoreOption): string[] {
+  const axes = [
+    ...(Array.isArray(option.xAxis) ? option.xAxis : option.xAxis ? [option.xAxis] : []),
+    ...(Array.isArray(option.yAxis) ? option.yAxis : option.yAxis ? [option.yAxis] : []),
+  ];
+  for (const axis of axes) {
+    if (!axis || typeof axis !== 'object') continue;
+    const typed = axis as { type?: string; data?: unknown[] };
+    if (typed.type === 'category' && Array.isArray(typed.data)) {
+      return typed.data.map(item => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'value' in item && typeof item.value === 'string') return item.value;
+        return '';
+      });
+    }
+  }
+  return [];
+}
+
+export function resolveChartHighlightTargets(
+  option: EChartsCoreOption,
+  highlightEntity: string | null | undefined,
+): ChartHighlightTarget[] {
+  if (!highlightEntity || !highlightEntity.trim()) return [];
+  const rawSeries = Array.isArray(option.series) ? option.series : option.series ? [option.series] : [];
+  const categories = categoryAxisLabels(option);
+  const hasCategories = categories.length > 0;
+  const targets: ChartHighlightTarget[] = [];
+
+  for (const series of rawSeries) {
+    if (!series || typeof series !== 'object') continue;
+    const name = typeof (series as { name?: unknown }).name === 'string' ? (series as { name: string }).name : '';
+    if (!name || (hasCategories && rawSeries.length === 1 && name === 'value')) continue;
+    if (matchesCrossHighlightEntity(highlightEntity, name)) {
+      targets.push({ seriesName: name });
+    }
+  }
+  if (targets.length > 0) return targets;
+
+  rawSeries.forEach((series, seriesIndex) => {
+    if (!series || typeof series !== 'object') return;
+    const items = (series as { data?: unknown }).data;
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+        const name = (item as { name: string }).name;
+        if (matchesCrossHighlightEntity(highlightEntity, name)) {
+          targets.push({ seriesIndex, name });
+        }
+      }
+    }
+  });
+  if (targets.length > 0) return targets;
+
+  if (hasCategories && rawSeries.length > 0) {
+    categories.forEach((label, dataIndex) => {
+      if (matchesCrossHighlightEntity(highlightEntity, label)) {
+        targets.push({ seriesIndex: 0, dataIndex });
+      }
+    });
+  }
+  return targets;
+}
+
+export function applyChartCrossHighlight(
+  chart: Pick<EChartsType, 'dispatchAction' | 'isDisposed'>,
+  option: EChartsCoreOption,
+  highlightEntity: string | null | undefined,
+): void {
+  if (chart.isDisposed()) return;
+  chart.dispatchAction({ type: 'downplay' });
+  for (const target of resolveChartHighlightTargets(option, highlightEntity)) {
+    chart.dispatchAction({ type: 'highlight', ...target });
+  }
+}
+
+export function extractHoveredEntityName(event: {
+  seriesName?: unknown;
+  name?: unknown;
+  seriesType?: unknown;
+}): string | null {
+  const seriesName = typeof event.seriesName === 'string' ? event.seriesName.trim() : '';
+  const itemName = typeof event.name === 'string' ? event.name.trim() : '';
+  if (event.seriesType === 'pie' || event.seriesType === 'sankey' || event.seriesType === 'funnel') {
+    return itemName || (seriesName && seriesName !== 'value' ? seriesName : null);
+  }
+  if (event.seriesType === 'bar' && (!seriesName || seriesName === 'value')) {
+    return itemName || null;
+  }
+  if (seriesName && seriesName !== 'value') return seriesName;
+  return itemName || null;
+}
+
 interface ChartBlockProps {
   frozen?: boolean;
   data: ChartBlockData;
@@ -88,6 +200,8 @@ interface ChartBlockProps {
   scatterSelection?: EChartProps['scatterSelection'];
   onMark?: (rows: number[], shift: boolean) => void;
   highlightedRows?: ReadonlySet<number>;
+  highlightEntity?: string | null;
+  onHoverEntity?: (name: string | null) => void;
   viewMode?: 'chart' | 'table';
   onViewModeChange?: (mode: 'chart' | 'table') => void;
   hideToolbar?: boolean;
@@ -118,6 +232,8 @@ function ChartContent({
   scatterSelection,
   onMark,
   highlightedRows: externalRows,
+  highlightEntity,
+  onHoverEntity,
   viewMode,
   onViewModeChange,
   hideToolbar = false,
@@ -137,6 +253,13 @@ function ChartContent({
   const [localTable, setLocalTable] = useState(false);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const boundChartRef = useRef<EChartsType | null>(null);
+  const localHoverRef = useRef<string | null>(null);
+  const highlightEntityRef = useRef(highlightEntity);
+  highlightEntityRef.current = highlightEntity;
+  const onHoverEntityRef = useRef(onHoverEntity);
+  onHoverEntityRef.current = onHoverEntity;
+  const optionRef = useRef<EChartsCoreOption | null>(null);
   const width = useContainerWidth(hostRef);
   const narrow = width > 0 && width < NARROW_CHART_WIDTH;
 
@@ -224,6 +347,92 @@ function ChartContent({
     },
     [onMark, compiled],
   );
+
+  const hasCrossHighlight = highlightEntity !== undefined || onHoverEntity !== undefined;
+  const rendersEChart = Boolean(compiled && !showTable && (!compiled.degraded || compiled.degraded.shape === 'sparse'));
+  optionRef.current = compiled?.option ?? null;
+
+  useEffect(() => {
+    if (!hasCrossHighlight || !rendersEChart || typeof document === 'undefined') {
+      boundChartRef.current = null;
+      return;
+    }
+    const host = hostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    let observer: MutationObserver | null = null;
+    let getInstance: ((dom: HTMLElement) => EChartsType | undefined) | null = null;
+
+    const handleMouseOver = (event: { seriesName?: unknown; name?: unknown; seriesType?: unknown }) => {
+      const entity = extractHoveredEntityName(event);
+      if (!entity) return;
+      localHoverRef.current = entity;
+      onHoverEntityRef.current?.(entity);
+    };
+    const handleMouseOut = () => {
+      if (localHoverRef.current !== null) {
+        localHoverRef.current = null;
+        onHoverEntityRef.current?.(null);
+      }
+    };
+
+    const detachChart = (chart: EChartsType | null) => {
+      if (!chart || chart.isDisposed()) return;
+      chart.off('mouseover', handleMouseOver);
+      chart.off('mouseout', handleMouseOut);
+      chart.off('globalout', handleMouseOut);
+    };
+
+    const bind = () => {
+      if (cancelled || !getInstance) return;
+      const chartEl = host.querySelector<HTMLElement>('[data-chart-status="ready"]');
+      const nextChart = chartEl ? getInstance(chartEl) : undefined;
+      if (!nextChart || nextChart.isDisposed()) return;
+      if (boundChartRef.current !== nextChart) {
+        detachChart(boundChartRef.current);
+        boundChartRef.current = nextChart;
+        nextChart.on('mouseover', handleMouseOver);
+        nextChart.on('mouseout', handleMouseOut);
+        nextChart.on('globalout', handleMouseOut);
+      }
+      if (optionRef.current && highlightEntityRef.current && localHoverRef.current !== highlightEntityRef.current) {
+        applyChartCrossHighlight(nextChart, optionRef.current, highlightEntityRef.current);
+      }
+    };
+
+    void import('echarts/core').then(({ getInstanceByDom }) => {
+      if (cancelled) return;
+      getInstance = getInstanceByDom;
+      bind();
+      if (typeof MutationObserver === 'function') {
+        observer = new MutationObserver(bind);
+        observer.observe(host, {
+          attributes: true,
+          subtree: true,
+          attributeFilter: ['data-chart-status', '_echarts_instance_'],
+        });
+      }
+    }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      detachChart(boundChartRef.current);
+      boundChartRef.current = null;
+      if (localHoverRef.current !== null) {
+        localHoverRef.current = null;
+        onHoverEntityRef.current?.(null);
+      }
+    };
+  }, [hasCrossHighlight, rendersEChart]);
+
+  useEffect(() => {
+    if (!hasCrossHighlight || !rendersEChart || !compiled) return;
+    const chart = boundChartRef.current;
+    if (!chart || chart.isDisposed()) return;
+    if (highlightEntity && localHoverRef.current === highlightEntity) return;
+    applyChartCrossHighlight(chart, compiled.option, highlightEntity);
+  }, [hasCrossHighlight, rendersEChart, compiled, highlightEntity]);
 
   if (!compiled) {
     if (frozen && showTable) return <ChartDataTable data={data} timezone={timezone} />;
@@ -399,15 +608,19 @@ function ChartContent({
           {lineVisuals.map(vis => {
             const isHidden = hiddenSeries.has(vis.name);
             const unitTag = data.axis_units ? formatUnitLabel(vis.unit) : '';
+            const crossHighlighted = matchesCrossHighlightEntity(highlightEntity, vis.name);
             return (
               <button
                 key={vis.name}
                 type="button"
                 aria-pressed={!isHidden}
+                data-cross-highlighted={crossHighlighted || undefined}
                 disabled={filterable && !isHidden && hiddenSeries.size === lineVisuals.length - 1}
                 onClick={() => toggleSeries(vis.name)}
+                onMouseEnter={onHoverEntity ? () => onHoverEntity(vis.name) : undefined}
+                onMouseLeave={onHoverEntity ? () => onHoverEntity(null) : undefined}
                 className={cx(
-                  'motion-fast inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded px-1.5 text-left transition-colors hover:bg-panel-2 pointer-coarse:min-h-9',
+                  'motion-fast inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded px-1.5 text-left transition-colors hover:bg-panel-2 data-[cross-highlighted=true]:bg-info-soft/50 pointer-coarse:min-h-9',
                   isHidden && 'text-dim',
                 )}
               >
