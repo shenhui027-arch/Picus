@@ -135,6 +135,7 @@ type shadowRoutingCache struct {
 	routing *alertmanager.Routing
 	err     error
 	until   time.Time
+	gen     uint64
 }
 
 const shadowRoutingTTL = time.Minute
@@ -143,18 +144,27 @@ func (s *Service) shadowRouting(ctx context.Context, refresh bool) (*alertmanage
 	if s.am == nil {
 		return nil, alertmanager.ErrNotConfigured
 	}
-	cache := &s.shadowRoutes
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	cache := &s.shadowRoutes
+	cache.mu.Lock()
 	if !refresh && time.Now().Before(cache.until) {
-		return cache.routing, cache.err
+		routing, err := cache.routing, cache.err
+		cache.mu.Unlock()
+		return routing, err
 	}
+	gen := cache.gen
+	cache.mu.Unlock()
+
 	routing, err := s.am.Routing(ctx)
 	if ctx.Err() == nil {
-		cache.routing, cache.err, cache.until = routing, err, time.Now().Add(shadowRoutingTTL)
+		cache.mu.Lock()
+		if refresh || cache.gen == gen || !time.Now().Before(cache.until) {
+			cache.routing, cache.err, cache.until = routing, err, time.Now().Add(shadowRoutingTTL)
+			cache.gen++
+		}
+		cache.mu.Unlock()
 	}
 	return routing, err
 }

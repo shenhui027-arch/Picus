@@ -194,6 +194,19 @@ func (m *Module) tick(ctx context.Context) error {
 
 // plan starts a queued run and files all of its device jobs atomically.
 func (m *Module) plan(ctx context.Context, runID int64) error {
+	var queued bool
+	if err := m.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM inspection_runs WHERE id = $1 AND status = 'queued')`, runID).Scan(&queued); err != nil {
+		return fmt.Errorf("check run: %w", err)
+	}
+	if !queued {
+		return nil
+	}
+	// Load devices outside the transaction to avoid nested pool acquisition while holding row locks.
+	all, err := m.devs.Devices(ctx)
+	if err != nil {
+		return fmt.Errorf("list devices: %w", err)
+	}
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var deviceIDs []int64
 		err := tx.QueryRow(ctx,
@@ -205,10 +218,6 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 		}
 		if err != nil {
 			return fmt.Errorf("start run: %w", err)
-		}
-		all, err := m.devs.Devices(ctx)
-		if err != nil {
-			return fmt.Errorf("list devices: %w", err)
 		}
 		// Devices removed since the task was written are skipped.
 		targets := slices.DeleteFunc(slices.Clone(all), func(d devices.Device) bool {

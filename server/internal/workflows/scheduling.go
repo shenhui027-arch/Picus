@@ -112,9 +112,25 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 	})
 }
 
-// settleWaiting looks at every parked run. For each, in one transaction that locks the run row and
-// rechecks it is still "waiting", every step with a wait is checked (settle); when at least one
-// ended, the run moves to "queued" in the same transaction as its advance job.
+type approvalSnapshot struct {
+	req actions.Request
+	err error
+}
+
+type deliverySnapshot struct {
+	deliveries []notify.DeliveryState
+	err        error
+}
+
+type settleSnapshot struct {
+	approvals  map[int64]approvalSnapshot
+	deliveries map[string]deliverySnapshot
+}
+
+var errSettleReload = errors.New("reload workflow wait snapshot")
+
+// settleWaiting looks at every parked run. External approval and delivery states are loaded
+// before each transaction so no second pool connection is acquired while holding FOR UPDATE locks.
 func (m *Module) settleWaiting(ctx context.Context) error {
 	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
 	if err != nil {
@@ -126,7 +142,54 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 	}
 	var problems []error
 	for _, id := range ids {
-		err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if err := m.settleRun(ctx, id); err != nil {
+			m.log.Error("settle workflow run", "run", id, "error", err)
+			problems = append(problems, fmt.Errorf("settle workflow run %d: %w", id, err))
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func (m *Module) preloadSettle(ctx context.Context, runID int64) (settleSnapshot, error) {
+	snap := settleSnapshot{
+		approvals:  map[int64]approvalSnapshot{},
+		deliveries: map[string]deliverySnapshot{},
+	}
+	steps, err := runSteps(ctx, m.pool, runID)
+	if err != nil {
+		return snap, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	for _, step := range steps {
+		if step.wait == nil || stepEnded(step.Status) {
+			continue
+		}
+		switch step.wait.Kind {
+		case "approval":
+			if m.deps.Actions != nil {
+				if _, seen := snap.approvals[step.wait.RequestID]; !seen {
+					req, reqErr := m.deps.Actions.Request(callCtx, step.wait.RequestID)
+					snap.approvals[step.wait.RequestID] = approvalSnapshot{req: req, err: reqErr}
+				}
+			}
+		case "delivery":
+			if m.deps.Notifier != nil {
+				deliveries, delErr := m.deps.Notifier.Deliveries(callCtx, step.wait.Deliveries)
+				snap.deliveries[step.StepID] = deliverySnapshot{deliveries: deliveries, err: delErr}
+			}
+		}
+	}
+	return snap, nil
+}
+
+func (m *Module) settleRun(ctx context.Context, id int64) error {
+	for attempt := range 2 {
+		snap, err := m.preloadSettle(ctx, id)
+		if err != nil {
+			return err
+		}
+		err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 			var status string
 			err := tx.QueryRow(ctx, `SELECT status FROM workflow_runs WHERE id = $1 FOR UPDATE`, id).Scan(&status)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -147,7 +210,7 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 				if step.wait == nil || stepEnded(step.Status) {
 					continue
 				}
-				settled, err := m.settle(ctx, tx, id, step)
+				settled, err := m.settle(ctx, tx, id, step, snap, attempt == 0)
 				if err != nil {
 					return err
 				}
@@ -177,29 +240,16 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 			}
 			return nil
 		})
-		if err != nil {
-			m.log.Error("settle workflow run", "run", id, "error", err)
-			problems = append(problems, fmt.Errorf("settle workflow run %d: %w", id, err))
+		if errors.Is(err, errSettleReload) && attempt == 0 {
+			continue
 		}
+		return err
 	}
-	return errors.Join(problems...)
+	return nil
 }
 
-// settle checks one waiting step. changed is false when it still waits.
-//
-//	sleep:    until has passed -> succeeded, output {"seconds"} kept.
-//	approval: read the request. A pending request withdrawn at the step deadline fails the step
-//	          with approval_timeout. Otherwise, settle from the request's current status. approved / running
-//	          -> status running (changed only if it was waiting_approval). succeeded -> succeeded;
-//	          failed -> failed action_failed; unknown -> unknown action_unknown; rejected / expired /
-//	          cancelled -> failed with that reason. Output in every case: {"request_id", "status",
-//	          "decided_by", "decision_note", "exit_code", "error_text"}. Raw action output is only
-//	          available through action request details with operator permissions.
-//	          A request that is gone: failed internal.
-//	delivery: all sent -> succeeded; all ended and any failed -> failed delivery_failed; not all
-//	          ended and the deadline passed -> unknown delivery_unknown. Output: {"deliveries":
-//	          [{"id", "channel", "status", "error"}]}.
-func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) (changed bool, err error) {
+// settle checks one waiting step using preloaded snapshots so no extra pool connection is acquired inside tx.
+func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, snap settleSnapshot, allowReload bool) (changed bool, err error) {
 	if s.wait == nil || stepEnded(s.Status) {
 		return false, nil
 	}
@@ -218,7 +268,14 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			o = failed("internal", nil)
 			break
 		}
-		req, err := m.deps.Actions.Request(callCtx, s.wait.RequestID)
+		pre, ok := snap.approvals[s.wait.RequestID]
+		if !ok {
+			if allowReload {
+				return false, errSettleReload
+			}
+			return false, nil
+		}
+		req, err := pre.req, pre.err
 		timedOut := false
 		if err == nil && req.Status == actions.StatusPending && expired {
 			var withdrawErr error
@@ -228,8 +285,10 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			}
 			if timedOut {
 				req.Status, req.DecidedBy = actions.StatusCancelled, "system"
+			} else if allowReload {
+				return false, errSettleReload
 			} else {
-				req, err = m.deps.Actions.Request(callCtx, s.wait.RequestID)
+				return false, nil
 			}
 		}
 		if errors.Is(err, actions.ErrNotFound) {
@@ -264,7 +323,14 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			o = outcome{status: StepUnknown, reasonCode: "delivery_unknown"}
 			break
 		}
-		deliveries, err := m.deps.Notifier.Deliveries(callCtx, s.wait.Deliveries)
+		pre, ok := snap.deliveries[s.StepID]
+		if !ok {
+			if allowReload {
+				return false, errSettleReload
+			}
+			return false, nil
+		}
+		deliveries, err := pre.deliveries, pre.err
 		if err != nil {
 			return false, fmt.Errorf("read workflow deliveries: %w", err)
 		}
@@ -347,23 +413,29 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 	})
 }
 
-func (m *Module) interruptOrphans(ctx context.Context) error {
-	readCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-	// Keep drivers registered while reading the snapshot so a parked run cannot look orphaned.
+func (m *Module) hasDriver(runID int64) bool {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.drivers[runID] != nil
+}
+
+func (m *Module) interruptOrphans(ctx context.Context) error {
+	// Snapshot running runs without holding m.mu across SQL; interruptRun rechecks m.drivers
+	// after locking the run row FOR UPDATE so a concurrently started/parked driver cannot race.
+	readCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	rows, err := m.pool.Query(readCtx, `SELECT id FROM workflow_runs WHERE status = 'running' ORDER BY id`)
 	if err != nil {
-		m.mu.Unlock()
 		cancel()
 		return fmt.Errorf("list running workflow runs: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	ids = slices.DeleteFunc(ids, func(id int64) bool { return m.drivers[id] != nil })
-	m.mu.Unlock()
 	cancel()
 	if err != nil {
 		return fmt.Errorf("list running workflow runs: %w", err)
 	}
+	m.mu.Lock()
+	ids = slices.DeleteFunc(ids, func(id int64) bool { return m.drivers[id] != nil })
+	m.mu.Unlock()
 	var problems []error
 	for _, id := range ids {
 		if err := m.interruptRun(ctx, m.pool, id); err != nil {
@@ -392,7 +464,7 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		if err != nil {
 			return fmt.Errorf("lock interrupted workflow run: %w", err)
 		}
-		if status != RunRunning {
+		if status != RunRunning || m.hasDriver(runID) {
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET

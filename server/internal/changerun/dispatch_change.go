@@ -63,6 +63,8 @@ import (
 // unknown or not_seen -> step unknown (not_seen means it never started: still unknown until a
 // person resolves it, since the call may yet arrive - the Edge refuses it then: approval_expired).
 func (m *Module) dispatch(ctx context.Context, stepID int64) error {
+	// Load devices before opening the FOR UPDATE transaction to avoid nested pool acquisition.
+	hosts, hostsErr := m.preloadDevices(ctx)
 	var step StepRecord
 	var request edgeproto.ChangeRunParams
 	recovering := false
@@ -173,28 +175,11 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 		if digest != run.Digest || PlanDigest(run.Plan) != run.PlanDigest {
 			return refuseStep(ctx, tx, run, step, StepRefused, ReasonDigestChanged, "")
 		}
-		hosts, err := m.devs.Devices(ctx)
-		if err != nil {
-			return err
+		if hostsErr != nil {
+			return hostsErr
 		}
-		i := slices.IndexFunc(hosts, func(d devices.Device) bool { return d.ID == step.DeviceID })
-		if i < 0 {
-			return refuseStep(ctx, tx, run, step, StepRefused, ReasonNotAllowed, ReasonDeviceMissing)
-		}
-		d := hosts[i]
-		if detail := deviceChangeReason(d); detail != "" {
+		if detail, ok := checkDispatchDevice(hosts, run, step); !ok {
 			return refuseStep(ctx, tx, run, step, StepRefused, ReasonNotAllowed, detail)
-		}
-		if detail := d.Facts.Scope.Check(step.Action, step.Params); detail != "" {
-			return refuseStep(ctx, tx, run, step, StepRefused, ReasonNotAllowed, detail)
-		}
-		scopeDigest := devicePlanScope(run, d)
-		if !slices.ContainsFunc(run.Plan.Roles, func(role RoleBinding) bool {
-			return role.Role == step.Role && slices.ContainsFunc(role.Devices, func(bound BoundDevice) bool {
-				return bound.ID == step.DeviceID && bound.ScopeDigest == scopeDigest
-			})
-		}) {
-			return refuseStep(ctx, tx, run, step, StepRefused, ReasonNotAllowed, ReasonBindingMismatch)
 		}
 		commands, err := actioncatalog.ChangeSteps(step.Action, step.Params)
 		if err != nil || !group && !reflect.DeepEqual(commands, approval.Steps) {
@@ -296,6 +281,36 @@ func (m *Module) dispatch(ctx context.Context, stepID int64) error {
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	return m.recordDispatch(recordCtx, step, receipt, status, reason, detail)
+}
+
+func (m *Module) preloadDevices(ctx context.Context) ([]devices.Device, error) {
+	if m.devs == nil {
+		return nil, nil
+	}
+	return m.devs.Devices(ctx)
+}
+
+func checkDispatchDevice(hosts []devices.Device, run Run, step StepRecord) (string, bool) {
+	i := slices.IndexFunc(hosts, func(d devices.Device) bool { return d.ID == step.DeviceID })
+	if i < 0 {
+		return ReasonDeviceMissing, false
+	}
+	d := hosts[i]
+	if detail := deviceChangeReason(d); detail != "" {
+		return detail, false
+	}
+	if detail := d.Facts.Scope.Check(step.Action, step.Params); detail != "" {
+		return detail, false
+	}
+	scopeDigest := devicePlanScope(run, d)
+	if !slices.ContainsFunc(run.Plan.Roles, func(role RoleBinding) bool {
+		return role.Role == step.Role && slices.ContainsFunc(role.Devices, func(bound BoundDevice) bool {
+			return bound.ID == step.DeviceID && bound.ScopeDigest == scopeDigest
+		})
+	}) {
+		return ReasonBindingMismatch, false
+	}
+	return "", true
 }
 
 // classifyChange turns the Edge's answer into the step outcome (status, reason, detail).

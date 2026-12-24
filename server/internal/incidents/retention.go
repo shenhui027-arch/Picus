@@ -20,9 +20,12 @@ const expiredIncident = `
 	)
 	AND NOT EXISTS (SELECT 1 FROM investigation_reports WHERE incident_id = i.id AND status IN ('queued', 'investigating'))`
 
-// PurgeExpiredBatch removes one batch, including references without foreign keys handled by related.
-func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, related func(pgx.Tx, []int64) error) (removed, logsRemoved int64, err error) {
+// PurgeExpiredBatch removes one batch of expired incidents and fault group records under
+// fusionLock, then runs related in a separate transaction after fusionLock is released so
+// deleting historical reports, agent runs, and notification deliveries cannot block live ingestion.
+func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, related func(pgx.Tx, []int64, []int64) error) (removed, logsRemoved int64, err error) {
 	f := s.fuser(ctx)
+	var ids, cycleIDs []int64
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Follow the grouping lock, but skip busy incident rows: ingestion can hold one
 		// while waiting to fuse. Reopening or changing membership cannot race the checks.
@@ -49,7 +52,7 @@ func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, relat
 		if err != nil {
 			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[int64])
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -76,6 +79,15 @@ func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, relat
 		if err != nil || len(ids) == 0 {
 			return err
 		}
+		// Snapshot cycle IDs before cascading DELETE on incidents removes incident_alert_cycles.
+		rows, err = tx.Query(ctx, `SELECT id FROM incident_alert_cycles WHERE incident_id = ANY($1)`, ids)
+		if err != nil {
+			return err
+		}
+		cycleIDs, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
 		rows, err = tx.Query(ctx, `SELECT DISTINCT group_id FROM fault_group_members WHERE incident_id = ANY($1)`, ids)
 		if err != nil {
 			return err
@@ -91,9 +103,6 @@ func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, relat
 		}
 		emptyGroups, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 		if err != nil {
-			return err
-		}
-		if err := related(tx, ids); err != nil {
 			return err
 		}
 		logs, err := tx.Exec(ctx, `DELETE FROM fault_group_log WHERE incident_id = ANY($1) OR group_id = ANY($2)`, ids, emptyGroups)
@@ -128,6 +137,13 @@ func (s *Service) PurgeExpiredBatch(ctx context.Context, cutoff time.Time, relat
 	})
 	if err != nil {
 		return 0, 0, err
+	}
+	if len(ids) > 0 && related != nil {
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return related(tx, ids, cycleIDs)
+		}); err != nil {
+			return removed, logsRemoved, err
+		}
 	}
 	return removed, logsRemoved, nil
 }

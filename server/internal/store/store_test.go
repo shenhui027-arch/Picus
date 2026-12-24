@@ -11,8 +11,8 @@ func TestParsePoolConfigDefaultsAndOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.MaxConns < 16 {
-			t.Fatalf("MaxConns = %d, want >= 16", cfg.MaxConns)
+		if cfg.MaxConns < 32 {
+			t.Fatalf("MaxConns = %d, want >= 32", cfg.MaxConns)
 		}
 		if cfg.MaxConnLifetime != 30*time.Minute {
 			t.Fatalf("MaxConnLifetime = %v, want 30m", cfg.MaxConnLifetime)

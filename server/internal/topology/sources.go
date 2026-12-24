@@ -53,17 +53,18 @@ func (f *failure) Error() string { return f.Code + ": " + f.Detail }
 
 func fail(code, detail string) error { return &failure{Code: code, Detail: detail} }
 
-// loop runs discovery until Stop: a first round shortly after start, then the traces, devices
-// and Edge sources every interval and SNMP every snmpInterval. A tick that finds a round still
-// running is skipped; an SNMP tick skipped that way is done with the next round.
+// loop runs discovery until Stop: regular sources every interval and SNMP on its own independent
+// runner every snmpInterval so slow or unreachable SNMP scans never block regular discovery.
 func (m *Module) loop() {
 	defer m.wg.Done()
+	defer m.cleanupSNMPState()
 	select {
 	case <-m.ctx.Done():
 		return
 	case <-time.After(firstRunDelay):
 	}
-	m.tryRound(true, true)
+	m.startSNMPRound(m.ctx, false)
+	m.tryRound(true, false)
 	tick := time.NewTicker(m.interval)
 	defer tick.Stop()
 	var snmpTick <-chan time.Time
@@ -72,17 +73,14 @@ func (m *Module) loop() {
 		defer t.Stop()
 		snmpTick = t.C
 	}
-	snmpDue := false
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-tick.C:
-			if m.tryRound(true, snmpDue) {
-				snmpDue = false
-			}
+			m.tryRound(true, false)
 		case <-snmpTick:
-			snmpDue = !m.tryRound(false, true)
+			m.startSNMPRound(m.ctx, false)
 		}
 	}
 }
@@ -150,7 +148,12 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 		})
 	}
 	if snmp {
-		start(&wg, func(ctx context.Context) { m.runSNMP(ctx, force) })
+		if regular {
+			m.startSNMPRound(ctx, force)
+		} else {
+			m.trySNMPRound(ctx, force)
+			return
+		}
 	}
 	wg.Wait()
 	if regular {
@@ -626,6 +629,8 @@ func (m *Module) runDevices(ctx context.Context) {
 
 // runEdges asks every online Edge what it sees; an offline one is not asked and keeps its last run.
 func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cluster) {
+	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+	defer cancel()
 	list, err := m.devices.Devices(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -660,12 +665,17 @@ func (m *Module) runEdges(ctx context.Context, kubeLinks ...<-chan []discover.Cl
 	var wg sync.WaitGroup
 	var linksMu sync.Mutex
 	var links []discover.HostLinks
+edgeLoop:
 	for _, d := range list {
 		if d.Status != "online" {
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break edgeLoop
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -886,15 +896,4 @@ func capHost(seen *edgeproto.HostObservation) {
 		}
 		seen.Truncated["containers"] += dropped
 	}
-}
-
-func capDevice(dev *edgeproto.SNMPDevice) {
-	dev.Interfaces = dev.Interfaces[:min(len(dev.Interfaces), edgeproto.MaxSNMPInterfaces)]
-	dev.Addresses = dev.Addresses[:min(len(dev.Addresses), edgeproto.MaxSNMPAddresses)]
-	dev.LLDPPorts = dev.LLDPPorts[:min(len(dev.LLDPPorts), edgeproto.MaxSNMPInterfaces)]
-	dev.LLDPNeighbors = dev.LLDPNeighbors[:min(len(dev.LLDPNeighbors), edgeproto.MaxSNMPNeighbors)]
-	dev.CDPNeighbors = dev.CDPNeighbors[:min(len(dev.CDPNeighbors), edgeproto.MaxSNMPNeighbors)]
-	dev.BridgePorts = dev.BridgePorts[:min(len(dev.BridgePorts), edgeproto.MaxSNMPBridgePorts)]
-	dev.FDB = dev.FDB[:min(len(dev.FDB), edgeproto.MaxFDBEntries)]
-	dev.ARP = dev.ARP[:min(len(dev.ARP), edgeproto.MaxSNMPARPEntries)]
 }
