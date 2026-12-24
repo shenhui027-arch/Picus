@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/kube"
 )
 
 // Status of a change record.
@@ -130,13 +131,22 @@ type Options struct {
 	RetentionDays int
 }
 
+// KubeChangeReader lists recent Kubernetes workload rollout/image changes; *kube.Module satisfies it.
+type KubeChangeReader interface {
+	WorkloadChanges(ctx context.Context, start, end time.Time) ([]kube.WorkloadChange, error)
+}
+
 // Module owns change records. Construct with New; register routes with Register.
 type Module struct {
 	pool *pgxpool.Pool
 	opts Options
+	kube KubeChangeReader
 	// alsoPurge run after Purge, in the same job (the change skill drafts).
 	alsoPurge []func(context.Context, time.Time) error
 }
+
+// UseKube connects the Kubernetes reader so recent_changes includes workload rollout/image changes.
+func (m *Module) UseKube(k KubeChangeReader) { m.kube = k }
 
 // AlsoPurge adds a cleanup Purge runs after its own, so the change skill drafts share the existing
 // terminal purge job instead of a scheduler of their own. Call before the job starts.

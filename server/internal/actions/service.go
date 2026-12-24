@@ -189,15 +189,15 @@ type Proposal struct {
 // Origin says where an AI or workflow proposal came from and whom it was working for. Author
 // identifies the workflow version's author; only ProposeFromWorkflow stores it.
 type Origin struct {
-	Kind         string // OriginConversation, OriginInvestigation or OriginWorkflow
-	ID           int64  // the conversation, investigation report or workflow run
-	OnBehalfOf   string // username, "" = nobody
-	OnBehalfOfID int64  // 0 = unknown
-	Author       string // username, "" = unknown
-	AuthorID     int64  // 0 = unknown
-
-	StepID   string     // workflow step, if any
-	Deadline *time.Time // workflow step deadline, if any
+	Kind         string     // OriginConversation, OriginInvestigation or OriginWorkflow
+	ID           int64      // the conversation, investigation report or workflow run
+	OnBehalfOf   string     // username, "" = nobody
+	OnBehalfOfID int64      // 0 = unknown
+	Author       string     // username, "" = unknown
+	AuthorID     int64      // 0 = unknown
+	StepID       string     // workflow step, if any
+	Deadline     *time.Time // workflow step deadline, if any
+	IncidentID   int64      // optional incident link for automated proposals (0 = none)
 }
 
 // requester is who a request is filed for.

@@ -46,6 +46,15 @@ func TestSteps(t *testing.T) {
 		{name: "days above range", action: "files.cleanup", params: map[string]string{"dir": "/tmp", "older_than_days": "3651"}, badParam: "older_than_days"},
 		{name: "days with a sign", action: "files.cleanup", params: map[string]string{"dir": "/tmp", "older_than_days": "+7"}, badParam: "older_than_days"},
 
+		{name: "docker restart valid name", action: "docker.restart", params: map[string]string{"container": "app_api-1.0"}, want: []Step{
+			{Exec: []string{"docker", "restart", "--", "app_api-1.0"}},
+		}},
+		{name: "docker restart shell separator", action: "docker.restart", params: map[string]string{"container": "app;id"}, badParam: "container"},
+		{name: "docker restart flag injection", action: "docker.restart", params: map[string]string{"container": "--force"}, badParam: "container"},
+		{name: "docker restart path traversal", action: "docker.restart", params: map[string]string{"container": "../app"}, badParam: "container"},
+		{name: "docker restart denied picus container", action: "docker.restart", params: map[string]string{"container": "picus-server"}, badParam: "container"},
+		{name: "docker restart missing container", action: "docker.restart", params: nil, badParam: "container"},
+
 		{name: "diagnostics", action: "diag.collect", params: map[string]string{}, want: []Step{
 			{Exec: []string{"uname", "-a"}}, {Exec: []string{"uptime"}}, {Exec: []string{"df", "-h"}}, {Exec: []string{"free", "-m"}},
 			{Builtin: BuiltinProcesses},
@@ -130,5 +139,41 @@ func TestScope(t *testing.T) {
 		if got := s.AllowsCertTarget(target); got != want {
 			t.Errorf("AllowsCertTarget(%q) = %v, want %v", target, got, want)
 		}
+	}
+
+	// Empty container scope refuses docker.restart by default.
+	if got := s.Check("docker.restart", map[string]string{"container": "app-api"}); got != ReasonContainerNotAllowed {
+		t.Errorf("Check(docker.restart) with empty container scope = %q, want %q", got, ReasonContainerNotAllowed)
+	}
+	if err := ParseContainerScope(&s, "redis, app-*"); err != nil {
+		t.Fatal(err)
+	}
+	for container, want := range map[string]bool{
+		"redis":        true,
+		"app-api":      true,
+		"app":          false,
+		"postgres":     false,
+		"picus":        false,
+		"picus-server": false,
+		"picus_edge":   false,
+	} {
+		if got := s.AllowsContainer(container); got != want {
+			t.Errorf("AllowsContainer(%q) = %v, want %v", container, got, want)
+		}
+	}
+	for _, bad := range []string{"picus", "picus-*", "*", "--force", "a;b", "a/b"} {
+		var tmp Scope
+		if err := ParseContainerScope(&tmp, bad); err == nil {
+			t.Errorf("ParseContainerScope accepted %q", bad)
+		}
+	}
+	if got := s.Check("docker.restart", map[string]string{"container": "app-worker"}); got != "" {
+		t.Errorf("Check(docker.restart allowed) = %q, want empty", got)
+	}
+	if got := s.Check("docker.restart", map[string]string{"container": "postgres"}); got != ReasonContainerNotAllowed {
+		t.Errorf("Check(docker.restart unallowed) = %q, want %q", got, ReasonContainerNotAllowed)
+	}
+	if got := (Scope{}).Check("docker.restart", map[string]string{"container": "redis"}); got != ReasonActionsDisabled {
+		t.Errorf("Check(docker.restart disabled) = %q, want %q", got, ReasonActionsDisabled)
 	}
 }

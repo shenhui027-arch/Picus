@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -484,30 +483,6 @@ func (m *Module) containerNames(ctx context.Context) discover.ContainerNames {
 	return discover.NewContainerNames(ids, append(pods, stored...))
 }
 
-// rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer
-// configured; a cluster that could not be read keeps its last set.
-func (m *Module) rememberPods(inventories []kube.Inventory) {
-	m.podsMu.Lock()
-	defer m.podsMu.Unlock()
-	next := map[int64]map[string]bool{}
-	for _, inv := range inventories {
-		if inv.Err != nil {
-			if last, ok := m.pods[inv.ClusterID]; ok {
-				next[inv.ClusterID] = last
-			}
-			continue
-		}
-		pods := map[string]bool{}
-		for _, w := range inv.Workloads {
-			for _, pod := range w.Pods {
-				pods[strings.ToLower(pod)] = true
-			}
-		}
-		next[inv.ClusterID] = pods
-	}
-	m.pods = next
-}
-
 // inventories asks package kube what every cluster holds; a panic in it fails this run of the
 // source, not the server.
 func (m *Module) inventories(ctx context.Context, k Kube) (list []kube.Inventory, err error) {
@@ -574,7 +549,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 				}
 				return outcome{}, &failure{Code: "cluster_unreachable", Params: params}
 			}
-			cluster := clusterOf(inv)
+			cluster := clusterOf(inv, m.recentPodsByWorkload(inv.ClusterID))
 			result, _, err := m.applyObservation(ctx, discover.FromCluster(cluster, hints))
 			if err == nil {
 				linkClusters = append(linkClusters, cluster)
@@ -583,24 +558,6 @@ func (m *Module) runKube(ctx context.Context, k Kube) []discover.Cluster {
 		})
 	}
 	return linkClusters
-}
-
-func clusterOf(inv kube.Inventory) discover.Cluster {
-	c := discover.Cluster{ID: inv.ClusterID, Name: inv.Cluster, Truncated: inv.Truncated, Orphans: inv.Orphans}
-	if len(inv.ServiceEndpoints) > 0 {
-		c.ServiceEndpoints = make(map[netip.AddrPort]discover.ClusterService, len(inv.ServiceEndpoints))
-		for endpoint, service := range inv.ServiceEndpoints {
-			c.ServiceEndpoints[endpoint] = discover.ClusterService{Namespace: service.Namespace, Name: service.Name}
-		}
-	}
-	for _, n := range inv.Nodes {
-		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, InternalIPs: n.InternalIPs, Ready: n.Ready})
-	}
-	for _, w := range inv.Workloads {
-		c.Workloads = append(c.Workloads, discover.Workload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,
-			Desired: w.Desired, Ready: w.Ready, Restarts: w.Restarts, Pods: w.Pods, Nodes: w.Nodes, ServiceAddresses: w.ServiceAddresses})
-	}
-	return c
 }
 
 func managedHost(d devices.Device) discover.ManagedHost {

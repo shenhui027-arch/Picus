@@ -81,6 +81,9 @@ func TestRunActionRefusals(t *testing.T) {
 		{"change-only action", scope, `{"action":"package.switch_version","params":{"package":"nginx"}}`, "change_only"},
 		{"bad parameter", scope, `{"action":"service.restart","params":{"unit":"a;reboot"}}`, "invalid_params:unit"},
 		{"unit outside the scope", scope, request("service.restart", map[string]string{"unit": "redis"}, nil), "unit_not_allowed"},
+		{"container outside the scope", scope, request("docker.restart", map[string]string{"container": "redis"}, nil), "container_not_allowed"},
+		{"bad container name", scope, `{"action":"docker.restart","params":{"container":"--force"}}`, "invalid_params:container"},
+		{"denied picus container", scope, `{"action":"docker.restart","params":{"container":"picus-server"}}`, "invalid_params:container"},
 		{"dir outside the scope", scope, request("files.cleanup", map[string]string{"dir": "/etc", "older_than_days": "1"}, nil), "dir_not_allowed"},
 		// Valid for this catalog and scope, but not the steps the approver saw.
 		{"different steps", scope, request("service.restart", map[string]string{"unit": "nginx"}, restart[:1]), "catalog_mismatch"},

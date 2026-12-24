@@ -566,12 +566,9 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	investigateModule.Watch(p.incidents)
 	investigateModule.OnConcluded(p.notify.Conclusion)
 	p.wireAssistantActions(assistantModule, mcpModule)
-	investigateModule.SetActionProposals(func(reportID, incidentID int64, requestedBy string) []agent.Tool {
-		origin := actions.Origin{Kind: actions.OriginInvestigation, ID: reportID, OnBehalfOf: requestedBy}
-		return []agent.Tool{agenttools.ProposeAction(p.actions, origin, agenttools.MaxActionProposals, incidentID), agenttools.ActionStatus(p.actions, origin, incidentID)}
-	})
+	p.wireInvestigationProposals(investigateModule, mcpModule)
 	investigateModule.SetActionReader(p.actions)
-	workflowsModule := workflows.New(pool, p.queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: p.actions, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: p.notify, Incidents: p.incidents, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: p.pages, Timezone: siteZone.String()}, log)
+	workflowsModule := workflows.New(pool, p.queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, SiteNotes: siteNotesModule.Section, Models: llmService, Runner: agentEngine, Actions: p.actions, MCPWriteTools: mcpModule.WriteTools, Withdraw: actions.WithdrawByOrigin, WithdrawOne: actions.WithdrawOne, Notifier: p.notify, Incidents: p.incidents, PublicURL: cfg.Server.PublicURL, ReportLanguage: cfg.Server.ReportLanguage, Pages: p.pages, Timezone: siteZone.String()}, log)
 	workflowsModule.SetStatsLocation(siteZone)
 	defer func() {
 		if p.serving {

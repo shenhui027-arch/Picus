@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/auth"
+	"picus/internal/incidents"
 )
 
 // ActionMCPCall is a request to call an external write tool. Like ActionTerminal it is outside
@@ -61,9 +64,9 @@ func (m *Module) UseMCP(x MCPExecutor) { m.mcp = x }
 func (m *Module) OnResult(hook func(ctx context.Context, req Request)) { m.onResult = hook }
 
 // ProposeMCPCall files a pending request, reusing the same call for the same requester; a
-// conversation's call reuses only one filed from that conversation (see findPending).
+// conversation's, investigation's or workflow's call reuses only one filed from that same origin.
 func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (Request, bool, error) {
-	if o.Kind != OriginConversation && o.Kind != OriginWorkflow {
+	if o.Kind != OriginConversation && o.Kind != OriginInvestigation && o.Kind != OriginWorkflow {
 		return Request{}, false, fmt.Errorf("unknown mcp proposal origin %q", o.Kind)
 	}
 	reason := strings.TrimSpace(p.Context)
@@ -73,24 +76,45 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 	if r := []rune(reason); len(r) > maxReason {
 		reason = string(r[:maxReason])
 	}
+	source, reqBy := "ai", actorAI
+	if o.Kind == OriginWorkflow {
+		source, reqBy = "workflow", actorWorkflow
+	}
+	var incidentID *int64
+	if o.IncidentID != 0 {
+		if m.incs != nil {
+			if _, err := m.incs.Incident(ctx, o.IncidentID); errors.Is(err, incidents.ErrNotFound) {
+				return Request{}, false, refuse(http.StatusBadRequest, "incident_not_found", "事件不存在")
+			} else if err != nil {
+				return Request{}, false, fmt.Errorf("look up incident: %w", err)
+			}
+		}
+		id := o.IncidentID
+		incidentID = &id
+	}
 	n := newRequest{
 		action: ActionMCPCall, risk: actioncatalog.RiskHigh, params: map[string]string{}, steps: []actioncatalog.Step{},
-		reason: reason, source: "ai", requestedBy: actorAI, originKind: o.Kind,
+		reason: reason, source: source, incidentID: incidentID, requestedBy: reqBy, originKind: o.Kind,
 		external: &p.Call, externalArguments: p.RawArguments,
 	}
 	if o.OnBehalfOf != "" {
 		n.requestedBy = o.OnBehalfOf
 	}
 	if o.OnBehalfOfID != 0 {
-		n.requestedByID = &o.OnBehalfOfID
+		id := o.OnBehalfOfID
+		n.requestedByID = &id
 	}
 	if o.ID != 0 {
-		n.originID = &o.ID
+		id := o.ID
+		n.originID = &id
 	}
 	if o.Kind == OriginWorkflow {
+		n.originStepID = o.StepID
+		n.deadline = o.Deadline
 		n.originAuthor = o.Author
 		if o.AuthorID != 0 {
-			n.originAuthorID = &o.AuthorID
+			id := o.AuthorID
+			n.originAuthorID = &id
 		}
 	}
 	var req Request
@@ -105,10 +129,11 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 			WHERE status = 'pending' AND expires_at > now() AND action = $1
 			AND external->>'server_id' = $2 AND external->>'tool' = $3
 			AND external_arguments = $4::jsonb AND requested_by = $5 AND external->>'connection' = $6
-			AND ($7::text = 'workflow' OR origin_kind = $7 AND origin_id IS NOT DISTINCT FROM $8::bigint)
+			AND origin_kind = $7 AND origin_id IS NOT DISTINCT FROM $8::bigint
 			AND external->>'definition_hash' = $9
+			AND ($7::text <> 'workflow' OR (origin_author = $10 AND origin_author_id IS NOT DISTINCT FROM $11::bigint))
 			ORDER BY id LIMIT 1 FOR UPDATE`, ActionMCPCall, strconv.FormatInt(p.Call.ServerID, 10), p.Call.Tool,
-			p.RawArguments, n.requestedBy, p.Call.Connection, o.Kind, n.originID, p.Call.DefinitionHash))
+			p.RawArguments, n.requestedBy, p.Call.Connection, o.Kind, n.originID, p.Call.DefinitionHash, n.originAuthor, n.originAuthorID))
 		if err == nil {
 			existing = true
 			return nil
@@ -123,11 +148,22 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 		if req.OriginID != nil {
 			detail["origin_id"] = *req.OriginID
 		}
+		if req.IncidentID != nil {
+			detail["incident_id"] = *req.IncidentID
+		}
+		actor := req.RequestedBy
 		if o.Kind == OriginWorkflow {
+			actor = actorWorkflow
+			detail["requested_by"] = req.RequestedBy
 			detail["origin_author"] = req.OriginAuthor
 		}
-		return auth.AuditDetailIn(ctx, tx, req.RequestedBy, "action.request", target(req.ID), detail)
+		return auth.AuditDetailIn(ctx, tx, actor, "action.request", target(req.ID), detail)
 	})
+	if err == nil {
+		one := []Request{req}
+		m.markNoApprover(ctx, one, time.Now())
+		req = one[0]
+	}
 	return req, existing, err
 }
 

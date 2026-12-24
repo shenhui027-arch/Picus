@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"picus/internal/actioncatalog"
+	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/notify"
@@ -370,9 +371,9 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 			tools = append(tools, toolRef{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
 		}
 	}
-	actions := []actioncatalog.Action{}
+	actionsList := []actioncatalog.Action{}
 	if m.deps.Actions != nil {
-		actions = append(actions, m.deps.Actions.Catalog()...)
+		actionsList = append(actionsList, m.deps.Actions.Catalog()...)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
 	defer cancel()
@@ -399,5 +400,18 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 			skillGaps = gaps
 		}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"tools": tools, "actions": actions, "channels": channels, "skill_gaps": skillGaps})
+	mcpWriteTools := []toolRef{}
+	if m.deps.MCPWriteTools != nil {
+		writeTools, err := m.deps.MCPWriteTools(ctx, actions.Origin{Kind: actions.OriginWorkflow}, "")
+		if err != nil {
+			m.writeError(w, r, err)
+			return
+		}
+		for _, tool := range writeTools {
+			mcpWriteTools = append(mcpWriteTools, toolRef{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"tools": tools, "actions": actionsList, "mcp_write_tools": mcpWriteTools, "channels": channels, "skill_gaps": skillGaps,
+	})
 }

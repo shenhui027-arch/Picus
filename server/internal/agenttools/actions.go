@@ -60,9 +60,13 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int, inci
 	}
 	enum, _ := json.Marshal(ids)
 	incidentProperty := ""
-	if incidentID == 0 {
+	if origin.Kind != actions.OriginInvestigation || incidentID == 0 {
+		desc := "与之相关的事件 ID，没有就不填。"
+		if incidentID != 0 {
+			desc = fmt.Sprintf("与之相关的事件 ID；不填时默认关联当前页面事件 #%d。", incidentID)
+		}
 		incidentProperty = `,
-    "incident_id": {"type": "integer", "description": "与之相关的事件 ID，没有就不填。"}`
+    "incident_id": {"type": "integer", "description": "` + desc + `"}`
 	}
 	schema := `{
   "type": "object",
@@ -86,7 +90,7 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int, inci
 		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有" + approver + "有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
 			"这就是你在平台上做处置的方式：你不能直接改动主机，但可以用它提出动作，不要说自己没有这个能力。" +
 			"只能从固定的动作目录里选，不能执行任意命令。目录：" + strings.Join(lines, "；") + "。" +
-			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +
+			"unit 是 systemd 服务名；container 是 Docker 容器名；dir 是绝对路径的目录，哪些服务、容器或目录可以操作由每台设备的 Edge 决定，不允许时会直接告诉你。" +
 			"何时用：用户明确要求处置（重启服务、清理旧文件等），或证据已经指向明确的处置办法，而且目录里有对应的动作。" +
 			"这时优先用它提出，不要只给手工执行的命令；目录里没有对应动作时，才给出建议的手工步骤，并说明需要人工执行。" +
 			"用户已经说清楚目标（哪台主机、哪个服务或目录、多久以前）时直接提出，不要先用 ask_user 反问确认：审批就是确认；只有缺少必需的参数、又查不到时才问。主机先用 query_devices 查到 device_id。" +
@@ -118,7 +122,7 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int, inci
 			if filed >= max {
 				return agent.ToolResult{}, userError("这次最多提出 %d 个动作候选，已经用完；请把已提出的候选告诉用户", max)
 			}
-			if incidentID != 0 {
+			if incidentID != 0 && (origin.Kind == actions.OriginInvestigation || a.IncidentID == 0) {
 				a.IncidentID = incidentID
 			}
 			p := actions.Proposal{Action: a.Action, Params: a.Params, DeviceID: a.DeviceID, Reason: a.Reason, IncidentID: a.IncidentID}

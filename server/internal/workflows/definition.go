@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"picus/internal/actioncatalog"
+	"picus/internal/actions"
 	"picus/internal/pages"
 )
 
@@ -158,13 +159,17 @@ type NotifyConfig struct {
 	Text      string `json:"text"`
 }
 
-// ProposeConfig files one action of the catalog for approval. DeviceID is a number or a string
-// holding a single reference that resolves to one.
+// ProposeConfig files one action of the catalog, or an external MCP write tool call
+// (action == "mcp.call"), for approval. For catalog actions, DeviceID is a number or a string
+// holding a single reference that resolves to one. For "mcp.call", MCPTool names the enabled
+// external MCP write tool and MCPArguments holds its JSON argument object.
 type ProposeConfig struct {
-	Action   string            `json:"action"`
-	DeviceID json.RawMessage   `json:"device_id"`
-	Params   map[string]string `json:"params"`
-	Reason   string            `json:"reason"`
+	Action       string            `json:"action"`
+	DeviceID     json.RawMessage   `json:"device_id,omitempty"`
+	Params       map[string]string `json:"params,omitempty"`
+	Reason       string            `json:"reason"`
+	MCPTool      string            `json:"mcp_tool,omitempty"`
+	MCPArguments map[string]any    `json:"mcp_arguments,omitempty"`
 }
 
 // WaitConfig sleeps for Seconds (1..maxWaitSeconds).
@@ -189,6 +194,7 @@ type Issue struct {
 // Catalog is what a definition may refer to, as known when it is checked.
 type Catalog struct {
 	Tools                  map[string]bool // names of the read-only tools
+	MCPWriteTools          map[string]bool // names of enabled external MCP write tools
 	Channels               map[int64]bool  // existing notify channel ids and their enabled states
 	PersonalTemplates      map[string]pages.PageTemplate
 	requireEnabledChannels bool
@@ -337,36 +343,7 @@ func Validate(def Definition, cat Catalog) []Issue {
 				add(s.ID, "channel_id", "disabled_channel")
 			}
 		case *ProposeConfig:
-			required("action", c.Action)
-			required("reason", c.Reason)
-			a, exists := actioncatalog.Lookup(c.Action)
-			if !exists {
-				add(s.ID, "action", "unknown_action")
-			} else {
-				allowed := map[string]bool{}
-				for _, p := range a.Params {
-					allowed[p.Name] = true
-					if p.Required && strings.TrimSpace(c.Params[p.Name]) == "" {
-						add(s.ID, "params."+p.Name, "required")
-					}
-				}
-				for _, name := range sortedNames(c.Params) {
-					if !allowed[name] || strings.TrimSpace(c.Params[name]) == "" {
-						add(s.ID, "params."+name, "bad_param")
-					}
-				}
-			}
-			var value any
-			if err := decodeJSON(c.DeviceID, &value); err != nil {
-				add(s.ID, "device_id", "bad_config")
-			} else if text, ok := value.(string); ok {
-				refs, valid := parseRefs(text)
-				if !valid || len(refs) != 1 || !singleReference(text) {
-					add(s.ID, "device_id", "bad_config")
-				}
-			} else if _, ok := positiveID(value); !ok {
-				add(s.ID, "device_id", "bad_config")
-			}
+			validateProposeStep(s.ID, c, cat, add)
 		case *WaitConfig:
 			if c.Seconds < 1 || c.Seconds > maxWaitSeconds {
 				add(s.ID, "seconds", "bad_seconds")
@@ -471,6 +448,63 @@ func Validate(def Definition, cat Catalog) []Issue {
 		})
 	}
 	return issues
+}
+
+func validateProposeStep(stepID string, c *ProposeConfig, cat Catalog, add func(step, field, code string)) {
+	if strings.TrimSpace(c.Action) == "" {
+		add(stepID, "action", "required")
+	}
+	if strings.TrimSpace(c.Reason) == "" {
+		add(stepID, "reason", "required")
+	}
+	if c.Action == actions.ActionMCPCall {
+		if strings.TrimSpace(c.MCPTool) == "" {
+			add(stepID, "mcp_tool", "required")
+		} else if !cat.MCPWriteTools[c.MCPTool] {
+			add(stepID, "mcp_tool", "unknown_tool")
+		}
+		if trimmed := bytes.TrimSpace(c.DeviceID); len(trimmed) > 0 && string(trimmed) != "null" {
+			add(stepID, "device_id", "bad_config")
+		}
+		for _, name := range sortedNames(c.Params) {
+			add(stepID, "params."+name, "bad_param")
+		}
+		return
+	}
+	if strings.TrimSpace(c.MCPTool) != "" {
+		add(stepID, "mcp_tool", "bad_config")
+	}
+	if len(c.MCPArguments) > 0 {
+		add(stepID, "mcp_arguments", "bad_config")
+	}
+	a, exists := actioncatalog.Lookup(c.Action)
+	if !exists || a.ChangeOnly {
+		add(stepID, "action", "unknown_action")
+	} else {
+		allowed := map[string]bool{}
+		for _, p := range a.Params {
+			allowed[p.Name] = true
+			if p.Required && strings.TrimSpace(c.Params[p.Name]) == "" {
+				add(stepID, "params."+p.Name, "required")
+			}
+		}
+		for _, name := range sortedNames(c.Params) {
+			if !allowed[name] || strings.TrimSpace(c.Params[name]) == "" {
+				add(stepID, "params."+name, "bad_param")
+			}
+		}
+	}
+	var value any
+	if err := decodeJSON(c.DeviceID, &value); err != nil {
+		add(stepID, "device_id", "bad_config")
+	} else if text, ok := value.(string); ok {
+		refs, valid := parseRefs(text)
+		if !valid || len(refs) != 1 || !singleReference(text) {
+			add(stepID, "device_id", "bad_config")
+		}
+	} else if _, ok := positiveID(value); !ok {
+		add(stepID, "device_id", "bad_config")
+	}
 }
 
 // stepDefaults returns the default timeout of a step type, in seconds: query 60, condition 5,

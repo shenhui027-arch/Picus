@@ -10,10 +10,11 @@ import (
 
 // Scope is what the owner of a machine lets the platform do on it. The zero value allows nothing.
 type Scope struct {
-	Actions     bool     `json:"actions"`      // --allow-actions: the master switch for action.run
-	Units       []string `json:"units"`        // restartable units; a trailing "*" is a wildcard ("app-*")
-	CleanDirs   []string `json:"clean_dirs"`   // roots files may be cleaned under
-	CertTargets []string `json:"cert_targets"` // host:port the certificate check may dial; loopback is always allowed
+	Actions     bool     `json:"actions"`              // --allow-actions: the master switch for action.run
+	Units       []string `json:"units"`                // restartable units; a trailing "*" is a wildcard ("app-*")
+	Containers  []string `json:"containers,omitempty"` // restartable containers; a trailing "*" is a wildcard ("app-*")
+	CleanDirs   []string `json:"clean_dirs"`           // roots files may be cleaned under
+	CertTargets []string `json:"cert_targets"`         // host:port the certificate check may dial; loopback is always allowed
 
 	// What the change actions may touch (scope_change.go); all empty unless the owner sets them.
 	Packages    []string      `json:"packages"`                // --action-packages: package names package.switch_version may switch
@@ -29,8 +30,9 @@ const (
 	// ReasonUnitNotAllowed means the unit is absent from this Edge's restart allowlist
 	// (--action-units at installation, reported in facts). The server rejects the proposal
 	// without creating an approval; host authorization failures during execution are unit_not_authorized.
-	ReasonUnitNotAllowed = "unit_not_allowed"
-	ReasonDirNotAllowed  = "dir_not_allowed"
+	ReasonUnitNotAllowed      = "unit_not_allowed"
+	ReasonContainerNotAllowed = "container_not_allowed"
+	ReasonDirNotAllowed       = "dir_not_allowed"
 )
 
 // ParseScope builds a Scope from comma-separated lists, validating every entry. Blank entries are skipped.
@@ -122,6 +124,51 @@ func (s Scope) AllowsUnit(unit string) bool {
 	return false
 }
 
+// ParseContainerScope parses a comma-separated list of allowed Docker container names or prefix
+// patterns (ending with "*") into s.Containers. DeniedContainer prefixes/names are rejected.
+func ParseContainerScope(s *Scope, containers string) error {
+	var out []string
+	for _, item := range splitList(containers) {
+		if prefix, wildcard := strings.CutSuffix(item, "*"); wildcard {
+			if !containerPattern.MatchString(prefix) {
+				return fmt.Errorf("container pattern %q: want a name prefix followed by *", item)
+			}
+			if DeniedContainer(prefix) {
+				return fmt.Errorf("container pattern %q: these containers can never be restarted", item)
+			}
+			out = append(out, item)
+			continue
+		}
+		name, ok := NormalizeContainer(item)
+		if !ok {
+			return fmt.Errorf("container %q: not a restartable container name", item)
+		}
+		out = append(out, name)
+	}
+	s.Containers = out
+	return nil
+}
+
+// AllowsContainer says whether container (already validated) is in the owner's list; a
+// DeniedContainer is never allowed.
+func (s Scope) AllowsContainer(container string) bool {
+	if _, ok := NormalizeContainer(container); !ok {
+		return false
+	}
+	for _, p := range s.Containers {
+		if prefix, wildcard := strings.CutSuffix(p, "*"); wildcard {
+			if strings.HasPrefix(container, prefix) {
+				return true
+			}
+			continue
+		}
+		if container == p {
+			return true
+		}
+	}
+	return false
+}
+
 // CleanRoot returns the longest of the owner's clean dirs that dir is, or is below.
 func (s Scope) CleanRoot(dir string) (string, bool) {
 	best := ""
@@ -175,6 +222,11 @@ func (s Scope) Check(actionID string, params map[string]string) string {
 	case "files.cleanup":
 		if checkDir(params["dir"]) != "" || !s.AllowsDir(params["dir"]) {
 			return ReasonDirNotAllowed
+		}
+	case "docker.restart":
+		container, ok := NormalizeContainer(params["container"])
+		if !ok || !s.AllowsContainer(container) {
+			return ReasonContainerNotAllowed
 		}
 	default:
 		return s.checkChange(actionID, params)
