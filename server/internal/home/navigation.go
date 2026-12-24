@@ -22,6 +22,7 @@ var navRoutes = []navRoute{
 	{"home", "/", "首页", "首頁 home", "viewer"},
 	{"incidents", "/incidents", "告警与事件", "告警與事件 alerts incidents", "viewer"},
 	{"reports", "/reports", "报告", "報告 reports", "viewer"},
+	{"usage", "/usage", "用量与效能", "用量與效能 usage token billing cost efficacy llm 成本 费用 費用 效能", "viewer"},
 	{"assistant", "/assistant", "AI 助手", "assistant chat 对话 對話", "viewer"},
 	{"observe", "/observe", "观测", "觀測 observability", "viewer"},
 	{"topology", "/topology", "拓扑", "拓撲 topology", "viewer"},
@@ -37,6 +38,7 @@ var navRoutes = []navRoute{
 	{"inspections", "/inspections", "巡检任务", "巡檢任務 inspections", "viewer"},
 	{"approvals", "/approvals", "审批中心", "審批中心 approvals", "viewer"},
 	{"skills", "/skills", "技能", "skills", "viewer"},
+	{"changeSkills", "/change-skills", "变更技能", "變更技能 change skills changes 变更 變更 草稿", "operator"},
 	{"mcp", "/mcp", "MCP", "mcp", "admin"},
 	{"knowledge", "/knowledge", "知识中心", "知識中心 knowledge docs 文档 文件 代码仓库 程式碼儲存庫", "viewer"},
 	{"settings", "/settings", "设置", "設定 settings", "viewer"},
@@ -206,6 +208,20 @@ func (m *Module) countNavPage(ctx context.Context, key string, user auth.User) (
 		return item, err
 	case "skills":
 		total = m.deps.SkillCount()
+	case "changeSkills":
+		var draft, published int
+		err := m.deps.Pool.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE status = 'draft'),
+			count(*) FILTER (WHERE status = 'published')
+			FROM change_skill_revisions`).Scan(&draft, &published)
+		item.Counts = map[string]int{"total": draft + published, "draft": draft, "published": published}
+		return item, err
+	case "usage":
+		if user.Can("admin") {
+			err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs WHERE started_at >= now() - interval '14 days'`).Scan(&total)
+		} else {
+			err = m.deps.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs WHERE user_id = $1 AND started_at >= now() - interval '14 days'`, user.ID).Scan(&total)
+		}
 	case "devices":
 		var hosts int
 		var hostsNow time.Time
