@@ -417,15 +417,14 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 		}
 	}
 	return agent.Request{
-		Kind:          agent.KindChat,
-		User:          user,
-		Model:         in.client,
+		Kind: agent.KindChat, User: user, Model: in.client,
 		ModelID:       in.model.ID,
 		ModelName:     in.model.Name,
 		Instructions:  in.instructions,
 		History:       history,
 		Tools:         in.tools,
 		Role:          agent.RoleAssistant,
+		Resident:      agent.RoleResidentTools(in.tools, agent.RoleAssistant),
 		Loaded:        in.loaded,
 		Reasoning:     in.reasoning,
 		ContextWindow: in.model.ContextWindow,

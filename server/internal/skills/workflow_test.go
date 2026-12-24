@@ -118,8 +118,8 @@ func TestForWorkflowPlainTextMatchesLoadSkill(t *testing.T) {
 		t.Fatalf("plain skill has tools or gaps: %+v", skill)
 	}
 	tools, _, err := testModule.Tools(ctx)
-	if err != nil || len(tools) != 1 || tools[0].Name != "load_skill" {
-		t.Fatalf("tools = %+v, %v, want load_skill", tools, err)
+	if err != nil || len(tools) != 2 || tools[0].Name != "load_skill" || tools[1].Name != SearchToolName {
+		t.Fatalf("tools = %+v, %v, want load_skill and search_skills", tools, err)
 	}
 	raw, _ := json.Marshal(map[string]string{"name": name})
 	loaded, err := tools[0].Run(ctx, auth.User{Role: "viewer"}, raw)
