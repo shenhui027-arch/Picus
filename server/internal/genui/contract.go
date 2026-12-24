@@ -122,6 +122,19 @@ func uiText(path string, v any) error {
 	return nil
 }
 
+var uiEvidenceRef = regexp.MustCompile(`^(?:m\d+:)?E\d+$`)
+
+func uiQuery(path string, v any) error {
+	s, ok := v.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return fmt.Errorf("%s 必须是 PromQL 表达式字符串（不能是对象），range 和 legend 写在组件顶层与 query 同级", path)
+	}
+	if uiEvidenceRef.MatchString(strings.TrimSpace(s)) {
+		return fmt.Errorf("%s 必须是 PromQL 表达式字符串，不能填证据编号 %q；引用本轮证据请用 source 字段，或改写实际 PromQL", path, strings.TrimSpace(s))
+	}
+	return nil
+}
+
 func CheckID(path string, v any) error {
 	if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > a2uiMaxIDLen {
 		return fmt.Errorf("%s 必须是 1–%d 字符的组件 id", path, a2uiMaxIDLen)
@@ -244,9 +257,9 @@ var a2uiCatalog = map[string]uiFields{
 	"Stat":          {"label": uiTitle, "value": uiDynamicValue, "unit?": uiCaption, "hint?": uiCaption, "tone?": uiTone},
 	"Badge":         {"text": uiTitle, "tone?": uiTone},
 	"KeyValue":      {"items": uiList(1, uiFields{"label": uiText, "value": CheckCell}.check)},
-	"Chart":         {"kind": uiEnum(ChartKinds), "title?": uiCaption, "unit?": uiString, "query?": uiText, "range?": uiRange, "legend?": uiString, "items?": uiChartItems, "value?": uiNumber, "points?": uiPoints, "links?": uiLinks},
-	"Sparkline":     {"label?": uiCaption, "query?": uiText, "range?": uiRange, "unit?": uiString, "tone?": uiTone, "values?": uiList(2, uiNumber)},
-	"BarList":       {"title?": uiCaption, "unit?": uiString, "query?": uiText, "range?": uiRange, "legend?": uiString, "limit?": uiInt(20), "max?": uiPositive, "tone?": uiTone, "items?": uiList(1, uiFields{"label": uiText, "value": uiNumber, "hint?": uiString, "tone?": uiTone}.check)},
+	"Chart":         {"kind": uiEnum(ChartKinds), "title?": uiCaption, "unit?": uiString, "query?": uiQuery, "range?": uiRange, "legend?": uiString, "items?": uiChartItems, "value?": uiNumber, "points?": uiPoints, "links?": uiLinks},
+	"Sparkline":     {"label?": uiCaption, "query?": uiQuery, "range?": uiRange, "unit?": uiString, "tone?": uiTone, "values?": uiList(2, uiNumber)},
+	"BarList":       {"title?": uiCaption, "unit?": uiString, "query?": uiQuery, "range?": uiRange, "legend?": uiString, "limit?": uiInt(20), "max?": uiPositive, "tone?": uiTone, "items?": uiList(1, uiFields{"label": uiText, "value": uiNumber, "hint?": uiString, "tone?": uiTone}.check)},
 	"Grid":          {"children": uiChildren, "columns?": uiInt(4)},
 	"Section":       {"title": uiTitle, "subtitle?": uiCaption, "icon?": uiText, "children": uiChildren},
 	"Callout":       {"text": uiTitle, "title?": uiCaption, "tone?": uiNoteTone},
@@ -310,6 +323,10 @@ func Inspect(raw json.RawMessage, figure func(id, name string, props map[string]
 		fields, ok := a2uiCatalog[name]
 		if !ok {
 			problems = append(problems, fmt.Sprintf("%s.component 没有 %q 组件", path, name))
+			continue
+		}
+		if _, exists := c["id"]; !exists {
+			problems = append(problems, fmt.Sprintf("%s.id 缺少必填字段（必须是 1–%d 字符的组件 id，并与父组件 children 引用一致）", path, a2uiMaxIDLen))
 			continue
 		}
 		if err := CheckID(path+".id", c["id"]); err != nil {

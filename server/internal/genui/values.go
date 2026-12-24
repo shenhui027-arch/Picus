@@ -18,36 +18,9 @@ var (
 		"min": true, "max": true, "clamp": true, "abs": true,
 		"round": true, "floor": true, "ceil": true, "pow": true,
 	}
-	uiCanvasForbidden = []string{
-		"http://", "https://", "//",
-		"<script", "<iframe", "<object", "<embed", "<link", "<meta", "<base",
-		"@import",
-		"fetch(", "xmlhttprequest", "websocket", "eventsource", "navigator.sendbeacon", "import(",
-		"document.cookie", "localstorage", "sessionstorage", "indexeddb",
-		"window.parent", "window.top", "parent.", "top.",
-		"eval(",
-	}
-	uiCanvasForbiddenExact = []string{"Function("}
-	uiCanvasSafeURL        = regexp.MustCompile(`(?i)^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)`)
 	uiIntentTopologyTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`)
 	uiIntentIncidentTarget = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 )
-
-func hasForbiddenCanvasURL(lower string) bool {
-	for offset := 0; offset < len(lower); {
-		idx := strings.Index(lower[offset:], "url(")
-		if idx < 0 {
-			return false
-		}
-		after := offset + idx + len("url(")
-		loc := uiCanvasSafeURL.FindStringIndex(lower[after:])
-		if loc == nil {
-			return true
-		}
-		offset = after + loc[1]
-	}
-	return false
-}
 
 // Data bindings may be relative to a template row. Renderer-side function
 // calls are not part of show_ui's input or action protocol.
@@ -481,19 +454,20 @@ func (n uiNode) checkVisualCanvas() error {
 		if len(raw) > field.max {
 			return fmt.Errorf("%s.%s 长度超过上限 %d 字节", n.path, field.key, field.max)
 		}
-		lower := strings.ToLower(raw)
-		for _, bad := range uiCanvasForbidden {
-			if strings.Contains(lower, bad) {
-				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
-			}
+	}
+	if raw, ok := c["html"].(string); ok {
+		if err := checkCanvasHTML(n.path, raw); err != nil {
+			return err
 		}
-		if hasForbiddenCanvasURL(lower) {
-			return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, "url(")
+	}
+	if raw, ok := c["css"].(string); ok {
+		if err := checkCanvasCSS(n.path+".css", raw); err != nil {
+			return err
 		}
-		for _, bad := range uiCanvasForbiddenExact {
-			if strings.Contains(raw, bad) {
-				return fmt.Errorf("%s.%s 包含不允许的外部引用或脚本模式 %q", n.path, field.key, bad)
-			}
+	}
+	if raw, ok := c["script"].(string); ok {
+		if err := checkCanvasScript(n.path+".script", raw); err != nil {
+			return err
 		}
 	}
 	return nil

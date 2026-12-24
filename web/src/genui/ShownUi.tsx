@@ -27,10 +27,10 @@ export function replyUpdates(steps: Step[]) {
 export function ShownUi({ steps, live, preview, compose }: { steps: Step[] | undefined; live?: boolean; preview?: UiPreview; compose?: PanelComposer }) {
   const { shown, failed } = useMemo(() => replyUpdates(steps ?? []), [steps]);
   // Never feed unfinished arguments into the catalog. Keep validated siblings mounted
-  // while a subsequent tool call builds its own panel or replaces an existing one.
-  const shape = live && preview && 'pending' in preview ? preview.pending : undefined;
+  // while a subsequent tool call or later component in the same call streams in.
+  const shape = live && preview?.pending ? preview.pending : undefined;
   const draft = live && preview?.components ? preview : undefined;
-  const pending = live && !draft && steps?.some(step => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'running');
+  const pending = live && !draft && !shape && steps?.some(step => step.kind === 'tool' && step.name === 'show_ui' && step.status === 'running');
   if (!shown.length && !draft && !shape) return <>{compose?.([])}{pending && <A2uiPlaceholder />}</>;
   return (
     <>

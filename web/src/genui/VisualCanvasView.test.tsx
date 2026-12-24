@@ -12,7 +12,6 @@ import { prepareSurface } from './surface';
 import {
   buildCanvasSrcDoc,
   CANVAS_CSP,
-  CANVAS_FORBIDDEN_PATTERNS,
   CANVAS_MAX_CSS_BYTES,
   CANVAS_MAX_HTML_BYTES,
   CANVAS_MAX_SCRIPT_BYTES,
@@ -36,20 +35,73 @@ describe('VisualCanvas security validator', () => {
     ).toBe(true);
   });
 
-  it('rejects every forbidden security pattern across html, css, and script while allowing normal function() callbacks', () => {
-    for (const pattern of CANVAS_FORBIDDEN_PATTERNS) {
-      const mixed = pattern.toUpperCase();
-      expect(isSafeCanvasSpec({ html: `<div>${mixed}</div>` }), `html:${pattern}`).toBe(false);
-      expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: `body { /* ${mixed} */ }` }), `css:${pattern}`).toBe(false);
-      expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: `var x = "${mixed}";` }), `script:${pattern}`).toBe(false);
+  it('enforces per-field structural security across html, css, and script without false-positiving text labels or comments', () => {
+    const htmlBad = [
+      '<SCRIPT>alert(1)</script>',
+      '<iframe src="x"></iframe>',
+      '<object data="x"></object>',
+      '<embed src="x">',
+      '<link rel="stylesheet">',
+      '<meta http-equiv="refresh">',
+      '<base href="/">',
+      '<img src="http://example.com/a.png"/>',
+      '<a href="HTTPS://example.com">x</a>',
+      '<img src="//cdn.example.com/a.png"/>',
+      '<a href="javascript:alert(1)">x</a>',
+      '<svg xmlns="http://www.w3.org/2000/svg.evil.com"></svg>',
+      '<div style="background:url(x)"></div>',
+      '<svg><path marker-end="url(#ok)" style="background:url(/api/x)"/></svg>',
+      '<style>@import "evil.css";</style>',
+      '<button onclick="fetch(\'/api\')">go</button>',
+      '<button onclick="parent.postMessage(1)">go</button>',
+    ];
+    for (const sample of htmlBad) {
+      expect(isSafeCanvasSpec({ html: sample }), `html:${sample}`).toBe(false);
     }
-    expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: 'new Function("return 1")()' })).toBe(false);
-    expect(isSafeCanvasSpec({ html: '<button id="b">Go</button>', script: 'document.getElementById("b").addEventListener("click", function() { window.picusCanvas.resize(260); });' })).toBe(true);
-    // Allow same-document SVG fragment url(#id) while rejecting external/data/relative url(...)
-    expect(isSafeCanvasSpec({ html: '<svg><defs><marker id="ah-1"/><linearGradient id="g_1"/></defs><path marker-end="url(#ah-1)" fill="url(\'#g_1\')"/></svg>', css: '.a { clip-path: url("#clip:1"); }' })).toBe(true);
-    expect(isSafeCanvasSpec({ html: '<div style="background:url(x)"></div>' })).toBe(false);
-    expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: 'body { background: url(data:image/svg+xml,foo); }' })).toBe(false);
-    expect(isSafeCanvasSpec({ html: '<svg><path marker-end="url(#ok)" style="background:url(/api/x)"/></svg>' })).toBe(false);
+
+    const cssBad = [
+      '@IMPORT "evil.css";',
+      'body { background: url(data:image/svg+xml,foo); }',
+      'body { background: url(http://example.com/a.png); }',
+      'body { background: url(//cdn.example.com/a.png); }',
+      'div { width: expression(alert(1)); }',
+    ];
+    for (const sample of cssBad) {
+      expect(isSafeCanvasSpec({ html: '<div>ok</div>', css: sample }), `css:${sample}`).toBe(false);
+    }
+
+    const scriptBad = [
+      'fetch("/api")',
+      'new XMLHttpRequest()',
+      'new WebSocket("ws://x")',
+      'new EventSource("/ev")',
+      'navigator.sendBeacon("/x")',
+      'import("mod")',
+      'document.cookie',
+      'localStorage.getItem("k")',
+      'sessionStorage.clear()',
+      'indexedDB.open("db")',
+      'window.parent.postMessage(1)',
+      'window.top.location',
+      'parent.postMessage(1)',
+      'top.location = "/"',
+      'eval("1")',
+      'new Function("return 1")()',
+      'const u = "//localhost/api";',
+      'const u = "http://www.w3.org/2000/svg.evil.com";',
+    ];
+    for (const sample of scriptBad) {
+      expect(isSafeCanvasSpec({ html: '<div>ok</div>', script: sample }), `script:${sample}`).toBe(false);
+    }
+
+    // Safe HTML text labels (parent.service, top.latency), SVG xmlns, url(#id), JS comments, and function() callbacks pass.
+    expect(
+      isSafeCanvasSpec({
+        html: '<svg xmlns="http://www.w3.org/2000/svg"><defs><marker id="ah-1"/><linearGradient id="g_1"/></defs><path marker-end="url(#ah-1)" fill="url(\'#g_1\')"/><text>parent.service -> top.latency (http://order-api)</text></svg>',
+        css: '/* @import url(ignored) */ .a { clip-path: url("#clip:1"); }',
+        script: '// toggle normal vs blocked (parent.top fetch())\nconst myParent = document.getElementById("b");\nconst NS = "http://www.w3.org/2000/svg";\nif (myParent) myParent.addEventListener("click", function() { window.picusCanvas.resize(260); });',
+      }),
+    ).toBe(true);
   });
 
   it('rejects empty HTML and payloads exceeding UTF-8 byte limits', () => {

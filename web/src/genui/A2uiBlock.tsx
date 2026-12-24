@@ -106,7 +106,12 @@ function Panels({ steps, views, catalog, compose, failed, preview }: BlockProps 
           data-ui-instant={reply.streamed && !sequence ? '' : undefined}
           data-ui-preview={drawing ? '' : undefined} className="flex min-w-0 flex-col gap-2">
           <FlowRow inline kids={[<ReadingGroup key="panel" group={g} kids={kids} ids={ids} shared={!!plan[g.main]?.whole?.note} />]} />
-          {drawing && <span role="status" className="text-xs text-dim">{t('a2ui.preview')}</span>}
+          {drawing && (
+            <span role="status" className="inline-flex items-center gap-1.5 text-xs text-dim">
+              <span aria-hidden className="home-pulse inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent-fg" />
+              {t('a2ui.preview')}
+            </span>
+          )}
           {slot && failed?.has(slot) && <span role="status" className="text-xs text-warn">{t('a2ui.updateFailed')}</span>}
         </div>
       ),

@@ -272,11 +272,34 @@ describe('thinking kept while streaming', () => {
     const running = call('show_ui', { status: 'running' });
     const checking = applyEvent(drawn, { type: 'step_start', step: running })!;
     expect(checking.assistant.uiPreview).toBe(drawn.assistant.uiPreview);
-    for (const status of ['ok', 'error'] as const) {
-      const checked = applyEvent(checking, { type: 'step_end', step: { ...running, status, arguments: next } })!;
-      expect(checked.assistant.uiPreview).toBeUndefined();
-      expect(checked.assistant.steps).toHaveLength(1);
-    }
+    const committed = applyEvent(checking, { type: 'step_end', step: { ...running, status: 'ok', arguments: next } })!;
+    expect(committed.assistant.uiPreview).toBeUndefined();
+    expect(committed.assistant.steps).toHaveLength(1);
+    // A failed show_ui transitions the draft into revising so rendered cards stay steady while
+    // a strict subset of the same IDs re-streams, updates pending shape, promotes immediately when
+    // revised IDs arrive or catch up, and clears on plain text / done / stop.
+    const failed = applyEvent(checking, { type: 'step_end', step: { ...running, status: 'error', arguments: next } })!;
+    expect(failed.assistant.uiPreview).toBe(drawn.assistant.uiPreview);
+    expect(failed.uiDraftPhase).toBe('revising');
+    expect(applyEvent(failed, { type: 'ui_preview', preview: first })).toBe(failed);
+    const pendingCarry = applyEvent(failed, { type: 'ui_preview', preview: { ...first, pending: 'VisualCanvas' } })!;
+    expect(pendingCarry.assistant.uiPreview?.components).toEqual(next.components);
+    expect(pendingCarry.assistant.uiPreview?.pending).toBe('VisualCanvas');
+    // A redesigned component ID promotes immediately without waiting on length heuristics.
+    const redesigned = { components: [{ component: 'Summary', id: 'root', title: 'New' }, { component: 'Text', id: 'alt', text: 'v2' }] };
+    const promoted = applyEvent(failed, { type: 'ui_preview', preview: redesigned })!;
+    expect(promoted.uiDraftPhase).toBe('streaming');
+    expect(promoted.assistant.uiPreview?.components).toEqual(redesigned.components);
+    const caughtUp = applyEvent(failed, { type: 'ui_preview', preview: { ...next, pending: 'Chart' } })!;
+    expect(caughtUp.uiDraftPhase).toBe('streaming');
+    expect(caughtUp.assistant.uiPreview?.components).toEqual(next.components);
+    expect(caughtUp.assistant.uiPreview?.pending).toBe('Chart');
+    const fellBackToText = applyEvent(failed, { type: 'text', delta: 'summary', parent_step_id: null })!;
+    expect(fellBackToText.assistant.uiPreview).toBeUndefined();
+    expect(fellBackToText.uiDraftPhase).toBe('idle');
+    // Skeleton-only previews still clear on show_ui error.
+    const shapeFailed = applyEvent(shape, { type: 'step_end', step: { ...running, status: 'error' } })!;
+    expect(shapeFailed.assistant.uiPreview).toBeUndefined();
     expect(stopLocally(drawn).assistant.uiPreview).toBeUndefined();
     expect(applyEvent(drawn, { type: 'retry', message: '', retry: { attempt: 1, max: 3, wait_ms: 0, discard: false }, parent_step_id: null })!.assistant.uiPreview).toBeUndefined();
     expect(applyEvent(drawn, { type: 'done', message: message([]) })!.assistant.uiPreview).toBeUndefined();

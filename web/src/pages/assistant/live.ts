@@ -5,6 +5,8 @@ import type { Message, Notice, PageReceipt, Step, StreamEvent } from './types';
 
 export type PagePublishState = 'publishing' | 'retrying' | 'published' | 'fallback';
 
+export type UiDraftPhase = 'idle' | 'streaming' | 'revising';
+
 /** The exchange being streamed right now, built up from events until the server's own copy arrives. */
 export interface Live {
   user: Message;
@@ -14,6 +16,16 @@ export interface Live {
   /** Live publish_page pipeline progress during streaming. */
   pageState?: PagePublishState;
   pageAttempts?: number;
+  /** Lifecycle of the in-flight show_ui preview surface across validation retries. */
+  uiDraftPhase?: UiDraftPhase;
+}
+
+/** True when `incoming` is strictly re-streaming a proper subset of already-painted component IDs. */
+function isStrictRenderedSubset(incoming: { components?: Record<string, unknown>[] }, held: { components?: Record<string, unknown>[] } | undefined): boolean {
+  if (!incoming.components?.length || !held?.components?.length) return false;
+  if (incoming.components.length >= held.components.length) return false;
+  const heldIds = new Set(held.components.map(c => c.id));
+  return incoming.components.every(c => heldIds.has(c.id));
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {
@@ -88,6 +100,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       },
       notices: [],
       pageAttempts: 0,
+      uiDraftPhase: 'idle',
     };
   }
   if (!live) return live;
@@ -96,15 +109,40 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     case 'ui_preview': {
       if (live.assistant.status !== 'streaming') return live;
       const uiPreview = readPreview(event.preview);
-      if (!uiPreview || ('pending' in uiPreview && live.assistant.uiPreview?.components)) return live;
+      if (!uiPreview) return live;
+      const held = live.assistant.uiPreview;
+      // Never downgrade already-rendered components back to a skeleton-only frame.
+      if (!uiPreview.components && held?.components) return live;
+      // While revising after a validation error, keep already-painted cards steady while
+      // the retry re-streams a strict subset of the same component IDs; promote immediately
+      // once it covers the frontier or introduces revised component IDs.
+      if (live.uiDraftPhase === 'revising' && isStrictRenderedSubset(uiPreview, held)) {
+        if (uiPreview.pending && uiPreview.pending !== held?.pending && held?.components) {
+          return { ...live, assistant: { ...live.assistant, uiPreview: { ...held, pending: uiPreview.pending } } };
+        }
+        return live;
+      }
       return {
-        ...live, notices: resumed(live.notices),
+        ...live, notices: resumed(live.notices), uiDraftPhase: 'streaming',
         assistant: { ...live.assistant, thoughts: closeThought(live.assistant.thoughts), uiPreview },
       };
     }
     case 'text': {
-      const thoughts = (event.parent_step_id ?? null) === null ? closeThought(live.assistant.thoughts) : live.assistant.thoughts;
-      return { ...live, notices: resumed(live.notices), assistant: { ...live.assistant, thoughts, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
+      const topLevel = (event.parent_step_id ?? null) === null;
+      const thoughts = topLevel ? closeThought(live.assistant.thoughts) : live.assistant.thoughts;
+      // If the model moves on to plain text after a failed show_ui without retrying, clear the unvalidated draft.
+      const dropRevising = topLevel && live.uiDraftPhase === 'revising';
+      return {
+        ...live,
+        notices: resumed(live.notices),
+        uiDraftPhase: dropRevising ? 'idle' : live.uiDraftPhase,
+        assistant: {
+          ...live.assistant,
+          thoughts,
+          uiPreview: dropRevising ? undefined : live.assistant.uiPreview,
+          steps: appendText(steps, event.parent_step_id ?? null, event.delta),
+        },
+      };
     }
     case 'thinking':
       // A specialist's thinking is its own business; the answer's is shown.
@@ -129,12 +167,15 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     }
     case 'step_end': {
       const isPublishFail = event.step.kind === 'tool' && event.step.name === 'publish_page' && event.step.status !== 'ok';
+      const isOwnShowUi = event.step.name === 'show_ui' && event.step.parent_step_id == null;
+      const holdDraft = isOwnShowUi && event.step.status !== 'ok' && Boolean(live.assistant.uiPreview?.components?.length);
       return {
         ...live,
         pageState: isPublishFail ? 'retrying' : live.pageState,
+        uiDraftPhase: isOwnShowUi ? (holdDraft ? 'revising' : 'idle') : live.uiDraftPhase,
         assistant: {
           ...live.assistant, steps: upsertStep(steps, event.step),
-          uiPreview: event.step.name === 'show_ui' && event.step.parent_step_id == null ? undefined : live.assistant.uiPreview,
+          uiPreview: isOwnShowUi && !holdDraft ? undefined : live.assistant.uiPreview,
         },
       };
     }
@@ -162,6 +203,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       return {
         ...live,
         notices: [...live.notices.filter(n => n.code !== retryCode), notice],
+        uiDraftPhase: parent === null ? 'idle' : live.uiDraftPhase,
         assistant: { ...live.assistant, thoughts: kept, uiPreview: parent === null ? undefined : live.assistant.uiPreview, steps: event.retry.discard ? dropText(steps, parent) : steps },
       };
     }
@@ -172,6 +214,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       return {
         ...live,
         pageState: publishFailed ? undefined : pageFallback ? 'fallback' : pages?.length ? 'published' : live.pageState,
+        uiDraftPhase: 'idle',
         assistant: {
           ...event.message,
           pages,
@@ -190,7 +233,9 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
  */
 export function stopLocally(live: Live): Live {
   const thoughts = live.assistant.thoughts && endThoughts(live.assistant.thoughts, Date.now());
-  return live.assistant.status === 'streaming' ? { ...live, assistant: { ...live.assistant, status: 'stopped', thoughts, uiPreview: undefined } } : live;
+  return live.assistant.status === 'streaming'
+    ? { ...live, uiDraftPhase: 'idle', assistant: { ...live.assistant, status: 'stopped', thoughts, uiPreview: undefined } }
+    : live;
 }
 
 /** Server steps in the order they happened. */

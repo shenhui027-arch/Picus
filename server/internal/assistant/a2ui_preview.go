@@ -23,11 +23,14 @@ func (s *showing) preview(prefix string, steps []agent.Step) json.RawMessage {
 		return nil
 	}
 	parts, pending := previewTree(prefix)
+	if pending != "" && !slices.Contains(genui.ComponentNames(), pending) {
+		pending = ""
+	}
 	if len(parts) == 0 {
 		// A shape alone can reserve the right space before a query,
 		// input, template or media object is safe to mount. No IDs, data,
 		// URLs, tool arguments or executable controls cross this boundary.
-		if pending != "" && slices.Contains(genui.ComponentNames(), pending) {
+		if pending != "" {
 			frame, _ := json.Marshal(map[string]string{"pending": pending})
 			return frame
 		}
@@ -43,14 +46,18 @@ func (s *showing) preview(prefix string, steps []agent.Step) json.RawMessage {
 	}
 	// bindDisplay already filled the cells from the caller's previous steps.
 	// Keep their provenance without sending the source datasets themselves.
-	if len(args.bound.Bindings) > 0 || len(args.rankings) > 0 {
-		raw, err = json.Marshal(map[string]any{
-			"components": args.Components,
-			"presentation": uiPresentation{
+	if len(args.bound.Bindings) > 0 || len(args.rankings) > 0 || pending != "" {
+		payload := map[string]any{"components": args.Components}
+		if len(args.bound.Bindings) > 0 || len(args.rankings) > 0 {
+			payload["presentation"] = uiPresentation{
 				Version: genui.PresentationVersion, Snapshots: map[string]uiSnapshot{},
 				uiBindings: uiBindings{Bindings: args.bound.Bindings, Operations: args.bound.Operations}, Rankings: args.rankings,
-			},
-		})
+			}
+		}
+		if pending != "" {
+			payload["pending"] = pending
+		}
+		raw, err = json.Marshal(payload)
 		if err != nil || len(raw) > a2uiMaxBytes {
 			return nil
 		}
@@ -108,8 +115,15 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		}
 	}
 	// The original child order wins even when the declarations arrive out of
-	// order. Network-backed content, templates and controls wait for commit.
+	// order. Network-backed content, templates and controls wait for commit,
+	// while still advertising the next gated shape for tailored skeletons.
 	var parts []map[string]any
+	var gatedPending string
+	markPending := func(name string) {
+		if gatedPending == "" && name != "" {
+			gatedPending = name
+		}
+	}
 	seen := map[string]bool{}
 	invalid := false
 	var visit func(string) bool
@@ -120,23 +134,30 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		}
 		seen[id] = true
 		c := nodes[id]
-		if c == nil || c["query"] != nil || c["incident"] != nil {
+		if c == nil {
 			return false
 		}
 		name, _ := c["component"].(string)
+		if c["query"] != nil || c["incident"] != nil {
+			markPending(name)
+			return false
+		}
 		switch name {
 		case "Column", "Row", "Grid", "Section", "List", "Card", "Summary", "Tabs", "ViewSwitch",
 			"Text", "Badge", "Callout", "Stat", "KeyValue", "CompareCard", "WhatIf", "BarList", "Sparkline",
 			"Chart", "Table", "CodeBlock", "Steps", "Timeline", "Diagram", "Divider", "Icon", "OpsView":
 		case "Topology":
 			if c["nodes"] == nil || c["edges"] == nil {
+				markPending(name)
 				return false
 			}
 		default:
+			markPending(name)
 			return false
 		}
 		for _, v := range c {
 			if obj, ok := v.(map[string]any); ok && obj["@path"] != nil {
+				markPending(name)
 				return false
 			}
 		}
@@ -150,6 +171,7 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		}
 		if !ok {
 			parts = parts[:start]
+			markPending(name)
 			return false
 		}
 		return true
@@ -162,9 +184,15 @@ func previewTree(prefix string) ([]map[string]any, string) {
 		if root := nodes["root"]; root != nil {
 			pending, _ = root["component"].(string)
 		}
+		if pending == "" {
+			pending = gatedPending
+		}
 		return nil, pending
 	}
-	return parts, ""
+	if pending == "" {
+		pending = gatedPending
+	}
+	return parts, pending
 }
 
 func previewChildLinks(name string, c map[string]any, visit func(string) bool) (bool, bool) {
@@ -291,8 +319,7 @@ func partialRows(tail string) (map[string]any, string) {
 		}
 		c[key] = v
 	}
-	if c["id"] == "root" {
-		name, _ := c["component"].(string)
+	if name, _ := c["component"].(string); name != "" {
 		return nil, name
 	}
 	return nil, ""

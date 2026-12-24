@@ -1,6 +1,7 @@
 import { ShieldAlert, Sparkles } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isSafeCanvasCSS, isSafeCanvasHTML, isSafeCanvasScript } from './canvasSecurity';
 import { useA2uiReply } from './context';
 import { EvidenceContext } from './evidence';
 import { actionMessage, isObject } from './format';
@@ -17,39 +18,6 @@ const CANVAS_ASK_MAX_LEN = 500;
 
 export const CANVAS_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';";
-
-/** Exact forbidden substrings (case-insensitive) synced with server/internal/genui/values.go. */
-export const CANVAS_FORBIDDEN_PATTERNS = [
-  'http://',
-  'https://',
-  '//',
-  '<script',
-  '<iframe',
-  '<object',
-  '<embed',
-  '<link',
-  '<meta',
-  '<base',
-  '@import',
-  'fetch(',
-  'xmlhttprequest',
-  'websocket',
-  'eventsource',
-  'navigator.sendbeacon',
-  'import(',
-  'document.cookie',
-  'localstorage',
-  'sessionstorage',
-  'indexeddb',
-  'window.parent',
-  'window.top',
-  'parent.',
-  'top.',
-  'eval(',
-] as const;
-
-/** Case-sensitive forbidden patterns (block `new Function(...)` while allowing `function()` callbacks). */
-export const CANVAS_FORBIDDEN_EXACT = ['Function('] as const;
 
 const MIRRORED_CSS_VARS = [
   '--color-bg',
@@ -173,31 +141,7 @@ export function clampCanvasHeight(value: unknown): number {
   return Math.max(CANVAS_MIN_HEIGHT, Math.min(CANVAS_MAX_HEIGHT, Math.round(value)));
 }
 
-const CANVAS_SAFE_URL_RE = /^\s*(?:"#[A-Za-z_][A-Za-z0-9_:-]*"|'#[A-Za-z_][A-Za-z0-9_:-]*'|#[A-Za-z_][A-Za-z0-9_:-]*)\s*\)/;
-
-function hasForbiddenCanvasURL(lower: string): boolean {
-  let offset = 0;
-  while (offset < lower.length) {
-    const idx = lower.indexOf('url(', offset);
-    if (idx < 0) return false;
-    const after = idx + 4;
-    const match = CANVAS_SAFE_URL_RE.exec(lower.slice(after));
-    if (!match) return true;
-    offset = after + match[0].length;
-  }
-  return false;
-}
-
-function hasForbiddenPattern(source: string): boolean {
-  const lower = source.toLowerCase();
-  return (
-    CANVAS_FORBIDDEN_PATTERNS.some(pattern => lower.includes(pattern)) ||
-    hasForbiddenCanvasURL(lower) ||
-    CANVAS_FORBIDDEN_EXACT.some(pattern => source.includes(pattern))
-  );
-}
-
-/** Shared security validator used in both surface.ts and VisualCanvasView.tsx. */
+/** Shared per-field security validator used in both surface.ts and VisualCanvasView.tsx. */
 export function isSafeCanvasSpec(spec: { html?: unknown; css?: unknown; script?: unknown }): boolean {
   if (typeof spec.html !== 'string' || !spec.html.trim() || utf8ByteLength(spec.html) > CANVAS_MAX_HTML_BYTES) {
     return false;
@@ -208,9 +152,9 @@ export function isSafeCanvasSpec(spec: { html?: unknown; css?: unknown; script?:
   if (spec.script !== undefined && (typeof spec.script !== 'string' || utf8ByteLength(spec.script) > CANVAS_MAX_SCRIPT_BYTES)) {
     return false;
   }
-  if (hasForbiddenPattern(spec.html)) return false;
-  if (spec.css && hasForbiddenPattern(spec.css)) return false;
-  if (spec.script && hasForbiddenPattern(spec.script)) return false;
+  if (!isSafeCanvasHTML(spec.html)) return false;
+  if (spec.css && !isSafeCanvasCSS(spec.css)) return false;
+  if (spec.script && !isSafeCanvasScript(spec.script)) return false;
   return true;
 }
 

@@ -102,6 +102,15 @@ func TestShowUIPreview(t *testing.T) {
 	if v := string(s.preview(vcRaw, nil)); v != `{"pending":"VisualCanvas"}` {
 		t.Fatalf("VisualCanvas should not mount in preview, got %s", v)
 	}
+	// Once root Summary is ready, an in-flight VisualCanvas sibling advertises its pending shape alongside rendered components.
+	vcMid := `{"components":[{"id":"root","component":"Summary","title":"阻塞分析","children":["vc"]},{"id":"vc","component":"VisualCanvas","title":"连接池","html":"<div class=\"wrap`
+	var midPayload struct {
+		Components []map[string]any `json:"components"`
+		Pending    string           `json:"pending"`
+	}
+	if err := json.Unmarshal(s.preview(vcMid, nil), &midPayload); err != nil || len(midPayload.Components) != 1 || midPayload.Pending != "VisualCanvas" {
+		t.Fatalf("expected rendered Summary + pending VisualCanvas, got %s (err=%v)", s.preview(vcMid, nil), err)
+	}
 	// A later sibling must not jump ahead of a still missing first child.
 	gap := `{"components":[{"id":"root","component":"Column","children":["first","last"]},{"id":"last","component":"Text","text":"later"}`
 	if string(s.preview(gap, nil)) != `{"pending":"Column"}` {

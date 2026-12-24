@@ -77,14 +77,18 @@ export interface UiArgs {
 }
 
 // A pending shape is ephemeral. Never interpret it as a checked argument,
-// or pass any of its other fields to the renderer.
-export type UiPreview = UiArgs | { pending: string; components?: never };
+// or pass any of its other fields to the renderer. A preview may carry both
+// already-validated components and the next in-flight component's shape.
+export type UiPreview = (UiArgs & { pending?: string }) | { pending: string; components?: never };
 
 export function readPreview(value: unknown): UiPreview | null {
-  if (isObject(value) && typeof value.pending === 'string' && capabilities.components.includes(value.pending)) {
-    return { pending: value.pending };
-  }
-  return uiArgs(value);
+  if (!isObject(value)) return null;
+  const pending = typeof value.pending === 'string' && capabilities.components.includes(value.pending)
+    ? value.pending
+    : undefined;
+  const args = uiArgs(value);
+  if (args) return pending ? { ...args, pending } : args;
+  return pending ? { pending } : null;
 }
 
 /** The arguments of a show_ui step, or null when they are not an interface. */

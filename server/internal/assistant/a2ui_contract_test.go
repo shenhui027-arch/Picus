@@ -132,8 +132,20 @@ func TestA2UIContractFields(t *testing.T) {
 			t.Errorf("%s: want %s, got %v", raw, tc.path, p)
 		}
 	}
-	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"VisualCanvas","title":"t","html":"<svg><defs><marker id=\"ah-1\"/></defs><path marker-end=\"url(#ah-1)\" fill=\"url('#g_1')\"/></svg>"}]}`)); len(p) != 0 {
-		t.Errorf("same-document SVG url(#id) should be accepted, got %v", p)
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"VisualCanvas","title":"t","html":"<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><marker id=\"ah-1\"/></defs><path marker-end=\"url(#ah-1)\" fill=\"url('#g_1')\"/></svg>","script":"// toggle mode\nconst NS='http://www.w3.org/2000/svg';"}]}`)); len(p) != 0 {
+		t.Errorf("same-document SVG xmlns, url(#id), and JS // comments should be accepted, got %v", p)
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"VisualCanvas","title":"t","html":"<div>ok</div><script>1</script>"}]}`)); len(p) != 1 || !strings.Contains(p[0], "同级 script 字段") {
+		t.Errorf("inline <script> in html should guide model to script field, got %v", p)
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"Chart","kind":"area","query":"E3"}]}`)); len(p) != 1 || !strings.Contains(p[0], "不能填证据编号") {
+		t.Errorf("evidence ref in Chart.query should be rejected with PromQL guidance, got %v", p)
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"id":"root","component":"Chart","kind":"area","query":{"expr":"up","range":"15m"}}]}`)); len(p) != 1 || !strings.Contains(p[0], "不能是对象") {
+		t.Errorf("object in Chart.query should be rejected with sibling range/legend guidance, got %v", p)
+	}
+	if _, p := checkShowUI(json.RawMessage(`{"components":[{"component":"Text","text":"no id"}]}`)); len(p) != 1 || !strings.Contains(p[0], "缺少必填字段") {
+		t.Errorf("missing component id should state missing required field, got %v", p)
 	}
 }
 
@@ -219,26 +231,60 @@ func TestA2UIContractDepth(t *testing.T) {
 }
 
 func TestVisualCanvasSecurityAndLimits(t *testing.T) {
-	forbidden := []string{
-		"http://example.com", "HTTPS://example.com", "//cdn.example.com/a.js",
-		"<SCRIPT>x</script>", "<iframe src=\"x\">", "<object data=\"x\">", "<embed src=\"x\">",
-		"<link rel=\"stylesheet\">", "<meta http-equiv=\"refresh\">", "<base href=\"/\">",
-		"@IMPORT 'a.css';", "background: URL(a.png)",
-		"FETCH('/api')", "new XMLHttpRequest()", "new WebSocket('x')", "new EventSource('x')",
-		"navigator.sendBeacon('/x')", "import('mod')",
-		"document.cookie", "localStorage.getItem('k')", "sessionStorage.clear()", "indexedDB.open('db')",
-		"window.parent", "window.top", "parent.postMessage(1)", "top.location",
-		"eval('1')", "new Function('return 1')()",
+	// Per-field structural security vectors (HTML tags/attrs, CSS rules, JS APIs).
+	htmlBad := []string{
+		`<SCRIPT>x</script>`, `<iframe src="x">`, `<object data="x">`, `<embed src="x">`,
+		`<link rel="stylesheet">`, `<meta http-equiv="refresh">`, `<base href="/">`,
+		`<img src="http://example.com/a.png">`, `<a href="HTTPS://example.com">x</a>`,
+		`<img src="//cdn.example.com/a.png">`, `<a href="javascript:alert(1)">x</a>`,
+		`<svg xmlns="http://www.w3.org/2000/svg.evil.com"></svg>`,
+		`<div style="background:url(/api/x)"></div>`, `<style>@import 'a.css';</style>`,
+		`<button onclick="fetch('/api')">go</button>`, `<button onclick="parent.postMessage(1)">go</button>`,
 	}
-	for _, sample := range forbidden {
-		for _, field := range []string{"html", "css", "script"} {
-			body := map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": "<div>ok</div>"}
-			body[field] = sample
-			raw, _ := json.Marshal(map[string]any{"components": []any{body}})
-			if _, p := checkShowUI(raw); len(p) == 0 {
-				t.Errorf("field %s accepted forbidden pattern %q", field, sample)
-			}
+	cssBad := []string{
+		`@IMPORT 'a.css';`, `body { background: URL(a.png); }`,
+		`body { background: url(http://example.com/a.png); }`,
+		`body { background: url(//cdn.example.com/a.png); }`,
+		`div { width: expression(alert(1)); }`,
+	}
+	scriptBad := []string{
+		`const u = "http://example.com";`, `const u = "HTTPS://example.com";`,
+		`const u = "http://www.w3.org/2000/svg.evil.com";`, `const u = "//cdn.example.com/a.js";`,
+		`const u = "//localhost/api";`,
+		`FETCH('/api')`, `new XMLHttpRequest()`, `new WebSocket('x')`, `new EventSource('x')`,
+		`navigator.sendBeacon('/x')`, `import('mod')`,
+		`document.cookie`, `localStorage.getItem('k')`, `sessionStorage.clear()`, `indexedDB.open('db')`,
+		`window.parent`, `window.top`, `parent.postMessage(1)`, `top.location`,
+		`eval('1')`, `new Function('return 1')()`,
+	}
+	for _, sample := range htmlBad {
+		raw, _ := json.Marshal(map[string]any{"components": []any{map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": sample}}})
+		if _, p := checkShowUI(raw); len(p) == 0 {
+			t.Errorf("html accepted forbidden vector %q", sample)
 		}
+	}
+	for _, sample := range cssBad {
+		raw, _ := json.Marshal(map[string]any{"components": []any{map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": "<div>ok</div>", "css": sample}}})
+		if _, p := checkShowUI(raw); len(p) == 0 {
+			t.Errorf("css accepted forbidden vector %q", sample)
+		}
+	}
+	for _, sample := range scriptBad {
+		raw, _ := json.Marshal(map[string]any{"components": []any{map[string]any{"id": "root", "component": "VisualCanvas", "title": "t", "html": "<div>ok</div>", "script": sample}}})
+		if _, p := checkShowUI(raw); len(p) == 0 {
+			t.Errorf("script accepted forbidden vector %q", sample)
+		}
+	}
+	// Harmless text labels (parent.service, top.latency), SVG xmlns, url(#id), and comments must not false-positive.
+	safe := map[string]any{
+		"id": "root", "component": "VisualCanvas", "title": "t",
+		"html":   `<div class="card"><svg xmlns="http://www.w3.org/2000/svg"><text>parent.service -> top.latency (http://order-api)</text></svg></div>`,
+		"css":    `/* comment: @import url(ignored) */ .card { clip-path: url(#mask-1); }`,
+		"script": "// toggle normal vs blocked (parent.top fetch())\nconst myParent = document.querySelector('.card');\nconst NS = 'http://www.w3.org/2000/svg';\nfunction stop() { return myParent; }",
+	}
+	rawSafe, _ := json.Marshal(map[string]any{"components": []any{safe}})
+	if _, p := checkShowUI(rawSafe); len(p) != 0 {
+		t.Errorf("safe VisualCanvas with SVG xmlns, text labels, and comments was rejected: %v", p)
 	}
 	// Size limits for html (>12000), css (>6000), script (>6000).
 	for _, tc := range []struct {

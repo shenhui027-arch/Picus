@@ -720,10 +720,11 @@ func (r *run) displayInput(l *loop) func(int, string, string) {
 		call = index
 		delta := prefix[offset:]
 		offset = len(prefix)
-		// A closed table row is an array. Before the first paint a field
-		// boundary can also provide the type of the surface being built.
-		// Avoid rescanning a large leading data model at every comma.
-		if !strings.ContainsAny(delta, "}]") && !(previous == "" && len(prefix) <= 512 && strings.Contains(delta, ",")) {
+		// A closed table row is an array. Also re-check on comma boundaries when
+		// no pending component shape is active yet so newly started heavy blocks
+		// (e.g. VisualCanvas, Chart, WhatIf) advertise their skeleton immediately.
+		hasPending := strings.Contains(previous, `"pending":`)
+		if !strings.ContainsAny(delta, "}]") && (hasPending || !strings.Contains(delta, ",")) {
 			return
 		}
 		panel := tool.Preview(prefix, r.steps)
