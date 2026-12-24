@@ -515,3 +515,29 @@ func TestGzipMiddlewareStreamingAndBypass(t *testing.T) {
 		t.Fatal("expected Hijacker to pass through gzipMiddleware")
 	}
 }
+
+func TestCanvasSandboxUsesIsolatedCSPAndSameOriginFraming(t *testing.T) {
+	srv := newTestServer(fstest.MapFS{
+		"index.html":          {Data: []byte("<html></html>")},
+		"canvas-sandbox.html": {Data: []byte("<!doctype html><html></html>")},
+	})
+
+	canvasRes := get(t, srv, "/canvas-sandbox.html")
+	if canvasRes.Code != http.StatusOK {
+		t.Fatalf("canvas sandbox status = %d", canvasRes.Code)
+	}
+	if got := canvasRes.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Fatalf("canvas X-Frame-Options = %q, want SAMEORIGIN", got)
+	}
+	if got := canvasRes.Header().Get("Content-Security-Policy"); got != canvasSandboxCSP {
+		t.Fatalf("canvas CSP = %q, want %q", got, canvasSandboxCSP)
+	}
+
+	rootRes := get(t, srv, "/")
+	if got := rootRes.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("root X-Frame-Options = %q, want DENY", got)
+	}
+	if got := rootRes.Header().Get("Content-Security-Policy"); strings.Contains(got, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("root CSP must not regress to unsafe-inline: %q", got)
+	}
+}

@@ -119,6 +119,13 @@ const consoleCSPSuffix = "; style-src 'self' 'unsafe-inline'; img-src 'self' dat
 
 const consoleCSP = consoleCSPPrefix + themeBootstrapScriptHash + consoleCSPSuffix
 
+// canvasSandboxPath is the dedicated sandboxed VisualCanvas host document. Serving it with its
+// own HTTP CSP prevents Chromium/Firefox from intersecting the console's strict SHA-256 script-src
+// into srcdoc frames while keeping the console itself free of 'unsafe-inline' and isolating the
+// canvas in an opaque origin via <iframe sandbox="allow-scripts"> (no allow-same-origin).
+const canvasSandboxPath = "/canvas-sandbox.html"
+const canvasSandboxCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
 func buildConsoleCSP(console fs.FS) string {
 	if console != nil {
 		if raw, err := fs.ReadFile(console, "index.html"); err == nil {
@@ -209,10 +216,16 @@ func securityHeadersWithCSP(csp string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("X-Frame-Options", "DENY")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		h.Set("Content-Security-Policy", csp)
+		if r.URL.Path == canvasSandboxPath {
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+			h.Set("Content-Security-Policy", canvasSandboxCSP)
+		} else {
+			h.Set("Referrer-Policy", "same-origin")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Content-Security-Policy", csp)
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			h.Set("Cache-Control", "no-store")
 		}

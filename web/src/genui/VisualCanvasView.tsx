@@ -496,7 +496,11 @@ export function VisualCanvasView({
   const [frameHeight, setFrameHeight] = useState(() => clampCanvasHeight(height));
   const [pendingAsk, setPendingAsk] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const frameReadyRef = useRef(false);
+  const initializedSpecRef = useRef<string | null>(null);
   const lastAskAt = useRef(0);
+  const useSrcDocFallback = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const specKey = `${token}:${html}\0${css ?? ''}\0${script ?? ''}`;
 
   useEffect(() => {
     setFrameHeight(clampCanvasHeight(height));
@@ -509,7 +513,7 @@ export function VisualCanvasView({
   const initialTheme = useMemo(() => readHostCanvasTheme(), []);
 
   const srcDoc = useMemo(() => {
-    if (!safe) return '';
+    if (!safe || !useSrcDocFallback) return '';
     return buildCanvasSrcDoc({
       html,
       css,
@@ -518,7 +522,33 @@ export function VisualCanvasView({
       theme: initialTheme.theme,
       vars: initialTheme.vars,
     });
-  }, [safe, html, css, script, token, initialTheme]);
+  }, [safe, useSrcDocFallback, html, css, script, token, initialTheme]);
+
+  const pushInit = () => {
+    const target = iframeRef.current?.contentWindow;
+    if (!target || !safe || useSrcDocFallback || initializedSpecRef.current === specKey) return;
+    initializedSpecRef.current = specKey;
+    const { theme, vars } = readHostCanvasTheme();
+    target.postMessage(
+      {
+        type: 'picus-canvas:init',
+        token,
+        html,
+        css: css ?? '',
+        semanticCss: SEMANTIC_CANVAS_CSS,
+        script: script ?? '',
+        theme,
+        vars,
+      },
+      '*',
+    );
+  };
+
+  // Re-initialize sandbox content whenever the spec changes after the frame is ready.
+  useEffect(() => {
+    if (!frameReadyRef.current || !safe || useSrcDocFallback) return;
+    pushInit();
+  }, [safe, useSrcDocFallback, token, html, css, script]);
 
   // Sync dark/light theme changes into the sandboxed iframe without resetting canvas state.
   const syncTheme = () => {
@@ -526,6 +556,15 @@ export function VisualCanvasView({
     if (!target) return;
     const { theme, vars } = readHostCanvasTheme();
     target.postMessage({ type: 'picus-canvas:theme', token, theme, vars }, '*');
+  };
+
+  const handleFrameLoad = () => {
+    frameReadyRef.current = true;
+    if (useSrcDocFallback) {
+      syncTheme();
+    } else {
+      pushInit();
+    }
   };
 
   useEffect(() => {
@@ -543,7 +582,15 @@ export function VisualCanvasView({
     const onMessage = (event: MessageEvent) => {
       const frameWindow = iframeRef.current?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
-      if (!isObject(event.data) || event.data.token !== token) return;
+      if (!isObject(event.data)) return;
+
+      if (event.data.type === 'picus-canvas:ready' && !useSrcDocFallback) {
+        frameReadyRef.current = true;
+        pushInit();
+        return;
+      }
+
+      if (event.data.token !== token) return;
 
       if (event.data.type === 'picus-canvas:resize') {
         const next = clampCanvasHeight(event.data.height);
@@ -562,7 +609,7 @@ export function VisualCanvasView({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [safe, token, historical, onAction]);
+  }, [safe, useSrcDocFallback, token, historical, onAction, html, css, script]);
 
   const confirmPendingAsk = () => {
     if (!pendingAsk || historical || !onAction) return;
@@ -619,9 +666,10 @@ export function VisualCanvasView({
           ref={iframeRef}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={srcDoc}
+          src={useSrcDocFallback ? undefined : '/canvas-sandbox.html'}
+          srcDoc={useSrcDocFallback ? srcDoc : undefined}
           title={title}
-          onLoad={syncTheme}
+          onLoad={handleFrameLoad}
           style={{ height: `${frameHeight}px` }}
           className="block w-full border-0 bg-transparent transition-[height] duration-[var(--motion-layout,280ms)] ease-[var(--ease-smooth)]"
         />
