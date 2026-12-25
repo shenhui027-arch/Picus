@@ -344,5 +344,151 @@
     "heldReceivers": "影子告警還會發給 {{receivers}}，為免打擾，這條規則的告警暫不下發。給影子告警加一條只到 picus 的路由（見部署文件「通知模式與 Alertmanager 路由」），或改由 Picus 管理 Alertmanager 配置，一分鐘內自動恢復。",
     "heldOther": "暫不下發這條規則的告警：{{reason}}。條件滿足後一分鐘內自動恢復。",
     "receiverSeparator": "、"
+  },
+  "aiCopilot": {
+    "open": "AI 配置告警",
+    "title": "AI 配置告警",
+    "subtitle": "用自然語言描述告警訴求，自動發現 Prometheus 即時指標並做歷史回放試算，絕不自動儲存。",
+    "promptLabel": "告警需求描述",
+    "promptPlaceholder": "例如：資料庫連線等待數連續 2 小時增速明顯高於昨天同期，先影子觀察",
+    "quickPrompts": "快捷場景",
+    "chips": {
+      "growth": "資料庫連線等待數連續 2 小時增速明顯高於昨天同期，先影子觀察",
+      "latency": "核心服務 P99 延遲異常飆升，需要動態基線告警",
+      "disk": "磁碟使用率預計 24 小時內寫滿"
+    },
+    "modeLabel": "規則類型",
+    "mode": {
+      "auto": "自動選擇",
+      "anomaly": "動態異常（增速/基線）",
+      "custom": "PromQL 規則"
+    },
+    "windowLabel": "回放視窗",
+    "generate": "生成候選規則並回放",
+    "generating": "正在發現指標並回放試算…",
+    "discoveredMetrics": "即時發現的 Prometheus 指標",
+    "explanation": "規則說明",
+    "recommendation": "上線建議",
+    "recommendedShadow": "推薦：影子模式（shadow）先行觀察",
+    "draftPreview": "規則草稿（可內聯編輯）",
+    "invalidJson": "規則 JSON 格式不合法，請修正後再試算或儲存",
+    "rerunBacktest": "重新回放試算",
+    "backtesting": "正在回放試算…",
+    "humanConfirmHint": "安全護欄：AI 草稿永遠不會自動生效，請審閱回放結果後由人工確認儲存或提交審批提案。",
+    "saveShadow": "以影子模式儲存（推薦）",
+    "saveActive": "正式模式儲存",
+    "openInEditor": "填入規則編輯器確認儲存",
+    "submitProposal": "提交待審批提案",
+    "saving": "正在儲存…",
+    "submitting": "正在提交提案…",
+    "savedAnomaly": "已儲存異常檢測規則「{{name}}」（{{mode}}）",
+    "modeText": {
+      "shadow": "影子模式",
+      "active": "正式模式"
+    },
+    "proposalSubmitted": "已提交待審批提案 #{{id}}",
+    "kindBadge": {
+      "anomaly": "動態異常規則",
+      "custom": "PromQL 自定義規則"
+    },
+    "issuesTitle": "校驗提示",
+    "modelUnavailable": "未配置可用的大語言模型，請先在「設定 → 模型」配置預設對話模型。"
+  },
+  "backtest": {
+    "title": "Prometheus 歷史回放試算",
+    "valid": "校驗通過",
+    "invalid": "校驗未通過",
+    "promUnavailable": "Prometheus 不可用：未能拉取歷史樣本，僅完成了語法與結構校驗（不會偽造回放資料）。",
+    "window": "回放視窗",
+    "firingCount": "預計觸發",
+    "firingTimes": "{{count}} 次",
+    "seriesCount": "覆蓋序列",
+    "cardinalityRisk": "基數風險",
+    "noiseGrade": "噪聲評級",
+    "risk": {
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "unknown": "未知"
+    },
+    "generatedPromql": "生成的告警 PromQL",
+    "recordingRules": "關聯記錄規則（{{count}} 條）",
+    "windowsTitle": "歷史觸發時間窗（共 {{count}} 次）",
+    "windowsEmpty": "過去 {{window}} 內未觸發告警",
+    "colStart": "開始時間",
+    "colDuration": "持續時長",
+    "colPeak": "峰值",
+    "colLabels": "標籤",
+    "seconds": "{{value}} 秒"
+  },
+  "noiseDiagnose": {
+    "open": "AI 噪聲治理",
+    "title": "AI 告警噪聲治理",
+    "subtitle": "分析近 7/30 天觸發頻次、持續時長與 AI 無故障誤報佔比，為高頻抖動規則提供可一鍵回放驗證的調優補丁。",
+    "run": "重新診斷",
+    "running": "正在診斷告警噪聲…",
+    "llmEnriched": "AI 增強診斷",
+    "deterministic": "統計規則診斷",
+    "emptyTitle": "未發現高頻抖動或高誤報規則",
+    "score": "噪聲分 {{score}}",
+    "firings7d": "7 天觸發",
+    "firings30d": "30 天觸發",
+    "avgMinutes": "平均持續",
+    "falseAlarm": "無故障佔比",
+    "recommendations": "調優建議",
+    "backtestAction": "回放驗證此建議",
+    "proposeAction": "提交調優提案",
+    "proposedToast": "已為「{{name}}」提交調優提案 #{{id}}",
+    "action": {
+      "increase_for": "延長持續時間",
+      "switch_to_anomaly": "轉動態基線",
+      "add_volume_guard": "流量保護",
+      "raise_floor": "提高門檻",
+      "shadow_mode": "影子觀察"
+    }
+  },
+  "proposals": {
+    "open": "待審批提案",
+    "title": "配置提案審批箱",
+    "subtitle": "由外部 MCP Agent 或 AI 助手提交的候選配置變更，均需人工審閱批准後才會寫入並下發，並記錄審計日誌。",
+    "filterPending": "待審批",
+    "filterAll": "全部",
+    "emptyPending": "當前沒有待審批的配置提案",
+    "emptyAll": "還沒有配置提案記錄",
+    "refresh": "重新整理",
+    "domain": {
+      "alert_rule": "告警規則",
+      "anomaly_rule": "動態異常",
+      "alert_policy": "通知策略",
+      "silence": "靜默",
+      "redaction": "脫敏規則"
+    },
+    "source": {
+      "mcp": "MCP Agent",
+      "copilot": "AI 助手"
+    },
+    "status": {
+      "pending": "待審批",
+      "approved": "已批准",
+      "applied": "已生效",
+      "rejected": "已駁回",
+      "failed": "下發失敗"
+    },
+    "proposer": "提交者：{{who}}",
+    "reviewer": "審批者：{{who}}",
+    "entryKey": "目標條目",
+    "showDetails": "展開 Payload 與校驗/回放詳情",
+    "hideDetails": "收起詳情",
+    "payloadLabel": "候選配置 Payload",
+    "validationLabel": "校驗結果",
+    "backtestLabel": "歷史回放結果",
+    "reviewNotePlaceholder": "可選：填寫審批或駁回備註…",
+    "approve": "批准生效",
+    "reject": "駁回",
+    "adminRequiredForRedaction": "脫敏規則提案僅允許管理員審批",
+    "approvedToast": "提案 #{{id}} 已批准並生效",
+    "failedToast": "提案 #{{id}} 批准後下發失敗",
+    "rejectedToast": "提案 #{{id}} 已駁回",
+    "applyError": "下發失敗原因"
   }
 }

@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronDown, ChevronRight, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Field, Input, TagInput } from '../../ui';
 import {
@@ -24,13 +24,19 @@ export function LogStoreFields({
   draft,
   change,
   fieldError,
+  expandFieldsSignal = 0,
 }: {
   draft: Draft;
   change: (patch: Partial<Draft>) => void;
   fieldError: (field: keyof Draft) => string | undefined;
+  expandFieldsSignal?: number;
 }) {
   const { t } = useTranslation('datasources');
   const [fieldsOpen, setFieldsOpen] = useState(false);
+
+  useEffect(() => {
+    if (expandFieldsSignal > 0) setFieldsOpen(true);
+  }, [expandFieldsSignal]);
   const fields: LogFieldMapping = { ...ecsDefaultFields, ...(draft.fields ?? {}) };
   const isEcsDefault = fieldKeys.every(key => fields[key] === ecsDefaultFields[key]);
 

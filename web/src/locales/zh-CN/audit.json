@@ -273,7 +273,10 @@
     "change_run_step": "技能运行步骤变化",
     "investigation_steer": "向调查发送线索",
     "assistant_steer": "向对话发送补充",
-    "telemetry_capabilities_refresh": "刷新可观测能力"
+    "telemetry_capabilities_refresh": "刷新可观测能力",
+    "config_proposal_create": "提交配置提案",
+    "config_proposal_approve": "批准配置提案",
+    "config_proposal_reject": "驳回配置提案"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
@@ -302,7 +305,8 @@
     "llm_provider": "模型提供方",
     "llm_model": "模型",
     "skill": "技能",
-    "skills": "技能"
+    "skills": "技能",
+    "config_proposal": "配置提案"
   },
   "summary": {
     "title": "操作分布与趋势",

@@ -1,0 +1,323 @@
+import { Check, ChevronDown, ChevronRight, Inbox, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatRecent } from '../../lib/format';
+import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
+import { Badge, Button, Drawer, EmptyState, Input, Segmented, SkeletonRows, Spinner, toast, Tooltip, type Tone } from '../../ui';
+import {
+  useApproveConfigProposal,
+  useConfigProposals,
+  useRejectConfigProposal,
+  type ConfigProposal,
+} from './copilotApi';
+
+const domainTone = (domain: string): Tone => {
+  switch (domain) {
+    case 'alert_rule': return 'accent';
+    case 'anomaly_rule': return 'info';
+    case 'redaction': return 'warn';
+    default: return 'neutral';
+  }
+};
+
+const statusTone = (status: string): Tone => {
+  switch (status) {
+    case 'pending': return 'warn';
+    case 'applied':
+    case 'approved': return 'ok';
+    case 'failed': return 'bad';
+    default: return 'neutral';
+  }
+};
+
+function hasJsonContent(val: unknown): boolean {
+  if (val == null) return false;
+  if (typeof val === 'object' && !Array.isArray(val)) {
+    return Object.keys(val as Record<string, unknown>).length > 0;
+  }
+  return true;
+}
+
+/** Single proposal card (exported for focused unit testing). */
+export function ProposalItemCard({
+  proposal,
+  canOperate,
+  isAdmin,
+  approving,
+  rejecting,
+  onApprove,
+  onReject,
+}: {
+  proposal: ConfigProposal;
+  canOperate: boolean;
+  isAdmin: boolean;
+  approving: boolean;
+  rejecting: boolean;
+  onApprove: (id: number, note: string) => void;
+  onReject: (id: number, note: string) => void;
+}) {
+  const { t } = useTranslation('alertrules');
+  const timezone = useTimezone();
+  const [expanded, setExpanded] = useState(false);
+  const [note, setNote] = useState('');
+
+  const isPending = proposal.status === 'pending';
+  const needsAdmin = proposal.domain === 'redaction';
+  const canReview = isPending && (needsAdmin ? isAdmin : canOperate);
+  const busy = approving || rejecting;
+
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border border-line bg-panel/45 p-3.5">
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs text-dim">#{proposal.id}</span>
+            <Badge tone={domainTone(proposal.domain)}>
+              {t(`proposals.domain.${proposal.domain}`, { defaultValue: proposal.domain })}
+            </Badge>
+            <Badge tone="neutral">
+              {t(`proposals.source.${proposal.source}`, { defaultValue: proposal.source })}
+            </Badge>
+            <Badge tone={statusTone(proposal.status)}>
+              {t(`proposals.status.${proposal.status}`, { defaultValue: proposal.status })}
+            </Badge>
+          </div>
+          <h4 className="m-0 text-[13px] font-semibold text-fg">{proposal.title}</h4>
+        </div>
+        <span className="whitespace-nowrap text-xs tabular-nums text-dim">
+          {formatRecent(proposal.created_at, timezone)}
+        </span>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+        <span>{t('proposals.proposer', { who: proposal.proposed_by || '—' })}</span>
+        {proposal.entry_key && (
+          <span>
+            {t('proposals.entryKey')}:{' '}
+            <code className="rounded bg-panel-2 px-1 py-0.5 font-mono text-[11px] text-fg">{proposal.entry_key}</code>
+          </span>
+        )}
+        {proposal.reviewed_by && (
+          <span>
+            {t('proposals.reviewer', { who: proposal.reviewed_by })}
+            {proposal.reviewed_at ? ` · ${formatRecent(proposal.reviewed_at, timezone)}` : ''}
+          </span>
+        )}
+      </div>
+
+      {proposal.summary && (
+        <p className="m-0 text-xs leading-5 text-muted">{proposal.summary}</p>
+      )}
+
+      {proposal.review_note && (
+        <p className="m-0 rounded-md bg-panel-2/60 px-2.5 py-1.5 text-xs text-muted">
+          {proposal.review_note}
+        </p>
+      )}
+
+      {proposal.apply_error && (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-bad-line bg-bad-soft/60 px-2.5 py-2 text-xs text-bad-text">
+          <ShieldAlert size={14} aria-hidden className="mt-0.5 shrink-0" />
+          <span>
+            <strong>{t('proposals.applyError')}：</strong>
+            {proposal.apply_error}
+          </span>
+        </div>
+      )}
+
+      <div>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(open => !open)}
+          className="motion-fast inline-flex items-center gap-1 text-xs font-medium text-accent-text transition-opacity hover:opacity-80"
+        >
+          {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+          {t(expanded ? 'proposals.hideDetails' : 'proposals.showDetails')}
+        </button>
+        {expanded && (
+          <div className="ui-reveal mt-2 flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-dim">{t('proposals.payloadLabel')}</span>
+              <pre className="m-0 max-h-56 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
+                {JSON.stringify(proposal.payload, null, 2)}
+              </pre>
+            </div>
+            {hasJsonContent(proposal.validation) && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-dim">{t('proposals.validationLabel')}</span>
+                <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
+                  {JSON.stringify(proposal.validation, null, 2)}
+                </pre>
+              </div>
+            )}
+            {hasJsonContent(proposal.backtest) && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-dim">{t('proposals.backtestLabel')}</span>
+                <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
+                  {JSON.stringify(proposal.backtest, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {isPending && (
+        <div className="flex flex-col gap-2 border-t border-panel-2 pt-2.5">
+          {canReview ? (
+            <>
+              <Input
+                aria-label={t('proposals.reviewNotePlaceholder')}
+                value={note}
+                onChange={e => setNote(e.target.value)}
+                placeholder={t('proposals.reviewNotePlaceholder')}
+                disabled={busy}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => onApprove(proposal.id, note.trim())}
+                >
+                  {approving ? <Spinner size={12} /> : <Check size={13} aria-hidden />}
+                  {t('proposals.approve')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => onReject(proposal.id, note.trim())}
+                >
+                  {rejecting ? <Spinner size={12} /> : <X size={13} aria-hidden />}
+                  {t('proposals.reject')}
+                </Button>
+              </div>
+            </>
+          ) : needsAdmin ? (
+            <Tooltip content={t('proposals.adminRequiredForRedaction')}>
+              <span className="inline-flex w-fit items-center gap-1.5 text-xs text-warn">
+                <ShieldAlert size={13} aria-hidden />
+                {t('proposals.adminRequiredForRedaction')}
+              </span>
+            </Tooltip>
+          ) : null}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Config Proposals approval inbox drawer (used from AlertRulesPage and McpPage). */
+export function ConfigProposalsDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation('alertrules');
+  const [filter, setFilter] = useState<'pending' | ''>('pending');
+  const proposals = useConfigProposals(filter, open);
+  const approve = useApproveConfigProposal();
+  const reject = useRejectConfigProposal();
+  const canOperate = useCanOperate();
+  const isAdmin = useIsAdmin();
+
+  const handleApprove = (id: number, review_note: string) => {
+    approve.mutate(
+      { id, review_note },
+      {
+        onSuccess: updated => {
+          if (updated.status === 'failed') {
+            toast({ title: t('proposals.failedToast', { id }), description: updated.apply_error, tone: 'bad' });
+          } else {
+            toast({ title: t('proposals.approvedToast', { id }), tone: 'ok' });
+          }
+        },
+        onError: err => toast({ title: err.message, tone: 'bad' }),
+      },
+    );
+  };
+
+  const handleReject = (id: number, review_note: string) => {
+    reject.mutate(
+      { id, review_note },
+      {
+        onSuccess: () => toast({ title: t('proposals.rejectedToast', { id }), tone: 'ok' }),
+        onError: err => toast({ title: err.message, tone: 'bad' }),
+      },
+    );
+  };
+
+  const items = proposals.data?.items ?? [];
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      width="w-[min(740px,100vw)]"
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Inbox size={16} aria-hidden className="text-accent-fg" />
+          {t('proposals.title')}
+          {typeof proposals.data?.pending_count === 'number' && proposals.data.pending_count > 0 && (
+            <Badge tone="warn" className="tabular-nums">{proposals.data.pending_count}</Badge>
+          )}
+        </span>
+      }
+      meta={<span className="text-xs text-muted">{t('proposals.subtitle')}</span>}
+      actions={
+        <Button size="sm" disabled={proposals.isFetching} onClick={() => void proposals.refetch()}>
+          {proposals.isFetching ? <Spinner size={13} /> : <RefreshCw size={13} aria-hidden />}
+          {t('proposals.refresh')}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-4 px-5 py-4">
+        <div className="flex items-center justify-between gap-2">
+          <Segmented<'pending' | ''>
+            value={filter}
+            onChange={setFilter}
+            label={t('proposals.title')}
+            options={[
+              { value: 'pending', label: t('proposals.filterPending') },
+              { value: '', label: t('proposals.filterAll') },
+            ]}
+          />
+          {proposals.data && (
+            <span className="text-xs tabular-nums text-dim">
+              {items.length}
+            </span>
+          )}
+        </div>
+
+        {proposals.isPending && <SkeletonRows rows={3} />}
+        {proposals.isError && !proposals.data && (
+          <EmptyState
+            tone="bad"
+            title={proposals.error.message}
+            action={<Button size="sm" onClick={() => void proposals.refetch()}>{t('retry')}</Button>}
+          />
+        )}
+        {proposals.data && items.length === 0 && (
+          <EmptyState
+            icon={<Inbox size={18} />}
+            title={t(filter === 'pending' ? 'proposals.emptyPending' : 'proposals.emptyAll')}
+          />
+        )}
+        {items.length > 0 && (
+          <div className="flex flex-col gap-3">
+            {items.map(proposal => (
+              <ProposalItemCard
+                key={proposal.id}
+                proposal={proposal}
+                canOperate={canOperate}
+                isAdmin={isAdmin}
+                approving={approve.isPending && approve.variables?.id === proposal.id}
+                rejecting={reject.isPending && reject.variables?.id === proposal.id}
+                onApprove={handleApprove}
+                onReject={handleReject}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}

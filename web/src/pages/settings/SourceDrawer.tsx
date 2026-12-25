@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Radar, RotateCcw, XCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -8,10 +8,11 @@ import {
   Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
 } from '../../ui';
 import {
-  authTypes, isLogStoreKind, logStoreAuthTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
+  authTypes, isLogStoreKind, logStoreAuthTypes, mergeInferredFields, savedDraft, useGrafanaCatalog, useInspectSource, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type LogFieldMapping, type Source, type SourceKind, type UnboundSource,
 } from './api';
 import { LogStoreFields, LogStoreProbeCard } from './LogStoreFields';
 import { FormError, probeText, useOpenCount } from './parts';
+import { SourceInspectCard } from './SourceInspectCard';
 
 /** Editing one data source in a side drawer; `source` null closes it. */
 export function SourceDrawer({ source, rebind, onClose, onUnbound }: {
@@ -123,7 +124,9 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
   const [confirmation, setConfirmation] = useState<{ draft: Draft; items: UnboundSource[] } | null>(null);
   const busy = save.isPending || preview.isPending;
   const test = useTestSource();
+  const inspect = useInspectSource();
   const [draft, setDraft] = useState<Draft>(savedDraft(source));
+  const [expandFieldsSignal, setExpandFieldsSignal] = useState(0);
   const canUseGrafana = viaGrafanaKinds.includes(source.kind);
   const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid || rebind ? 'grafana' : 'direct');
   const viaGrafana = canUseGrafana && via === 'grafana';
@@ -137,8 +140,17 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
+    if ('url' in patch || 'auth_type' in patch || 'username' in patch || 'secret' in patch || 'grafana_uid' in patch || 'indices' in patch) {
+      inspect.reset();
+    }
     save.reset();
     preview.reset();
+  };
+  const applyInferredFields = (inferred: Partial<LogFieldMapping>) => {
+    setDraft(current => ({ ...current, fields: mergeInferredFields(current.fields, inferred) }));
+    setExpandFieldsSignal(count => count + 1);
+    save.reset();
+    toast({ title: t('inspect.fieldsApplied'), tone: 'ok' });
   };
   // Saving an empty direct address disables monitoring and clears credentials.
   const sent = (): Draft => (viaGrafana
@@ -177,7 +189,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
     else persist(draft);
   };
 
-  const error = save.error ?? preview.error ?? test.error;
+  const error = save.error ?? preview.error ?? test.error ?? inspect.error;
   // The server checks the address before the browser address, so with a well-formed address the browser address is the bad one.
   const errorField = error instanceof ApiError && error.code
     ? (error.code === 'datasources.invalid_url' && source.kind === 'grafana' && wellFormed(draft.url) ? 'public_url' : fieldOf[error.code])
@@ -191,7 +203,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
           <div>
             <Segmented<'direct' | 'grafana'>
               value={via}
-              onChange={value => { setVia(value); test.reset(); save.reset(); }}
+              onChange={value => { setVia(value); test.reset(); inspect.reset(); save.reset(); }}
               label={t('via.label')}
               options={[{ value: 'direct', label: t('via.direct') }, { value: 'grafana', label: t('via.grafana') }]}
             />
@@ -199,8 +211,8 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
         )}
         {viaGrafana
           ? <GrafanaPicker key="grafana" kind={source.kind} catalog={catalog} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
-          : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} />}
-        <div className="min-h-5" role="status">
+          : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} expandFieldsSignal={expandFieldsSignal} />}
+        <div className="flex min-h-5 flex-col gap-3" role="status">
           {test.data && (
             isLogStoreKind(source.kind) ? (
               <LogStoreProbeCard key={test.submittedAt} result={test.data} />
@@ -211,13 +223,28 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
               </p>
             )
           )}
+          {inspect.data && (
+            <SourceInspectCard
+              key={inspect.submittedAt}
+              result={inspect.data}
+              onApplyFields={isLogStoreKind(source.kind) ? applyInferredFields : undefined}
+            />
+          )}
         </div>
         <FormError message={errorField ? undefined : error?.message} />
       </fieldset>
-      <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
+      <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
         <Button disabled={test.isPending || (viaGrafana ? !picked : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
           {test.isPending && <Spinner />}
           {test.isPending ? t('test.running') : t('test.draft')}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={inspect.isPending || (viaGrafana ? !picked : !draft.url.trim())}
+          onClick={() => inspect.mutate({ kind: source.kind, ...sent() })}
+        >
+          {inspect.isPending ? <Spinner /> : <Radar size={14} aria-hidden />}
+          {inspect.isPending ? t('inspect.running') : t('inspect.run')}
         </Button>
         <span className="flex-1" />
         <Button onClick={onDone}>{t('form.cancel')}</Button>
@@ -302,8 +329,8 @@ function GrafanaPicker({ kind, catalog, value, onChange, error }: {
   );
 }
 
-function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
-  source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined;
+function DirectFields({ source, draft, change, keepsSecret, fieldError, expandFieldsSignal }: {
+  source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined; expandFieldsSignal: number;
 }) {
   const { t } = useTranslation('datasources');
   const logStore = isLogStoreKind(source.kind);
@@ -351,7 +378,7 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
           </div>
         )}
         {logStore && draft.url.trim() !== '' && (
-          <LogStoreFields draft={draft} change={change} fieldError={fieldError} />
+          <LogStoreFields draft={draft} change={change} fieldError={fieldError} expandFieldsSignal={expandFieldsSignal} />
         )}
     </div>
   );
