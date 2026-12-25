@@ -1,0 +1,380 @@
+import { AlertTriangle, ArrowRight, CheckCircle2, ShieldAlert } from 'lucide-react';
+import type { TFunction } from 'i18next';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Badge, Table, TBody, Td, Th, THead, ToggleChips, Tr, type Tone } from '../../ui';
+import { cx } from '../../ui/cx';
+import {
+  rootPolicy,
+  type InhibitEntry,
+  type IntervalEntry,
+  type Matcher,
+  type MatchOp,
+  type PolicyEntry,
+  type PolicySimSample,
+  type SilenceMatcherSpec,
+  type SimulatePolicyResponse,
+  type TimeRule,
+} from './api';
+
+const validOps = new Set<MatchOp>(['=', '!=', '=~', '!~']);
+
+export function isP1Severity(severity: string | undefined, labels?: Record<string, string>): boolean {
+  const check = (v?: string) => {
+    const norm = (v ?? '').trim().toLowerCase();
+    return norm === 'p1' || norm === 'critical' || norm === 'sev1' || norm === 'sev-1' || norm === 'fatal' || norm === 'emergency' || norm === 'disaster';
+  };
+  return check(severity) || check(labels?.severity) || check(labels?.priority);
+}
+
+function severityTone(severity: string, labels?: Record<string, string>): Tone {
+  if (isP1Severity(severity, labels)) return 'bad';
+  const norm = severity.trim().toLowerCase();
+  if (norm === 'p2' || norm === 'warning' || norm === 'warn' || norm === 'high') return 'warn';
+  if (norm === 'p3' || norm === 'info' || norm === 'low') return 'info';
+  return 'neutral';
+}
+
+const riskTone: Record<SimulatePolicyResponse['risk_level'], Tone> = {
+  low: 'ok',
+  medium: 'warn',
+  high: 'bad',
+};
+
+function sanitizeMatchers(raw: unknown): Matcher[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Matcher[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const label = typeof obj.label === 'string' ? obj.label.trim() : typeof obj.name === 'string' ? obj.name.trim() : '';
+    const opRaw = typeof obj.op === 'string' ? obj.op.trim() : '=';
+    const op: MatchOp = validOps.has(opRaw as MatchOp) ? (opRaw as MatchOp) : '=';
+    const value = typeof obj.value === 'string' ? obj.value : '';
+    if (label) out.push({ label, op, value });
+  }
+  return out;
+}
+
+function stringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim());
+}
+
+/** Normalizes a candidate JSON object from AI/simulation into a safe PolicyEntry for the existing editor. */
+export function normalizePolicyCandidate(raw: Record<string, unknown>, fallbackParent = rootPolicy): PolicyEntry {
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const parent = typeof raw.parent === 'string' && raw.parent.trim() ? raw.parent.trim() : fallbackParent;
+  const order = typeof raw.order === 'number' && Number.isFinite(raw.order) ? raw.order : undefined;
+  const matchers = sanitizeMatchers(raw.matchers);
+  const channels = Array.isArray(raw.channels) ? raw.channels.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : undefined;
+  const group_by = stringList(raw.group_by);
+  const active_time_intervals = stringList(raw.active_time_intervals);
+  const mute_time_intervals = stringList(raw.mute_time_intervals);
+  return {
+    name,
+    ...(name !== rootPolicy ? { parent } : {}),
+    ...(order != null ? { order } : {}),
+    ...(matchers.length > 0 ? { matchers } : {}),
+    ...(channels !== undefined ? { channels } : {}),
+    ...(raw.continue === true ? { continue: true } : {}),
+    ...(group_by?.length ? { group_by } : {}),
+    ...(typeof raw.group_wait === 'string' && raw.group_wait.trim() ? { group_wait: raw.group_wait.trim() } : {}),
+    ...(typeof raw.group_interval === 'string' && raw.group_interval.trim() ? { group_interval: raw.group_interval.trim() } : {}),
+    ...(typeof raw.repeat_interval === 'string' && raw.repeat_interval.trim() ? { repeat_interval: raw.repeat_interval.trim() } : {}),
+    ...(active_time_intervals?.length ? { active_time_intervals } : {}),
+    ...(mute_time_intervals?.length ? { mute_time_intervals } : {}),
+  };
+}
+
+/** Normalizes a candidate JSON object into an InhibitEntry for InhibitEditor. */
+export function normalizeInhibitCandidate(raw: Record<string, unknown>): InhibitEntry {
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const source = sanitizeMatchers(raw.source);
+  const target = sanitizeMatchers(raw.target);
+  const equal = stringList(raw.equal);
+  return {
+    name,
+    source: source.length ? source : [{ label: 'alertname', op: '=', value: '' }],
+    target: target.length ? target : [{ label: 'severity', op: '=~', value: 'warning|info' }],
+    ...(equal?.length ? { equal } : {}),
+    enabled: raw.enabled === false ? false : true,
+  };
+}
+
+/** Normalizes a candidate JSON object into an IntervalEntry for IntervalEditor. */
+export function normalizeIntervalCandidate(raw: Record<string, unknown>, fallbackZone = 'UTC'): IntervalEntry {
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const location = typeof raw.location === 'string' && raw.location.trim() ? raw.location.trim() : fallbackZone;
+  const times = Array.isArray(raw.times) ? (raw.times.filter(item => item && typeof item === 'object') as TimeRule[]) : [];
+  return {
+    name,
+    location,
+    times: times.length ? times : [{ weekdays: ['saturday', 'sunday'] }],
+  };
+}
+
+export interface SilenceDraftPayload {
+  matchers: { name: string; value: string; is_equal: boolean; is_regex: boolean }[];
+  duration?: string;
+  ends_at?: string;
+  comment?: string;
+}
+
+/** Normalizes a candidate JSON object into SilenceDialog's editable draft payload. */
+export function normalizeSilenceCandidate(raw: Record<string, unknown>): SilenceDraftPayload {
+  const rawMatchers = Array.isArray(raw.matchers) ? (raw.matchers as SilenceMatcherSpec[]) : [];
+  const matchers: SilenceDraftPayload['matchers'] = [];
+  for (const m of rawMatchers) {
+    if (!m || typeof m !== 'object') continue;
+    const name = (typeof m.name === 'string' ? m.name : typeof m.label === 'string' ? m.label : '').trim();
+    const value = typeof m.value === 'string' ? m.value : '';
+    if (!name) continue;
+    const op = typeof m.op === 'string' ? m.op.trim() : '';
+    let is_equal = m.is_equal !== false;
+    let is_regex = m.is_regex === true;
+    if (op === '=') { is_equal = true; is_regex = false; }
+    else if (op === '!=') { is_equal = false; is_regex = false; }
+    else if (op === '=~') { is_equal = true; is_regex = true; }
+    else if (op === '!~') { is_equal = false; is_regex = true; }
+    matchers.push({ name, value, is_equal, is_regex });
+  }
+  return {
+    matchers,
+    ...(typeof raw.duration === 'string' && raw.duration.trim() ? { duration: raw.duration.trim() } : {}),
+    ...(typeof raw.ends_at === 'string' && raw.ends_at.trim() ? { ends_at: raw.ends_at.trim() } : {}),
+    ...(typeof raw.comment === 'string' && raw.comment.trim() ? { comment: raw.comment.trim() } : {}),
+  };
+}
+
+function sampleRuleNote(sample: PolicySimSample, t: TFunction<'alertpolicy'>): string {
+  if (sample.inhibited_by) return t('ai.sample.inhibitedBy', { rule: sample.inhibited_by });
+  if (sample.silenced_by) return t('ai.sample.silencedBy', { rule: sample.silenced_by });
+  if (sample.after_action === 'silenced') return t('ai.sample.silencedBy', { rule: sample.matched_rule || 'candidate_silence' });
+  if (sample.after_action.startsWith('muted:')) return t('ai.sample.mutedBy', { rule: sample.after_action.slice('muted:'.length) });
+  return sample.matched_rule || '—';
+}
+
+/**
+ * 7-Day Real Alert Replay Impact Card: summary metrics (tabular-nums), high-risk P1 safety banner,
+ * and before/after sample diff table highlighting changed rows.
+ */
+export function SimulationImpactCard({ simulation }: { simulation: SimulatePolicyResponse }) {
+  const { t } = useTranslation('alertpolicy');
+  const [filter, setFilter] = useState<'all' | 'changed'>('all');
+
+  const highRisk = simulation.p1_affected_count > 0 || simulation.risk_level === 'high';
+  const changedSamples = simulation.samples.filter(s => s.changed);
+  const rows = filter === 'changed' ? changedSamples : simulation.samples;
+
+  const metrics = [
+    { key: 'total', label: t('ai.metrics.totalReplayed'), value: simulation.total_replayed, accent: 'neutral' as const },
+    { key: 'rerouted', label: t('ai.metrics.rerouted'), value: simulation.rerouted_count, accent: simulation.rerouted_count > 0 ? 'info' as const : 'neutral' as const },
+    { key: 'silenced', label: t('ai.metrics.newlySilenced'), value: simulation.newly_silenced_count, accent: simulation.newly_silenced_count > 0 ? 'warn' as const : 'neutral' as const },
+    { key: 'inhibited', label: t('ai.metrics.newlyInhibited'), value: simulation.newly_inhibited_count, accent: simulation.newly_inhibited_count > 0 ? 'warn' as const : 'neutral' as const },
+    { key: 'p1', label: t('ai.metrics.p1Affected'), value: simulation.p1_affected_count, accent: simulation.p1_affected_count > 0 ? 'bad' as const : 'ok' as const },
+  ];
+
+  return (
+    <section aria-label={t('ai.impactTitle', { days: simulation.lookback_days })} className="ui-reveal flex flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="m-0 text-[13px] font-semibold text-fg">
+            {t('ai.impactTitle', { days: simulation.lookback_days })}
+          </h3>
+          <span className="text-xs tabular-nums text-dim">
+            {t('ai.replayBreakdown', { real: simulation.real_alert_count, synthetic: simulation.synthetic_count })}
+          </span>
+        </div>
+        <Badge tone={riskTone[simulation.risk_level]}>
+          {t(`ai.risk.${simulation.risk_level}`)}
+        </Badge>
+      </div>
+
+      {!simulation.valid && simulation.issues.length > 0 && (
+        <div role="alert" className="ui-reveal flex flex-col gap-1 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-xs text-bad-text">
+          <span className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle size={14} aria-hidden className="shrink-0" />
+            {t('ai.validationFailed')}
+          </span>
+          <ul className="m-0 list-disc space-y-0.5 pl-4">
+            {simulation.issues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {highRisk && (
+        <div
+          role="alert"
+          data-testid="p1-safety-banner"
+          className="ui-reveal flex items-start gap-2.5 rounded-lg border border-bad-line bg-bad-soft px-3.5 py-3 text-xs leading-5 text-bad-text"
+        >
+          <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="font-semibold">
+              {simulation.p1_affected_count > 0
+                ? t('ai.p1BannerTitle', { count: simulation.p1_affected_count })
+                : t('ai.highRiskBannerTitle')}
+            </span>
+            {simulation.risk_warnings.length > 0 ? (
+              <ul className="m-0 list-disc space-y-0.5 pl-4">
+                {simulation.risk_warnings.map((w, idx) => <li key={idx}>{w}</li>)}
+              </ul>
+            ) : (
+              <p className="m-0">{t('ai.p1BannerFallback')}</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!highRisk && simulation.risk_warnings.length > 0 && (
+        <div role="status" className="ui-reveal flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-xs leading-5 text-warn">
+          <AlertTriangle size={14} aria-hidden className="mt-0.5 shrink-0" />
+          <ul className="m-0 list-disc space-y-0.5 pl-4">
+            {simulation.risk_warnings.map((w, idx) => <li key={idx}>{w}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {!highRisk && simulation.valid && simulation.risk_warnings.length === 0 && simulation.total_replayed > 0 && (
+        <div className="flex items-center gap-2 rounded-lg border border-ok-line bg-ok-soft px-3 py-2 text-xs text-ok">
+          <CheckCircle2 size={14} aria-hidden className="shrink-0" />
+          <span>{t('ai.p1SafeHint')}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {metrics.map(m => (
+          <div
+            key={m.key}
+            className={cx(
+              'flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 transition-colors motion-fast',
+              m.accent === 'bad'
+                ? 'border-bad-line bg-bad-soft/70'
+                : m.accent === 'warn'
+                  ? 'border-warn/35 bg-warn-soft/50'
+                  : m.accent === 'ok'
+                    ? 'border-ok-line bg-ok-soft/40'
+                    : 'border-line bg-panel/70',
+            )}
+          >
+            <span
+              className={cx(
+                'text-lg font-semibold leading-tight tabular-nums',
+                m.accent === 'bad'
+                  ? 'text-bad-text'
+                  : m.accent === 'warn'
+                    ? 'text-warn'
+                    : m.accent === 'ok'
+                      ? 'text-ok'
+                      : m.accent === 'info'
+                        ? 'text-info'
+                        : 'text-fg',
+              )}
+            >
+              {m.value}
+            </span>
+            <span className="text-[11px] leading-4 text-dim">{m.label}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted">
+            {t('ai.diffTitle', { changed: changedSamples.length, total: simulation.samples.length })}
+          </span>
+          {simulation.samples.length > 0 && (
+            <ToggleChips
+              single
+              aria-label={t('ai.diffFilter')}
+              value={[filter]}
+              onChange={([v]) => setFilter(v)}
+              options={[
+                { value: 'all', label: t('ai.filterAll', { count: simulation.samples.length }) },
+                { value: 'changed', label: t('ai.filterChanged', { count: changedSamples.length }) },
+              ]}
+            />
+          )}
+        </div>
+
+        {rows.length === 0 ? (
+          <p className="m-0 rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-dim">
+            {simulation.samples.length === 0 ? t('ai.noSamples') : t('ai.noChangedSamples')}
+          </p>
+        ) : (
+          <div className="max-h-72 overflow-auto rounded-lg border border-line bg-panel/60">
+            <Table className="min-w-[560px]">
+              <THead>
+                <Tr>
+                  <Th>{t('ai.columns.alert')}</Th>
+                  <Th>{t('ai.columns.severity')}</Th>
+                  <Th>{t('ai.columns.service')}</Th>
+                  <Th>{t('ai.columns.transition')}</Th>
+                  <Th>{t('ai.columns.rule')}</Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {rows.map((sample, idx) => {
+                  const p1 = isP1Severity(sample.severity, sample.labels);
+                  return (
+                    <Tr
+                      key={`${sample.alertname}-${sample.service}-${idx}`}
+                      data-changed={sample.changed ? 'true' : 'false'}
+                      className={cx(
+                        'motion-fast transition-colors',
+                        sample.changed && p1
+                          ? 'bg-bad-soft/45'
+                          : sample.changed
+                            ? 'bg-warn-soft/35'
+                            : 'hover:bg-panel-2/60',
+                      )}
+                    >
+                      <Td className="font-medium">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate max-w-[160px]" title={sample.alertname}>{sample.alertname || '—'}</span>
+                          {sample.changed && (
+                            <Badge tone={p1 ? 'bad' : 'warn'}>{t('ai.changedBadge')}</Badge>
+                          )}
+                        </span>
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <Badge tone={severityTone(sample.severity, sample.labels)}>{sample.severity || '—'}</Badge>
+                      </Td>
+                      <Td className="whitespace-nowrap font-mono text-xs text-muted">
+                        {sample.service || '—'}
+                      </Td>
+                      <Td className="whitespace-nowrap font-mono text-[11.5px]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={cx('rounded bg-panel-2 px-1.5 py-0.5 text-muted', sample.changed && 'line-through decoration-dim/70')}>
+                            {sample.before_action}
+                          </span>
+                          <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
+                          <span
+                            className={cx(
+                              'rounded px-1.5 py-0.5',
+                              sample.changed
+                                ? p1
+                                  ? 'bg-bad-soft font-semibold text-bad-text'
+                                  : 'bg-accent-soft font-semibold text-accent-text'
+                                : 'bg-panel-2 text-muted',
+                            )}
+                          >
+                            {sample.after_action}
+                          </span>
+                        </span>
+                      </Td>
+                      <Td className="max-w-[170px] truncate font-mono text-[11.5px] text-muted" title={sampleRuleNote(sample, t)}>
+                        {sampleRuleNote(sample, t)}
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </TBody>
+            </Table>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

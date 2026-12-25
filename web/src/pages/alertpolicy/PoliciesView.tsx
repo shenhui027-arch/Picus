@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowUp, BellOff, Clock3, CornerDownRight, Forward, Plus, Repeat2 } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, BellOff, Clock3, CornerDownRight, Forward, Play, Plus, Repeat2, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { issueAt, patchOver, unclaimedIssues, useCatalogBatch, useCatalogEntries, type CatalogEntry } from '../../lib/catalog';
@@ -11,6 +11,8 @@ import { LabelPairs, labelsOf, pairsOf, type Pair } from '../fusion/parts';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
 import { intervalDir, policyDir, rootPolicy, tryPolicies, useChannelNames, type ChannelName, type Matcher, type PolicyEntry, type PolicyTryResult } from './api';
 import { AlertmanagerBar } from './AlertmanagerBar';
+import { PolicyAiDrawer } from './PolicyAiDrawer';
+import { normalizePolicyCandidate } from './PolicySimulationCard';
 import { ChannelChips, ChannelPicker, DurationInput, MatcherChip, matcherHolds, matcherIssue, MatcherRows, useDurationText, type ChannelMode } from './parts';
 
 type Entry = CatalogEntry<PolicyEntry>;
@@ -59,9 +61,10 @@ export function PoliciesView() {
   const intervals = useCatalogEntries(intervalDir);
   const canEdit = useCanEditCatalog(policyDir);
   const applied = useAppliedText();
-  const [editing, setEditing] = useState<{ key: string | null; parent: string } | null>(null);
+  const [editing, setEditing] = useState<{ key: string | null; parent: string; seed?: PolicyEntry; nonce?: number } | null>(null);
   const [draft, setDraft] = useState<PolicyEntry | null>(null);
   const [hits, setHits] = useState<PolicyTryResult | null>(null);
+  const [aiState, setAiState] = useState<{ open: boolean; mode: 'ai' | 'simulate'; candidate?: Record<string, unknown> | null }>({ open: false, mode: 'ai' });
   const reorder = useCatalogBatch(policyDir, result => toast({ title: t('policy.reordered'), description: applied(result.apply_mode), tone: 'ok' }));
 
   const entries = all.data;
@@ -116,18 +119,46 @@ export function PoliciesView() {
     </li>
   );
 
+  const applyAiCandidate = (raw: Record<string, unknown>) => {
+    const normalized = normalizePolicyCandidate(raw, rootPolicy);
+    const existing = entries.find(e => e.key === normalized.name);
+    const parentName = normalized.parent && entries.some(e => e.key === normalized.parent) ? normalized.parent : rootPolicy;
+    setEditing({
+      key: existing ? existing.key : null,
+      parent: existing ? (existing.effective?.parent ?? rootPolicy) : parentName,
+      seed: { ...normalized, parent: existing ? (existing.effective?.parent ?? normalized.parent) : parentName },
+      nonce: Date.now(),
+    });
+  };
+
   return (
     <div className="grid gap-4 md:gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-4">
         <AlertmanagerBar />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setAiState({ open: true, mode: 'ai', candidate: draft ? (draft as unknown as Record<string, unknown>) : null })}>
+            <Sparkles size={14} aria-hidden className="text-accent-fg" />{t('ai.trigger')}
+          </Button>
+        </div>
         <IssueList issues={reorder.issues} />
         {reorder.error && !reorder.issues.length && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{reorder.error.message}</p>}
         <ol className="m-0 flex list-none flex-col gap-2 p-0">{renderNode(tree.root, 0, 0, 1)}</ol>
       </div>
       <PolicyTry candidate={tryCandidate} channels={channelList} pending={draft != null} onResult={setHits} />
-      <PolicyEditor key={editing ? `${editing.key ?? 'new'}:${editing.parent}` : 'closed'} open={editing != null} entry={editingEntry} parent={editing?.parent ?? rootPolicy}
+      <PolicyEditor key={editing ? `${editing.key ?? 'new'}:${editing.parent}:${editing.nonce ?? 0}` : 'closed'} open={editing != null} entry={editingEntry} seed={editing?.seed} parent={editing?.parent ?? rootPolicy}
         entries={entries} tree={tree} channels={channelList} intervals={intervalNames} canEdit={canEdit}
-        onDraft={setDraft} onClose={() => { setEditing(null); setDraft(null); }} />
+        onDraft={setDraft} onSimulateDraft={candidate => setAiState({ open: true, mode: 'simulate', candidate: candidate as unknown as Record<string, unknown> })}
+        onClose={() => { setEditing(null); setDraft(null); }} />
+      <PolicyAiDrawer
+        open={aiState.open}
+        onClose={() => setAiState(s => ({ ...s, open: false }))}
+        kind="policy"
+        initialMode={aiState.mode}
+        initialCandidate={aiState.candidate}
+        canDraft={canEdit}
+        canApply={canEdit}
+        onApply={applyAiCandidate}
+      />
     </div>
   );
 }
@@ -292,9 +323,10 @@ function entryOf(f: Form, base: PolicyEntry): PolicyEntry {
   return out;
 }
 
-function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals, canEdit, onDraft, onClose }: {
+function PolicyEditor({ open, entry, seed, parent, entries, tree, channels, intervals, canEdit, onDraft, onSimulateDraft, onClose }: {
   open: boolean;
   entry: Entry | undefined;
+  seed?: PolicyEntry;
   parent: string;
   entries: Entry[];
   tree: ReturnType<typeof resolveTree>;
@@ -302,6 +334,7 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
   intervals: string[];
   canEdit: boolean;
   onDraft: (draft: PolicyEntry | null) => void;
+  onSimulateDraft: (candidate: PolicyEntry) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('alertpolicy');
@@ -311,10 +344,11 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
   const isNew = !entry;
   const root = entry?.key === rootPolicy;
   const saved = entry?.effective ?? null;
-  const [form, setForm] = useState<Form>(() => formOf(saved, root));
-  const [advanced, setAdvanced] = useState(() => Boolean(saved?.group_by?.length || saved?.group_wait || saved?.group_interval));
+  const initialSource = seed ?? saved;
+  const [form, setForm] = useState<Form>(() => formOf(initialSource, root));
+  const [advanced, setAdvanced] = useState(() => Boolean(initialSource?.group_by?.length || initialSource?.group_wait || initialSource?.group_interval));
   const saver = useEntrySave({ dir: policyDir, fields, title: t(isNew ? 'policy.createTitle' : 'policy.saveTitle'), onSaved: onClose });
-  useOnChange(`${entry?.key}:${entry?.version}`, () => setForm(formOf(saved, root)));
+  useOnChange(`${entry?.key}:${entry?.version}`, () => { if (!seed) setForm(formOf(saved, root)); });
 
   const siblings = tree.children.get(parent) ?? [];
   const base: PolicyEntry = saved ?? { name: '', parent, order: ((siblings.at(-1)?.effective?.order ?? 0) + 10) };
@@ -351,11 +385,16 @@ function PolicyEditor({ open, entry, parent, entries, tree, channels, intervals,
         ? <span className="text-xs text-dim">{t('policy.under', { parent: parentTitle })}</span>
         : <span className="flex items-center gap-2">{entry && <SourceBadge source={entry.source} />}{!root && <span className="text-xs text-dim">{t('policy.under', { parent: saved?.parent === rootPolicy ? t('policy.root') : saved?.parent })}</span>}</span>}
       footer={(
-        <div className="flex w-full items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span tabIndex={canEdit ? undefined : 0}><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('policy.create') : t('save')}</Button></span>
-          </Tooltip>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="ghost" disabled={!valid} onClick={() => onSimulateDraft(value)}>
+            <Play size={13} aria-hidden />{t('ai.simulateDraft')}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
+            <Tooltip content={t('readOnly')} disabled={canEdit}>
+              <span tabIndex={canEdit ? undefined : 0}><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('policy.create') : t('save')}</Button></span>
+            </Tooltip>
+          </div>
         </div>
       )}>
       <div className="flex flex-col gap-5 px-5 py-4">

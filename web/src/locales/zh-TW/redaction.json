@@ -94,5 +94,68 @@
     "loading": "正在讀取脫敏規則",
     "failed": "脫敏規則讀取失敗",
     "retry": "重試"
+  },
+  "ai": {
+    "trigger": "AI 正則與正反例測試助手",
+    "title": "AI 正則與正反例測試助手",
+    "subtitle": "生成 Go RE2 脫敏正則，並用正例命中與反例零誤傷雙維度驗證（只讀，不自動儲存）",
+    "safetyNote": "僅填入新規則表單，儲存前仍由管理員人工核對確認",
+    "applyToForm": "填入新規則表單",
+    "presetsLabel": "示例模板：",
+    "presets": {
+      "employeeId": {
+        "label": "內部工號 / 客戶號",
+        "prompt": "脫敏日誌中 CORP- 開頭的 6 位員工編號，僅替換編號數值部分，嚴禁誤傷 trace_id、UUID 和版本號。",
+        "positives": "user=CORP-204518 opened incident #912\noperator_id: CORP-908123 approved change",
+        "negatives": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=00f067aa0ba902b7\nrequest_id=550e8400-e29b-41d4-a716-446655440000\nservice=checkout version=v1.24.3-rc1"
+      },
+      "apiToken": {
+        "label": "自定義 API Token",
+        "prompt": "脫敏 sk_live_ 或 pat_ 開頭的內部 API Token，保留鍵名字首，嚴禁誤傷普通請求 ID 和雜湊。",
+        "positives": "x-api-token=sk_live_9f8e7d6c5b4a39281706\nheader pat_a1b2c3d4e5f60718293a",
+        "negatives": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736\ncommit=9f8e7d6c5b4a39281706 version=v2.1.0"
+      },
+      "cnPhone": {
+        "label": "手機號脫敏（防誤傷訂單號）",
+        "prompt": "脫敏日誌中 phone= 或 mobile= 後的 11 位中國大陸手機號，嚴禁誤傷時間戳、訂單號或 UUID。",
+        "positives": "notify phone=13812345678 status=sent\ncontact mobile=18698765432 verified",
+        "negatives": "order_id=2026122513812345678\ntimestamp=1766678400123\nrequest_id=550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    "promptLabel": "自然語言脫敏需求",
+    "promptPlaceholder": "描述要脫敏的敏感欄位格式及保留字首要求（Go RE2，不支援零寬斷言）…",
+    "positiveLabel": "正例樣本（必須脫敏，每行一條）",
+    "positivePlaceholder": "employee_id=CORP-204518 logged in\nsecret_token=sk_live_9f8e7d6c5b4a39281706",
+    "negativeLabel": "反例樣本（嚴禁誤傷，如 trace_id / UUID / 版本號）",
+    "negativePlaceholder": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736\nrequest_id=550e8400-e29b-41d4-a716-446655440000\nversion=v1.24.3-rc1",
+    "lineCount_one": "{{count}} 條",
+    "lineCount_other": "{{count}} 條",
+    "patternLabel": "候選正則（Go RE2，可內聯編輯直測）",
+    "includeBuiltin": "同時疊加內建規則測試",
+    "testing": "測試中…",
+    "testRegex": "直接測試正則",
+    "generating": "AI 生成並驗證中…",
+    "generateAndVerify": "AI 生成並驗證",
+    "explanationLabel": "AI 說明：",
+    "resultsTitle": "正反例驗證結果",
+    "badge": {
+      "positive": "正例 {{passed}}/{{total}} 命中",
+      "negative": "反例 {{passed}}/{{total}} 零誤傷",
+      "ready": "校驗通過 · 可安全儲存",
+      "notReady": "尚未通過全部校驗"
+    },
+    "positiveResultsTitle": "正例樣本（命中片段高亮）",
+    "negativeResultsTitle": "反例樣本（誤傷片段標紅告警）",
+    "sample": {
+      "matched": "命中 {{hits}} 處",
+      "missed": "未命中（需修正正則）",
+      "clean": "零誤傷",
+      "falsePositive": "誤傷 {{hits}} 處"
+    },
+    "errors": {
+      "promptRequired": "請先填寫自然語言脫敏需求",
+      "positivesRequired": "請至少提供 1 條必須脫敏的正例樣本",
+      "patternRequired": "請先輸入或由 AI 生成候選正規表示式"
+    }
   }
 }

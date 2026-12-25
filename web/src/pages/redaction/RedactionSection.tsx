@@ -1,7 +1,8 @@
-import { ChevronRight, FlaskConical, Lock, Plus, ShieldAlert, X } from 'lucide-react';
+import { ChevronRight, FlaskConical, Lock, Plus, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fieldRule, issueAt, issuesOf, patchOver, unclaimedIssues, useCatalogRestore, useFieldRules, type CatalogEntry } from '../../lib/catalog';
+import { useCanOperate } from '../../lib/session';
 import { Button, EmptyState, Expand, IconButton, Input, Panel, Segmented, SkeletonRows, StatusDot, Switch, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntrySave, useSavedToast, type FieldSpec } from '../../ui/catalog';
 import { cx } from '../../ui/cx';
@@ -9,6 +10,7 @@ import { SaveBar } from '../fusion/FusionView';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
 import { builtinRules, redactionDir, settingsKey, tryRedaction, type RedactionPattern, type RedactionSettings, type RedactionTryResult } from './api';
 import { hasGroups, readPattern, segments, writePattern, type Scope, type Span } from './pattern';
+import { RedactionAiDrawer } from './RedactionAiDrawer';
 
 type Entry = CatalogEntry<RedactionSettings & RedactionPattern>;
 
@@ -24,8 +26,11 @@ export function RedactionSection() {
   const { t } = useTranslation(['redaction', 'fusion']);
   const all = useAllEntries<RedactionSettings & RedactionPattern>(redactionDir);
   const canEdit = useCanEditCatalog(redactionDir);
+  const canOperate = useCanOperate();
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [draftSeed, setDraftSeed] = useState<{ pattern: RedactionPattern; nonce: number } | null>(null);
   const [settings, setSettings] = useState<RedactionSettings | null>(null);
 
   const ruleName = (name: string) => (builtinRules.includes(name as never) ? t(`builtin.${name}.name`) : name);
@@ -63,10 +68,33 @@ export function RedactionSection() {
       <BuiltinPanel entry={settingsEntry} fields={fields} canEdit={canEdit} onCandidate={setSettings} />
       <Panel
         title={<span className="flex items-center gap-2">{t('custom.title')}<span className="text-xs font-normal tabular-nums text-dim">{patterns.length}</span></span>}
-        actions={canEdit && !creating && <Button size="sm" variant="ghost" onClick={() => { setCreating(true); setOpen(null); }}><Plus size={14} aria-hidden />{t('custom.add')}</Button>}
+        actions={(
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => setAiOpen(true)}>
+              <Sparkles size={14} aria-hidden className="text-accent-fg" />{t('ai.trigger')}
+            </Button>
+            {canEdit && !creating && (
+              <Button size="sm" variant="ghost" onClick={() => { setDraftSeed(null); setCreating(true); setOpen(null); }}>
+                <Plus size={14} aria-hidden />{t('custom.add')}
+              </Button>
+            )}
+          </div>
+        )}
       >
         <div className="flex flex-col">
-          {creating && <PatternRow entry={null} open existing={patterns.map(p => p.key)} fields={fields} canEdit={canEdit} onToggle={() => {}} onDone={key => { setCreating(false); setOpen(key ?? null); }} />}
+          {creating && (
+            <PatternRow
+              key={draftSeed ? `ai:${draftSeed.nonce}` : 'blank'}
+              entry={null}
+              initialDraft={draftSeed?.pattern}
+              open
+              existing={patterns.map(p => p.key)}
+              fields={fields}
+              canEdit={canEdit}
+              onToggle={() => {}}
+              onDone={key => { setCreating(false); setDraftSeed(null); setOpen(key ?? null); }}
+            />
+          )}
           {patterns.length === 0 && !creating && <p className="m-0 px-4 py-3 text-[13px] text-dim">{t('custom.empty')}</p>}
           {patterns.map(entry => (
             <PatternRow key={entry.key} entry={entry} open={open === entry.key} existing={[]} fields={fields} canEdit={canEdit}
@@ -75,6 +103,17 @@ export function RedactionSection() {
         </div>
       </Panel>
       <RedactionTry settings={settings} canEdit={canEdit} ruleName={ruleName} />
+      <RedactionAiDrawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        canEdit={canEdit}
+        canDraft={canOperate}
+        onApply={draft => {
+          setDraftSeed({ pattern: draft, nonce: Date.now() });
+          setCreating(true);
+          setOpen(null);
+        }}
+      />
     </div>
   );
 }
@@ -182,8 +221,9 @@ function Risk({ show, text }: { show: boolean; text: string }) {
 
 const draftName = 'pattern_draft';
 
-function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }: {
+function PatternRow({ entry, initialDraft, open, onToggle, onDone, existing, fields, canEdit }: {
   entry: Entry | null;
+  initialDraft?: RedactionPattern;
   open: boolean;
   onToggle: () => void;
   onDone?: (key?: string) => void;
@@ -192,18 +232,24 @@ function PatternRow({ entry, open, onToggle, onDone, existing, fields, canEdit }
   canEdit: boolean;
 }) {
   const { t } = useTranslation('redaction');
-  const stored = entry?.effective?.pattern ?? '';
+  const stored = entry?.effective?.pattern ?? initialDraft?.pattern ?? '';
   const read = readPattern(stored);
   const savedSamples = entry?.effective?.samples ?? [];
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => initialDraft?.name ?? '');
   const [regex, setRegex] = useState(read.regex);
-  const [chosen, setChosen] = useState<Scope | null>(entry ? read.scope : null);
+  const [chosen, setChosen] = useState<Scope | null>(entry || initialDraft ? read.scope : null);
   // Until someone picks, the scope follows the regex as the server reads it: its group if it has one.
   const scope: Scope = chosen ?? (hasGroups(regex) ? 'group' : 'whole');
   const setScope = (v: Scope) => setChosen(v);
-  const [samples, setSamples] = useState(savedSamples);
-  const savedKey = JSON.stringify([stored, savedSamples]);
-  useOnChange(savedKey, () => { const r = readPattern(stored); setRegex(r.regex); setChosen(entry ? r.scope : null); setSamples(savedSamples); });
+  const [samples, setSamples] = useState(() => initialDraft?.samples ?? savedSamples);
+  const savedKey = JSON.stringify([entry?.effective?.pattern ?? '', savedSamples]);
+  useOnChange(savedKey, () => {
+    if (!entry) return;
+    const r = readPattern(entry.effective?.pattern ?? '');
+    setRegex(r.regex);
+    setChosen(r.scope);
+    setSamples(savedSamples);
+  });
   const key = entry?.key ?? name.trim();
   const pattern = writePattern(regex, scope);
   const saver = useEntrySave({ dir: redactionDir, fields, onSaved: () => onDone?.(key) });

@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Play, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
@@ -9,6 +9,8 @@ import { EntryMenu, IssueList, SourceBadge, TryPanel, useCanEditCatalog, useEntr
 import { cx } from '../../ui/cx';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
 import { intervalDir, tryIntervals, type IntervalEntry, type IntervalTryResult, type TimeRange, type TimeRule } from './api';
+import { PolicyAiDrawer } from './PolicyAiDrawer';
+import { normalizeIntervalCandidate } from './PolicySimulationCard';
 import { formatWeekdays, minutesOf, parseWeekdays, sameValue } from './parts';
 
 type Entry = CatalogEntry<IntervalEntry>;
@@ -63,8 +65,10 @@ export function IntervalsView() {
   const all = useAllEntries<IntervalEntry>(intervalDir);
   const canEdit = useCanEditCatalog(intervalDir);
   const fields = useIntervalFields();
-  const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  const siteZone = useTimezone();
+  const [editing, setEditing] = useState<{ key: string | null; seed?: IntervalEntry; nonce?: number } | null>(null);
   const [status, setStatus] = useState<IntervalTryResult | null>();
+  const [aiState, setAiState] = useState<{ open: boolean; mode: 'ai' | 'simulate'; candidate?: Record<string, unknown> | null }>({ open: false, mode: 'ai' });
   const entries = useMemo(() => [...(all.data ?? [])].sort((a, b) => a.key.localeCompare(b.key)), [all.data]);
   const statusKey = entries.map(e => `${e.key}:${e.version}`).join('|');
   useEffect(() => {
@@ -83,12 +87,21 @@ export function IntervalsView() {
   if (!all.data) return <div role="status" aria-label={t('load.loading')} className="grid gap-3 md:grid-cols-2">{[0, 1].map(i => <div key={i} className="ui-skeleton h-36 rounded-xl" />)}</div>;
   const state = new Map(status?.intervals.map(i => [i.name, i]) ?? []);
 
+  const applyAiCandidate = (raw: Record<string, unknown>) => {
+    const normalized = normalizeIntervalCandidate(raw, siteZone ?? 'UTC');
+    const existing = entries.find(e => e.key === normalized.name);
+    setEditing({ key: existing ? existing.key : null, seed: normalized, nonce: Date.now() });
+  };
+
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button size="sm" variant="secondary" onClick={() => setAiState({ open: true, mode: 'ai', candidate: null })}>
+          <Sparkles size={14} aria-hidden className="text-accent-fg" />{t('ai.trigger')}
+        </Button>
         <Tooltip content={t('readOnly')} disabled={canEdit}>
           <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">
-            <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('interval.new')}</Button>
+            <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing({ key: null })}><Plus size={14} aria-hidden />{t('interval.new')}</Button>
           </span>
         </Tooltip>
       </div>
@@ -101,7 +114,7 @@ export function IntervalsView() {
           return (
             <li key={e.key} className="ui-reveal motion-base group flex flex-col gap-3 rounded-xl border border-line bg-bg/50 p-3.5 transition-colors hover:border-line-strong" style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
               <div className="flex items-start gap-2">
-                <button type="button" onClick={() => setEditing(e.key)} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
+                <button type="button" onClick={() => setEditing({ key: e.key })} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-semibold">{e.key}</span>
                     <SourceBadge source={e.source} />
@@ -111,7 +124,7 @@ export function IntervalsView() {
                 </button>
                 <EntryMenu dir={intervalDir} entry={e} title={e.key} fields={fields} />
               </div>
-              <button type="button" onClick={() => setEditing(e.key)} className="text-left" aria-label={t('interval.edit', { name: e.key })}>
+              <button type="button" onClick={() => setEditing({ key: e.key })} className="text-left" aria-label={t('interval.edit', { name: e.key })}>
                 <WeekGrid rules={v.times} />
               </button>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -123,8 +136,19 @@ export function IntervalsView() {
           );
         })}
       </ul>
-      <IntervalEditor key={editing ?? 'new'} open={editing !== undefined} entry={editing ? entries.find(e => e.key === editing) : undefined} entries={entries} canEdit={canEdit}
-        onClose={() => setEditing(undefined)} />
+      <IntervalEditor key={editing ? `${editing.key ?? 'new'}:${editing.nonce ?? 0}` : 'closed'} open={editing !== null} entry={editing?.key ? entries.find(e => e.key === editing.key) : undefined} seed={editing?.seed} entries={entries} canEdit={canEdit}
+        onSimulateDraft={cand => setAiState({ open: true, mode: 'simulate', candidate: cand as unknown as Record<string, unknown> })}
+        onClose={() => setEditing(null)} />
+      <PolicyAiDrawer
+        open={aiState.open}
+        onClose={() => setAiState(s => ({ ...s, open: false }))}
+        kind="interval"
+        initialMode={aiState.mode}
+        initialCandidate={aiState.candidate}
+        canDraft={canEdit}
+        canApply={canEdit}
+        onApply={applyAiCandidate}
+      />
     </div>
   );
 }
@@ -184,19 +208,20 @@ function ruleOf(f: RuleForm): TimeRule {
   return out;
 }
 
-function IntervalEditor({ open, entry, entries, canEdit, onClose }: { open: boolean; entry: Entry | undefined; entries: Entry[]; canEdit: boolean; onClose: () => void }) {
+function IntervalEditor({ open, entry, seed, entries, canEdit, onSimulateDraft, onClose }: { open: boolean; entry: Entry | undefined; seed?: IntervalEntry; entries: Entry[]; canEdit: boolean; onSimulateDraft: (cand: IntervalEntry) => void; onClose: () => void }) {
   const { t } = useTranslation('alertpolicy');
   const fields = useIntervalFields();
   const isNew = !entry;
   const saved = entry?.effective ?? null;
   const siteZone = useTimezone();
+  const initialSource = seed ?? saved;
   const init = () => ({
-    name: saved?.name ?? '',
-    zone: saved ? saved.location ?? 'UTC' : siteZone ?? 'UTC',
-    rules: (saved?.times.length ? saved.times : [{ weekdays: ['saturday', 'sunday'] }]).map(ruleForm),
+    name: initialSource?.name ?? '',
+    zone: initialSource ? initialSource.location ?? 'UTC' : siteZone ?? 'UTC',
+    rules: (initialSource?.times.length ? initialSource.times : [{ weekdays: ['saturday', 'sunday'] }]).map(ruleForm),
   });
   const [form, setForm] = useState(init);
-  useOnChange(`${entry?.key}:${entry?.version}`, () => setForm(init()));
+  useOnChange(`${entry?.key}:${entry?.version}`, () => { if (!seed) setForm(init()); });
   const saver = useEntrySave({ dir: intervalDir, fields, title: t(isNew ? 'interval.createTitle' : 'interval.saveTitle'), onSaved: onClose });
 
   const value: IntervalEntry = {
@@ -219,11 +244,16 @@ function IntervalEditor({ open, entry, entries, canEdit, onClose }: { open: bool
     <Drawer open={open} onClose={onClose} width="w-[min(600px,100vw)]" title={isNew ? t('interval.new') : entry!.key}
       meta={entry && <SourceBadge source={entry.source} />}
       footer={(
-        <div className="flex w-full items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('interval.create') : t('save')}</Button></span>
-          </Tooltip>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="ghost" disabled={!valid} onClick={() => onSimulateDraft(value)}>
+            <Play size={13} aria-hidden />{t('ai.simulateDraft')}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
+            <Tooltip content={t('readOnly')} disabled={canEdit}>
+              <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('interval.create') : t('save')}</Button></span>
+            </Tooltip>
+          </div>
         </div>
       )}>
       <div className="flex flex-col gap-5 px-5 py-4">

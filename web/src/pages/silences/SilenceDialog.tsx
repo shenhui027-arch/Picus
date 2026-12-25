@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatDateTime } from '../../lib/format';
+import { durationSeconds } from '../alertpolicy/parts';
+import type { SilenceDraftPayload } from '../alertpolicy/PolicySimulationCard';
 import { silencePreviewState, useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher, type PreviewConfirmation } from './api';
 
 /** What a silence starts from: the labels of the object it is opened on, and which of them are ticked. */
@@ -17,6 +19,7 @@ interface Condition {
   name: string;
   value: string;
   is_equal: boolean;
+  is_regex?: boolean;
   on: boolean;
   /** Seeded from the object: its name and value stay; added ones can be edited. */
   fixed: boolean;
@@ -24,10 +27,44 @@ interface Condition {
 
 const durations = ['1h', '2h', '4h', '1d', '3d', '7d', 'custom'] as const;
 type Duration = (typeof durations)[number];
+const presetDurations = new Set<string>(['1h', '2h', '4h', '1d', '3d', '7d']);
 const hours: Record<Exclude<Duration, 'custom'>, number> = { '1h': 1, '2h': 2, '4h': 4, '1d': 24, '3d': 72, '7d': 168 };
 const labelName = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 /** Labels that identify one alert rather than a kind of them; a silence on them would outlive nothing useful. */
 const hidden = new Set(['picus_key', 'picus_incident']);
+
+function draftConditions(draft: SilenceDraftPayload): Condition[] {
+  return draft.matchers.map((m, i) => ({
+    key: `draft:${i}:${m.name}`,
+    name: m.name,
+    value: m.value,
+    is_equal: m.is_equal,
+    is_regex: m.is_regex,
+    on: true,
+    fixed: false,
+  }));
+}
+
+function draftTiming(draft: SilenceDraftPayload | undefined): { duration: Duration; customEnd: string } {
+  const fallback = localInput(new Date(Date.now() + 2 * 3600_000));
+  if (!draft) return { duration: '2h', customEnd: fallback };
+  if (draft.duration && presetDurations.has(draft.duration)) {
+    return { duration: draft.duration as Duration, customEnd: fallback };
+  }
+  if (draft.duration) {
+    const secs = durationSeconds(draft.duration);
+    if (secs != null && secs > 0) {
+      return { duration: 'custom', customEnd: localInput(new Date(Date.now() + secs * 1000)) };
+    }
+  }
+  if (draft.ends_at) {
+    const parsed = new Date(draft.ends_at);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
+      return { duration: 'custom', customEnd: localInput(parsed) };
+    }
+  }
+  return { duration: '2h', customEnd: fallback };
+}
 
 function seedConditions(seed: SilenceSeed | undefined): Condition[] {
   if (!seed) return [];
@@ -57,39 +94,42 @@ function useSettled<T>(value: T, ms = 350): T {
  * Silences alerts in Alertmanager: conditions picked from the object's labels (never a matcher typed
  * by hand), how long, and why; the current alerts it would hit are shown as the conditions change.
  */
-export function SilenceDialog({ open, onOpenChange, seed, subject }: {
+export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   seed?: SilenceSeed;
+  /** Structured candidate handed over from AI Policy Simulation Drawer for human review. */
+  draft?: SilenceDraftPayload | null;
   /** What it was opened on, for the title ("web-01"). */
   subject?: string;
 }) {
   const { t } = useTranslation('silences');
-  const [conditions, setConditions] = useState<Condition[]>(() => seedConditions(seed));
-  const [duration, setDuration] = useState<Duration>('2h');
-  const [customEnd, setCustomEnd] = useState(() => localInput(new Date(Date.now() + 2 * 3600_000)));
-  const [comment, setComment] = useState('');
+  const [conditions, setConditions] = useState<Condition[]>(() => (draft ? draftConditions(draft) : seedConditions(seed)));
+  const [duration, setDuration] = useState<Duration>(() => draftTiming(draft ?? undefined).duration);
+  const [customEnd, setCustomEnd] = useState(() => draftTiming(draft ?? undefined).customEnd);
+  const [comment, setComment] = useState(() => draft?.comment ?? '');
   const [tried, setTried] = useState(false);
   const [confirmation, setConfirmation] = useState<PreviewConfirmation | null>(null);
   const create = useCreateSilence();
   const labels = useSilenceLabels(open);
   const listId = useId();
 
-  // Opening again starts from the object afresh.
+  // Opening again starts from the object or AI draft afresh.
   useEffect(() => {
     if (!open) return;
-    setConditions(seedConditions(seed));
-    setDuration('2h');
-    setCustomEnd(localInput(new Date(Date.now() + 2 * 3600_000)));
-    setComment('');
+    const timing = draftTiming(draft ?? undefined);
+    setConditions(draft ? draftConditions(draft) : seedConditions(seed));
+    setDuration(timing.duration);
+    setCustomEnd(timing.customEnd);
+    setComment(draft?.comment ?? '');
     setTried(false);
     setConfirmation(null);
     create.reset();
-  }, [open]);
+  }, [open, draft]);
 
   const matchers = useMemo<Matcher[]>(() => conditions
     .filter(c => (c.on || !c.fixed) && labelName.test(c.name) && c.value.trim() !== '')
-    .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: false })), [conditions]);
+    .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: Boolean(c.is_regex) })), [conditions]);
   const settled = useSettled(matchers);
   const result = useSilencePreview(settled, open && settled === matchers);
   const preview = silencePreviewState(matchers, settled, result, confirmation);
@@ -153,6 +193,9 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
                   options={[{ value: 'eq', label: t('dialog.is') }, { value: 'ne', label: t('dialog.isNot') }]}
                   className="shrink-0 [&>button]:px-2 [&>button]:text-xs"
                 />
+                {c.is_regex && (
+                  <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10.5px] text-dim">regex</span>
+                )}
                 {c.fixed ? (
                   <Tooltip content={c.value}>
                     <span className="min-w-[100px] flex-1 truncate font-mono text-[12.5px]">{c.value}</span>
