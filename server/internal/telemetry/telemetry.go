@@ -5,6 +5,7 @@ package telemetry
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -50,6 +51,7 @@ type Module struct {
 	traceProbe        *traceProbeCache
 	serviceSnapshots  *serviceSnapshotCache
 	serviceHistory    *serviceHistoryCache
+	cursorKey         []byte
 
 	devices DeviceLister
 	// capabilities is shared by the copies some routes make of the module.
@@ -74,10 +76,13 @@ func New(cfg config.Config, log *slog.Logger) *Module {
 	if len(cfg.Datasources.Loki.ServiceLabels) == 0 {
 		cfg.Datasources.Loki.ServiceLabels = config.DefaultLokiServiceLabels()
 	}
+	cursorKey := make([]byte, 32)
+	_, _ = rand.Read(cursorKey)
 	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody,
 		now: time.Now, apm: cfg.APM, capabilities: &capabilityState{kick: make(chan struct{}, 1)},
 		lokiServiceLabels: cfg.Datasources.Loki.ServiceLabels, lokiLabelProbe: &sourceProbe[string]{},
-		traceProbe: &traceProbeCache{}, serviceSnapshots: &serviceSnapshotCache{}, serviceHistory: &serviceHistoryCache{}}
+		traceProbe: &traceProbeCache{}, serviceSnapshots: &serviceSnapshotCache{}, serviceHistory: &serviceHistoryCache{},
+		cursorKey: cursorKey}
 }
 
 // sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
@@ -111,7 +116,7 @@ func redactAuth(text, header string) string {
 	if scheme, credential, ok := strings.Cut(header, " "); ok {
 		credential = strings.TrimSpace(credential)
 		values = append(values, credential)
-		if strings.EqualFold(scheme, "Basic") {
+		if strings.EqualFold(scheme, "Basic") || strings.EqualFold(scheme, "ApiKey") {
 			if decoded, err := base64.StdEncoding.DecodeString(credential); err == nil {
 				plain := string(decoded)
 				values = append(values, plain)
@@ -157,6 +162,9 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/capabilities", func(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			httpapi.WriteJSON(w, http.StatusOK, m.Capabilities(r.Context()))
 		}},
+		{"/logs", m.logSearch},
+		{"/logs/record", m.logRecord},
+		{"/logs/context", m.logContext},
 		{"/logs/query", m.logQuery},
 		{"/logs/stats", m.logStats},
 		{"/logs/overview", m.logOverview},
@@ -219,11 +227,14 @@ func (m *Module) config(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return nil
 	})
 	_ = sources.Wait()
+	logSources, defaultLogSource := m.configuredLogSources()
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"grafana_url":        m.source("Grafana").PublicURL,
 		"profiling":          m.apm.Profiles.Provider,
 		"loki_service_label": labels,
 		"trace_metrics":      metrics,
+		"log_sources":        logSources,
+		"default_log_source": defaultLogSource,
 		"explore": map[string]*config.ExploreRef{
 			"prometheus": m.source(prometheusSource.name).Explore,
 			"loki":       m.source(lokiSource.name).Explore,

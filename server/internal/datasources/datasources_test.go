@@ -524,3 +524,94 @@ func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
 		t.Fatalf("source still bound after grafana moved: %+v", got)
 	}
 }
+
+func TestLogStoreDraftValidationAndAuthHeader(t *testing.T) {
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, tc := range []struct {
+		kind, body, code string
+		handler          func(http.ResponseWriter, *http.Request, auth.User)
+	}{
+		{"elasticsearch", `{"url":"http://es:9200"}`, "datasources.indices_required", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["*"]}`, "datasources.invalid_index", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["_all"]}`, "datasources.invalid_index", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["logs-*"],"environment":"bad env!"}`, "datasources.invalid_environment", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["logs-*"],"fields":{"timestamp":"../bad"}}`, "datasources.invalid_field", s.put},
+		{"opensearch", `{"url":"http://os:9200","indices":["logs-*"],"engine":"loki"}`, "datasources.invalid_engine", s.put},
+		{"prometheus", `{"url":"http://prom:9090","auth_type":"api_key","secret":"x"}`, "datasources.invalid_auth", s.test},
+	} {
+		rec := send(tc.handler, http.MethodPut, tc.kind, tc.body)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != tc.code {
+			t.Errorf("%s %s: %d %s, want 400 %s", tc.kind, tc.body, rec.Code, rec.Body.String(), tc.code)
+		}
+	}
+
+	if got := authHeader("api_key", "", []byte("id1:key1")); got != "ApiKey "+base64.StdEncoding.EncodeToString([]byte("id1:key1")) {
+		t.Fatalf("api_key raw id:key = %q", got)
+	}
+	if got := authHeader("api_key", "", []byte("alreadyEncodedToken")); got != "ApiKey alreadyEncodedToken" {
+		t.Fatalf("api_key pre-encoded = %q", got)
+	}
+}
+
+func TestLogStoreReadOnlyProbeDetectsEngineVersionAndPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, version, dist, tagline string
+		rootStatus, idxStatus              int
+		wantStatus, wantEngine             string
+	}{
+		{"ES 7.17 ok", "elasticsearch", "7.17.24", "elasticsearch", "You Know, for Search", 200, 200, "ok", "elasticsearch"},
+		{"ES 8.19 ok", "elasticsearch", "8.19.0", "", "You Know, for Search", 200, 200, "ok", "elasticsearch"},
+		{"OpenSearch 2.19 ok", "opensearch", "2.19.0", "opensearch", "The OpenSearch Project: https://opensearch.org/", 200, 200, "ok", "opensearch"},
+		{"Root forbidden", "elasticsearch", "8.19.0", "", "", 403, 200, "forbidden", ""},
+		{"Index forbidden", "elasticsearch", "8.19.0", "", "You Know, for Search", 200, 403, "forbidden", "elasticsearch"},
+		{"Index missing", "opensearch", "2.19.0", "opensearch", "The OpenSearch Project", 200, 404, "unreachable", "opensearch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var methods []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				methods = append(methods, r.Method)
+				if r.URL.Path == "/" {
+					w.WriteHeader(tc.rootStatus)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"cluster_name": "prod-logs",
+						"tagline":      tc.tagline,
+						"version":      map[string]any{"number": tc.version, "distribution": tc.dist},
+					})
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/_search") {
+					w.WriteHeader(tc.idxStatus)
+					_, _ = io.WriteString(w, `{"hits":{"hits":[]}}`)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			body := `{"url":"` + srv.URL + `","auth_type":"api_key","secret":"id:tok","environment":"prod","indices":["logs-prod-*"]}`
+			rec := send(s.test, http.MethodPost, tc.kind, body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var res LogStoreProbeResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != tc.wantStatus || res.DetectedEngine != tc.wantEngine {
+				t.Fatalf("probe = %+v, want status=%s engine=%s", res, tc.wantStatus, tc.wantEngine)
+			}
+			if tc.wantStatus == "ok" && (res.Version != tc.version || len(res.IndicesAccessible) != 1) {
+				t.Fatalf("ok probe metadata missing: %+v", res)
+			}
+			for _, m := range methods {
+				if m != http.MethodGet {
+					t.Fatalf("probe used non-GET method: %v", methods)
+				}
+			}
+		})
+	}
+}

@@ -22,25 +22,29 @@ import (
 var logSampleTraceID = regexp.MustCompile(`(?i)trace[_-]?id["'=:\s]+([0-9a-f]{16,32})`)
 
 type logSampleItem struct {
-	NS      string            `json:"ns"`
-	Time    float64           `json:"time"`
-	Line    string            `json:"line"`
-	Level   string            `json:"level"`
-	Service string            `json:"service"`
-	TraceID string            `json:"trace_id"`
-	Labels  map[string]string `json:"labels"`
+	NS        string            `json:"ns"`
+	Time      float64           `json:"time"`
+	Line      string            `json:"line"`
+	Level     string            `json:"level"`
+	Service   string            `json:"service"`
+	TraceID   string            `json:"trace_id"`
+	Labels    map[string]string `json:"labels"`
+	RecordRef *LogRecordRef     `json:"record_ref,omitempty"`
 }
 
 type logSamplesBody struct {
-	Items   []logSampleItem `json:"items"`
-	Total   int             `json:"total"`
-	Query   string          `json:"query"`
-	Start   int64           `json:"start"`
-	End     int64           `json:"end"`
-	Read    int             `json:"read"`
-	Dropped int             `json:"dropped"`
-	Matched int             `json:"matched"`
-	More    bool            `json:"more"`
+	Items      []logSampleItem `json:"items"`
+	Total      int             `json:"total"`
+	Query      string          `json:"query"`
+	Start      int64           `json:"start"`
+	End        int64           `json:"end"`
+	Read       int             `json:"read"`
+	Dropped    int             `json:"dropped"`
+	Matched    int             `json:"matched"`
+	More       bool            `json:"more"`
+	SourceKind string          `json:"source_kind,omitempty"`
+	Status     string          `json:"status,omitempty"`
+	Coverage   *LogCoverage    `json:"coverage,omitempty"`
 }
 
 func sampleTraceID(line lokiLine) string {
@@ -197,7 +201,11 @@ func (m *Module) logPeakSpan(ctx context.Context, query string, tr timeRange) (t
 	return timeRange{start, end}, nil
 }
 
-func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogSamples(w, r, u)
+		return
+	}
 	query, err := requireQuery(r)
 	var tr timeRange
 	var limit int

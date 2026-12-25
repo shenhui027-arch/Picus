@@ -139,16 +139,25 @@ func (e *logEntry) UnmarshalJSON(data []byte) error {
 }
 
 type logItem struct {
-	Time    float64           `json:"time"`
-	Line    string            `json:"line"`
-	Level   string            `json:"level"`
-	Service string            `json:"service"`
-	Labels  map[string]string `json:"labels"`
-	TraceID string            `json:"trace_id,omitempty"`
-	ns      int64
+	Time        float64           `json:"time"`
+	Timestamp   string            `json:"timestamp,omitempty"`
+	NS          string            `json:"ns,omitempty"`
+	Line        string            `json:"line"`
+	Level       string            `json:"level"`
+	Service     string            `json:"service"`
+	Host        string            `json:"host,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Labels      map[string]string `json:"labels"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	RecordRef   *LogRecordRef     `json:"record_ref,omitempty"`
+	ns          int64
 }
 
-func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogQuery(w, r, u)
+		return
+	}
 	query, err := requireQuery(r)
 	var tr timeRange
 	var limit int
@@ -341,7 +350,11 @@ type volumeItem struct {
 	Points []point `json:"points"`
 }
 
-func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogVolume(w, r, u)
+		return
+	}
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
@@ -441,7 +454,11 @@ type facet struct {
 	Values []facetValue `json:"values"`
 }
 
-func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogFacets(w, r, u)
+		return
+	}
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
@@ -581,7 +598,11 @@ func validateLogLabelQuery(query string) error {
 	return badRequest("telemetry.selector_required", "这里需要一个流选择器，不能带管道")
 }
 
-func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogLabels(w, r, u)
+		return
+	}
 	tr, err := m.parseRange(r)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)

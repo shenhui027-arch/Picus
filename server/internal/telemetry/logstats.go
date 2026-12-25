@@ -79,7 +79,11 @@ func statsLevelName(level string) string {
 	return strings.ToLower(level)
 }
 
-func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logStats(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogStats(w, r, u)
+		return
+	}
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
