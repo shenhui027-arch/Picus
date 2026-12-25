@@ -27,10 +27,10 @@ Picus is a self-hosted, air-gap-friendly AIOps platform. It plugs into the Prome
 
 Why did `order-api` suddenly degrade? Starting from a blank composer, this recording captures real DeepSeek Flash querying live telemetry, streaming an entire Intelligent UI workspace from scratch, and interacting with it on the spot: switching `ViewSwitch` panes to inspect `CompareCard`, dragging `What-If` capacity sliders for instant metric recalculation, and following up to live-generate an interactive sandboxed `VisualCanvas` diagram and toggle between saturated and healthy states.
 
-[Download the 33-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Live-generated in Chinese with DeepSeek Flash using synthetic data.
+[Download the 36-second recording · MP4 · 60 fps](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · Live-generated in Chinese with DeepSeek Flash using synthetic data.
 
 > [!NOTE]
-> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) is available. The assistant draws charts as replies arrive. This release also adds a unified CLI and a native Linux package. See the [changelog](CHANGELOG.md).
+> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) is available. The assistant now streams a full Intelligent UI (`ViewSwitch`, `CompareCard`, live `WhatIf` sliders, governed `ActionBar`, and sandboxed `VisualCanvas`) with shape-matched loading skeletons, alongside a unified CLI, native Linux package, and security/AI performance hardening. See the [changelog](CHANGELOG.md).
 
 ## From alert to fix
 

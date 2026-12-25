@@ -27,10 +27,10 @@ Picus（啄木鸟）是自托管、纯内网可用的智能运维平台。它接
 
 `order-api` 为什么突然抖动？视频从空白对话框开始，展示真实 DeepSeek Flash 边查监控边流式生成整套智能交互界面（Intelligent UI）并当场交互使用的全过程：流式生成 Hero 摘要、核心 KPI、调用拓扑与趋势图；点击 `ViewSwitch` 切换 `CompareCard` 对比入站与数据库指标；实时拖动 `What-If` 滑块推演连接池容量与错误率；随后在同一对话追问现场生成 `VisualCanvas` 交互机理画布并点击切换「阻塞态 / 正常态」。
 
-[下载 33 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话实时生成，使用合成数据。
+[下载 36 秒实录 · MP4 · 60 帧/秒](https://github.com/shenhui027-arch/Picus/raw/refs/heads/master/docs/images/picus-v0.1.5-deepseek.mp4) · DeepSeek Flash 真实对话实时生成，使用合成数据。
 
 > [!NOTE]
-> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已发布。助手会随回答逐步绘制图表，平台新增统一运维命令和 Linux 原生安装包。详见[更新日志](CHANGELOG.md)。
+> [v0.1.5](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5) 已发布。助手全面升级为实时流式生成式交互界面（Intelligent UI：`ViewSwitch`、`CompareCard`、`WhatIf` 推演、`ActionBar` 与沙箱 `VisualCanvas`），配套实时形态骨架屏、统一运维命令、Linux 原生安装包及全栈安全与 AI 提速加固。详见[更新日志](CHANGELOG.md)。
 
 ## 从告警到处置
 
