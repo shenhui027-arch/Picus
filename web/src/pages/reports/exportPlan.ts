@@ -1,4 +1,15 @@
-import type { ActionListBlockData, ChartBlockData, KvBlockData, KvPair, ResolvedBlock, TableBlockData, VersionExport } from './types';
+import type {
+  ActionListBlockData,
+  ChartBlockData,
+  CompareCardBlockData,
+  KvBlockData,
+  KvPair,
+  ResolvedBlock,
+  TableBlockData,
+  VersionExport,
+  VisualCanvasBlockData,
+  WhatIfBlockData,
+} from './types';
 import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure } from './blocks/frozenFigureData';
 import { resolveExportTimezone } from './format';
 import { editableChart } from './deckChartData';
@@ -61,6 +72,32 @@ export function projectExportBlock(block: ResolvedBlock): ResolvedBlock {
     const figure = restricted ? undefined : readFrozenFigure(table);
     return { ...block, data: { columns, rows, total: table.total, ...(figure && { figure }) } };
   }
+  if (block.type === 'visual_canvas') {
+    const vc = block.data as VisualCanvasBlockData;
+    return {
+      ...block,
+      data: {
+        kind: 'visual_canvas',
+        title: vc.title,
+        subtitle: vc.subtitle,
+        caption: vc.caption,
+        aspect_ratio: vc.aspect_ratio,
+        summary_notes: vc.summary_notes,
+        columns: vc.columns,
+        rows: vc.rows,
+        total: vc.total,
+        figure: { component: 'VisualCanvas' },
+      } satisfies VisualCanvasBlockData,
+    };
+  }
+  if (block.type === 'compare_card') {
+    const cc = block.data as CompareCardBlockData;
+    return { ...block, data: { ...cc, kind: 'compare_card' } };
+  }
+  if (block.type === 'what_if') {
+    const wi = block.data as WhatIfBlockData;
+    return { ...block, data: { ...wi, kind: 'what_if' } };
+  }
   if (block.type === 'chart' || block.type === 'sparkline') {
     const { window, annotations, kind, unit, scale, orientation, palette, axis_units, time_x, stack, threshold,
       thresholds, highlight, coverage, series, categories, slices, field, points, links, nodes } = block.data as ChartBlockData;
@@ -120,6 +157,9 @@ export function exportPlan(data: VersionExport, format: ExportFormat = 'pdf', si
         else if (!restricted && isTableOnlyFrozenFigure(table.figure)) { /* native frozen table snapshot */ }
         else add('unsupported', 'table');
       }
+    }
+    if (block.type === 'visual_canvas') {
+      add('interactive', 'table');
     }
     if (block.type === 'kv' && (block.data as KvBlockData | undefined)?.pairs?.some(privatePair)) add('private', 'omitted');
     if (block.type === 'action_list' && (block.data as ActionListBlockData | undefined)?.items?.some(item => item.command || item.path)) {

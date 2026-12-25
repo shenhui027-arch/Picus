@@ -217,7 +217,9 @@ function deriveReportNo(snapshot: PageSnapshotExt, resolvedKey: string, generate
 export function visibleSnapshot(snapshot: PageSnapshot, partial?: boolean) {
   const allowed = partial ? new Set((snapshot.sources ?? []).map(source => source.ref)) : undefined;
   const visible = (refs?: string[]) => !allowed || !refs || refs.every(ref => allowed.has(ref));
-  const blocks = (snapshot.blocks ?? []).filter(block => block.state !== 'hidden' && visible(block.refs));
+  const blocks = (snapshot.blocks ?? []).filter(
+    block => !block.hidden && block.state !== 'hidden' && visible(block.refs),
+  );
   const headerVisible = visible(snapshot.header.refs);
   return { headerVisible, snapshot: { ...snapshot, header: headerVisible ? snapshot.header : { title: '' }, blocks } };
 }

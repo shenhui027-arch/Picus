@@ -26,6 +26,7 @@ import type {
   ValueRankingItem,
   WaterfallBlockData,
 } from './types';
+import { buildFrozenGenuiWordElements, formatFrozenGenuiTableForWord } from './wordFrozenBlocks';
 import {
   buildPhaseTimeline,
   formatPhaseDuration,
@@ -269,6 +270,10 @@ export function formatTableBlockForWord(
       rightAlignCols: new Set([0, 2]),
       colRatios: [10, 64, 26],
     };
+  }
+
+  if (block.type === 'visual_canvas' || block.type === 'compare_card' || block.type === 'what_if') {
+    return formatFrozenGenuiTableForWord(tbl, t, tz, formatTableBlockForWord);
   }
 
   return null;
@@ -677,6 +682,11 @@ export function buildBlockElements(
         contentWidthTwips,
       }),
     );
+    return out;
+  }
+
+  if (block.type === 'visual_canvas' || block.type === 'compare_card' || block.type === 'what_if') {
+    out.push(...buildFrozenGenuiWordElements(docx, block, t, tz, contentWidthTwips, formatTableBlockForWord));
     return out;
   }
 

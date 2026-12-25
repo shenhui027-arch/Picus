@@ -750,7 +750,10 @@
       "action_list": "建議動作",
       "waterfall": "耗時瀑布",
       "log_excerpt": "日誌片段",
-      "chart": "圖表分析"
+      "chart": "圖表分析",
+      "visual_canvas": "AI 示意畫布",
+      "compare_card": "雙側對比卡",
+      "what_if": "What-If 假設推演"
     },
     "previewEvidence": "檢視依據摘要",
     "returnCitation": "返回引用處"
@@ -1715,5 +1718,158 @@
     "nothing": "沒有可補的指標圖",
     "queryFailed": "指標查詢失敗（{{count}} 條），稍後再試",
     "failed": "補全指標圖失敗"
+  },
+  "viewModes": {
+    "label": "報告檢視模式",
+    "canvas": "畫布看板",
+    "document": "文件閱讀",
+    "deck": "簡報",
+    "documentTitle": "A4 標準文件檢視",
+    "deckTitle": "16:9 簡報檢視",
+    "slideCount": "共 {{count}} 頁"
+  },
+  "canvasEdit": {
+    "editButton": "編排畫布",
+    "exitButton": "退出編排",
+    "barLabel": "畫布編排工具條",
+    "barHint": "拖拽或調整寬度與可見性後，儲存為不可變新版本。",
+    "unsavedCount": "{{count}} 處未儲存修改",
+    "noChanges": "暫無修改",
+    "undo": "撤銷",
+    "reset": "重置",
+    "previewDiff": "預覽差異",
+    "previewDiffTitle": "修訂差異預覽",
+    "saveVersion": "儲存為新版本",
+    "savedToast": "已儲存為新版本 v{{version}}",
+    "saveFailed": "儲存新版本失敗",
+    "previewFailed": "預覽修訂差異失敗",
+    "dragToReorder": "拖拽調整區塊順序",
+    "moveUp": "上移區塊",
+    "moveDown": "下移區塊",
+    "widthLabel": "區塊寬度",
+    "widthOneThird": "1/3",
+    "widthHalf": "1/2",
+    "widthTwoThirds": "2/3",
+    "widthFull": "全寬",
+    "chartKindLabel": "圖表類型",
+    "hideBlock": "隱藏該區塊",
+    "showBlock": "恢復顯示",
+    "hiddenBadge": "已隱藏",
+    "titleInputLabel": "編輯區塊標題",
+    "takeawayInputLabel": "編輯區塊結論摘要",
+    "takeawayPlaceholder": "補充該區塊的一句話結論（可選）"
+  },
+  "frozenGenui": {
+    "visualCanvas": {
+      "frozenLabel": "凍結快照畫布",
+      "staticSummaryBadge": "靜態摘要",
+      "staticFallbackHint": "靜態匯出已剝離互動指令碼，保留結構化摘要。"
+    },
+    "compareCard": {
+      "leftDefault": "基線",
+      "rightDefault": "對比"
+    },
+    "whatIf": {
+      "userAdjustedBadge": "使用者調整的假設 · 非觀測指標",
+      "originalReplyBadge": "原回答的假設 · 未儲存本次調整",
+      "parametersTitle": "假設參數",
+      "parameterCol": "參數",
+      "baselineCol": "原值",
+      "adjustedCol": "調整後",
+      "assumedValueCol": "假設值",
+      "changedPill": "已調整",
+      "outputsTitle": "推演結果",
+      "baselineShort": "原值"
+    }
+  },
+  "studio": {
+    "newBlankButton": "新建空白模板",
+    "createTitle": "新建自定義報告模板",
+    "editTitle": "編輯自定義報告模板",
+    "untitledTemplate": "未命名報告模板",
+    "workspaceMode": "工作室檢視",
+    "tabs": {
+      "editor": "12 柵格編排",
+      "preview": "即時預覽"
+    },
+    "metadataTitle": "模板資訊",
+    "namePlaceholder": "例如：核心鏈路釋出迴歸報告",
+    "descriptionLabel": "用途說明",
+    "descriptionPlaceholder": "簡述該模板的適用場景與關注重點（不超過 400 字）",
+    "categoryLabel": "分類",
+    "scopeLabel": "可見範圍",
+    "themeLabel": "視覺主題",
+    "sectionsTitle": "章節分組",
+    "addSectionPlaceholder": "輸入章節名稱後回車",
+    "removeSection": "移除章節",
+    "defaultSectionTitle": "第 {{number}} 節",
+    "sectionAssignLabel": "歸屬章節",
+    "noSection": "未分組",
+    "paletteTitle": "積木元件庫",
+    "gridEditorTitle": "12 柵格佈局畫布",
+    "coverCount": "封面摘要 {{count}}/{{max}}",
+    "coverToggle": "標記為封面摘要",
+    "openLivePreview": "切換即時預覽",
+    "blockTitleInput": "編輯積木標題",
+    "removeBlock": "刪除積木",
+    "createAction": "建立模板",
+    "saveChanges": "儲存修改",
+    "createdToast": "已建立模板「{{name}}」",
+    "savedToast": "已更新模板「{{name}}」",
+    "saveFailed": "儲存自定義模板失敗",
+    "forkAction": "Fork 派生編輯",
+    "forkedToast": "已派生個人副本「{{name}}」，可直接編輯",
+    "forkFailed": "派生模板失敗",
+    "editAction": "編輯模板",
+    "deletedToast": "已刪除模板「{{name}}」",
+    "deleteFailed": "刪除模板失敗",
+    "confirmDeleteTitle": "確認刪除該自定義模板？",
+    "confirmDeleteHint": "刪除「{{name}}」後將無法恢復，已生成的歷史報告不受影響。",
+    "filterPlatform": "平台共享",
+    "platformSectionTitle": "平台共享模板",
+    "customSectionTitle": "自定義模板",
+    "scopes": {
+      "personal": "個人私有",
+      "platform": "平台共享"
+    },
+    "themes": {
+      "auto": "自動跟隨",
+      "editorial": "雜誌社論",
+      "executive": "高管彙報",
+      "compact": "緊湊維運",
+      "technical": "工程技術"
+    },
+    "palette": {
+      "stats": "KPI 指標卡",
+      "timeSeries": "時序趨勢圖",
+      "comparisonChart": "對比柱狀圖",
+      "topology": "依賴拓撲圖",
+      "evidence": "排查依據表",
+      "checklist": "核對與動作清單",
+      "timeline": "事件時間線",
+      "callout": "結論與要點",
+      "markdownNote": "Markdown 備註",
+      "visualCanvas": "AI 示意畫布位",
+      "compareCard": "雙側對比卡位",
+      "whatIf": "What-If 推演位"
+    },
+    "validation": {
+      "nameRequired": "請填寫模板名稱",
+      "nameTooLong": "模板名稱不能超過 80 個字元",
+      "descriptionTooLong": "模板說明不能超過 400 個字元",
+      "invalidChars": "名稱或說明不能包含尖括號字元",
+      "blocksRange": "模板需包含 1 至 24 個積木塊",
+      "blockTitleInvalid": "積木標題不能超過 48 字且不能包含尖括號",
+      "coverLimit": "封面摘要最多支援標記 12 個積木塊"
+    },
+    "samples": {
+      "visualCanvasSubtitle": "核心鏈路架構與關鍵指標標註",
+      "visualCanvasCaption": "凍結自對話畫布 · 互動渲染支援自適應高度",
+      "compareSummary": "釋出後錯誤率與尾部延遲顯著回落。",
+      "whatIfReplicas": "副本數",
+      "whatIfTraffic": "目標流量",
+      "whatIfCpu": "預計 CPU 水位",
+      "whatIfHeadroom": "剩餘冗餘容量"
+    }
   }
 }

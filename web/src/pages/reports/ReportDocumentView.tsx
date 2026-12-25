@@ -23,6 +23,11 @@ import {
 } from './blocks/VisualBlocks';
 import { TopologyBlock } from './blocks/TopologyBlock';
 import { PhaseTimeline } from './blocks/PhaseTimeline';
+import {
+  FrozenCompareCardBlock,
+  FrozenVisualCanvasBlock,
+  FrozenWhatIfBlock,
+} from './blocks/FrozenGenuiBlocks';
 import { hasPhaseTimeline } from './blocks/phaseModel';
 import { formatMetricValue, formatUnitLabel, resolveExportTimezone } from './format';
 import { nowrapTableColumns, usePageLabels } from './labels';
@@ -389,6 +394,9 @@ function DocumentBlock({ block }: { block: ResolvedBlock }) {
       {block.type === 'callout' && <CalloutBlock title={block.title} data={data as CalloutBlockData} refs={block.refs} interpolations={block.interpolations} />}
       {block.type === 'stats' && <StatsBlock data={data as StatsBlockData} variant="strip" />}
       {block.type === 'ranking' && <RankingBlock data={data as RankingBlockData} />}
+      {block.type === 'visual_canvas' && <FrozenVisualCanvasBlock block={block} staticMode />}
+      {block.type === 'compare_card' && <FrozenCompareCardBlock block={block} />}
+      {block.type === 'what_if' && <FrozenWhatIfBlock block={block} />}
     </div>
   );
 }

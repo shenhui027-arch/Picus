@@ -14,6 +14,7 @@ const previews = {
   table: ['rows', 5], ranking: ['items', 5], waterfall: ['rows', 6],
   comparison: ['items', DECK_TABLE_ROWS], stats: ['items', DECK_TABLE_ROWS],
   checklist: ['items', 7], action_list: ['items', 4], kv: ['pairs', 7],
+  compare_card: ['items', DECK_TABLE_ROWS], visual_canvas: ['rows', 5], what_if: ['rows', 6],
 } as const;
 
 type Rows = Partial<Record<'rows' | 'items' | 'pairs' | 'events' | 'points', unknown[]>> & {

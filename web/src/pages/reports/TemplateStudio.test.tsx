@@ -1,0 +1,206 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import i18n from '../../i18n';
+import { TooltipProvider } from '../../ui';
+import { TemplateLibrary } from './TemplateLibrary';
+import { TemplateStudioDrawer } from './TemplateStudioDrawer';
+import {
+  buildLayoutSpecFromDraft,
+  createBlankStudioDraft,
+  draftFromCustomTemplate,
+  draftToPreviewTemplate,
+  generateUniqueBlockKey,
+  STUDIO_PALETTE,
+  validateStudioDraft,
+} from './templateStudioPalette';
+import type { CustomTemplate, PageTemplate } from './types';
+
+vi.mock('../../i18n', async () => {
+  const { createInstance } = await import('i18next');
+  const files = import.meta.glob<Record<string, unknown>>('../../locales/en/*.json', { eager: true, import: 'default' });
+  const en = Object.fromEntries(Object.entries(files).map(([path, data]) => [path.split('/').at(-1)!.slice(0, -5), data]));
+  const instance = createInstance();
+  await instance.init({ lng: 'en', fallbackLng: false, defaultNS: 'common', resources: { en }, interpolation: { escapeValue: false } });
+  return { default: instance };
+});
+
+vi.mock('../../ui/Time', async importOriginal => ({
+  ...await importOriginal<typeof import('../../ui/Time')>(),
+  Ago: ({ at }: { at: string }) => <time dateTime={at} />,
+}));
+
+function render(node: ReactNode, client = new QueryClient()) {
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/reports?tab=templates']}>
+          <TooltipProvider>{node}</TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+const ts = '2026-12-25T10:00:00Z';
+
+const samplePreset: PageTemplate = {
+  key: 'service-health',
+  version: 2,
+  title: 'Service Health Analysis',
+  purpose: 'Summarize request rate, error rate, and latency',
+  category: 'analysis',
+  entrypoints: ['assistant'],
+  skills: [],
+  slots: [{ key: 'trend', label: 'Trend', required: false, sources: [{ kind: 'query_promql', pick: 'series' }] }],
+  blocks: [
+    { key: 'summary', type: 'callout', title: 'Summary', width: 'full', slots: [] },
+    { key: 'trend', type: 'chart', kind: 'line', title: 'Latency', width: 'half', slots: ['trend'] },
+  ],
+  cover: ['trend'],
+  example: true,
+  assistant_eligible: true,
+};
+
+const personalCustom: CustomTemplate = {
+  id: 11,
+  key: 'custom:11',
+  name: 'Checkout Release Check',
+  description: 'Personal pre-release verification layout',
+  category: 'analysis',
+  scope: 'personal',
+  theme: 'editorial',
+  base_template_key: 'service-health',
+  template_key: 'service-health',
+  template_version: 2,
+  layout_spec: {
+    layout_preset: 'editorial',
+    blocks: [
+      { key: 'kpi', type: 'stats', title: 'Release KPI', width: 'half', slots: [] },
+      { key: 'cmp', type: 'compare_card', title: 'Canary vs Base', width: 'half', slots: [] },
+    ],
+    sections: [{ number: '1', title: 'Overview', block_keys: ['kpi', 'cmp'] }],
+    cover: ['kpi'],
+    slots: [],
+  },
+  bindings: {},
+  owner_id: 7,
+  assistant_eligible: true,
+  can_edit: true,
+  can_delete: true,
+  created_at: ts,
+  updated_at: ts,
+};
+
+const platformCustom: CustomTemplate = {
+  ...personalCustom,
+  id: 12,
+  key: 'custom:12',
+  name: 'SRE Weekly Executive',
+  description: 'Shared executive platform template',
+  scope: 'platform',
+  theme: 'executive',
+  owner_id: 1,
+  can_edit: false,
+  can_delete: false,
+};
+
+describe('Report Template Studio & Library', () => {
+  it('renders preset, personal, and platform shared templates with studio actions based on role & permissions', () => {
+    const client = new QueryClient();
+    client.setQueryData(['me'], { id: 7, username: 'alice', display_name: 'Alice', role: 'operator' });
+    client.setQueryData(['pages', 'templates', 'all'], { items: [samplePreset] });
+    client.setQueryData(['pages', 'custom-templates', {}], { items: [personalCustom, platformCustom], total: 2 });
+    client.setQueryData(['pages', 'personal-templates', 'all'], { items: [] });
+
+    const html = render(<TemplateLibrary />, client);
+
+    // Prominent "New blank template" button for operator
+    expect(html).toContain('New blank template');
+    // Scope filter chips include Personal, Platform shared, Preset
+    expect(html).toContain('Platform shared');
+    // Custom templates rendered with edit/fork/delete gated by can_edit / can_delete
+    expect(html).toContain('Checkout Release Check');
+    expect(html).toContain('SRE Weekly Executive');
+    expect(html).toContain('Edit template · Checkout Release Check');
+    expect(html).toContain('Delete · Checkout Release Check');
+    expect(html).not.toContain('Edit template · SRE Weekly Executive');
+    expect(html).not.toContain('Delete · SRE Weekly Executive');
+    // Fork action available on both shared custom and preset templates
+    expect(html).toContain('Fork &amp; edit · SRE Weekly Executive');
+    expect(html).toContain('Fork &amp; edit');
+  });
+
+  it('hides create/fork controls for read-only viewer role', () => {
+    const client = new QueryClient();
+    client.setQueryData(['me'], { id: 9, username: 'bob', display_name: 'Bob', role: 'viewer' });
+    client.setQueryData(['pages', 'templates', 'all'], { items: [samplePreset] });
+    client.setQueryData(['pages', 'custom-templates', {}], { items: [platformCustom], total: 1 });
+    client.setQueryData(['pages', 'personal-templates', 'all'], { items: [] });
+
+    const html = render(<TemplateLibrary />, client);
+    expect(html).not.toContain('New blank template');
+    expect(html).not.toContain('Fork &amp; edit');
+  });
+
+  it('supports all 12 component palette slots including GenUI slots and validates studio drafts cleanly', () => {
+    const types = STUDIO_PALETTE.map(p => p.type);
+    expect(STUDIO_PALETTE).toHaveLength(12);
+    expect(types).toContain('visual_canvas');
+    expect(types).toContain('compare_card');
+    expect(types).toContain('what_if');
+
+    const draft = createBlankStudioDraft({ callout: 'Summary', stats: 'KPI', trend: 'Trend' });
+    expect(validateStudioDraft(draft)).toBe('studio.validation.nameRequired');
+
+    draft.name = 'Bad <script> Name';
+    expect(validateStudioDraft(draft)).toBe('studio.validation.invalidChars');
+
+    draft.name = 'Release Verification';
+    draft.theme = 'technical';
+    draft.sections = [{ id: '1', title: 'Core Metrics' }];
+    draft.blocks[0].sectionId = '1';
+    draft.blocks[1].width = 'one-third';
+    draft.blocks.push({
+      key: generateUniqueBlockKey('whatif', draft.blocks.map(b => b.key)),
+      type: 'what_if',
+      title: 'Capacity What-If',
+      width: 'two-thirds',
+      fold: true,
+      slots: [],
+      sectionId: '1',
+    });
+
+    expect(validateStudioDraft(draft)).toBeNull();
+    const spec = buildLayoutSpecFromDraft(draft);
+    expect(spec.blocks).toHaveLength(4);
+    expect(spec.blocks[1].width).toBe('one-third');
+    expect(spec.blocks[3]).toMatchObject({ key: 'whatif', type: 'what_if', width: 'two-thirds', fold: true });
+    expect(spec.sections).toEqual([{ number: '1', title: 'Core Metrics', block_keys: ['summary', 'whatif'] }]);
+    expect(spec.cover).toEqual(['kpi', 'trend']);
+
+    const preview = draftToPreviewTemplate(draft, 'Untitled');
+    expect(preview.theme).toBe('technical');
+    expect(preview.blocks).toHaveLength(4);
+  });
+
+  it('hydrates draft cleanly from an existing or forked custom template and renders Studio Drawer', () => {
+    const draft = draftFromCustomTemplate(personalCustom, [samplePreset], (_s, idx) => `Section ${idx + 1}`);
+    expect(draft.editingId).toBe(11);
+    expect(draft.theme).toBe('editorial');
+    expect(draft.blocks.map(b => b.key)).toEqual(['kpi', 'cmp']);
+    expect(draft.sections).toEqual([{ id: '1', title: 'Overview', titleKey: undefined }]);
+
+    const client = new QueryClient();
+    client.setQueryData(['me'], { id: 1, username: 'admin', display_name: 'Admin', role: 'admin' });
+    const html = render(
+      <TemplateStudioDrawer open template={personalCustom} presets={[samplePreset]} onClose={() => {}} />,
+      client,
+    );
+    // Drawer uses Radix Dialog portal, verify no runtime throw during SSR
+    expect(typeof html).toBe('string');
+  });
+});
