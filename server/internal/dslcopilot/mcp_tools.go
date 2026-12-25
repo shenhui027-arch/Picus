@@ -1,0 +1,204 @@
+package dslcopilot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/llm"
+)
+
+// MCPTools exports the 3 strictly read-only DSL Copilot tools for agent and MCP server exposure.
+func (s *Service) MCPTools() []agent.Tool {
+	return []agent.Tool{
+		s.simulateAlertPolicyTool(),
+		s.testRedactionPatternTool(),
+		s.translateObservabilityQueryTool(),
+	}
+}
+
+func (s *Service) simulateAlertPolicyTool() agent.Tool {
+	return agent.Tool{
+		Name:        "simulate_alert_policy",
+		Brief:       "在历史告警和合成告警上只读回放 Alertmanager 通知策略、抑制规则、静默或时间窗候选并检测 P1 漏报风险。",
+		Category:    "dsl",
+		Tags:        []string{"alertmanager", "policy", "inhibit", "silence", "interval", "simulation", "告警策略", "静默", "抑制"},
+		MinRole:     "viewer",
+		Source:      "builtin",
+		ReadOnly:    true,
+		Description: "只读模拟候选 Alertmanager 通知策略（policy）、抑制规则（inhibit）、静默（silence）或静默时间窗（interval）在最近历史告警及合成告警上的路由/静默/抑制影响，自动检测 P1/critical 告警漏报风险。不修改任何线上配置。",
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": ["policy", "inhibit", "silence", "interval"],
+					"description": "候选规则类型：policy、inhibit、silence 或 interval"
+				},
+				"candidate": {
+					"type": "object",
+					"description": "候选规则 JSON 对象（对应通知策略、抑制规则、静默或时间窗结构）"
+				},
+				"lookback_days": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 30,
+					"description": "回放历史告警天数（1-30，默认 7）"
+				},
+				"synthetic_alerts": {
+					"type": "array",
+					"description": "可选的合成测试告警列表",
+					"items": {
+						"type": "object",
+						"properties": {
+							"alertname": {"type": "string"},
+							"severity": {"type": "string"},
+							"service": {"type": "string"},
+							"instance": {"type": "string"},
+							"labels": {"type": "object"},
+							"fired_at": {"type": "string"}
+						}
+					}
+				}
+			},
+			"required": ["kind", "candidate"]
+		}`),
+		Run: func(ctx context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			var req SimulatePolicyRequest
+			if err := json.Unmarshal(args, &req); err != nil {
+				return agent.ToolResult{}, &agent.UserError{Message: "参数 JSON 无效：" + err.Error()}
+			}
+			res, err := s.SimulatePolicy(ctx, req)
+			if err != nil {
+				return agent.ToolResult{}, toToolError(err)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			summary := fmt.Sprintf("回放 %d 条告警，风险等级 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d）",
+				res.TotalReplayed, res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount)
+			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
+		},
+	}
+}
+
+func (s *Service) testRedactionPatternTool() agent.Tool {
+	return agent.Tool{
+		Name:        "test_redaction_pattern",
+		Brief:       "使用 Go RE2 在正例与负例样本上只读验证脱敏正则，检测漏匹配、误杀与宽泛模式风险。",
+		Category:    "dsl",
+		Tags:        []string{"redaction", "regex", "re2", "secret", "mask", "脱敏", "正则"},
+		MinRole:     "viewer",
+		Source:      "builtin",
+		ReadOnly:    true,
+		Description: "只读测试一条 Go RE2 脱敏正则表达式：自动拦截退化/过于宽泛正则（如 .*）和不支持的 PCRE 语法，逐条验证正例样本命中情况与负例样本（如 trace_id、UUID、版本号）零误杀情况。不保存任何规则。",
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"name": {"type": "string", "description": "可选的候选规则名称"},
+				"pattern": {"type": "string", "description": "Go RE2 脱敏正则表达式"},
+				"positive_samples": {
+					"type": "array",
+					"items": {"type": "string"},
+					"description": "应当命中并脱敏的正例样本列表"
+				},
+				"negative_samples": {
+					"type": "array",
+					"items": {"type": "string"},
+					"description": "不应当命中的负例样本列表（如 trace_id、UUID、普通日志）"
+				},
+				"include_builtin": {
+					"type": "boolean",
+					"description": "是否同时叠加平台内置脱敏规则测试（默认 false）"
+				}
+			},
+			"required": ["pattern"]
+		}`),
+		Run: func(ctx context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			var req TestRedactionRequest
+			if err := json.Unmarshal(args, &req); err != nil {
+				return agent.ToolResult{}, &agent.UserError{Message: "参数 JSON 无效：" + err.Error()}
+			}
+			res, err := s.TestRedaction(ctx, req)
+			if err != nil {
+				return agent.ToolResult{}, toToolError(err)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			summary := fmt.Sprintf("正则校验 valid=%t，正例 %d/%d，负例 %d/%d，可保存=%t",
+				res.Valid, res.PositivePassed, res.PositiveTotal, res.NegativePassed, res.NegativeTotal, res.ReadyToSave)
+			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
+		},
+	}
+}
+
+func (s *Service) translateObservabilityQueryTool() agent.Tool {
+	return agent.Tool{
+		Name:        "translate_observability_query",
+		Brief:       "在自然语言与 PromQL/LogQL/TraceQL 之间双向翻译，并进行语法校验与高基数/全量扫描风险分析。",
+		Category:    "dsl",
+		Tags:        []string{"promql", "logql", "traceql", "translate", "query", "observability", "翻译", "解释"},
+		MinRole:     "viewer",
+		Source:      "builtin",
+		ReadOnly:    true,
+		Description: "双向翻译与静态审计可观测性查询语言（PromQL / LogQL / TraceQL）：支持自然语言转查询（结合实时指标/标签元数据与语法校验）以及查询转自然语言解释（含子句拆解与高基数/无界正则/长窗口风险提示）。",
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"dialect": {
+					"type": "string",
+					"enum": ["promql", "logql", "traceql"],
+					"description": "查询方言：promql、logql 或 traceql"
+				},
+				"direction": {
+					"type": "string",
+					"enum": ["nl_to_query", "query_to_nl"],
+					"description": "翻译方向：nl_to_query（自然语言转查询）或 query_to_nl（查询转自然语言解释）"
+				},
+				"input": {
+					"type": "string",
+					"description": "自然语言需求或待解释的查询语句"
+				},
+				"language": {
+					"type": "string",
+					"description": "输出语言（如 zh-CN、en）"
+				}
+			},
+			"required": ["dialect", "direction", "input"]
+		}`),
+		Run: func(ctx context.Context, user auth.User, args json.RawMessage) (agent.ToolResult, error) {
+			var req TranslateQueryRequest
+			if err := json.Unmarshal(args, &req); err != nil {
+				return agent.ToolResult{}, &agent.UserError{Message: "参数 JSON 无效：" + err.Error()}
+			}
+			res, err := s.TranslateQuery(ctx, user, req)
+			if err != nil {
+				return agent.ToolResult{}, toToolError(err)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil {
+				return agent.ToolResult{}, err
+			}
+			summary := fmt.Sprintf("%s %s：valid=%t，风险警告 %d 条",
+				res.Dialect, res.Direction, res.Valid, len(res.RiskWarnings))
+			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
+		},
+	}
+}
+
+func toToolError(err error) error {
+	var bie *badInputError
+	if errors.As(err, &bie) {
+		return &agent.UserError{Message: bie.message}
+	}
+	if errors.Is(err, llm.ErrNoModel) {
+		return &agent.UserError{Message: "未配置可用的默认大模型，无法执行 AI 翻译或生成"}
+	}
+	return err
+}
