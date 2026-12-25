@@ -56,6 +56,10 @@ func (p *pageDetail) lookupBlock(key string, part BlockSlice) (any, bool) {
 				b.Interpolations = visibleTableInterpolations(b.Interpolations)
 				b.Data = choose(visibleTableData(b.Data), "columns", "rows")
 			}
+			if !scoped && b.Type == "visual_canvas" {
+				b.Interpolations = visibleTableInterpolations(b.Interpolations)
+				b.Data = lookupVisualCanvasData(b.Data)
+			}
 			if scoped {
 				var ok bool
 				b.Data, ok = part.project(b)

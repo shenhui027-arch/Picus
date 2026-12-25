@@ -30,6 +30,12 @@ func (s *Service) Register(r *httpapi.Router) {
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	})
+	r.Handle("GET "+base+"/templates/custom", "viewer", s.listCustomTemplates)
+	r.Handle("POST "+base+"/templates/custom", "operator", s.createCustomTemplate)
+	r.Handle("GET "+base+"/templates/custom/{id}", "viewer", s.getCustomTemplate)
+	r.Handle("PUT "+base+"/templates/custom/{id}", "viewer", s.updateCustomTemplate)
+	r.Handle("DELETE "+base+"/templates/custom/{id}", "viewer", s.deleteCustomTemplate)
+	r.Handle("POST "+base+"/templates/custom/{id}/fork", "operator", s.forkCustomTemplate)
 	r.Handle("GET "+base+"/personal-templates", "viewer", s.listPersonalTemplates)
 	r.Handle("POST "+base+"/{id}/templates", "viewer", s.savePersonalTemplate)
 	r.HandleAPIRead(base+"/{id}", auth.ScopeReports, s.detail)
@@ -556,6 +562,11 @@ func readVersion(ctx context.Context, db pageQuerier, id, version int64, u auth.
 	}
 	if template, ok := templateVersion(p.TemplateKey, p.TemplateVersion); ok {
 		p.TemplateTitle, p.TemplateTitleKey = template.Title, template.titleKey()
+	} else if id, isCustom, _ := parseTemplateRef(p.TemplateKey); isCustom {
+		var name string
+		if db.QueryRow(ctx, `SELECT name FROM page_templates WHERE id = $1 AND (scope = 'platform' OR owner_id = $2)`, id, u.ID).Scan(&name) == nil {
+			p.TemplateTitle = name
+		}
 	}
 	p.Cover, err = reportCover(cover, accessOf(p.Snapshot).visibleBlocks(allowed))
 	if err != nil {

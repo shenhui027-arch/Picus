@@ -1,0 +1,320 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+)
+
+func TestValidateCustomLayoutSpec(t *testing.T) {
+	valid := &CustomTemplateLayout{
+		LayoutPreset: "executive",
+		Slots: []TemplateSlot{
+			{Key: "error_rate", Label: "错误率", Required: true, Sources: []SlotSource{{Kind: "query_promql", Pick: "series"}}},
+			{Key: "latency", Label: "延迟", Sources: []SlotSource{{Kind: "query_promql", Pick: "series"}}},
+		},
+		Blocks: []TemplateBlock{
+			{Key: "summary", Type: "callout", Title: "结论摘要", Width: "full", Slots: []string{"error_rate"}},
+			{Key: "trend", Type: "chart", Kind: "line", Title: "错误率趋势", Width: "two-thirds", Palette: "signals", Unit: "%", Slots: []string{"error_rate"}},
+			{Key: "sim", Type: "what_if", Title: "容量推演", Width: "one-third"},
+			{Key: "cmp", Type: "compare_card", Title: "版本对比", Width: "half"},
+			{Key: "canvas", Type: "visual_canvas", Title: "架构画布", Width: "half"},
+		},
+		Sections: []TemplateSection{
+			{Number: "1", Title: "核心趋势", BlockKeys: []string{"summary", "trend"}},
+			{Number: "2", Title: "推演与对比", BlockKeys: []string{"sim", "cmp", "canvas"}},
+		},
+		Cover: []string{"trend", "cmp"},
+	}
+	if err := normalizeAndValidateLayout(valid); err != nil {
+		t.Fatalf("valid custom layout rejected: %v", err)
+	}
+
+	// Max 24 blocks allowed; 25 rejected.
+	blocks24 := make([]TemplateBlock, MaxCustomTemplateBlocks)
+	for i := range blocks24 {
+		blocks24[i] = TemplateBlock{Key: "b" + strconv.Itoa(i+1), Type: "text", Width: "half"}
+	}
+	if err := normalizeAndValidateLayout(&CustomTemplateLayout{Blocks: blocks24}); err != nil {
+		t.Fatalf("24 blocks should be valid: %v", err)
+	}
+	blocks25 := append(slices.Clone(blocks24), TemplateBlock{Key: "b25", Type: "text", Width: "half"})
+
+	invalidCases := []struct {
+		name string
+		spec *CustomTemplateLayout
+	}{
+		{"nil spec", nil},
+		{"empty blocks", &CustomTemplateLayout{Blocks: []TemplateBlock{}}},
+		{"too many blocks", &CustomTemplateLayout{Blocks: blocks25}},
+		{"duplicate block key", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}, {Key: "a", Type: "text"}}}},
+		{"unknown block type", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "script_runner"}}}},
+		{"invalid width", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text", Width: "quarter"}}}},
+		{"raw html in title", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text", Title: "<script>alert(1)</script>"}}}},
+		{"protocol json in title", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text", Title: `{"tool":"x"}`}}}},
+		{"chart kind on non-chart", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "table", Kind: "bar"}}}},
+		{"invalid chart kind", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Kind: "radar"}}}},
+		{"undeclared slot", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Slots: []string{"missing"}}}}},
+		{"unknown cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"missing"}}},
+		{"duplicate cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"a", "a"}}},
+		{"section unknown block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"missing"}}}}},
+		{"section duplicate block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"a"}}, {Number: "2", Title: "S2", BlockKeys: []string{"a"}}}}},
+		{"section html title", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "<b>bad</b>", BlockKeys: []string{"a"}}}}},
+		{"slot html label", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Slots: []TemplateSlot{{Key: "s1", Label: "<img src=x>"}}}},
+		{"invalid layout preset", &CustomTemplateLayout{LayoutPreset: "unknown", Blocks: []TemplateBlock{{Key: "a", Type: "text"}}}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := normalizeAndValidateLayout(tc.spec); err == nil {
+				t.Errorf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+type customTemplateLookup struct {
+	ownerID         int64
+	scope           string
+	name            string
+	category        string
+	theme           string
+	templateKey     string
+	templateVersion int
+	bindings        map[string]SlotSource
+	layoutSpec      []byte
+}
+
+func (c customTemplateLookup) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+	return personalRow(func(values ...any) error {
+		var reqID int64
+		var reqOwner int64
+		if len(args) == 1 {
+			reqID = args[0].(int64)
+			if c.scope != "platform" || reqID != 99 {
+				return pgx.ErrNoRows
+			}
+		} else {
+			reqOwner = args[0].(int64)
+			reqID = args[1].(int64)
+			if reqID != 99 || (c.scope != "platform" && reqOwner != c.ownerID) {
+				return pgx.ErrNoRows
+			}
+		}
+		*values[0].(*string) = c.templateKey
+		*values[1].(*int) = c.templateVersion
+		*values[2].(*map[string]SlotSource) = c.bindings
+		*values[3].(*string) = c.name
+		*values[4].(*string) = c.category
+		*values[5].(*string) = c.theme
+		*values[6].(*[]byte) = c.layoutSpec
+		return nil
+	})
+}
+
+func TestLoadCustomTemplateLayoutAndLegacyFallback(t *testing.T) {
+	spec := CustomTemplateLayout{
+		LayoutPreset: "two-column",
+		Slots: []TemplateSlot{
+			{Key: "qps", Label: "QPS", Required: true, Sources: []SlotSource{prom("series")}},
+		},
+		Blocks: []TemplateBlock{
+			{Key: "qps_chart", Type: "chart", Kind: "line", Title: "QPS 趋势", Width: "two-thirds", Slots: []string{"qps"}},
+			{Key: "sim", Type: "what_if", Title: "容量推演", Width: "one-third"},
+		},
+		Sections: []TemplateSection{{Number: "1", Title: "概览", BlockKeys: []string{"qps_chart", "sim"}}},
+		Cover:    []string{"qps_chart"},
+	}
+	specBytes, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := customTemplateLookup{
+		ownerID: 12, scope: "platform", name: "容量专题模板", category: "analysis", theme: "executive",
+		templateKey: "general-analysis", templateVersion: 1, bindings: map[string]SlotSource{}, layoutSpec: specBytes,
+	}
+
+	// Any user (and platform-level ownerID=0) can load platform custom:<id>.
+	for _, uid := range []int64{0, 12, 88} {
+		tpl, ok, err := LoadTemplate(context.Background(), db, uid, "custom:99")
+		if err != nil || !ok || tpl.Key != "custom:99" || tpl.Title != "容量专题模板" ||
+			tpl.Theme != "executive" || tpl.LayoutPreset != "two-column" || !tpl.AssistantEligible ||
+			len(tpl.Blocks) != 2 || len(tpl.Sections) != 1 || !slices.Equal(tpl.Cover, []string{"qps_chart"}) {
+			t.Fatalf("LoadTemplate(uid=%d, custom:99) = (%+v, %t, %v)", uid, tpl, ok, err)
+		}
+	}
+
+	// Personal custom template is invisible to other users.
+	db.scope = "personal"
+	if _, ok, err := LoadTemplate(context.Background(), db, 88, "custom:99"); ok || err != nil {
+		t.Fatalf("other user loaded personal custom template: ok=%t err=%v", ok, err)
+	}
+
+	// Legacy template with nil layout_spec falls back to preset + locked bindings for both custom: and personal:.
+	legacyDB := customTemplateLookup{
+		ownerID: 12, scope: "personal", name: "旧个人模板", category: "analysis", theme: "editorial",
+		templateKey: "service-error-spike", templateVersion: 1,
+		bindings:   map[string]SlotSource{"error_groups": prom("vector.topk")},
+		layoutSpec: nil,
+	}
+	for _, key := range []string{"personal:99", "custom:99"} {
+		tpl, ok, err := LoadTemplate(context.Background(), legacyDB, 12, key)
+		slot, found := templateSlot(tpl, "error_groups")
+		if err != nil || !ok || tpl.Key != "service-health" || tpl.Theme != "editorial" ||
+			!found || !slices.Equal(slot.Sources, []SlotSource{prom("vector.topk")}) {
+			t.Fatalf("LoadTemplate(%q) legacy fallback failed: %+v ok=%t err=%v", key, tpl, ok, err)
+		}
+	}
+}
+
+func TestCustomTemplatePermissionsFlags(t *testing.T) {
+	viewer := auth.User{ID: 1, Role: "viewer"}
+	op1 := auth.User{ID: 2, Role: "operator"}
+	op2 := auth.User{ID: 3, Role: "operator"}
+	admin := auth.User{ID: 4, Role: "admin"}
+
+	personal := CustomTemplate{ID: 10, OwnerID: op1.ID, Scope: "personal", TemplateKey: "general-analysis", TemplateVersion: 1}
+	personal.finalize(op1)
+	if !personal.CanEdit || !personal.CanDelete || personal.Key != "custom:10" {
+		t.Fatalf("owner should edit/delete personal template: %+v", personal)
+	}
+	personal.finalize(op2)
+	if personal.CanEdit || personal.CanDelete {
+		t.Fatalf("non-owner should not edit/delete personal template: %+v", personal)
+	}
+
+	platformTpl := CustomTemplate{ID: 11, OwnerID: admin.ID, Scope: "platform", TemplateKey: "general-analysis", TemplateVersion: 1}
+	for _, u := range []auth.User{viewer, op1} {
+		platformTpl.finalize(u)
+		if platformTpl.CanEdit || platformTpl.CanDelete {
+			t.Fatalf("non-admin %s should not edit/delete platform template", u.Role)
+		}
+	}
+	platformTpl.finalize(admin)
+	if !platformTpl.CanEdit || !platformTpl.CanDelete {
+		t.Fatalf("admin should edit/delete platform template")
+	}
+}
+
+func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := testDatabase.Pool(t)
+	s := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 180, 5)
+
+	viewer := auth.User{Username: "tpl-viewer", Role: "viewer"}
+	op1 := auth.User{Username: "tpl-op1", Role: "operator"}
+	op2 := auth.User{Username: "tpl-op2", Role: "operator"}
+	admin := auth.User{Username: "tpl-admin", Role: "admin"}
+	for _, u := range []*auth.User{&viewer, &op1, &op2, &admin} {
+		if err := pool.QueryRow(ctx, `INSERT INTO users(username, password_hash, role)
+			VALUES ($1, 'unused', $2) RETURNING id`, u.Username, u.Role).Scan(&u.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	call := func(want int, method, target, idVal, body string, user auth.User,
+		handler func(http.ResponseWriter, *http.Request, auth.User)) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		if idVal != "" {
+			r.SetPathValue("id", idVal)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler(w, r, user)
+		if w.Code != want {
+			t.Fatalf("%s %s (%s) = %d, want %d: %s", method, target, user.Username, w.Code, want, w.Body)
+		}
+		return w
+	}
+
+	// Operator cannot create platform template.
+	call(403, "POST", "/api/v1/pages/templates/custom", "",
+		`{"name":"Shared","scope":"platform","layout_spec":{"blocks":[{"key":"b1","type":"text","width":"full"}]}}`,
+		op1, s.createCustomTemplate)
+
+	// Operator creates personal template from scratch.
+	w := call(201, "POST", "/api/v1/pages/templates/custom", "",
+		`{"name":"我的排障模板","description":"日常排障","category":"analysis","scope":"personal","theme":"editorial","layout_spec":{"layout_preset":"two-column","blocks":[{"key":"summary","type":"callout","title":"结论","width":"full"},{"key":"sim","type":"what_if","title":"推演","width":"half"}],"sections":[{"number":"1","title":"概览","block_keys":["summary","sim"]}],"cover":["summary"]}}`,
+		op1, s.createCustomTemplate)
+	var mine CustomTemplate
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || !mine.CanEdit || mine.Scope != "personal" || mine.Theme != "editorial" {
+		t.Fatalf("unexpected created personal template: %s (%v)", w.Body, err)
+	}
+
+	// Admin creates platform template cloned from preset service-health.
+	w = call(201, "POST", "/api/v1/pages/templates/custom", "",
+		`{"name":"团队服务健康标准版","scope":"platform","base_template_key":"service-health","theme":"executive"}`,
+		admin, s.createCustomTemplate)
+	var shared CustomTemplate
+	if err := json.Unmarshal(w.Body.Bytes(), &shared); err != nil || shared.Scope != "platform" || shared.LayoutSpec == nil || len(shared.LayoutSpec.Blocks) == 0 {
+		t.Fatalf("unexpected created platform template: %s (%v)", w.Body, err)
+	}
+
+	// Listing visibility & flags.
+	listFor := func(u auth.User, query string) []CustomTemplate {
+		w := call(200, "GET", "/api/v1/pages/templates/custom"+query, "", "", u, s.listCustomTemplates)
+		var out struct {
+			Items []CustomTemplate `json:"items"`
+			Total int              `json:"total"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Total != len(out.Items) {
+			t.Fatalf("list failed: %s (%v)", w.Body, err)
+		}
+		return out.Items
+	}
+	if items := listFor(op1, ""); len(items) != 2 {
+		t.Fatalf("op1 expected 2 templates (personal + platform), got %d", len(items))
+	}
+	if items := listFor(op2, ""); len(items) != 1 || items[0].ID != shared.ID || items[0].CanEdit {
+		t.Fatalf("op2 should see only read-only platform template: %+v", items)
+	}
+	if items := listFor(viewer, "?entrypoint=assistant"); len(items) != 1 || items[0].ID != shared.ID {
+		t.Fatalf("viewer assistant list unexpected: %+v", items)
+	}
+
+	// Update permissions and mutation.
+	mineID := strconv.FormatInt(mine.ID, 10)
+	sharedID := strconv.FormatInt(shared.ID, 10)
+	call(404, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"name":"hijack"}`, op2, s.updateCustomTemplate)
+	call(403, "PUT", "/api/v1/pages/templates/custom/"+sharedID, sharedID, `{"name":"hijack"}`, op1, s.updateCustomTemplate)
+	call(403, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"scope":"platform"}`, op1, s.updateCustomTemplate)
+	w = call(200, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"name":"我的排障模板 v2","theme":"compact"}`, op1, s.updateCustomTemplate)
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || mine.Name != "我的排障模板 v2" || mine.Theme != "compact" {
+		t.Fatalf("update failed: %s (%v)", w.Body, err)
+	}
+
+	// Fork platform template AND preset template into personal editable templates.
+	w = call(201, "POST", "/api/v1/pages/templates/custom/"+sharedID+"/fork", sharedID, `{"name":"基于团队版自定"}`, op2, s.forkCustomTemplate)
+	var forked CustomTemplate
+	if err := json.Unmarshal(w.Body.Bytes(), &forked); err != nil || forked.Scope != "personal" || forked.OwnerID != op2.ID || !forked.CanEdit {
+		t.Fatalf("fork platform template failed: %s (%v)", w.Body, err)
+	}
+	w = call(201, "POST", "/api/v1/pages/templates/custom/service-health/fork", "service-health", `{}`, op2, s.forkCustomTemplate)
+	var forkedPreset CustomTemplate
+	if err := json.Unmarshal(w.Body.Bytes(), &forkedPreset); err != nil || forkedPreset.Scope != "personal" || forkedPreset.LayoutSpec == nil {
+		t.Fatalf("fork preset failed: %s (%v)", w.Body, err)
+	}
+
+	// Delete permissions + audit log.
+	call(403, "DELETE", "/api/v1/pages/templates/custom/"+sharedID, sharedID, "", op1, s.deleteCustomTemplate)
+	call(404, "DELETE", "/api/v1/pages/templates/custom/"+mineID, mineID, "", op2, s.deleteCustomTemplate)
+	call(204, "DELETE", "/api/v1/pages/templates/custom/"+mineID, mineID, "", op1, s.deleteCustomTemplate)
+	call(204, "DELETE", "/api/v1/pages/templates/custom/"+sharedID, sharedID, "", admin, s.deleteCustomTemplate)
+
+	var deleteAudits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'pages.template.delete' AND target IN ($1, $2)`,
+		mine.Key, shared.Key).Scan(&deleteAudits); err != nil || deleteAudits != 2 {
+		t.Fatalf("expected 2 delete audit entries, got %d (%v)", deleteAudits, err)
+	}
+}

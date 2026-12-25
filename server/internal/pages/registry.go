@@ -46,6 +46,9 @@ var blockPicks = map[string]map[string][]string{
 		// 运行月报 (PR-H): daily incident buckets stacked by severity, and the two rankings.
 		"brief_month": {"categories"}, "brief_month_services": {"categories"}, "brief_month_rules": {"categories"},
 	},
+	"visual_canvas": {"show_ui": {"frozen"}},
+	"compare_card":  {"show_ui": {"frozen"}},
+	"what_if":       {"show_ui": {"frozen"}},
 }
 
 var scalarPicks = map[string][]string{
@@ -382,6 +385,9 @@ func (r *resolver) fetch(b Block, metrics *[]chartMetricGroup) (any, bool, strin
 	if s.Kind == "show_ui" {
 		if b.Type == "table" && data["kind"] == "table" {
 			return table(b, s, data)
+		}
+		if oneOf(b.Type, "visual_canvas", "compare_card", "what_if") && b.Pick == "frozen" && data["kind"] == b.Type {
+			return frozenNativeBlock(b.Type, s)
 		}
 		if b.Type != "chart" || b.Pick != "frozen" || data["kind"] != b.Kind {
 			return nil, false, "", Issue{Code: "source_invalid", Hint: "invalid frozen figure"}

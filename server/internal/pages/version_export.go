@@ -64,17 +64,19 @@ func (p *exportProjection) text(s string) string {
 func (p *exportProjection) snapshot(s Snapshot) Snapshot {
 	evidence := map[string]string{}
 	out := Snapshot{
-		Timezone: s.Timezone, Header: p.header(s.Header),
+		Timezone: s.Timezone, Theme: s.Theme, LayoutPreset: s.LayoutPreset,
+		Header: p.header(s.Header),
 		Blocks: make([]ResolvedBlock, 0, len(s.Blocks)), Sources: make([]Source, 0, len(s.Sources)),
 	}
 	for _, b := range s.Blocks {
-		if b.State == "hidden" {
+		if b.State == "hidden" || b.Hidden {
 			continue
 		}
 		view := ResolvedBlock{
 			Type: b.Type, Key: b.Key, Title: p.text(b.Title), TitleKey: b.TitleKey,
 			TitleParams: p.labelParams(b.TitleParams), Width: b.Width, Cover: b.Cover,
-			Refs: slices.Clone(b.Refs), State: b.State, Takeaway: p.text(b.Takeaway),
+			Section: p.text(b.Section),
+			Refs:    slices.Clone(b.Refs), State: b.State, Takeaway: p.text(b.Takeaway),
 		}
 		if sub := b.Subject; sub != nil {
 			view.Subject = &BlockSubject{Object: p.text(sub.Object), Metric: p.text(sub.Metric), Window: p.text(sub.Window)}

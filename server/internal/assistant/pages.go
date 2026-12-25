@@ -65,7 +65,7 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 		}
 		runID, _ := agent.RunID(ctx)
 		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
-		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil)
+		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil, nil)
 		if err != nil || len(issues) > 0 {
 			return out, issues, err
 		}
@@ -92,7 +92,7 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 	})
 }
 
-func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message, whatIfOverrides map[whatIfTarget]map[string]float64) (pages.Receipt, []pages.Issue, error) {
 	var out pages.Receipt
 	template, ok, err := pages.LoadTemplate(ctx, tx, p.user.ID, d.TemplateKey)
 	if err != nil {
@@ -153,7 +153,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 		template, _ = pages.Template(templateKey)
 	}
 	if len(p.panels) > 0 {
-		if issue := p.appendFigures(&doc, sources); issue != nil {
+		if issue := p.appendFiguresWithOptions(&doc, sources, language, whatIfOverrides); issue != nil {
 			return out, []pages.Issue{*issue}, nil
 		}
 	}
@@ -234,10 +234,12 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	var req struct {
-		MessageID   int64                            `json:"message_id"`
-		TemplateKey string                           `json:"template_key"`
-		Language    string                           `json:"language"`
-		Bindings    map[string]pages.TemplateBinding `json:"bindings"`
+		MessageID       int64                            `json:"message_id"`
+		TemplateKey     string                           `json:"template_key"`
+		Language        string                           `json:"language"`
+		Bindings        map[string]pages.TemplateBinding `json:"bindings"`
+		WhatIfMode      string                           `json:"what_if_mode,omitempty"`
+		WhatIfOverrides []WhatIfOverride                 `json:"what_if_overrides,omitempty"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
@@ -245,7 +247,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	if req.Language == "" {
 		req.Language = m.language
 	}
-	if req.MessageID < 0 || len(req.Bindings) > 24 || !agent.KnownLanguage(req.Language) {
+	if req.MessageID < 0 || len(req.Bindings) > 24 || len(req.WhatIfOverrides) > 12 || !agent.KnownLanguage(req.Language) {
 		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "$", Code: "schema_invalid", Hint: "请检查语言、消息 ID 和模板绑定"}})
 		return
 	}
@@ -303,6 +305,11 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 			return
 		}
 	}
+	validatedOverrides, overrideIssue := validateWhatIfOverrides(p.panels, req.WhatIfMode, req.WhatIfOverrides)
+	if overrideIssue != nil {
+		writeWhatIfOverrideIssue(w, *overrideIssue)
+		return
+	}
 	if req.Bindings == nil && !(template.Key == pages.GeneralAnalysisKey && hasFrozenFigures(p.panels)) {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
@@ -327,7 +334,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	key := fmt.Sprintf("convert_page:%d:%d:%x", newest, template.Version, sha256.Sum256(wire))
-	out, issues, err := m.publishPage(ctx, tx, p, d, req.Language, key, nil, excerpts)
+	out, issues, err := m.publishPage(ctx, tx, p, d, req.Language, key, nil, excerpts, validatedOverrides)
 	if m.failed(w, r, err) {
 		return
 	}
@@ -343,6 +350,15 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 
 func writePageIssues(w http.ResponseWriter, status int, issues []pages.Issue) {
 	httpapi.WriteJSON(w, status, map[string]any{"ok": false, "errors": issues})
+}
+
+func writeWhatIfOverrideIssue(w http.ResponseWriter, issue pages.Issue) {
+	httpapi.WriteJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"ok":     false,
+		"code":   "pages." + issue.Code,
+		"error":  issue.Hint,
+		"errors": []pages.Issue{issue},
+	})
 }
 
 func pageReceipt(step agent.Step) (pages.Receipt, bool) {

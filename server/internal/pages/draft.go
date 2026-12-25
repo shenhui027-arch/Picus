@@ -87,7 +87,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	if input.PageID != nil && (json.Unmarshal(input.PageID, &d.PageID) != nil || d.PageID <= 0) {
 		return d, []Issue{{At: "page_id", Code: "schema_invalid", Hint: "use a positive page ID or omit it for a new page"}}
 	}
-	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) {
+	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) && !IsCustomTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a conversation template in the tool description or use general-analysis"}}
 	}
 	if !validDraftText(d.Impact, draftImpactLimit) || len(d.Recommendations) > 8 || len(d.Takeaways) > 12 {
@@ -264,7 +264,7 @@ func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, con
 		}
 	}
 	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
-	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsPersonalTemplate(d.TemplateKey) {
+	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsPersonalTemplate(d.TemplateKey) && !IsCustomTemplate(d.TemplateKey) {
 		original := t.Key
 		t, _ = Template(GeneralAnalysisKey)
 		d.Refs = draftRefs(d)
@@ -321,7 +321,7 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	if len(issues) > 0 {
 		return Document{}, nil, nil, issues
 	}
-	doc := Document{Header: Header{TitleKey: t.titleKey()}}
+	doc := Document{Header: Header{TitleKey: t.titleKey()}, Theme: t.Theme, LayoutPreset: t.LayoutPreset}
 	var dropped []string
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, Draft{Bindings: resolved}, resolved, r, &doc.Header)
@@ -383,7 +383,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 	if len(issues) > 0 {
 		return Document{}, nil, nil, nil, issues
 	}
-	doc := Document{Header: header}
+	doc := Document{Header: header, Theme: t.Theme, LayoutPreset: t.LayoutPreset}
 	var dropped []string
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, d, bindings, r, &doc.Header)

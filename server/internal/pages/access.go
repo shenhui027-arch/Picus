@@ -180,6 +180,9 @@ func makeCover(blocks []ResolvedBlock, templateKey string, versions ...int) []Co
 		}
 	}
 	for _, b := range blocks {
+		if b.Hidden {
+			continue
+		}
 		data, kind, truncated := thumbData(b)
 		all = append(all, CoverBlock{Key: b.Key, Type: b.Type, Kind: kind, Title: b.Title, TitleKey: b.TitleKey, TitleParams: b.TitleParams,
 			State: b.State, Data: data, Truncated: b.Truncated || truncated})
@@ -220,7 +223,7 @@ func coverPriority(kind string) int {
 	switch kind {
 	case "stats", "callout", "scorecard", "comparison":
 		return 0
-	case "ranking", "table", "kv", "chart", "evidence":
+	case "ranking", "table", "kv", "chart", "evidence", "compare_card", "what_if", "visual_canvas":
 		return 1
 	case "timeline", "topology", "sparkline", "waterfall":
 		return 2
@@ -246,6 +249,14 @@ func thumbData(block ResolvedBlock) (json.RawMessage, string, bool) {
 		}
 		if oneOf(block.Type, "chart", "sparkline") {
 			delete(obj, "coverage")
+		}
+		if block.Type == "visual_canvas" {
+			delete(obj, "html")
+			delete(obj, "css")
+			delete(obj, "svg")
+			delete(obj, "script")
+			delete(obj, "figure")
+			delete(obj, "data_binding")
 		}
 	}
 	bounded, truncated := thumbValue(data, 0)

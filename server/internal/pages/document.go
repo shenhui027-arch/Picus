@@ -33,8 +33,10 @@ const (
 )
 
 type Document struct {
-	Header Header  `json:"header"`
-	Blocks []Block `json:"blocks"`
+	Header       Header  `json:"header"`
+	Blocks       []Block `json:"blocks"`
+	Theme        string  `json:"theme,omitempty"`
+	LayoutPreset string  `json:"layout_preset,omitempty"`
 	// Language is used for resolved notices and is supplied at validation time.
 	language string
 	// A report supplies the site's location and uses the incident period as its chart highlight.
@@ -253,23 +255,26 @@ func (d *Document) UnmarshalJSON(raw []byte) error {
 }
 
 var blockFields = map[string]string{
-	"stats":       "items",
-	"ranking":     "ref pick limit verdicts",
-	"timeline":    "sources marks",
-	"sparkline":   "ref series unit threshold_ref highlight chart_stats",
-	"topology":    "ref center depth highlight",
-	"evidence":    "rows",
-	"checklist":   "items",
-	"kv":          "pairs",
-	"table":       "ref pick columns sort limit",
-	"text":        "body refs",
-	"callout":     "points refs tone",
-	"scorecard":   "ref pick",
-	"comparison":  "items",
-	"action_list": "items",
-	"waterfall":   "ref pick highlight",
-	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
+	"stats":         "items",
+	"ranking":       "ref pick limit verdicts",
+	"timeline":      "sources marks",
+	"sparkline":     "ref series unit threshold_ref highlight chart_stats",
+	"topology":      "ref center depth highlight",
+	"evidence":      "rows",
+	"checklist":     "items",
+	"kv":            "pairs",
+	"table":         "ref pick columns sort limit",
+	"text":          "body refs",
+	"callout":       "points refs tone",
+	"scorecard":     "ref pick",
+	"comparison":    "items",
+	"action_list":   "items",
+	"waterfall":     "ref pick highlight",
+	"log_excerpt":   "ref pick rows highlight",
+	"chart":         "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
+	"visual_canvas": "ref pick",
+	"compare_card":  "ref pick",
+	"what_if":       "ref pick",
 }
 
 var itemFields = map[string]string{
@@ -397,8 +402,8 @@ func blockTitleLimit(kind, language string) int {
 	if kind == "callout" {
 		return 30
 	}
-	// A chart is named by what it plots, and metric names run longer than prose titles.
-	if kind == "chart" {
+	// A chart or frozen GenUI figure is named by what it plots, and names run longer than prose titles.
+	if oneOf(kind, "chart", "visual_canvas", "compare_card", "what_if") {
 		return chartTitleLimit
 	}
 	if language == "en" {
@@ -631,7 +636,7 @@ func validateBlock(b Block, language string, report bool) error {
 			return bad("series", "use a single {by: label} on line, area, bar, pie or donut charts")
 		}
 	}
-	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart") && (b.Ref == "" || !present(b.Pick)) {
+	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart", "visual_canvas", "compare_card", "what_if") && (b.Ref == "" || !present(b.Pick)) {
 		return bad("ref", "block requires a registered ref and pick")
 	}
 	return nil
