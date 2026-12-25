@@ -24,7 +24,9 @@ import { ReportOutline } from './ReportOutline';
 import { WarningsChip } from './WarningsChip';
 import { LinkedReport } from './LinkedReport';
 import { hasPhaseTimeline } from './phaseModel';
-import { isChartBlockDegraded, packDashboardBlocks, type PackedBlock } from './dashLayout';
+import { isChartBlockDegraded, packDashboardBlocks, widthCols, type PackedBlock } from './dashLayout';
+import { applyDraftToBlocks, type CanvasEditController } from '../CanvasEditBar';
+import '../reportPalette.css';
 import {
   InterpolatedText,
   RefChips,
@@ -227,6 +229,7 @@ export function PageView({
   reportSourceId,
   initialBlock,
   initialEvidence,
+  canvasEdit,
   className = '',
 }: {
   snapshot: PageSnapshot;
@@ -248,6 +251,7 @@ export function PageView({
   reportSourceId?: number;
   initialBlock?: string | null;
   initialEvidence?: string | null;
+  canvasEdit?: CanvasEditController;
   className?: string;
 }) {
   const { t } = useTranslation('reports');
@@ -261,9 +265,16 @@ export function PageView({
   const [highlightedEvidence, setHighlightedEvidence] = useState<{ row: EvidenceRowData }>();
   const [openRequests, setOpenRequests] = useState<ReadonlyMap<string, number>>(() => new Map());
   const { header, warnings } = snapshot;
-  const blocks = useMemo(
+  const localizedAllBlocks = useMemo(
     () => localizeSnapshotBlocks(snapshot.blocks ?? [], warnings, resolveLabel, t, snapshot),
     [resolveLabel, snapshot, t, warnings],
+  );
+  const blocks = useMemo(
+    () =>
+      canvasEdit
+        ? applyDraftToBlocks(localizedAllBlocks, canvasEdit.draft)
+        : localizedAllBlocks.filter(b => !b.hidden),
+    [canvasEdit, localizedAllBlocks],
   );
   useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
 
@@ -841,11 +852,14 @@ export function PageView({
   const previewTitle = isSingleCardMatchesHeader ? '' : headerTitle;
   const showPreviewHeader = Boolean(eyebrow || meta || previewTitle || headerSummary);
 
+  const themeClass =
+    snapshot.theme && snapshot.theme !== 'auto' ? `report-theme-${snapshot.theme}` : '';
+
   return (
     <LinkedReport snapshot={snapshot} value={contextValue} preview={preview}>
       <div ref={rootRef} tabIndex={initialBlock || (showOutline && !hasHeaderContent) ? -1 : undefined}
         className={cx('@container/dash flex min-w-0 flex-col gap-4 overflow-x-clip', investigation && 'report-investigation-sheet',
-          showOutline && 'report-with-outline', reading && 'report-reader', className)}>
+          showOutline && 'report-with-outline', reading && 'report-reader', themeClass, className)}>
         {showOutline && (
           <ReportOutline blocks={packedBlocks} investigation={investigation} focusBlock={focusBlock} reviewOrigin={reviewOrigin} />
         )}
@@ -1098,9 +1112,26 @@ export function PageView({
           )
         )}
 
-        {prefaceBlocks.map(block => (
-          <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} />
-        ))}
+        {canvasEdit ? (
+          <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12" data-canvas-edit-grid="">
+            {blocks.map((block, idx) => (
+              <PageBlockCard
+                key={block.key}
+                block={block}
+                compact={preview}
+                preview={preview}
+                staticMode={staticMode}
+                spanCols={widthCols[block.width] ?? 12}
+                investigation={investigation}
+                editContext={{ controller: canvasEdit, index: idx, total: blocks.length }}
+              />
+            ))}
+          </div>
+        ) : (
+          <>
+            {prefaceBlocks.map(block => (
+              <PageBlockCard key={block.key} block={block} compact={preview} preview={preview} staticMode={staticMode} spanCols={null} />
+            ))}
 
         {topStats.length === 1 && (
           <div className="flex flex-col gap-1.5" data-block-key={initialBlock === topStats[0].key ? initialBlock : undefined} tabIndex={initialBlock === topStats[0].key ? -1 : undefined}>
@@ -1287,6 +1318,8 @@ export function PageView({
               />
             ))}
           </div>
+        )}
+          </>
         )}
 
         {groupedEmptyItems.length > 0 && (

@@ -1,0 +1,341 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import i18n from '../../i18n';
+import { TooltipProvider } from '../../ui';
+import {
+  applyDraftToBlocks,
+  buildRevisionPayload,
+  compatibleChartKinds,
+  initCanvasDraft,
+  type CanvasEditController,
+} from './CanvasEditBar';
+import { PageView } from './blocks/PageView';
+import { projectExportBlock, exportPlan } from './exportPlan';
+import { blockSheet } from './pptxContent';
+import { buildReportDoc, createReportTranslator, visibleSnapshot } from './reportDoc';
+import { ReportDetailPage } from './ReportDetailPage';
+import { ReportDocumentView } from './ReportDocumentView';
+import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
+import { formatTableBlockForWord } from './wordBlocks';
+import type { PageDetail, PageSnapshot, ResolvedBlock, VersionExport } from './types';
+
+vi.mock('../../i18n', async () => {
+  const { createInstance } = await import('i18next');
+  const files = import.meta.glob<Record<string, unknown>>('../../locales/en/*.json', { eager: true, import: 'default' });
+  const en = Object.fromEntries(Object.entries(files).map(([path, data]) => [path.split('/').at(-1)!.slice(0, -5), data]));
+  const instance = createInstance();
+  await instance.init({ lng: 'en', fallbackLng: false, defaultNS: 'common', resources: { en }, interpolation: { escapeValue: false } });
+  return { default: instance };
+});
+
+vi.mock('../../ui/Time', async importOriginal => ({
+  ...await importOriginal<typeof import('../../ui/Time')>(),
+  Ago: ({ at }: { at: string }) => <time dateTime={at} />,
+}));
+
+function render(node: ReactNode, client = new QueryClient()) {
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/reports/42']}>
+          <TooltipProvider>{node}</TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+const visualCanvasBlock: ResolvedBlock = {
+  key: 'vc-1',
+  type: 'visual_canvas',
+  title: 'Architecture Canvas',
+  width: 'full',
+  state: 'ok',
+  data: {
+    kind: 'visual_canvas',
+    title: 'Checkout Path',
+    subtitle: 'Interactive frozen canvas',
+    caption: 'Captured at peak load',
+    html: '<div class="canvas-card c-blue">Gateway → Order → Ledger</div>',
+    height: 220,
+    summary_notes: [{ field: 'Gateway', value: 'P99 42 ms' }],
+    columns: [{ key: 'c1', label: 'field' }, { key: 'c2', label: 'value' }],
+    rows: [{ c1: 'Gateway', c2: 'P99 42 ms' }],
+    total: 1,
+  },
+};
+
+const compareCardBlock: ResolvedBlock = {
+  key: 'cc-1',
+  type: 'compare_card',
+  title: 'Canary vs Baseline',
+  width: 'half',
+  state: 'ok',
+  data: {
+    kind: 'compare_card',
+    title: 'Canary vs Baseline',
+    left_label: 'Before',
+    right_label: 'After',
+    summary: 'Error rate improved; missing metric kept as dash.',
+    items: [
+      { label: 'Error rate', left: 2.5, right: 0, left_display: '2.5%', right_display: '0%', delta: '-2.5 pp', tone: 'ok' },
+      { label: 'Cache misses', left: null, right: null, left_display: null, right_display: null, delta: null },
+    ],
+  },
+};
+
+const whatIfOriginalBlock: ResolvedBlock = {
+  key: 'wi-orig',
+  type: 'what_if',
+  title: 'Traffic Scale Simulation',
+  width: 'half',
+  state: 'ok',
+  data: {
+    kind: 'what_if',
+    assumption_source: 'original_reply',
+    assumption_note: 'Original reply assumption · Adjustments not saved',
+    baseline: {
+      controls: [{ key: 'replicas', label: 'Replicas', value: 4, display: '4', unit: '' }],
+      metrics: [{ label: 'Projected CPU', value: 78, display: '78%', unit: '%', warn_at: 75, bad_at: 90 }],
+    },
+  },
+};
+
+const whatIfAdjustedBlock: ResolvedBlock = {
+  key: 'wi-adj',
+  type: 'what_if',
+  title: 'User Adjusted Capacity Model',
+  width: 'half',
+  state: 'ok',
+  data: {
+    kind: 'what_if',
+    assumption_source: 'user_adjusted',
+    assumption_note: 'User-adjusted assumption · Non-observed',
+    adjusted: {
+      controls: [
+        {
+          key: 'replicas',
+          label: 'Replicas',
+          value: 8,
+          display: '8',
+          baseline_value: 4,
+          baseline_display: '4',
+          changed: true,
+        },
+      ],
+      metrics: [
+        { label: 'Projected CPU', value: 39, display: '39%', baseline_value: 78, baseline_display: '78%', unit: '%', warn_at: 75, bad_at: 90 },
+        { label: 'Error budget', value: null, display: undefined, unit: '%' },
+      ],
+    },
+  },
+};
+
+describe('Native Frozen GenUI Renderers (v0.1.6 / #836)', () => {
+  it('renders visual_canvas in sandboxed iframe interactively and falls back to script-free summary in static/document exports', () => {
+    const snap: PageSnapshot = {
+      header: { title: 'Frozen GenUI Report' },
+      blocks: [visualCanvasBlock],
+      sources: [],
+    };
+    const interactiveHtml = render(<PageView snapshot={snap} />);
+    expect(interactiveHtml).toContain('src="/canvas-sandbox.html"');
+    expect(interactiveHtml).toContain('sandbox="allow-scripts"');
+
+    // Static export strips markup and renders safe summary card without iframe
+    const projected = projectExportBlock(visualCanvasBlock);
+    expect((projected.data as Record<string, unknown>).html).toBeUndefined();
+    expect((projected.data as Record<string, unknown>).script).toBeUndefined();
+
+    const doc = buildReportDoc(snap, 'general-analysis', 'en', 'UTC');
+    const docHtml = render(<ReportDocumentView doc={doc} />);
+    expect(docHtml).not.toContain('<iframe');
+    expect(docHtml).toContain('Static summary');
+    expect(docHtml).toContain('P99 42 ms');
+
+    const exportManifest = exportPlan(
+      { id: 1, version: 1, exported_at: '2026-12-25T10:00:00Z', timezone: 'UTC', language: 'en', status: 'done', snapshot: snap } as VersionExport,
+      'html',
+    );
+    expect(exportManifest.issues.some(i => i.blockKey === 'vc-1' && i.handling === 'table')).toBe(true);
+  });
+
+  it('renders compare_card preserving 0 vs null (—) faithfully across Canvas, Word, and Deck', () => {
+    const snap: PageSnapshot = { header: { title: 'Compare' }, blocks: [compareCardBlock], sources: [] };
+    const html = render(<PageView snapshot={snap} />);
+    expect(html).toContain('Before');
+    expect(html).toContain('After');
+    expect(html).toContain('0%');
+    expect(html).toContain('-2.5 pp');
+    expect(html).toContain('Cache misses');
+    // Null cells must show em-dash, never coerced to 0
+    expect(html).toMatch(/Cache misses<\/td><td[^>]*>—<\/td><td[^>]*>—<\/td>/);
+
+    const t = createReportTranslator('en');
+    const wordTbl = formatTableBlockForWord({ number: 1, caption: 'Canary', block: compareCardBlock }, t, 'UTC');
+    expect(wordTbl?.headers).toEqual(['Metric', 'Before', 'After', 'Delta']);
+    expect(wordTbl?.rows[1][1].text).toBe('—');
+    expect(wordTbl?.rows[0][2].text).toBe('0%');
+
+    const deckSheet = blockSheet({ number: 1, caption: 'Canary', block: compareCardBlock }, t, 'UTC');
+    expect(deckSheet?.rows).toHaveLength(2);
+  });
+
+  it('clearly distinguishes What-If original_reply vs user_adjusted provenance badges (#836) and preserves null as —', () => {
+    const snap: PageSnapshot = {
+      header: { title: 'What-If Report' },
+      blocks: [whatIfOriginalBlock, whatIfAdjustedBlock],
+      sources: [],
+    };
+    const html = render(<PageView snapshot={snap} />);
+    expect(html).toContain('data-whatif-provenance="original_reply"');
+    expect(html).toContain('Original reply assumption · Adjustments not saved');
+    expect(html).toContain('data-whatif-provenance="user_adjusted"');
+    expect(html).toContain('User-adjusted assumption · Non-observed');
+    expect(html).toContain('Adjusted');
+    expect(html).toContain('39%');
+    // Null metric output stays —
+    expect(html).toMatch(/Error budget<\/span><span[^>]*>—<\/span>/);
+
+    // Document & Word/Deck exports retain provenance note
+    const doc = buildReportDoc(snap, 'general-analysis', 'en', 'UTC');
+    const docHtml = render(<ReportDocumentView doc={doc} />);
+    expect(docHtml).toContain('User-adjusted assumption · Non-observed');
+    expect(docHtml).toContain('Original reply assumption · Adjustments not saved');
+
+    const t = createReportTranslator('en');
+    const wordAdjusted = formatTableBlockForWord({ number: 1, caption: 'Model', block: whatIfAdjustedBlock }, t, 'UTC');
+    expect(wordAdjusted?.note).toContain('User-adjusted assumption');
+    expect(wordAdjusted?.rows.some(r => r[2].text.includes('4 → 8'))).toBe(true);
+  });
+});
+
+describe('WYSIWYG Canvas Edit Mode & 3-Mode View Switcher', () => {
+  const blocks: ResolvedBlock[] = [
+    {
+      key: 'b1',
+      type: 'chart',
+      title: 'Latency Trend',
+      width: 'two-thirds',
+      state: 'ok',
+      data: { kind: 'line', series: [{ label: 'P99', points: [[1000, 120], [2000, 180]] }] },
+    },
+    {
+      key: 'b2',
+      type: 'text',
+      title: 'Summary Note',
+      width: 'one-third',
+      state: 'ok',
+      data: { body: 'Observed spike during deploy.' },
+    },
+    {
+      key: 'b3',
+      type: 'callout',
+      title: 'Hidden Auxiliary',
+      width: 'full',
+      hidden: true,
+      state: 'ok',
+      data: { tone: 'info', points: ['Auxiliary context'] },
+    },
+  ];
+
+  it('builds atomic revision payloads with edits and order, and enforces compatible chart kinds', () => {
+    expect(compatibleChartKinds(blocks[0])).toEqual(['line', 'area']);
+    expect(compatibleChartKinds(blocks[1])).toEqual([]);
+
+    const draft = initCanvasDraft(blocks);
+    draft.order = ['b2', 'b1', 'b3'];
+    draft.byKey.b1 = { ...draft.byKey.b1, title: 'Updated Latency', width: 'full', kind: 'area', takeaway: 'Peaked at 180ms' };
+    draft.byKey.b2 = { ...draft.byKey.b2, hidden: true };
+
+    const { payload, changeCount } = buildRevisionPayload(3, blocks, draft);
+    expect(changeCount).toBe(6);
+    expect(payload.version).toBe(3);
+    expect(payload.order).toEqual(['b2', 'b1', 'b3']);
+    expect(payload.edits).toEqual([
+      { key: 'b2', hidden: true },
+      { key: 'b1', title: 'Updated Latency', takeaway: 'Peaked at 180ms', width: 'full', kind: 'area' },
+    ]);
+
+    const applied = applyDraftToBlocks(blocks, draft);
+    expect(applied.map(b => b.key)).toEqual(['b2', 'b1', 'b3']);
+    expect((applied[1].data as { kind?: string }).kind).toBe('area');
+  });
+
+  it('hides hidden blocks in read mode & document exports, but shows collapsed strip in WYSIWYG edit mode', () => {
+    const snap: PageSnapshot = { header: { title: 'Editable Report' }, blocks, sources: [] };
+    const readHtml = render(<PageView snapshot={snap} />);
+    expect(readHtml).toContain('Summary Note');
+    expect(readHtml).not.toContain('Hidden Auxiliary');
+
+    // visibleSnapshot omits hidden: true blocks for Document/Deck/Exports
+    expect(visibleSnapshot(snap).snapshot.blocks.map(b => b.key)).toEqual(['b1', 'b2']);
+
+    const draft = initCanvasDraft(blocks);
+    const controller: CanvasEditController = {
+      draft,
+      draggingKey: null,
+      setDraggingKey: () => {},
+      updateBlock: () => {},
+      moveBlock: () => {},
+      reorderBlocks: () => {},
+    };
+    const editHtml = render(<PageView snapshot={snap} canvasEdit={controller} />);
+    expect(editHtml).toContain('data-canvas-edit-grid');
+    expect(editHtml).toContain('data-block-hidden="true"');
+    expect(editHtml).toContain('Hidden Auxiliary');
+    expect(editHtml).toContain('Show block');
+  });
+
+  it('renders 3-mode switcher and Edit Canvas trigger in ReportDetailPage, plus inline Document & Deck views', () => {
+    const page: PageDetail = {
+      id: 42,
+      kind: 'conversation',
+      source_type: 'conversation',
+      source_id: 99,
+      owner_id: 7,
+      visibility: 'private',
+      language: 'en',
+      title: 'Deploy Investigation',
+      summary: 'Summary',
+      object: 'checkout',
+      status: 'done',
+      current_version: 2,
+      version: 2,
+      path: '/reports/42',
+      open_path: '/assistant/99',
+      version_path: '/reports/42/v/2',
+      published_at: '2026-12-25T10:00:00Z',
+      updated_at: '2026-12-25T10:00:00Z',
+      cover: null,
+      partial: false,
+      can_manage_visibility: true,
+      can_delete: true,
+      snapshot: { theme: 'executive', header: { title: 'Deploy Investigation' }, blocks: [compareCardBlock, whatIfAdjustedBlock], sources: [] },
+    };
+
+    const client = new QueryClient();
+    client.setQueryData(['me'], { id: 7, username: 'alice', display_name: 'Alice', role: 'operator' });
+
+    const detailMock = { isPending: false, isError: false, isSuccess: true, data: page, error: null, refetch: vi.fn() } as unknown as Parameters<typeof ReportDetailPage>[0]['detail'];
+    const detailHtml = render(<ReportDetailPage pageId={42} versionNum={null} detail={detailMock} reading={false} />, client);
+    expect(detailHtml).toContain('Canvas');
+    expect(detailHtml).toContain('Document');
+    expect(detailHtml).toContain('Deck');
+    expect(detailHtml).toContain('Edit canvas');
+    expect(detailHtml).toContain('report-theme-executive');
+
+    const inlineDocHtml = render(<ReportInlineDocumentView snapshot={page.snapshot} page={page} />, client);
+    expect(inlineDocHtml).toContain('data-inline-view="document"');
+    expect(inlineDocHtml).toContain('A4 Document View');
+
+    const inlineDeckHtml = render(<ReportInlineDeckView snapshot={page.snapshot} page={page} />, client);
+    expect(inlineDeckHtml).toContain('data-inline-view="deck"');
+    expect(inlineDeckHtml).toContain('16:9 Presentation Deck');
+    expect(inlineDeckHtml).toContain('data-deck-picker');
+  });
+});

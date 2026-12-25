@@ -5,10 +5,13 @@ export type PageTab = 'all' | PageKind;
 export type PageVisibility = 'private' | 'platform';
 export type BlockWidth = 'full' | 'half' | 'two-thirds' | 'one-third';
 export type TemplateCategory = 'incident' | 'analysis' | 'periodic' | 'chart';
+export type TemplateScope = 'personal' | 'platform';
+export type TemplateTheme = 'auto' | 'editorial' | 'executive' | 'compact' | 'technical';
 
 export interface TemplateSection {
   number: string;
-  title_key: string;
+  title?: string;
+  title_key?: string;
   block_keys: string[];
 }
 
@@ -29,7 +32,10 @@ export type BlockType =
   | 'action_list'
   | 'waterfall'
   | 'log_excerpt'
-  | 'chart';
+  | 'chart'
+  | 'visual_canvas'
+  | 'compare_card'
+  | 'what_if';
 
 export interface Interpolation {
   at?: string;
@@ -112,6 +118,8 @@ export interface ResolvedBlock {
   width: BlockWidth;
   fold?: boolean;
   cover?: boolean;
+  hidden?: boolean;
+  section?: string;
   refs?: string[];
   data?: unknown;
   state: string;
@@ -123,6 +131,8 @@ export interface ResolvedBlock {
 
 export interface PageSnapshot {
   timezone?: string;
+  theme?: TemplateTheme;
+  layout_preset?: string;
   header: ResolvedHeader;
   blocks: ResolvedBlock[];
   sources: SnapshotSource[];
@@ -226,6 +236,8 @@ export interface PageTemplate {
   title: string;
   purpose?: string;
   notes?: string;
+  theme?: TemplateTheme;
+  layout_preset?: string;
   entrypoints: string[];
   skills: string[];
   slots: TemplateSlot[];
@@ -245,6 +257,163 @@ export interface PersonalTemplate {
   template_version: number;
   bindings: Record<string, SlotSource>;
   created_at: string;
+}
+
+export interface CustomTemplateLayoutSpec {
+  layout_preset?: string;
+  blocks: TemplateBlock[];
+  sections?: TemplateSection[];
+  cover?: string[];
+  slots?: TemplateSlot[];
+}
+
+export interface CustomTemplate {
+  id: number;
+  key: string;
+  name: string;
+  description: string;
+  category: TemplateCategory | string;
+  scope: TemplateScope;
+  theme: TemplateTheme;
+  base_template_key?: string;
+  template_key: string;
+  template_version: number;
+  layout_spec?: CustomTemplateLayoutSpec;
+  bindings: Record<string, SlotSource>;
+  owner_id: number;
+  assistant_eligible: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BlockEditWindow {
+  from_ms: number;
+  to_ms: number;
+}
+
+export interface BlockEditSort {
+  field: string;
+  desc: boolean;
+}
+
+export interface BlockEdit {
+  key: string;
+  title?: string;
+  takeaway?: string;
+  width?: BlockWidth;
+  kind?: ChartKind | string;
+  series?: number[];
+  window?: BlockEditWindow;
+  sort?: BlockEditSort;
+  before?: string;
+  after?: string;
+  hidden?: boolean;
+  section?: string;
+}
+
+export interface RevisePageBlocksInput {
+  version: number;
+  edits?: BlockEdit[];
+  order?: string[];
+}
+
+/* ---------- Native Frozen GenUI block payloads (v0.1.6 / #836) ---------- */
+
+export interface VisualCanvasBlockData {
+  kind?: 'visual_canvas';
+  title?: string;
+  subtitle?: string;
+  caption?: string;
+  html?: string;
+  css?: string;
+  svg?: string;
+  script?: string;
+  height?: number;
+  aspect_ratio?: string;
+  data_binding?: Record<string, string>;
+  summary_notes?: { field: string; value: string }[];
+  columns?: TableColumn[];
+  rows?: Record<string, unknown>[];
+  total?: number;
+  figure?: Record<string, unknown>;
+}
+
+export interface CompareCardItem {
+  label: string;
+  left?: unknown;
+  right?: unknown;
+  left_display?: unknown;
+  right_display?: unknown;
+  delta?: string | number | null;
+  unit?: string;
+  tone?: 'ok' | 'warn' | 'bad' | 'info' | 'neutral' | string;
+}
+
+export interface CompareCardBlockData {
+  kind?: 'compare_card';
+  title?: string;
+  subtitle?: string;
+  summary?: string;
+  left_label?: string;
+  right_label?: string;
+  items?: CompareCardItem[];
+  columns?: TableColumn[];
+  rows?: Record<string, unknown>[];
+  total?: number;
+  figure?: Record<string, unknown>;
+}
+
+export interface WhatIfControlItem {
+  key: string;
+  label: string;
+  value: number | null;
+  display?: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  changed?: boolean;
+  baseline_value?: number | null;
+  baseline_display?: string;
+}
+
+export interface WhatIfMetricItem {
+  label: string;
+  expr?: string;
+  value: number | null;
+  display?: string;
+  unit?: string;
+  warn_at?: number;
+  bad_at?: number;
+  max?: number;
+  invert_tone?: boolean;
+  baseline_value?: number | null;
+  baseline_display?: string;
+}
+
+export interface WhatIfScenario {
+  controls?: WhatIfControlItem[];
+  metrics?: WhatIfMetricItem[];
+}
+
+export interface WhatIfBlockData {
+  kind?: 'what_if';
+  title?: string;
+  subtitle?: string;
+  note?: string;
+  assumption_source?: 'original_reply' | 'user_adjusted' | string;
+  assumption_note?: string;
+  assumption_note_key?: string;
+  step_id?: number;
+  component_id?: string;
+  baseline?: WhatIfScenario;
+  adjusted?: WhatIfScenario;
+  columns?: TableColumn[];
+  rows?: Record<string, unknown>[];
+  total?: number;
+  figure?: Record<string, unknown>;
 }
 
 /* ---------- Per-block resolved data payloads ---------- */

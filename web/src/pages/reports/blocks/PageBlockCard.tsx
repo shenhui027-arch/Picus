@@ -50,7 +50,16 @@ import { safeExploreUrl } from '../../../ui/chart/buildOption';
 import { ChartCoverageHint } from './chart/ChartCoverageHint';
 import { widthCols } from './dashLayout';
 import { FrozenFigureBlock } from './FrozenFigure';
+import {
+  FrozenCompareCardBlock,
+  FrozenVisualCanvasBlock,
+  FrozenWhatIfBlock,
+  hasCompareCardContent,
+  hasVisualCanvasContent,
+  hasWhatIfContent,
+} from './FrozenGenuiBlocks';
 import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure, type FrozenFigure } from './frozenFigureData';
+import { BlockEditChrome, HiddenBlockStrip, type CanvasEditController } from '../CanvasEditBar';
 import { InterpolatedText, RefChips, referenceAction, usePageRenderContext } from './RichText';
 import {
   ChartBlock,
@@ -67,6 +76,7 @@ import type {
   CalloutBlockData,
   ChartBlockData,
   ChecklistBlockData,
+  CompareCardBlockData,
   ComparisonBlockData,
   EvidenceBlockData,
   KvBlockData,
@@ -79,7 +89,9 @@ import type {
   TextBlockData,
   TimelineBlockData,
   TopologyBlockData,
+  VisualCanvasBlockData,
   WaterfallBlockData,
+  WhatIfBlockData,
 } from '../types';
 
 const colSpanClass: Record<number, string> = {
@@ -160,6 +172,12 @@ export function getEmptyBlockNotice(
         Boolean(chart.field);
       return hasSeries || hasOther ? null : t('blocks.missingData');
     }
+    case 'visual_canvas':
+      return hasVisualCanvasContent(data as VisualCanvasBlockData) ? null : t('blocks.missingData');
+    case 'compare_card':
+      return hasCompareCardContent(data as CompareCardBlockData) ? null : t('blocks.missingData');
+    case 'what_if':
+      return hasWhatIfContent(data as WhatIfBlockData) ? null : t('blocks.missingData');
     default:
       return null;
   }
@@ -252,6 +270,12 @@ export function BlockBody({
           staticMode={staticMode}
         />
       );
+    case 'visual_canvas':
+      return <FrozenVisualCanvasBlock block={block} staticMode={Boolean(staticMode || preview)} />;
+    case 'compare_card':
+      return <FrozenCompareCardBlock block={block} />;
+    case 'what_if':
+      return <FrozenWhatIfBlock block={block} />;
     default:
       return null;
   }
@@ -453,6 +477,7 @@ export function PageBlockCard({
   stretch = false,
   openRequest = 0,
   investigation = false,
+  editContext,
 }: {
   block: ResolvedBlock;
   compact?: boolean;
@@ -464,6 +489,7 @@ export function PageBlockCard({
   stretch?: boolean;
   openRequest?: number;
   investigation?: boolean;
+  editContext?: { controller: CanvasEditController; index: number; total: number };
 }) {
   const { t } = useTranslation('reports');
   const { t: tInv } = useTranslation('investigate', { keyPrefix: 'rca', useSuspense: false });
@@ -509,8 +535,29 @@ export function PageBlockCard({
       ? ''
       : (spanCols && colSpanClass[spanCols]) || colSpanClass[widthCols[block.width] ?? 12];
 
+  const editDraft = editContext?.controller.draft.byKey[block.key];
+  const isEditing = Boolean(editContext && editDraft);
+  const dragProps = editContext ? {
+    draggable: true,
+    onDragStart: () => editContext.controller.setDraggingKey(block.key),
+    onDragEnd: () => editContext.controller.setDraggingKey(null),
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      if (editContext.controller.draggingKey) {
+        editContext.controller.reorderBlocks(editContext.controller.draggingKey, block.key);
+        editContext.controller.setDraggingKey(null);
+      }
+    },
+  } : undefined;
+
+  if (isEditing && editContext && editDraft?.hidden) {
+    const label = editDraft.title || block.title || t(`blocks.defaultTitle.${block.type}`, { defaultValue: block.type });
+    return <HiddenBlockStrip block={block} label={label} colClass={colClass} dragProps={dragProps} onShow={() => editContext.controller.updateBlock(block.key, { hidden: false })} />;
+  }
+
   // Callout without fold renders directly as its own styled banner without double card chrome.
-  if (block.type === 'callout' && (!block.fold || staticMode)) {
+  if (block.type === 'callout' && !isEditing && (!block.fold || staticMode)) {
     return (
       <div className={cx('report-block-card flex flex-col', colClass, placement && placedClass)} style={placement} data-block-type={block.type} data-block-key={block.key} tabIndex={-1}>
         <BlockBody block={block} compact={compact} preview={preview} staticMode={staticMode} />
@@ -582,6 +629,7 @@ export function PageBlockCard({
 
   return (
     <section
+      {...dragProps}
       aria-label={heading}
       data-block-type={block.type}
       data-block-key={block.key}
@@ -590,12 +638,17 @@ export function PageBlockCard({
       style={placement}
       className={cx(
         'report-block-card flex min-w-0 flex-col rounded-lg border border-line bg-panel',
+        isEditing && 'ring-1 ring-accent/25 transition-[box-shadow,border-color] motion-fast',
+        editContext?.controller.draggingKey === block.key && 'opacity-55 ring-2 ring-accent',
         stretch && 'h-full',
         colClass,
         placement && placedClass,
       )}
     >
-      {folded ? (
+      {isEditing && editContext && editDraft && (
+        <BlockEditChrome block={block} draft={editDraft} index={editContext.index} total={editContext.total} controller={editContext.controller} />
+      )}
+      {folded && !isEditing ? (
         <>
           <button
             type="button"
@@ -644,10 +697,21 @@ export function PageBlockCard({
       ) : (
         <>
           <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-            <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
-              <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-              {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
-            </h2>
+            {isEditing && editContext && editDraft ? (
+              <input
+                type="text"
+                value={editDraft.title}
+                onChange={e => editContext.controller.updateBlock(block.key, { title: e.target.value })}
+                aria-label={t('canvasEdit.titleInputLabel')}
+                placeholder={heading}
+                className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-[14px] font-semibold leading-5 text-fg transition-colors motion-fast hover:border-line focus:border-accent focus:bg-field focus:outline-none"
+              />
+            ) : (
+              <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
+                <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+                {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
+              </h2>
+            )}
             {coverageHint}
             {checklistSummary ? (
               <span className={cx('text-[12px] font-medium tabular-nums lining-nums', checklistSummary.toneClass)}>
@@ -692,8 +756,19 @@ export function PageBlockCard({
             {/* Never stretched, so its height is the card's natural content height whatever row it sits in. */}
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
-              {exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
-                <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>}
+              {isEditing && editContext && editDraft ? (
+                <input
+                  type="text"
+                  value={editDraft.takeaway}
+                  onChange={e => editContext.controller.updateBlock(block.key, { takeaway: e.target.value })}
+                  aria-label={t('canvasEdit.takeawayInputLabel')}
+                  placeholder={t('canvasEdit.takeawayPlaceholder')}
+                  className="mb-2.5 w-full rounded border border-line/70 bg-field/60 px-2.5 py-1 text-xs leading-5 text-muted transition-colors motion-fast placeholder:text-dim focus:border-accent focus:text-fg focus:outline-none"
+                />
+              ) : (
+                exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
+                  <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>
+              )}
               <BlockBody
                 block={block}
                 compact={compact}

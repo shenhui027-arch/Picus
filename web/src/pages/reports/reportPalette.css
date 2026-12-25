@@ -101,3 +101,55 @@
   color: var(--color-fg);
   background: var(--color-bg);
 }
+
+/* Report presentation themes (v0.1.6): distinct editorial, executive, compact, and technical polish
+   working harmoniously in both dark and light modes. */
+.report-theme-editorial .report-block-card {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--color-line-strong) 72%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-fg) 4%, transparent);
+}
+.report-theme-editorial .report-block-card h2 {
+  letter-spacing: -0.015em;
+  font-size: 15px;
+}
+.report-theme-editorial .report-dash-grid {
+  gap: 1.25rem;
+}
+
+.report-theme-executive .report-block-card {
+  border-radius: 10px;
+  border-top: 2px solid color-mix(in srgb, var(--color-accent-fg) 55%, var(--color-line));
+  background: color-mix(in srgb, var(--color-panel) 94%, var(--color-accent-soft));
+}
+.report-theme-executive .report-kpi-grid > * {
+  border-top: 2px solid var(--color-accent-fg);
+}
+
+.report-theme-compact .report-dash-grid {
+  gap: 0.625rem;
+}
+.report-theme-compact .report-block-card {
+  border-radius: 6px;
+}
+.report-theme-compact .report-block-card > div:first-child {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+.report-theme-compact [data-dash-body] {
+  padding: 0.65rem 0.75rem;
+}
+
+.report-theme-technical .report-block-card {
+  border-radius: 4px;
+  border-color: var(--color-line-strong);
+  background: color-mix(in srgb, var(--color-panel) 96%, var(--color-bg));
+}
+.report-theme-technical .report-block-card h2 {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+}
+.report-theme-technical .report-dash-grid {
+  gap: 0.875rem;
+}
