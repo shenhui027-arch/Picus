@@ -1763,7 +1763,8 @@
     "hiddenBadge": "已隐藏",
     "titleInputLabel": "编辑区块标题",
     "takeawayInputLabel": "编辑区块结论摘要",
-    "takeawayPlaceholder": "补充该区块的一句话结论（可选）"
+    "takeawayPlaceholder": "补充该区块的一句话结论（可选）",
+    "forbiddenCharsHint": "标题与结论不支持 { } [ ] 字符"
   },
   "frozenGenui": {
     "visualCanvas": {
@@ -1851,13 +1852,13 @@
       "comparisonChart": "对比柱状图",
       "topology": "依赖拓扑图",
       "evidence": "排查依据表",
-      "checklist": "核对与动作清单",
+      "checklist": "核对清单",
       "timeline": "事件时间线",
       "callout": "结论与要点",
-      "markdownNote": "Markdown 备注",
+      "markdownNote": "Markdown",
       "visualCanvas": "AI 示意画布位",
       "compareCard": "双侧对比卡位",
-      "whatIf": "What-If 推演位"
+      "whatIf": "What-If 推演"
     },
     "validation": {
       "nameRequired": "请填写模板名称",

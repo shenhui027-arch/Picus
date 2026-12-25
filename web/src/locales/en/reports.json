@@ -1782,7 +1782,8 @@
     "hiddenBadge": "Hidden",
     "titleInputLabel": "Edit block title",
     "takeawayInputLabel": "Edit block takeaway",
-    "takeawayPlaceholder": "Add a one-line takeaway for this block (optional)"
+    "takeawayPlaceholder": "Add a one-line takeaway for this block (optional)",
+    "forbiddenCharsHint": "Title and takeaway cannot contain { } [ ]"
   },
   "frozenGenui": {
     "visualCanvas": {
@@ -1868,15 +1869,15 @@
       "stats": "KPI Stats",
       "timeSeries": "Time-Series Chart",
       "comparisonChart": "Comparison Chart",
-      "topology": "Topology Snapshot",
+      "topology": "Topology",
       "evidence": "Evidence Table",
-      "checklist": "Action / Checklist",
+      "checklist": "Checklist",
       "timeline": "Timeline",
-      "callout": "Callout / Takeaway",
-      "markdownNote": "Markdown Note",
-      "visualCanvas": "VisualCanvas Slot",
-      "compareCard": "CompareCard Slot",
-      "whatIf": "WhatIf Slot"
+      "callout": "Callout",
+      "markdownNote": "Markdown",
+      "visualCanvas": "VisualCanvas",
+      "compareCard": "CompareCard",
+      "whatIf": "What-If"
     },
     "validation": {
       "nameRequired": "Enter a template name",

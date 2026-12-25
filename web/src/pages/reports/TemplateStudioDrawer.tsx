@@ -315,9 +315,9 @@ export function TemplateStudioDrawer({
       }
     >
       {workspaceTab === 'editor' ? (
-        <div className="grid min-h-full grid-cols-1 divide-y divide-line lg:grid-cols-[320px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
+        <div className="grid min-h-full grid-cols-1 divide-y divide-line lg:grid-cols-[356px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
           {/* Left Rail: Metadata & Component Palette */}
-          <aside className="flex flex-col gap-5 bg-panel/45 p-5">
+          <aside className="flex flex-col gap-5 bg-panel/45 px-4 py-5">
             <section className="space-y-3">
               <h3 className="m-0 text-xs font-semibold uppercase tracking-wide text-dim">
                 {t('studio.metadataTitle')}
@@ -475,19 +475,23 @@ export function TemplateStudioDrawer({
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1.5" data-studio-palette="">
-                {STUDIO_PALETTE.map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={draft.blocks.length >= MAX_STUDIO_BLOCKS}
-                    onClick={() => appendBlock(item)}
-                    className="motion-fast flex items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-2 text-left text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent-soft/40 disabled:opacity-45"
-                  >
-                    <span className="shrink-0 text-accent-fg">{paletteIcon(item.id)}</span>
-                    <span className="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
-                    <Plus size={11} aria-hidden className="shrink-0 text-dim" />
-                  </button>
-                ))}
+                {STUDIO_PALETTE.map(item => {
+                  const label = t(item.labelKey);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={label}
+                      disabled={draft.blocks.length >= MAX_STUDIO_BLOCKS}
+                      onClick={() => appendBlock(item)}
+                      className="motion-fast flex min-w-0 items-center gap-1 rounded-md border border-line bg-panel px-2 py-2 text-left text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent-soft/40 disabled:opacity-45"
+                    >
+                      <span className="shrink-0 text-accent-fg">{paletteIcon(item.id)}</span>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <Plus size={11} aria-hidden className="shrink-0 text-dim" />
+                    </button>
+                  );
+                })}
               </div>
             </section>
           </aside>

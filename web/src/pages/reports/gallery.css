@@ -145,6 +145,10 @@
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
+.gallery-preview > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .gallery-preview :is(.text-\[10px\], .text-\[11px\]) { font-size: 12px; }
 .gallery-preview figcaption {
   margin-bottom: 7px;
