@@ -1,7 +1,9 @@
 import { ArrowRight, ArrowUpRight, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import {
+  createContext,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -510,6 +512,30 @@ export interface WhatIfMetric {
   invertTone?: boolean;
 }
 
+export interface WhatIfSummaryPair {
+  kind: 'control' | 'metric';
+  label: string;
+  baselineDisplay: string;
+  currentDisplay: string;
+}
+
+export interface WhatIfOverrideSnapshot {
+  messageId?: number;
+  stepId: number;
+  componentId: string;
+  title?: string;
+  values: Record<string, number>;
+  defaults: Record<string, number>;
+  changed: boolean;
+  summaryPairs: WhatIfSummaryPair[];
+}
+
+export interface WhatIfOverridesRegistry {
+  report: (snapshot: WhatIfOverrideSnapshot) => void;
+}
+
+export const WhatIfOverridesContext = createContext<WhatIfOverridesRegistry | null>(null);
+
 export interface WhatIfProps {
   componentId: string;
   title: string;
@@ -517,6 +543,7 @@ export interface WhatIfProps {
   controls: WhatIfControl[];
   metrics: WhatIfMetric[];
   note?: string;
+  onValuesChange?: (snapshot: WhatIfOverrideSnapshot) => void;
 }
 
 export type WhatIfTone = 'ok' | 'warn' | 'bad' | 'neutral';
@@ -576,8 +603,80 @@ function buildDefaults(controls: WhatIfControl[]): Record<string, number> {
   return map;
 }
 
-export function WhatIfView({ componentId, title, subtitle, controls, metrics, note }: WhatIfProps) {
+export function buildWhatIfOverrideSnapshot({
+  messageId,
+  stepId,
+  componentId,
+  title,
+  controls,
+  metrics,
+  values,
+  defaults,
+}: {
+  messageId?: number;
+  stepId: number;
+  componentId: string;
+  title?: string;
+  controls: readonly WhatIfControl[];
+  metrics: readonly WhatIfMetric[];
+  values: Record<string, number>;
+  defaults: Record<string, number>;
+}): WhatIfOverrideSnapshot {
+  const summaryPairs: WhatIfSummaryPair[] = [];
+  let changed = false;
+
+  for (const c of controls) {
+    const base = defaults[c.key] ?? Math.max(c.min, Math.min(c.max, c.value));
+    const current = values[c.key] ?? base;
+    if (Math.abs(current - base) > 1e-9) {
+      changed = true;
+      summaryPairs.push({
+        kind: 'control',
+        label: c.label,
+        baselineDisplay: formatWhatIfNumber(base, c.unit),
+        currentDisplay: formatWhatIfNumber(current, c.unit),
+      });
+    }
+  }
+
+  if (changed) {
+    for (const metric of metrics) {
+      const baseVal = evaluateSafeExpr(metric.expr, defaults);
+      const currVal = evaluateSafeExpr(metric.expr, values);
+      const differs =
+        (baseVal === null) !== (currVal === null)
+        || (baseVal !== null && currVal !== null && Math.abs(baseVal - currVal) > 1e-9);
+      if (differs) {
+        summaryPairs.push({
+          kind: 'metric',
+          label: metric.label,
+          baselineDisplay: formatWhatIfNumber(baseVal, metric.unit),
+          currentDisplay: formatWhatIfNumber(currVal, metric.unit),
+        });
+      }
+    }
+  }
+
+  return {
+    messageId,
+    stepId,
+    componentId,
+    title,
+    values: { ...values },
+    defaults: { ...defaults },
+    changed,
+    summaryPairs,
+  };
+}
+
+export function WhatIfView({ componentId, title, subtitle, controls, metrics, note, onValuesChange }: WhatIfProps) {
   const { t } = useTranslation('assistant');
+  const { messageId, viewId } = useA2uiReply();
+  const source = useSource(componentId);
+  const overridesCtx = useContext(WhatIfOverridesContext);
+  const resolvedMessageId = messageId ?? viewId;
+  const resolvedStepId = source?.step_id ?? 0;
+  const resolvedComponentId = source?.component_id ?? componentId;
   const defaults = useMemo(() => buildDefaults(controls), [controls]);
   const [stored, setStored] = usePanelState<Record<string, number>>(componentId, 'values', defaults);
 
@@ -591,18 +690,58 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
     return merged;
   }, [controls, stored]);
 
-  const modified = useMemo(
-    () => controls.some(c => Math.abs((values[c.key] ?? c.value) - c.value) > 1e-9),
-    [controls, values],
+  const snapshot = useMemo(
+    () =>
+      buildWhatIfOverrideSnapshot({
+        messageId: resolvedMessageId,
+        stepId: resolvedStepId,
+        componentId: resolvedComponentId,
+        title,
+        controls,
+        metrics,
+        values,
+        defaults,
+      }),
+    [resolvedMessageId, resolvedStepId, resolvedComponentId, title, controls, metrics, values, defaults],
   );
+  const modified = snapshot.changed;
+
+  useEffect(() => {
+    if (snapshot.changed) overridesCtx?.report(snapshot);
+  }, [overridesCtx, snapshot]);
 
   function updateControl(key: string, nextValue: number) {
     if (!Number.isFinite(nextValue)) return;
-    setStored({ ...values, [key]: nextValue });
+    const nextValues = { ...values, [key]: nextValue };
+    setStored(nextValues);
+    const nextSnapshot = buildWhatIfOverrideSnapshot({
+      messageId: resolvedMessageId,
+      stepId: resolvedStepId,
+      componentId: resolvedComponentId,
+      title,
+      controls,
+      metrics,
+      values: nextValues,
+      defaults,
+    });
+    onValuesChange?.(nextSnapshot);
+    overridesCtx?.report(nextSnapshot);
   }
 
   function resetAll() {
     setStored(defaults);
+    const nextSnapshot = buildWhatIfOverrideSnapshot({
+      messageId: resolvedMessageId,
+      stepId: resolvedStepId,
+      componentId: resolvedComponentId,
+      title,
+      controls,
+      metrics,
+      values: defaults,
+      defaults,
+    });
+    onValuesChange?.(nextSnapshot);
+    overridesCtx?.report(nextSnapshot);
   }
 
   const evaluated = useMemo(

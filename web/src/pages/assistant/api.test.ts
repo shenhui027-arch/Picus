@@ -54,3 +54,30 @@ it('posts the chosen template for the selected reply and preserves structured va
     fetch.mockRestore();
   }
 });
+
+it('forwards explicit what_if_mode and what_if_overrides to the report conversion endpoint', async () => {
+  const request = {
+    template_key: 'custom:9',
+    message_id: 41,
+    language: 'zh-CN',
+    what_if_mode: 'adjusted' as const,
+    what_if_overrides: [{ step_id: 108, component_id: 'cap-sim', values: { replicas: 8 } }],
+  };
+  const receipt = { page_id: 77, version: 1, path: '/reports/77' };
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json(receipt, { status: 201 }),
+  );
+
+  try {
+    const out = await convertConversationReport('23', request);
+    expect(out).toEqual(receipt);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/assistant/conversations/23/report', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+  } finally {
+    fetch.mockRestore();
+  }
+});
