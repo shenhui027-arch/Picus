@@ -204,15 +204,21 @@ func (m *Module) buildCopilotCatalog(ctx context.Context, user auth.User) (Catal
 			for _, p := range personal {
 				if m.pool != nil {
 					if loaded, ok, lErr := pages.LoadTemplate(ctx, m.pool, user.ID, p.Key); lErr == nil && ok {
-						cat.PersonalTemplates[p.Key] = loaded
-						if pages.IsSavedTemplate(loaded.Key) {
-							cat.PersonalTemplates[loaded.Key] = loaded
+						emitKey := loaded.Key
+						if !pages.IsCustomTemplate(emitKey) {
+							if id, cut := strings.CutPrefix(p.Key, "personal:"); cut {
+								emitKey = "custom:" + id
+							} else {
+								emitKey = p.Key
+							}
 						}
+						cat.PersonalTemplates[p.Key] = loaded
+						cat.PersonalTemplates[emitKey] = loaded
 						slots := make([]slotSummary, 0, len(loaded.Slots))
 						for _, s := range loaded.Slots {
 							slots = append(slots, slotSummary{Key: s.Key, Required: s.Required, Sources: s.Sources})
 						}
-						tpls = append(tpls, templateSummary{Key: p.Key, Title: p.Name, Slots: slots})
+						tpls = append(tpls, templateSummary{Key: emitKey, Title: p.Name, Slots: slots})
 					}
 				}
 			}

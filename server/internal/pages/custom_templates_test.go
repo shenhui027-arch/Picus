@@ -353,3 +353,93 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 		t.Fatalf("expected 2 delete audit entries, got %d (%v)", deleteAudits, err)
 	}
 }
+
+func TestBlankStudioCustomTemplateObservationLayout(t *testing.T) {
+	slotted, ok := customTemplateToPageTemplate(10, "Slotted", "analysis", "editorial", GeneralAnalysisKey, 1, nil, &CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots:        []TemplateSlot{{Key: "qps", Label: "QPS", Sources: []SlotSource{prom("series")}}},
+		Blocks:       []TemplateBlock{{Key: "trend", Type: "chart", Kind: "line", Width: "full", Slots: []string{"qps"}}},
+	})
+	if !ok || slotted.ObservationLayout {
+		t.Fatalf("slotted custom template should not use ObservationLayout: ok=%t tpl=%+v", ok, slotted)
+	}
+
+	blankSpec := &CustomTemplateLayout{
+		LayoutPreset: "two-column",
+		Blocks: []TemplateBlock{
+			{Key: "summary", Type: "callout", Title: "结论摘要", Width: "full"},
+			{Key: "notes", Type: "text", Title: "关键观测说明", Width: "half"},
+			{Key: "sim", Type: "what_if", Title: "容量推演", Width: "half"},
+		},
+		Cover: []string{"summary"},
+	}
+	blank, ok := customTemplateToPageTemplate(20, "空白画布模板", "analysis", "executive", GeneralAnalysisKey, 1, nil, blankSpec)
+	if !ok || !blank.ObservationLayout || blank.Key != "custom:20" {
+		t.Fatalf("blank Studio template must set ObservationLayout=true: ok=%t tpl=%+v", ok, blank)
+	}
+
+	sources := map[string]Source{
+		"E1": {
+			Ref:     "E1",
+			Kind:    "query_promql",
+			MinRole: "viewer",
+			State:   "ok",
+			Summary: "核心接口运行平稳",
+			Result:  json.RawMessage(`{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`),
+		},
+	}
+
+	// Live chat publish_page (conversion=false) must succeed without 422 template_data_missing.
+	key, doc, _, _, _, issues := ExpandTemplateDraft(blank, Draft{
+		TemplateKey: blank.Key,
+		Title:       "自定义模板报告",
+		Conclusion:  "整体健康无告警",
+		Refs:        []string{"E1"},
+	}, sources, false)
+	if len(issues) > 0 || key != "custom:20" || len(doc.Blocks) == 0 || doc.Theme != "executive" || doc.LayoutPreset != "two-column" {
+		t.Fatalf("ExpandTemplateDraft blank Studio template failed: key=%q doc=%+v issues=%+v", key, doc, issues)
+	}
+	validated, err := Validate(doc, "zh-CN")
+	if err != nil {
+		t.Fatalf("Validate blank Studio doc failed: %v", err)
+	}
+	if _, err := ResolveValidated(validated, sources, Draft{TemplateKey: blank.Key}); err != nil {
+		t.Fatalf("ResolveValidated blank Studio doc failed: %v", err)
+	}
+
+	// Blank Studio template with only a chart/what_if block (no callout/text/evidence) falls back cleanly to evidence.
+	chartOnly, ok := customTemplateToPageTemplate(21, "纯图表空白模板", "analysis", "compact", GeneralAnalysisKey, 1, nil, &CustomTemplateLayout{
+		LayoutPreset: "compact",
+		Blocks: []TemplateBlock{
+			{Key: "trend", Type: "chart", Kind: "line", Title: "趋势", Width: "full"},
+			{Key: "sim", Type: "what_if", Title: "推演", Width: "full"},
+		},
+	})
+	if !ok || !chartOnly.ObservationLayout {
+		t.Fatalf("chart-only blank Studio template must set ObservationLayout=true")
+	}
+	_, doc2, _, _, _, issues2 := ExpandTemplateDraft(chartOnly, Draft{
+		TemplateKey: chartOnly.Key,
+		Title:       "纯图表空白模板测试",
+		Refs:        []string{"E1"},
+	}, sources, false)
+	if len(issues2) > 0 || len(doc2.Blocks) != 1 || doc2.Blocks[0].Type != "evidence" {
+		t.Fatalf("expected fallback evidence block for chart-only blank Studio template, got blocks=%+v issues=%+v", doc2.Blocks, issues2)
+	}
+
+	// Workflow ExpandWorkflowTemplate on blank Studio template with upstream source also succeeds cleanly.
+	wfSources := map[string]Source{
+		"workflow_step:q1": {
+			Ref:     "workflow_step:q1",
+			Kind:    "query_promql",
+			MinRole: "viewer",
+			State:   "ok",
+			Summary: "上游查询已完成",
+			Result:  json.RawMessage(`{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`),
+		},
+	}
+	wfDoc, _, _, wfIssues := ExpandWorkflowTemplate(chartOnly, map[string]TemplateBinding{}, wfSources)
+	if len(wfIssues) > 0 || len(wfDoc.Blocks) == 0 {
+		t.Fatalf("ExpandWorkflowTemplate blank Studio template failed: blocks=%+v issues=%+v", wfDoc.Blocks, wfIssues)
+	}
+}

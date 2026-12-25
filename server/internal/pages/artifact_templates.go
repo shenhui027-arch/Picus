@@ -173,11 +173,20 @@ func bindArtifactRefs(t PageTemplate, refs []string, bindings map[string]Templat
 	}
 }
 
+func workflowObservationDraft(t PageTemplate, resolved map[string]TemplateBinding, sources map[string]Source) Draft {
+	d := Draft{Bindings: resolved}
+	if IsCustomTemplate(t.Key) && len(t.Slots) == 0 && len(resolved) == 0 && len(sources) > 0 {
+		d.Refs = slices.Sorted(maps.Keys(sources))
+	}
+	return d
+}
+
 func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding, r *resolver, header *Header) ([]Block, []string) {
 	var blocks []Block
 	dropped := []string{}
 	var evidence []EvidenceRow
-	if t.Key == GeneralAnalysisKey && slices.ContainsFunc(draftRefs(d), func(ref string) bool { return artifactUsable(r, ref) }) {
+	isBlankCustom := IsCustomTemplate(t.Key) && len(t.Slots) == 0
+	if (t.Key == GeneralAnalysisKey || isBlankCustom) && slices.ContainsFunc(draftRefs(d), func(ref string) bool { return artifactUsable(r, ref) }) {
 		for _, ref := range draftRefs(d) {
 			if len(evidence) == 20 {
 				break
@@ -188,8 +197,14 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		}
 	}
 	for _, tb := range t.Blocks {
-		b := Block{Key: tb.Key, Type: tb.Type, TitleKey: tb.TitleKey, Width: tb.Width, Kind: tb.Kind,
+		b := Block{Key: tb.Key, Type: tb.Type, Title: tb.Title, TitleKey: tb.TitleKey, Width: tb.Width, Kind: tb.Kind,
 			Palette: tb.Palette, Orientation: tb.Orientation, Cover: slices.Contains(t.Cover, tb.Key)}
+		if b.Title != "" {
+			b.TitleKey = ""
+			b.Title = truncate(b.Title, blockTitleLimit(b.Type, "zh-CN"))
+		} else if b.TitleKey == "" {
+			b.TitleKey = "blocks.defaultTitle." + b.Type
+		}
 		var populated bool
 		switch b.Type {
 		case "callout":
@@ -201,6 +216,27 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 			}
 			b.Points, b.Tone = []string{header.Summary}, header.Tone
 			populated = len(b.Refs) > 0
+		case "text":
+			if isBlankCustom && len(evidence) > 0 {
+				var body string
+				var refs []string
+				if present(header.Summary) && !IsProtocolText(header.Summary) {
+					body, refs = header.Summary, draftRefs(d)
+				} else {
+					for _, row := range evidence {
+						if s, err := r.source(row.Ref); err == nil && present(s.Summary) && !IsProtocolText(s.Summary) {
+							body, refs = s.Summary, []string{row.Ref}
+							break
+						}
+					}
+				}
+				if body != "" {
+					literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
+					b.Refs = refs
+					b.Body = SafeText(truncate(strings.TrimSpace(literal.Replace(body)), 200))
+					populated = present(b.Body)
+				}
+			}
 		case "evidence":
 			b.EvidenceRows = evidence
 			if t.Key == "before-after" {
@@ -252,6 +288,9 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		if rows := chartEvidence(blocks); len(rows) > 0 {
 			blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: rows})
 		}
+	}
+	if isBlankCustom && len(blocks) == 0 && len(evidence) > 0 {
+		blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	if t.Key == "capacity-waterline" && len(blocks) == 2 {
 		blocks[0].Width = "full"

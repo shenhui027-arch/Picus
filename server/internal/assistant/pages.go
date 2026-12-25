@@ -297,10 +297,13 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
 	title := clipReportTitle(literalPageText(c.Title, maxTitleLength))
 	d := pages.Draft{TemplateKey: req.TemplateKey, Title: title, Bindings: req.Bindings}
-	isSavedTemplate := pages.IsSavedTemplate(req.TemplateKey)
-	// Only automatic conversion consumes the final answer. Explicit bindings and
-	// personal/custom templates remain authoritative and never acquire extra blocks.
-	if req.Bindings == nil && !isSavedTemplate {
+	isPersonalTemplate := pages.IsPersonalTemplate(req.TemplateKey)
+	isCustomTemplate := pages.IsCustomTemplate(req.TemplateKey)
+	isSavedTemplate := isPersonalTemplate || isCustomTemplate
+	// Legacy locked personal:<id> templates and explicit bindings remain authoritative
+	// and never acquire extra UI panels. Studio custom:<id> templates still read UI panels
+	// so #836 what_if_overrides and native VisualCanvas/CompareCard/WhatIf figures freeze cleanly.
+	if req.Bindings == nil && !isPersonalTemplate {
 		p.panels, err = readUIPanels(ctx, tx, id, newest)
 		if m.failed(w, r, err) {
 			return
@@ -316,7 +319,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		if m.failed(w, r, err) {
 			return
 		}
-		if !isSavedTemplate || template.ObservationLayout {
+		if !isSavedTemplate || template.ObservationLayout || len(template.Slots) == 0 {
 			for _, ref := range refs {
 				d.Refs = append(d.Refs, ref.Ref)
 			}
@@ -327,7 +330,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
 	slices.Reverse(excerpts)
-	if isSavedTemplate {
+	if isPersonalTemplate || (isCustomTemplate && len(template.Slots) > 0) {
 		excerpts = nil
 	}
 	wire, err := json.Marshal(req)

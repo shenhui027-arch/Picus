@@ -120,24 +120,34 @@ func templates(lang string) []Template {
 	query := func(id, name, tool string, args map[string]any, x, y float64) Step {
 		return Step{ID: id, Type: StepQuery, Name: name, Position: Position{X: x, Y: y}, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
 	}
+	queryRetry := &RetryPolicy{MaxAttempts: 2, BackoffSeconds: 5}
+	notifyRetry := &RetryPolicy{MaxAttempts: 2, BackoffSeconds: 10}
 	p1, daily, restart := words[0], words[1], words[2]
 	examples := []Template{
 		{Key: "p1-evidence", Name: p1.name, Description: p1.description, Definition: Definition{
 			Trigger: Trigger{Type: TriggerIncident, Events: []string{"created", "reopened"}, Severities: []string{"P1"}, Position: Position{X: 0, Y: 120}},
 			Steps: []Step{
 				{ID: "analyze", Type: StepAI, Name: p1.steps[0], Position: Position{X: 260, Y: 120}, Config: exampleConfig(AIConfig{Prompt: p1.prompt})},
-				{ID: "notify", Type: StepNotify, Name: p1.steps[1], Position: Position{X: 520, Y: 120}, Config: exampleConfig(NotifyConfig{Title: p1.title, Text: p1.text})},
+				{ID: "notify", Type: StepNotify, Name: p1.steps[1], Retry: notifyRetry, Position: Position{X: 520, Y: 120}, Config: exampleConfig(NotifyConfig{Title: p1.title, Text: p1.text})},
 			},
 			Edges: []Edge{{From: TriggerNode, To: "analyze"}, {From: "analyze", To: "notify"}},
 		}},
 		{Key: "daily-digest", Name: daily.name, Description: daily.description, Definition: Definition{
-			Trigger: Trigger{Type: TriggerSchedule, IntervalMinutes: 1440, Position: Position{X: 0, Y: 60}},
+			Trigger: Trigger{Type: TriggerSchedule, Cron: "0 9 * * *", Timezone: "Asia/Shanghai", Position: Position{X: 0, Y: 60}},
 			Steps: []Step{
-				query("devices", daily.steps[0], "query_devices", map[string]any{}, 260, 0),
-				query("incidents", daily.steps[1], "query_incidents", map[string]any{"status": []string{"firing", "acknowledged"}, "limit": 8}, 260, 120),
+				func() Step {
+					s := query("devices", daily.steps[0], "query_devices", map[string]any{}, 260, 0)
+					s.Retry = queryRetry
+					return s
+				}(),
+				func() Step {
+					s := query("incidents", daily.steps[1], "query_incidents", map[string]any{"status": []string{"firing", "acknowledged"}, "limit": 8}, 260, 120)
+					s.Retry = queryRetry
+					return s
+				}(),
 				{ID: "digest", Type: StepAI, Name: daily.steps[2], Position: Position{X: 520, Y: 60}, Config: exampleConfig(AIConfig{Prompt: daily.prompt})},
 				{ID: "has_text", Type: StepCondition, Name: daily.steps[3], Position: Position{X: 780, Y: 60}, Config: exampleConfig(ConditionConfig{Left: "{{ steps.digest.output.text }}", Op: OpNotEmpty})},
-				{ID: "notify", Type: StepNotify, Name: daily.steps[4], Position: Position{X: 1040, Y: 60}, Config: exampleConfig(NotifyConfig{Title: daily.title, Text: daily.text})},
+				{ID: "notify", Type: StepNotify, Name: daily.steps[4], Retry: notifyRetry, Position: Position{X: 1040, Y: 60}, Config: exampleConfig(NotifyConfig{Title: daily.title, Text: daily.text})},
 			},
 			Edges: []Edge{{From: TriggerNode, To: "devices"}, {From: TriggerNode, To: "incidents"},
 				{From: "devices", To: "digest"}, {From: "incidents", To: "digest"}, {From: "digest", To: "has_text"}, {From: "has_text", To: "notify", Branch: "true"}},
@@ -191,7 +201,13 @@ func briefTemplates(lang string) []Template {
 			"month": "事件與用時", "month_services": "依服務的事件", "month_rules": "告警規則排行", "month_actions": "改進措施"}
 	}
 	query := func(id, tool string, args map[string]any) Step {
-		return Step{ID: id, Name: labels[id], Type: StepQuery, Config: exampleConfig(QueryConfig{Tool: tool, Args: args})}
+		return Step{
+			ID:     id,
+			Name:   labels[id],
+			Type:   StepQuery,
+			Retry:  &RetryPolicy{MaxAttempts: 2, BackoffSeconds: 5},
+			Config: exampleConfig(QueryConfig{Tool: tool, Args: args}),
+		}
 	}
 	prom := func(id, expr string, instant bool) Step {
 		// Arithmetic strips the metric name. Label the resulting percent series so the
@@ -206,8 +222,15 @@ func briefTemplates(lang string) []Template {
 	bind := func(step, pick string) pages.TemplateBinding {
 		return pages.TemplateBinding{Ref: workflowStepRef + step, Pick: pick}
 	}
-	build := func(index, interval int, key string, queries []Step, bindings map[string]pages.TemplateBinding) Template {
-		def := Definition{Trigger: Trigger{Type: TriggerSchedule, IntervalMinutes: interval, Position: Position{Y: 60}}}
+	build := func(index, interval int, cronExpr, key string, queries []Step, bindings map[string]pages.TemplateBinding) Template {
+		trigger := Trigger{Type: TriggerSchedule, Position: Position{Y: 60}}
+		if cronExpr != "" {
+			trigger.Cron = cronExpr
+			trigger.Timezone = "Asia/Shanghai"
+		} else {
+			trigger.IntervalMinutes = interval
+		}
+		def := Definition{Trigger: trigger}
 		for i, node := range queries {
 			node.Position = Position{X: 260, Y: float64(i * 120)}
 			def.Steps = append(def.Steps, node)
@@ -222,12 +245,12 @@ func briefTemplates(lang string) []Template {
 	// projection visibly separate from measured utilization. Values above 100% show risk.
 	forecast := "clamp_min(predict_linear((" + combined + ")[7d:12h], 14 * 86400), 0)"
 	presets := []Template{
-		build(0, 1440, "daily-health-brief", []Step{
+		build(0, 0, "0 8 * * *", "daily-health-brief", []Step{
 			query("activity", briefActivity, map[string]any{}), query("services", "get_service_overview", map[string]any{}),
 			query("waterline", briefHostDisk, map[string]any{}),
 		}, map[string]pages.TemplateBinding{"alerts": bind("activity", "alerts"), "active_incidents": bind("activity", "active_incidents"),
 			"approvals": bind("activity", "approvals"), "incidents": bind("activity", "categories"), "services": bind("services", "rows"), "waterline": bind("waterline", "categories")}),
-		build(1, 10080, "capacity-forecast", []Step{
+		build(1, 10080, "", "capacity-forecast", []Step{
 			prom("hosts", "topk(4, ("+hostDisk+"))", false), prom("service_memory", "topk(4, ("+serviceMemory+"))", false),
 			prom("top", "topk(10, ("+combined+"))", true), prom("forecast", "topk(10, "+forecast+")", true),
 			// A gauge needs one series. Reuse its history for the capacity trend.
@@ -235,14 +258,14 @@ func briefTemplates(lang string) []Template {
 		}, map[string]pages.TemplateBinding{"hosts": bind("hosts", "series"), "services": bind("service_memory", "series"),
 			"top": bind("top", "vector.topk"), "forecast": bind("forecast", "vector.topk"),
 			"waterline": bind("peak", "series.last"), "trend": bind("peak", "series")}),
-		build(2, 10080, "security-posture", []Step{query("security", briefSecurity, map[string]any{})},
+		build(2, 10080, "", "security-posture", []Step{query("security", briefSecurity, map[string]any{})},
 			map[string]pages.TemplateBinding{"critical": bind("security", "critical"), "high": bind("security", "high"),
 				"fixed": bind("security", "fixed"), "scanned": bind("security", "scanned"), "progress": bind("security", "categories"), "findings": bind("security", "rows")}),
 	}
 	presets[0].Name = dailyName
 	if monthlyPresetReady {
 		// 运行月报 (PR-H): every 30 days, covering the 30 days before the run (see brief_queries.go).
-		presets = append(presets, build(3, monthlyInterval, "monthly-ops-review", []Step{
+		presets = append(presets, build(3, monthlyInterval, "", "monthly-ops-review", []Step{
 			query("month", briefMonth, map[string]any{}), query("month_services", briefMonthServices, map[string]any{}),
 			query("month_rules", briefMonthRules, map[string]any{}), query("month_actions", briefMonthActions, map[string]any{}),
 		}, map[string]pages.TemplateBinding{"incidents": bind("month", "incidents"), "detect": bind("month", "detect_minutes"),
