@@ -471,6 +471,7 @@
     "editAndResimulate": "编辑 JSON 重新仿真",
     "safetyNote": "只读仿真草稿，点击「填入表单确认保存」后仍需人工审阅保存",
     "applyToForm": "填入表单确认保存",
+    "kindMismatch": "AI 生成的候选类型为「{{actual}}」，与当前「{{expected}}」表单不匹配，无法直接填入此表单。",
     "impactTitle": "近 {{days}} 天真实告警回放影响",
     "replayBreakdown": "真实 {{real}} 条 · 合成 {{synthetic}} 条",
     "risk": {

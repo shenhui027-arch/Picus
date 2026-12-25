@@ -485,6 +485,8 @@
     "reviewNotePlaceholder": "Optional review note…",
     "approve": "Approve & apply",
     "reject": "Reject",
+    "adminOnlyBadge": "Admin only",
+    "adminRequired": "Only admins can review {{domain}} proposals",
     "adminRequiredForRedaction": "Only admins can review redaction proposals",
     "approvedToast": "Proposal #{{id}} approved and applied",
     "failedToast": "Proposal #{{id}} failed to apply",

@@ -471,6 +471,7 @@
     "editAndResimulate": "Edit JSON & re-simulate",
     "safetyNote": "Read-only simulation — applying opens the form for human review before saving",
     "applyToForm": "Fill into form to review",
+    "kindMismatch": "AI drafted a \"{{actual}}\" candidate, which does not match the current \"{{expected}}\" form and cannot be applied here.",
     "impactTitle": "{{days}}-Day Real Alert Replay Impact",
     "replayBreakdown": "{{real}} real · {{synthetic}} synthetic",
     "risk": {

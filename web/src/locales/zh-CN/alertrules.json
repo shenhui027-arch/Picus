@@ -485,6 +485,8 @@
     "reviewNotePlaceholder": "可选：填写审批或驳回备注…",
     "approve": "批准生效",
     "reject": "驳回",
+    "adminOnlyBadge": "仅管理员",
+    "adminRequired": "{{domain}}提案仅允许管理员审批",
     "adminRequiredForRedaction": "脱敏规则提案仅允许管理员审批",
     "approvedToast": "提案 #{{id}} 已批准并生效",
     "failedToast": "提案 #{{id}} 批准后下发失败",

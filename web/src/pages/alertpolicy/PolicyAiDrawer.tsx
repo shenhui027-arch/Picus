@@ -50,6 +50,7 @@ const SAMPLE_CANDIDATES: Record<PolicyKind, Record<string, unknown>> = {
 };
 
 export interface PolicyAiInitialResult {
+  kind?: PolicyKind;
   explanation?: string;
   candidate?: Record<string, unknown>;
   simulation?: SimulatePolicyResponse | null;
@@ -59,13 +60,38 @@ export interface PolicyAiInitialResult {
 export interface PolicyAiDrawerProps {
   open: boolean;
   onClose: () => void;
-  kind: PolicyKind;
+  kind: PolicyKind | 'auto';
   initialCandidate?: Record<string, unknown> | null;
   initialMode?: 'ai' | 'simulate';
   canDraft?: boolean;
   canApply?: boolean;
   onApply: (candidate: Record<string, unknown>, kind: PolicyKind) => void;
   initialResult?: PolicyAiInitialResult;
+}
+
+/** Resolves the effective policy kind to send to /simulate (always uses current resultKind, never stale prop 'auto'). */
+export function resolveSimulateKind(propKind: PolicyKind | 'auto', resultKind: PolicyKind): PolicyKind {
+  return resultKind || (propKind === 'auto' ? 'policy' : propKind);
+}
+
+/** Returns whether a drafted/simulated candidate may be applied to the target form without kind mismatch. */
+export function isPolicyCandidateApplicable({
+  kind,
+  resultKind,
+  candidate,
+  canApply,
+  simulation,
+}: {
+  kind: PolicyKind | 'auto';
+  resultKind: PolicyKind;
+  candidate: Record<string, unknown> | null;
+  canApply: boolean;
+  simulation: SimulatePolicyResponse | null;
+}): boolean {
+  if (!candidate || !canApply) return false;
+  if (kind !== 'auto' && resultKind !== kind) return false;
+  if (simulation && !simulation.valid) return false;
+  return true;
 }
 
 /**
@@ -88,36 +114,40 @@ export function PolicyAiDrawer({
   const draftMutation = useDraftPolicy();
   const simMutation = useSimulatePolicy();
 
+  const fallbackKind: PolicyKind = kind === 'auto' ? 'policy' : kind;
+  const initialResolvedKind: PolicyKind = initialResult?.kind ?? fallbackKind;
+
   const [mode, setMode] = useState<'ai' | 'simulate'>(initialMode);
   const [prompt, setPrompt] = useState('');
   const [lookbackDays, setLookbackDays] = useState<number>(7);
   const [candidateText, setCandidateText] = useState(() =>
-    JSON.stringify(initialResult?.candidate ?? initialCandidate ?? SAMPLE_CANDIDATES[kind], null, 2),
+    JSON.stringify(initialResult?.candidate ?? initialCandidate ?? SAMPLE_CANDIDATES[initialResolvedKind], null, 2),
   );
   const [jsonError, setJsonError] = useState('');
   const [explanation, setExplanation] = useState(initialResult?.explanation ?? '');
   const [candidate, setCandidate] = useState<Record<string, unknown> | null>(
     initialResult?.candidate ?? initialCandidate ?? null,
   );
-  const [resultKind, setResultKind] = useState<PolicyKind>(kind);
+  const [resultKind, setResultKind] = useState<PolicyKind>(initialResolvedKind);
   const [simulation, setSimulation] = useState<SimulatePolicyResponse | null>(initialResult?.simulation ?? null);
   const [issues, setIssues] = useState<string[]>(initialResult?.issues ?? []);
 
   const prevOpenRef = useRef(open);
   useEffect(() => {
     if (open && !prevOpenRef.current) {
+      const nextKind = initialResult?.kind ?? fallbackKind;
       setMode(initialMode);
-      setResultKind(kind);
+      setResultKind(nextKind);
       if (initialCandidate) {
         setCandidate(initialCandidate);
         setCandidateText(JSON.stringify(initialCandidate, null, 2));
         setJsonError('');
       } else if (!candidate) {
-        setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[kind], null, 2));
+        setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[nextKind], null, 2));
       }
       if (initialMode === 'simulate' && initialCandidate) {
         simMutation.mutate(
-          { kind, candidate: initialCandidate, lookback_days: lookbackDays },
+          { kind: nextKind, candidate: initialCandidate, lookback_days: lookbackDays },
           { onSuccess: res => setSimulation(res) },
         );
       }
@@ -126,7 +156,8 @@ export function PolicyAiDrawer({
   }, [open, initialMode, initialCandidate, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const busy = draftMutation.isPending || simMutation.isPending;
-  const presets = PRESETS_BY_KIND[kind];
+  const displayKind: PolicyKind = kind === 'auto' ? resultKind : kind;
+  const presets = PRESETS_BY_KIND[displayKind];
 
   const runDraft = (event?: FormEvent) => {
     event?.preventDefault();
@@ -138,7 +169,7 @@ export function PolicyAiDrawer({
       { prompt: trimmed, kind, lookback_days: lookbackDays, language: i18n.language },
       {
         onSuccess: res => {
-          setResultKind(res.kind || kind);
+          setResultKind(res.kind || fallbackKind);
           setExplanation(res.explanation || '');
           setCandidate(res.candidate && typeof res.candidate === 'object' ? res.candidate : null);
           setCandidateText(JSON.stringify(res.candidate ?? {}, null, 2));
@@ -167,12 +198,12 @@ export function PolicyAiDrawer({
         return;
       }
     }
+    const simKind = resolveSimulateKind(kind, resultKind);
     setJsonError('');
     draftMutation.reset();
     setCandidate(parsed);
-    setResultKind(kind);
     simMutation.mutate(
-      { kind, candidate: parsed, lookback_days: lookbackDays },
+      { kind: simKind, candidate: parsed, lookback_days: lookbackDays },
       {
         onSuccess: res => {
           setSimulation(res);
@@ -188,14 +219,24 @@ export function PolicyAiDrawer({
     onClose();
   };
 
+  const kindMismatch = kind !== 'auto' && resultKind !== kind;
+  const canApplyNow = isPolicyCandidateApplicable({ kind, resultKind, candidate, canApply, simulation });
+
   const handleApply = () => {
-    if (!candidate || !canApply) return;
+    if (!candidate || !canApplyNow) return;
     onApply(candidate, resultKind);
     handleClose();
   };
 
   const apiError = draftMutation.error?.message || simMutation.error?.message;
-  const canApplyNow = Boolean(candidate && canApply && (!simulation || simulation.valid));
+  const applyDisabledTooltip = !canApply
+    ? t('readOnly')
+    : kindMismatch
+      ? t('ai.kindMismatch', {
+          actual: t(`ai.kind.${resultKind}`),
+          expected: t(`ai.kind.${displayKind}`),
+        })
+      : '';
 
   return (
     <Drawer
@@ -210,8 +251,8 @@ export function PolicyAiDrawer({
       }
       meta={
         <span className="flex flex-wrap items-center gap-2 text-xs text-dim">
-          <Badge tone="accent">{t(`ai.kind.${kind}`)}</Badge>
-          <span>{t(`ai.subtitle.${kind}`)}</span>
+          <Badge tone="accent">{t(`ai.kind.${displayKind}`)}</Badge>
+          <span>{t(`ai.subtitle.${displayKind}`)}</span>
         </span>
       }
       footer={
@@ -219,8 +260,8 @@ export function PolicyAiDrawer({
           <span className="text-[11.5px] text-dim">{t('ai.safetyNote')}</span>
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={handleClose}>{t('cancel')}</Button>
-            <Tooltip content={t('readOnly')} disabled={canApply}>
-              <span tabIndex={canApply ? undefined : 0} className="inline-flex">
+            <Tooltip content={applyDisabledTooltip} disabled={!applyDisabledTooltip}>
+              <span tabIndex={applyDisabledTooltip ? 0 : undefined} className="inline-flex">
                 <Button variant="primary" disabled={!canApplyNow || busy} onClick={handleApply}>
                   <CheckCircle2 size={14} aria-hidden />
                   <span>{t('ai.applyToForm')}</span>
@@ -279,7 +320,7 @@ export function PolicyAiDrawer({
               data-autofocus
               rows={3}
               aria-label={t('ai.promptLabel')}
-              placeholder={t(`ai.promptPlaceholder.${kind}`)}
+              placeholder={t(`ai.promptPlaceholder.${displayKind}`)}
               value={prompt}
               disabled={busy || !canDraft}
               onChange={e => setPrompt(e.target.value)}
@@ -326,7 +367,8 @@ export function PolicyAiDrawer({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[kind], null, 2));
+                  setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[fallbackKind], null, 2));
+                  setResultKind(fallbackKind);
                   setJsonError('');
                 }}
                 className="motion-fast text-xs text-muted transition-colors hover:text-fg disabled:opacity-50"
@@ -364,6 +406,22 @@ export function PolicyAiDrawer({
           <div role="alert" className="ui-reveal flex items-start gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-[13px] text-bad-text">
             <AlertCircle size={15} aria-hidden className="mt-0.5 shrink-0" />
             <span>{apiError}</span>
+          </div>
+        )}
+
+        {kindMismatch && (
+          <div
+            role="alert"
+            data-testid="kind-mismatch-warning"
+            className="ui-reveal flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn"
+          >
+            <AlertCircle size={14} aria-hidden className="mt-0.5 shrink-0" />
+            <span>
+              {t('ai.kindMismatch', {
+                actual: t(`ai.kind.${resultKind}`),
+                expected: t(`ai.kind.${displayKind}`),
+              })}
+            </span>
           </div>
         )}
 

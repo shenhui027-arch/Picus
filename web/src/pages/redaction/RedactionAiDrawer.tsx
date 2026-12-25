@@ -301,7 +301,7 @@ export function RedactionAiDrawer({
   const [negativeText, setNegativeText] = useState(initialState?.negativeText ?? DEFAULT_NEGATIVES);
   const [name, setName] = useState(initialState?.name ?? '');
   const [pattern, setPattern] = useState(initialState?.pattern ?? '');
-  const [includeBuiltin, setIncludeBuiltin] = useState(false);
+  const [includeBuiltin, setIncludeBuiltin] = useState(true);
   const [explanation, setExplanation] = useState(initialState?.explanation ?? '');
   const [testResult, setTestResult] = useState<TestRedactionResponse | null>(initialState?.testResult ?? null);
   const [issues, setIssues] = useState<string[]>(initialState?.issues ?? []);

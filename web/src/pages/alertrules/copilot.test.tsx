@@ -11,7 +11,7 @@ vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createIn
 const { AlertAiDraftPreview } = await import('./AlertAiDraftDrawer');
 const { BacktestCard } = await import('./BacktestCard');
 const { NoiseDiagnoseList } = await import('./NoiseDiagnoseDrawer');
-const { ProposalItemCard } = await import('./ConfigProposalsDrawer');
+const { ProposalItemCard, requiresAdminForProposal } = await import('./ConfigProposalsDrawer');
 const { buildAnomalyCatalogPayload, customDraftToRuleInput } = await import('./copilotApi');
 
 async function makeI18n() {
@@ -221,77 +221,91 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
     expect(html).toContain(alertrules.noiseDiagnose.llmEnriched);
   });
 
-  it('renders ConfigProposalsDrawer card with approve/reject and admin guard for redaction', async () => {
+  it('enforces admin-only review for alert_rule, anomaly_rule, and redaction while allowing operators on alert_policy and silence', async () => {
     const i18n = await makeI18n();
-    const pendingHtml = renderToStaticMarkup(
-      wrap(
-        i18n,
-        <ProposalItemCard
-          proposal={{
-            id: 42,
-            domain: 'anomaly_rule',
-            entry_key: 'db_conn_wait_growth',
-            title: '新增数据库连接等待增长异常规则',
-            summary: '通过 MCP Agent 提交，建议影子观察',
-            payload: { name: 'db_conn_wait_growth', mode: 'shadow' },
-            validation: { valid: true },
-            backtest: { firing_count: 1 },
-            status: 'pending',
-            source: 'mcp',
-            proposed_by: 'mcp:claude-code',
-            reviewed_by: null,
-            reviewed_at: null,
-            review_note: '',
-            apply_error: '',
-            created_at: '2026-12-25T15:00:00Z',
-          }}
-          canOperate={true}
-          isAdmin={false}
-          approving={false}
-          rejecting={false}
-          onApprove={() => {}}
-          onReject={() => {}}
-        />,
-      ),
-    );
-    expect(pendingHtml).toContain('#42');
-    expect(pendingHtml).toContain(alertrules.proposals.domain.anomaly_rule);
-    expect(pendingHtml).toContain(alertrules.proposals.source.mcp);
-    expect(pendingHtml).toContain(alertrules.proposals.approve);
-    expect(pendingHtml).toContain(alertrules.proposals.reject);
+    expect(requiresAdminForProposal('alert_rule')).toBe(true);
+    expect(requiresAdminForProposal('anomaly_rule')).toBe(true);
+    expect(requiresAdminForProposal('redaction')).toBe(true);
+    expect(requiresAdminForProposal('alert_policy')).toBe(false);
+    expect(requiresAdminForProposal('silence')).toBe(false);
 
-    const redactionGuardHtml = renderToStaticMarkup(
-      wrap(
-        i18n,
-        <ProposalItemCard
-          proposal={{
-            id: 43,
-            domain: 'redaction',
-            entry_key: 'custom_secret',
-            title: '新增密钥脱敏规则',
-            summary: '脱敏 Bearer Token',
-            payload: { name: 'custom_secret', pattern: 'tok_[a-z0-9]{20}' },
-            validation: {},
-            backtest: {},
-            status: 'pending',
-            source: 'mcp',
-            proposed_by: 'mcp:sec-bot',
-            reviewed_by: null,
-            reviewed_at: null,
-            review_note: '',
-            apply_error: '',
-            created_at: '2026-12-25T15:05:00Z',
-          }}
-          canOperate={true}
-          isAdmin={false}
-          approving={false}
-          rejecting={false}
-          onApprove={() => {}}
-          onReject={() => {}}
-        />,
-      ),
-    );
-    expect(redactionGuardHtml).toContain(alertrules.proposals.adminRequiredForRedaction);
-    expect(redactionGuardHtml).not.toContain(alertrules.proposals.approve);
+    const baseProposal = {
+      entry_key: 'db_conn_wait_growth',
+      title: '配置提案示例',
+      summary: '通过 MCP Agent 提交',
+      payload: { name: 'db_conn_wait_growth' },
+      validation: { valid: true },
+      backtest: { firing_count: 1 },
+      status: 'pending' as const,
+      source: 'mcp' as const,
+      proposed_by: 'mcp:claude-code',
+      reviewed_by: null,
+      reviewed_at: null,
+      review_note: '',
+      apply_error: '',
+      created_at: '2026-12-25T15:00:00Z',
+    };
+
+    for (const domain of ['alert_rule', 'anomaly_rule', 'redaction'] as const) {
+      const operatorHtml = renderToStaticMarkup(
+        wrap(
+          i18n,
+          <ProposalItemCard
+            proposal={{ ...baseProposal, id: 42, domain }}
+            canOperate={true}
+            isAdmin={false}
+            approving={false}
+            rejecting={false}
+            onApprove={() => {}}
+            onReject={() => {}}
+          />,
+        ),
+      );
+      expect(operatorHtml).toContain('data-testid="proposal-admin-only-badge"');
+      expect(operatorHtml).toContain(alertrules.proposals.adminOnlyBadge);
+      expect(operatorHtml).toContain('data-testid="proposal-admin-only-hint"');
+      expect(operatorHtml).toContain(alertrules.proposals.domain[domain]);
+      expect(operatorHtml).not.toContain(alertrules.proposals.approve);
+      expect(operatorHtml).not.toContain(alertrules.proposals.reject);
+
+      const adminHtml = renderToStaticMarkup(
+        wrap(
+          i18n,
+          <ProposalItemCard
+            proposal={{ ...baseProposal, id: 43, domain }}
+            canOperate={true}
+            isAdmin={true}
+            approving={false}
+            rejecting={false}
+            onApprove={() => {}}
+            onReject={() => {}}
+          />,
+        ),
+      );
+      expect(adminHtml).toContain(alertrules.proposals.approve);
+      expect(adminHtml).toContain(alertrules.proposals.reject);
+      expect(adminHtml).not.toContain('data-testid="proposal-admin-only-badge"');
+    }
+
+    for (const domain of ['alert_policy', 'silence'] as const) {
+      const operatorHtml = renderToStaticMarkup(
+        wrap(
+          i18n,
+          <ProposalItemCard
+            proposal={{ ...baseProposal, id: 44, domain }}
+            canOperate={true}
+            isAdmin={false}
+            approving={false}
+            rejecting={false}
+            onApprove={() => {}}
+            onReject={() => {}}
+          />,
+        ),
+      );
+      expect(operatorHtml).toContain(alertrules.proposals.domain[domain]);
+      expect(operatorHtml).toContain(alertrules.proposals.approve);
+      expect(operatorHtml).toContain(alertrules.proposals.reject);
+      expect(operatorHtml).not.toContain('data-testid="proposal-admin-only-badge"');
+    }
   });
 });

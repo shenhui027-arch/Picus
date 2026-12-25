@@ -297,6 +297,8 @@
     "approval": "Approval",
     "user": "User",
     "mcp_server": "MCP server",
+    "mcp_token": "MCP token",
+    "mcp_tool": "MCP tool",
     "notify_channel": "Notification channel",
     "silence": "Silence",
     "postmortem": "Postmortem",

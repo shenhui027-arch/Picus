@@ -10,7 +10,7 @@ import enSilences from '../../locales/en/silences.json';
 import { TooltipProvider } from '../../ui';
 import { SilenceDialog } from '../silences/SilenceDialog';
 import type { SimulatePolicyResponse } from './api';
-import { PolicyAiDrawer } from './PolicyAiDrawer';
+import { isPolicyCandidateApplicable, PolicyAiDrawer, resolveSimulateKind } from './PolicyAiDrawer';
 import {
   normalizeInhibitCandidate,
   normalizeIntervalCandidate,
@@ -276,5 +276,95 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(dialogHtml).toContain('Maintenance window for staging');
     expect(dialogHtml).toContain('staging');
     expect(dialogHtml).toContain('critical');
+  });
+
+  it('keeps resultKind consistent on re-simulate and blocks onApply when resultKind mismatches target form kind', async () => {
+    expect(resolveSimulateKind('auto', 'silence')).toBe('silence');
+    expect(resolveSimulateKind('policy', 'silence')).toBe('silence');
+
+    const validSim: SimulatePolicyResponse = {
+      valid: true,
+      issues: [],
+      lookback_days: 7,
+      total_replayed: 5,
+      real_alert_count: 5,
+      synthetic_count: 0,
+      rerouted_count: 0,
+      newly_silenced_count: 2,
+      newly_inhibited_count: 0,
+      p1_affected_count: 0,
+      risk_level: 'low',
+      risk_warnings: [],
+      samples: [],
+    };
+    const silenceCandidate = { comment: 'maint', duration: '2h', matchers: [{ label: 'env', op: '=', value: 'staging' }] };
+
+    expect(
+      isPolicyCandidateApplicable({
+        kind: 'policy',
+        resultKind: 'silence',
+        candidate: silenceCandidate,
+        canApply: true,
+        simulation: validSim,
+      }),
+    ).toBe(false);
+    expect(
+      isPolicyCandidateApplicable({
+        kind: 'policy',
+        resultKind: 'policy',
+        candidate: { name: 'night-p3' },
+        canApply: true,
+        simulation: validSim,
+      }),
+    ).toBe(true);
+    expect(
+      isPolicyCandidateApplicable({
+        kind: 'auto',
+        resultKind: 'silence',
+        candidate: silenceCandidate,
+        canApply: true,
+        simulation: validSim,
+      }),
+    ).toBe(true);
+
+    const mismatchHtml = await renderMarkup(
+      <PolicyAiDrawer
+        open
+        onClose={vi.fn()}
+        kind="policy"
+        canDraft
+        canApply
+        onApply={vi.fn()}
+        initialResult={{
+          kind: 'silence',
+          explanation: '生成了一条静默规则',
+          candidate: silenceCandidate,
+          simulation: validSim,
+        }}
+      />,
+      'zh-CN',
+    );
+    expect(mismatchHtml).toContain('data-testid="kind-mismatch-warning"');
+    expect(mismatchHtml).toMatch(/<button[^>]*disabled=""[^>]*>.*?填入表单确认保存<\/span><\/button>/);
+
+    const autoHtml = await renderMarkup(
+      <PolicyAiDrawer
+        open
+        onClose={vi.fn()}
+        kind="auto"
+        canDraft
+        canApply
+        onApply={vi.fn()}
+        initialResult={{
+          kind: 'silence',
+          explanation: '自动识别为静默规则',
+          candidate: silenceCandidate,
+          simulation: validSim,
+        }}
+      />,
+      'zh-CN',
+    );
+    expect(autoHtml).not.toContain('data-testid="kind-mismatch-warning"');
+    expect(autoHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>.*?填入表单确认保存<\/span><\/button>/);
   });
 });

@@ -203,6 +203,12 @@ describe('RedactionAiDrawer & RedactionTestResults', () => {
     expect(html).toContain(zhRedaction.ai.testRegex);
     expect(html).toContain(zhRedaction.ai.applyToForm);
     expect(html).toContain(zhRedaction.ai.includeBuiltin);
+    // include_builtin defaults to true so generated samples match save-time full redaction with builtins
+    expect(html).toMatch(
+      new RegExp(
+        `aria-checked="true"[^>]*aria-label="${zhRedaction.ai.includeBuiltin}"|aria-label="${zhRedaction.ai.includeBuiltin}"[^>]*aria-checked="true"`,
+      ),
+    );
 
     // Verify sample extraction for apply-to-form handoff
     expect(parseSampleLines('  a \n\n b \r\n')).toEqual(['a', 'b']);

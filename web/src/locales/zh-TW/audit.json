@@ -297,6 +297,8 @@
     "approval": "審批",
     "user": "使用者",
     "mcp_server": "MCP 服務",
+    "mcp_token": "MCP 權杖",
+    "mcp_tool": "MCP 工具",
     "notify_channel": "通知管道",
     "silence": "靜默",
     "postmortem": "事件復盤",

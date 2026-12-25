@@ -11,6 +11,13 @@ import {
   type ConfigProposal,
 } from './copilotApi';
 
+const ADMIN_ONLY_PROPOSAL_DOMAINS = new Set(['alert_rule', 'anomaly_rule', 'redaction']);
+
+/** Returns true when approving/rejecting a proposal domain requires the admin role (mirrors backend WriteRole: "admin"). */
+export function requiresAdminForProposal(domain: string): boolean {
+  return ADMIN_ONLY_PROPOSAL_DOMAINS.has(domain);
+}
+
 const domainTone = (domain: string): Tone => {
   switch (domain) {
     case 'alert_rule': return 'accent';
@@ -62,9 +69,11 @@ export function ProposalItemCard({
   const [note, setNote] = useState('');
 
   const isPending = proposal.status === 'pending';
-  const needsAdmin = proposal.domain === 'redaction';
+  const needsAdmin = requiresAdminForProposal(proposal.domain);
   const canReview = isPending && (needsAdmin ? isAdmin : canOperate);
   const busy = approving || rejecting;
+  const domainLabel = t(`proposals.domain.${proposal.domain}`, { defaultValue: proposal.domain });
+  const adminRequiredHint = t('proposals.adminRequired', { domain: domainLabel });
 
   return (
     <article className="flex flex-col gap-3 rounded-xl border border-line bg-panel/45 p-3.5">
@@ -81,6 +90,11 @@ export function ProposalItemCard({
             <Badge tone={statusTone(proposal.status)}>
               {t(`proposals.status.${proposal.status}`, { defaultValue: proposal.status })}
             </Badge>
+            {isPending && needsAdmin && !isAdmin && (
+              <Badge tone="warn" data-testid="proposal-admin-only-badge">
+                {t('proposals.adminOnlyBadge')}
+              </Badge>
+            )}
           </div>
           <h4 className="m-0 text-[13px] font-semibold text-fg">{proposal.title}</h4>
         </div>
@@ -196,10 +210,10 @@ export function ProposalItemCard({
               </div>
             </>
           ) : needsAdmin ? (
-            <Tooltip content={t('proposals.adminRequiredForRedaction')}>
-              <span className="inline-flex w-fit items-center gap-1.5 text-xs text-warn">
+            <Tooltip content={adminRequiredHint}>
+              <span data-testid="proposal-admin-only-hint" className="inline-flex w-fit items-center gap-1.5 text-xs text-warn">
                 <ShieldAlert size={13} aria-hidden />
-                {t('proposals.adminRequiredForRedaction')}
+                {adminRequiredHint}
               </span>
             </Tooltip>
           ) : null}

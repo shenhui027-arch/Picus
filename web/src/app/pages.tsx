@@ -126,7 +126,7 @@ const routePreloads: RoutePreloadEntry[] = [
   { pattern: '/skills/*', namespaces: ['skills'], loadChunk: loadSkills },
   { pattern: '/change-skills/*', namespaces: ['changeSkills', 'changeRuns'], loadChunk: loadChangeSkills },
   { pattern: '/changes/*', namespaces: ['changeSkills', 'changeRuns'], loadChunk: loadChanges },
-  { pattern: '/mcp', namespaces: ['mcp'], loadChunk: loadMcp },
+  { pattern: '/mcp', namespaces: ['mcp', 'alertrules'], loadChunk: loadMcp },
   { pattern: '/knowledge/*', namespaces: ['knowledge'], loadChunk: loadKnowledge },
   { pattern: '/docs', namespaces: ['knowledge'], loadChunk: loadKnowledge },
   { pattern: '/settings/*', namespaces: ['settings'], loadChunk: loadSettings },
