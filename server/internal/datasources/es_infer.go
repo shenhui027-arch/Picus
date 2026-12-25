@@ -123,6 +123,16 @@ func (s *Service) resolveInspectTarget(w http.ResponseWriter, r *http.Request, k
 
 	d.GrafanaUID = strings.TrimSpace(d.GrafanaUID)
 	if d.GrafanaUID != "" {
+		switch kind {
+		case "prometheus", "loki", "tempo":
+		default:
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.grafana_kind", "只有 Prometheus、Loki、Tempo 能经 Grafana 访问")
+			return config.Component{}, nil, false
+		}
+		if len(d.GrafanaUID) > maxGrafanaUID {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_grafana_uid", "Grafana 数据源 UID 太长")
+			return config.Component{}, nil, false
+		}
 		grafana := s.Source("Grafana")
 		if grafana.URL == "" || grafana.AuthHeader == "" {
 			httpapi.WriteErrorCode(w, http.StatusConflict, "datasources.grafana_not_configured", errGrafanaNotConfigured.Error())

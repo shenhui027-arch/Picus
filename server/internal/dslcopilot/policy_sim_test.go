@@ -306,3 +306,135 @@ func TestHTTPHandlers_RBACAndRoutes(t *testing.T) {
 	// Verify Register wires routes cleanly without panic.
 	_ = httpapi.ReadOnly(svc)
 }
+
+func TestSimulatePolicy_SilenceRejectsRegexAndDuplicateLabels(t *testing.T) {
+	svc := New(Deps{}, nil)
+
+	cases := []struct {
+		name      string
+		candidate string
+		wantSub   string
+	}{
+		{
+			name:      "regex_op_eq_tilde",
+			candidate: `{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=~","value":"checkout|payment"}]}`,
+			wantSub:   "精确匹配",
+		},
+		{
+			name:      "regex_op_neq_tilde",
+			candidate: `{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"},{"label":"env","op":"!~","value":"prod.*"}]}`,
+			wantSub:   "精确匹配",
+		},
+		{
+			name:      "is_regex_true",
+			candidate: `{"comment":"maint","duration":"2h","matchers":[{"name":"service","value":"checkout.*","is_regex":true,"is_equal":true}]}`,
+			wantSub:   "精确匹配",
+		},
+		{
+			name:      "duplicate_label_names",
+			candidate: `{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"},{"label":"service","op":"!=","value":"payment"}]}`,
+			wantSub:   "重复",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := svc.SimulatePolicy(context.Background(), SimulatePolicyRequest{
+				Kind:      "silence",
+				Candidate: json.RawMessage(tc.candidate),
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.Valid || len(res.Issues) == 0 {
+				t.Fatalf("expected invalid silence, got %+v", res)
+			}
+			joined := strings.Join(res.Issues, "; ")
+			if !strings.Contains(joined, tc.wantSub) {
+				t.Fatalf("expected issue containing %q, got %q", tc.wantSub, joined)
+			}
+		})
+	}
+
+	// Exact = and != matchers with unique labels still succeed.
+	okRes, err := svc.SimulatePolicy(context.Background(), SimulatePolicyRequest{
+		Kind:      "silence",
+		Candidate: json.RawMessage(`{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"},{"label":"severity","op":"!=","value":"critical"}]}`),
+	})
+	if err != nil || !okRes.Valid {
+		t.Fatalf("expected valid exact silence, got err=%v res=%+v", err, okRes)
+	}
+}
+
+func TestDraftPolicy_EnforcesKindHintAndRepairsDrift(t *testing.T) {
+	// 1. Pass 1 drifts from requested kind="policy" to kind="silence"; repair pass fixes to "policy".
+	fakeRepair := &fakeLLMClient{
+		replies: []string{
+			`{"kind":"silence","explanation":"drifted to silence","candidate":{"comment":"mute","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]}}`,
+			`{"kind":"policy","explanation":"repaired to policy","candidate":{"name":"checkout-warn","parent":"default","matchers":[{"label":"service","op":"=","value":"checkout"}],"channels":["slack-ops"]}}`,
+		},
+	}
+	svc := New(Deps{Models: &fakeModels{client: fakeRepair}}, nil)
+	svc.alertLoader = func(_ context.Context, _ int) ([]replayedAlert, error) {
+		return []replayedAlert{
+			normalizeAlert("CheckoutWarn", "P3", "checkout", "", map[string]string{"service": "checkout", "severity": "warning"}, time.Now(), false),
+		}, nil
+	}
+	res, err := svc.DraftPolicy(context.Background(), DraftPolicyRequest{
+		Prompt: "把 checkout 的告警路由到 slack-ops",
+		Kind:   "policy",
+	})
+	if err != nil {
+		t.Fatalf("DraftPolicy failed: %v", err)
+	}
+	if len(fakeRepair.reqs) != 2 {
+		t.Fatalf("expected 2 LLM calls (initial drift + repair), got %d", len(fakeRepair.reqs))
+	}
+	if res.Kind != "policy" || res.Simulation == nil || !res.Simulation.Valid || len(res.Issues) != 0 {
+		t.Fatalf("expected repaired policy draft, got %+v", res)
+	}
+
+	// 2. If LLM still drifts on repair pass, DraftPolicy returns issues and never reports valid simulation.
+	fakeStillDrifts := &fakeLLMClient{
+		replies: []string{
+			`{"kind":"silence","explanation":"drifted 1","candidate":{"comment":"mute","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]}}`,
+			`{"kind":"inhibit","explanation":"drifted 2","candidate":{"name":"inh","source":[{"label":"a","op":"=","value":"1"}],"target":[{"label":"b","op":"=","value":"2"}]}}`,
+		},
+	}
+	svc2 := New(Deps{Models: &fakeModels{client: fakeStillDrifts}}, nil)
+	res2, err := svc2.DraftPolicy(context.Background(), DraftPolicyRequest{
+		Prompt: "route checkout warnings",
+		Kind:   "policy",
+	})
+	if err != nil {
+		t.Fatalf("DraftPolicy failed: %v", err)
+	}
+	if res2.Kind != "policy" || res2.Simulation != nil || len(res2.Issues) == 0 || !strings.Contains(res2.Issues[0], "kind 不匹配") {
+		t.Fatalf("expected kind mismatch issue and nil simulation, got %+v", res2)
+	}
+
+	// 3. Silence prompt instructs exact matchers, and regex drift triggers repair pass.
+	fakeSilence := &fakeLLMClient{
+		replies: []string{
+			`{"kind":"silence","explanation":"regex silence","candidate":{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=~","value":"checkout.*"}]}}`,
+			`{"kind":"silence","explanation":"exact silence","candidate":{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]}}`,
+		},
+	}
+	svc3 := New(Deps{Models: &fakeModels{client: fakeSilence}}, nil)
+	res3, err := svc3.DraftPolicy(context.Background(), DraftPolicyRequest{
+		Prompt: "静默 checkout 服务 2 小时",
+		Kind:   "silence",
+	})
+	if err != nil {
+		t.Fatalf("DraftPolicy silence failed: %v", err)
+	}
+	if len(fakeSilence.reqs) != 2 {
+		t.Fatalf("expected repair pass when silence uses regex, got %d calls", len(fakeSilence.reqs))
+	}
+	if !strings.Contains(fakeSilence.reqs[0].System, "is_regex:true") {
+		t.Fatalf("expected silence exact-matcher guidance in system prompt")
+	}
+	if res3.Simulation == nil || !res3.Simulation.Valid {
+		t.Fatalf("expected repaired exact silence to be valid, got %+v", res3)
+	}
+}

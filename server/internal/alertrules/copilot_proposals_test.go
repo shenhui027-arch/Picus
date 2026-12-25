@@ -10,14 +10,19 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"gopkg.in/yaml.v3"
 
+	"picus/internal/anomaly"
 	"picus/internal/auth"
+	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/llm"
@@ -298,12 +303,31 @@ func TestConfigProposalsLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("unexpected list response: %d %s", recList.Code, recList.Body.String())
 	}
 
-	// 2. Approve alert_rule proposal as operator -> applied
+	// 2. Operator CANNOT approve or reject alert_rule proposal (403 alertrules.forbidden); admin CAN!
+	opApproveAlert := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", created.ID), strings.NewReader(`{"review_note":"try op"}`))
+	opApproveAlert.Header.Set("Content-Type", "application/json")
+	opApproveAlert.SetPathValue("id", fmt.Sprint(created.ID))
+	recOpAlert := httptest.NewRecorder()
+	svc.approveProposalHandler(recOpAlert, opApproveAlert, op)
+	if recOpAlert.Code != http.StatusForbidden || !strings.Contains(recOpAlert.Body.String(), "alertrules.forbidden") {
+		t.Fatalf("expected 403 alertrules.forbidden for operator approving alert_rule, got %d %s", recOpAlert.Code, recOpAlert.Body.String())
+	}
+
+	opRejectAlert := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/reject", created.ID), strings.NewReader(`{"review_note":"try op"}`))
+	opRejectAlert.Header.Set("Content-Type", "application/json")
+	opRejectAlert.SetPathValue("id", fmt.Sprint(created.ID))
+	recOpAlertRej := httptest.NewRecorder()
+	svc.rejectProposalHandler(recOpAlertRej, opRejectAlert, op)
+	if recOpAlertRej.Code != http.StatusForbidden || !strings.Contains(recOpAlertRej.Body.String(), "alertrules.forbidden") {
+		t.Fatalf("expected 403 alertrules.forbidden for operator rejecting alert_rule, got %d %s", recOpAlertRej.Code, recOpAlertRej.Body.String())
+	}
+
+	// Approve alert_rule proposal as admin -> applied
 	approveReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", created.ID), strings.NewReader(`{"review_note":"LGTM"}`))
 	approveReq.Header.Set("Content-Type", "application/json")
 	approveReq.SetPathValue("id", fmt.Sprint(created.ID))
 	recApprove := httptest.NewRecorder()
-	svc.approveProposalHandler(recApprove, approveReq, op)
+	svc.approveProposalHandler(recApprove, approveReq, admin)
 	if recApprove.Code != http.StatusOK {
 		t.Fatalf("approve alert_rule: %d %s", recApprove.Code, recApprove.Body.String())
 	}
@@ -317,12 +341,71 @@ func TestConfigProposalsLifecycleAndPermissions(t *testing.T) {
 	recDup := httptest.NewRecorder()
 	dupReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", created.ID), nil)
 	dupReq.SetPathValue("id", fmt.Sprint(created.ID))
-	svc.approveProposalHandler(recDup, dupReq, op)
+	svc.approveProposalHandler(recDup, dupReq, admin)
 	if recDup.Code != http.StatusConflict {
 		t.Fatalf("expected 409 on double approve, got %d", recDup.Code)
 	}
 
-	// 3. Redaction proposal: operator CANNOT approve or reject (403); admin CAN!
+	// 2b. Anomaly rule proposal: operator gets 403 alertrules.forbidden; admin approves cleanly
+	anomProp, err := svc.ProposeConfig(ctx, ProposeConfigRequest{
+		Domain: ProposalDomainAnomalyRule,
+		Title:  "服务内存持续增长",
+		Payload: json.RawMessage(`{
+			"name":"checkout_memory_growth",
+			"title":"结账服务内存增长",
+			"category":"growth",
+			"form":"service",
+			"signal":"sum by (service) (process_resident_memory_bytes)",
+			"by":["service"],
+			"unit":"bytes",
+			"mode":"shadow",
+			"for":"5m",
+			"ratio":1.2,
+			"absolute_min":50000000,
+			"baseline_window":"1d"
+		}`),
+		Source:     ProposalSourceCopilot,
+		ProposedBy: "op1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opApproveAnom := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", anomProp.ID), nil)
+	opApproveAnom.SetPathValue("id", fmt.Sprint(anomProp.ID))
+	recOpAnom := httptest.NewRecorder()
+	svc.approveProposalHandler(recOpAnom, opApproveAnom, op)
+	if recOpAnom.Code != http.StatusForbidden || !strings.Contains(recOpAnom.Body.String(), "alertrules.forbidden") {
+		t.Fatalf("expected 403 alertrules.forbidden for operator approving anomaly_rule, got %d %s", recOpAnom.Code, recOpAnom.Body.String())
+	}
+	admApproveAnom := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", anomProp.ID), nil)
+	admApproveAnom.SetPathValue("id", fmt.Sprint(anomProp.ID))
+	recAdmAnom := httptest.NewRecorder()
+	svc.approveProposalHandler(recAdmAnom, admApproveAnom, admin)
+	if recAdmAnom.Code != http.StatusOK {
+		t.Fatalf("admin approve anomaly_rule: %d %s", recAdmAnom.Code, recAdmAnom.Body.String())
+	}
+
+	// 2c. Alert policy proposal: operator CAN approve
+	polProp, err := svc.ProposeConfig(ctx, ProposeConfigRequest{
+		Domain:     ProposalDomainAlertPolicy,
+		EntryKey:   "warn-route",
+		Title:      "告警路由调整",
+		Payload:    json.RawMessage(`{"name":"warn-route","parent":"default","channels":["slack"]}`),
+		Source:     ProposalSourceCopilot,
+		ProposedBy: "op1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opApprovePol := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", polProp.ID), nil)
+	opApprovePol.SetPathValue("id", fmt.Sprint(polProp.ID))
+	recOpPol := httptest.NewRecorder()
+	svc.approveProposalHandler(recOpPol, opApprovePol, op)
+	if recOpPol.Code != http.StatusOK {
+		t.Fatalf("operator approve alert_policy: %d %s", recOpPol.Code, recOpPol.Body.String())
+	}
+
+	// 3. Redaction proposal: operator CANNOT approve or reject (403 alertrules.forbidden); admin CAN!
 	redProp, err := svc.ProposeConfig(ctx, ProposeConfigRequest{
 		Domain:     ProposalDomainRedaction,
 		EntryKey:   "internal_token",
@@ -338,8 +421,8 @@ func TestConfigProposalsLifecycleAndPermissions(t *testing.T) {
 	opApprove.SetPathValue("id", fmt.Sprint(redProp.ID))
 	rec403 := httptest.NewRecorder()
 	svc.approveProposalHandler(rec403, opApprove, op)
-	if rec403.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for operator approving redaction, got %d %s", rec403.Code, rec403.Body.String())
+	if rec403.Code != http.StatusForbidden || !strings.Contains(rec403.Body.String(), "alertrules.forbidden") {
+		t.Fatalf("expected 403 alertrules.forbidden for operator approving redaction, got %d %s", rec403.Code, rec403.Body.String())
 	}
 
 	opReject := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/reject", redProp.ID), strings.NewReader(`{"review_note":"no"}`))
@@ -347,8 +430,8 @@ func TestConfigProposalsLifecycleAndPermissions(t *testing.T) {
 	opReject.SetPathValue("id", fmt.Sprint(redProp.ID))
 	rec403Reject := httptest.NewRecorder()
 	svc.rejectProposalHandler(rec403Reject, opReject, op)
-	if rec403Reject.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for operator rejecting redaction, got %d", rec403Reject.Code)
+	if rec403Reject.Code != http.StatusForbidden || !strings.Contains(rec403Reject.Body.String(), "alertrules.forbidden") {
+		t.Fatalf("expected 403 alertrules.forbidden for operator rejecting redaction, got %d %s", rec403Reject.Code, rec403Reject.Body.String())
 	}
 
 	// Admin rejects cleanly
@@ -381,7 +464,7 @@ func TestConfigProposalsLifecycleAndPermissions(t *testing.T) {
 	failReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/config-proposals/%d/approve", failProp.ID), nil)
 	failReq.SetPathValue("id", fmt.Sprint(failProp.ID))
 	recFail := httptest.NewRecorder()
-	svc.approveProposalHandler(recFail, failReq, op)
+	svc.approveProposalHandler(recFail, failReq, admin)
 	var failed ConfigProposal
 	_ = json.Unmarshal(recFail.Body.Bytes(), &failed)
 	if recFail.Code != http.StatusOK || failed.Status != ProposalStatusFailed || !strings.Contains(failed.ApplyError, "catalog publish failed") {
@@ -481,6 +564,237 @@ func TestAlertMCPToolsExported(t *testing.T) {
 	} {
 		if !names[want] {
 			t.Fatalf("missing expected MCP tool %q", want)
+		}
+	}
+}
+
+func writeJSONAsSiteYAML(t *testing.T, root, dir, key string, raw json.RawMessage) {
+	t.Helper()
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatalf("unmarshal normalized json: %v", err)
+	}
+	data, err := yaml.Marshal(obj)
+	if err != nil {
+		t.Fatalf("marshal yaml: %v", err)
+	}
+	uiDir := filepath.Join(root, dir, "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(uiDir, catalog.FileName(key)+".yaml"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnomalyRuleProposalNormalizationStrictCatalogDecode(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		wantKey string
+	}{
+		{
+			name: "flat_draft_with_baseline_window_and_growth",
+			payload: `{
+				"name": "checkout_mem_leak",
+				"title": "结账服务内存泄漏",
+				"category": "growth",
+				"form": "service",
+				"signal": "sum by (service) (process_resident_memory_bytes)",
+				"by": ["service"],
+				"unit": "bytes",
+				"mode": "shadow",
+				"severity": "warning",
+				"for": "5m",
+				"ratio": 1.25,
+				"absolute_min": 50000000,
+				"baseline_window": "1d",
+				"growth": {
+					"window": "6h",
+					"start_window": "15m",
+					"day_window": "1h",
+					"max_gap": "30m",
+					"min_rise_ratio": 0.2
+				},
+				"summary": "内存持续上涨"
+			}`,
+			wantKey: "checkout_mem_leak",
+		},
+		{
+			name: "nested_anomaly_rule_payload",
+			payload: `{
+				"name": "orders_p99_latency",
+				"title": "订单服务延迟突增",
+				"category": "latency",
+				"form": "service",
+				"signal": {
+					"expr": "histogram_quantile(0.99, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m])))",
+					"by": ["service"],
+					"unit": "seconds"
+				},
+				"enabled": true,
+				"mode": "shadow",
+				"severity": "error",
+				"detect": {
+					"for": "5m",
+					"ratio": 2.0,
+					"absolute_min": 0.5
+				},
+				"weekly": true,
+				"volume": {
+					"expr": "sum by (service) (rate(http_requests_total[5m]))",
+					"min": 5
+				}
+			}`,
+			wantKey: "orders_p99_latency",
+		},
+	}
+
+	domain, ok := catalog.Lookup(anomaly.RulesDir)
+	if !ok {
+		t.Fatalf("catalog domain %q not registered", anomaly.RulesDir)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key, valRes := validateProposalPayload(ProposalDomainAnomalyRule, "", json.RawMessage(tc.payload))
+			if !valRes.Valid || key != tc.wantKey {
+				t.Fatalf("validateProposalPayload failed: key=%q res=%+v", key, valRes)
+			}
+
+			dir, gotKey, normalized, err := catalogTargetForProposal(ConfigProposal{
+				Domain:   ProposalDomainAnomalyRule,
+				EntryKey: key,
+				Payload:  json.RawMessage(tc.payload),
+			})
+			if err != nil {
+				t.Fatalf("catalogTargetForProposal failed: %v", err)
+			}
+			if dir != anomaly.RulesDir || gotKey != tc.wantKey {
+				t.Fatalf("unexpected target: dir=%q key=%q", dir, gotKey)
+			}
+
+			// Verify forbidden flat fields are stripped and signal/detect are nested.
+			var asMap map[string]any
+			if err := json.Unmarshal(normalized, &asMap); err != nil {
+				t.Fatal(err)
+			}
+			for _, forbidden := range []string{"baseline_window", "by", "unit", "for", "ratio", "absolute_min"} {
+				if _, exists := asMap[forbidden]; exists {
+					t.Fatalf("normalized anomaly rule must not contain top-level %q: %s", forbidden, string(normalized))
+				}
+			}
+			if _, ok := asMap["signal"].(map[string]any); !ok {
+				t.Fatalf("normalized signal must be an object, got: %s", string(normalized))
+			}
+
+			// Pass the normalized payload through the real anomaly catalog Build (anomaly.resolve -> decodeStrict[anomaly.Rule] with KnownFields(true)).
+			tmpRoot := t.TempDir()
+			writeJSONAsSiteYAML(t, tmpRoot, dir, gotKey, normalized)
+			if _, err := domain.Build(tmpRoot); err != nil {
+				t.Fatalf("anomaly catalog strict Build failed on normalized payload: %v\npayload=%s", err, string(normalized))
+			}
+			// Also verify strict catalog.LoadSite[anomaly.Rule] (KnownFields(true)) directly.
+			loaded, err := catalog.LoadSite[anomaly.Rule](tmpRoot, dir)
+			if err != nil || len(loaded) != 1 || loaded[0].Value.Name != tc.wantKey {
+				t.Fatalf("catalog.LoadSite[anomaly.Rule] failed: err=%v loaded=%+v", err, loaded)
+			}
+		})
+	}
+}
+
+func TestAlertRuleProposalNormalizationStripsAnnotationsAndGroup(t *testing.T) {
+	raw := json.RawMessage(`{
+		"name": "HighPaymentErrorRate",
+		"expr": "sum by (service) (rate(http_requests_total{status=~\"5..\"}[5m])) > 0.5",
+		"for": "5m",
+		"severity": "error",
+		"labels": {"team": "payments"},
+		"annotations": {
+			"summary": "支付服务 5xx 异常",
+			"description": "近 5 分钟支付服务 5xx 速率超过 0.5/s"
+		},
+		"group": "custom-payments"
+	}`)
+
+	key, valRes := validateProposalPayload(ProposalDomainAlertRule, "", raw)
+	if !valRes.Valid || key != "HighPaymentErrorRate" {
+		t.Fatalf("validateProposalPayload failed: key=%q res=%+v", key, valRes)
+	}
+
+	dir, gotKey, normalized, err := catalogTargetForProposal(ConfigProposal{
+		Domain:   ProposalDomainAlertRule,
+		EntryKey: key,
+		Payload:  raw,
+	})
+	if err != nil {
+		t.Fatalf("catalogTargetForProposal failed: %v", err)
+	}
+	if dir != Dir || gotKey != "HighPaymentErrorRate" {
+		t.Fatalf("unexpected target: dir=%q key=%q", dir, gotKey)
+	}
+
+	var asMap map[string]any
+	if err := json.Unmarshal(normalized, &asMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := asMap["annotations"]; exists {
+		t.Fatalf("normalized alert_rule must strip annotations: %s", string(normalized))
+	}
+	if _, exists := asMap["group"]; exists {
+		t.Fatalf("normalized alert_rule must strip group: %s", string(normalized))
+	}
+	if asMap["summary"] != "支付服务 5xx 异常" || asMap["description"] != "近 5 分钟支付服务 5xx 速率超过 0.5/s" {
+		t.Fatalf("annotations not mapped to summary/description: %s", string(normalized))
+	}
+
+	// Pass normalized payload through real catalog.LoadSite[rulePatch] (KnownFields(true)) and buildRules!
+	tmpRoot := t.TempDir()
+	writeJSONAsSiteYAML(t, tmpRoot, dir, gotKey, normalized)
+	loaded, err := catalog.LoadSite[rulePatch](tmpRoot, Dir)
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("strict LoadSite[rulePatch] failed: err=%v loaded=%+v", err, loaded)
+	}
+	if loaded[0].Value.Summary == nil || *loaded[0].Value.Summary != "支付服务 5xx 异常" {
+		t.Fatalf("unexpected loaded summary: %+v", loaded[0].Value)
+	}
+	if loaded[0].Value.Description == nil || *loaded[0].Value.Description != "近 5 分钟支付服务 5xx 速率超过 0.5/s" {
+		t.Fatalf("unexpected loaded description: %+v", loaded[0].Value)
+	}
+	domain, ok := catalog.Lookup(Dir)
+	if !ok {
+		t.Fatalf("catalog domain %q not registered", Dir)
+	}
+	if _, err := domain.Build(tmpRoot); err != nil {
+		t.Fatalf("alert-rules catalog Build failed: %v", err)
+	}
+}
+
+func TestProposalReviewRBACDomains(t *testing.T) {
+	viewer := auth.User{Username: "v1", Role: "viewer"}
+	operator := auth.User{Username: "op1", Role: "operator"}
+	admin := auth.User{Username: "adm1", Role: "admin"}
+
+	for _, domain := range []string{ProposalDomainAlertRule, ProposalDomainAnomalyRule, ProposalDomainRedaction} {
+		if code, _ := authorizeProposalReview(domain, operator); code != "alertrules.forbidden" {
+			t.Fatalf("domain %s: expected alertrules.forbidden for operator, got %q", domain, code)
+		}
+		if code, _ := authorizeProposalReview(domain, viewer); code != "alertrules.forbidden" {
+			t.Fatalf("domain %s: expected alertrules.forbidden for viewer, got %q", domain, code)
+		}
+		if code, _ := authorizeProposalReview(domain, admin); code != "" {
+			t.Fatalf("domain %s: expected admin allowed, got %q", domain, code)
+		}
+	}
+	for _, domain := range []string{ProposalDomainAlertPolicy, ProposalDomainSilence} {
+		if code, _ := authorizeProposalReview(domain, viewer); code != "alertrules.forbidden" {
+			t.Fatalf("domain %s: expected alertrules.forbidden for viewer, got %q", domain, code)
+		}
+		if code, _ := authorizeProposalReview(domain, operator); code != "" {
+			t.Fatalf("domain %s: expected operator allowed, got %q", domain, code)
+		}
+		if code, _ := authorizeProposalReview(domain, admin); code != "" {
+			t.Fatalf("domain %s: expected admin allowed, got %q", domain, code)
 		}
 	}
 }

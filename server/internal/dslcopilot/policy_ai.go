@@ -62,8 +62,12 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 
 	envCtx := s.buildPolicyDraftContext(ctx, lookback)
 	systemPrompt := buildPolicyDraftSystemPrompt(normalizeLanguage(req.Language))
-	userPrompt := fmt.Sprintf("Requested kind: %s\nUser intent: %s\n\nCurrent environment context (read-only):\n%s",
-		kindHint, prompt, envCtx)
+	kindConstraint := "Choose the most appropriate kind from policy, inhibit, silence, interval."
+	if kindHint != "auto" {
+		kindConstraint = fmt.Sprintf("You MUST output \"kind\": %q and follow the %q candidate schema strictly.", kindHint, kindHint)
+	}
+	userPrompt := fmt.Sprintf("Requested kind: %s (%s)\nUser intent: %s\n\nCurrent environment context (read-only):\n%s",
+		kindHint, kindConstraint, prompt, envCtx)
 
 	messages := []llm.Message{{Role: llm.RoleUser, Text: userPrompt}}
 	rawText, err := s.callModel(ctx, systemPrompt, messages, 1800)
@@ -127,6 +131,9 @@ func (s *Service) DraftPolicy(ctx context.Context, req DraftPolicyRequest) (Draf
 	if sim != nil && !sim.Valid {
 		issues = append(issues, sim.Issues...)
 	}
+	if draft.Kind == "" && kindHint != "auto" {
+		draft.Kind = kindHint
+	}
 	if len(draft.Candidate) == 0 {
 		draft.Candidate = json.RawMessage(`{}`)
 	}
@@ -156,6 +163,9 @@ func parsePolicyDraft(raw, kindHint string) (llmPolicyDraft, error) {
 	case "policy", "inhibit", "silence", "interval":
 	default:
 		return llmPolicyDraft{}, fmt.Errorf("kind %q 无效，必须是 policy、inhibit、silence 或 interval", draft.Kind)
+	}
+	if kindHint != "" && kindHint != "auto" && draft.Kind != kindHint {
+		return llmPolicyDraft{}, fmt.Errorf("kind 不匹配：请求类型为 %q，但模型生成了 %q，请严格按 %q schema 返回", kindHint, draft.Kind, kindHint)
 	}
 	if len(draft.Candidate) == 0 || string(draft.Candidate) == "null" {
 		return llmPolicyDraft{}, fmt.Errorf("candidate 不能为空")
@@ -250,12 +260,13 @@ func buildPolicyDraftSystemPrompt(lang string) string {
 		"You are Picus Alert Policy & DSL Compiler. Generate ONLY a single valid JSON object (no prose outside JSON).",
 		langNote,
 		"Output schema: {\"kind\":\"policy|inhibit|silence|interval\",\"explanation\":\"...\",\"candidate\":{...}}.",
-		"All regex matchers MUST use Go RE2 syntax (never PCRE lookahead/lookbehind).",
+		"All regex matchers (for policy and inhibit) MUST use Go RE2 syntax (never PCRE lookahead/lookbehind).",
+		"IMPORTANT: For kind=\"silence\", Picus silences ONLY support exact \"=\" and \"!=\" matchers (NEVER \"=~\", \"!~\", or is_regex:true), MUST use unique label names (no duplicate label names), and MUST include at least one \"=\" matcher.",
 		"Never silence, inhibit, or drop P1/critical alerts unless the user explicitly demands it.",
 		"Candidate schemas:",
 		`- policy: {"name":"slug","parent":"default","order":10,"matchers":[{"label":"severity","op":"=","value":"warning"}],"channels":["channel-name"],"continue":false,"group_by":["alertname","service"],"group_wait":"30s","group_interval":"5m","repeat_interval":"4h","mute_time_intervals":[]}`,
 		`- inhibit: {"name":"slug","source":[{"label":"severity","op":"=","value":"critical"}],"target":[{"label":"severity","op":"=","value":"warning"}],"equal":["alertname","instance"],"enabled":true}`,
-		`- silence: {"comment":"reason","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]}`,
+		`- silence: {"comment":"reason","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"}]} (ONLY exact "=" or "!=" matchers, unique label names, no regex)`,
 		`- interval: {"name":"slug","location":"Asia/Shanghai","times":[{"weekdays":["sunday"],"times":[{"start_time":"02:00","end_time":"04:00"}]}]}`,
 		fmt.Sprintf("Builtin default root node is %q.", activeRootName()),
 	}, "\n")
