@@ -458,6 +458,12 @@
     "loadingTemplates": "正在載入模板…",
     "templatesFailed": "模板列表載入失敗",
     "recommended": "推薦",
+    "categoryFilterLabel": "按模板分類篩選",
+    "categoryAll": "全部",
+    "emptyCategory": "當前分類下暫無可用模板",
+    "resetCategory": "檢視全部模板",
+    "slotMatch": "匹配 {{matched}}/{{total}} 槽位",
+    "evidenceMatch": "匹配 {{count}} 項依據",
     "whatIf": {
       "sectionTitle": "推演假設處理方式",
       "modeLabel": "選擇推演參數儲存方式",

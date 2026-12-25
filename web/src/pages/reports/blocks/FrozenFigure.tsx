@@ -77,6 +77,7 @@ function Display({ figure, id, timezone, linkedRows, staticMode }: {
           css={figure.css}
           script={figure.script}
           caption={figure.caption}
+          embedded
         />
       );
   }

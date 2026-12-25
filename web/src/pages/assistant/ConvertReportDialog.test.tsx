@@ -12,7 +12,7 @@ import type { PageTemplate } from '../reports/types';
 import type { AssistantCustomTemplate } from './api';
 import { buildConvertReportPayload, ConvertReportForm } from './ConvertReportDialog';
 import { filterTemplates, SlashTemplateMenu, TemplateChip, TemplateToolbarButton } from './TemplatePicker';
-import { mergeAssistantTemplates, rankTemplatesForConversation } from './templates';
+import { mergeAssistantTemplates, rankTemplatesForConversation, resolveInitialTemplate } from './templates';
 import type { Message } from './types';
 import {
   collectTurnWhatIfState,
@@ -356,6 +356,15 @@ describe('ConvertReportDialog payload & visual rendering', () => {
     expect(html).not.toContain('仅平台巡检模板');
     expect(html).toContain('推荐');
     expect(html).toContain('3 块');
+    // Category filter chips & evidence match indicator
+    expect(html).toContain('data-convert-category-filters');
+    expect(html).toContain('全部');
+    expect(html).toContain('事件');
+    expect(html).toContain('分析');
+    expect(html).toContain('定期');
+    expect(html).toContain('图表');
+    expect(html).toContain('data-template-match');
+    expect(html).toContain('匹配 1 项依据');
 
     // Explicit #836 WhatIf assumption selector with default original checked + inline diff preview
     expect(html).toContain('推演假设处理方式');
@@ -401,7 +410,61 @@ describe('ConvertReportDialog payload & visual rendering', () => {
     const ranked = rankTemplatesForConversation(merged, [turn], turn);
     expect(ranked.get('custom:12')?.recommended).toBe(true);
     expect(ranked.get('capacity-forecast')?.recommended).toBe(true);
+    expect(ranked.get('capacity-forecast')?.matchedEvidence).toBeGreaterThan(0);
     expect(ranked.get('rca-investigation')?.recommended).toBe(false);
+  });
+
+  it('computes slot match counts when templates declare data slots', () => {
+    const slottedTemplates = mergeAssistantTemplates(
+      [
+        {
+          ...builtinTemplates[0],
+          slots: [
+            { key: 'sim', label: '推演', required: false, sources: [{ kind: 'show_ui', pick: 'frozen' }] },
+            { key: 'trend', label: '趋势', required: false, sources: [{ kind: 'query_promql', pick: 'series' }] },
+          ],
+        },
+      ],
+      [],
+    );
+    const ranked = rankTemplatesForConversation(slottedTemplates, [turn], turn);
+    expect(ranked.get('capacity-forecast')?.matchedSlots).toBe(1);
+    expect(ranked.get('capacity-forecast')?.totalSlots).toBe(2);
+  });
+
+  it('guards URL ?template= consumption until the matching query finishes loading', () => {
+    const customOnly = mergeAssistantTemplates([], customTemplates);
+    const allItems = mergeAssistantTemplates(builtinTemplates, customTemplates);
+
+    // Built-in key must WAIT while builtinPending is true even if custom templates resolved first
+    expect(
+      resolveInitialTemplate({
+        initialTemplateKey: 'capacity-forecast',
+        templateItems: customOnly,
+        builtinPending: true,
+        customPending: false,
+      }),
+    ).toEqual({ status: 'wait' });
+
+    // Once built-in templates resolve, built-in key matches and consumes
+    const resolvedBuiltin = resolveInitialTemplate({
+      initialTemplateKey: 'capacity-forecast',
+      templateItems: allItems,
+      builtinPending: false,
+      customPending: false,
+    });
+    expect(resolvedBuiltin.status).toBe('consumed');
+    expect(resolvedBuiltin.match?.key).toBe('capacity-forecast');
+
+    // Custom key must WAIT while customPending is true even if built-ins resolved first
+    expect(
+      resolveInitialTemplate({
+        initialTemplateKey: 'custom:12',
+        templateItems: builtinTemplates,
+        builtinPending: false,
+        customPending: true,
+      }),
+    ).toEqual({ status: 'wait' });
   });
 });
 

@@ -568,6 +568,7 @@ export function resolvePersonalTemplate(
   });
   return {
     ...base,
+    key: personal.key,
     title: personal.name || base.title,
     slots: nextSlots,
   };

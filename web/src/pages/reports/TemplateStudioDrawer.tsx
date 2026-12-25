@@ -14,19 +14,21 @@ import { usePageLabels } from './labels';
 import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
 import { buildTemplateSnapshot } from './templatePreview';
 import {
+  appendStudioBlock,
   buildLayoutSpecFromDraft,
   createBlankStudioDraft,
   draftFromCustomTemplate,
   draftToPreviewTemplate,
-  generateUniqueBlockKey,
   MAX_STUDIO_BLOCKS,
   MAX_STUDIO_COVER,
   MAX_STUDIO_SECTIONS,
+  removeStudioBlock,
   STUDIO_CATEGORIES,
   STUDIO_CHART_KINDS,
   STUDIO_PALETTE,
   STUDIO_THEMES,
   STUDIO_WIDTHS,
+  updateStudioBlock,
   validateStudioDraft,
   type PaletteItem,
   type StudioBlockDraft,
@@ -135,33 +137,16 @@ export function TemplateStudioDrawer({
       setErrorMsg(t('studio.validation.blocksRange'));
       return;
     }
-    const key = generateUniqueBlockKey(item.keyPrefix, draft.blocks.map(b => b.key));
-    const nextBlock: StudioBlockDraft = {
-      key,
-      type: item.type,
-      ...(item.kind ? { kind: item.kind } : {}),
-      title: t(item.defaultTitleKey),
-      width: item.defaultWidth,
-      slots: [],
-    };
     setErrorMsg(null);
-    setDraft(prev => ({ ...prev, blocks: [...prev.blocks, nextBlock] }));
+    setDraft(prev => appendStudioBlock(prev, item, t(item.defaultTitleKey)));
   };
 
   const updateBlock = (key: string, patch: Partial<StudioBlockDraft>) => {
-    setDraft(prev => ({
-      ...prev,
-      blocks: prev.blocks.map(b => (b.key === key ? { ...b, ...patch } : b)),
-    }));
+    setDraft(prev => updateStudioBlock(prev, key, patch));
   };
 
   const removeBlock = (key: string) => {
-    if (draft.blocks.length <= 1) return;
-    setDraft(prev => ({
-      ...prev,
-      blocks: prev.blocks.filter(b => b.key !== key),
-      cover: prev.cover.filter(k => k !== key),
-    }));
+    setDraft(prev => removeStudioBlock(prev, key));
   };
 
   const moveBlock = (key: string, dir: 'up' | 'down') => {

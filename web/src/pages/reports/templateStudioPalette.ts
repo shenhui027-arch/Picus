@@ -16,8 +16,14 @@ import type {
 import { customTemplateToPageTemplate } from './templatePreview';
 
 export const MAX_STUDIO_BLOCKS = 24;
+export const MAX_STUDIO_SLOTS = 24;
 export const MAX_STUDIO_COVER = 12;
 export const MAX_STUDIO_SECTIONS = 12;
+
+export interface PaletteDefaultSlot {
+  required: boolean;
+  sources: readonly SlotSource[];
+}
 
 export interface PaletteItem {
   id: string;
@@ -28,6 +34,43 @@ export interface PaletteItem {
   defaultTitleKey: string;
   keyPrefix: string;
   category: 'metric' | 'visual' | 'narrative' | 'genui';
+  defaultSlot: PaletteDefaultSlot;
+}
+
+const WILDCARD_SOURCES: readonly SlotSource[] = [{ kind: '*', pick: '' }];
+const SERIES_SOURCES: readonly SlotSource[] = [
+  { kind: 'query_promql', pick: 'series' },
+  { kind: 'log_stats', pick: 'series' },
+];
+const RANKING_CHART_SOURCES: readonly SlotSource[] = [
+  { kind: 'query_promql', pick: 'vector.topk' },
+  { kind: 'log_stats', pick: 'categories' },
+  { kind: 'log_stats', pick: 'services' },
+];
+const SCALAR_SOURCES: readonly SlotSource[] = [
+  { kind: 'query_promql', pick: 'value' },
+  { kind: 'query_promql', pick: 'series.last' },
+  { kind: 'query_logql', pick: 'count' },
+  { kind: 'log_stats', pick: 'count' },
+];
+const FROZEN_GENUI_SOURCES: readonly SlotSource[] = [{ kind: 'show_ui', pick: 'frozen' }];
+
+export function defaultSourcesForChartKind(kind: ChartKind): SlotSource[] {
+  switch (kind) {
+    case 'line':
+    case 'area':
+      return SERIES_SOURCES.map(s => ({ ...s }));
+    case 'heatmap':
+      return [{ kind: 'query_promql', pick: 'histogram' }];
+    case 'gauge':
+    case 'progress':
+      return [
+        { kind: 'query_promql', pick: 'value' },
+        { kind: 'query_promql', pick: 'series.last' },
+      ];
+    default:
+      return RANKING_CHART_SOURCES.map(s => ({ ...s }));
+  }
 }
 
 export const STUDIO_PALETTE: readonly PaletteItem[] = [
@@ -39,6 +82,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.stats',
     keyPrefix: 'kpi',
     category: 'metric',
+    defaultSlot: { required: false, sources: SCALAR_SOURCES },
   },
   {
     id: 'chart-line',
@@ -49,6 +93,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'studio.palette.timeSeries',
     keyPrefix: 'trend',
     category: 'visual',
+    defaultSlot: { required: true, sources: SERIES_SOURCES },
   },
   {
     id: 'chart-bar',
@@ -59,6 +104,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'studio.palette.comparisonChart',
     keyPrefix: 'compare_chart',
     category: 'visual',
+    defaultSlot: { required: true, sources: RANKING_CHART_SOURCES },
   },
   {
     id: 'topology',
@@ -68,6 +114,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.topology',
     keyPrefix: 'topology',
     category: 'visual',
+    defaultSlot: { required: false, sources: [{ kind: 'get_topology', pick: 'topology' }] },
   },
   {
     id: 'evidence',
@@ -77,6 +124,14 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.evidence',
     keyPrefix: 'evidence',
     category: 'metric',
+    defaultSlot: {
+      required: false,
+      sources: [
+        { kind: '*', pick: '' },
+        { kind: 'query_promql', pick: 'series' },
+        { kind: 'query_logql', pick: 'lines' },
+      ],
+    },
   },
   {
     id: 'checklist',
@@ -86,6 +141,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.checklist',
     keyPrefix: 'checklist',
     category: 'narrative',
+    defaultSlot: { required: false, sources: WILDCARD_SOURCES },
   },
   {
     id: 'timeline',
@@ -95,6 +151,13 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.timeline',
     keyPrefix: 'timeline',
     category: 'narrative',
+    defaultSlot: {
+      required: false,
+      sources: [
+        { kind: 'get_restarts', pick: 'events' },
+        { kind: 'incident', pick: 'events' },
+      ],
+    },
   },
   {
     id: 'callout',
@@ -104,6 +167,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.callout',
     keyPrefix: 'callout',
     category: 'narrative',
+    defaultSlot: { required: false, sources: WILDCARD_SOURCES },
   },
   {
     id: 'text',
@@ -113,6 +177,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.text',
     keyPrefix: 'note',
     category: 'narrative',
+    defaultSlot: { required: false, sources: WILDCARD_SOURCES },
   },
   {
     id: 'visual_canvas',
@@ -122,6 +187,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.visual_canvas',
     keyPrefix: 'canvas',
     category: 'genui',
+    defaultSlot: { required: false, sources: FROZEN_GENUI_SOURCES },
   },
   {
     id: 'compare_card',
@@ -131,6 +197,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.compare_card',
     keyPrefix: 'compare',
     category: 'genui',
+    defaultSlot: { required: false, sources: FROZEN_GENUI_SOURCES },
   },
   {
     id: 'what_if',
@@ -140,6 +207,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.what_if',
     keyPrefix: 'whatif',
     category: 'genui',
+    defaultSlot: { required: false, sources: FROZEN_GENUI_SOURCES },
   },
 ];
 
@@ -207,11 +275,125 @@ export function generateUniqueBlockKey(prefix: string, existing: Iterable<string
   return `${clean}_${seq}`;
 }
 
+export function sanitizeSlotLabel(label: string, fallback: string): string {
+  const clean = label.replace(/[<>]/g, '').trim().slice(0, 64);
+  return clean || fallback.replace(/[<>]/g, '').trim().slice(0, 64) || 'data';
+}
+
+export function createDefaultSlotForPaletteItem(
+  blockKey: string,
+  item: PaletteItem,
+  label: string,
+  existingSlotKeys: Iterable<string>,
+): TemplateSlot | null {
+  const existing = [...existingSlotKeys];
+  if (existing.length >= MAX_STUDIO_SLOTS) return null;
+  const key = generateUniqueBlockKey(blockKey, existing);
+  return {
+    key,
+    label: sanitizeSlotLabel(label, key),
+    required: item.defaultSlot.required,
+    sources: item.defaultSlot.sources.map(src => ({ ...src })),
+  };
+}
+
+export function appendStudioBlock(draft: StudioDraft, item: PaletteItem, title: string): StudioDraft {
+  const key = generateUniqueBlockKey(item.keyPrefix, draft.blocks.map(b => b.key));
+  const defaultSlot = createDefaultSlotForPaletteItem(
+    key,
+    item,
+    title,
+    draft.slots.map(s => s.key),
+  );
+  const nextBlock: StudioBlockDraft = {
+    key,
+    type: item.type,
+    ...(item.kind ? { kind: item.kind } : {}),
+    title,
+    width: item.defaultWidth,
+    slots: defaultSlot ? [defaultSlot.key] : [],
+  };
+  return {
+    ...draft,
+    blocks: [...draft.blocks, nextBlock],
+    slots: defaultSlot ? [...draft.slots, defaultSlot] : draft.slots,
+  };
+}
+
+export function updateStudioBlock(
+  draft: StudioDraft,
+  key: string,
+  patch: Partial<StudioBlockDraft>,
+): StudioDraft {
+  const blocks = draft.blocks.map(b => (b.key === key ? { ...b, ...patch } : b));
+  let slots = draft.slots;
+  const target = blocks.find(b => b.key === key);
+  if (target && (patch.kind !== undefined || patch.title !== undefined)) {
+    const ownSlotKey = target.slots?.[0] === key ? key : undefined;
+    if (ownSlotKey) {
+      slots = draft.slots.map(slot => {
+        if (slot.key !== ownSlotKey) return slot;
+        const nextSources =
+          target.type === 'chart' && patch.kind
+            ? defaultSourcesForChartKind(patch.kind as ChartKind)
+            : slot.sources;
+        const nextLabel =
+          patch.title !== undefined && !slot.label_key && patch.title.trim() && !/[<>]/.test(patch.title)
+            ? sanitizeSlotLabel(patch.title, slot.key)
+            : slot.label;
+        return { ...slot, label: nextLabel, sources: nextSources };
+      });
+    }
+  }
+  return { ...draft, blocks, slots };
+}
+
+export function removeStudioBlock(draft: StudioDraft, key: string): StudioDraft {
+  if (draft.blocks.length <= 1) return draft;
+  const removed = draft.blocks.find(b => b.key === key);
+  const remaining = draft.blocks.filter(b => b.key !== key);
+  const removedSlotKeys = new Set([...(removed?.slots ?? []), ...(removed?.optional_slots ?? [])]);
+  const stillUsed = new Set(remaining.flatMap(b => [...(b.slots ?? []), ...(b.optional_slots ?? [])]));
+  const nextSlots = draft.slots.filter(s => !removedSlotKeys.has(s.key) || stillUsed.has(s.key));
+  const droppedKeys = new Set(
+    draft.slots.filter(s => removedSlotKeys.has(s.key) && !stillUsed.has(s.key)).map(s => s.key),
+  );
+  const nextBindings = { ...draft.bindings };
+  for (const dk of droppedKeys) delete nextBindings[dk];
+  return {
+    ...draft,
+    blocks: remaining,
+    cover: draft.cover.filter(k => k !== key),
+    slots: nextSlots,
+    bindings: nextBindings,
+  };
+}
+
 export function createBlankStudioDraft(defaultTitles: {
   callout: string;
   stats: string;
   trend: string;
 }): StudioDraft {
+  const slots: TemplateSlot[] = [
+    {
+      key: 'summary',
+      label: sanitizeSlotLabel(defaultTitles.callout, 'summary'),
+      required: false,
+      sources: WILDCARD_SOURCES.map(s => ({ ...s })),
+    },
+    {
+      key: 'kpi',
+      label: sanitizeSlotLabel(defaultTitles.stats, 'kpi'),
+      required: false,
+      sources: SCALAR_SOURCES.map(s => ({ ...s })),
+    },
+    {
+      key: 'trend',
+      label: sanitizeSlotLabel(defaultTitles.trend, 'trend'),
+      required: true,
+      sources: SERIES_SOURCES.map(s => ({ ...s })),
+    },
+  ];
   return {
     editingId: null,
     name: '',
@@ -226,14 +408,14 @@ export function createBlankStudioDraft(defaultTitles: {
         type: 'callout',
         title: defaultTitles.callout,
         width: 'full',
-        slots: [],
+        slots: ['summary'],
       },
       {
         key: 'kpi',
         type: 'stats',
         title: defaultTitles.stats,
         width: 'half',
-        slots: [],
+        slots: ['kpi'],
       },
       {
         key: 'trend',
@@ -241,12 +423,12 @@ export function createBlankStudioDraft(defaultTitles: {
         kind: 'line',
         title: defaultTitles.trend,
         width: 'half',
-        slots: [],
+        slots: ['trend'],
       },
     ],
     sections: [],
     cover: ['kpi', 'trend'],
-    slots: [],
+    slots,
     bindings: {},
   };
 }
@@ -324,21 +506,42 @@ export function validateStudioDraft(draft: StudioDraft): string | null {
 
 export function buildLayoutSpecFromDraft(draft: StudioDraft): CustomTemplateLayoutSpec {
   const blockKeys = new Set(draft.blocks.map(b => b.key));
-  const blocks: TemplateBlock[] = draft.blocks.map(({ sectionId: _sec, ...rest }) => ({
-    key: rest.key,
-    type: rest.type,
-    ...(rest.type === 'chart' && rest.kind ? { kind: rest.kind } : {}),
-    ...(rest.title?.trim() ? { title: rest.title.trim() } : {}),
-    ...(!rest.title?.trim() && rest.title_key ? { title_key: rest.title_key } : {}),
-    ...(rest.type === 'chart' && rest.palette ? { palette: rest.palette } : {}),
-    ...(rest.type === 'chart' && rest.orientation ? { orientation: rest.orientation } : {}),
-    width: rest.width || 'full',
-    ...(rest.fold ? { fold: true } : {}),
-    ...(rest.columns?.length ? { columns: rest.columns } : {}),
-    ...(rest.unit ? { unit: rest.unit } : {}),
-    slots: rest.slots ?? [],
-    ...(rest.optional_slots?.length ? { optional_slots: rest.optional_slots } : {}),
-  }));
+  const slots: TemplateSlot[] = [];
+  const seenSlotKeys = new Set<string>();
+  for (const raw of draft.slots) {
+    const key = raw.key.trim();
+    if (!key || seenSlotKeys.has(key) || slots.length >= MAX_STUDIO_SLOTS) continue;
+    seenSlotKeys.add(key);
+    slots.push({
+      key,
+      ...(raw.label_key && !raw.label?.trim()
+        ? { label_key: raw.label_key }
+        : { label: sanitizeSlotLabel(raw.label ?? '', key) }),
+      ...(raw.label_key && raw.label?.trim() ? { label_key: raw.label_key } : {}),
+      required: Boolean(raw.required),
+      sources: (raw.sources ?? []).slice(0, 8).map(src => ({ kind: src.kind, pick: src.pick })),
+    });
+  }
+
+  const blocks: TemplateBlock[] = draft.blocks.map(({ sectionId: _sec, ...rest }) => {
+    const validSlots = (rest.slots ?? []).filter(k => seenSlotKeys.has(k));
+    const validOptional = (rest.optional_slots ?? []).filter(k => seenSlotKeys.has(k));
+    return {
+      key: rest.key,
+      type: rest.type,
+      ...(rest.type === 'chart' && rest.kind ? { kind: rest.kind } : {}),
+      ...(rest.title?.trim() ? { title: rest.title.trim() } : {}),
+      ...(!rest.title?.trim() && rest.title_key ? { title_key: rest.title_key } : {}),
+      ...(rest.type === 'chart' && rest.palette ? { palette: rest.palette } : {}),
+      ...(rest.type === 'chart' && rest.orientation ? { orientation: rest.orientation } : {}),
+      width: rest.width || 'full',
+      ...(rest.fold ? { fold: true } : {}),
+      ...(rest.columns?.length ? { columns: rest.columns } : {}),
+      ...(rest.unit ? { unit: rest.unit } : {}),
+      slots: validSlots,
+      ...(validOptional.length ? { optional_slots: validOptional } : {}),
+    };
+  });
 
   const sections: TemplateSection[] = [];
   draft.sections.forEach((sec, idx) => {
@@ -359,7 +562,7 @@ export function buildLayoutSpecFromDraft(draft: StudioDraft): CustomTemplateLayo
     blocks,
     ...(sections.length > 0 ? { sections } : {}),
     ...(cover.length > 0 ? { cover } : {}),
-    ...(draft.slots.length > 0 ? { slots: draft.slots } : {}),
+    ...(slots.length > 0 ? { slots } : {}),
   };
 }
 

@@ -351,18 +351,19 @@ func customTemplateToPageTemplate(id int64, name, category, theme, baseKey strin
 		return t, true
 	}
 	t := PageTemplate{
-		Key:          "custom:" + strconv.FormatInt(id, 10),
-		Version:      max(1, baseVersion),
-		Title:        name,
-		Category:     cmp.Or(category, TemplateCategoryAnalysis),
-		Theme:        cmp.Or(theme, "auto"),
-		LayoutPreset: cmp.Or(spec.LayoutPreset, defaultLayoutPreset(category)),
-		Entrypoints:  []string{"assistant", "manual_workflow"},
-		Slots:        slices.Clone(spec.Slots),
-		Blocks:       slices.Clone(spec.Blocks),
-		Sections:     slices.Clone(spec.Sections),
-		Cover:        slices.Clone(spec.Cover),
-		Example:      true,
+		Key:               "custom:" + strconv.FormatInt(id, 10),
+		Version:           max(1, baseVersion),
+		Title:             name,
+		Category:          cmp.Or(category, TemplateCategoryAnalysis),
+		Theme:             cmp.Or(theme, "auto"),
+		LayoutPreset:      cmp.Or(spec.LayoutPreset, defaultLayoutPreset(category)),
+		Entrypoints:       []string{"assistant", "manual_workflow"},
+		Slots:             slices.Clone(spec.Slots),
+		Blocks:            slices.Clone(spec.Blocks),
+		Sections:          slices.Clone(spec.Sections),
+		Cover:             slices.Clone(spec.Cover),
+		ObservationLayout: len(spec.Slots) == 0,
+		Example:           true,
 	}
 	for i := range t.Slots {
 		t.Slots[i].Sources = slices.Clone(t.Slots[i].Sources)

@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowDownWideNarrow,
   ArrowUp,
+  ArrowUpNarrowWide,
   Check,
   Eye,
   EyeOff,
@@ -30,10 +32,13 @@ import { describeError, usePreviewPageRevision, useRevisePageBlocks } from './ap
 import { BlockDiffCard } from './BlockDiffCard';
 import type {
   BlockEdit,
+  BlockEditSort,
   BlockWidth,
   ChartBlockData,
   ResolvedBlock,
   RevisePageBlocksInput,
+  TableBlockData,
+  TableColumn,
   VersionDiff,
 } from './types';
 
@@ -43,6 +48,7 @@ export interface CanvasBlockDraft {
   takeaway: string;
   width: BlockWidth;
   kind?: string;
+  sort?: BlockEditSort;
   hidden: boolean;
   section: string;
 }
@@ -106,6 +112,51 @@ export function compatibleChartKinds(block: ResolvedBlock): string[] {
   return [];
 }
 
+/** Returns sortable columns for plain table blocks matching server/internal/pages/block_edits.go rules. */
+export function sortableTableColumns(block: ResolvedBlock): TableColumn[] {
+  if (block.type !== 'table' || block.state !== 'ok' || !block.data) return [];
+  const data = block.data as TableBlockData;
+  if (data.figure != null || !data.columns?.length || !data.rows?.length) return [];
+  return data.columns.filter(col => Boolean(col.key));
+}
+
+/** Client-side stable row sort mirroring server EditSort.apply for instant WYSIWYG preview. */
+export function sortTableRows(
+  rows: Record<string, unknown>[],
+  sort: BlockEditSort,
+): Record<string, unknown>[] {
+  const numOf = (v: unknown): number | null => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    return null;
+  };
+  return rows
+    .map((row, idx) => ({ row, idx }))
+    .sort((left, right) => {
+      const a = left.row[sort.field];
+      const b = right.row[sort.field];
+      if (a === null || a === undefined || b === null || b === undefined) {
+        const aMissing = a === null || a === undefined ? 1 : 0;
+        const bMissing = b === null || b === undefined ? 1 : 0;
+        return aMissing !== bMissing ? aMissing - bMissing : left.idx - right.idx;
+      }
+      const x = numOf(a);
+      const y = numOf(b);
+      let diff = 0;
+      if (x !== null && y !== null) {
+        diff = x < y ? -1 : x > y ? 1 : 0;
+      } else if ((x !== null) !== (y !== null)) {
+        diff = x !== null ? -1 : 1;
+      } else {
+        const sa = String(a);
+        const sb = String(b);
+        diff = sa < sb ? -1 : sa > sb ? 1 : 0;
+      }
+      if (diff === 0) return left.idx - right.idx;
+      return sort.desc ? -diff : diff;
+    })
+    .map(entry => entry.row);
+}
+
 export function buildRevisionPayload(
   version: number,
   originalBlocks: ResolvedBlock[],
@@ -157,6 +208,15 @@ export function buildRevisionPayload(
       }
     }
 
+    if (orig.type === 'table' && orig.state === 'ok' && cur.sort?.field) {
+      const cols = sortableTableColumns(orig);
+      if (cols.some(col => col.key === cur.sort!.field)) {
+        edit.sort = { field: cur.sort.field, desc: Boolean(cur.sort.desc) };
+        dirty = true;
+        changeCount += 1;
+      }
+    }
+
     if (Boolean(cur.hidden) !== Boolean(orig.hidden)) {
       edit.hidden = cur.hidden;
       dirty = true;
@@ -193,10 +253,15 @@ export function applyDraftToBlocks(blocks: ResolvedBlock[], draft: CanvasDraftSt
     const orig = byKey.get(key);
     const cur = draft.byKey[key];
     if (!orig || !cur) continue;
-    const nextData =
-      orig.type === 'chart' && cur.kind && orig.data
-        ? { ...(orig.data as ChartBlockData), kind: cur.kind }
-        : orig.data;
+    let nextData = orig.data;
+    if (orig.type === 'chart' && cur.kind && orig.data) {
+      nextData = { ...(orig.data as ChartBlockData), kind: cur.kind };
+    } else if (orig.type === 'table' && cur.sort?.field && orig.data) {
+      const tableData = orig.data as TableBlockData;
+      if (tableData.rows?.length && sortableTableColumns(orig).some(c => c.key === cur.sort!.field)) {
+        nextData = { ...tableData, rows: sortTableRows(tableData.rows, cur.sort) };
+      }
+    }
     result.push({
       ...orig,
       title: cur.title,
@@ -226,6 +291,7 @@ export function BlockEditChrome({
 }) {
   const { t } = useTranslation('reports');
   const chartKinds = compatibleChartKinds(block);
+  const tableColumns = sortableTableColumns(block);
 
   return (
     <div
@@ -308,6 +374,56 @@ export function BlockEditChrome({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {tableColumns.length > 0 && (
+          <div
+            role="group"
+            aria-label={t('canvasEdit.sortFieldLabel')}
+            data-canvas-table-sort={block.key}
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-panel p-0.5"
+          >
+            <select
+              aria-label={t('canvasEdit.sortFieldLabel')}
+              value={draft.sort?.field ?? ''}
+              onChange={e => {
+                const field = e.target.value;
+                controller.updateBlock(block.key, {
+                  sort: field ? { field, desc: draft.sort?.desc ?? false } : undefined,
+                });
+              }}
+              className="h-6 max-w-[132px] rounded bg-transparent px-1.5 text-[11px] font-medium text-fg focus:bg-field focus:outline-none"
+            >
+              <option value="">{t('canvasEdit.sortNone')}</option>
+              {tableColumns.map(col => (
+                <option key={col.key} value={col.key}>
+                  {col.label || col.key}
+                </option>
+              ))}
+            </select>
+            {draft.sort?.field && (
+              <Tooltip content={draft.sort.desc ? t('canvasEdit.sortDesc') : t('canvasEdit.sortAsc')}>
+                <button
+                  type="button"
+                  aria-label={draft.sort.desc ? t('canvasEdit.sortDesc') : t('canvasEdit.sortAsc')}
+                  aria-pressed={draft.sort.desc}
+                  onClick={() =>
+                    controller.updateBlock(block.key, {
+                      sort: { field: draft.sort!.field, desc: !draft.sort!.desc },
+                    })
+                  }
+                  className="motion-fast inline-flex h-6 items-center gap-1 rounded bg-accent-soft px-1.5 text-[11px] font-medium text-accent-text transition-colors hover:bg-accent-soft/80"
+                >
+                  {draft.sort.desc ? (
+                    <ArrowDownWideNarrow size={12} aria-hidden />
+                  ) : (
+                    <ArrowUpNarrowWide size={12} aria-hidden />
+                  )}
+                  <span>{draft.sort.desc ? t('canvasEdit.sortDescShort') : t('canvasEdit.sortAscShort')}</span>
+                </button>
+              </Tooltip>
+            )}
           </div>
         )}
 

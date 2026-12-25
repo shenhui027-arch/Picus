@@ -21,7 +21,7 @@ import { MessageList, type ShownMessage } from './MessageList';
 import { PageAnalysis, usePageAnalysis } from './PageAnalysis';
 import { unusedSteers } from './activity';
 import { conversationKey, conversationQuery, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useAssistantCustomTemplates, useChatModels, useCompactConversation, useConversation } from './api';
-import { mergeAssistantTemplates } from './templates';
+import { mergeAssistantTemplates, resolveInitialTemplate } from './templates';
 import { collectTurnWhatIfState, resolveConvertTargetMessage, useWhatIfOverrides } from './whatIfOverrides';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
@@ -456,12 +456,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   onTemplateConsumedRef.current = onTemplateConsumed;
 
   useEffect(() => {
-    if (!initialTemplateKey || templateItems.length === 0) return;
-    if (initialTemplateKey.startsWith('custom:') && customTemplatesQuery.isPending) return;
-    const match = templateItems.find(item => item.key === initialTemplateKey);
+    const { status, match } = resolveInitialTemplate({ initialTemplateKey, templateItems, builtinPending: templatesQuery.isPending, customPending: customTemplatesQuery.isPending });
+    if (status === 'wait') return;
     if (match) setSelectedTemplate(match);
     onTemplateConsumedRef.current?.();
-  }, [initialTemplateKey, templateItems, customTemplatesQuery.isPending]);
+  }, [initialTemplateKey, templateItems, customTemplatesQuery.isPending, templatesQuery.isPending]);
 
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
   async function reply(text: string | null, answer?: Answering, uiAction = false) {

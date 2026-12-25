@@ -325,7 +325,7 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	doc := Document{Header: t.defaultHeader(), Theme: t.Theme, LayoutPreset: t.LayoutPreset}
 	var dropped []string
 	if t.ObservationLayout {
-		doc.Blocks, dropped = artifactBlocks(t, Draft{Bindings: resolved}, resolved, r, &doc.Header)
+		doc.Blocks, dropped = artifactBlocks(t, workflowObservationDraft(t, resolved, sources), resolved, r, &doc.Header)
 	} else {
 		for _, tb := range layout.Blocks {
 			if tb.Type == "callout" {
