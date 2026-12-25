@@ -344,5 +344,151 @@
     "heldReceivers": "Shadow alerts would also go to {{receivers}}, so this rule's alerts are held back. Route shadow alerts to picus alone (see \"Notification modes and Alertmanager routing\" in the deployment guide) or let Picus manage the Alertmanager configuration; delivery resumes within a minute.",
     "heldOther": "This rule's alerts are held back: {{reason}}. Delivery resumes within a minute once this is resolved.",
     "receiverSeparator": ", "
+  },
+  "aiCopilot": {
+    "open": "AI alert copilot",
+    "title": "AI alert copilot",
+    "subtitle": "Describe what you want to monitor in natural language. Picus grounds on live Prometheus metrics and backtests over history without auto-saving.",
+    "promptLabel": "Alert requirement",
+    "promptPlaceholder": "e.g., DB connection wait count rising faster than yesterday over 2h, observe in shadow mode first",
+    "quickPrompts": "Quick prompts",
+    "chips": {
+      "growth": "DB connection wait count rising faster than yesterday over 2h, observe in shadow mode first",
+      "latency": "Core service P99 latency spiking abnormally, use dynamic baseline alerting",
+      "disk": "Disk usage predicted to fill up within 24 hours"
+    },
+    "modeLabel": "Rule type",
+    "mode": {
+      "auto": "Auto",
+      "anomaly": "Anomaly (growth / baseline)",
+      "custom": "PromQL rule"
+    },
+    "windowLabel": "Backtest window",
+    "generate": "Draft & backtest",
+    "generating": "Discovering metrics & backtesting…",
+    "discoveredMetrics": "Discovered live Prometheus metrics",
+    "explanation": "Explanation",
+    "recommendation": "Rollout advice",
+    "recommendedShadow": "Recommended: observe in shadow mode first",
+    "draftPreview": "Rule draft (inline editable)",
+    "invalidJson": "Rule JSON is invalid; fix syntax before backtesting or saving",
+    "rerunBacktest": "Re-run backtest",
+    "backtesting": "Backtesting…",
+    "humanConfirmHint": "Safety guardrail: AI drafts never auto-save. Review the backtest and confirm saving or submit a config proposal.",
+    "saveShadow": "Save in shadow mode (recommended)",
+    "saveActive": "Save as active",
+    "openInEditor": "Open in rule editor",
+    "submitProposal": "Submit config proposal",
+    "saving": "Saving…",
+    "submitting": "Submitting proposal…",
+    "savedAnomaly": "Saved anomaly rule \"{{name}}\" ({{mode}})",
+    "modeText": {
+      "shadow": "shadow mode",
+      "active": "active mode"
+    },
+    "proposalSubmitted": "Submitted pending proposal #{{id}}",
+    "kindBadge": {
+      "anomaly": "Anomaly rule",
+      "custom": "Custom PromQL"
+    },
+    "issuesTitle": "Validation issues",
+    "modelUnavailable": "No default chat LLM is configured. Configure one in Settings → Models first."
+  },
+  "backtest": {
+    "title": "Prometheus historical backtest",
+    "valid": "Valid",
+    "invalid": "Invalid",
+    "promUnavailable": "Prometheus is unavailable: historical samples could not be fetched; only syntax and schema checks ran (no synthetic data).",
+    "window": "Window",
+    "firingCount": "Expected firings",
+    "firingTimes": "{{count}}",
+    "seriesCount": "Series",
+    "cardinalityRisk": "Cardinality risk",
+    "noiseGrade": "Noise grade",
+    "risk": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "unknown": "Unknown"
+    },
+    "generatedPromql": "Generated alert PromQL",
+    "recordingRules": "Recording rules ({{count}})",
+    "windowsTitle": "Historical firing windows ({{count}})",
+    "windowsEmpty": "No alerts would have fired in the last {{window}}",
+    "colStart": "Start",
+    "colDuration": "Duration",
+    "colPeak": "Peak",
+    "colLabels": "Labels",
+    "seconds": "{{value}}s"
+  },
+  "noiseDiagnose": {
+    "open": "AI noise triage",
+    "title": "AI alert noise triage",
+    "subtitle": "Ranks flapping and noisy rules over the last 7/30 days with one-click backtestable tuning patches.",
+    "run": "Re-run diagnosis",
+    "running": "Diagnosing alert noise…",
+    "llmEnriched": "LLM-enriched",
+    "deterministic": "Deterministic",
+    "emptyTitle": "No noisy or flapping rules detected",
+    "score": "Noise score {{score}}",
+    "firings7d": "7d firings",
+    "firings30d": "30d firings",
+    "avgMinutes": "Avg duration",
+    "falseAlarm": "False alarm ratio",
+    "recommendations": "Tuning recommendations",
+    "backtestAction": "Backtest suggestion",
+    "proposeAction": "Submit tuning proposal",
+    "proposedToast": "Submitted tuning proposal #{{id}} for \"{{name}}\"",
+    "action": {
+      "increase_for": "Increase for",
+      "switch_to_anomaly": "Switch to anomaly",
+      "add_volume_guard": "Volume guard",
+      "raise_floor": "Raise floor",
+      "shadow_mode": "Shadow mode"
+    }
+  },
+  "proposals": {
+    "open": "Pending proposals",
+    "title": "Config proposals inbox",
+    "subtitle": "Candidate configuration changes filed by MCP agents or AI copilots. Human review is required before anything takes effect, and every decision is audited.",
+    "filterPending": "Pending",
+    "filterAll": "All",
+    "emptyPending": "No pending config proposals",
+    "emptyAll": "No config proposals yet",
+    "refresh": "Refresh",
+    "domain": {
+      "alert_rule": "Alert rule",
+      "anomaly_rule": "Anomaly rule",
+      "alert_policy": "Alert policy",
+      "silence": "Silence",
+      "redaction": "Redaction"
+    },
+    "source": {
+      "mcp": "MCP Agent",
+      "copilot": "AI Copilot"
+    },
+    "status": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "applied": "Applied",
+      "rejected": "Rejected",
+      "failed": "Apply failed"
+    },
+    "proposer": "Proposed by {{who}}",
+    "reviewer": "Reviewed by {{who}}",
+    "entryKey": "Target entry",
+    "showDetails": "Inspect payload & validation/backtest",
+    "hideDetails": "Hide details",
+    "payloadLabel": "Candidate payload",
+    "validationLabel": "Validation",
+    "backtestLabel": "Backtest",
+    "reviewNotePlaceholder": "Optional review note…",
+    "approve": "Approve & apply",
+    "reject": "Reject",
+    "adminRequiredForRedaction": "Only admins can review redaction proposals",
+    "approvedToast": "Proposal #{{id}} approved and applied",
+    "failedToast": "Proposal #{{id}} failed to apply",
+    "rejectedToast": "Proposal #{{id}} rejected",
+    "applyError": "Apply error"
   }
 }

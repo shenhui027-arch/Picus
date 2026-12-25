@@ -8,7 +8,8 @@ vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createIn
 
 const { UnbindList } = await import('./SourceDrawer');
 const { LogStoreFields, LogStoreProbeCard } = await import('./LogStoreFields');
-const { ecsDefaultFields } = await import('./api');
+const { SourceInspectCard } = await import('./SourceInspectCard');
+const { ecsDefaultFields, mergeInferredFields } = await import('./api');
 
 it('lists each source a Grafana change unbinds with where it falls back to', async () => {
   const i18n = createInstance();
@@ -82,4 +83,81 @@ it('renders ES/OpenSearch log store fields and per-index read-only probe results
   expect(probeHtml).toContain('logs-sec-*');
   expect(probeHtml).toContain(datasources.probe.indexStatus.ok);
   expect(probeHtml).toContain(datasources.probe.indexStatus.forbidden);
+});
+
+it('merges inferred ES fields without blanking undetected keys and renders inspect cards across components', async () => {
+  const merged = mergeInferredFields(ecsDefaultFields, {
+    timestamp: 'ts',
+    service: 'app.name',
+    level: 'severity',
+    trace_id: '',
+    message: 'msg',
+    host: 'node.name',
+    environment: 'deploy_env',
+  });
+  expect(merged).toEqual({
+    timestamp: 'ts',
+    service: 'app.name',
+    level: 'severity',
+    trace_id: ecsDefaultFields.trace_id,
+    message: 'msg',
+    host: 'node.name',
+    environment: 'deploy_env',
+  });
+
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { datasources } } });
+
+  const esHtml = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <SourceInspectCard
+        result={{
+          kind: 'elasticsearch',
+          status: 'ok',
+          version: '8.19.0',
+          summary: 'Sampled 5 docs and inferred 7 ECS fields',
+          sampled_count: 5,
+          fields: {
+            timestamp: '@timestamp',
+            service: 'app.name',
+            level: 'log.level',
+            trace_id: 'trace.id',
+            message: 'msg',
+            host: 'host.name',
+            environment: 'env',
+          },
+          confidence: { timestamp: 'high', service: 'high', level: 'medium' },
+          detected_services: ['checkout', 'payment'],
+          preview_rows: [{ '@timestamp': '2026-12-25T15:00:00Z', 'app.name': 'checkout', msg: 'timeout' }],
+        }}
+        onApplyFields={() => {}}
+      />
+    </I18nextProvider>,
+  );
+  expect(esHtml).toContain(datasources.inspect.applyFields);
+  expect(esHtml).toContain('app.name');
+  expect(esHtml).toContain('checkout');
+  expect(esHtml).toContain(datasources.inspect.confidence.high);
+
+  const promHtml = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <SourceInspectCard
+        result={{
+          kind: 'prometheus',
+          status: 'ok',
+          version: '2.55.0',
+          summary: 'Prometheus readable: 120 metrics, 4 services',
+          capabilities: { node_exporter: true, spanmetrics: true, cadvisor: false },
+          detected_services: ['api-gateway', 'orders'],
+          detected_metrics: ['node_cpu_seconds_total', 'traces_spanmetrics_calls_total'],
+          recommendations: ['Enable spanmetrics anomaly rules'],
+        }}
+      />
+    </I18nextProvider>,
+  );
+  expect(promHtml).toContain('v2.55.0');
+  expect(promHtml).toContain('node_cpu_seconds_total');
+  expect(promHtml).toContain('api-gateway');
+  expect(promHtml).toContain('Enable spanmetrics anomaly rules');
+  expect(promHtml).not.toContain(datasources.inspect.applyFields);
 });

@@ -273,7 +273,10 @@
     "change_run_step": "技能執行步驟變化",
     "investigation_steer": "向調查傳送線索",
     "assistant_steer": "向對話傳送補充",
-    "telemetry_capabilities_refresh": "重新整理可觀測能力"
+    "telemetry_capabilities_refresh": "重新整理可觀測能力",
+    "config_proposal_create": "提交配置提案",
+    "config_proposal_approve": "批准配置提案",
+    "config_proposal_reject": "駁回配置提案"
   },
   "errors": {
     "invalid_time": "時間範圍不合法"
@@ -302,7 +305,8 @@
     "llm_provider": "模型提供方",
     "llm_model": "模型",
     "skill": "技能",
-    "skills": "技能"
+    "skills": "技能",
+    "config_proposal": "配置提案"
   },
   "summary": {
     "title": "操作分佈與趨勢",

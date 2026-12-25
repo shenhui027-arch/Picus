@@ -273,7 +273,10 @@
     "change_run_step": "Skill-run step changed",
     "investigation_steer": "Sent clue to investigation",
     "assistant_steer": "Sent steering note",
-    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities"
+    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities",
+    "config_proposal_create": "Create config proposal",
+    "config_proposal_approve": "Approve config proposal",
+    "config_proposal_reject": "Reject config proposal"
   },
   "errors": {
     "invalid_time": "Invalid time range"
@@ -302,7 +305,8 @@
     "llm_provider": "Model provider",
     "llm_model": "Model",
     "skill": "Skill",
-    "skills": "Skill"
+    "skills": "Skill",
+    "config_proposal": "Config proposal"
   },
   "summary": {
     "title": "Activity & distribution",

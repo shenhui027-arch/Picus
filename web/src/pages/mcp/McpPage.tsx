@@ -1,9 +1,11 @@
-import { Blocks, Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Blocks, Inbox, Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { useMe, useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Page, PageHeader, Panel, PinnedPage, SearchBox, SkeletonRows, StaleStrip, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept } from '../../ui';
+import { ConfigProposalsDrawer } from '../alertrules/ConfigProposalsDrawer';
+import { useConfigProposals } from '../alertrules/copilotApi';
 import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
 import { McpStatsPanel } from './McpStatsPanel';
@@ -80,7 +82,10 @@ export function McpPage() {
   const [editing, setEditing] = useState<{ server?: McpServer; key: number } | null>(null);
   const [removing, setRemoving] = useState<McpServer | null>(null);
   const [endpoint, setEndpoint] = useState<{ key: number; open: boolean } | null>(null);
+  const [proposalsOpen, setProposalsOpen] = useState(false);
   const [testError, setTestError] = useState<{ id: number; message: string; updatedAt: string; checkedAt: string | null } | null>(null);
+  const pendingProposals = useConfigProposals('pending', admin);
+  const pendingCount = pendingProposals.data?.pending_count ?? 0;
 
   const items = useMemo(() => servers.data?.items ?? [], [servers.data]);
   const stats = useToolStats(useMemo(() => items.map(server => server.id), [items]));
@@ -131,6 +136,11 @@ export function McpPage() {
             title={<span className="inline-flex items-center gap-1">{t('title')}<InfoTip>{t('about')}</InfoTip></span>}
             actions={(
               <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={() => setProposalsOpen(true)}>
+                  <Inbox size={14} aria-hidden />
+                  <span>{t('proposalsInbox')}</span>
+                  {pendingCount > 0 && <Badge tone="warn" className="tabular-nums">{pendingCount}</Badge>}
+                </Button>
                 <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
                 {!emptyList && (
                   <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
@@ -217,6 +227,7 @@ export function McpPage() {
         />
       )}
       {endpoint && <EndpointDialog key={endpoint.key} open={endpoint.open} onDone={() => setEndpoint({ ...endpoint, open: false })} />}
+      <ConfigProposalsDrawer open={proposalsOpen} onClose={() => setProposalsOpen(false)} />
     </PinnedPage>
   );
 }

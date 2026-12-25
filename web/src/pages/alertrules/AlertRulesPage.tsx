@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Copy, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, Copy, Inbox, LineChart, Lock, MoreHorizontal, Pencil, Plus, Power, Search, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { errorText } from '../../lib/api';
 import { useCatalogRestore } from '../../lib/catalog';
-import { useIsAdmin } from '../../lib/session';
+import { useCanOperate, useIsAdmin } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
 import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterSelect, IconButton, Input, PageHeader,
@@ -13,7 +13,11 @@ import {
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
+import { AlertAiDraftDrawer } from './AlertAiDraftDrawer';
 import { anomalyRulesDir, deletable, isAnomaly, isUnsaved, localizeAnomalyRule, matchesRuleSearch, ruleMetricsHref, rulesDir, useAlertRules, useRulesRefresh, useToggleRule, type Rule, type RuleInput, type RuleSource } from './api';
+import { ConfigProposalsDrawer } from './ConfigProposalsDrawer';
+import { useConfigProposals } from './copilotApi';
+import { NoiseDiagnoseDrawer } from './NoiseDiagnoseDrawer';
 import { AnomalyCategoryBadge, AnomalyFormBadge, DeliveryBar, EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { ShadowBadge } from './AnomalyNoiseCard';
@@ -70,6 +74,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const refresh = useRulesRefresh();
   const remove = useCatalogRestore(rulesDir);
   const isAdmin = useIsAdmin();
+  const canOperate = useCanOperate();
   const canEdit = useCanEditCatalog(rulesDir);
   const canEditAnomaly = useCanEditCatalog(anomalyRulesDir);
   const [params, setParams] = useSearchParams();
@@ -81,7 +86,21 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const [editing, setEditing] = useState<{ target: EditorTarget; key: number; open: boolean } | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
   const [apmDrawerOpen, setApmDrawerOpen] = useState(false);
+  const [aiDraftOpen, setAiDraftOpen] = useState(false);
+  const [noiseDiagnoseOpen, setNoiseDiagnoseOpen] = useState(false);
+  const [proposalsOpen, setProposalsOpen] = useState(() => params.get('proposals') === '1');
   const [apmService, setApmService] = useState<string | null>(null);
+  const pendingProposals = useConfigProposals('pending', true);
+  const pendingCount = pendingProposals.data?.pending_count ?? 0;
+
+  useEffect(() => {
+    if (params.get('proposals') === '1') {
+      setProposalsOpen(true);
+      const next = new URLSearchParams(params);
+      next.delete('proposals');
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
   const apmServicesQuery = useQuery({
     queryKey: ['telemetry', 'trace-services', 'apm-templates'],
     queryFn: () => {
@@ -170,18 +189,45 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   const create = () => edit({ mode: 'create' });
   const severities = data?.severities ?? [];
 
-  const actionNode = readonlyReason ? (
-    <Tooltip content={readonlyReason}>
-      <span tabIndex={0} className="inline-flex rounded">
-        <Badge><span className="inline-flex items-center gap-1"><Lock size={11} aria-hidden />{t('readonly.label')}</span></Badge>
-      </span>
-    </Tooltip>
-  ) : canWrite ? (
+  const proposalsButton = (
+    <Button variant="secondary" onClick={() => setProposalsOpen(true)}>
+      <Inbox size={14} aria-hidden />
+      <span>{t('proposals.open')}</span>
+      {pendingCount > 0 && (
+        <Badge tone="warn" className="tabular-nums">{pendingCount}</Badge>
+      )}
+    </Button>
+  );
+
+  const actionNode = (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" onClick={() => setApmDrawerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
-      <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
+      {proposalsButton}
+      {canOperate && (
+        <>
+          <Button variant="secondary" onClick={() => setNoiseDiagnoseOpen(true)}>
+            <Activity size={14} aria-hidden />
+            {t('noiseDiagnose.open')}
+          </Button>
+          <Button variant="secondary" onClick={() => setAiDraftOpen(true)}>
+            <Wand2 size={14} aria-hidden />
+            {t('aiCopilot.open')}
+          </Button>
+        </>
+      )}
+      {readonlyReason ? (
+        <Tooltip content={readonlyReason}>
+          <span tabIndex={0} className="inline-flex rounded">
+            <Badge><span className="inline-flex items-center gap-1"><Lock size={11} aria-hidden />{t('readonly.label')}</span></Badge>
+          </span>
+        </Tooltip>
+      ) : canWrite ? (
+        <>
+          <Button variant="secondary" onClick={() => setApmDrawerOpen(true)}><Sparkles size={14} aria-hidden />{t('apmTemplates.open')}</Button>
+          <Button variant="primary" onClick={create}><Plus size={15} aria-hidden />{t('create')}</Button>
+        </>
+      ) : null}
     </div>
-  ) : undefined;
+  );
 
   const showDelivery = Boolean(data && (data.delivery.mode === 'ruler' || data.delivery.mode === 'file' || data.delivery.mode === 'unknown'));
   const deliveryAndBanner = (
@@ -394,6 +440,23 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
           </div>
         }
         onSelectTemplate={seed => edit({ mode: 'create', seed })}
+      />
+      <AlertAiDraftDrawer
+        open={aiDraftOpen}
+        canSaveAnomaly={canToggleAnomaly}
+        canEditCustom={canWrite}
+        onClose={() => setAiDraftOpen(false)}
+        onOpenCustomEditor={seed => edit({ mode: 'create', seed })}
+        onProposalCreated={() => setProposalsOpen(true)}
+      />
+      <NoiseDiagnoseDrawer
+        open={noiseDiagnoseOpen}
+        onClose={() => setNoiseDiagnoseOpen(false)}
+        onProposalCreated={() => setProposalsOpen(true)}
+      />
+      <ConfigProposalsDrawer
+        open={proposalsOpen}
+        onClose={() => setProposalsOpen(false)}
       />
     </>
   );

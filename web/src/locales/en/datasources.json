@@ -200,5 +200,55 @@
     "done_other": "{{count}} data sources unbound",
     "rebind": "Rebind {{name}}",
     "dismiss": "Dismiss"
+  },
+  "inspect": {
+    "run": "Auto-inspect",
+    "running": "Inspecting…",
+    "title": "Read-only inspection",
+    "version": "v{{version}}",
+    "sampled": "Sampled {{count}}",
+    "status": {
+      "ok": "Inspected",
+      "empty": "No samples",
+      "forbidden": "Forbidden",
+      "unreachable": "Unreachable"
+    },
+    "applyFields": "Fill inferred 7 ECS mappings",
+    "fieldsApplied": "Filled inferred 7 field mappings — review and save",
+    "inferredFields": "Inferred field mappings",
+    "confidence": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "services": "Detected services ({{count}})",
+    "labels": "Detected labels / fields ({{count}})",
+    "metrics": "Detected metrics ({{count}})",
+    "receivers": "Detected receivers ({{count}})",
+    "capabilities": "Capabilities",
+    "recommendations": "Recommendations",
+    "preview": "Sample preview ({{count}})",
+    "capNames": {
+      "read_only_search": "Read-only search",
+      "labels_api": "Labels API",
+      "query_range": "Query Range",
+      "json_logs": "JSON logs",
+      "logfmt_logs": "logfmt logs",
+      "v2_search": "Tempo v2 Search",
+      "traceql": "TraceQL",
+      "service_tags": "Service tags",
+      "buildinfo": "Build Info",
+      "mimir_ruler": "Mimir Ruler",
+      "node_exporter": "node_exporter",
+      "cadvisor": "cAdvisor",
+      "spanmetrics": "spanmetrics",
+      "kube_state_metrics": "kube-state-metrics",
+      "status_api": "Status API",
+      "picus_webhook": "Picus Webhook",
+      "catalog_api": "Datasource catalog",
+      "has_prometheus": "Has Prometheus",
+      "has_loki": "Has Loki",
+      "has_tempo": "Has Tempo"
+    }
   }
 }

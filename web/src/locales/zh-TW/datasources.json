@@ -199,5 +199,55 @@
     "done_other": "{{count}} 個資料源已解綁",
     "rebind": "重新綁定 {{name}}",
     "dismiss": "知道了"
+  },
+  "inspect": {
+    "run": "自動探測 / 推斷",
+    "running": "正在探測…",
+    "title": "只讀自動探測結果",
+    "version": "版本 {{version}}",
+    "sampled": "已取樣 {{count}} 條",
+    "status": {
+      "ok": "探測完成",
+      "empty": "暫無樣本",
+      "forbidden": "權限不足",
+      "unreachable": "無法連線"
+    },
+    "applyFields": "一鍵填充推斷的 7 項 ECS 對映",
+    "fieldsApplied": "已填充推斷的 7 項欄位對映，請核對後儲存",
+    "inferredFields": "推斷的欄位對映",
+    "confidence": {
+      "high": "高置信",
+      "medium": "中置信",
+      "low": "低置信"
+    },
+    "services": "發現服務 ({{count}})",
+    "labels": "發現標籤 / 欄位 ({{count}})",
+    "metrics": "發現指標樣例 ({{count}})",
+    "receivers": "發現接收器 ({{count}})",
+    "capabilities": "能力探測",
+    "recommendations": "配置建議",
+    "preview": "樣本預覽（{{count}} 條）",
+    "capNames": {
+      "read_only_search": "只讀檢索",
+      "labels_api": "Labels API",
+      "query_range": "Query Range",
+      "json_logs": "JSON 日誌",
+      "logfmt_logs": "logfmt 日誌",
+      "v2_search": "Tempo v2 Search",
+      "traceql": "TraceQL",
+      "service_tags": "服務標籤",
+      "buildinfo": "Build Info",
+      "mimir_ruler": "Mimir Ruler",
+      "node_exporter": "node_exporter",
+      "cadvisor": "cAdvisor",
+      "spanmetrics": "spanmetrics",
+      "kube_state_metrics": "kube-state-metrics",
+      "status_api": "Status API",
+      "picus_webhook": "Picus Webhook",
+      "catalog_api": "資料來源目錄",
+      "has_prometheus": "含 Prometheus",
+      "has_loki": "含 Loki",
+      "has_tempo": "含 Tempo"
+    }
   }
 }

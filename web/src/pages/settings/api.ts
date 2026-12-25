@@ -216,6 +216,48 @@ export interface TestSourceResult extends Omit<ComponentStatus, 'status'> {
   indices_errors?: Record<string, string>;
 }
 
+export type InspectStatus = 'ok' | 'empty' | 'forbidden' | 'unreachable';
+export type FieldConfidence = 'high' | 'medium' | 'low';
+
+export interface InspectSourceResult {
+  kind: SourceKind | string;
+  status: InspectStatus | string;
+  version?: string;
+  summary: string;
+  fields?: Partial<LogFieldMapping> | null;
+  confidence?: Record<string, FieldConfidence | string>;
+  sampled_count?: number;
+  detected_services?: string[];
+  detected_labels?: string[];
+  detected_metrics?: string[];
+  detected_receivers?: string[];
+  capabilities?: Record<string, boolean>;
+  recommendations?: string[];
+  preview_rows?: Record<string, unknown>[];
+}
+
+/** Merges inferred ES/OpenSearch log fields over current/ECS defaults without blanking undetected keys. */
+export function mergeInferredFields(
+  current: LogFieldMapping | undefined,
+  inferred: Partial<LogFieldMapping> | null | undefined,
+): LogFieldMapping {
+  const base: LogFieldMapping = { ...ecsDefaultFields, ...(current ?? {}) };
+  if (!inferred) return base;
+  const pick = (key: keyof LogFieldMapping) => {
+    const val = inferred[key]?.trim();
+    return val ? val : base[key];
+  };
+  return {
+    timestamp: pick('timestamp'),
+    service: pick('service'),
+    level: pick('level'),
+    trace_id: pick('trace_id'),
+    message: pick('message'),
+    host: pick('host'),
+    environment: pick('environment'),
+  };
+}
+
 /** Only these can be reached through Grafana. */
 export const viaGrafanaKinds: SourceKind[] = ['prometheus', 'loki', 'tempo'];
 
@@ -282,6 +324,13 @@ export const usePreviewReset = () => useMutation({ mutationFn: previewReset });
 /** Tries a draft without saving it. */
 export const useTestSource = () =>
   useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<TestSourceResult>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
+
+/** Strictly read-only inspection across all external datasources (and ES/OpenSearch ECS field inference). */
+export const useInspectSource = () =>
+  useMutation({
+    mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) =>
+      api<InspectSourceResult>(`/datasources/${kind}/inspect`, { method: 'POST', body: draft }),
+  });
 
 // ---- Metric capabilities -------------------------------------------------------------------
 
