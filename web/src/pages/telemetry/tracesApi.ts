@@ -1,6 +1,6 @@
 import { api } from '../../lib/api';
 import { queryString, type TimeRange } from './common';
-import type { LogLine } from './logsApi';
+import type { LogCoverage, LogCoverageStatus, LogLine } from './logsApi';
 
 export interface TraceSummary {
   trace_id: string;
@@ -78,6 +78,9 @@ export interface TraceLogsResult {
   items: LogLine[];
   total: number;
   source: string;
+  source_kind?: string;
+  engine?: string;
+  environment?: string;
   window: [number, number];
   trace_id: string;
   service?: string;
@@ -85,6 +88,8 @@ export interface TraceLogsResult {
   instrumentation?: string[];
   partial: boolean;
   truncated: boolean;
+  status?: LogCoverageStatus;
+  coverage?: LogCoverage;
 }
 
 export interface TraceCompareItem {

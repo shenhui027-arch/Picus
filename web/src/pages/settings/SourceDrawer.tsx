@@ -8,8 +8,9 @@ import {
   Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
 } from '../../ui';
 import {
-  authTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
+  authTypes, isLogStoreKind, logStoreAuthTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
 } from './api';
+import { LogStoreFields, LogStoreProbeCard } from './LogStoreFields';
 import { FormError, probeText, useOpenCount } from './parts';
 
 /** Editing one data source in a side drawer; `source` null closes it. */
@@ -106,6 +107,11 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.grafana_not_configured': 'grafana_uid',
   'datasources.grafana_auth': 'grafana_uid',
   'datasources.grafana_unreachable': 'grafana_uid',
+  'datasources.invalid_environment': 'environment',
+  'datasources.invalid_index': 'indices',
+  'datasources.indices_required': 'indices',
+  'datasources.too_many_indices': 'indices',
+  'datasources.invalid_field': 'fields',
 };
 
 function SourceForm({ source, rebind, onDone, onUnbound }: {
@@ -196,10 +202,14 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
           : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} />}
         <div className="min-h-5" role="status">
           {test.data && (
-            <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
-              {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
-              <span className="break-words">{probeText(t, test.data)}</span>
-            </p>
+            isLogStoreKind(source.kind) ? (
+              <LogStoreProbeCard key={test.submittedAt} result={test.data} />
+            ) : (
+              <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
+                {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
+                <span className="break-words">{probeText(t, test.data)}</span>
+              </p>
+            )
           )}
         </div>
         <FormError message={errorField ? undefined : error?.message} />
@@ -296,6 +306,8 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
   source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined;
 }) {
   const { t } = useTranslation('datasources');
+  const logStore = isLogStoreKind(source.kind);
+  const availableAuthTypes = logStore ? logStoreAuthTypes : authTypes;
   return (
     <div className="ui-reveal flex flex-col gap-4">
         <Field label={t('form.url')} error={fieldError('url')}>
@@ -313,7 +325,7 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
           {control => (
             <Select value={draft.auth_type} onValueChange={value => change({ auth_type: value as AuthType, secret: '' })}>
               <SelectTrigger {...control}><SelectValue /></SelectTrigger>
-              <SelectContent>{authTypes.map(type => <SelectItem key={type} value={type}>{t(`auth.${type}`)}</SelectItem>)}</SelectContent>
+              <SelectContent>{availableAuthTypes.map(type => <SelectItem key={type} value={type}>{t(`auth.${type}`)}</SelectItem>)}</SelectContent>
             </Select>
           )}
         </Field>
@@ -324,7 +336,11 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
                 {control => <Input {...control} value={draft.username} onChange={e => change({ username: e.target.value })} autoComplete="off" spellCheck={false} />}
               </Field>
             )}
-            <Field label={draft.auth_type === 'basic' ? t('form.password') : t('form.token')} error={fieldError('secret')}>
+            <Field
+              label={draft.auth_type === 'basic' ? t('form.password') : draft.auth_type === 'api_key' ? t('form.apiKey') : t('form.token')}
+              hint={draft.auth_type === 'api_key' ? t('form.apiKeyHint') : undefined}
+              error={fieldError('secret')}
+            >
               {control => (
                 <Input
                   {...control} type="password" autoComplete="new-password" value={draft.secret} onChange={e => change({ secret: e.target.value })}
@@ -333,6 +349,9 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
               )}
             </Field>
           </div>
+        )}
+        {logStore && draft.url.trim() !== '' && (
+          <LogStoreFields draft={draft} change={change} fieldError={fieldError} />
         )}
     </div>
   );
@@ -353,4 +372,25 @@ function wellFormed(address: string): boolean {
 }
 
 const unset: Draft = { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: '' };
-const trimmed = (draft: Draft): Draft => ({ ...draft, url: draft.url.trim(), public_url: draft.public_url.trim(), username: draft.username.trim() });
+const trimmed = (draft: Draft): Draft => ({
+  ...draft,
+  url: draft.url.trim(),
+  public_url: draft.public_url.trim(),
+  username: draft.username.trim(),
+  ...(draft.engine !== undefined ? { engine: draft.engine.trim() } : {}),
+  ...(draft.environment !== undefined ? { environment: draft.environment.trim() } : {}),
+  ...(draft.indices !== undefined ? { indices: draft.indices.map(item => item.trim()).filter(Boolean) } : {}),
+  ...(draft.fields !== undefined
+    ? {
+        fields: {
+          timestamp: draft.fields.timestamp.trim(),
+          service: draft.fields.service.trim(),
+          level: draft.fields.level.trim(),
+          trace_id: draft.fields.trace_id.trim(),
+          message: draft.fields.message.trim(),
+          host: draft.fields.host.trim(),
+          environment: draft.fields.environment.trim(),
+        },
+      }
+    : {}),
+});

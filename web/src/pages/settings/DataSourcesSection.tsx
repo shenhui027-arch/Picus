@@ -7,7 +7,7 @@ import { useComponents, useTimezone, type ComponentStatus } from '../../lib/sess
 import {
   Badge, Button, EmptyState, IconButton, Panel, SkeletonRows, Spinner, StatusPill, Table, TableScroll, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
 } from '../../ui';
-import { savedDraft, useSources, useTestSource, type Source, type SourceKind, type UnboundSource } from './api';
+import { isLogStoreKind, savedDraft, useSources, useTestSource, type Source, type SourceKind, type UnboundSource } from './api';
 import { CapabilitiesPanel } from './CapabilitiesPanel';
 import { SourceDrawer } from './SourceDrawer';
 import { probeText } from './parts';
@@ -108,9 +108,17 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
     test.mutate({ kind: source.kind, ...savedDraft(source) }, {
       onSuccess: result => {
         setOutcome(result.status === 'ok' ? 'ok' : 'bad');
+        const desc = isLogStoreKind(source.kind) && result.code
+          ? t(`probe.code.${result.code}`, {
+              value: result.value ?? 0,
+              accessible: result.indices_accessible?.length ?? 0,
+              total: result.indices_checked?.length ?? 0,
+              defaultValue: result.detail,
+            })
+          : probeText(t, result);
         toast(result.status === 'ok'
-          ? { title: t('test.ok', { name: source.name }), description: probeText(t, result), tone: 'ok' }
-          : { title: t('test.failed', { name: source.name }), description: probeText(t, result), tone: 'bad' });
+          ? { title: t('test.ok', { name: source.name }), description: desc, tone: 'ok' }
+          : { title: t('test.failed', { name: source.name }), description: desc, tone: 'bad' });
         void client.invalidateQueries({ queryKey: ['system-components'] });
       },
       onError: error => { setOutcome('bad'); toast({ title: t('test.failed', { name: source.name }), description: error.message, tone: 'bad' }); },
@@ -136,13 +144,29 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
             </Tooltip>
           )}
         </div>
-        <span className="text-xs text-dim">{t(`home:components.role.${source.name}`, { defaultValue: '' })}</span>
+        <span className="text-xs text-dim">
+          {t(`home:components.role.${source.name}`, {
+            defaultValue: isLogStoreKind(source.kind) ? t(`roles.${source.kind}`) : '',
+          })}
+        </span>
       </Td>
       <Td className="max-w-0">
         {source.grafana_uid
           ? <span className="flex min-w-0 items-center gap-1.5"><Badge tone="accent">Grafana</Badge><Tooltip content={source.grafana_name}><span tabIndex={0} className="truncate rounded-sm">{source.grafana_name}</span></Tooltip></span>
           : source.url
-            ? <Tooltip content={source.url}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-code-fg">{source.url}</span></Tooltip>
+            ? (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Tooltip content={source.url}><span tabIndex={0} className="block truncate rounded-sm font-mono text-xs text-code-fg">{source.url}</span></Tooltip>
+                  {isLogStoreKind(source.kind) && (source.environment || (source.indices?.length ?? 0) > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
+                      {source.environment && <Badge tone="neutral">{source.environment}</Badge>}
+                      {(source.indices?.length ?? 0) > 0 && (
+                        <span className="tabular-nums">{t('indicesCount', { count: source.indices!.length })}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
             : <span className="text-dim">—</span>}
       </Td>
       <Td className="text-muted"><span className="mr-1 text-xs text-dim sm:hidden">{t('columns.auth')}</span>{source.grafana_uid ? '—' : t(`auth.${source.auth_type}`)}</Td>

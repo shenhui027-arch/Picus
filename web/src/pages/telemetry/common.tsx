@@ -25,6 +25,9 @@ const unconfiguredCodes = new Set([
   'telemetry.loki_not_configured',
   'telemetry.tempo_not_configured',
   'telemetry.prometheus_url_invalid',
+  'telemetry.elasticsearch_not_configured',
+  'telemetry.opensearch_not_configured',
+  'telemetry.log_source_not_configured',
 ]);
 
 /** Failure state for a telemetry query: adds a direct settings link for admins when a data source is unconfigured. */
@@ -398,11 +401,25 @@ export interface TraceMetricNames {
   duration_unit?: 'ms' | 's';
 }
 
+export type LogSourceKind = 'loki' | 'elasticsearch' | 'opensearch';
+
+export interface TelemetryLogSource {
+  kind: LogSourceKind;
+  name: string;
+  label?: string;
+  engine: string;
+  environment?: string;
+  indices?: string[];
+  fields?: Record<string, string>;
+}
+
 export interface TelemetryConfig {
   trace_metrics?: TraceMetricNames | null;
   grafana_url: string;
   profiling?: '' | 'pyroscope' | 'parca';
   loki_service_label?: string;
+  log_sources?: TelemetryLogSource[];
+  default_log_source?: LogSourceKind | '';
   /** null for a source the configured Grafana cannot show. */
   explore: Record<GrafanaSource, ExploreRef | null>;
 }

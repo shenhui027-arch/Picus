@@ -20,8 +20,14 @@
   "auth": {
     "none": "無",
     "basic": "Basic",
-    "bearer": "Bearer 權杖"
+    "bearer": "Bearer 權杖",
+    "api_key": "API Key"
   },
+  "roles": {
+    "elasticsearch": "只讀日誌證據源（7.17 / 8.19）",
+    "opensearch": "只讀日誌證據源（2.19）"
+  },
+  "indicesCount_other": "{{count}} 個允許索引",
   "status": {
     "connected": "已接入",
     "error": "連線異常",
@@ -53,9 +59,59 @@
     "username": "使用者名稱",
     "password": "密碼",
     "token": "權杖",
+    "apiKey": "API Key",
+    "apiKeyHint": "填寫編碼後的 ApiKey 值（僅用於只讀查詢，不會寫入目標叢集）",
     "secretKept": "已儲存，留空則不改",
+    "environment": "綁定環境",
+    "environmentPlaceholder": "例如 prod、staging（留空不限定）",
+    "environmentHint": "綁定後，僅允許查詢該環境的日誌，避免跨環境誤查或資料串擾。",
+    "indices": "允許查詢的索引模式 / 資料流",
+    "indicesPlaceholder": "例如 logs-app-*、filebeat-*，回車新增",
+    "indicesHint": "必填，最多 32 項。為防全庫誤掃，禁止使用裸萬用字元 * 或 _all。",
+    "resetEcs": "恢復 ECS 預設",
+    "fields": {
+      "title": "欄位對映（ECS）",
+      "custom": "已自定義",
+      "hint": "對映文件中的時間、服務、級別、Trace ID 等欄位，預設採用 ECS 規範。",
+      "timestamp": "時間欄位",
+      "service": "服務名欄位",
+      "level": "日誌級別欄位",
+      "trace_id": "Trace ID 欄位",
+      "message": "訊息正文欄位",
+      "host": "主機名欄位",
+      "environment": "環境欄位"
+    },
     "cancel": "取消",
     "save": "儲存"
+  },
+  "probe": {
+    "status": {
+      "ok": "只讀連線探測通過",
+      "forbidden": "認證失敗或權限不足",
+      "unreachable": "叢集或索引不可存取",
+      "down": "連線異常",
+      "not_configured": "未配置"
+    },
+    "cluster": "叢集 {{name}}",
+    "indicesSummary": "索引唯讀權限檢查（{{accessible}}/{{total}} 可讀）",
+    "indexStatus": {
+      "ok": "可讀",
+      "forbidden": "無權限",
+      "index_not_found": "未找到索引",
+      "unreachable": "不可達",
+      "failed": "異常（{{code}}）"
+    },
+    "code": {
+      "ready": "直連只讀探測成功，響應 {{value}} 毫秒",
+      "auth_failed": "認證失敗或缺少叢集唯讀權限（HTTP {{value}}）",
+      "index_forbidden": "部分允許索引缺少唯讀權限（{{accessible}}/{{total}} 可讀）",
+      "index_unavailable": "部分允許索引不可存取（{{accessible}}/{{total}} 可讀）",
+      "timeout": "連線叢集超時",
+      "no_response": "無法連線到叢集地址",
+      "bad_status": "叢集返回異常狀態碼（HTTP {{value}}）",
+      "bad_response": "返回的不是有效的 Elasticsearch / OpenSearch 叢集資訊",
+      "not_configured": "尚未配置叢集地址"
+    }
   },
   "saved": "{{name}} 已儲存，立即生效",
   "reset": {
@@ -82,7 +138,13 @@
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能經 Grafana 存取",
     "grafana_unknown_source": "Grafana 裡沒有這個資料來源，或它的類型不對",
     "invalid_grafana_uid": "Grafana 資料來源 UID 太長",
-    "unbind_changed": "要解綁的資料來源有變化，請重新確認"
+    "unbind_changed": "要解綁的資料來源有變化，請重新確認",
+    "invalid_engine": "日誌引擎必須是 elasticsearch 或 opensearch",
+    "invalid_environment": "環境名稱格式不正確",
+    "invalid_index": "索引模式不合法（禁止裸萬用字元 * 或 _all）",
+    "too_many_indices": "允許的索引模式數量不能超過 32 個",
+    "indices_required": "請至少配置一個允許查詢的索引模式或資料流",
+    "invalid_field": "欄位對映名稱不合法"
   },
   "secretUnreadable": "憑據失效",
   "secretUnreadableTip": "已儲存的密碼或權杖無法解密（主金鑰變了），請在編輯裡重新填寫",

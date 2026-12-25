@@ -20,6 +20,109 @@ export interface SourceLink {
   dropped: string[];
 }
 
+export interface LogRecordRef {
+  source: 'elasticsearch' | 'opensearch';
+  index: string;
+  doc_id: string;
+  timestamp?: string;
+  environment?: string;
+}
+
+export function parseRecordRef(value: unknown): LogRecordRef | null {
+  const obj = asRecord(value);
+  if (!obj) return null;
+  const rawSource = readString(obj, 'source', 'source_kind')?.toLowerCase();
+  if (rawSource !== 'elasticsearch' && rawSource !== 'opensearch') return null;
+  const index = readString(obj, 'index');
+  const docId = readString(obj, 'doc_id');
+  if (!index || !docId) return null;
+  const timestamp = readString(obj, 'timestamp') ?? undefined;
+  const environment = readString(obj, 'environment') ?? undefined;
+  return {
+    source: rawSource,
+    index,
+    doc_id: docId,
+    ...(timestamp ? { timestamp } : {}),
+    ...(environment ? { environment } : {}),
+  };
+}
+
+/** Builds a direct Explore logs deep-link pointing at an immutable ES/OpenSearch log record. */
+export function recordRefExploreHref(
+  ref: LogRecordRef,
+  window?: { from: number; to: number } | null,
+): string {
+  const params = new URLSearchParams({
+    tab: 'logs',
+    source: ref.source,
+    record_source: ref.source,
+    record_index: ref.index,
+    record_doc_id: ref.doc_id,
+  });
+  if (ref.environment) {
+    params.set('environment', ref.environment);
+    params.set('record_env', ref.environment);
+  }
+  if (ref.timestamp) {
+    params.set('record_ts', ref.timestamp);
+  }
+  if (window) {
+    appendWindow(params, window);
+  } else if (ref.timestamp) {
+    const ms = parseTimestampMs(ref.timestamp);
+    if (ms !== null) {
+      const sec = Math.floor(ms / 1000);
+      appendWindow(params, { from: sec - 300, to: sec + 300 });
+    }
+  }
+  return `/explore?${params}`;
+}
+
+/** Collects deduplicated ES/OpenSearch `record_ref` entries from tool args and JSON output. */
+export function extractRecordRefs(args: unknown, result?: string): LogRecordRef[] {
+  const seen = new Set<string>();
+  const out: LogRecordRef[] = [];
+  const push = (candidate: unknown) => {
+    const ref = parseRecordRef(candidate);
+    if (!ref) return;
+    const key = `${ref.source}:${ref.index}:${ref.doc_id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(ref);
+  };
+
+  const argsObj = asRecord(args);
+  if (argsObj) {
+    push(argsObj.record_ref);
+    push(argsObj);
+  }
+
+  if (result) {
+    const clean = stripStepHeader(result).trim();
+    const start = clean.indexOf('{');
+    const end = clean.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const payload = asRecord(clean.slice(start, end + 1));
+      if (payload) {
+        push(payload.record_ref);
+        const item = asRecord(payload.item);
+        if (item) push(item.record_ref);
+        for (const listKey of ['items', 'lines', 'samples', 'records'] as const) {
+          const rows = payload[listKey];
+          if (!Array.isArray(rows)) continue;
+          for (const row of rows) {
+            const rowObj = asRecord(row);
+            if (!rowObj) continue;
+            push(rowObj.record_ref);
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
 type ArgsRecord = Record<string, unknown>;
 
 const STEP_HEADER_RE = /^\[(?:m\d+:)?E\d+\]\s*工具\s+\S+\s+的(?:结果|结论|调用失败)[^\n]*\r?\n/;
@@ -313,6 +416,47 @@ export function sourceLinkFor(call: CitedCall, serviceLabel: string | null = 'se
   const args = asRecord(call.args);
   if (!args || JSON.stringify(args).includes('[REDACTED]')) return null;
 
+  const directRecordRef = parseRecordRef(args.record_ref) ?? parseRecordRef(args);
+  if (directRecordRef) {
+    const window = resolveWindow(args, call.at, null);
+    return makeSourceLink(recordRefExploreHref(directRecordRef, window), 'logs');
+  }
+
+  const structuredLogSource = readString(args, 'source', 'source_kind')?.toLowerCase();
+  if (
+    (structuredLogSource === 'elasticsearch' || structuredLogSource === 'opensearch') &&
+    (call.tool === 'query_logs' ||
+      call.tool === 'search_logs' ||
+      call.tool === 'query_logql' ||
+      call.tool === 'log_samples' ||
+      call.tool === 'log_overview' ||
+      call.tool === 'log_stats' ||
+      call.tool === 'get_log_record')
+  ) {
+    const params = new URLSearchParams({ tab: 'logs', source: structuredLogSource });
+    for (const key of ['service', 'environment', 'level', 'trace_id', 'host'] as const) {
+      const value = readString(args, key);
+      if (value) params.set(key, value);
+    }
+    const keyword = readString(args, 'q', 'keyword');
+    if (keyword) params.set('q', keyword);
+    const rawIndices = args.indices;
+    if (Array.isArray(rawIndices)) {
+      const cleaned = rawIndices
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map(item => item.trim());
+      if (cleaned.length > 0) params.set('indices', cleaned.join(','));
+    } else {
+      const singleIndex = readString(args, 'indices', 'index');
+      if (singleIndex) params.set('indices', singleIndex);
+    }
+    const dropped: string[] = [];
+    const window = resolveWindow(args, call.at, 60);
+    if (!window) dropped.push('window');
+    appendWindow(params, window);
+    return makeSourceLink(`/explore?${params}`, 'logs', dropped);
+  }
+
   switch (call.tool) {
     case 'query_promql':
     case 'get_metric_series': {
@@ -508,6 +652,11 @@ export function extractPrimaryQuery(tool: string, args: unknown, serviceLabel: s
 
   // A proposed action is an approval request, never a shell command.
   if (tool === 'propose_action') return null;
+
+  const directRef = parseRecordRef(record.record_ref) ?? parseRecordRef(record);
+  if (directRef) {
+    return { kind: 'query', text: `${directRef.source}:${directRef.index}/${directRef.doc_id}` };
+  }
 
   if (tool === 'get_trace') {
     const traceId = readString(record, 'trace_id', 'trace', 'id');

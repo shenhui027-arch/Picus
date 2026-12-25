@@ -1,0 +1,390 @@
+import { useQuery } from '@tanstack/react-query';
+import { FileWarning, GitBranch, Layers, FileJson, RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, CopyButton, Drawer, EmptyState, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill } from '../../ui';
+import { errorMessage, formatTime, logLevelTone, Skeleton, SourceErrorState } from './common';
+import { ExploreLink } from './exploreNavigation';
+import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
+import { fetchLogContext, fetchLogRecord, type LogLine, type LogRecordRef } from './logsApi';
+
+const contextWindows = [30, 60, 120, 300];
+const contextLineCounts = [5, 10, 20, 50];
+
+export function LogRecordDrawer({
+  recordRef,
+  onClose,
+  onOpenTrace,
+  onSelectRecord,
+  traceSearch,
+}: {
+  recordRef: LogRecordRef | null;
+  onClose: () => void;
+  onOpenTrace?: (traceId: string) => void;
+  onSelectRecord?: (ref: LogRecordRef) => void;
+  traceSearch?: string;
+}) {
+  const { t } = useTranslation('telemetry');
+  const timeZone = useTimezone();
+  const [tab, setTab] = useState<'document' | 'context'>('document');
+  const [windowSeconds, setWindowSeconds] = useState(60);
+  const [contextLines, setContextLines] = useState(10);
+
+  const recordQuery = useQuery({
+    queryKey: [
+      'telemetry',
+      'logs',
+      'record',
+      recordRef?.source ?? '',
+      recordRef?.index ?? '',
+      recordRef?.doc_id ?? '',
+      recordRef?.environment ?? '',
+    ],
+    queryFn: () => fetchLogRecord(recordRef!),
+    enabled: recordRef !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const recordAvailable = recordQuery.data?.available === true;
+
+  const contextQuery = useQuery({
+    queryKey: [
+      'telemetry',
+      'logs',
+      'context',
+      recordRef?.source ?? '',
+      recordRef?.index ?? '',
+      recordRef?.doc_id ?? '',
+      recordRef?.environment ?? '',
+      contextLines,
+      windowSeconds,
+    ],
+    queryFn: () =>
+      fetchLogContext(recordRef!, {
+        before: contextLines,
+        after: contextLines,
+        windowSeconds,
+      }),
+    enabled: recordRef !== null && recordAvailable && tab === 'context',
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const formattedJson = useMemo(() => {
+    if (!recordQuery.data?.document) return '';
+    return JSON.stringify(recordQuery.data.document, null, 2);
+  }, [recordQuery.data?.document]);
+
+  const item = recordQuery.data?.item;
+  const resolvedRef = recordQuery.data?.record_ref ?? recordRef;
+  const displayTimestamp = item?.timestamp || resolvedRef?.timestamp || (item ? formatTime(item.time, timeZone, 'millis') : '');
+  const traceId = item?.trace_id || item?.labels?.trace_id;
+
+  const contextCoverageState = useMemo(() => {
+    if (!contextQuery.data?.coverage) return 'ok' as const;
+    return classifyLogState(
+      {
+        items: [...(contextQuery.data.before ?? []), ...(contextQuery.data.after ?? [])],
+        total: (contextQuery.data.before?.length ?? 0) + (contextQuery.data.after?.length ?? 0),
+        limit: contextLines * 2,
+        status: contextQuery.data.status,
+        coverage: contextQuery.data.coverage,
+      },
+      contextQuery.error,
+    );
+  }, [contextQuery.data, contextQuery.error, contextLines]);
+
+  return (
+    <Drawer
+      open={recordRef !== null}
+      onClose={onClose}
+      width="w-[min(760px,100vw)]"
+      title={t('logs.record.title')}
+      meta={
+        resolvedRef && (
+          <span className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted">
+            <Badge tone="accent">{resolvedRef.source === 'opensearch' ? 'OpenSearch' : 'Elasticsearch'}</Badge>
+            <span className="truncate">{resolvedRef.index}</span>
+            <span className="text-dim">/</span>
+            <span className="truncate text-fg">{resolvedRef.doc_id}</span>
+            <CopyButton text={resolvedRef.doc_id} label={t('logs.record.copyDocId')} showText={false} size="xs" />
+          </span>
+        )
+      }
+      actions={
+        recordRef && (
+          <Button size="sm" variant="ghost" onClick={() => void recordQuery.refetch()} disabled={recordQuery.isFetching}>
+            <RefreshCw size={13} aria-hidden />
+            {t('common.refresh')}
+          </Button>
+        )
+      }
+    >
+      {recordRef && (
+        <div className="flex flex-col gap-4 p-5">
+          {recordQuery.isPending ? (
+            <Skeleton height={220} />
+          ) : recordQuery.isError ? (
+            <SourceErrorState error={recordQuery.error} onRetry={() => void recordQuery.refetch()} />
+          ) : !recordQuery.data.available ? (
+            <RecordUnavailableState recordRef={resolvedRef!} reason={recordQuery.data.reason} />
+          ) : (
+            <>
+              <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-lg border border-panel-2 bg-bg/50 p-3 text-xs sm:grid-cols-2">
+                <MetaRow label={t('logs.record.timestamp')} value={displayTimestamp} mono />
+                <MetaRow label={t('logs.record.index')} value={resolvedRef?.index ?? '—'} mono />
+                <MetaRow label={t('logs.record.docId')} value={resolvedRef?.doc_id ?? '—'} mono />
+                <MetaRow label={t('logs.record.environment')} value={item?.environment || resolvedRef?.environment || '—'} mono />
+                <MetaRow label={t('logs.table.service')} value={item?.service || '—'} mono />
+                <MetaRow label={t('logs.record.host')} value={item?.host || '—'} mono />
+                {item?.level && (
+                  <div className="flex items-center gap-2">
+                    <dt className="shrink-0 text-dim">{t('logs.table.level')}</dt>
+                    <dd className="m-0">
+                      <StatusPill tone={logLevelTone(item.level)}>{item.level}</StatusPill>
+                    </dd>
+                  </div>
+                )}
+                {traceId && (
+                  <div className="flex items-center gap-2">
+                    <dt className="shrink-0 text-dim">Trace ID</dt>
+                    <dd className="m-0 flex min-w-0 items-center gap-1.5">
+                      {onOpenTrace ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTrace(traceId)}
+                          className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
+                        >
+                          <GitBranch size={11} aria-hidden />
+                          <span className="truncate">{traceId}</span>
+                        </button>
+                      ) : traceSearch ? (
+                        <ExploreLink
+                          to={`/explore?${traceSearch}&trace=${encodeURIComponent(traceId)}`}
+                          className="truncate font-mono text-[11px] text-accent-fg hover:underline"
+                        >
+                          {traceId}
+                        </ExploreLink>
+                      ) : (
+                        <span className="truncate font-mono text-[11px] text-fg">{traceId}</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              {item?.line && (
+                <div className="rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {item.line}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Segmented<'document' | 'context'>
+                  label={t('logs.record.view')}
+                  value={tab}
+                  onChange={setTab}
+                  options={[
+                    {
+                      value: 'document',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <FileJson size={13} aria-hidden />
+                          {t('logs.record.tabDocument')}
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'context',
+                      label: (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Layers size={13} aria-hidden />
+                          {t('logs.record.tabContext')}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+
+                {tab === 'document' && formattedJson && (
+                  <CopyButton text={formattedJson} label={t('logs.record.copyJson')} size="sm" />
+                )}
+
+                {tab === 'context' && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Select value={String(contextLines)} onValueChange={v => setContextLines(Number(v))}>
+                      <SelectTrigger className="h-7 w-auto gap-1.5 px-2 text-xs" aria-label={t('logs.record.contextLines')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {contextLineCounts.map(n => (
+                          <SelectItem key={n} value={String(n)}>
+                            {t('logs.record.linesOption', { count: n })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select value={String(windowSeconds)} onValueChange={v => setWindowSeconds(Number(v))}>
+                      <SelectTrigger className="h-7 w-auto gap-1.5 px-2 text-xs" aria-label={t('logs.record.contextWindow')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {contextWindows.map(s => (
+                          <SelectItem key={s} value={String(s)}>
+                            {t('logs.record.windowOption', { seconds: s })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+
+              {tab === 'document' ? (
+                <pre className="ui-scroll m-0 max-h-[52vh] overflow-auto rounded-lg border border-line bg-code-bg p-3 font-mono text-xs leading-5 text-code-fg">
+                  {formattedJson || '{}'}
+                </pre>
+              ) : contextQuery.isPending ? (
+                <Skeleton height={180} />
+              ) : contextQuery.isError ? (
+                <EmptyState
+                  compact
+                  tone="bad"
+                  title={errorMessage(contextQuery.error)}
+                  action={
+                    <Button size="sm" onClick={() => void contextQuery.refetch()}>
+                      {t('common.retry')}
+                    </Button>
+                  }
+                />
+              ) : !contextQuery.data?.available ? (
+                <RecordUnavailableState recordRef={resolvedRef!} reason={contextQuery.data?.reason} />
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <LogCoverageBanner
+                    compact
+                    coverage={contextQuery.data.coverage}
+                    state={contextCoverageState}
+                    onRetry={() => void contextQuery.refetch()}
+                  />
+                  <ContextLinesList
+                    before={contextQuery.data.before ?? []}
+                    anchor={contextQuery.data.anchor ?? item}
+                    after={contextQuery.data.after ?? []}
+                    timeZone={timeZone}
+                    onSelectRecord={onSelectRecord}
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </Drawer>
+  );
+}
+
+export function RecordUnavailableState({
+  recordRef,
+  reason,
+}: {
+  recordRef: LogRecordRef;
+  reason?: string;
+}) {
+  const { t } = useTranslation('telemetry');
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-3 rounded-lg border border-warn/40 bg-warn-soft/50 p-4 text-[13px]"
+    >
+      <div className="flex items-start gap-2.5">
+        <FileWarning size={18} aria-hidden className="mt-0.5 shrink-0 text-warn" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="m-0 font-semibold text-fg">
+            {reason === 'record_unavailable' || !reason
+              ? t('logs.record.unavailableTitle')
+              : t('logs.record.unavailableTitle')}
+          </p>
+          <p className="m-0 text-xs leading-5 text-muted">
+            {t('logs.record.unavailableDetail')}
+          </p>
+        </div>
+      </div>
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 border-t border-warn/20 pt-2.5 font-mono text-xs sm:grid-cols-2">
+        <MetaRow label={t('logs.record.index')} value={recordRef.index} mono />
+        <MetaRow label={t('logs.record.docId')} value={recordRef.doc_id} mono />
+        {recordRef.environment && <MetaRow label={t('logs.record.environment')} value={recordRef.environment} mono />}
+        {recordRef.timestamp && <MetaRow label={t('logs.record.timestamp')} value={recordRef.timestamp} mono />}
+      </dl>
+    </div>
+  );
+}
+
+function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <dt className="shrink-0 font-sans text-dim">{label}</dt>
+      <dd className={`m-0 min-w-0 truncate text-fg ${mono ? 'font-mono tabular-nums' : ''}`} title={value}>
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+function ContextLinesList({
+  before,
+  anchor,
+  after,
+  timeZone,
+  onSelectRecord,
+}: {
+  before: LogLine[];
+  anchor?: LogLine;
+  after: LogLine[];
+  timeZone: string | undefined;
+  onSelectRecord?: (ref: LogRecordRef) => void;
+}) {
+  const { t } = useTranslation('telemetry');
+  const rows: { line: LogLine; kind: 'before' | 'anchor' | 'after' }[] = [
+    ...before.map(line => ({ line, kind: 'before' as const })),
+    ...(anchor ? [{ line: anchor, kind: 'anchor' as const }] : []),
+    ...after.map(line => ({ line, kind: 'after' as const })),
+  ];
+
+  if (rows.length === 0) {
+    return <EmptyState compact title={t('logs.record.noContext')} />;
+  }
+
+  return (
+    <div className="ui-scroll max-h-[52vh] divide-y divide-panel-2 overflow-auto rounded-lg border border-line bg-bg font-mono text-xs">
+      {rows.map(({ line, kind }, idx) => {
+        const isAnchor = kind === 'anchor';
+        const clickable = !isAnchor && !!line.record_ref && !!onSelectRecord;
+        return (
+          <div
+            key={`${kind}-${idx}-${line.record_ref?.doc_id ?? line.time}`}
+            onClick={() => {
+              if (clickable && line.record_ref) onSelectRecord(line.record_ref);
+            }}
+            className={`flex items-baseline gap-2 px-3 py-1.5 leading-5 ${
+              isAnchor
+                ? 'bg-accent-soft/70 font-medium text-fg'
+                : clickable
+                  ? 'cursor-pointer text-muted hover:bg-panel-2/50 hover:text-fg'
+                  : 'text-muted'
+            }`}
+          >
+            <span className="shrink-0 tabular-nums text-[11px] text-dim">
+              {line.timestamp ? line.timestamp.replace('T', ' ').replace('Z', '') : formatTime(line.time, timeZone, 'millis')}
+            </span>
+            {isAnchor && <Badge tone="accent">{t('logs.record.anchor')}</Badge>}
+            {line.level && <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>}
+            <span className="min-w-0 flex-1 break-all text-fg">{line.line}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
