@@ -23,6 +23,10 @@ export interface Trigger {
   /** Empty means all. */
   services?: string[];
   interval_minutes?: number;
+  /** Standard 5-field cron expression (mutually exclusive with interval_minutes). */
+  cron?: string;
+  /** Optional IANA timezone for schedule triggers (defaults to site timezone / UTC). */
+  timezone?: string;
   position: Position;
 }
 
@@ -38,11 +42,33 @@ export interface NotifyConfig { channel_id: number; title: string; text: string 
 export interface ProposeConfig { action: string; device_id: number | string; params: Record<string, string>; reason: string }
 export interface WaitConfig { seconds: number }
 
+export interface RetryPolicy {
+  max_attempts: number;
+  backoff_seconds: number;
+}
+
+export type OnErrorPolicy = '' | 'fail' | 'continue';
+export type JoinMode = '' | 'all' | 'any';
+
+export interface CanvasNote {
+  id: string;
+  title?: string;
+  text?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+}
+
 interface StepBase {
   id: string;
   name: string;
   /** Absent or 0: the default of the type. */
   timeout_seconds?: number;
+  retry?: RetryPolicy;
+  on_error?: OnErrorPolicy;
+  join_mode?: JoinMode;
   position: Position;
 }
 
@@ -69,6 +95,7 @@ export interface Definition {
   trigger: Trigger;
   steps: Step[];
   edges: Edge[];
+  notes?: CanvasNote[];
   max_concurrent?: number;
   dedupe_minutes?: number;
 }
@@ -100,6 +127,8 @@ export interface RunStep {
   type: StepType;
   name: string;
   status: StepStatus;
+  attempt?: number;
+  duration_ms?: number;
   input: unknown;
   output: unknown;
   output_truncated: boolean;
@@ -325,6 +354,84 @@ export const useCancelRun = (id: number) => useWorkflowMutation((runID: number) 
 export interface ManualRunInput { version: number; inputs: Record<string, string>; incident_id?: number }
 export const useStartRun = (id: number | null) =>
   useWorkflowMutation((input: ManualRunInput) => api<Run>(`/workflows/${id}/runs`, { method: 'POST', body: input }));
+
+export interface CronPreviewRequest {
+  cron: string;
+  timezone?: string;
+  count?: number;
+}
+
+export interface CronPreviewResponse {
+  valid: boolean;
+  timezone?: string;
+  next_runs: string[];
+  error?: string;
+}
+
+export interface TestUpstreamOutput {
+  status: string;
+  output: unknown;
+  error?: string;
+}
+
+export interface SchemaPath {
+  path: string;
+  type: string;
+  sample: string;
+}
+
+export interface TestStepRequest {
+  step: Step;
+  trigger?: unknown;
+  upstream_outputs?: Record<string, TestUpstreamOutput>;
+  definition?: Definition;
+}
+
+export interface TestStepResponse {
+  status: StepStatus | string;
+  input: unknown;
+  output: unknown;
+  duration_ms: number;
+  reason_code?: string;
+  reason_params?: Record<string, unknown>;
+  schema_paths: SchemaPath[];
+}
+
+export interface CopilotRequest {
+  prompt: string;
+  current_definition?: Definition;
+  language?: string;
+}
+
+export interface CopilotResponse {
+  name: string;
+  description: string;
+  summary: string;
+  definition: Definition;
+  issues: Issue[];
+}
+
+export function previewCron(input: CronPreviewRequest) {
+  return api<CronPreviewResponse>('/workflows/cron/preview', { method: 'POST', body: input });
+}
+
+export function useCronPreview() {
+  return useMutation({
+    mutationFn: (input: CronPreviewRequest) => previewCron(input),
+  });
+}
+
+export function useTestStep() {
+  return useMutation({
+    mutationFn: (input: TestStepRequest) => api<TestStepResponse>('/workflows/test-step', { method: 'POST', body: input }),
+  });
+}
+
+export function useWorkflowCopilot() {
+  return useMutation({
+    mutationFn: (input: CopilotRequest) => api<CopilotResponse>('/workflows/copilot', { method: 'POST', body: input }),
+  });
+}
 
 /**
  * Turns a trigger on or off. Turning it on names the version that was shown to the person, so a

@@ -78,7 +78,7 @@ export function VersionView({ version, definition, catalog, restorable, onRestor
   const noop = () => undefined;
   return (
     <ReactFlowProvider>
-      <Canvas mode="view" nodes={nodes} edges={flowState.edges} catalog={catalog} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+      <Canvas mode="view" nodes={nodes} edges={flowState.edges} notes={definition.notes} catalog={catalog} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
         <div className="ui-reveal absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-line-strong bg-panel py-1 pl-3 pr-1 text-[13px] shadow-float">
           <Eye size={14} aria-hidden className="shrink-0 text-dim" />
           <span className="font-semibold tabular-nums">v{version.version}</span>
