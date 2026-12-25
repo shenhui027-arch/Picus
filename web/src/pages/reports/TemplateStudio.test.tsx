@@ -11,6 +11,8 @@ import { TemplateStudioDrawer } from './TemplateStudioDrawer';
 import {
   buildLayoutSpecFromDraft,
   createBlankStudioDraft,
+  createDefaultSlotForPaletteItem,
+  defaultSourcesForChartKind,
   draftFromCustomTemplate,
   draftToPreviewTemplate,
   generateUniqueBlockKey,
@@ -185,6 +187,28 @@ describe('Report Template Studio & Library', () => {
     const preview = draftToPreviewTemplate(draft, 'Untitled');
     expect(preview.theme).toBe('technical');
     expect(preview.blocks).toHaveLength(4);
+    expect(spec.slots).toBeDefined();
+    expect(spec.slots!.map(s => s.key)).toEqual(['summary', 'kpi', 'trend']);
+    const trendSlot = spec.slots!.find(s => s.key === 'trend');
+    expect(trendSlot?.required).toBe(true);
+    expect(trendSlot?.sources).toContainEqual({ kind: 'query_promql', pick: 'series' });
+    expect(spec.blocks[0].slots).toEqual(['summary']);
+    expect(spec.blocks[1].slots).toEqual(['kpi']);
+    expect(spec.blocks[2].slots).toEqual(['trend']);
+  });
+
+  it('attaches bindable default slots to every palette item and adapts chart kind sources', () => {
+    const usedKeys: string[] = [];
+    for (const item of STUDIO_PALETTE) {
+      const slot = createDefaultSlotForPaletteItem(item.keyPrefix, item, item.id, usedKeys);
+      expect(slot).not.toBeNull();
+      expect(slot!.sources.length).toBeGreaterThan(0);
+      usedKeys.push(slot!.key);
+    }
+    expect(defaultSourcesForChartKind('line')).toContainEqual({ kind: 'query_promql', pick: 'series' });
+    expect(defaultSourcesForChartKind('heatmap')).toEqual([{ kind: 'query_promql', pick: 'histogram' }]);
+    expect(defaultSourcesForChartKind('bar')).toContainEqual({ kind: 'query_promql', pick: 'vector.topk' });
+    expect(defaultSourcesForChartKind('gauge')).toContainEqual({ kind: 'query_promql', pick: 'value' });
   });
 
   it('hydrates draft cleanly from an existing or forked custom template and renders Studio Drawer', () => {

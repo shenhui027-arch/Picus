@@ -466,6 +466,13 @@
     "loadingTemplates": "Loading templates…",
     "templatesFailed": "Could not load templates",
     "recommended": "Recommended",
+    "categoryFilterLabel": "Filter templates by category",
+    "categoryAll": "All",
+    "emptyCategory": "No templates in this category",
+    "resetCategory": "Show all templates",
+    "slotMatch": "{{matched}}/{{total}} slots",
+    "evidenceMatch_one": "{{count}} signal matched",
+    "evidenceMatch_other": "{{count}} signals matched",
     "whatIf": {
       "sectionTitle": "Simulation assumptions",
       "modeLabel": "Choose how to save simulation parameters",

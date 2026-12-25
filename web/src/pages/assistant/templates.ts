@@ -101,11 +101,31 @@ export function mergeAssistantTemplates(
   return merged;
 }
 
+export function resolveInitialTemplate({
+  initialTemplateKey,
+  templateItems,
+  builtinPending,
+  customPending,
+}: {
+  initialTemplateKey?: string;
+  templateItems: readonly PageTemplate[];
+  builtinPending: boolean;
+  customPending: boolean;
+}): { status: 'wait' | 'consumed'; match?: PageTemplate } {
+  if (!initialTemplateKey || templateItems.length === 0) return { status: 'wait' };
+  if (initialTemplateKey.startsWith('custom:') && customPending) return { status: 'wait' };
+  if (!initialTemplateKey.startsWith('custom:') && builtinPending) return { status: 'wait' };
+  const match = templateItems.find(item => item.key === initialTemplateKey);
+  return { status: 'consumed', match };
+}
+
 export interface ConversationSignals {
   tools: Set<string>;
   components: Set<string>;
   contextKinds: Set<string>;
   hasFrozenFigures: boolean;
+  evidenceCount: number;
+  figureCount: number;
   textSample: string;
 }
 
@@ -117,6 +137,8 @@ export function extractConversationSignals(
   const components = new Set<string>();
   const contextKinds = new Set<string>();
   let hasFrozenFigures = false;
+  let evidenceCount = 0;
+  let figureCount = 0;
   const textParts: string[] = [];
 
   const relevant = targetMessage ? [targetMessage] : messages.filter(m => m.id > 0);
@@ -125,16 +147,20 @@ export function extractConversationSignals(
     if (msg.content) textParts.push(msg.content.slice(0, 300));
     for (const step of msg.steps ?? []) {
       if (step.kind === 'tool' && step.status === 'ok') {
-        tools.add(step.name.toLowerCase());
+        const lower = step.name.toLowerCase();
+        tools.add(lower);
         if (isShowUi(step)) {
           const args = uiArgs(step.arguments);
           for (const comp of args?.components ?? []) {
             if (!isObject(comp) || typeof comp.component !== 'string') continue;
             components.add(comp.component);
+            figureCount += 1;
             if (comp.component === 'VisualCanvas' || comp.component === 'CompareCard' || comp.component === 'WhatIf') {
               hasFrozenFigures = true;
             }
           }
+        } else {
+          evidenceCount += 1;
         }
       }
     }
@@ -152,6 +178,8 @@ export function extractConversationSignals(
     components,
     contextKinds,
     hasFrozenFigures,
+    evidenceCount,
+    figureCount,
     textSample: textParts.join(' ').toLowerCase(),
   };
 }
@@ -159,6 +187,71 @@ export function extractConversationSignals(
 export interface TemplateRecommendation {
   recommended: boolean;
   score: number;
+  matchedSlots: number;
+  totalSlots: number;
+  matchedEvidence: number;
+}
+
+function slotMatchesSignals(
+  slot: PageTemplate['slots'][number],
+  signals: ConversationSignals,
+): boolean {
+  const sources = slot.sources ?? [];
+  if (sources.length === 0) return signals.evidenceCount > 0 || signals.figureCount > 0;
+  return sources.some(src => {
+    const kind = src.kind.toLowerCase();
+    if (kind === '*') return signals.evidenceCount > 0 || signals.figureCount > 0;
+    if (kind === 'show_ui') return signals.figureCount > 0;
+    if (kind === 'platform') return signals.contextKinds.size > 0 || signals.evidenceCount > 0;
+    return signals.tools.has(kind);
+  });
+}
+
+function countMatchedEvidenceForTemplate(
+  tpl: AssistantTemplateOption,
+  signals: ConversationSignals,
+): number {
+  const blockTypes = new Set((tpl.blocks ?? []).map(b => b.type));
+  const key = (tpl.baseTemplateKey || tpl.key).toLowerCase();
+  let matched = 0;
+
+  if (signals.components.has('VisualCanvas') && (blockTypes.has('visual_canvas') || key === 'general-analysis')) {
+    matched += 1;
+  }
+  if (signals.components.has('CompareCard') && (blockTypes.has('compare_card') || blockTypes.has('comparison') || /compare|release|before-after/.test(key))) {
+    matched += 1;
+  }
+  if (signals.components.has('WhatIf') && (blockTypes.has('what_if') || blockTypes.has('stats') || /capacity|forecast/.test(key))) {
+    matched += 1;
+  }
+  if (signals.components.has('Chart') && (blockTypes.has('chart') || blockTypes.has('sparkline'))) {
+    matched += 1;
+  }
+  if (signals.components.has('Topology') && blockTypes.has('topology')) {
+    matched += 1;
+  }
+  if (signals.components.has('Table') && (blockTypes.has('table') || blockTypes.has('evidence'))) {
+    matched += 1;
+  }
+
+  for (const tool of signals.tools) {
+    if (tool === 'show_ui') continue;
+    if (/promql|metric/.test(tool) && (blockTypes.has('chart') || blockTypes.has('stats') || blockTypes.has('sparkline'))) {
+      matched += 1;
+    } else if (/log/.test(tool) && (blockTypes.has('log_excerpt') || blockTypes.has('evidence') || /log/.test(key))) {
+      matched += 1;
+    } else if (/trace/.test(tool) && (blockTypes.has('waterfall') || /trace|latency/.test(key))) {
+      matched += 1;
+    } else if (/topology/.test(tool) && blockTypes.has('topology')) {
+      matched += 1;
+    } else if (/restart|incident|rca|alert/.test(tool) && (blockTypes.has('timeline') || blockTypes.has('ranking') || tpl.category === 'incident')) {
+      matched += 1;
+    } else if (blockTypes.has('evidence') || key === 'general-analysis') {
+      matched += 1;
+    }
+  }
+
+  return matched;
 }
 
 /**
@@ -234,9 +327,18 @@ export function rankTemplatesForConversation(
 
   const result = new Map<string, TemplateRecommendation>();
   for (const tpl of templates) {
+    const slots = tpl.slots ?? [];
+    const totalSlots = slots.length;
+    const matchedSlots = totalSlots > 0
+      ? slots.filter(slot => slotMatchesSignals(slot, signals)).length
+      : 0;
+    const matchedEvidence = countMatchedEvidenceForTemplate(tpl, signals);
     result.set(tpl.key, {
       recommended: recommendedKeys.has(tpl.key),
       score: scores.get(tpl.key) ?? 0,
+      matchedSlots,
+      totalSlots,
+      matchedEvidence,
     });
   }
   return result;

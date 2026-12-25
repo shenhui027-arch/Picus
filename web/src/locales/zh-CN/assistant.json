@@ -458,6 +458,12 @@
     "loadingTemplates": "正在加载模板…",
     "templatesFailed": "模板列表加载失败",
     "recommended": "推荐",
+    "categoryFilterLabel": "按模板分类筛选",
+    "categoryAll": "全部",
+    "emptyCategory": "当前分类下暂无可用模板",
+    "resetCategory": "查看全部模板",
+    "slotMatch": "匹配 {{matched}}/{{total}} 槽位",
+    "evidenceMatch": "匹配 {{count}} 项依据",
     "whatIf": {
       "sectionTitle": "推演假设处理方式",
       "modeLabel": "选择推演参数保存方式",

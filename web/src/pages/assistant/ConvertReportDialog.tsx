@@ -90,6 +90,10 @@ export function buildConvertReportPayload({
   };
 }
 
+type ConvertCategoryFilter = 'all' | 'incident' | 'analysis' | 'periodic' | 'chart';
+
+const CONVERT_CATEGORIES: readonly ConvertCategoryFilter[] = ['all', 'incident', 'analysis', 'periodic', 'chart'];
+
 export function ConvertReportForm({
   conversationId,
   messageId,
@@ -106,6 +110,7 @@ export function ConvertReportForm({
   const customTemplates = useAssistantCustomTemplates(true);
   const convert = useConvertConversationReport(conversationId);
   const [selectedKey, setSelectedKey] = useState(defaultTemplateKey ?? '');
+  const [categoryFilter, setCategoryFilter] = useState<ConvertCategoryFilter>('all');
   const [whatIfMode, setWhatIfMode] = useState<WhatIfConvertMode>('original');
   const radioRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -118,13 +123,37 @@ export function ConvertReportForm({
     [items, messages, targetMessage],
   );
 
-  const customItems = useMemo(() => items.filter(isCustomTemplate), [items]);
-  const builtinItems = useMemo(() => items.filter(item => !isCustomTemplate(item)), [items]);
+  const categoryCounts = useMemo(() => {
+    const counts: Record<ConvertCategoryFilter, number> = {
+      all: items.length,
+      incident: 0,
+      analysis: 0,
+      periodic: 0,
+      chart: 0,
+    };
+    for (const item of items) {
+      const cat = (item.category || 'analysis') as ConvertCategoryFilter;
+      if (cat in counts && cat !== 'all') counts[cat] += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const visibleItems = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? items
+        : items.filter(item => (item.category || 'analysis') === categoryFilter),
+    [items, categoryFilter],
+  );
+
+  const customItems = useMemo(() => visibleItems.filter(isCustomTemplate), [visibleItems]);
+  const builtinItems = useMemo(() => visibleItems.filter(item => !isCustomTemplate(item)), [visibleItems]);
+  const orderedVisibleItems = useMemo(() => [...customItems, ...builtinItems], [customItems, builtinItems]);
 
   const topRecommendedKey = useMemo(() => {
     let bestKey = '';
     let bestScore = 0;
-    for (const item of items) {
+    for (const item of orderedVisibleItems) {
       const rec = recommendations.get(item.key);
       if (rec?.recommended && rec.score > bestScore) {
         bestScore = rec.score;
@@ -132,13 +161,13 @@ export function ConvertReportForm({
       }
     }
     return bestKey;
-  }, [items, recommendations]);
+  }, [orderedVisibleItems, recommendations]);
 
   const activeKey =
-    items.find(tpl => tpl.key === selectedKey)?.key
-    ?? (defaultTemplateKey ? items.find(tpl => tpl.key === defaultTemplateKey)?.key : undefined)
+    orderedVisibleItems.find(tpl => tpl.key === selectedKey)?.key
+    ?? (defaultTemplateKey ? orderedVisibleItems.find(tpl => tpl.key === defaultTemplateKey)?.key : undefined)
     ?? topRecommendedKey
-    ?? items[0]?.key
+    ?? orderedVisibleItems[0]?.key
     ?? '';
 
   const hasWhatIf = Boolean(whatIfState?.hasWhatIf);
@@ -182,6 +211,13 @@ export function ConvertReportForm({
       : '';
     const blockCount = tpl.blocks?.length ?? 0;
 
+    const matchBadge =
+      rec && rec.totalSlots > 0 && rec.matchedSlots > 0
+        ? t('convert.slotMatch', { matched: rec.matchedSlots, total: rec.totalSlots })
+        : rec && rec.matchedEvidence > 0
+          ? t('convert.evidenceMatch', { count: rec.matchedEvidence })
+          : '';
+
     return (
       <button
         key={tpl.key}
@@ -196,8 +232,9 @@ export function ConvertReportForm({
         onKeyDown={e => {
           if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
           e.preventDefault();
-          const nextIdx = (flatIdx + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-          setSelectedKey(items[nextIdx].key);
+          if (orderedVisibleItems.length === 0) return;
+          const nextIdx = (flatIdx + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + orderedVisibleItems.length) % orderedVisibleItems.length;
+          setSelectedKey(orderedVisibleItems[nextIdx].key);
           radioRefs.current[nextIdx]?.focus();
         }}
         className={cx(
@@ -239,6 +276,11 @@ export function ConvertReportForm({
               </Badge>
             )}
             {categoryLabel && <Badge tone="neutral">{categoryLabel}</Badge>}
+            {matchBadge && (
+              <Badge tone="ok" data-template-match="">
+                {matchBadge}
+              </Badge>
+            )}
             {blockCount > 0 && (
               <span className="ml-auto tabular-nums">{t('templates.blocksCount', { count: blockCount })}</span>
             )}
@@ -285,37 +327,81 @@ export function ConvertReportForm({
           }}
         />
       ) : (
-        <div
-          role="radiogroup"
-          aria-label={t('convert.selectTemplate')}
-          className="flex max-h-[min(46dvh,380px)] min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]"
-        >
-          {customItems.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-dim">
-                <span>{t('templates.groupCustom')}</span>
-                <span className="tabular-nums opacity-75">{customItems.length}</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {customItems.map((tpl, idx) => renderTemplateCard(tpl, idx))}
-              </div>
-            </div>
-          )}
+        <>
+          <div
+            role="group"
+            aria-label={t('convert.categoryFilterLabel')}
+            data-convert-category-filters=""
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {CONVERT_CATEGORIES.map(cat => {
+              const active = categoryFilter === cat;
+              const count = categoryCounts[cat];
+              const label =
+                cat === 'all'
+                  ? t('convert.categoryAll')
+                  : tReports(`templates.categories.${cat}`, { defaultValue: cat });
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setCategoryFilter(cat)}
+                  className={cx(
+                    'motion-fast inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors',
+                    active
+                      ? 'border-accent-fg/50 bg-accent-soft text-accent-text'
+                      : 'border-line bg-panel text-muted hover:border-line-strong hover:text-fg',
+                  )}
+                >
+                  <span>{label}</span>
+                  {count > 0 && <span className="tabular-nums opacity-75">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
 
-          {builtinItems.length > 0 && (
-            <div className="flex flex-col gap-2">
+          {orderedVisibleItems.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line py-8 text-center text-xs text-muted">
+              <span>{t('convert.emptyCategory')}</span>
+              <Button size="sm" variant="secondary" onClick={() => setCategoryFilter('all')}>
+                {t('convert.resetCategory')}
+              </Button>
+            </div>
+          ) : (
+            <div
+              role="radiogroup"
+              aria-label={t('convert.selectTemplate')}
+              className="flex max-h-[min(46dvh,380px)] min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]"
+            >
               {customItems.length > 0 && (
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-dim">
-                  <span>{t('templates.groupBuiltin')}</span>
-                  <span className="tabular-nums opacity-75">{builtinItems.length}</span>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-dim">
+                    <span>{t('templates.groupCustom')}</span>
+                    <span className="tabular-nums opacity-75">{customItems.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {customItems.map((tpl, idx) => renderTemplateCard(tpl, idx))}
+                  </div>
                 </div>
               )}
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {builtinItems.map((tpl, idx) => renderTemplateCard(tpl, customItems.length + idx))}
-              </div>
+
+              {builtinItems.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  {customItems.length > 0 && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-dim">
+                      <span>{t('templates.groupBuiltin')}</span>
+                      <span className="tabular-nums opacity-75">{builtinItems.length}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {builtinItems.map((tpl, idx) => renderTemplateCard(tpl, customItems.length + idx))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
 
       {hasWhatIf && (

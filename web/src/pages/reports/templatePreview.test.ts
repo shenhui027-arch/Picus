@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 import enReports from '../../locales/en/reports.json';
-import { buildTemplateSnapshot, sampleDataForBlock } from './templatePreview';
-import type { ChartBlockData, PageTemplate, TemplateBlock } from './types';
+import { buildTemplateSnapshot, resolvePersonalTemplate, sampleDataForBlock } from './templatePreview';
+import type { ChartBlockData, PageTemplate, PersonalTemplate, TemplateBlock } from './types';
 
 function lookupEn(key: string): string | undefined {
   const parts = key.split('.');
@@ -447,5 +447,32 @@ describe('templatePreview', () => {
     expect(serialized).not.toMatch(/[\u4e00-\u9fff]/);
     const tl = enSnap.blocks.find(b => b.key === 'timeline')?.data as { events?: { phase?: string }[] };
     expect(tl.events?.some(ev => ev.phase === 'onset')).toBe(true);
+  });
+
+  it('preserves personal.key when resolving a legacy personal template for Assistant URLs', () => {
+    const base: PageTemplate = {
+      ...VISIBLE_TEMPLATES.find(tpl => tpl.key === 'service-health')!,
+      slots: [
+        {
+          key: 'qps',
+          label: 'QPS',
+          required: false,
+          sources: [{ kind: 'query_promql', pick: 'series' }],
+        },
+      ],
+    };
+    const personal: PersonalTemplate = {
+      key: 'personal:42',
+      name: 'My Service Health',
+      template_key: 'service-health',
+      template_version: 1,
+      bindings: { qps: { kind: 'query_promql', pick: 'series' } },
+      created_at: '2026-12-25T10:00:00Z',
+    };
+    const resolved = resolvePersonalTemplate(personal, [base]);
+    expect(resolved).not.toBeNull();
+    expect(resolved!.key).toBe('personal:42');
+    expect(resolved!.title).toBe('My Service Health');
+    expect(resolved!.slots[0].sources).toEqual([{ kind: 'query_promql', pick: 'series' }]);
   });
 });

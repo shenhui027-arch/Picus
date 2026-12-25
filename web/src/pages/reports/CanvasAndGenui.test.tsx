@@ -11,6 +11,8 @@ import {
   buildRevisionPayload,
   compatibleChartKinds,
   initCanvasDraft,
+  sortableTableColumns,
+  sortTableRows,
   type CanvasEditController,
 } from './CanvasEditBar';
 import { PageView } from './blocks/PageView';
@@ -145,6 +147,10 @@ describe('Native Frozen GenUI Renderers (v0.1.6 / #836)', () => {
     const interactiveHtml = render(<PageView snapshot={snap} />);
     expect(interactiveHtml).toContain('src="/canvas-sandbox.html"');
     expect(interactiveHtml).toContain('sandbox="allow-scripts"');
+    // Embedded inside PageBlockCard: single crisp chrome with no nested card border or duplicate figcaption
+    expect(interactiveHtml).toContain('data-canvas-embedded="true"');
+    expect(interactiveHtml).not.toContain('picus-a2ui-card');
+    expect(interactiveHtml).not.toContain('<figcaption');
 
     // Static export strips markup and renders safe summary card without iframe
     const projected = projectExportBlock(visualCanvasBlock);
@@ -289,6 +295,78 @@ describe('WYSIWYG Canvas Edit Mode & 3-Mode View Switcher', () => {
     expect(editHtml).toContain('data-block-hidden="true"');
     expect(editHtml).toContain('Hidden Auxiliary');
     expect(editHtml).toContain('Show block');
+  });
+
+  it('supports table column sorting in WYSIWYG canvas edit mode with live sort preview and revision payload', () => {
+    const tableBlock: ResolvedBlock = {
+      key: 'tbl-1',
+      type: 'table',
+      title: 'Service Errors',
+      width: 'full',
+      state: 'ok',
+      data: {
+        columns: [
+          { key: 'service', label: 'Service' },
+          { key: 'errors', label: 'Errors' },
+        ],
+        rows: [
+          { service: 'checkout', errors: 12 },
+          { service: 'gateway', errors: 45 },
+          { service: 'billing', errors: null },
+        ],
+        total: 3,
+      },
+    };
+    const frozenTableBlock: ResolvedBlock = {
+      key: 'tbl-fig',
+      type: 'table',
+      title: 'Frozen Figure',
+      width: 'full',
+      state: 'ok',
+      data: {
+        figure: { component: 'Topology' },
+        columns: [{ key: 'c1', label: 'Node' }],
+        rows: [{ c1: 'a' }],
+      },
+    };
+
+    expect(sortableTableColumns(tableBlock).map(c => c.key)).toEqual(['service', 'errors']);
+    expect(sortableTableColumns(frozenTableBlock)).toEqual([]);
+
+    const sortedDesc = sortTableRows(
+      (tableBlock.data as { rows: Record<string, unknown>[] }).rows,
+      { field: 'errors', desc: true },
+    );
+    // Nulls stay last in both asc and desc
+    expect(sortedDesc.map(r => r.service)).toEqual(['gateway', 'checkout', 'billing']);
+
+    const draft = initCanvasDraft([tableBlock]);
+    draft.byKey['tbl-1'] = { ...draft.byKey['tbl-1'], sort: { field: 'errors', desc: true } };
+
+    const { payload, changeCount } = buildRevisionPayload(5, [tableBlock], draft);
+    expect(changeCount).toBe(1);
+    expect(payload.edits).toEqual([{ key: 'tbl-1', sort: { field: 'errors', desc: true } }]);
+
+    const applied = applyDraftToBlocks([tableBlock], draft);
+    expect(((applied[0].data as { rows: Record<string, unknown>[] }).rows).map(r => r.service)).toEqual([
+      'gateway',
+      'checkout',
+      'billing',
+    ]);
+
+    const controller: CanvasEditController = {
+      draft,
+      draggingKey: null,
+      setDraggingKey: () => {},
+      updateBlock: () => {},
+      moveBlock: () => {},
+      reorderBlocks: () => {},
+    };
+    const html = render(
+      <PageView snapshot={{ header: { title: 'Table Report' }, blocks: [tableBlock], sources: [] }} canvasEdit={controller} />,
+    );
+    expect(html).toContain('data-canvas-table-sort="tbl-1"');
+    expect(html).toContain('Desc');
   });
 
   it('renders 3-mode switcher and Edit Canvas trigger in ReportDetailPage, plus inline Document & Deck views', () => {

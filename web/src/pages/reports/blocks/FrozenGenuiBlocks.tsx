@@ -138,7 +138,7 @@ export function FrozenVisualCanvasBlock({
     return (
       <div className="flex min-w-0 flex-col gap-2" data-frozen-genui="visual_canvas">
         <A2uiReplyContext.Provider value={{ historical: true }}>
-          <div className="picus-a2ui min-w-0 [&_.picus-a2ui-card]:border-line/80 [&_.picus-a2ui-card]:shadow-none">
+          <div className="picus-a2ui min-w-0">
             <VisualCanvasView
               componentId={block.key}
               title={title}
@@ -148,6 +148,7 @@ export function FrozenVisualCanvasBlock({
               css={data.css}
               script={data.script}
               caption={data.caption}
+              embedded
             />
           </div>
         </A2uiReplyContext.Provider>
