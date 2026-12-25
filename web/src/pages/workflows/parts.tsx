@@ -195,7 +195,14 @@ export function useTriggerSummary(): (trigger: Trigger) => string {
       const inputs = trigger.inputs ?? [];
       return inputs.length ? t('trigger.summary.manualInputs', { names: inputs.join(', ') }) : t('trigger.summary.manual');
     }
-    if (trigger.type === 'schedule') return t('trigger.summary.schedule', { interval: interval(trigger.interval_minutes ?? 60) });
+    if (trigger.type === 'schedule') {
+      if (trigger.cron?.trim()) {
+        return trigger.timezone?.trim()
+          ? t('trigger.summary.cronTz', { cron: trigger.cron.trim(), timezone: trigger.timezone.trim() })
+          : t('trigger.summary.cron', { cron: trigger.cron.trim() });
+      }
+      return t('trigger.summary.schedule', { interval: interval(trigger.interval_minutes ?? 60) });
+    }
     const parts = [(trigger.events ?? []).map(event => t(`trigger.event.${event}`)).join(t('list.separator')) || t('trigger.summary.noEvents')];
     if (trigger.severities?.length) parts.push(trigger.severities.join('/'));
     if (trigger.services?.length) parts.push(trigger.services.join(', '));
@@ -253,17 +260,27 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
   };
 }
 
+/** Formats a duration in milliseconds: "320 ms", "4.2 s", "3 min 05 s". */
+export function useFormatDurationMs(): (ms: number | null | undefined) => string {
+  const { t } = useTranslation('workflows');
+  return ms => {
+    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+    const clamped = Math.max(0, Math.round(ms));
+    if (clamped < 1000) return t('unit.ms', { value: formatNumber(clamped) });
+    if (clamped < 60_000) return t('unit.s', { value: formatNumber(clamped / 1000, { maximumFractionDigits: 1 }) });
+    const minutes = Math.floor(clamped / 60_000);
+    if (minutes < 60) return t('unit.ms2', { minutes, seconds: String(Math.floor((clamped % 60_000) / 1000)).padStart(2, '0') });
+    return t('unit.hm', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
+  };
+}
+
 /** How long a run or a step took: "320 ms", "4.2 s", "3 min 05 s". */
 export function useElapsed(): (from: string | null, to: string | null) => string {
-  const { t } = useTranslation('workflows');
+  const formatMs = useFormatDurationMs();
   return (from, to) => {
     if (!from) return '—';
     const ms = Math.max(0, new Date(to ?? Date.now()).getTime() - new Date(from).getTime());
-    if (ms < 1000) return t('unit.ms', { value: formatNumber(ms) });
-    if (ms < 60_000) return t('unit.s', { value: formatNumber(ms / 1000, { maximumFractionDigits: 1 }) });
-    const minutes = Math.floor(ms / 60_000);
-    if (minutes < 60) return t('unit.ms2', { minutes, seconds: String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0') });
-    return t('unit.hm', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
+    return formatMs(ms);
   };
 }
 
