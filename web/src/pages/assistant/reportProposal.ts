@@ -12,6 +12,9 @@ const proposal = z.object({
     takeaway: z.string().trim().min(1).max(480).optional(),
     width: z.enum(['full', 'half', 'two-thirds', 'one-third']).optional(),
     before: key.optional(),
+    after: key.optional(),
+    hidden: z.boolean().optional(),
+    section: z.string().trim().max(64).optional(),
     kind: z.enum(['line', 'area', 'pie', 'donut', 'gauge', 'progress']).optional(),
     series: z.array(coordinate).min(1).max(64).optional(),
     window: z.object({ from_ms: coordinate.max(253402300799999), to_ms: coordinate.max(253402300799999) }).strict().optional(),
@@ -70,7 +73,10 @@ export function parseReportProposal(reply: string, scope: EditScope) {
     const seen = new Set<string>();
     for (const edit of out.data.edits) {
       if (!scope.keys.includes(edit.key) || seen.has(edit.key) || Object.keys(edit).length === 1) return invalid;
+      if (edit.before && edit.after) return invalid;
       if (edit.before && (!scope.keys.includes(edit.before) || edit.before === edit.key)) return invalid;
+      if (edit.after && (!scope.keys.includes(edit.after) || edit.after === edit.key)) return invalid;
+      if (edit.section !== undefined && /[\r\n<>{}[\]]/.test(edit.section)) return invalid;
       if (edit.series && new Set(edit.series).size !== edit.series.length) return invalid;
       if (edit.window && edit.window.from_ms > edit.window.to_ms) return invalid;
       seen.add(edit.key);

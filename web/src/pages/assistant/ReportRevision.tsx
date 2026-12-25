@@ -12,6 +12,8 @@ import { editScopes, parseReportProposal, revisionTitleLimit, type EditScope, ty
 
 export { stripReportProposal } from './reportProposal';
 
+type RevisionBlock = ResolvedBlock & { hidden?: boolean; section?: string };
+
 const DiffCard = lazy(() => import('../reports/BlockDiffCard').then(module => ({ default: module.BlockDiffCard })));
 const widths: BlockWidth[] = ['full', 'two-thirds', 'half', 'one-third'];
 const kinds: NonNullable<ProposalEdit['kind']>[][] = [['line', 'area'], ['pie', 'donut'], ['gauge', 'progress']];
@@ -45,7 +47,7 @@ function matchesBlock(edit: ProposalEdit, block?: ResolvedBlock) {
 }
 
 function RevisionInput({ block, edit, change, id, version, language, timezone }: {
-  block: ResolvedBlock;
+  block: RevisionBlock;
   edit: ProposalEdit;
   change: (value: ProposalEdit) => void;
   id: number;
@@ -61,6 +63,10 @@ function RevisionInput({ block, edit, change, id, version, language, timezone }:
   const title = block.title ?? block.key;
   const limit = revisionTitleLimit(block.type, language);
   const length = [...(edit.title?.trim() ?? '')].length;
+  const currentHidden = edit.hidden ?? Boolean(block.hidden);
+  const sectionValue = edit.section ?? block.section ?? '';
+  const showSectionField = edit.section !== undefined || Boolean(block.section);
+  const showHiddenToggle = edit.hidden !== undefined || Boolean(block.hidden);
   return <section className="grid min-w-0 gap-3 border-b border-line py-4 first:pt-0 last:border-0 last:pb-0">
     <div className="flex flex-wrap items-center gap-2">
       <a className="text-sm font-semibold text-accent-fg hover:underline"
@@ -113,6 +119,51 @@ function RevisionInput({ block, edit, change, id, version, language, timezone }:
       <span>{t('revision.move', { key: edit.before })}</span>
       <Button variant="ghost" size="sm" onClick={() => change({ ...edit, before: undefined })}>{t('revision.restore')}</Button>
     </div>}
+    {edit.after && <div className="flex flex-wrap items-center gap-2">
+      <span>{t('revision.moveAfter', { key: edit.after })}</span>
+      <Button variant="ghost" size="sm" onClick={() => change({ ...edit, after: undefined })}>{t('revision.restore')}</Button>
+    </div>}
+    {showHiddenToggle && <div className="flex flex-wrap items-center gap-2">
+      <span>{t(currentHidden ? 'revision.hidden' : 'revision.visible')}</span>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          const next = !currentHidden;
+          change({ ...edit, hidden: next === Boolean(block.hidden) ? undefined : next });
+        }}
+      >
+        {t(currentHidden ? 'revision.showBlock' : 'revision.hideBlock')}
+      </Button>
+      {edit.hidden !== undefined && (
+        <Button variant="ghost" size="sm" onClick={() => change({ ...edit, hidden: undefined })}>{t('revision.restore')}</Button>
+      )}
+    </div>}
+    {showSectionField && <label className="grid min-w-0 gap-1">
+      <span className="flex justify-between gap-2">
+        <span>{t('revision.section')}</span>
+        {edit.section !== undefined && (
+          <button
+            type="button"
+            onClick={() => change({ ...edit, section: undefined })}
+            className="text-xs font-medium text-accent-fg hover:underline"
+          >
+            {t('revision.restore')}
+          </button>
+        )}
+      </span>
+      <input
+        aria-label={t('revision.section')}
+        aria-invalid={[...sectionValue.trim()].length > 64 || /[\r\n<>{}[\]]/.test(sectionValue)}
+        className={inputStyle}
+        placeholder={t('revision.sectionPlaceholder')}
+        value={sectionValue}
+        onChange={e => {
+          const next = e.target.value;
+          change({ ...edit, section: next.trim() === (block.section ?? '') ? undefined : next });
+        }}
+      />
+    </label>}
     <label className="grid gap-1">{t('revision.proposal')}
       <textarea className={inputStyle} rows={2} placeholder={t('revision.unchanged')} value={edit.takeaway ?? ''}
         onChange={e => change({ ...edit, takeaway: e.target.value || undefined })} />
@@ -120,14 +171,20 @@ function RevisionInput({ block, edit, change, id, version, language, timezone }:
   </section>;
 }
 
-function reviewedEdit(block: ResolvedBlock | undefined, edit: ProposalEdit): ProposalEdit | null {
+function reviewedEdit(block: RevisionBlock | undefined, edit: ProposalEdit): ProposalEdit | null {
   if (!block) return null;
   const title = edit.title?.trim();
   const takeaway = edit.takeaway?.trim();
-  const out = { ...edit, title: title === block.title ? undefined : title || undefined,
+  const section = edit.section !== undefined ? edit.section.trim() : undefined;
+  const out = {
+    ...edit,
+    title: title === block.title ? undefined : title || undefined,
     takeaway: takeaway === block.takeaway ? undefined : takeaway || undefined,
     width: edit.width === block.width ? undefined : edit.width,
-    kind: block.type === 'chart' && edit.kind === ((block.data as ChartBlockData | undefined)?.kind ?? 'line') ? undefined : edit.kind };
+    hidden: edit.hidden === Boolean(block.hidden) ? undefined : edit.hidden,
+    section: section === undefined || section === (block.section ?? '') ? undefined : section,
+    kind: block.type === 'chart' && edit.kind === ((block.data as ChartBlockData | undefined)?.kind ?? 'line') ? undefined : edit.kind,
+  };
   return Object.entries(out).some(([k, value]) => k !== 'key' && value !== undefined) ? out : null;
 }
 
@@ -171,6 +228,7 @@ function RevisionDialog({ scope, reply }: { scope: EditScope; reply: string }) {
   const pending = preview.isPending || save.isPending;
   const invalidText = page && edits.some(e => (e.title && [...e.title].length > revisionTitleLimit(blocks.get(e.key)!.type, page.language))
     || (e.takeaway && [...e.takeaway].length > 240)
+    || (e.section && ([...e.section].length > 64 || /[\r\n<>{}[\]]/.test(e.section)))
     || /[\r\n{}[\]]/.test((e.title ?? '') + (e.takeaway ?? '')));
   const ready = preview.data && preview.variables && preview.data.from === version && preview.data.to === version + 1 &&
     preview.data.blocks.length > 0 && !preview.data.partial;

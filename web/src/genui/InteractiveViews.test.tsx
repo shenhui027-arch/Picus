@@ -10,6 +10,7 @@ import { isValidActionIntent, parseAction, resolveActionIntentPath, uiText } fro
 import {
   ActionBarView,
   buildActionBarMessage,
+  buildWhatIfOverrideSnapshot,
   CompareCardView,
   computeWhatIfTone,
   defaultControlStep,
@@ -424,6 +425,56 @@ describe('WhatIf', () => {
     expect(updated).toContain('10%');
     expect(updated.match(/data-whatif-tone="bad"/g)).toHaveLength(2);
     expect(updated).not.toMatch(/disabled=""[^>]*>.*重置/);
+  });
+
+  it('tracks live WhatIf slider overrides with control & metric diff pairs and clears cleanly on reset', () => {
+    const defaults = { qps: 800, replicas: 4 };
+    const baselineSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { qps: 800, replicas: 4 },
+      defaults,
+    });
+    expect(baselineSnap.changed).toBe(false);
+    expect(baselineSnap.summaryPairs).toEqual([]);
+
+    // User drags replicas 4 -> 8: CPU drops 50% -> 25%, headroom rises 50% -> 75%
+    const adjustedSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { qps: 800, replicas: 8 },
+      defaults,
+    });
+    expect(adjustedSnap.changed).toBe(true);
+    expect(adjustedSnap.values).toEqual({ qps: 800, replicas: 8 });
+    expect(adjustedSnap.defaults).toEqual(defaults);
+    expect(adjustedSnap.summaryPairs).toEqual([
+      { kind: 'control', label: '副本数', baselineDisplay: '4', currentDisplay: '8' },
+      { kind: 'metric', label: '单副本 CPU', baselineDisplay: '50%', currentDisplay: '25%' },
+      { kind: 'metric', label: '可用余量', baselineDisplay: '50%', currentDisplay: '75%' },
+    ]);
+
+    // Reset back to defaults clears changed & summaryPairs
+    const resetSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { ...defaults },
+      defaults,
+    });
+    expect(resetSnap.changed).toBe(false);
+    expect(resetSnap.summaryPairs).toEqual([]);
   });
 
   it('validates control bounds and safe expressions in surface.ts', () => {
