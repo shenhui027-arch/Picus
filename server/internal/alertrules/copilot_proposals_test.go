@@ -18,6 +18,8 @@ import (
 	"time"
 
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/anomaly"
@@ -41,11 +43,13 @@ func (stubIncidents) OpenByAlertName(context.Context) (map[string][]incidents.In
 type fakeLLMClient struct {
 	calls     atomic.Int32
 	lastSys   string
+	requests  []llm.Request
 	responses []string
 }
 
 func (f *fakeLLMClient) Chat(_ context.Context, req llm.Request, _ func(string)) (llm.Response, error) {
 	f.lastSys = req.System
+	f.requests = append(f.requests, req)
 	idx := int(f.calls.Add(1)) - 1
 	if idx >= len(f.responses) {
 		idx = len(f.responses) - 1
@@ -796,5 +800,252 @@ func TestProposalReviewRBACDomains(t *testing.T) {
 		if code, _ := authorizeProposalReview(domain, admin); code != "" {
 			t.Fatalf("domain %s: expected admin allowed, got %q", domain, code)
 		}
+	}
+}
+
+func TestCallDraftLLMRecoversFromTruncatedOrEmptyJSON(t *testing.T) {
+	validResp := `{"kind":"custom","explanation":"磁盘空间告警","recommendation":"观察 24h","recommended_mode":"active","rule_draft":{"name":"HostDiskLow","expr":"100 * (1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 85","for":"10m","severity":"warning"}}`
+
+	cases := []struct {
+		name      string
+		firstResp string
+	}{
+		{
+			name:      "truncated_mid_object",
+			firstResp: `{"kind":"custom","explanation":"磁盘空间告警","rule_draft":{"name":"HostDiskLow","expr":"node_filesystem_avail_bytes < 100"`,
+		},
+		{
+			name:      "empty_response",
+			firstResp: "   ",
+		},
+		{
+			name:      "unclosed_markdown_fence_truncated_json",
+			firstResp: "```json\n" + `{"kind":"custom","explanation":"磁盘空间告警","rule_draft":{"name":"HostDiskLow"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeLLMClient{
+				responses: []string{tc.firstResp, validResp},
+			}
+			initialMsgs := []llm.Message{{Role: llm.RoleUser, Text: "帮我配置磁盘空间不足告警"}}
+			got, err := callDraftLLM(context.Background(), client, "system prompt", initialMsgs)
+			if err != nil {
+				t.Fatalf("expected recovery on retry, got error: %v", err)
+			}
+			if client.calls.Load() != 2 {
+				t.Fatalf("expected 2 LLM calls (1 truncated + 1 retry), got %d", client.calls.Load())
+			}
+			if len(client.requests) != 2 || client.requests[0].MaxTokens != 4096 || client.requests[1].MaxTokens != 4096 {
+				t.Fatalf("expected MaxTokens=4096 on both calls, got: %+v", client.requests)
+			}
+			if got.Kind != "custom" || len(got.RuleDraft) == 0 {
+				t.Fatalf("unexpected recovered draft: %+v", got)
+			}
+			// Ensure retry prompt never sends an empty assistant message and reminds about compact JSON.
+			retryMsgs := client.requests[1].Messages
+			for _, m := range retryMsgs {
+				if strings.TrimSpace(m.Text) == "" {
+					t.Fatalf("retry request must not contain empty message: %+v", retryMsgs)
+				}
+			}
+			lastRetry := retryMsgs[len(retryMsgs)-1]
+			if lastRetry.Role != llm.RoleUser || !strings.Contains(lastRetry.Text, "JSON") {
+				t.Fatalf("expected final retry user reminder mentioning JSON, got: %+v", lastRetry)
+			}
+		})
+	}
+
+	t.Run("non_truncated_invalid_json_fails_fast", func(t *testing.T) {
+		client := &fakeLLMClient{
+			responses: []string{"sorry, I cannot do that"},
+		}
+		if _, err := callDraftLLM(context.Background(), client, "sys", []llm.Message{{Role: llm.RoleUser, Text: "test"}}); err == nil {
+			t.Fatal("expected error for non-JSON response")
+		}
+		if client.calls.Load() != 1 {
+			t.Fatalf("expected single call without retry for non-truncated garbage, got %d", client.calls.Load())
+		}
+	})
+}
+
+func TestNoiseDiagnoseSwitchToAnomalyExtractsValidSignal(t *testing.T) {
+	serviceHighLatencyExpr := `histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))) > 2
+and
+sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])) > 0.1`
+
+	serviceHighErrorRateExpr := `(
+    sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+  /
+    sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+) * 100 > 5
+and
+sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m])) > 0.1
+unless (
+  sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+    < 0.75 * avg_over_time((sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])))[15m:1m] offset 2m)
+  and
+  sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+    <= 1.05 * avg_over_time((sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m])))[15m:1m] offset 2m)
+)`
+
+	svc := newTestAlertService(t, "")
+	avgMins := 2.5
+	noisyStats := AnomalyNoise{
+		Firings7d:       6,
+		Firings30d:      12,
+		AvgMinutes30d:   &avgMins,
+		Investigated30d: 4,
+		NoFault30d:      3,
+	}
+
+	validCases := []struct {
+		name          string
+		ruleName      string
+		custom        *customRule
+		loaded        *v1.AlertingRule
+		wantSubstring string
+		wantCategory  string
+	}{
+		{
+			name:     "builtin_ServiceHighLatency",
+			ruleName: "ServiceHighLatency",
+			loaded: &v1.AlertingRule{
+				Name:     "ServiceHighLatency",
+				Query:    serviceHighLatencyExpr,
+				Duration: 300,
+				Labels:   model.LabelSet{"severity": "warning"},
+			},
+			wantSubstring: "histogram_quantile",
+			wantCategory:  "latency",
+		},
+		{
+			name:     "builtin_ServiceHighErrorRate",
+			ruleName: "ServiceHighErrorRate",
+			loaded: &v1.AlertingRule{
+				Name:     "ServiceHighErrorRate",
+				Query:    serviceHighErrorRateExpr,
+				Duration: 60,
+				Labels:   model.LabelSet{"severity": "critical"},
+			},
+			wantSubstring: "traces_spanmetrics_calls_total",
+			wantCategory:  "error_rate",
+		},
+		{
+			name:     "custom_comparison_with_volume_guard",
+			ruleName: "CheckoutSlowQueries",
+			custom: &customRule{
+				ruleSpec: ruleSpec{
+					Name:     "CheckoutSlowQueries",
+					Expr:     `(sum by (service) (rate(http_requests_total{status=~"5.."}[5m])) / sum by (service) (rate(http_requests_total[5m]))) > 0.05 and sum by (service) (rate(http_requests_total[5m])) > 10`,
+					For:      "5m",
+					Severity: "error",
+				},
+			},
+			wantSubstring: "http_requests_total",
+			wantCategory:  "saturation",
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var cr customRule
+			isCustom := false
+			if tc.custom != nil {
+				cr = *tc.custom
+				isCustom = true
+			}
+			var ar v1.AlertingRule
+			hasLoaded := false
+			if tc.loaded != nil {
+				ar = *tc.loaded
+				hasLoaded = true
+			}
+
+			diag, noisy := diagnoseStandardRule(tc.ruleName, cr, isCustom, ar, hasLoaded, noisyStats)
+			if !noisy {
+				t.Fatalf("expected %s to be diagnosed as noisy", tc.ruleName)
+			}
+
+			var switchRec *NoiseRecommendation
+			for i := range diag.Recommendations {
+				if diag.Recommendations[i].Action == "switch_to_anomaly" {
+					switchRec = &diag.Recommendations[i]
+					break
+				}
+			}
+			if switchRec == nil {
+				t.Fatalf("expected switch_to_anomaly recommendation for %s, got: %+v", tc.ruleName, diag.Recommendations)
+			}
+
+			var patch map[string]any
+			if err := json.Unmarshal(switchRec.CandidatePatch, &patch); err != nil {
+				t.Fatalf("unmarshal candidate_patch: %v", err)
+			}
+			signal, _ := patch["signal"].(string)
+			if strings.TrimSpace(signal) == "" {
+				t.Fatalf("expected non-empty signal in candidate_patch, got: %s", string(switchRec.CandidatePatch))
+			}
+			if !strings.Contains(signal, tc.wantSubstring) {
+				t.Fatalf("signal %q missing expected metric/func %q", signal, tc.wantSubstring)
+			}
+			if gotCat, _ := patch["category"].(string); gotCat != tc.wantCategory {
+				t.Fatalf("expected category %q, got %q", tc.wantCategory, gotCat)
+			}
+
+			// Verify extracted signal parses cleanly as a comparison-free vector expression.
+			parsed, err := parser.ParseExpr(signal)
+			if err != nil {
+				t.Fatalf("extracted signal failed PromQL parse: %v (signal=%q)", err, signal)
+			}
+			if parsed.Type() != parser.ValueTypeVector {
+				t.Fatalf("extracted signal must be vector, got %v (signal=%q)", parsed.Type(), signal)
+			}
+			if bin, ok := parsed.(*parser.BinaryExpr); ok {
+				if bin.Op.IsComparisonOperator() || bin.Op == parser.LAND || bin.Op == parser.LOR || bin.Op == parser.LUNLESS {
+					t.Fatalf("extracted signal still has top-level comparison/logical operator %s: %q", bin.Op, signal)
+				}
+			}
+
+			// Verify candidate_patch passes backtestAnomaly validation with valid: true!
+			bt := svc.backtestAnomaly(context.Background(), switchRec.CandidatePatch, "24h", 24*time.Hour, 5*time.Minute)
+			if !bt.Valid || len(bt.Issues) > 0 {
+				t.Fatalf("backtestAnomaly rejected candidate_patch for %s: valid=%v issues=%v summary=%q patch=%s",
+					tc.ruleName, bt.Valid, bt.Issues, bt.Summary, string(switchRec.CandidatePatch))
+			}
+			if bt.GeneratedPromQL == "" || len(bt.RecordingRules) == 0 {
+				t.Fatalf("expected generated anomaly PromQL and recording rules, got: %+v", bt)
+			}
+		})
+	}
+
+	// Negative cases: rules with no extractable / unsuitable metric signal must omit switch_to_anomaly.
+	omitCases := []struct {
+		name     string
+		ruleName string
+		expr     string
+	}{
+		{name: "empty_expr", ruleName: "HistoricalDeletedRule", expr: ""},
+		{name: "excluded_up_metric", ruleName: "PlatformComponentDown", expr: `up{job="prometheus"} == 0`},
+		{name: "scalar_only", ruleName: "ConstantAlert", expr: `1 > 0`},
+	}
+	for _, tc := range omitCases {
+		t.Run("omit_"+tc.name, func(t *testing.T) {
+			var ar v1.AlertingRule
+			hasLoaded := tc.expr != ""
+			if hasLoaded {
+				ar = v1.AlertingRule{Name: tc.ruleName, Query: tc.expr, Labels: model.LabelSet{"severity": "warning"}}
+			}
+			diag, noisy := diagnoseStandardRule(tc.ruleName, customRule{}, false, ar, hasLoaded, noisyStats)
+			if !noisy {
+				t.Fatalf("expected %s to be diagnosed as noisy", tc.ruleName)
+			}
+			for _, rec := range diag.Recommendations {
+				if rec.Action == "switch_to_anomaly" {
+					t.Fatalf("expected switch_to_anomaly to be omitted for %s, but got patch: %s", tc.ruleName, string(rec.CandidatePatch))
+				}
+			}
+		})
 	}
 }

@@ -10,11 +10,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/promql/parser"
 
 	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/textutil"
 )
 
 // NoiseDiagnoseRequest asks Picus to rank noisy/flapping alert rules and suggest concrete patches.
@@ -113,6 +117,26 @@ func (s *Service) DiagnoseNoise(ctx context.Context, req NoiseDiagnoseRequest) (
 				customByName[cr.Name] = cr
 			}
 		}
+		loadedByName := map[string]v1.AlertingRule{}
+		if s.rules != nil {
+			groups, err := s.rules.AlertRules(ctx)
+			if err != nil {
+				s.log.Warn("noise diagnose: read prometheus alert rules", "error", err)
+			} else {
+				for _, g := range groups {
+					if g.Name == anomaly.GroupName {
+						continue
+					}
+					for _, raw := range g.Rules {
+						if ar, ok := raw.(v1.AlertingRule); ok {
+							if _, exists := loadedByName[ar.Name]; !exists {
+								loadedByName[ar.Name] = ar
+							}
+						}
+					}
+				}
+			}
+		}
 		anomalyNames := map[string]bool{}
 		if pack := anomaly.Active(); pack != nil {
 			for _, r := range pack.Rules {
@@ -128,7 +152,8 @@ func (s *Service) DiagnoseNoise(ctx context.Context, req NoiseDiagnoseRequest) (
 					continue
 				}
 				cr, isCustom := customByName[ruleName]
-				if d, noisy := diagnoseStandardRule(ruleName, cr, isCustom, stats); noisy {
+				ar, hasLoaded := loadedByName[ruleName]
+				if d, noisy := diagnoseStandardRule(ruleName, cr, isCustom, ar, hasLoaded, stats); noisy {
 					items = append(items, d)
 				}
 			}
@@ -387,7 +412,7 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 	}, true
 }
 
-func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, stats AnomalyNoise) (NoisyRuleDiagnosis, bool) {
+func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.AlertingRule, hasLoaded bool, stats AnomalyNoise) (NoisyRuleDiagnosis, bool) {
 	score, falseRatio, grade := scoreNoise(stats)
 	if score < 15 && stats.Firings7d < 3 && stats.NoFault30d == 0 {
 		return NoisyRuleDiagnosis{}, false
@@ -404,6 +429,16 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, stats A
 		expr = cr.Expr
 		if cr.For != "" {
 			forStr = cr.For
+		}
+	} else if hasLoaded {
+		expr = strings.TrimSpace(ar.Query)
+		if sev := strings.TrimSpace(string(ar.Labels["severity"])); incidentSeverity(sev) != "" {
+			severity = sev
+		}
+		if ar.Duration > 0 {
+			if d := model.Duration(time.Duration(ar.Duration * float64(time.Second))); d > 0 {
+				forStr = d.String()
+			}
 		}
 	}
 
@@ -432,32 +467,15 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, stats A
 		if stats.Investigated30d > 0 && falseRatio >= 0.4 {
 			reasons = append(reasons, fmt.Sprintf("无故障误报占比 %.0f%%", falseRatio*100))
 		}
-		anomalyName := strings.ToLower(ruleName)
-		if !anomalyRuleNameRe.MatchString(anomalyName) {
-			anomalyName = "rule_" + strings.TrimLeft(anomalyName, "0123456789_")
+		if raw, ok := buildSwitchToAnomalyPatch(ruleName, severity, expr); ok {
+			recs = append(recs, NoiseRecommendation{
+				Action:         "switch_to_anomaly",
+				Title:          "迁移为动态基线异常规则（影子模式验证）",
+				Reason:         "静态阈值难以适应周期性业务波动，建议转为动态基线规则并以 shadow 模式观察 24h。",
+				BacktestKind:   "anomaly",
+				CandidatePatch: raw,
+			})
 		}
-		raw, _ := json.Marshal(map[string]any{
-			"name":            anomalyName,
-			"title":           ruleName + " 动态基线",
-			"category":        "saturation",
-			"form":            "service",
-			"signal":          expr,
-			"by":              []string{"service"},
-			"unit":            "number",
-			"mode":            anomaly.ModeShadow,
-			"severity":        severity,
-			"for":             "5m",
-			"ratio":           1.5,
-			"absolute_min":    1,
-			"baseline_window": "1d",
-		})
-		recs = append(recs, NoiseRecommendation{
-			Action:         "switch_to_anomaly",
-			Title:          "迁移为动态基线异常规则（影子模式验证）",
-			Reason:         "静态阈值难以适应周期性业务波动，建议转为动态基线规则并以 shadow 模式观察 24h。",
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
 	}
 	if len(recs) == 0 {
 		raw, _ := json.Marshal(map[string]any{
@@ -494,6 +512,161 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, stats A
 		Diagnosis:       strings.Join(reasons, "；"),
 		Recommendations: recs,
 	}, true
+}
+
+func buildSwitchToAnomalyPatch(ruleName, severity, rawExpr string) (json.RawMessage, bool) {
+	signalExpr := extractAnomalySignal(rawExpr)
+	if signalExpr == "" {
+		return nil, false
+	}
+	if incidentSeverity(severity) == "" {
+		severity = "warning"
+	}
+	category, unit, form, by, absMin := inferAnomalyShape(ruleName, signalExpr)
+	patch := map[string]any{
+		"name":            sanitizeAnomalyRuleName(ruleName),
+		"title":           textutil.ClipRunes(ruleName+" 动态基线", 64),
+		"category":        category,
+		"form":            form,
+		"signal":          signalExpr,
+		"by":              by,
+		"unit":            unit,
+		"mode":            anomaly.ModeShadow,
+		"severity":        severity,
+		"for":             "5m",
+		"ratio":           1.5,
+		"absolute_min":    absMin,
+		"baseline_window": "1d",
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return nil, false
+	}
+	var draft anomalyRuleDraft
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		return nil, false
+	}
+	if _, issues := buildAndValidateAnomalyDraft(draft); len(issues) > 0 {
+		return nil, false
+	}
+	return raw, true
+}
+
+// extractAnomalySignal parses a PromQL alerting expression and recursively unwraps
+// parenthesized expressions, logical/set operators (and/or/unless), and comparison
+// operators (>, >=, <, <=, ==, !=) to recover a comparison-free vector metric signal.
+func extractAnomalySignal(rawExpr string) string {
+	rawExpr = strings.TrimSpace(rawExpr)
+	if rawExpr == "" {
+		return ""
+	}
+	expr, err := parser.ParseExpr(rawExpr)
+	if err != nil {
+		return ""
+	}
+	expr = unwrapSignalExpr(expr)
+	if expr == nil || expr.Type() != parser.ValueTypeVector {
+		return ""
+	}
+	hasMetric := false
+	hasBool := false
+	parser.Inspect(expr, func(node parser.Node, _ []parser.Node) error {
+		switch n := node.(type) {
+		case *parser.VectorSelector:
+			hasMetric = true
+		case *parser.BinaryExpr:
+			if n.ReturnBool {
+				hasBool = true
+			}
+		}
+		return nil
+	})
+	if !hasMetric || hasBool {
+		return ""
+	}
+	return strings.TrimSpace(expr.String())
+}
+
+func unwrapSignalExpr(expr parser.Expr) parser.Expr {
+	for expr != nil {
+		switch e := expr.(type) {
+		case *parser.ParenExpr:
+			expr = e.Expr
+		case *parser.BinaryExpr:
+			switch {
+			case e.Op == parser.LAND || e.Op == parser.LOR || e.Op == parser.LUNLESS:
+				expr = e.LHS
+			case e.Op.IsComparisonOperator():
+				if e.LHS.Type() == parser.ValueTypeScalar && e.RHS.Type() == parser.ValueTypeVector {
+					expr = e.RHS
+				} else {
+					expr = e.LHS
+				}
+			default:
+				return expr
+			}
+		default:
+			return expr
+		}
+	}
+	return nil
+}
+
+func inferAnomalyShape(ruleName, signalExpr string) (category, unit, form string, by []string, absMin float64) {
+	lowerName := strings.ToLower(ruleName)
+	lowerSig := strings.ToLower(signalExpr)
+
+	category = string(anomaly.CategorySaturation)
+	unit = "number"
+	absMin = 1.0
+	switch {
+	case strings.Contains(lowerName, "latency") || strings.Contains(lowerName, "duration") || strings.Contains(lowerSig, "histogram_quantile"):
+		category = string(anomaly.CategoryLatency)
+		unit = "seconds"
+		absMin = 0.2
+	case strings.Contains(lowerName, "error") || strings.Contains(lowerName, "5xx"):
+		category = string(anomaly.CategoryErrorRate)
+		unit = "ratio"
+		absMin = 0.02
+		if strings.Contains(lowerSig, "* 100") {
+			unit = "number"
+			absMin = 1.0
+		}
+	}
+
+	form = string(anomaly.FormService)
+	by = []string{"service"}
+	if strings.HasPrefix(lowerName, "host") || strings.Contains(lowerSig, "node_") || strings.Contains(lowerSig, "host_name") {
+		form = string(anomaly.FormHost)
+		by = []string{"instance"}
+	}
+	return category, unit, form, by, absMin
+}
+
+func sanitizeAnomalyRuleName(ruleName string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(ruleName)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := strings.Trim(b.String(), "_")
+	if name == "" || name[0] < 'a' || name[0] > 'z' {
+		name = "rule_" + strings.TrimLeft(name, "0123456789_")
+	}
+	if name == "rule_" {
+		name = "rule_anomaly"
+	}
+	if len(name) > 64 {
+		name = strings.TrimRight(name[:64], "_")
+		if name == "" {
+			name = "rule_anomaly"
+		}
+	}
+	return name
 }
 
 func cloneMap(in map[string]any) map[string]any {

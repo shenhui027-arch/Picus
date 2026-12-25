@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -221,30 +222,70 @@ func buildDraftSystemPrompt(preferredKind, lang, metricContext string, promAvail
 	return b.String()
 }
 
+const draftLLMMaxTokens = 4096
+
 func callDraftLLM(ctx context.Context, client llm.Client, systemPrompt string, messages []llm.Message) (llmDraftPayload, error) {
-	cCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	resp, err := client.Chat(cCtx, llm.Request{
-		System:    systemPrompt,
-		Messages:  messages,
-		MaxTokens: 2048,
-	}, nil)
-	if err != nil {
-		return llmDraftPayload{}, err
+	reqMessages := messages
+	for attempt := 0; attempt < 2; attempt++ {
+		cCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		resp, err := client.Chat(cCtx, llm.Request{
+			System:    systemPrompt,
+			Messages:  reqMessages,
+			MaxTokens: draftLLMMaxTokens,
+		}, nil)
+		cancel()
+		if err != nil {
+			return llmDraftPayload{}, err
+		}
+		raw := extractJSONBlock(resp.Text)
+		var out llmDraftPayload
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			if attempt == 0 && isTruncatedOrEmptyJSON(raw, resp.StopReason, err) {
+				reqMessages = appendTruncatedJSONRetry(messages, resp.Text)
+				continue
+			}
+			return llmDraftPayload{}, fmt.Errorf("模型未返回合法 JSON：%w", err)
+		}
+		out.Kind = strings.TrimSpace(strings.ToLower(out.Kind))
+		if out.Kind != "custom" && out.Kind != "anomaly" {
+			out.Kind = "custom"
+		}
+		if len(out.RuleDraft) == 0 {
+			return llmDraftPayload{}, errors.New("模型返回的 rule_draft 为空")
+		}
+		return out, nil
 	}
-	raw := extractJSONBlock(resp.Text)
-	var out llmDraftPayload
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return llmDraftPayload{}, fmt.Errorf("模型未返回合法 JSON：%w", err)
+	return llmDraftPayload{}, errors.New("模型未返回合法 JSON")
+}
+
+func isTruncatedOrEmptyJSON(raw, stopReason string, err error) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
 	}
-	out.Kind = strings.TrimSpace(strings.ToLower(out.Kind))
-	if out.Kind != "custom" && out.Kind != "anomaly" {
-		out.Kind = "custom"
+	if stopReason == llm.StopMaxTokens {
+		return true
 	}
-	if len(out.RuleDraft) == 0 {
-		return llmDraftPayload{}, errors.New("模型返回的 rule_draft 为空")
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
 	}
-	return out, nil
+	return err != nil && strings.Contains(err.Error(), "unexpected end of JSON input")
+}
+
+func appendTruncatedJSONRetry(messages []llm.Message, partial string) []llm.Message {
+	const reminder = "你刚才的输出为空或被截断，不是完整 JSON。请只输出一个完整、紧凑的单 JSON 对象，不要包含 Markdown 代码块标记或任何多余说明。"
+	retryMessages := append([]llm.Message(nil), messages...)
+	if strings.TrimSpace(partial) != "" {
+		retryMessages = append(retryMessages,
+			llm.Message{Role: llm.RoleAssistant, Text: partial},
+			llm.Message{Role: llm.RoleUser, Text: reminder},
+		)
+		return retryMessages
+	}
+	if n := len(retryMessages); n > 0 && retryMessages[n-1].Role == llm.RoleUser {
+		retryMessages[n-1].Text = retryMessages[n-1].Text + "\n\n" + reminder
+		return retryMessages
+	}
+	return append(retryMessages, llm.Message{Role: llm.RoleUser, Text: reminder})
 }
 
 func extractJSONBlock(text string) string {
@@ -256,12 +297,15 @@ func extractJSONBlock(text string) string {
 		}
 		if end := strings.Index(rest, "```"); end >= 0 {
 			s = strings.TrimSpace(rest[:end])
+		} else {
+			s = strings.TrimSpace(rest)
 		}
 	}
 	if start := strings.IndexByte(s, '{'); start >= 0 {
 		if end := strings.LastIndexByte(s, '}'); end > start {
 			return s[start : end+1]
 		}
+		return s[start:]
 	}
 	return s
 }
