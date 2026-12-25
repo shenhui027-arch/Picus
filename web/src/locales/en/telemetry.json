@@ -986,5 +986,60 @@
       "kernel_below_5_17": "Kernel below 5.17",
       "not_reported": "Edge has not reported host details yet"
     }
+  },
+  "translator": {
+    "badge": "AI Query Assistant",
+    "nlToQuery": "Natural language → Query",
+    "nlToQueryShort": "NL → {{dialect}}",
+    "explainQuery": "Explain current query",
+    "explainDisabledHint": "No active query expression to explain",
+    "placeholder": {
+      "promql": "Describe the metric you want in plain language, press Enter to generate PromQL…",
+      "logql": "Describe the logs you want in plain language, press Enter to generate LogQL…",
+      "traceql": "Describe the traces you want in plain language, press Enter to generate TraceQL…"
+    },
+    "examplesLabel": "Quick examples",
+    "examples": {
+      "promql": {
+        "e1": "5xx error request rate by service over the last 5m",
+        "e2": "Top 5 hosts by CPU usage",
+        "e3": "P99 request latency for checkout service"
+      },
+      "logql": {
+        "e1": "Error logs containing timeout in checkout service",
+        "e2": "Count ERROR logs by service over the last 15m",
+        "e3": "JSON logs from payment service with status >= 500"
+      },
+      "traceql": {
+        "e1": "Failed traces in checkout slower than 500ms",
+        "e2": "Server spans with HTTP status 500",
+        "e3": "Slow database calls from order service"
+      }
+    },
+    "generate": "Generate",
+    "generating": "Generating…",
+    "explaining": "Analyzing…",
+    "applyAndRun": "Apply & run",
+    "applyAnyway": "Insert anyway",
+    "copyQuery": "Copy query",
+    "validSyntax": "Valid syntax",
+    "invalidSyntax": "Syntax error",
+    "riskCount_one": "{{count}} risk",
+    "riskCount_other": "{{count}} risks",
+    "modeNlToQuery": "Natural language to query",
+    "modeQueryToNl": "Query explanation & audit",
+    "explanationTitle": "Plain-language summary",
+    "metricsUsedTitle": "Metrics used",
+    "clausesTitle": "Step-by-step clause breakdown",
+    "clausesCount": "{{count}} steps",
+    "riskWarningsTitle": "Cardinality & performance risks",
+    "optimizationTipsTitle": "Optimization tips",
+    "collapse": "Collapse result",
+    "expand": "Expand result",
+    "close": "Close assistant panel",
+    "retry": "Retry",
+    "noModelHint": "No default LLM is configured for natural-language generation (configure one in Settings → Models). \"Explain current query\" still works offline via AST analysis.",
+    "requestFailed": "Query translation failed. Try again later — manual query editing is unaffected.",
+    "applied": "Applied and executed query"
   }
 }

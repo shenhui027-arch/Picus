@@ -979,5 +979,60 @@
       "kernel_below_5_17": "核心低於 5.17",
       "not_reported": "Edge 尚未上報核心與程序資訊"
     }
+  },
+  "translator": {
+    "badge": "AI 查詢助手",
+    "nlToQuery": "自然語言 → 查詢",
+    "nlToQueryShort": "自然語言 → {{dialect}}",
+    "explainQuery": "解釋當前查詢",
+    "explainDisabledHint": "當前沒有可解釋的查詢語句",
+    "placeholder": {
+      "promql": "用自然語言描述想查的指標，按 Enter 生成 PromQL…",
+      "logql": "用自然語言描述想查的日誌，按 Enter 生成 LogQL…",
+      "traceql": "用自然語言描述想查的呼叫鏈，按 Enter 生成 TraceQL…"
+    },
+    "examplesLabel": "快速示例",
+    "examples": {
+      "promql": {
+        "e1": "最近 5 分鐘各服務 5xx 錯誤請求速率",
+        "e2": "CPU 使用率最高的 Top 5 主機",
+        "e3": "checkout 服務 P99 請求延遲"
+      },
+      "logql": {
+        "e1": "checkout 服務最近包含 timeout 的錯誤日誌",
+        "e2": "按服務統計近 15 分鐘 ERROR 級別日誌量",
+        "e3": "過濾支付服務 JSON 日誌中狀態碼 >= 500 的記錄"
+      },
+      "traceql": {
+        "e1": "checkout 服務耗時超過 500ms 的出錯呼叫鏈",
+        "e2": "HTTP 狀態碼為 500 的服務端跨度",
+        "e3": "訂單服務呼叫資料庫的慢請求"
+      }
+    },
+    "generate": "生成查詢",
+    "generating": "正在生成…",
+    "explaining": "正在分析…",
+    "applyAndRun": "填入並查詢",
+    "applyAnyway": "填入編輯器",
+    "copyQuery": "複製查詢語句",
+    "validSyntax": "語法有效",
+    "invalidSyntax": "語法異常",
+    "riskCount_one": "{{count}} 項風險",
+    "riskCount_other": "{{count}} 項風險",
+    "modeNlToQuery": "自然語言生成",
+    "modeQueryToNl": "查詢解釋與診斷",
+    "explanationTitle": "語義說明",
+    "metricsUsedTitle": "涉及指標",
+    "clausesTitle": "分步子句拆解",
+    "clausesCount": "{{count}} 步",
+    "riskWarningsTitle": "基數與效能風險提示",
+    "optimizationTipsTitle": "最佳化建議",
+    "collapse": "收起結果",
+    "expand": "展開結果",
+    "close": "關閉助手面板",
+    "retry": "重試",
+    "noModelHint": "未配置可用的預設大模型，無法將自然語言生成為查詢語句（請先在「設定 → 模型」配置）；「解釋當前查詢」仍可通過離線語法分析使用。",
+    "requestFailed": "查詢翻譯請求失敗，請稍後重試（不影響手動編輯和執行查詢）",
+    "applied": "已填入並執行查詢"
   }
 }

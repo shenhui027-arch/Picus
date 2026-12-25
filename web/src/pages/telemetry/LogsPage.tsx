@@ -16,6 +16,7 @@ import { toLogBuckets } from './logBuckets';
 import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchStructuredLogs, fetchVolume, logLimit, logPageSizes, type LogQueryResult, type LogRecordRef, type StructuredLogFilter, type StructuredLogSourceKind } from './logsApi';
 import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
 import { LogTable } from './LogTable';
+import { QueryTranslateBar } from './QueryTranslateBar';
 import { LogSourceSelector, StructuredKeywordInput, StructuredLogFilterRow } from './StructuredLogBar';
 
 export interface RetainedStructuredResult {
@@ -747,6 +748,16 @@ export function LogsPage() {
           range={<TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />}
           run={<Button type="submit" form="logs-query" variant="primary" disabled={!queryReady}>{t('explore.run')}</Button>}
         >
+          {!isStructured && (
+            <QueryTranslateBar
+              dialect="logql"
+              currentQuery={draft.trim() || applied}
+              onApply={query => {
+                setDraft(query);
+                runLoki(query);
+              }}
+            />
+          )}
           {isStructured && (
             <StructuredLogFilterRow
               draft={structuredDraft}
