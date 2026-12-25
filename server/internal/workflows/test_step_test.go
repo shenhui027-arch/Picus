@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -202,5 +203,124 @@ func TestExtractSchemaPathsCapsAtLimit(t *testing.T) {
 	paths := extractSchemaPaths("steps.q.output", obj, maxSchemaPaths)
 	if len(paths) != maxSchemaPaths {
 		t.Fatalf("len(paths) = %d, want %d", len(paths), maxSchemaPaths)
+	}
+}
+
+func TestTestStepPageDryRunSupportsCustomTemplate(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	var ownerID, otherID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO users(username, password_hash, role)
+		VALUES ('ts-ctpl-owner', 'unused', 'operator') RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO users(username, password_hash, role)
+		VALUES ('ts-ctpl-other', 'unused', 'operator') RETURNING id`).Scan(&otherID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM page_templates WHERE owner_id IN ($1, $2)`, ownerID, otherID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM users WHERE id IN ($1, $2)`, ownerID, otherID)
+	})
+
+	spec := pages.CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots: []pages.TemplateSlot{
+			{Key: "qps", Label: "QPS", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "series"}}},
+		},
+		Blocks: []pages.TemplateBlock{
+			{Key: "qps_chart", Type: "chart", Kind: "line", Title: "QPS 趋势", Width: "full", Slots: []string{"qps"}},
+		},
+		Cover: []string{"qps_chart"},
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var personalID, platformID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'DryRun Personal', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		ownerID, specJSON).Scan(&personalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'DryRun Platform', 'analysis', 'platform', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		ownerID, specJSON).Scan(&platformID); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &Module{
+		pool: testPool,
+		log:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		deps: Deps{
+			Tools: []agent.Tool{{Name: "query_promql", MinRole: "viewer", ReadOnly: true}},
+		},
+	}
+	runDry := func(u auth.User, tplKey string) TestStepResponse {
+		t.Helper()
+		def := Definition{
+			Trigger: Trigger{Type: TriggerManual},
+			Steps: []Step{
+				{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "query_promql"})},
+				{ID: "pg", Type: StepPage, Config: cfg(PageConfig{
+					TemplateKey: tplKey,
+					Bindings:    map[string]pages.TemplateBinding{"qps": {Ref: "workflow_step:q", Pick: "series"}},
+				})},
+			},
+			Edges: []Edge{{From: TriggerNode, To: "q"}, {From: "q", To: "pg"}},
+		}
+		resp, err := m.testStep(ctx, u, TestStepRequest{
+			Step:       def.Steps[1],
+			Definition: &def,
+			UpstreamOutputs: map[string]TestUpstreamOutput{
+				"q": {
+					Status: StepSucceeded,
+					Output: map[string]any{
+						"summary": "1 series",
+						"data": map[string]any{
+							"mode": "range",
+							"series": []any{map[string]any{
+								"labels":  map[string]any{"service": "checkout"},
+								"last":    42,
+								"samples": []any{[]any{1763956800000, 40}, []any{1763956860000, 42}},
+							}},
+						},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("testStep: %v", err)
+		}
+		return resp
+	}
+
+	owner := auth.User{ID: ownerID, Username: "ts-ctpl-owner", Role: "operator"}
+	other := auth.User{ID: otherID, Username: "ts-ctpl-other", Role: "operator"}
+	personalKey := fmt.Sprintf("custom:%d", personalID)
+	platformKey := fmt.Sprintf("custom:%d", platformID)
+
+	// Owner dry-runs personal custom:<id> cleanly.
+	resp := runDry(owner, personalKey)
+	out, _ := resp.Output.(map[string]any)
+	if resp.Status != StepSucceeded || out["dry_run"] != true || out["template_key"] != personalKey || out["snapshot"] == nil {
+		t.Fatalf("owner personal custom dry-run failed: status=%q reason=%q params=%+v out=%+v", resp.Status, resp.ReasonCode, resp.ReasonParams, out)
+	}
+
+	// Non-owner cannot dry-run another user's private custom:<id>.
+	denied := runDry(other, personalKey)
+	if denied.Status != StepFailed || denied.ReasonCode != "page_invalid" {
+		t.Fatalf("other user should fail on private custom template: %+v", denied)
+	}
+
+	// Non-owner CAN dry-run platform custom:<id>.
+	shared := runDry(other, platformKey)
+	sharedOut, _ := shared.Output.(map[string]any)
+	if shared.Status != StepSucceeded || sharedOut["dry_run"] != true || sharedOut["template_key"] != platformKey {
+		t.Fatalf("other user platform custom dry-run failed: status=%q reason=%q params=%+v", shared.Status, shared.ReasonCode, shared.ReasonParams)
 	}
 }

@@ -66,6 +66,12 @@ func IsCustomTemplate(key string) bool {
 	return ok && valid
 }
 
+// IsSavedTemplate reports whether key references a user- or platform-saved
+// template stored in page_templates (either personal:<id> or custom:<id>).
+func IsSavedTemplate(key string) bool {
+	return IsPersonalTemplate(key) || IsCustomTemplate(key)
+}
+
 func parseTemplateRef(key string) (id int64, isCustom, isPersonal bool) {
 	if raw, ok := strings.CutPrefix(key, "custom:"); ok {
 		if n, valid := positiveID(raw); valid {
@@ -284,8 +290,8 @@ func validateCustomSections(sections []TemplateSection, blockKeys map[string]boo
 }
 
 func validateCustomCover(cover []string, blockKeys map[string]bool) error {
-	if len(cover) > 6 {
-		return Issue{At: "layout_spec.cover", Code: "schema_invalid", Hint: "cover supports at most 6 block keys"}
+	if len(cover) > MaxCustomTemplateBlocks {
+		return Issue{At: "layout_spec.cover", Code: "schema_invalid", Hint: fmt.Sprintf("cover supports at most %d block keys", MaxCustomTemplateBlocks)}
 	}
 	seen := map[string]bool{}
 	for _, bk := range cover {

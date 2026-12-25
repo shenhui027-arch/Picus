@@ -215,7 +215,7 @@ func (m *Module) dryRunPage(ctx context.Context, user auth.User, cfg PageConfig,
 	}
 	var t pages.PageTemplate
 	var ok bool
-	if pages.IsPersonalTemplate(cfg.TemplateKey) {
+	if pages.IsSavedTemplate(cfg.TemplateKey) {
 		if m.pool == nil {
 			return problem([]pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}})
 		}

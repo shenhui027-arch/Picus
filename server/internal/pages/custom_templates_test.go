@@ -41,15 +41,26 @@ func TestValidateCustomLayoutSpec(t *testing.T) {
 		t.Fatalf("valid custom layout rejected: %v", err)
 	}
 
-	// Max 24 blocks allowed; 25 rejected.
+	// Max 24 blocks allowed; 25 rejected. Also verify cover supports up to 24 keys.
 	blocks24 := make([]TemplateBlock, MaxCustomTemplateBlocks)
+	cover24 := make([]string, MaxCustomTemplateBlocks)
 	for i := range blocks24 {
-		blocks24[i] = TemplateBlock{Key: "b" + strconv.Itoa(i+1), Type: "text", Width: "half"}
+		key := "b" + strconv.Itoa(i+1)
+		blocks24[i] = TemplateBlock{Key: key, Type: "text", Width: "half"}
+		cover24[i] = key
 	}
-	if err := normalizeAndValidateLayout(&CustomTemplateLayout{Blocks: blocks24}); err != nil {
-		t.Fatalf("24 blocks should be valid: %v", err)
+	if err := normalizeAndValidateLayout(&CustomTemplateLayout{Blocks: blocks24, Cover: cover24}); err != nil {
+		t.Fatalf("24 blocks with 24 cover keys should be valid: %v", err)
 	}
 	blocks25 := append(slices.Clone(blocks24), TemplateBlock{Key: "b25", Type: "text", Width: "half"})
+	cover25 := append(slices.Clone(cover24), "b1")
+
+	// All built-in presets (including service-health with 9 cover keys) must validate cleanly when cloned.
+	for _, preset := range Templates() {
+		if err := normalizeAndValidateLayout(layoutFromPageTemplate(preset)); err != nil {
+			t.Fatalf("built-in preset %q failed custom layout validation: %v", preset.Key, err)
+		}
+	}
 
 	invalidCases := []struct {
 		name string
@@ -67,6 +78,7 @@ func TestValidateCustomLayoutSpec(t *testing.T) {
 		{"invalid chart kind", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Kind: "radar"}}}},
 		{"undeclared slot", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Slots: []string{"missing"}}}}},
 		{"unknown cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"missing"}}},
+		{"too many cover blocks", &CustomTemplateLayout{Blocks: blocks24, Cover: cover25}},
 		{"duplicate cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"a", "a"}}},
 		{"section unknown block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"missing"}}}}},
 		{"section duplicate block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"a"}}, {Number: "2", Title: "S2", BlockKeys: []string{"a"}}}}},
@@ -173,6 +185,29 @@ func TestLoadCustomTemplateLayoutAndLegacyFallback(t *testing.T) {
 		if err != nil || !ok || tpl.Key != "service-health" || tpl.Theme != "editorial" ||
 			!found || !slices.Equal(slot.Sources, []SlotSource{prom("vector.topk")}) {
 			t.Fatalf("LoadTemplate(%q) legacy fallback failed: %+v ok=%t err=%v", key, tpl, ok, err)
+		}
+	}
+}
+
+func TestIsSavedTemplate(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		want bool
+	}{
+		{"personal:1", true},
+		{"personal:42", true},
+		{"custom:1", true},
+		{"custom:99", true},
+		{"personal:0", false},
+		{"personal:-1", false},
+		{"custom:0", false},
+		{"custom:-5", false},
+		{"custom:abc", false},
+		{"service-health", false},
+		{"", false},
+	} {
+		if got := IsSavedTemplate(tc.key); got != tc.want {
+			t.Errorf("IsSavedTemplate(%q) = %t, want %t", tc.key, got, tc.want)
 		}
 	}
 }
@@ -313,7 +348,7 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 	call(204, "DELETE", "/api/v1/pages/templates/custom/"+sharedID, sharedID, "", admin, s.deleteCustomTemplate)
 
 	var deleteAudits int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'pages.template.delete' AND target IN ($1, $2)`,
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'pages.template.delete' AND target IN ($1, $2)`,
 		mine.Key, shared.Key).Scan(&deleteAudits); err != nil || deleteAudits != 2 {
 		t.Fatalf("expected 2 delete audit entries, got %d (%v)", deleteAudits, err)
 	}
