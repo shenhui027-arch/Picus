@@ -20,8 +20,14 @@
   "auth": {
     "none": "无",
     "basic": "Basic",
-    "bearer": "Bearer 令牌"
+    "bearer": "Bearer 令牌",
+    "api_key": "API Key"
   },
+  "roles": {
+    "elasticsearch": "只读日志证据源（7.17 / 8.19）",
+    "opensearch": "只读日志证据源（2.19）"
+  },
+  "indicesCount_other": "{{count}} 个允许索引",
   "status": {
     "connected": "已接入",
     "error": "连接异常",
@@ -53,9 +59,59 @@
     "username": "用户名",
     "password": "密码",
     "token": "令牌",
+    "apiKey": "API Key",
+    "apiKeyHint": "填写编码后的 ApiKey 值（仅用于只读查询，不会写入目标集群）",
     "secretKept": "已保存，留空则不改",
+    "environment": "绑定环境",
+    "environmentPlaceholder": "例如 prod、staging（留空不限定）",
+    "environmentHint": "绑定后，仅允许查询该环境的日志，避免跨环境误查或数据串扰。",
+    "indices": "允许查询的索引模式 / 数据流",
+    "indicesPlaceholder": "例如 logs-app-*、filebeat-*，回车添加",
+    "indicesHint": "必填，最多 32 项。为防全库误扫，禁止使用裸通配符 * 或 _all。",
+    "resetEcs": "恢复 ECS 默认",
+    "fields": {
+      "title": "字段映射（ECS）",
+      "custom": "已自定义",
+      "hint": "映射文档中的时间、服务、级别、Trace ID 等字段，默认采用 ECS 规范。",
+      "timestamp": "时间字段",
+      "service": "服务名字段",
+      "level": "日志级别字段",
+      "trace_id": "Trace ID 字段",
+      "message": "消息正文字段",
+      "host": "主机名字段",
+      "environment": "环境字段"
+    },
     "cancel": "取消",
     "save": "保存"
+  },
+  "probe": {
+    "status": {
+      "ok": "只读连接探测通过",
+      "forbidden": "认证失败或权限不足",
+      "unreachable": "集群或索引不可访问",
+      "down": "连接异常",
+      "not_configured": "未配置"
+    },
+    "cluster": "集群 {{name}}",
+    "indicesSummary": "索引只读权限检查（{{accessible}}/{{total}} 可读）",
+    "indexStatus": {
+      "ok": "可读",
+      "forbidden": "无权限",
+      "index_not_found": "未找到索引",
+      "unreachable": "不可达",
+      "failed": "异常（{{code}}）"
+    },
+    "code": {
+      "ready": "直连只读探测成功，响应 {{value}} 毫秒",
+      "auth_failed": "认证失败或缺少集群只读权限（HTTP {{value}}）",
+      "index_forbidden": "部分允许索引缺少只读权限（{{accessible}}/{{total}} 可读）",
+      "index_unavailable": "部分允许索引不可访问（{{accessible}}/{{total}} 可读）",
+      "timeout": "连接集群超时",
+      "no_response": "无法连接到集群地址",
+      "bad_status": "集群返回异常状态码（HTTP {{value}}）",
+      "bad_response": "返回的不是有效的 Elasticsearch / OpenSearch 集群信息",
+      "not_configured": "尚未配置集群地址"
+    }
   },
   "saved": "{{name}} 已保存，立即生效",
   "reset": {
@@ -82,7 +138,13 @@
     "grafana_kind": "只有 Prometheus、Loki、Tempo 能经 Grafana 访问",
     "grafana_unknown_source": "Grafana 里没有这个数据源，或它的类型不对",
     "invalid_grafana_uid": "Grafana 数据源 UID 太长",
-    "unbind_changed": "要解绑的数据源有变化，请重新确认"
+    "unbind_changed": "要解绑的数据源有变化，请重新确认",
+    "invalid_engine": "日志引擎必须是 elasticsearch 或 opensearch",
+    "invalid_environment": "环境名称格式不正确",
+    "invalid_index": "索引模式不合法（禁止裸通配符 * 或 _all）",
+    "too_many_indices": "允许的索引模式数量不能超过 32 个",
+    "indices_required": "请至少配置一个允许查询的索引模式或数据流",
+    "invalid_field": "字段映射名称不合法"
   },
   "secretUnreadable": "凭据失效",
   "secretUnreadableTip": "已保存的密码或令牌无法解密（主密钥变了），请在编辑里重新填写",

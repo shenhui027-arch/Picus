@@ -1,29 +1,23 @@
-import { Fragment, startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { ExploreLink, useExploreParams } from './exploreNavigation';
-import { ChevronDown, ChevronRight, GitBranch, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
-import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useExploreParams } from './exploreNavigation';
+import { ChevronDown, ChevronRight, MinusCircle, PanelLeftClose, PanelLeftOpen, Undo2 } from 'lucide-react';
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Button, buttonClass, Drawer, EmptyState, HierarchyTreemapChart, HorizontalBarChart, IconButton, Input, PinnedPage, Segmented, StaleStrip, StatusPill, Tooltip, TrendComboChart, type HierarchyNode, type TrendSeries } from '../../ui';
-import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, logLevelTone, Pager, useCursorPages, parseRangeSeconds, Skeleton, SourceErrorState, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type TimeRange } from './common';
+import { Button, HierarchyTreemapChart, HorizontalBarChart, IconButton, Input, PinnedPage, Segmented, Tooltip, TrendComboChart, type HierarchyNode, type TrendSeries } from '../../ui';
+import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, Pager, useCursorPages, parseRangeSeconds, Skeleton, TimeRangePicker, formatTime, rangeToIso, useTelemetryConfig, useTimeRange, type LogSourceKind, type TimeRange } from './common';
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
-import { TraceDetailPanel } from './TraceDetail';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { toLogBuckets } from './logBuckets';
-import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchVolume, logLimit, logPageSizes, type LogLine, type LogQueryResult } from './logsApi';
+import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchStructuredLogs, fetchVolume, logLimit, logPageSizes, type LogRecordRef, type StructuredLogFilter, type StructuredLogSourceKind } from './logsApi';
 import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
+import { LogTable } from './LogTable';
+import { LogSourceSelector, StructuredKeywordInput, StructuredLogFilterRow } from './StructuredLogBar';
 
-const previewChars = 600;
-
-/** An absolute window from `?from=&to=` (Unix seconds); anything but two integers with from < to is ignored. */
-/**
- * How many in-page query steps lie behind this history entry. Each new query or time range pushes an entry carrying
- * `{ logsDepth: depth + 1 }`; arriving from the nav or another page carries none, so that entry is depth 0.
- */
 function historyDepth(state: unknown): number {
   if (typeof state !== 'object' || state === null || !('logsDepth' in state)) return 0;
   const depth = state.logsDepth;
@@ -33,6 +27,48 @@ function historyDepth(state: unknown): number {
 /** The level filter the legend sets: Loki's detected_level, the label the facets count as well. */
 const levelFacet = 'detected_level';
 
+function parseSourceParam(raw: string | null): LogSourceKind | null {
+  if (raw === 'loki' || raw === 'elasticsearch' || raw === 'opensearch') return raw;
+  return null;
+}
+
+function parseRecordRefFromParams(params: URLSearchParams): LogRecordRef | null {
+  const source = params.get('record_source');
+  const index = params.get('record_index');
+  const docId = params.get('record_doc_id');
+  if ((source !== 'elasticsearch' && source !== 'opensearch') || !index || !docId) return null;
+  return {
+    source,
+    index,
+    doc_id: docId,
+    environment: params.get('record_env') || params.get('environment') || undefined,
+    timestamp: params.get('record_ts') || undefined,
+  };
+}
+
+function parseStructuredFilter(params: URLSearchParams, source: StructuredLogSourceKind, boundEnv?: string): StructuredLogFilter {
+  const rawIndices = params.get('indices') || params.get('index') || '';
+  const indices = rawIndices
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+  const rawQ = params.get('q') ?? params.get('keyword') ?? '';
+  // Do not carry a LogQL stream selector `{service_name=...}` as a literal ES keyword phrase.
+  const keyword = rawQ.trim().startsWith('{') ? '' : rawQ;
+  const order = params.get('order') === 'asc' ? 'asc' : 'desc';
+  return {
+    source,
+    service: params.get('service') ?? '',
+    environment: boundEnv || params.get('environment') || '',
+    level: params.get('level') ?? '',
+    trace_id: params.get('trace_id') ?? '',
+    host: params.get('host') ?? '',
+    indices,
+    keyword,
+    order,
+  };
+}
+
 function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomRange, shown }: {
   query: string;
   range: TimeRange;
@@ -40,7 +76,6 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
   pickedLevel?: string;
   onPickLevel: (level: string) => void;
   onZoomRange: (window: TimeRange) => void;
-  /** Which lines the page below holds, 1-based, when the window holds more than one page. */
   shown?: { from: number; to: number };
 }) {
   const { t } = useTranslation('telemetry');
@@ -69,8 +104,6 @@ function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, onZoomR
     { name: t('logs.volume.levels.other'), data: buckets.map(b => b.other), type: 'bar', stack: 'volume', tone: 'accent', barMaxWidth: 24 },
   ], [buckets, t]);
 
-  // Nothing counted in this window (or the store keeps no volume for it): no empty chart, and no "0" over a list
-  // that may still hold lines.
   if (volume.isSuccess && volume.data.count === 0) return null;
 
   const legend = [
@@ -307,8 +340,6 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: 
     retry: false,
   });
   const groups = (facets.data?.items ?? []).filter(group => group.values.length > 0);
-  // A label with a picked value lists its values as if it were not picked (the other filters still apply), so another
-  // value can replace it in one click. Same query key shape as above, so going back to that query reuses the result.
   const pickedGroups = groups.filter(g => facetValue(query, g.label, serviceLabel) !== undefined);
   const unpicked = useQueries({
     queries: pickedGroups.map(group => {
@@ -331,7 +362,6 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: 
       // Private windows may refuse storage; the fold then lasts for this visit.
     }
   };
-  // Nothing to count in this window: the column folds away rather than hold a sentence.
   const empty = facets.isSuccess && groups.length === 0;
 
   if (folded || empty) {
@@ -419,190 +449,6 @@ function FacetsAside({ query, serviceLabel, range, runSeq, onPick, onExclude }: 
   );
 }
 
-function LogRow({
-  line,
-  expanded,
-  onToggle,
-  onOpenTrace,
-  timeZone,
-  traceSearch,
-}: {
-  line: LogLine;
-  expanded: boolean;
-  onToggle: () => void;
-  onOpenTrace: (traceId: string) => void;
-  timeZone: string | undefined;
-  traceSearch: string;
-}) {
-  const { t } = useTranslation('telemetry');
-  const traceId = line.trace_id || line.labels.trace_id;
-
-  return (
-    <>
-      <tr
-        tabIndex={0}
-        aria-expanded={expanded}
-        data-quiet-focus
-        onClick={() => {
-          if (window.getSelection()?.toString()) return;
-          onToggle();
-        }}
-        onKeyDown={event => {
-          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-            event.preventDefault();
-            onToggle();
-          }
-        }}
-        className={`cursor-pointer border-t border-panel-2 align-top motion-fast transition-colors hover:bg-panel-2/40 focus-visible:bg-panel-2/60 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] ${expanded ? 'bg-selected' : ''}`}
-      >
-        <td className="w-px whitespace-nowrap py-1.5 pl-4 pr-2 text-muted md:pl-5">
-          <Tooltip content={formatTime(line.time, timeZone, 'date')}><span>{formatTime(line.time, timeZone, 'millis')}</span></Tooltip>
-        </td>
-        <td className="w-px whitespace-nowrap px-2 py-1.5">
-          {line.level && line.level.toLowerCase() !== 'unknown'
-            ? <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>
-            : <span className="font-mono text-xs text-dim">—</span>}
-        </td>
-        <td className="w-px whitespace-nowrap px-2 py-1.5 text-muted">
-          {line.service || '—'}
-          {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}
-        </td>
-        <td className="py-1.5 pl-2 pr-4 [overflow-wrap:anywhere] md:pr-7">
-          <div className="flex items-start justify-between gap-2">
-            {expanded ? (
-              <span className="min-w-0 flex-1 whitespace-pre-wrap">{line.line}</span>
-            ) : (
-              <span className="min-w-0 flex-1 line-clamp-3">{line.line.length > previewChars ? `${line.line.slice(0, previewChars)}…` : line.line}</span>
-            )}
-            {traceId && (
-              <Tooltip content={traceId}>
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    onOpenTrace(traceId);
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-text hover:brightness-110"
-                >
-                  <GitBranch size={11} aria-hidden />
-                  {traceId.slice(0, 8)}
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        </td>
-      </tr>
-      {expanded && (
-        <tr className="bg-selected align-top">
-          <td colSpan={4} className="py-2 pl-4 pr-4 md:pl-5 md:pr-7">
-            <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-0.5 text-[11px] leading-4">
-              {Object.entries(line.labels).map(([key, value]) => (
-                <Fragment key={key}>
-                  <dt className="text-dim">{key}</dt>
-                  <dd className="[overflow-wrap:anywhere]">{value}</dd>
-                </Fragment>
-              ))}
-            </dl>
-            {traceId && (
-              <ExploreLink to={`/explore?${traceSearch}&trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
-                {t('logs.table.viewTrace')}
-              </ExploreLink>
-            )}
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
-function LogTable({ logs, traceSearch, onReset }: { logs: UseQueryResult<LogQueryResult>; traceSearch: string; onReset?: () => void }) {
-  const { t } = useTranslation('telemetry');
-  const timeZone = useTimezone();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
-
-  const sectionRef = useRef<HTMLElement>(null);
-  // A new result set (another page, say) invalidates the row identities: close whatever was open and start at its top.
-  useEffect(() => {
-    setExpanded(null);
-    sectionRef.current?.scrollTo({ top: 0 });
-  }, [logs.data]);
-
-  let body;
-  if (logs.isError && !logs.data) {
-    body = <SourceErrorState error={logs.error} onRetry={() => void logs.refetch()} />;
-  } else if (!logs.data) {
-    body = <div className="px-4 py-4 md:px-5"><Skeleton height={160} /></div>;
-  } else if (logs.data.items.length === 0) {
-    body = <EmptyState title={t('logs.table.empty')} action={onReset && <Button size="sm" onClick={onReset}>{t('logs.table.resetQuery')}</Button>} />;
-  } else {
-    const items = logs.data.items;
-    body = (
-      <>
-        <table className="w-full min-w-[760px] border-collapse font-mono text-xs leading-5">
-          <thead className="sticky top-0 z-[1] bg-bg shadow-[inset_0_-1px_0_var(--color-panel-2)]">
-            <tr className="text-left font-sans text-dim">
-              <th className="w-px whitespace-nowrap py-2 pl-4 pr-2 font-medium md:pl-5">{t('logs.table.time')}</th>
-              <th className="w-px whitespace-nowrap p-2 font-medium">{t('logs.table.level')}</th>
-              <th className="w-px whitespace-nowrap p-2 font-medium">{t('logs.table.service')}</th>
-              <th className="py-2 pl-2 pr-4 font-medium md:pr-7">{t('logs.table.message')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((line, i) => {
-              const id = `${i}-${line.time}`;
-              return (
-                <LogRow
-                  key={id}
-                  line={line}
-                  timeZone={timeZone}
-                  traceSearch={traceSearch}
-                  expanded={expanded === id}
-                  onToggle={() => setExpanded(expanded === id ? null : id)}
-                  onOpenTrace={setDrawerTraceId}
-                />
-              );
-            })}
-          </tbody>
-        </table>
-        <p className="px-4 py-1.5 text-xs text-dim md:px-5">{t('logs.table.shown', { count: items.length })}</p>
-      </>
-    );
-  }
-  return (
-    <section
-      ref={sectionRef}
-      aria-label={t('logs.table.label')}
-      className={`motion-base min-h-[180px] shrink-0 overflow-x-auto transition-opacity md:min-h-[180px] md:flex-1 md:shrink md:overflow-auto ${logs.isPlaceholderData ? 'opacity-60' : ''}`}
-    >
-      {logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />}
-      {body}
-      <Drawer
-        open={drawerTraceId !== null}
-        onClose={() => setDrawerTraceId(null)}
-        title={<span className="font-mono text-sm">{drawerTraceId}</span>}
-        width="w-[min(920px,100vw)]"
-        actions={
-          drawerTraceId && (
-            <ExploreLink
-              to={`/explore?${traceSearch}&trace=${encodeURIComponent(drawerTraceId)}`}
-              className={buttonClass({ size: 'sm' })}
-            >
-              {t('logs.table.viewTrace')}
-            </ExploreLink>
-          )
-        }
-      >
-        {drawerTraceId && (
-          <div className="p-4">
-            <TraceDetailPanel traceId={drawerTraceId} />
-          </div>
-        )}
-      </Drawer>
-    </section>
-  );
-}
-
 export function LogsPage() {
   const { t } = useTranslation('telemetry');
   const [params, setParams] = useExploreParams();
@@ -612,53 +458,114 @@ export function LogsPage() {
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? 'service_name';
   const defaultQuery = defaultLogQuery(serviceLabel);
+  const logSources = config.data?.log_sources ?? [];
+  const initialRecordRef = useMemo(() => parseRecordRefFromParams(params), [params]);
+
+  const activeSourceKind: LogSourceKind = useMemo(() => {
+    const explicit = parseSourceParam(params.get('source'));
+    if (explicit) return explicit;
+    if (initialRecordRef) return initialRecordRef.source;
+    const rawQ = params.get('q') ?? '';
+    if (rawQ.trim().startsWith('{') && logSources.some(s => s.kind === 'loki')) return 'loki';
+    const def = config.data?.default_log_source;
+    if (def === 'loki' || def === 'elasticsearch' || def === 'opensearch') return def;
+    return 'loki';
+  }, [params, initialRecordRef, logSources, config.data?.default_log_source]);
+
+  const isStructured = activeSourceKind === 'elasticsearch' || activeSourceKind === 'opensearch';
+  const activeLogSource = logSources.find(item => item.kind === activeSourceKind);
+
   const fromParam = params.get('from');
   const toParam = params.get('to');
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
   const { range, seconds, setSeconds, refresh } = useTimeRange(parseRangeSeconds(params.get('range')), fixed);
-  const service = params.has('q') ? '' : params.get('service') ?? '';
+
+  // Loki identity label probing (only active in Loki mode)
+  const service = !isStructured && !params.has('q') ? params.get('service') ?? '' : '';
   const requestedNamespace = service ? params.get('namespace') ?? '' : '';
   const requestedEnvironment = service ? params.get('environment') ?? '' : '';
-  // Probed within this service's streams, so a label other services carry does not count as this one's scope.
   const serviceSelector = logServiceSelector(serviceLabel, service);
   const identity = useQueries({
     queries: logIdentityLabels.map(label => ({
       queryKey: ['telemetry', 'log-label', label, serviceSelector, range.start, range.end],
       queryFn: () => fetchLogLabelValues(label, range, serviceSelector),
-      enabled: !config.isPending && (label === 'service_namespace' ? !!requestedNamespace : !!requestedEnvironment),
+      enabled: !isStructured && !config.isPending && (label === 'service_namespace' ? !!requestedNamespace : !!requestedEnvironment),
       staleTime: 60_000,
       retry: false,
     })),
   });
   const scope = logServiceScope(params, Object.fromEntries(logIdentityLabels.map((label, index) => [label, identity[index]?.data])));
-  const queryReady = params.has('q') || (!config.isPending && !identity.some(query => query.isLoading));
-  const partialScope = queryReady && (requestedNamespace !== scope.namespace || requestedEnvironment !== scope.environment) && !!service;
+  const queryReady = isStructured
+    ? !config.isPending
+    : params.has('q') || (!config.isPending && !identity.some(query => query.isLoading));
+  const partialScope = !isStructured && queryReady && (requestedNamespace !== scope.namespace || requestedEnvironment !== scope.environment) && !!service;
+
+  // Loki query state
   const applied = exploreLogQuery(params, serviceLabel, scope);
   const [draft, setDraft] = useState(applied);
-  const [runSeq, setRunSeq] = useState(0);
-  const subjectRange = useMemo(() => rangeToIso(range), [range]);
-  usePageSubject(applied.trim() ? { kind: 'log_query', id: applied, name: applied, range: subjectRange } : null);
-
-  // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);
 
-  // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
-  // A new query is a step the back button can undo; re-running the same one replaces the entry and keeps its depth.
-  const run = (input: string) => {
+  // Structured ES/OpenSearch filter state
+  const appliedStructured = useMemo<StructuredLogFilter>(
+    () =>
+      parseStructuredFilter(
+        params,
+        isStructured ? activeSourceKind : 'elasticsearch',
+        activeLogSource?.environment,
+      ),
+    [params, isStructured, activeSourceKind, activeLogSource?.environment],
+  );
+  const [structuredDraft, setStructuredDraft] = useState<StructuredLogFilter>(appliedStructured);
+  useEffect(() => setStructuredDraft(appliedStructured), [appliedStructured]);
+
+  const [runSeq, setRunSeq] = useState(0);
+  const subjectRange = useMemo(() => rangeToIso(range), [range]);
+  const subjectId = isStructured
+    ? `${activeSourceKind}:${appliedStructured.service || appliedStructured.keyword || '*'}`
+    : applied;
+  usePageSubject(subjectId.trim() ? { kind: 'log_query', id: subjectId, name: subjectId, range: subjectRange } : null);
+
+  const switchSource = (nextKind: LogSourceKind) => {
+    startTransition(() => {
+      const next = new URLSearchParams(params);
+      next.set('source', nextKind);
+      next.delete('record_source');
+      next.delete('record_index');
+      next.delete('record_doc_id');
+      next.delete('record_env');
+      next.delete('record_ts');
+      if (nextKind === 'loki') {
+        next.delete('indices');
+        next.delete('index');
+        next.delete('level');
+        next.delete('order');
+      } else {
+        const rawQ = next.get('q') ?? '';
+        if (rawQ.trim().startsWith('{')) next.delete('q');
+      }
+      setParams(next, { state: { logsDepth: depth + 1 } });
+      setRunSeq(n => n + 1);
+    });
+  };
+
+  const applyTimeParams = (next: URLSearchParams) => {
+    if (fixed) {
+      next.set('from', String(fixed.start));
+      next.set('to', String(fixed.end));
+      next.delete('range');
+    } else {
+      next.set('range', String(seconds));
+      next.delete('from');
+      next.delete('to');
+    }
+  };
+
+  const runLoki = (input: string) => {
     const query = input.trim();
-    // The router applies the new URL in a transition; re-anchoring in the same one keeps the old query from being fetched again.
     startTransition(() => {
       const next = new URLSearchParams(params);
       if (query !== applied || next.has('q')) next.set('q', query);
-      if (fixed) {
-        next.set('from', String(fixed.start));
-        next.set('to', String(fixed.end));
-        next.delete('range');
-      } else {
-        next.set('range', String(seconds));
-        next.delete('from');
-        next.delete('to');
-      }
+      applyTimeParams(next);
       setParams(
         next,
         query === applied ? { replace: true, state: location.state } : { state: { logsDepth: depth + 1 } },
@@ -668,7 +575,49 @@ export function LogsPage() {
     });
   };
 
-  // Picking any preset leaves the absolute window: drop from/to and remember the preset instead. It is a step too.
+  const runStructured = (filter: StructuredLogFilter) => {
+    startTransition(() => {
+      const next = new URLSearchParams(params);
+      next.set('source', filter.source);
+      const setOrDelete = (key: string, val?: string) => {
+        const clean = (val ?? '').trim();
+        if (clean) next.set(key, clean);
+        else next.delete(key);
+      };
+      setOrDelete('service', filter.service);
+      setOrDelete('environment', activeLogSource?.environment || filter.environment);
+      setOrDelete('level', filter.level);
+      setOrDelete('trace_id', filter.trace_id);
+      setOrDelete('host', filter.host);
+      setOrDelete('q', filter.keyword);
+      if (filter.indices && filter.indices.length > 0) next.set('indices', filter.indices.join(','));
+      else {
+        next.delete('indices');
+        next.delete('index');
+      }
+      if (filter.order === 'asc') next.set('order', 'asc');
+      else next.delete('order');
+      applyTimeParams(next);
+      const changed = JSON.stringify(filter) !== JSON.stringify(appliedStructured);
+      setParams(
+        next,
+        changed ? { state: { logsDepth: depth + 1 } } : { replace: true, state: location.state },
+      );
+      refresh();
+      setRunSeq(n => n + 1);
+    });
+  };
+
+  const clearStructuredFilters = () => {
+    const cleared: StructuredLogFilter = {
+      source: isStructured ? activeSourceKind : 'elasticsearch',
+      environment: activeLogSource?.environment ?? '',
+      order: 'desc',
+    };
+    setStructuredDraft(cleared);
+    runStructured(cleared);
+  };
+
   const changeRange = (value: number) => {
     startTransition(() => {
       setSeconds(value);
@@ -680,7 +629,6 @@ export function LogsPage() {
     });
   };
 
-  // An absolute window is a step too; it replaces any preset.
   const changeFixed = (window: TimeRange) => {
     startTransition(() => {
       const next = new URLSearchParams(params);
@@ -691,25 +639,47 @@ export function LogsPage() {
     });
   };
 
-  // A facet click picks a value, swaps it for another of the same label, or clears it when picked again.
-  const pick = (label: string, value: string) => run(toggleFacet(applied, label, value, serviceLabel));
-  // Excluding a value adds `| label!="value"`; excluding it again takes that back.
-  const exclude = (label: string, value: string) => run(toggleExclude(applied, label, value, serviceLabel));
+  const clearInitialRecordParams = () => {
+    if (!params.has('record_doc_id') && !params.has('record_index')) return;
+    const next = new URLSearchParams(params);
+    next.delete('record_source');
+    next.delete('record_index');
+    next.delete('record_doc_id');
+    next.delete('record_env');
+    next.delete('record_ts');
+    setParams(next, { replace: true, state: location.state });
+  };
+
+  const pick = (label: string, value: string) => runLoki(toggleFacet(applied, label, value, serviceLabel));
+  const exclude = (label: string, value: string) => runLoki(toggleExclude(applied, label, value, serviceLabel));
 
   const [pageSize, setPageSize] = useState(logLimit);
-  // A new query, window or page size starts from the newest lines again.
-  const pages = useCursorPages(JSON.stringify([applied, range.start, range.end, runSeq, pageSize]));
+  const resetKey = isStructured
+    ? JSON.stringify([activeSourceKind, appliedStructured, range.start, range.end, runSeq, pageSize])
+    : JSON.stringify(['loki', applied, range.start, range.end, runSeq, pageSize]);
+  const pages = useCursorPages(resetKey);
   const defaultFirstPage = !runSeq && pageSize === logLimit && !pages.cursor;
+
   const logs = useQuery({
-    queryKey: defaultFirstPage
-      ? ['telemetry', 'logs', 'query', applied, range.start, range.end]
-      : ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
-    queryFn: () => fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
+    queryKey: isStructured
+      ? ['telemetry', 'logs', 'structured', activeSourceKind, appliedStructured, range.start, range.end, runSeq, pageSize, pages.cursor]
+      : defaultFirstPage
+        ? ['telemetry', 'logs', 'query', applied, range.start, range.end]
+        : ['telemetry', 'logs', 'query', applied, range.start, range.end, runSeq, pageSize, pages.cursor],
+    queryFn: () =>
+      isStructured
+        ? fetchStructuredLogs(appliedStructured, range, { cursor: pages.cursor, limit: pageSize })
+        : fetchLogs(applied, range, { cursor: pages.cursor, limit: pageSize }),
     enabled: queryReady,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,
   });
+
+  const restartStructuredQuery = () => {
+    pages.first();
+    setRunSeq(n => n + 1);
+  };
 
   return (
     <PinnedPage
@@ -718,29 +688,50 @@ export function LogsPage() {
       header={
         <ExploreHeader
           tab="logs"
-          links={queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
+          links={!isStructured && queryReady && <GrafanaLink source="loki" query={applied} range={range} />}
           query={
             <form
               id="logs-query"
-              className="flex min-w-0 flex-1 items-center gap-2"
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
               onSubmit={event => {
                 event.preventDefault();
-                run(draft);
+                if (isStructured) runStructured(structuredDraft);
+                else runLoki(draft);
               }}
             >
-              <IconButton size="md" label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}><Undo2 size={15} aria-hidden /></IconButton>
-              <div className="relative min-w-0 flex-1">
-                <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
-                <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
-              </div>
+              <IconButton size="md" label={t('logs.back')} disabled={depth === 0} onClick={() => navigate(-1)}>
+                <Undo2 size={15} aria-hidden />
+              </IconButton>
+              <LogSourceSelector sources={logSources} value={activeSourceKind} onChange={switchSource} />
+              {isStructured ? (
+                <StructuredKeywordInput
+                  value={structuredDraft.keyword ?? ''}
+                  onChange={keyword => setStructuredDraft(prev => ({ ...prev, keyword }))}
+                />
+              ) : (
+                <div className="relative min-w-0 flex-1">
+                  <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
+                  <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
+                </div>
+              )}
             </form>
           }
           range={<TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} onFixed={changeFixed} />}
           run={<Button type="submit" form="logs-query" variant="primary" disabled={!queryReady}>{t('explore.run')}</Button>}
         >
-          {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
-            {t('scope.partial', { scope: [service, scope.namespace, scope.environment].filter(Boolean).join(' / ') })}
-          </p>}
+          {isStructured && (
+            <StructuredLogFilterRow
+              draft={structuredDraft}
+              onChange={patch => setStructuredDraft(prev => ({ ...prev, ...patch }))}
+              activeSource={activeLogSource}
+              onClear={clearStructuredFilters}
+            />
+          )}
+          {partialScope && (
+            <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
+              {t('scope.partial', { scope: [service, scope.namespace, scope.environment].filter(Boolean).join(' / ') })}
+            </p>
+          )}
         </ExploreHeader>
       }
     >
@@ -748,29 +739,43 @@ export function LogsPage() {
         <div className="px-4 py-5 md:px-7"><Skeleton height={24} /></div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
+          {!isStructured && (
+            <FacetsAside query={applied} serviceLabel={serviceLabel} range={range} runSeq={runSeq} onPick={pick} onExclude={exclude} />
+          )}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-            <VolumeSection
-              query={applied}
-              range={range}
-              runSeq={runSeq}
-              pickedLevel={facetValue(applied, levelFacet, serviceLabel)}
-              onPickLevel={level => pick(levelFacet, level)}
-              onZoomRange={changeFixed}
-              shown={
-                logs.data && logs.data.items.length > 0 && (pages.page > 0 || !!logs.data.next_cursor)
-                  ? { from: pages.page * pageSize + 1, to: pages.page * pageSize + logs.data.items.length }
-                  : undefined
-              }
+            {!isStructured && (
+              <>
+                <VolumeSection
+                  query={applied}
+                  range={range}
+                  runSeq={runSeq}
+                  pickedLevel={facetValue(applied, levelFacet, serviceLabel)}
+                  onPickLevel={level => pick(levelFacet, level)}
+                  onZoomRange={changeFixed}
+                  shown={
+                    logs.data && logs.data.items.length > 0 && (pages.page > 0 || !!logs.data.next_cursor)
+                      ? { from: pages.page * pageSize + 1, to: pages.page * pageSize + logs.data.items.length }
+                      : undefined
+                  }
+                />
+                <TopServicesStatsSection
+                  query={applied}
+                  serviceLabel={serviceLabel}
+                  range={range}
+                  runSeq={runSeq}
+                  onPickService={pick}
+                />
+              </>
+            )}
+            <LogTable
+              logs={logs}
+              structured={isStructured}
+              traceSearch={exploreTabParams(params, 'logs', 'traces', serviceLabel).toString()}
+              onReset={isStructured ? clearStructuredFilters : applied === defaultQuery ? undefined : () => runLoki(defaultQuery)}
+              onRestartQuery={restartStructuredQuery}
+              initialRecordRef={initialRecordRef}
+              onClearInitialRecord={clearInitialRecordParams}
             />
-            <TopServicesStatsSection
-              query={applied}
-              serviceLabel={serviceLabel}
-              range={range}
-              runSeq={runSeq}
-              onPickService={pick}
-            />
-            <LogTable logs={logs} traceSearch={exploreTabParams(params, 'logs', 'traces', serviceLabel).toString()} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
             {logs.data && (pages.page > 0 || !!logs.data.next_cursor) && (
               <Pager
                 page={pages.page}

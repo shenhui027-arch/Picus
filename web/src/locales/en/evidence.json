@@ -65,6 +65,11 @@
     "wrap": "Wrap lines",
     "logs": "Log lines",
     "view": "Output format",
-    "partialLogs": "Only the returned excerpts are available"
+    "partialLogs": "Only the returned excerpts are available",
+    "originalRecords_one": "Original log record ({{count}})",
+    "originalRecords_other": "Original log records ({{count}})",
+    "originalRecordsHint": "Direct lookup by index and document ID — independent of expired search cursors",
+    "inspectOriginal": "Inspect original",
+    "openInLogs": "Open in Logs"
   }
 }

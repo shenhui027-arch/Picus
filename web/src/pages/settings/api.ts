@@ -110,9 +110,44 @@ export function useAuditLog(filter: AuditFilter) {
 
 // ---- Data sources --------------------------------------------------------------------------
 
-export type SourceKind = 'prometheus' | 'loki' | 'tempo' | 'alertmanager' | 'grafana';
-export type AuthType = 'none' | 'basic' | 'bearer';
+export type SourceKind = 'prometheus' | 'loki' | 'tempo' | 'alertmanager' | 'grafana' | 'elasticsearch' | 'opensearch';
+export type LogStoreKind = 'elasticsearch' | 'opensearch';
+export type AuthType = 'none' | 'basic' | 'bearer' | 'api_key';
 export const authTypes: AuthType[] = ['none', 'basic', 'bearer'];
+export const logStoreAuthTypes: AuthType[] = ['none', 'basic', 'bearer', 'api_key'];
+
+export const isLogStoreKind = (kind: SourceKind): kind is LogStoreKind =>
+  kind === 'elasticsearch' || kind === 'opensearch';
+
+export interface LogFieldMapping {
+  timestamp: string;
+  service: string;
+  level: string;
+  trace_id: string;
+  message: string;
+  host: string;
+  environment: string;
+}
+
+export const ecsDefaultFields: LogFieldMapping = {
+  timestamp: '@timestamp',
+  service: 'service.name',
+  level: 'log.level',
+  trace_id: 'trace.id',
+  message: 'message',
+  host: 'host.name',
+  environment: 'service.environment',
+};
+
+const logIndexPatternRe = /^[a-zA-Z0-9_][a-zA-Z0-9_.*:@-]{0,254}$/;
+
+/** Mirrors backend config.ValidLogIndexPattern: rejects bare `*`, `_all`, path traversal, and invalid chars. */
+export function isValidLogIndexPattern(raw: string): boolean {
+  const pattern = raw.trim();
+  if (!pattern || pattern === '_all' || pattern.includes('..')) return false;
+  if (!logIndexPatternRe.test(pattern)) return false;
+  return pattern.replace(/[*.]/g, '') !== '';
+}
 
 export interface Source {
   kind: SourceKind;
@@ -133,6 +168,11 @@ export interface Source {
   /** Set when Prometheus, Loki or Tempo is reached through Grafana's proxy instead of its own address. */
   grafana_uid: string;
   grafana_name: string;
+  /** Only Elasticsearch / OpenSearch log sources. */
+  engine?: string;
+  environment?: string;
+  indices?: string[];
+  fields?: LogFieldMapping;
   /** Set by a save that replaced Grafana: the sources picked from the old one's catalog, now unbound. */
   unbound?: UnboundSource[];
 }
@@ -157,6 +197,23 @@ export interface Draft {
   secret: string;
   /** A Grafana data source to go through; address and sign-in are then Grafana's. */
   grafana_uid: string;
+  /** Only Elasticsearch / OpenSearch log sources. */
+  engine?: string;
+  environment?: string;
+  indices?: string[];
+  fields?: LogFieldMapping;
+}
+
+export interface TestSourceResult extends Omit<ComponentStatus, 'status'> {
+  status: ComponentStatus['status'] | 'forbidden' | 'unreachable';
+  engine?: string;
+  detected_engine?: string;
+  version?: string;
+  cluster_name?: string;
+  environment?: string;
+  indices_checked?: string[];
+  indices_accessible?: string[];
+  indices_errors?: Record<string, string>;
 }
 
 /** Only these can be reached through Grafana. */
@@ -224,7 +281,7 @@ export const usePreviewReset = () => useMutation({ mutationFn: previewReset });
 
 /** Tries a draft without saving it. */
 export const useTestSource = () =>
-  useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<ComponentStatus>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
+  useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<TestSourceResult>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
 
 // ---- Metric capabilities -------------------------------------------------------------------
 
@@ -298,4 +355,20 @@ export function useRefreshCapabilities() {
 }
 
 /** The draft that tests a saved source exactly as it is. */
-export const savedDraft = (source: Source): Draft => ({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '', grafana_uid: source.grafana_uid });
+export const savedDraft = (source: Source): Draft => {
+  const base: Draft = {
+    url: source.url,
+    public_url: source.public_url,
+    auth_type: source.auth_type,
+    username: source.username,
+    secret: '',
+    grafana_uid: source.grafana_uid,
+  };
+  if (isLogStoreKind(source.kind)) {
+    base.engine = source.engine || source.kind;
+    base.environment = source.environment ?? '';
+    base.indices = source.indices ? [...source.indices] : [];
+    base.fields = { ...ecsDefaultFields, ...(source.fields ?? {}) };
+  }
+  return base;
+};

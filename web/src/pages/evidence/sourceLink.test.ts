@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evidenceRecord } from '../investigate/reportEvidence';
-import { recordedTraces, sourceLinkFor, supportingLines } from './sourceLink';
+import { extractRecordRefs, recordRefExploreHref, recordedTraces, sourceLinkFor, supportingLines } from './sourceLink';
 
 const AT = '2026-11-25T10:00:00Z';
 
@@ -258,6 +258,68 @@ describe('sourceLinkFor', () => {
     expect(sourceLinkFor({ tool: 'query_devices', args: { name: 'web-01' }, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'query_promql', args: null, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'query_promql', args: undefined, at: AT })).toBeNull();
+  });
+
+  it('maps ES/OpenSearch record_ref and structured log queries directly to Explore logs view', () => {
+    const recordLink = sourceLinkFor({
+      tool: 'get_log_record',
+      args: {
+        record_ref: {
+          source: 'elasticsearch',
+          index: 'logs-prod-2026.12.25',
+          doc_id: 'abc-123',
+          environment: 'prod',
+          timestamp: '2026-12-25T10:00:00.123456789Z',
+        },
+      },
+      at: AT,
+    });
+    expect(recordLink?.labelKey).toBe('logs');
+    const url = new URL(recordLink!.href, 'http://localhost');
+    expect(url.pathname).toBe('/explore');
+    expect(url.searchParams.get('tab')).toBe('logs');
+    expect(url.searchParams.get('source')).toBe('elasticsearch');
+    expect(url.searchParams.get('record_source')).toBe('elasticsearch');
+    expect(url.searchParams.get('record_index')).toBe('logs-prod-2026.12.25');
+    expect(url.searchParams.get('record_doc_id')).toBe('abc-123');
+    expect(url.searchParams.get('environment')).toBe('prod');
+
+    const searchLink = sourceLinkFor({
+      tool: 'query_logs',
+      args: {
+        source: 'opensearch',
+        service: 'billing',
+        level: 'error',
+        environment: 'staging',
+        keyword: 'deadlock',
+        indices: ['logs-billing-*'],
+      },
+      at: AT,
+    });
+    expect(searchLink?.labelKey).toBe('logs');
+    const searchUrl = new URL(searchLink!.href, 'http://localhost');
+    expect(searchUrl.searchParams.get('source')).toBe('opensearch');
+    expect(searchUrl.searchParams.get('service')).toBe('billing');
+    expect(searchUrl.searchParams.get('level')).toBe('error');
+    expect(searchUrl.searchParams.get('q')).toBe('deadlock');
+    expect(searchUrl.searchParams.get('indices')).toBe('logs-billing-*');
+  });
+
+  it('extracts deduplicated ES/OpenSearch record_ref entries from evidence results', () => {
+    const refs = extractRecordRefs(
+      { source: 'elasticsearch', service: 'checkout' },
+      JSON.stringify({
+        items: [
+          { line: 'err 1', record_ref: { source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' } },
+          { line: 'err 1 dup', record_ref: { source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' } },
+          { line: 'err 2', record_ref: { source: 'opensearch', index: 'logs-b', doc_id: '2' } },
+        ],
+      }),
+    );
+    expect(refs).toHaveLength(2);
+    expect(refs[0]).toEqual({ source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' });
+    expect(refs[1]).toEqual({ source: 'opensearch', index: 'logs-b', doc_id: '2' });
+    expect(recordRefExploreHref(refs[0])).toContain('record_doc_id=1');
   });
 });
 

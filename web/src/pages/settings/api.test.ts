@@ -4,7 +4,7 @@ vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 const api = vi.fn();
 vi.mock('../../lib/api', async importOriginal => ({ ...await importOriginal<object>(), api: (...args: unknown[]) => api(...args) }));
 
-const { previewReset, resetSource, sourcePath } = await import('./api');
+const { ecsDefaultFields, isLogStoreKind, isValidLogIndexPattern, logStoreAuthTypes, previewReset, resetSource, savedDraft, sourcePath } = await import('./api');
 
 it('previews the unbinding, then saves naming the confirmed set', () => {
   expect(sourcePath('grafana', { dryRun: true })).toBe('/datasources/grafana?dry_run=1');
@@ -22,4 +22,46 @@ it('resets Grafana the same way: preview on DELETE, then name the confirmed set'
   expect(api).toHaveBeenLastCalledWith('/datasources/grafana?confirm_unbind=', { method: 'DELETE' });
   await resetSource({ kind: 'loki' });
   expect(api).toHaveBeenLastCalledWith('/datasources/loki', { method: 'DELETE' });
+});
+
+it('supports elasticsearch and opensearch log stores with api_key auth and index validation', () => {
+  expect(isLogStoreKind('elasticsearch')).toBe(true);
+  expect(isLogStoreKind('opensearch')).toBe(true);
+  expect(isLogStoreKind('loki')).toBe(false);
+  expect(logStoreAuthTypes).toContain('api_key');
+  expect(sourcePath('elasticsearch')).toBe('/datasources/elasticsearch');
+  expect(sourcePath('opensearch')).toBe('/datasources/opensearch');
+
+  expect(isValidLogIndexPattern('logs-prod-*')).toBe(true);
+  expect(isValidLogIndexPattern('filebeat-8.19-*')).toBe(true);
+  expect(isValidLogIndexPattern('*')).toBe(false);
+  expect(isValidLogIndexPattern('**')).toBe(false);
+  expect(isValidLogIndexPattern('_all')).toBe(false);
+  expect(isValidLogIndexPattern('logs..prod')).toBe(false);
+  expect(isValidLogIndexPattern('   ')).toBe(false);
+
+  const draft = savedDraft({
+    kind: 'elasticsearch',
+    name: 'Elasticsearch',
+    url: 'https://es.prod.internal:9200',
+    public_url: '',
+    auth_type: 'api_key',
+    username: '',
+    has_secret: true,
+    secret_unreadable: false,
+    origin: 'saved',
+    updated_at: null,
+    updated_by: 'admin',
+    grafana_uid: '',
+    grafana_name: '',
+    engine: 'elasticsearch',
+    environment: 'prod',
+    indices: ['logs-app-*'],
+    fields: { ...ecsDefaultFields, service: 'kubernetes.labels.app' },
+  });
+  expect(draft.auth_type).toBe('api_key');
+  expect(draft.environment).toBe('prod');
+  expect(draft.indices).toEqual(['logs-app-*']);
+  expect(draft.fields?.service).toBe('kubernetes.labels.app');
+  expect(draft.fields?.timestamp).toBe('@timestamp');
 });
