@@ -23,6 +23,7 @@
     "expired": "已结束",
     "create": "新建静默",
     "createHint": "选择条件、时长和原因",
+    "aiHelper": "AI 策略仿真助手",
     "emptyLive": "没有生效中的静默",
     "emptyLiveHint": "在事件、主机或服务页点「静默」，条件会按那个对象预先填好。",
     "emptyExpired": "没有已结束的静默",

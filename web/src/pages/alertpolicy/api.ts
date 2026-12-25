@@ -250,3 +250,100 @@ export function useResolveImport(onDone?: () => void) {
 }
 
 export const configFileURL = '/api/v1/alertmanager-config/file';
+
+// ---- DSL AI Draft & 7-Day Historical Replay Simulation ----
+
+export type PolicyKind = 'policy' | 'inhibit' | 'silence' | 'interval';
+
+export interface SyntheticAlert {
+  alertname: string;
+  severity: string;
+  service?: string;
+  instance?: string;
+  labels?: Record<string, string>;
+  fired_at?: string;
+}
+
+export interface SimulatePolicyRequest {
+  kind: PolicyKind;
+  candidate: Record<string, unknown>;
+  lookback_days?: number;
+  synthetic_alerts?: SyntheticAlert[];
+}
+
+export interface PolicySimSample {
+  alertname: string;
+  severity: string;
+  service: string;
+  labels: Record<string, string>;
+  before_action: string;
+  after_action: string;
+  matched_rule?: string;
+  inhibited_by?: string;
+  silenced_by?: string;
+  changed: boolean;
+}
+
+export interface SimulatePolicyResponse {
+  valid: boolean;
+  issues: string[];
+  lookback_days: number;
+  total_replayed: number;
+  real_alert_count: number;
+  synthetic_count: number;
+  rerouted_count: number;
+  newly_silenced_count: number;
+  newly_inhibited_count: number;
+  p1_affected_count: number;
+  risk_level: 'low' | 'medium' | 'high';
+  risk_warnings: string[];
+  samples: PolicySimSample[];
+}
+
+export interface SilenceMatcherSpec {
+  name?: string;
+  label?: string;
+  op?: MatchOp | string;
+  value: string;
+  is_regex?: boolean;
+  is_equal?: boolean;
+}
+
+export interface SilenceCandidate {
+  comment?: string;
+  duration?: string;
+  starts_at?: string;
+  ends_at?: string;
+  matchers: SilenceMatcherSpec[];
+}
+
+export interface DraftPolicyRequest {
+  prompt: string;
+  kind?: 'auto' | PolicyKind;
+  lookback_days?: number;
+  language?: string;
+}
+
+export interface DraftPolicyResponse {
+  kind: PolicyKind;
+  explanation: string;
+  candidate: Record<string, unknown>;
+  simulation: SimulatePolicyResponse | null;
+  issues: string[];
+}
+
+export function simulatePolicy(body: SimulatePolicyRequest) {
+  return api<SimulatePolicyResponse>('/dsl/alert-policy/simulate', { method: 'POST', body });
+}
+
+export function draftPolicy(body: DraftPolicyRequest) {
+  return api<DraftPolicyResponse>('/dsl/alert-policy/ai-draft', { method: 'POST', body });
+}
+
+export function useSimulatePolicy() {
+  return useMutation({ mutationFn: simulatePolicy });
+}
+
+export function useDraftPolicy() {
+  return useMutation({ mutationFn: draftPolicy });
+}

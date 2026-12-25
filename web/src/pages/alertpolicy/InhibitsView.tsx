@@ -1,4 +1,4 @@
-import { AlertTriangle, Plus, ShieldOff } from 'lucide-react';
+import { AlertTriangle, Play, Plus, ShieldOff, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { issueAt, patchOver, unclaimedIssues, useCatalogBatch, type CatalogEntry } from '../../lib/catalog';
@@ -8,6 +8,8 @@ import { cx } from '../../ui/cx';
 import { LabelPairs, labelsOf, type Pair } from '../fusion/parts';
 import { useAllEntries, useOnChange } from '../fusion/useEntries';
 import { inhibitDir, tryInhibit, type InhibitEntry, type InhibitTryResult, type Matcher } from './api';
+import { PolicyAiDrawer } from './PolicyAiDrawer';
+import { normalizeInhibitCandidate } from './PolicySimulationCard';
 import { MatcherChip, matcherIssue, MatcherRows, sameValue } from './parts';
 
 type Entry = CatalogEntry<InhibitEntry>;
@@ -37,9 +39,10 @@ export function InhibitsView() {
   const all = useAllEntries<InhibitEntry>(inhibitDir);
   const canEdit = useCanEditCatalog(inhibitDir);
   const applied = useAppliedText();
-  const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  const [editing, setEditing] = useState<{ key: string | null; seed?: InhibitEntry; nonce?: number } | null>(null);
   const [draft, setDraft] = useState<InhibitEntry | null>(null);
   const [result, setResult] = useState<InhibitTryResult | null>(null);
+  const [aiState, setAiState] = useState<{ open: boolean; mode: 'ai' | 'simulate'; candidate?: Record<string, unknown> | null }>({ open: false, mode: 'ai' });
   const toggle = useCatalogBatch(inhibitDir, r => toast({ title: t('inhibit.toggled'), description: applied(r.apply_mode), tone: 'ok' }));
   const fields = useInhibitFields();
 
@@ -53,13 +56,22 @@ export function InhibitsView() {
   };
   const candidate = draft ?? entries[0]?.effective ?? null;
 
+  const applyAiCandidate = (raw: Record<string, unknown>) => {
+    const normalized = normalizeInhibitCandidate(raw);
+    const existing = entries.find(e => e.key === normalized.name);
+    setEditing({ key: existing ? existing.key : null, seed: normalized, nonce: Date.now() });
+  };
+
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex items-center justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setAiState({ open: true, mode: 'ai', candidate: draft ? (draft as unknown as Record<string, unknown>) : null })}>
+            <Sparkles size={14} aria-hidden className="text-accent-fg" />{t('ai.trigger')}
+          </Button>
           <Tooltip content={t('readOnly')} disabled={canEdit}>
             <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">
-              <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button>
+              <Button size="sm" variant="primary" disabled={!canEdit} onClick={() => setEditing({ key: null })}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button>
             </span>
           </Tooltip>
         </div>
@@ -68,7 +80,7 @@ export function InhibitsView() {
           <EmptyState
             icon={<ShieldOff size={20} />}
             title={t('inhibit.empty')}
-            action={canEdit ? <Button size="sm" variant="primary" onClick={() => setEditing(null)}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button> : undefined}
+            action={canEdit ? <Button size="sm" variant="primary" onClick={() => setEditing({ key: null })}><Plus size={14} aria-hidden />{t('inhibit.new')}</Button> : undefined}
           />
         )}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -80,7 +92,7 @@ export function InhibitsView() {
               <li key={e.key} className={cx('ui-reveal motion-base group flex items-start gap-3 rounded-xl border bg-bg/50 px-3.5 py-3 transition-[border-color,opacity]',
                 r?.inhibited ? 'border-accent shadow-[0_0_0_3px_var(--color-accent-soft)]' : 'border-line hover:border-line-strong', !v.enabled && 'opacity-70')} style={{ animationDelay: `${Math.min(i, 4) * 20}ms` }}>
                 <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg', v.enabled ? 'bg-warn-soft text-warn' : 'bg-panel-2 text-dim')}><ShieldOff size={14} aria-hidden /></span>
-                <button type="button" onClick={() => setEditing(e.key)} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
+                <button type="button" onClick={() => setEditing({ key: e.key })} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left outline-offset-4">
                   <span className="flex items-center gap-2"><span className="text-sm font-semibold">{e.key}</span><SourceBadge source={e.source} />
                     {r && <span className="ui-reveal text-xs text-muted">{t(r.inhibited ? 'inhibit.tryYes' : 'inhibit.tryNo')}</span>}</span>
                   <Sentence rule={v} highlight={r ? { source: r.source_matches, target: r.target_matches } : undefined} />
@@ -96,8 +108,19 @@ export function InhibitsView() {
         </ul>
       </div>
       {candidate && <InhibitTry candidate={candidate} pending={draft != null} onResult={setResult} />}
-      <InhibitEditor key={editing ?? 'new'} open={editing !== undefined} entry={editing ? entries.find(e => e.key === editing) : undefined} entries={entries} canEdit={canEdit}
-        onDraft={setDraft} onClose={() => { setEditing(undefined); setDraft(null); }} />
+      <InhibitEditor key={editing ? `${editing.key ?? 'new'}:${editing.nonce ?? 0}` : 'closed'} open={editing !== null} entry={editing?.key ? entries.find(e => e.key === editing.key) : undefined} seed={editing?.seed} entries={entries} canEdit={canEdit}
+        onDraft={setDraft} onSimulateDraft={cand => setAiState({ open: true, mode: 'simulate', candidate: cand as unknown as Record<string, unknown> })}
+        onClose={() => { setEditing(null); setDraft(null); }} />
+      <PolicyAiDrawer
+        open={aiState.open}
+        onClose={() => setAiState(s => ({ ...s, open: false }))}
+        kind="inhibit"
+        initialMode={aiState.mode}
+        initialCandidate={aiState.candidate}
+        canDraft={canEdit}
+        canApply={canEdit}
+        onApply={applyAiCandidate}
+      />
     </div>
   );
 }
@@ -118,21 +141,23 @@ function useInhibitFields(): FieldSpec[] {
   ];
 }
 
-function InhibitEditor({ open, entry, entries, canEdit, onDraft, onClose }: {
+function InhibitEditor({ open, entry, seed, entries, canEdit, onDraft, onSimulateDraft, onClose }: {
   open: boolean;
   entry: Entry | undefined;
+  seed?: InhibitEntry;
   entries: Entry[];
   canEdit: boolean;
   onDraft: (d: InhibitEntry | null) => void;
+  onSimulateDraft: (d: InhibitEntry) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('alertpolicy');
   const fields = useInhibitFields();
   const isNew = !entry;
   const saved = entry?.effective ?? null;
-  const initial = (): InhibitEntry => saved ?? { name: '', source: [{ label: 'alertname', op: '=', value: '' }], target: [{ label: 'severity', op: '=~', value: 'warning|info' }], equal: ['host'], enabled: true };
+  const initial = (): InhibitEntry => seed ?? saved ?? { name: '', source: [{ label: 'alertname', op: '=', value: '' }], target: [{ label: 'severity', op: '=~', value: 'warning|info' }], equal: ['host'], enabled: true };
   const [form, setForm] = useState<InhibitEntry>(initial);
-  useOnChange(`${entry?.key}:${entry?.version}`, () => setForm(initial()));
+  useOnChange(`${entry?.key}:${entry?.version}`, () => { if (!seed) setForm(initial()); });
   const saver = useEntrySave({ dir: inhibitDir, fields, title: t(isNew ? 'inhibit.createTitle' : 'inhibit.saveTitle'), onSaved: onClose });
 
   const clean = (list: Matcher[]) => list.filter(m => m.label.trim() !== '').map(m => ({ ...m, label: m.label.trim() }));
@@ -157,11 +182,16 @@ function InhibitEditor({ open, entry, entries, canEdit, onDraft, onClose }: {
     <Drawer open={open} onClose={onClose} width="w-[min(560px,100vw)]" title={isNew ? t('inhibit.new') : entry!.key}
       meta={entry && <SourceBadge source={entry.source} />}
       footer={(
-        <div className="flex w-full items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          <Tooltip content={t('readOnly')} disabled={canEdit}>
-            <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('inhibit.create') : t('save')}</Button></span>
-          </Tooltip>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="ghost" disabled={!valid} onClick={() => onSimulateDraft(value)}>
+            <Play size={13} aria-hidden />{t('ai.simulateDraft')}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
+            <Tooltip content={t('readOnly')} disabled={canEdit}>
+              <span tabIndex={canEdit ? -1 : 0} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none"><Button variant="primary" disabled={!canEdit || !valid || !dirty || saver.saving} onClick={save}>{isNew ? t('inhibit.create') : t('save')}</Button></span>
+            </Tooltip>
+          </div>
         </div>
       )}>
       <div className="flex flex-col gap-5 px-5 py-4">

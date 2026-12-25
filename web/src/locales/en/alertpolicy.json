@@ -374,5 +374,140 @@
     "not_pending": "This record has already been dealt with",
     "revert_incomplete": "Some entries or channels still could not be undone",
     "am_restore_reload_failed": "The previous file is back, but Alertmanager did not reload it; it may still run the configuration just written"
+  },
+  "ai": {
+    "trigger": "AI Policy & Simulation Copilot",
+    "title": "AI Policy & Simulation Copilot",
+    "kind": {
+      "policy": "Notification policy",
+      "inhibit": "Inhibition rule",
+      "silence": "Silence",
+      "interval": "Time window"
+    },
+    "subtitle": {
+      "policy": "Draft routing policies from natural language and replay historical alerts to verify impact and P1 safety",
+      "inhibit": "Draft inhibition rules from natural language and replay historical alerts to catch P1 suppression risks",
+      "silence": "Draft maintenance silences from natural language and preview blast radius on historical alerts",
+      "interval": "Draft mute time windows from natural language and replay historical alerts for safety checks"
+    },
+    "modeLabel": "Mode",
+    "mode": {
+      "ai": "AI Draft & Replay",
+      "simulate": "Simulate Draft JSON"
+    },
+    "lookback": "Replay window",
+    "lookbackDays": "{{days}}d",
+    "presetsLabel": "Presets:",
+    "presets": {
+      "nightP3Digest": {
+        "label": "Night non-core P3 digest",
+        "prompt": "Route non-core P3/info alerts at night to the digest channel grouped by alertname and service with 6h repeat interval; never affect P1/critical alerts."
+      },
+      "dbP1OnCall": {
+        "label": "Core DB P1 to on-call",
+        "prompt": "Route P1/critical alerts for database and payment services directly to on-call with 15s group wait and 30m repeat interval."
+      },
+      "stagingMute": {
+        "label": "Drop staging noise",
+        "prompt": "Do not notify any channel for non-critical alerts with env=staging or env=test so production on-call stays quiet."
+      },
+      "dbDownInhibit500": {
+        "label": "DB down inhibits upstream 500",
+        "prompt": "When DatabaseDown fires, inhibit upstream HTTP500 alerts on the same cluster and namespace without suppressing P1/critical alerts."
+      },
+      "nodeDownInhibitAll": {
+        "label": "Node down inhibits host warnings",
+        "prompt": "When HostDown or NodeDown fires, inhibit warning and info alerts on the same instance."
+      },
+      "netPartitionInhibitLatency": {
+        "label": "Network degraded inhibits latency",
+        "prompt": "When ClusterNetworkDegraded fires, inhibit warning-level HighLatency alerts in the same cluster."
+      },
+      "maintSilenceStaging": {
+        "label": "Silence staging for maintenance",
+        "prompt": "Silence env=staging alerts for 2 hours during planned maintenance window without touching production P1 alerts."
+      },
+      "upgradeSilenceCheckout": {
+        "label": "Silence checkout during rollout",
+        "prompt": "Silence service=checkout warning alerts for 4 hours during canary upgrade while keeping P1 alerts active."
+      },
+      "nodeRebuildNonP1": {
+        "label": "Silence non-P1 on node rebuild",
+        "prompt": "Silence host=node-03 alerts where severity!=critical for 2 hours during node rebuild."
+      },
+      "nightNonCoreWindow": {
+        "label": "Weekday nights 22:00–08:00",
+        "prompt": "Create a weekday night mute window in Asia/Shanghai covering Monday to Friday 22:00–24:00 and 00:00–08:00."
+      },
+      "weekendMuteWindow": {
+        "label": "Weekend non-core mute",
+        "prompt": "Create an all-day weekend mute window in Asia/Shanghai covering Saturday and Sunday."
+      },
+      "sundayReleaseWindow": {
+        "label": "Sunday 02:00–04:00 release window",
+        "prompt": "Create a weekly Sunday 02:00–04:00 maintenance mute window in Asia/Shanghai."
+      }
+    },
+    "promptLabel": "Natural language policy intent",
+    "promptPlaceholder": {
+      "policy": "e.g. Route non-core P3 alerts to digest at night without touching P1 alerts…",
+      "inhibit": "e.g. Inhibit upstream HTTP500 warnings when DatabaseDown fires in the same cluster…",
+      "silence": "e.g. Silence env=staging for 2h during planned maintenance…",
+      "interval": "e.g. Weekday nights 22:00–08:00 and weekends in Asia/Shanghai…"
+    },
+    "promptHint": "Ctrl / Cmd + Enter to draft and replay — strictly read-only",
+    "resimulate": "Re-run simulation",
+    "generating": "Drafting & replaying…",
+    "generateAndSimulate": "AI Draft & Simulate",
+    "candidateJson": "Candidate JSON",
+    "fillTemplate": "Fill example",
+    "simulateHint": "Run read-only historical replay directly against the edited candidate JSON",
+    "simulating": "Replaying alerts…",
+    "simulateDraft": "Simulate current draft",
+    "jsonMustBeObject": "Candidate must be a JSON object ({ ... })",
+    "jsonInvalid": "Invalid JSON: {{message}}",
+    "explanationLabel": "AI summary:",
+    "candidatePreview": "Candidate preview",
+    "editAndResimulate": "Edit JSON & re-simulate",
+    "safetyNote": "Read-only simulation — applying opens the form for human review before saving",
+    "applyToForm": "Fill into form to review",
+    "impactTitle": "{{days}}-Day Real Alert Replay Impact",
+    "replayBreakdown": "{{real}} real · {{synthetic}} synthetic",
+    "risk": {
+      "low": "Low risk",
+      "medium": "Medium risk",
+      "high": "High risk"
+    },
+    "validationFailed": "Candidate validation failed",
+    "p1BannerTitle": "High-Risk Safety Alert: {{count}} P1 / critical alert(s) affected",
+    "highRiskBannerTitle": "High-Risk Safety Alert: Broad candidate blast radius",
+    "p1BannerFallback": "Inspect the affected alert samples below to make sure critical P1 alerts will not be missed.",
+    "p1SafeHint": "P1 safety check passed: no P1/critical alerts would be silenced, inhibited, or dropped.",
+    "metrics": {
+      "totalReplayed": "Replayed alerts",
+      "rerouted": "Rerouted",
+      "newlySilenced": "Newly silenced",
+      "newlyInhibited": "Newly inhibited",
+      "p1Affected": "P1 affected"
+    },
+    "diffTitle": "Before / after replay diff ({{changed}} changed of {{total}})",
+    "diffFilter": "Filter samples",
+    "filterAll": "All ({{count}})",
+    "filterChanged": "Changed ({{count}})",
+    "noSamples": "No historical alerts found in the selected lookback window.",
+    "noChangedSamples": "No alerts changed behavior under this filter.",
+    "columns": {
+      "alert": "Alert",
+      "severity": "Severity",
+      "service": "Service",
+      "transition": "Before → After",
+      "rule": "Rule / Inhibit / Silence"
+    },
+    "changedBadge": "Changed",
+    "sample": {
+      "inhibitedBy": "Inhibited: {{rule}}",
+      "silencedBy": "Silenced: {{rule}}",
+      "mutedBy": "Muted: {{rule}}"
+    }
   }
 }
