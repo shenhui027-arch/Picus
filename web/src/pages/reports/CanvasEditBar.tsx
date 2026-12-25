@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
@@ -58,8 +59,55 @@ export interface CanvasDraftState {
   byKey: Record<string, CanvasBlockDraft>;
 }
 
+export interface CanvasDraftValidation {
+  hasErrors: boolean;
+  invalidBlocks: Record<string, { title?: boolean; takeaway?: boolean }>;
+}
+
+/** Matches backend server/internal/pages/block_edits.go inline text character restriction. */
+export const FORBIDDEN_INLINE_TEXT_RE = /[{}[\]]/;
+
+export function hasForbiddenInlineChars(text: string): boolean {
+  return FORBIDDEN_INLINE_TEXT_RE.test(text);
+}
+
+export function validateCanvasDraft(
+  originalBlocks: ResolvedBlock[],
+  draft: CanvasDraftState,
+): CanvasDraftValidation {
+  const visibleOriginal = originalBlocks.filter(b => b.state !== 'hidden');
+  const origByKey = new Map(visibleOriginal.map(b => [b.key, b]));
+  const invalidBlocks: Record<string, { title?: boolean; takeaway?: boolean }> = {};
+  let hasErrors = false;
+
+  for (const key of draft.order) {
+    const orig = origByKey.get(key);
+    const cur = draft.byKey[key];
+    if (!orig || !cur) continue;
+
+    const origTitle = (orig.title ?? '').trim();
+    const curTitle = cur.title.trim();
+    const titleInvalid = curTitle !== origTitle && hasForbiddenInlineChars(curTitle);
+
+    const origTakeaway = (orig.takeaway ?? '').trim();
+    const curTakeaway = cur.takeaway.trim();
+    const takeawayInvalid = curTakeaway !== origTakeaway && hasForbiddenInlineChars(curTakeaway);
+
+    if (titleInvalid || takeawayInvalid) {
+      invalidBlocks[key] = {
+        ...(titleInvalid ? { title: true } : {}),
+        ...(takeawayInvalid ? { takeaway: true } : {}),
+      };
+      hasErrors = true;
+    }
+  }
+
+  return { hasErrors, invalidBlocks };
+}
+
 export interface CanvasEditController {
   draft: CanvasDraftState;
+  validation?: CanvasDraftValidation;
   draggingKey: string | null;
   setDraggingKey: (key: string | null) => void;
   updateBlock: (key: string, patch: Partial<CanvasBlockDraft>) => void;
@@ -485,6 +533,7 @@ export function HiddenBlockStrip({
 
 export function CanvasEditBar({
   changeCount,
+  validationError,
   canUndo,
   saving,
   previewing,
@@ -497,6 +546,7 @@ export function CanvasEditBar({
   onCancel,
 }: {
   changeCount: number;
+  validationError?: string | null;
   canUndo: boolean;
   saving: boolean;
   previewing: boolean;
@@ -510,6 +560,7 @@ export function CanvasEditBar({
 }) {
   const { t } = useTranslation('reports');
   const timezone = useTimezone();
+  const hasValidationError = Boolean(validationError);
 
   return (
     <>
@@ -517,15 +568,29 @@ export function CanvasEditBar({
         role="region"
         aria-label={t('canvasEdit.barLabel')}
         data-canvas-edit-bar=""
-        className="sticky bottom-4 z-30 mx-auto flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-accent/40 bg-float/95 px-4 py-2.5 shadow-modal backdrop-blur-md transition-all motion-base print:hidden"
+        className={cx(
+          'sticky bottom-4 z-30 mx-auto flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2.5 rounded-xl border bg-float/95 px-4 py-2.5 shadow-modal backdrop-blur-md transition-all motion-base print:hidden',
+          hasValidationError ? 'border-bad/55' : 'border-accent/40',
+        )}
       >
-        <div className="flex items-center gap-2.5">
-          <Badge tone={changeCount > 0 ? 'accent' : 'neutral'} className="tabular-nums">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Badge tone={hasValidationError ? 'bad' : changeCount > 0 ? 'accent' : 'neutral'} className="shrink-0 tabular-nums">
             {changeCount > 0
               ? t('canvasEdit.unsavedCount', { count: changeCount })
               : t('canvasEdit.noChanges')}
           </Badge>
-          <span className="hidden text-xs text-muted sm:inline">{t('canvasEdit.barHint')}</span>
+          {hasValidationError ? (
+            <span
+              role="alert"
+              data-canvas-validation-error=""
+              className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-bad-text"
+            >
+              <AlertCircle size={13} aria-hidden className="shrink-0" />
+              <span className="truncate">{validationError}</span>
+            </span>
+          ) : (
+            <span className="hidden text-xs text-muted sm:inline">{t('canvasEdit.barHint')}</span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -540,7 +605,7 @@ export function CanvasEditBar({
           <Button
             size="sm"
             variant="secondary"
-            disabled={changeCount === 0 || previewing || saving}
+            disabled={changeCount === 0 || hasValidationError || previewing || saving}
             onClick={onPreviewDiff}
           >
             {previewing ? <Spinner size={12} /> : <GitCompare size={13} aria-hidden />}
@@ -553,7 +618,7 @@ export function CanvasEditBar({
           <Button
             size="sm"
             variant="primary"
-            disabled={changeCount === 0 || saving}
+            disabled={changeCount === 0 || hasValidationError || saving}
             onClick={onSave}
           >
             {saving ? <Spinner size={12} /> : <Save size={13} aria-hidden />}
@@ -593,7 +658,7 @@ export function CanvasEditBar({
             <Button
               size="sm"
               variant="primary"
-              disabled={saving || changeCount === 0}
+              disabled={saving || changeCount === 0 || hasValidationError}
               onClick={() => {
                 onClearPreview();
                 onSave();
@@ -715,17 +780,19 @@ export function useCanvasEditSession({
     () => buildRevisionPayload(version, blocks, draft),
     [version, blocks, draft],
   );
+  const validation = useMemo(() => validateCanvasDraft(blocks, draft), [blocks, draft]);
+  const validationError = validation.hasErrors ? t('canvasEdit.forbiddenCharsHint') : null;
 
   const runPreview = useCallback(() => {
-    if (changeCount === 0 || preview.isPending) return;
+    if (changeCount === 0 || validation.hasErrors || preview.isPending) return;
     preview.mutate(payload, {
       onSuccess: diff => setPreviewDiff(diff),
       onError: err => toast({ title: describeError(err, t('canvasEdit.previewFailed')), tone: 'bad' }),
     });
-  }, [changeCount, payload, preview, t]);
+  }, [changeCount, payload, preview, t, validation.hasErrors]);
 
   const save = useCallback(() => {
-    if (changeCount === 0 || revise.isPending) return;
+    if (changeCount === 0 || validation.hasErrors || revise.isPending) return;
     revise.mutate(payload, {
       onSuccess: res => {
         toast({ title: t('canvasEdit.savedToast', { version: res.version }), tone: 'ok' });
@@ -734,11 +801,11 @@ export function useCanvasEditSession({
       },
       onError: err => toast({ title: describeError(err, t('canvasEdit.saveFailed')), tone: 'bad' }),
     });
-  }, [changeCount, exit, onCommitted, payload, revise, t]);
+  }, [changeCount, exit, onCommitted, payload, revise, t, validation.hasErrors]);
 
   const controller: CanvasEditController = useMemo(
-    () => ({ draft, draggingKey, setDraggingKey, updateBlock, moveBlock, reorderBlocks }),
-    [draft, draggingKey, updateBlock, moveBlock, reorderBlocks],
+    () => ({ draft, validation, draggingKey, setDraggingKey, updateBlock, moveBlock, reorderBlocks }),
+    [draft, validation, draggingKey, updateBlock, moveBlock, reorderBlocks],
   );
 
   return {
@@ -747,6 +814,7 @@ export function useCanvasEditSession({
     exit,
     controller,
     changeCount,
+    validationError,
     canUndo: history.length > 0,
     undo,
     reset,

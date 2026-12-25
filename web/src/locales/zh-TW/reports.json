@@ -1763,7 +1763,8 @@
     "hiddenBadge": "已隱藏",
     "titleInputLabel": "編輯區塊標題",
     "takeawayInputLabel": "編輯區塊結論摘要",
-    "takeawayPlaceholder": "補充該區塊的一句話結論（可選）"
+    "takeawayPlaceholder": "補充該區塊的一句話結論（可選）",
+    "forbiddenCharsHint": "標題與結論不支援 { } [ ] 字元"
   },
   "frozenGenui": {
     "visualCanvas": {
@@ -1851,13 +1852,13 @@
       "comparisonChart": "對比柱狀圖",
       "topology": "依賴拓撲圖",
       "evidence": "排查依據表",
-      "checklist": "核對與動作清單",
+      "checklist": "核對清單",
       "timeline": "事件時間線",
       "callout": "結論與要點",
-      "markdownNote": "Markdown 備註",
+      "markdownNote": "Markdown",
       "visualCanvas": "AI 示意畫布位",
       "compareCard": "雙側對比卡位",
-      "whatIf": "What-If 推演位"
+      "whatIf": "What-If 推演"
     },
     "validation": {
       "nameRequired": "請填寫模板名稱",

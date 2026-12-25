@@ -59,7 +59,7 @@ import {
   hasWhatIfContent,
 } from './FrozenGenuiBlocks';
 import { isExportedCanvasSummary, isTableOnlyFrozenFigure, readFrozenFigure, type FrozenFigure } from './frozenFigureData';
-import { BlockEditChrome, HiddenBlockStrip, type CanvasEditController } from '../CanvasEditBar';
+import { BlockEditChrome, hasForbiddenInlineChars, HiddenBlockStrip, type CanvasEditController } from '../CanvasEditBar';
 import { InterpolatedText, RefChips, referenceAction, usePageRenderContext } from './RichText';
 import {
   ChartBlock,
@@ -537,6 +537,17 @@ export function PageBlockCard({
 
   const editDraft = editContext?.controller.draft.byKey[block.key];
   const isEditing = Boolean(editContext && editDraft);
+  const blockValidation = editContext?.controller.validation?.invalidBlocks[block.key];
+  const titleInvalid = Boolean(
+    isEditing &&
+      editDraft &&
+      (editContext?.controller.validation ? blockValidation?.title : hasForbiddenInlineChars(editDraft.title)),
+  );
+  const takeawayInvalid = Boolean(
+    isEditing &&
+      editDraft &&
+      (editContext?.controller.validation ? blockValidation?.takeaway : hasForbiddenInlineChars(editDraft.takeaway)),
+  );
   const dragProps = editContext ? {
     draggable: true,
     onDragStart: () => editContext.controller.setDraggingKey(block.key),
@@ -696,51 +707,64 @@ export function PageBlockCard({
         </>
       ) : (
         <>
-          <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-            {isEditing && editContext && editDraft ? (
-              <input
-                type="text"
-                value={editDraft.title}
-                onChange={e => editContext.controller.updateBlock(block.key, { title: e.target.value })}
-                aria-label={t('canvasEdit.titleInputLabel')}
-                placeholder={heading}
-                className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-[14px] font-semibold leading-5 text-fg transition-colors motion-fast hover:border-line focus:border-accent focus:bg-field focus:outline-none"
-              />
-            ) : (
-              <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
-                <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
-                {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
-              </h2>
-            )}
-            {coverageHint}
-            {checklistSummary ? (
-              <span className={cx('text-[12px] font-medium tabular-nums lining-nums', checklistSummary.toneClass)}>
-                {checklistSummary.label}
-              </span>
-            ) : (
-              countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>
-            )}
-            {block.truncated && (
-              staticMode ? (
-                <Badge tone="neutral">{t('blocks.truncated')}</Badge>
+          <div className="flex flex-col border-b border-line px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              {isEditing && editContext && editDraft ? (
+                <input
+                  type="text"
+                  value={editDraft.title}
+                  onChange={e => editContext.controller.updateBlock(block.key, { title: e.target.value })}
+                  aria-label={t('canvasEdit.titleInputLabel')}
+                  aria-invalid={titleInvalid || undefined}
+                  placeholder={heading}
+                  className={cx(
+                    'min-w-0 flex-1 rounded border px-1.5 py-0.5 text-[14px] font-semibold leading-5 text-fg transition-colors motion-fast focus:bg-field focus:outline-none',
+                    titleInvalid
+                      ? 'border-bad bg-bad-soft/20 focus:border-bad'
+                      : 'border-transparent bg-transparent hover:border-line focus:border-accent',
+                  )}
+                />
               ) : (
-                <Tooltip content={t('blocks.truncatedHint')}>
-                  <span tabIndex={0} className="inline-flex"><Badge tone="neutral">{t('blocks.truncated')}</Badge></span>
-                </Tooltip>
-              )
-            )}
-            {recordLink}
-            {replay}
-            {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
-            {!reading && !preview && !staticMode && (
-              <PanelMoreMenu
-                block={block}
-                getPanelEl={() => bodyRef.current}
-                title={heading}
-                showChartToggle={showChartToggle}
-                chartMode={chartMode}
-                onChartModeChange={setChartMode}
-              />
+                <h2 className="m-0 min-w-0 flex-1 truncate text-[14px] font-semibold leading-5 text-fg">
+                  <InterpolatedText text={heading} interpolations={titleInterpolations} at="title" />
+                  {chartEvidence && !preview && <RefChips compact direct refs={[chartEvidence]} />}
+                </h2>
+              )}
+              {coverageHint}
+              {checklistSummary ? (
+                <span className={cx('text-[12px] font-medium tabular-nums lining-nums', checklistSummary.toneClass)}>
+                  {checklistSummary.label}
+                </span>
+              ) : (
+                countLabel && <span className="text-[12px] tabular-nums lining-nums text-dim">{countLabel}</span>
+              )}
+              {block.truncated && (
+                staticMode ? (
+                  <Badge tone="neutral">{t('blocks.truncated')}</Badge>
+                ) : (
+                  <Tooltip content={t('blocks.truncatedHint')}>
+                    <span tabIndex={0} className="inline-flex"><Badge tone="neutral">{t('blocks.truncated')}</Badge></span>
+                  </Tooltip>
+                )
+              )}
+              {recordLink}
+              {replay}
+              {exploreUrl && <GrafanaExploreLink url={exploreUrl} />}
+              {!reading && !preview && !staticMode && (
+                <PanelMoreMenu
+                  block={block}
+                  getPanelEl={() => bodyRef.current}
+                  title={heading}
+                  showChartToggle={showChartToggle}
+                  chartMode={chartMode}
+                  onChartModeChange={setChartMode}
+                />
+              )}
+            </div>
+            {titleInvalid && (
+              <p role="alert" data-canvas-field-error="title" className="m-0 mt-1 px-1.5 text-[11px] font-medium leading-4 text-bad-text">
+                {t('canvasEdit.forbiddenCharsHint')}
+              </p>
             )}
           </div>
           <div
@@ -757,14 +781,27 @@ export function PageBlockCard({
             <div data-dash-natural="" className="min-w-0">
               {referenceNote}
               {isEditing && editContext && editDraft ? (
-                <input
-                  type="text"
-                  value={editDraft.takeaway}
-                  onChange={e => editContext.controller.updateBlock(block.key, { takeaway: e.target.value })}
-                  aria-label={t('canvasEdit.takeawayInputLabel')}
-                  placeholder={t('canvasEdit.takeawayPlaceholder')}
-                  className="mb-2.5 w-full rounded border border-line/70 bg-field/60 px-2.5 py-1 text-xs leading-5 text-muted transition-colors motion-fast placeholder:text-dim focus:border-accent focus:text-fg focus:outline-none"
-                />
+                <div className="mb-2.5 flex flex-col gap-1">
+                  <input
+                    type="text"
+                    value={editDraft.takeaway}
+                    onChange={e => editContext.controller.updateBlock(block.key, { takeaway: e.target.value })}
+                    aria-label={t('canvasEdit.takeawayInputLabel')}
+                    aria-invalid={takeawayInvalid || undefined}
+                    placeholder={t('canvasEdit.takeawayPlaceholder')}
+                    className={cx(
+                      'w-full rounded border px-2.5 py-1 text-xs leading-5 transition-colors motion-fast placeholder:text-dim focus:outline-none',
+                      takeawayInvalid
+                        ? 'border-bad bg-bad-soft/20 text-fg focus:border-bad'
+                        : 'border-line/70 bg-field/60 text-muted focus:border-accent focus:text-fg',
+                    )}
+                  />
+                  {takeawayInvalid && (
+                    <p role="alert" data-canvas-field-error="takeaway" className="m-0 px-0.5 text-[11px] font-medium leading-4 text-bad-text">
+                      {t('canvasEdit.forbiddenCharsHint')}
+                    </p>
+                  )}
+                </div>
               ) : (
                 exportMeta?.reportId && block.takeaway && block.takeaway !== heading &&
                   <p className="mb-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{block.takeaway}</p>

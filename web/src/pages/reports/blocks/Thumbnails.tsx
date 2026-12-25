@@ -24,6 +24,7 @@ import type {
   TableBlockData,
   TimelineBlockData,
   TopologyBlockData,
+  VisualCanvasBlockData,
 } from '../types';
 import { inferStepMs, insertGapNulls, resolveLineSeriesVisuals, type ChartBlockDataExt } from '../../../ui/chart/buildOption';
 import { GaugeBar } from './chart/GaugeBar';
@@ -369,15 +370,126 @@ function CoverMiniTopology({ data }: { data: TopologyBlockData }) {
 /** Two-column text rows, the shared shape for tables, key-values, candidates and comparisons. */
 function CoverRows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
   return (
-    <div className="flex flex-col divide-y divide-line text-[11px] leading-[16px]">
-      {rows.map((row, idx) => (
-        <div key={idx} className="flex items-center justify-between gap-3 py-[5px] first:pt-0 last:pb-0">
-          <span className="truncate text-muted">{row.label}</span>
-          <span className="shrink-0 tabular-nums lining-nums text-fg">{row.value}</span>
-        </div>
-      ))}
+    <div className="flex min-w-0 flex-col divide-y divide-line overflow-hidden text-[11px] leading-[16px]">
+      {rows.map((row, idx) => {
+        const labelText = row.label.trim();
+        const hasLabel = labelText.length > 0;
+        const hasValue = row.value !== '' && row.value !== null && row.value !== undefined;
+        const valueTitle = typeof row.value === 'string' ? row.value : undefined;
+        return (
+          <div key={idx} className="flex min-w-0 items-center justify-between gap-2 py-[5px] first:pt-0 last:pb-0">
+            {hasLabel && (
+              <span className={cx('min-w-0 truncate text-muted', hasValue ? 'flex-1' : 'w-full')} title={labelText}>
+                {labelText}
+              </span>
+            )}
+            {hasValue && (
+              <span
+                className={cx(
+                  'min-w-0 truncate tabular-nums lining-nums text-fg',
+                  hasLabel ? 'max-w-[68%] shrink-0 text-right' : 'flex-1 text-left',
+                )}
+                title={valueTitle}
+              >
+                {row.value}
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
+}
+
+/** Compact VisualCanvas mini-preview: padded card with clean truncation and zero edge slicing. */
+function CoverVisualCanvas({
+  title,
+  subtitle,
+  caption,
+  notes,
+}: {
+  title?: string;
+  subtitle?: string;
+  caption?: string;
+  notes?: { field: string; value: string }[];
+}) {
+  const headline = title?.trim() || '';
+  const textLines = [subtitle?.trim(), caption?.trim()].filter((v): v is string => Boolean(v));
+  const cleanNotes = (notes ?? [])
+    .map(n => ({ field: n.field.trim(), value: n.value.trim() }))
+    .filter(n => n.field && n.value)
+    .slice(0, 2);
+
+  if (!headline && textLines.length === 0 && cleanNotes.length === 0) return null;
+
+  return (
+    <div
+      data-cover-visual-canvas=""
+      className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-md border border-line/80 bg-panel-2/45 px-2.5 py-1.5 text-[11px] leading-[16px]"
+    >
+      {headline && (
+        <div className="min-w-0 truncate font-medium text-fg" title={headline}>
+          {headline}
+        </div>
+      )}
+      {textLines.length > 0 ? (
+        textLines.slice(0, headline ? 2 : 3).map((line, idx) => (
+          <div
+            key={idx}
+            className={cx(
+              'min-w-0 truncate',
+              idx === 0 && !headline ? 'font-medium text-fg' : 'text-muted',
+            )}
+            title={line}
+          >
+            {line}
+          </div>
+        ))
+      ) : cleanNotes.length > 0 ? (
+        cleanNotes.map((note, idx) => (
+          <div key={idx} className="flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-dim" title={note.field}>
+              {note.field}
+            </span>
+            <span className="min-w-0 max-w-[65%] shrink-0 truncate text-right font-medium text-fg" title={note.value}>
+              {note.value}
+            </span>
+          </div>
+        ))
+      ) : null}
+    </div>
+  );
+}
+
+/** Detects legacy frozen VisualCanvas summary tables (`columns: [field, value]`, `rows: title/subtitle/caption`). */
+function extractVisualCanvasSummaryTable(tb: TableBlockData): {
+  title?: string;
+  subtitle?: string;
+  caption?: string;
+} | null {
+  const cols = tb.columns ?? [];
+  const rows = tb.rows ?? [];
+  if (cols.length !== 2 || rows.length === 0 || rows.length > 3) return null;
+  const isFieldVal =
+    (cols[0].label ?? cols[0].key).trim().toLowerCase() === 'field' &&
+    (cols[1].label ?? cols[1].key).trim().toLowerCase() === 'value';
+  const figureComp =
+    typeof tb.figure === 'object' && tb.figure !== null && 'component' in tb.figure
+      ? String((tb.figure as { component?: unknown }).component ?? '')
+      : '';
+  if (!isFieldVal && figureComp !== 'VisualCanvas') return null;
+
+  const allowed = new Set(['title', 'subtitle', 'caption']);
+  const out: { title?: string; subtitle?: string; caption?: string } = {};
+  for (const row of rows) {
+    const k = String(row[cols[0].key] ?? '').trim().toLowerCase();
+    const v = String(row[cols[1].key] ?? '').trim();
+    if (!allowed.has(k)) return null;
+    if (k === 'title' && v) out.title = v;
+    if (k === 'subtitle' && v) out.subtitle = v;
+    if (k === 'caption' && v) out.caption = v;
+  }
+  return out.title || out.subtitle || out.caption ? out : null;
 }
 
 export function CoverMiniVisual({ block }: { block: AnyBlock }) {
@@ -544,8 +656,42 @@ export function CoverMiniVisual({ block }: { block: AnyBlock }) {
   if (block.type === 'stats') return <CoverStats data={data as StatsBlockData} />;
   if (block.type === 'timeline') return <CoverTimelineStrip data={data as TimelineBlockData} />;
 
+  if (block.type === 'visual_canvas') {
+    const vc = data as VisualCanvasBlockData;
+    const blockHeading = block.title?.trim() ?? '';
+    const title = vc.title?.trim() && vc.title.trim() !== blockHeading ? vc.title.trim() : undefined;
+    const fallbackNotes =
+      !vc.summary_notes?.length && vc.columns?.length === 2 && vc.rows?.length
+        ? vc.rows
+            .slice(0, 2)
+            .map(row => ({
+              field: String(row[vc.columns![0].key] ?? '').trim(),
+              value: String(row[vc.columns![1].key] ?? '').trim(),
+            }))
+            .filter(n => n.field && n.value)
+        : undefined;
+    return (
+      <CoverVisualCanvas
+        title={title}
+        subtitle={vc.subtitle}
+        caption={vc.caption}
+        notes={vc.summary_notes?.length ? vc.summary_notes : fallbackNotes}
+      />
+    );
+  }
+
   if (block.type === 'table') {
     const tb = data as TableBlockData;
+    const vcSummary = extractVisualCanvasSummaryTable(tb);
+    if (vcSummary) {
+      const blockHeading = block.title?.trim() ?? '';
+      const hasDetail = Boolean(vcSummary.subtitle || vcSummary.caption);
+      const title =
+        vcSummary.title && (vcSummary.title !== blockHeading || !hasDetail)
+          ? vcSummary.title
+          : undefined;
+      return <CoverVisualCanvas title={title} subtitle={vcSummary.subtitle} caption={vcSummary.caption} />;
+    }
     const cols = (tb.columns ?? []).slice(0, 2);
     return (
       <CoverRows

@@ -620,6 +620,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
               {editSession.editing && (
                 <CanvasEditBar
                   changeCount={editSession.changeCount}
+                  validationError={editSession.validationError}
                   canUndo={editSession.canUndo}
                   saving={editSession.saving}
                   previewing={editSession.previewing}

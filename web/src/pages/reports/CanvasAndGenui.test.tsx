@@ -9,13 +9,17 @@ import { TooltipProvider } from '../../ui';
 import {
   applyDraftToBlocks,
   buildRevisionPayload,
+  CanvasEditBar,
   compatibleChartKinds,
+  hasForbiddenInlineChars,
   initCanvasDraft,
   sortableTableColumns,
   sortTableRows,
+  validateCanvasDraft,
   type CanvasEditController,
 } from './CanvasEditBar';
 import { PageView } from './blocks/PageView';
+import { CoverMiniVisual, pickCoverBlocks } from './blocks/Thumbnails';
 import { projectExportBlock, exportPlan } from './exportPlan';
 import { blockSheet } from './pptxContent';
 import { buildReportDoc, createReportTranslator, visibleSnapshot } from './reportDoc';
@@ -415,5 +419,120 @@ describe('WYSIWYG Canvas Edit Mode & 3-Mode View Switcher', () => {
     expect(inlineDeckHtml).toContain('data-inline-view="deck"');
     expect(inlineDeckHtml).toContain('16:9 Presentation Deck');
     expect(inlineDeckHtml).toContain('data-deck-picker');
+  });
+
+  it('validates forbidden {}[] characters inline on title/takeaway and disables Preview Diff & Save buttons', () => {
+    expect(hasForbiddenInlineChars('Clean title 123')).toBe(false);
+    for (const ch of ['{', '}', '[', ']']) {
+      expect(hasForbiddenInlineChars(`Bad ${ch} text`)).toBe(true);
+    }
+
+    const draft = initCanvasDraft(blocks);
+    expect(validateCanvasDraft(blocks, draft)).toEqual({ hasErrors: false, invalidBlocks: {} });
+
+    draft.byKey.b1 = { ...draft.byKey.b1, title: 'Latency [P99]' };
+    draft.byKey.b2 = { ...draft.byKey.b2, takeaway: 'Impact {critical}' };
+
+    const validation = validateCanvasDraft(blocks, draft);
+    expect(validation.hasErrors).toBe(true);
+    expect(validation.invalidBlocks).toEqual({
+      b1: { title: true },
+      b2: { takeaway: true },
+    });
+
+    // Inline field errors render right beside invalid inputs in PageView
+    const snap: PageSnapshot = { header: { title: 'Editable Report' }, blocks, sources: [] };
+    const controller: CanvasEditController = {
+      draft,
+      validation,
+      draggingKey: null,
+      setDraggingKey: () => {},
+      updateBlock: () => {},
+      moveBlock: () => {},
+      reorderBlocks: () => {},
+    };
+    const editHtml = render(<PageView snapshot={snap} canvasEdit={controller} />);
+    expect(editHtml).toContain('data-canvas-field-error="title"');
+    expect(editHtml).toContain('data-canvas-field-error="takeaway"');
+    expect(editHtml).toContain('aria-invalid="true"');
+    expect(editHtml).toContain('Title and takeaway cannot contain { } [ ]');
+
+    // CanvasEditBar shows inline validation error and disables both Preview diff & Save as new version
+    const barHtml = render(
+      <CanvasEditBar
+        changeCount={2}
+        validationError="Title and takeaway cannot contain { } [ ]"
+        canUndo
+        saving={false}
+        previewing={false}
+        previewDiff={null}
+        onClearPreview={() => {}}
+        onUndo={() => {}}
+        onReset={() => {}}
+        onPreviewDiff={() => {}}
+        onSave={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(barHtml).toContain('data-canvas-validation-error=""');
+    expect(barHtml).toContain('Title and takeaway cannot contain { } [ ]');
+    expect(barHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[^>]*>[\s\S]*?<\/svg><span>Preview diff<\/span><\/button>/);
+    expect(barHtml).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[^>]*>[\s\S]*?<\/svg><span>Save as new version<\/span><\/button>/);
+
+    // Clearing forbidden characters clears the error cleanly
+    draft.byKey.b1 = { ...draft.byKey.b1, title: 'Latency P99' };
+    draft.byKey.b2 = { ...draft.byKey.b2, takeaway: 'Impact critical' };
+    expect(validateCanvasDraft(blocks, draft)).toEqual({ hasErrors: false, invalidBlocks: {} });
+  });
+
+  it('renders VisualCanvas gallery mini-preview with overflow-hidden, padding, and truncation for native and summary-table covers', () => {
+    const nativeCover = pickCoverBlocks(undefined, [
+      {
+        key: 'vc-1',
+        type: 'visual_canvas',
+        title: 'order-api 连接池耗尽',
+        state: 'ok',
+        data: {
+          kind: 'visual_canvas',
+          title: 'order-api 连接池耗尽',
+          subtitle: '左：checkout-web → order-api → mysql-orders 连接池排队',
+          caption: '数值标注均为本轮取证（2026-12-25）',
+        },
+      },
+    ]);
+    expect(nativeCover.primaryVisual?.type).toBe('visual_canvas');
+    const nativeHtml = render(<CoverMiniVisual block={nativeCover.primaryVisual!} />);
+    expect(nativeHtml).toContain('data-cover-visual-canvas=""');
+    expect(nativeHtml).toContain('overflow-hidden');
+    expect(nativeHtml).toContain('px-2.5');
+    expect(nativeHtml).toContain('truncate');
+    expect(nativeHtml).toContain('checkout-web');
+
+    // Legacy frozen VisualCanvas summary table (rows: title/subtitle/caption)
+    const legacyTableCover = pickCoverBlocks(undefined, [
+      {
+        key: 'vc-legacy',
+        type: 'table',
+        title: 'order-api 连接池耗尽',
+        state: 'ok',
+        data: {
+          columns: [
+            { key: 'c1', label: 'field' },
+            { key: 'c2', label: 'value' },
+          ],
+          rows: [
+            { c1: 'title', c2: 'order-api 连接池耗尽' },
+            { c1: 'subtitle', c2: '左：checkout-web → order-api 连接池耗尽导致请求排队' },
+            { c1: 'caption', c2: '数值标注均为本轮取证（2026-12-25）' },
+          ],
+        },
+      },
+    ]);
+    expect(legacyTableCover.primaryVisual?.type).toBe('table');
+    const legacyHtml = render(<CoverMiniVisual block={legacyTableCover.primaryVisual!} />);
+    expect(legacyHtml).toContain('data-cover-visual-canvas=""');
+    expect(legacyHtml).toContain('overflow-hidden');
+    expect(legacyHtml).toContain('truncate');
+    expect(legacyHtml).toContain('checkout-web');
   });
 });
