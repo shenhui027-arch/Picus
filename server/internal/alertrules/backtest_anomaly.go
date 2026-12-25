@@ -232,7 +232,90 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 		issues = append(issues, "mode 必须是 shadow 或 active")
 	}
 
-	signalExpr, by, unit := parseSignalField(&draft)
+	signal, signalIssues := validateAnomalySignal(&draft, category)
+	issues = append(issues, signalIssues...)
+
+	var source *anomaly.Source
+	if draft.Source != nil {
+		sk := strings.TrimSpace(draft.Source.Kind)
+		sn := strings.TrimSpace(draft.Source.Name)
+		switch sk {
+		case "dialect", "component":
+			if sn == "" {
+				issues = append(issues, "source.name 不能为空")
+			}
+		case "spanmetrics":
+		default:
+			issues = append(issues, "source.kind 只能是 dialect、spanmetrics 或 component")
+		}
+		source = &anomaly.Source{Kind: sk, Name: sn}
+	}
+
+	severity := profile.Severity
+	severityOverride := strings.TrimSpace(draft.Severity)
+	if severityOverride != "" {
+		if incidentSeverity(severityOverride) == "" {
+			issues = append(issues, "severity 必须是 critical、error、warning 或 info")
+		} else {
+			severity = severityOverride
+		}
+	}
+
+	detectPtr, weeklyOverride, detectIssues := applyAnomalyDetectDraft(draft, category, &profile)
+	issues = append(issues, detectIssues...)
+
+	vol, growthOverride, vgIssues := applyAnomalyVolumeAndGrowth(draft, category, &profile)
+	issues = append(issues, vgIssues...)
+
+	summary := strings.TrimSpace(draft.Summary)
+	if len(summary) > maxSummaryBytes {
+		issues = append(issues, fmt.Sprintf("summary 不能超过 %d 字节", maxSummaryBytes))
+	}
+	description := strings.TrimSpace(draft.Description)
+	if len(description) > maxDescriptionBytes {
+		issues = append(issues, fmt.Sprintf("description 不能超过 %d 字节", maxDescriptionBytes))
+	}
+
+	enabled := true
+	if draft.Enabled != nil {
+		enabled = *draft.Enabled
+	}
+	rule := anomaly.Rule{
+		Name:        name,
+		Category:    category,
+		Form:        form,
+		Title:       title,
+		Family:      family,
+		Source:      source,
+		Signal:      signal,
+		Volume:      vol,
+		Enabled:     &enabled,
+		Mode:        mode,
+		Severity:    severityOverride,
+		Detect:      detectPtr,
+		Weekly:      weeklyOverride,
+		Growth:      growthOverride,
+		Summary:     summary,
+		Description: description,
+	}
+	resolved := anomaly.Resolved{
+		Rule:     rule,
+		Profile:  profile,
+		Enabled:  enabled,
+		Shadow:   mode == anomaly.ModeShadow,
+		Severity: severity,
+	}
+	if len(issues) == 0 {
+		if _, reason := anomaly.Unsuitable(resolved); reason != "" {
+			issues = append(issues, reason)
+		}
+	}
+	return resolved, issues
+}
+
+func validateAnomalySignal(draft *anomalyRuleDraft, category anomaly.Category) (anomaly.Signal, []string) {
+	var issues []string
+	signalExpr, by, unit := parseSignalField(draft)
 	if signalExpr == "" {
 		issues = append(issues, "signal 表达式不能为空")
 	} else if parsed, err := parser.ParseExpr(signalExpr); err != nil {
@@ -263,33 +346,11 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 			unit = "number"
 		}
 	}
+	return anomaly.Signal{Expr: signalExpr, By: by, Unit: unit}, issues
+}
 
-	var source *anomaly.Source
-	if draft.Source != nil {
-		sk := strings.TrimSpace(draft.Source.Kind)
-		sn := strings.TrimSpace(draft.Source.Name)
-		switch sk {
-		case "dialect", "component":
-			if sn == "" {
-				issues = append(issues, "source.name 不能为空")
-			}
-		case "spanmetrics":
-		default:
-			issues = append(issues, "source.kind 只能是 dialect、spanmetrics 或 component")
-		}
-		source = &anomaly.Source{Kind: sk, Name: sn}
-	}
-
-	severity := profile.Severity
-	severityOverride := strings.TrimSpace(draft.Severity)
-	if severityOverride != "" {
-		if incidentSeverity(severityOverride) == "" {
-			issues = append(issues, "severity 必须是 critical、error、warning 或 info")
-		} else {
-			severity = severityOverride
-		}
-	}
-
+func applyAnomalyDetectDraft(draft anomalyRuleDraft, category anomaly.Category, profile *anomaly.Profile) (*anomaly.Detect, *bool, []string) {
+	var issues []string
 	// Support both nested anomaly.Rule.Detect and flat top-level for/ratio/absolute_min fields.
 	var (
 		forStr            string
@@ -386,7 +447,15 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 			weeklyOverride = &v
 		}
 	}
+	var detectPtr *anomaly.Detect
+	if hasDetectOverride {
+		detectPtr = &detectOverride
+	}
+	return detectPtr, weeklyOverride, issues
+}
 
+func applyAnomalyVolumeAndGrowth(draft anomalyRuleDraft, category anomaly.Category, profile *anomaly.Profile) (*anomaly.Volume, *anomaly.GrowthParams, []string) {
+	var issues []string
 	var vol *anomaly.Volume
 	if draft.Volume != nil && strings.TrimSpace(draft.Volume.Expr) != "" {
 		if parsed, err := parser.ParseExpr(draft.Volume.Expr); err != nil {
@@ -471,55 +540,7 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 	} else if draft.Growth != nil && category != anomaly.CategoryGrowth {
 		issues = append(issues, "只有 growth 类别可以配置 growth 参数")
 	}
-
-	summary := strings.TrimSpace(draft.Summary)
-	if len(summary) > maxSummaryBytes {
-		issues = append(issues, fmt.Sprintf("summary 不能超过 %d 字节", maxSummaryBytes))
-	}
-	description := strings.TrimSpace(draft.Description)
-	if len(description) > maxDescriptionBytes {
-		issues = append(issues, fmt.Sprintf("description 不能超过 %d 字节", maxDescriptionBytes))
-	}
-
-	enabled := true
-	if draft.Enabled != nil {
-		enabled = *draft.Enabled
-	}
-	var detectPtr *anomaly.Detect
-	if hasDetectOverride {
-		detectPtr = &detectOverride
-	}
-	rule := anomaly.Rule{
-		Name:        name,
-		Category:    category,
-		Form:        form,
-		Title:       title,
-		Family:      family,
-		Source:      source,
-		Signal:      anomaly.Signal{Expr: signalExpr, By: by, Unit: unit},
-		Volume:      vol,
-		Enabled:     &enabled,
-		Mode:        mode,
-		Severity:    severityOverride,
-		Detect:      detectPtr,
-		Weekly:      weeklyOverride,
-		Growth:      growthOverride,
-		Summary:     summary,
-		Description: description,
-	}
-	resolved := anomaly.Resolved{
-		Rule:     rule,
-		Profile:  profile,
-		Enabled:  enabled,
-		Shadow:   mode == anomaly.ModeShadow,
-		Severity: severity,
-	}
-	if len(issues) == 0 {
-		if _, reason := anomaly.Unsuitable(resolved); reason != "" {
-			issues = append(issues, reason)
-		}
-	}
-	return resolved, issues
+	return vol, growthOverride, issues
 }
 
 type anomalyCatalogSource struct {
