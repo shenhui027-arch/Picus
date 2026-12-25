@@ -28,6 +28,14 @@ const apiPrefix = "/api/v1/alert-rules"
 func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET "+apiPrefix, "viewer", s.list)
 	r.Handle("GET "+apiPrefix+"/file", "operator", s.downloadFile)
+	r.Handle("POST "+apiPrefix+"/discover-metrics", "viewer", s.discoverMetricsHandler)
+	r.Handle("POST "+apiPrefix+"/backtest", "viewer", s.backtestHandler)
+	r.Handle("POST "+apiPrefix+"/ai-draft", "operator", s.aiDraftHandler)
+	r.Handle("POST "+apiPrefix+"/noise-diagnose", "operator", s.noiseDiagnoseHandler)
+	r.Handle("GET /api/v1/config-proposals", "viewer", s.listProposalsHandler)
+	r.Handle("POST /api/v1/config-proposals", "operator", s.createProposalHandler)
+	r.Handle("POST /api/v1/config-proposals/{id}/approve", "operator", s.approveProposalHandler)
+	r.Handle("POST /api/v1/config-proposals/{id}/reject", "operator", s.rejectProposalHandler)
 }
 
 // Rule is one alert rule as the console lists it.

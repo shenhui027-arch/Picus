@@ -615,3 +615,178 @@ func TestLogStoreReadOnlyProbeDetectsEngineVersionAndPermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestInferESFieldsOnCustomNonECSDocs(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/" {
+			_, _ = io.WriteString(w, `{"cluster_name":"logs","version":{"number":"8.15.0"}}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/_search") {
+			_, _ = io.WriteString(w, `{"hits":{"hits":[
+				{"_source":{"ts":"2026-12-25T10:00:00Z","app_name":"checkout-api","lvl":"ERROR","x_trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","msg":"failed to charge order 1024 timeout","hostname":"prod-node-01","env":"prod"}},
+				{"_source":{"ts":"2026-12-25T10:00:02Z","app_name":"payment-svc","lvl":"WARN","x_trace_id":"7af92f3577b34da6a3ce929d0e0e1111","msg":"retrying gateway call after 502 error","hostname":"prod-node-02","env":"prod"}}
+			]}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.probeClient = srv.Client()
+
+	body := `{"url":"` + srv.URL + `","auth_type":"none","indices":["app-logs-*"]}`
+	rec := send(s.inferFields, http.MethodPost, "elasticsearch", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("infer-fields status %d: %s", rec.Code, rec.Body.String())
+	}
+	var res InspectResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "ok" || res.SampledCount != 2 || res.Fields == nil {
+		t.Fatalf("unexpected infer result: %+v", res)
+	}
+	f := res.Fields
+	if f.Timestamp != "ts" || f.Service != "app_name" || f.Level != "lvl" || f.TraceID != "x_trace_id" ||
+		f.Message != "msg" || f.Host != "hostname" || f.Environment != "env" {
+		t.Fatalf("inferred fields mismatch: got %+v (confidence=%+v)", f, res.Confidence)
+	}
+	for _, key := range []string{"timestamp", "service", "level", "trace_id", "message", "host", "environment"} {
+		if res.Confidence[key] != "high" {
+			t.Fatalf("expected high confidence for %s, got %q", key, res.Confidence[key])
+		}
+	}
+	if len(res.PreviewRows) != 2 || len(res.DetectedServices) != 2 {
+		t.Fatalf("expected 2 preview rows and 2 services: %+v", res)
+	}
+	for _, m := range methods {
+		if m != http.MethodGet {
+			t.Fatalf("infer-fields MUST be strictly GET read-only, saw %v", methods)
+		}
+	}
+}
+
+func TestInspectAllExternalDatasources(t *testing.T) {
+	t.Run("loki", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Errorf("non-GET method %s", r.Method)
+			}
+			switch r.URL.Path {
+			case "/loki/api/v1/labels":
+				_, _ = io.WriteString(w, `{"status":"success","data":["service_name","level","env","host"]}`)
+			case "/loki/api/v1/label/service_name/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["checkout","orders"]}`)
+			case "/loki/api/v1/query_range":
+				_, _ = io.WriteString(w, `{"status":"success","data":{"result":[{"stream":{"service_name":"checkout","level":"error"},"values":[["1700000000000000000","{\"msg\":\"boom\"}"]]}]}}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "loki", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Fields == nil || res.Fields.Service != "service_name" || !res.Capabilities["json_logs"] || len(res.DetectedServices) != 2 {
+			t.Fatalf("loki inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("tempo", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/search/tags":
+				_, _ = io.WriteString(w, `{"scopes":[{"name":"resource","tags":["service.name"]},{"name":"span","tags":["http.status_code"]}]}`)
+			case "/api/v2/search/tag/resource.service.name/values":
+				_, _ = io.WriteString(w, `{"tagValues":[{"value":"frontend"},{"value":"checkout"}]}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "tempo", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			!res.Capabilities["traceql"] || len(res.DetectedServices) != 2 {
+			t.Fatalf("tempo inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("prometheus", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/status/buildinfo":
+				_, _ = io.WriteString(w, `{"status":"success","data":{"version":"2.53.0"}}`)
+			case "/api/v1/label/__name__/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["node_memory_MemAvailable_bytes","traces_spanmetrics_calls_total","container_memory_working_set_bytes"]}`)
+			case "/api/v1/labels":
+				_, _ = io.WriteString(w, `{"status":"success","data":["instance","job","service"]}`)
+			case "/api/v1/label/service/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["checkout","payment"]}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "prometheus", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Version != "2.53.0" || !res.Capabilities["spanmetrics"] || !res.Capabilities["node_exporter"] || len(res.Recommendations) == 0 {
+			t.Fatalf("prometheus inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("alertmanager", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/status":
+				_, _ = io.WriteString(w, `{"versionInfo":{"version":"0.27.0"},"config":{"original":"receivers:\n- name: picus\n  webhook_configs:\n  - url: http://picus:8080/api/v1/alerts/webhook\n- name: slack\n"}}`)
+			case "/api/v2/alerts":
+				_, _ = io.WriteString(w, `[{"labels":{"alertname":"HighCPU"}}]`)
+			case "/api/v2/silences":
+				_, _ = io.WriteString(w, `[{"status":{"state":"active"}}]`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "alertmanager", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Version != "0.27.0" || !res.Capabilities["picus_webhook"] || len(res.DetectedReceivers) != 2 {
+			t.Fatalf("alertmanager inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("grafana", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/datasources" {
+				_, _ = io.WriteString(w, `[{"uid":"prom1","name":"Prod Prom","type":"prometheus","orgId":1},{"uid":"loki1","name":"Prod Loki","type":"loki","orgId":1}]`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "grafana", `{"url":"`+srv.URL+`","auth_type":"bearer","secret":"glsa_test"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			!res.Capabilities["has_prometheus"] || !res.Capabilities["has_loki"] || res.SampledCount != 2 {
+			t.Fatalf("grafana inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+}

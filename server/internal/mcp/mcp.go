@@ -39,17 +39,35 @@ const (
 
 // Module implements httpapi.Module, httpapi.Stopper and agent.Source.
 type Module struct {
-	approvals Approvals
-	pool      *pgxpool.Pool
-	box       *secrets.Box
-	exposed   []agent.Tool
-	opts      Options
-	log       *slog.Logger
+	approvals     Approvals
+	pool          *pgxpool.Pool
+	box           *secrets.Box
+	exposed       []agent.Tool
+	proposalTools []agent.Tool
+	opts          Options
+	log           *slog.Logger
 
 	mu            sync.Mutex
 	sessions      map[int64]*entry
 	stopped       bool
 	statsLocation *time.Location
+}
+
+// AddReadTools appends additional read-only tools offered over Picus's MCP server.
+// Call before serving requests.
+func (m *Module) AddReadTools(tools ...agent.Tool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.exposed = append(m.exposed, tools...)
+}
+
+// AddProposalTools appends controlled proposal tools that are ONLY exposed to MCP tokens
+// carrying the "propose_rules" scope. These tools only create pending config_proposals and
+// never directly mutate production state.
+func (m *Module) AddProposalTools(tools ...agent.Tool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.proposalTools = append(m.proposalTools, tools...)
 }
 
 // SetStatsLocation sets the calendar for dashboard queries before serving.

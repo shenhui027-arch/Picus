@@ -51,6 +51,8 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/datasources/{kind}", "admin", s.put)
 	r.Handle("DELETE /api/v1/datasources/{kind}", "admin", s.deleteSaved)
 	r.Handle("POST /api/v1/datasources/{kind}/test", "admin", s.test)
+	r.Handle("POST /api/v1/datasources/{kind}/inspect", "admin", s.inspect)
+	r.Handle("POST /api/v1/datasources/{kind}/infer-fields", "admin", s.inferFields)
 }
 
 // view describes one source from its saved row, or from the configuration-file default when there is none.

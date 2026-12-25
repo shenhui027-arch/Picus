@@ -29,15 +29,33 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/anomaly"
+	"picus/internal/auth"
 	"picus/internal/catalog"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/llm"
 	"picus/internal/telemetry"
 	"picus/internal/textutil"
 )
 
 const reloadTimeout = 15 * time.Second
+
+// Models provides the default language model for AI rule drafting and noise diagnosis.
+// *llm.Service satisfies it directly.
+type Models interface {
+	Default(ctx context.Context, purpose string) (llm.Client, llm.Model, error)
+}
+
+// CatalogEditor applies an approved catalog proposal entry to site YAML + database history.
+type CatalogEditor interface {
+	ApplyEntry(ctx context.Context, dir, key string, value json.RawMessage, actor, note string) error
+}
+
+// SilenceCreator creates an Alertmanager silence from an approved silence proposal payload.
+type SilenceCreator interface {
+	CreateFromProposal(ctx context.Context, actor auth.User, payload json.RawMessage) (string, error)
+}
 
 // Rules reads what Prometheus has loaded (the telemetry module).
 type Rules interface {
@@ -55,6 +73,9 @@ type Service struct {
 	rules        Rules
 	incidents    Incidents
 	am           alertmanagerRouting
+	models       Models
+	catalog      CatalogEditor
+	silences     SilenceCreator
 	source       atomic.Pointer[func(string) config.Component]
 	dir          string
 	reloadURL    string
@@ -68,6 +89,15 @@ type Service struct {
 	probe            *mimirProbe
 	shadowRoutes     shadowRoutingCache
 }
+
+// UseModels connects the LLM service for AI rule drafting and noise explanation enrichment.
+func (s *Service) UseModels(m Models) { s.models = m }
+
+// UseCatalog connects the catalog editor used when approving alert/anomaly/policy/redaction proposals.
+func (s *Service) UseCatalog(c CatalogEditor) { s.catalog = c }
+
+// UseSilences connects the silence creator used when approving silence proposals.
+func (s *Service) UseSilences(sc SilenceCreator) { s.silences = sc }
 
 func New(pool *pgxpool.Pool, rules Rules, incidentService Incidents, am alertmanagerRouting, cfg config.Config, log *slog.Logger) *Service {
 	s := &Service{pool: pool, rules: rules, incidents: incidentService, am: am,
