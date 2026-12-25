@@ -25,9 +25,11 @@ import (
 type source struct{ name string }
 
 var (
-	prometheusSource = source{"Prometheus"}
-	lokiSource       = source{"Loki"}
-	tempoSource      = source{"Tempo"}
+	prometheusSource    = source{"Prometheus"}
+	lokiSource          = source{"Loki"}
+	tempoSource         = source{"Tempo"}
+	elasticsearchSource = source{"Elasticsearch"}
+	opensearchSource    = source{"OpenSearch"}
 )
 
 // userError is a failure whose status and text are already decided.

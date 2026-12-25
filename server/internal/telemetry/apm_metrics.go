@@ -374,9 +374,14 @@ func (m *Module) apmCapabilities(w http.ResponseWriter, r *http.Request, _ auth.
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
+	lokiConfigured := m.source(lokiSource.name).URL != ""
+	esConfigured := m.source(elasticsearchSource.name).URL != ""
+	osConfigured := m.source(opensearchSource.name).URL != ""
 	body := map[string]any{"profiling": m.apm.Profiles.Provider, "tempo_configured": m.source(tempoSource.name).URL != "",
-		"loki_configured": m.source(lokiSource.name).URL != "", "apdex_threshold_ms": m.apm.ApdexThreshold.Seconds() * 1000,
-		"window": apmWindow(tr)}
+		"loki_configured": lokiConfigured, "elasticsearch_configured": esConfigured,
+		"opensearch_configured": osConfigured, "logs_configured": lokiConfigured || esConfigured || osConfigured,
+		"apdex_threshold_ms": m.apm.ApdexThreshold.Seconds() * 1000,
+		"window":             apmWindow(tr)}
 	if m.source(prometheusSource.name).URL == "" {
 		body["metrics_status"] = "unconfigured"
 		httpapi.WriteJSON(w, http.StatusOK, body)

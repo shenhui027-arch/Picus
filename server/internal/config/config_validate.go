@@ -223,12 +223,32 @@ func (c *Config) finish(bundledDeclared bool) error {
 	}
 	grafana := source("Grafana", "看板与深入分析", &c.Datasources.Grafana.URL, "http://grafana:3000", "/api/health")
 	grafana.PublicURL = c.Datasources.Grafana.PublicURL
+	es := Component{
+		Name: "Elasticsearch", Role: "日志", URL: c.Datasources.Elasticsearch.URL, ProbePath: "/",
+		LogSource: &LogSourceConfig{
+			Engine:      "elasticsearch",
+			Environment: c.Datasources.Elasticsearch.Environment,
+			Indices:     slices.Clone(c.Datasources.Elasticsearch.Indices),
+			Fields:      c.Datasources.Elasticsearch.Fields,
+		},
+	}
+	os := Component{
+		Name: "OpenSearch", Role: "日志", URL: c.Datasources.OpenSearch.URL, ProbePath: "/",
+		LogSource: &LogSourceConfig{
+			Engine:      "opensearch",
+			Environment: c.Datasources.OpenSearch.Environment,
+			Indices:     slices.Clone(c.Datasources.OpenSearch.Indices),
+			Fields:      c.Datasources.OpenSearch.Fields,
+		},
+	}
 	c.Components = []Component{
 		source("Prometheus", "指标与告警规则", &c.Datasources.Prometheus.URL, "http://prometheus:9090", "/api/v1/query?query=vector(1)"),
 		source("Loki", "日志", &c.Datasources.Loki.URL, "http://loki:3100", "/loki/api/v1/labels"),
 		source("Tempo", "调用链", &c.Datasources.Tempo.URL, "http://tempo:3200", "/api/v2/search/tags"),
 		source("Alertmanager", "告警路由", &c.Datasources.Alertmanager.URL, "http://alertmanager:9093", "/api/v2/status"),
 		grafana,
+		es,
+		os,
 	}
 	return nil
 }
@@ -319,12 +339,16 @@ func (c *Config) checkDatasources(bad func(string, ...any)) {
 	for key, value := range map[string]*string{"datasources.prometheus.url": &c.Datasources.Prometheus.URL,
 		"datasources.loki.url": &c.Datasources.Loki.URL, "datasources.tempo.url": &c.Datasources.Tempo.URL,
 		"datasources.alertmanager.url": &c.Datasources.Alertmanager.URL, "datasources.grafana.url": &c.Datasources.Grafana.URL,
-		"datasources.grafana.public_url": &c.Datasources.Grafana.PublicURL} {
+		"datasources.grafana.public_url": &c.Datasources.Grafana.PublicURL,
+		"datasources.elasticsearch.url":  &c.Datasources.Elasticsearch.URL,
+		"datasources.opensearch.url":     &c.Datasources.OpenSearch.URL} {
 		*value = strings.TrimRight(*value, "/")
 		if !httpURL(*value) {
 			bad("%s 应为 http:// 或 https:// 开头的地址：%q", key, *value)
 		}
 	}
+	c.checkLogStore("datasources.elasticsearch", &c.Datasources.Elasticsearch, bad)
+	c.checkLogStore("datasources.opensearch", &c.Datasources.OpenSearch, bad)
 	if len(c.Datasources.Loki.ServiceLabels) == 0 {
 		bad("datasources.loki.service_labels 至少需要一个标签名")
 	}

@@ -82,6 +82,10 @@ func (m *Module) traceLogs(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	tr := timeRange{time.UnixMicro(int64(start * 1000)), time.UnixMicro(int64(end * 1000)).Add(time.Millisecond)}
+	if m.shouldUseESLogs(r) {
+		m.esTraceLogs(w, r, trace, service, id, tr, limit)
+		return
+	}
 	serviceLabel := m.lokiServiceLabel(ctx)
 	selector := "{" + serviceLabel + `=~".+"}`
 	if service != "" {

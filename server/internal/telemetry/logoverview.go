@@ -56,14 +56,17 @@ const (
 )
 
 type logOverview struct {
-	Selector  string             `json:"selector"`
-	Fault     overviewSpan       `json:"fault"`
-	Baseline  []overviewSpan     `json:"baseline"`
-	Lines     overviewLines      `json:"lines"`
-	Templates []overviewTemplate `json:"templates"`
-	Rest      overviewRest       `json:"rest"`
-	Unmerged  []overviewUnmerged `json:"unmerged"`
-	Scan      overviewScan       `json:"scan"`
+	Selector   string             `json:"selector"`
+	Fault      overviewSpan       `json:"fault"`
+	Baseline   []overviewSpan     `json:"baseline"`
+	Lines      overviewLines      `json:"lines"`
+	Templates  []overviewTemplate `json:"templates"`
+	Rest       overviewRest       `json:"rest"`
+	Unmerged   []overviewUnmerged `json:"unmerged"`
+	Scan       overviewScan       `json:"scan"`
+	SourceKind string             `json:"source_kind,omitempty"`
+	Status     string             `json:"status,omitempty"`
+	Coverage   *LogCoverage       `json:"coverage,omitempty"`
 }
 
 type overviewSpan struct {
@@ -99,9 +102,10 @@ type overviewTemplate struct {
 }
 
 type overviewSample struct {
-	NS       string `json:"ns"`
-	Line     string `json:"line"`
-	Baseline *int64 `json:"baseline,omitempty"` // tails only: same full shape in the baseline; nil when unchecked
+	NS        string        `json:"ns"`
+	Line      string        `json:"line"`
+	Baseline  *int64        `json:"baseline,omitempty"` // tails only: same full shape in the baseline; nil when unchecked
+	RecordRef *LogRecordRef `json:"record_ref,omitempty"`
 }
 
 type overviewRest struct {
@@ -165,7 +169,11 @@ type overviewFailed struct {
 	Error string `json:"error"`
 }
 
-func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, u auth.User) {
+	if m.shouldUseESLogs(r) {
+		m.esLogOverview(w, r, u)
+		return
+	}
 	selector, err := overviewSelector(r.URL.Query().Get("query"))
 	var fault timeRange
 	var baseline []timeRange
