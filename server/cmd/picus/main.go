@@ -500,6 +500,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, p.auth, secretBox, log)
+	dslCopilot, copilotReadTools := p.wireDSLCopilotAndAlerts(llmService, mcpModule)
 	for _, purpose := range []string{llm.PurposeChat, llm.PurposeInvestigation} {
 		enabled, err := llmService.HasDefault(ctx, pool, purpose)
 		if err != nil {
@@ -524,7 +525,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	// Credentials in tool results, action output and page context are masked by the process default,
 	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
-	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
+	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), agent.Static(copilotReadTools), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
 	siteNotesModule := sitenotes.New(pool, log)
 	p.auth.OnPasswordReset(p.terminal.VoidWindowsOf)
@@ -660,6 +661,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 		homeModule,
 		assets.New(p.topology, p.incidents, homeModule, log),
 		p.alertRules,
+		dslCopilot,
 		p.catalog,
 		p.restarts,
 		p.hostsec,
