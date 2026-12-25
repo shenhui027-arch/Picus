@@ -49,10 +49,10 @@ func TestCatalogHTTPIncludesMCPWriteTools(t *testing.T) {
 func TestRunProposeMCPValidatesInputsBeforeDB(t *testing.T) {
 	m := &Module{}
 	run := Run{ID: 1, Trigger: json.RawMessage(`{"type":"manual"}`)}
-	if o := m.runPropose(context.Background(), run, ProposeConfig{Action: actions.ActionMCPCall, Reason: "r"}); o.status != StepFailed || o.reasonCode != "bad_input" {
+	if o := m.runPropose(context.Background(), run, "p", ProposeConfig{Action: actions.ActionMCPCall, Reason: "r"}); o.status != StepFailed || o.reasonCode != "bad_input" {
 		t.Fatalf("missing mcp_tool: %+v", o)
 	}
-	if o := m.runPropose(context.Background(), run, ProposeConfig{Action: actions.ActionMCPCall, MCPTool: "mcp_jira_create", Reason: "r"}); o.status != StepFailed || o.reasonCode != "proposal_refused" {
+	if o := m.runPropose(context.Background(), run, "p", ProposeConfig{Action: actions.ActionMCPCall, MCPTool: "mcp_jira_create", Reason: "r"}); o.status != StepFailed || o.reasonCode != "proposal_refused" {
 		t.Fatalf("missing MCPWriteTools dep: %+v", o)
 	}
 }

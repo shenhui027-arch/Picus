@@ -137,7 +137,8 @@ func getRun(ctx context.Context, db querier, workflowID, runID int64) (Run, erro
 // runSteps returns the steps of a run in definition order (seq).
 func runSteps(ctx context.Context, db querier, runID int64) ([]RunStep, error) {
 	rows, err := db.Query(ctx, `SELECT step_id, type, name, status, input, output, output_cut,
-		reason_code, reason_params, started_at, finished_at, wait, deadline_at FROM workflow_run_steps WHERE run_id = $1 ORDER BY seq`, runID)
+		reason_code, reason_params, attempt, duration_ms, started_at, finished_at, wait, deadline_at
+		FROM workflow_run_steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow run steps: %w", err)
 	}
@@ -145,7 +146,7 @@ func runSteps(ctx context.Context, db querier, runID int64) ([]RunStep, error) {
 		var s RunStep
 		var wait []byte
 		err := row.Scan(&s.StepID, &s.Type, &s.Name, &s.Status, &s.Input, &s.Output, &s.cut,
-			&s.ReasonCode, &s.ReasonParams, &s.StartedAt, &s.FinishedAt, &wait, &s.deadline)
+			&s.ReasonCode, &s.ReasonParams, &s.Attempt, &s.DurationMS, &s.StartedAt, &s.FinishedAt, &wait, &s.deadline)
 		if err != nil {
 			return s, err
 		}
@@ -221,9 +222,15 @@ func saveStep(ctx context.Context, db querier, runID int64, stepID string, o out
 			output = $5, output_cut = $6, reason_code = $7, reason_params = $8, wait = $9,
 			deadline_at = CASE WHEN $10::int > 0 THEN COALESCE(deadline_at, now() + make_interval(secs => $10)) ELSE deadline_at END,
 			started_at = CASE WHEN $3 = 'pending' THEN started_at ELSE COALESCE(started_at, now()) END,
-			finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END
+			finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END,
+			attempt = CASE WHEN $12::int > 0 THEN $12 ELSE attempt END,
+			duration_ms = CASE
+				WHEN $13::int IS NOT NULL THEN $13
+				WHEN $11 AND duration_ms IS NULL AND started_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (now() - started_at)) * 1000)::int)
+				ELSE duration_ms
+			END
 			WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')`,
-			runID, stepID, o.status, rawInput, output, cut, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status))
+			runID, stepID, o.status, rawInput, output, cut, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status), o.attempt, o.durationMS)
 		if err != nil {
 			return fmt.Errorf("save workflow step: %w", err)
 		}

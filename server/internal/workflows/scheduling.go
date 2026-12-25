@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,9 +65,38 @@ func (m *Module) tick(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+// nextScheduleTime returns the next UTC trigger instant for a schedule trigger, supporting both
+// standard 5-field Cron (evaluated in trigger.Timezone or site timezone / UTC) and IntervalMinutes.
+func (m *Module) nextScheduleTime(t Trigger, now time.Time) (*time.Time, error) {
+	if t.Type != TriggerSchedule {
+		return nil, nil
+	}
+	if expr := strings.TrimSpace(t.Cron); expr != "" {
+		loc, _, err := resolveLocation(t.Timezone, m.deps.Timezone)
+		if err != nil {
+			return nil, fmt.Errorf("resolve schedule timezone: %w", err)
+		}
+		sched, err := ParseCron(expr)
+		if err != nil {
+			return nil, fmt.Errorf("parse schedule cron: %w", err)
+		}
+		next, err := sched.Next(now, loc)
+		if err != nil {
+			return nil, fmt.Errorf("compute next cron run: %w", err)
+		}
+		utc := next.UTC()
+		return &utc, nil
+	}
+	if t.IntervalMinutes <= 0 {
+		return nil, fmt.Errorf("schedule trigger requires cron or positive interval_minutes")
+	}
+	next := now.UTC().Add(time.Duration(t.IntervalMinutes) * time.Minute)
+	return &next, nil
+}
+
 // fireSchedules starts a run for every enabled schedule workflow that is due (next_run_at <= now,
 // FOR UPDATE SKIP LOCKED, at most maxDueWorkflows), with dedupe key "schedule:<next_run_at in
-// RFC 3339>", and moves next_run_at to now + interval — also when the run was skipped or deduplicated.
+// RFC 3339>", and advances next_run_at using cron or interval — also when skipped or deduplicated.
 func (m *Module) fireSchedules(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id FROM workflows WHERE enabled AND trigger_type = 'schedule' AND next_run_at <= now()
@@ -99,12 +129,18 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, `UPDATE workflows SET next_run_at = now() + make_interval(mins => $2) WHERE id = $1`,
-				id, w.Trigger.IntervalMinutes); err != nil {
+			nextAt, err := m.nextScheduleTime(w.Trigger, time.Now())
+			if err != nil {
+				return fmt.Errorf("compute next workflow run: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE workflows SET next_run_at = $2 WHERE id = $1`, id, nextAt); err != nil {
 				return fmt.Errorf("schedule next workflow run: %w", err)
 			}
-			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.schedule", workflowTarget(id),
-				map[string]any{"interval_minutes": w.Trigger.IntervalMinutes}); err != nil {
+			detail := map[string]any{"interval_minutes": w.Trigger.IntervalMinutes}
+			if strings.TrimSpace(w.Trigger.Cron) != "" {
+				detail = map[string]any{"cron": w.Trigger.Cron, "timezone": w.Trigger.Timezone}
+			}
+			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.schedule", workflowTarget(id), detail); err != nil {
 				return err
 			}
 		}

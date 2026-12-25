@@ -59,6 +59,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET "+base+"/stats", "viewer", m.statsHTTP)
 	r.Handle("GET "+base+"/templates", "viewer", m.templatesHTTP)
 	r.Handle("POST "+base+"/templates/{key}/enable", "admin", m.enableTemplateHTTP)
+	r.Handle("POST "+base+"/cron/preview", "viewer", m.cronPreviewHTTP)
+	r.Handle("POST "+base+"/test-step", "operator", m.testStepHTTP)
+	r.Handle("POST "+base+"/copilot", "operator", m.copilotHTTP)
 	r.Handle("GET "+base+"/{id}", "viewer", m.getHTTP)
 	r.Handle("PUT "+base+"/{id}", "operator", m.updateHTTP)
 	r.Handle("DELETE "+base+"/{id}", "admin", m.removeHTTP)
@@ -197,11 +200,18 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 			return fmt.Errorf("encode workflow definition: %w", err)
 		}
 		if id == 0 {
+			var nextRunAt *time.Time
+			if enableNew && def.Trigger.Type == TriggerSchedule {
+				nextRunAt, err = m.nextScheduleTime(def.Trigger, time.Now())
+				if err != nil {
+					return fmt.Errorf("compute workflow next run: %w", err)
+				}
+			}
 			if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, description, trigger_type, created_by, updated_by, enabled, enabled_by, enabled_by_id, next_run_at, preset_key)
 				VALUES ($1, $2, $3, $4, $4, $5, CASE WHEN $5 THEN $4 ELSE '' END,
-				CASE WHEN $5 THEN $6::bigint END, CASE WHEN $5 AND $3 = 'schedule' THEN now() + make_interval(mins => $7) END, NULLIF($8, ''))
+				CASE WHEN $5 THEN $6::bigint END, $7::timestamptz, NULLIF($8, ''))
 				RETURNING id`, name, description, def.Trigger.Type, user.Username, enableNew, userID(user.ID),
-				def.Trigger.IntervalMinutes, presetKey).Scan(&id); err != nil {
+				nextRunAt, presetKey).Scan(&id); err != nil {
 				return fmt.Errorf("create workflow: %w", err)
 			}
 			created = true
@@ -220,15 +230,26 @@ func (m *Module) saveWorkflow(ctx context.Context, user auth.User, id int64, nam
 			if enabled && def.Trigger.Type == TriggerManual {
 				return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
 			}
-			resetSchedule := enabled && (cur.Trigger.Type != def.Trigger.Type || cur.Trigger.IntervalMinutes != def.Trigger.IntervalMinutes)
+			scheduleChanged := cur.Trigger.Type != def.Trigger.Type ||
+				cur.Trigger.IntervalMinutes != def.Trigger.IntervalMinutes ||
+				strings.TrimSpace(cur.Trigger.Cron) != strings.TrimSpace(def.Trigger.Cron) ||
+				strings.TrimSpace(cur.Trigger.Timezone) != strings.TrimSpace(def.Trigger.Timezone)
+			resetSchedule := enabled && scheduleChanged
+			var nextRunAt *time.Time
+			if resetSchedule && def.Trigger.Type == TriggerSchedule {
+				nextRunAt, err = m.nextScheduleTime(def.Trigger, time.Now())
+				if err != nil {
+					return fmt.Errorf("compute workflow next run: %w", err)
+				}
+			}
 			confirmed := cur.Enabled && changed && enabled
 			_, err = tx.Exec(ctx, `UPDATE workflows SET name = $2, description = $3, version = $4,
 				trigger_type = $5, updated_by = $6, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'),
 				enabled = $9, enabled_by = CASE WHEN $10 THEN $6 ELSE enabled_by END,
 				enabled_by_id = CASE WHEN $10 THEN $11::bigint ELSE enabled_by_id END,
-				next_run_at = CASE WHEN NOT $9 THEN NULL WHEN $7 THEN CASE WHEN $5 = 'schedule' THEN now() + make_interval(mins => $8) END ELSE next_run_at END
+				next_run_at = CASE WHEN NOT $9 THEN NULL WHEN $7 THEN $8::timestamptz ELSE next_run_at END
 				WHERE id = $1`, id, name, description, version, def.Trigger.Type, user.Username,
-				resetSchedule, def.Trigger.IntervalMinutes, enabled, confirmed, userID(user.ID))
+				resetSchedule, nextRunAt, enabled, confirmed, userID(user.ID))
 			if err != nil {
 				return fmt.Errorf("update workflow: %w", err)
 			}
@@ -324,10 +345,17 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 		if enabled && cur.Trigger.Type == TriggerManual {
 			return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
 		}
+		var nextRunAt *time.Time
+		if enabled && cur.Trigger.Type == TriggerSchedule {
+			nextRunAt, err = m.nextScheduleTime(cur.Trigger, time.Now())
+			if err != nil {
+				return fmt.Errorf("compute workflow next run: %w", err)
+			}
+		}
 		_, err = tx.Exec(ctx, `UPDATE workflows SET enabled = $2, enabled_by = $3, enabled_by_id = $4,
 			updated_by = $3, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'),
-			next_run_at = CASE WHEN $2 AND trigger_type = 'schedule' THEN now() + make_interval(mins => $5) END
-			WHERE id = $1`, id, enabled, user.Username, userID(user.ID), cur.Trigger.IntervalMinutes)
+			next_run_at = CASE WHEN $2 AND trigger_type = 'schedule' THEN $5::timestamptz END
+			WHERE id = $1`, id, enabled, user.Username, userID(user.ID), nextRunAt)
 		if err != nil {
 			return fmt.Errorf("set workflow enabled: %w", err)
 		}
@@ -524,9 +552,10 @@ func normalizedDefinition(def Definition) ([]byte, error) {
 	return json.Marshal(value)
 }
 
-// behaviorDefinition ignores canvas positions without changing the caller's definition.
+// behaviorDefinition ignores canvas positions and visual notes without changing the caller's definition.
 func behaviorDefinition(def Definition) ([]byte, error) {
 	def.Trigger.Position = Position{}
+	def.Notes = nil
 	def.Steps = append([]Step(nil), def.Steps...)
 	for i := range def.Steps {
 		def.Steps[i].Position = Position{}

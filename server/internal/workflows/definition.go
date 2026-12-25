@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
@@ -56,7 +58,43 @@ const (
 	defaultDedupe      = 10 // minutes
 	maxDedupe          = 1440
 	maxInputs          = 10
+	maxRetryAttempts   = 3
+	maxRetryBackoff    = 60
+	maxNotes           = 50
+	maxNoteTitleRunes  = 120
+	maxNoteTextRunes   = 2000
 )
+
+// OnError policies for a step.
+const (
+	OnErrorFail     = "fail"
+	OnErrorContinue = "continue"
+)
+
+// JoinMode policies for a step with multiple incoming edges.
+const (
+	JoinModeAll = "all"
+	JoinModeAny = "any"
+)
+
+// RetryPolicy configures bounded automatic retries for a non-propose, non-wait step.
+type RetryPolicy struct {
+	MaxAttempts    int `json:"max_attempts"`              // 1..3
+	BackoffSeconds int `json:"backoff_seconds,omitempty"` // 1..60
+}
+
+// CanvasNote is a visual annotation placed on the workflow canvas.
+// Notes do not affect execution and changing them does not bump workflow version.
+type CanvasNote struct {
+	ID     string  `json:"id"`
+	Title  string  `json:"title,omitempty"`
+	Text   string  `json:"text,omitempty"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	Color  string  `json:"color,omitempty"`
+}
 
 // Position is where a node sits on the canvas. The server only stores it.
 type Position struct {
@@ -75,8 +113,11 @@ type Trigger struct {
 	Events     []string `json:"events,omitempty"`
 	Severities []string `json:"severities,omitempty"` // "P1".."P4"
 	Services   []string `json:"services,omitempty"`
-	// schedule: every this many minutes.
+	// schedule: either every IntervalMinutes (5..43200) or a standard 5-field Cron expression
+	// evaluated in Timezone (defaults to site timezone or UTC).
 	IntervalMinutes int      `json:"interval_minutes,omitempty"`
+	Cron            string   `json:"cron,omitempty"`
+	Timezone        string   `json:"timezone,omitempty"`
 	Position        Position `json:"position"`
 }
 
@@ -88,6 +129,9 @@ type Step struct {
 	Name string `json:"name"`
 	// TimeoutSeconds is how long the step may take; 0 means the default of its type (stepDefaults).
 	TimeoutSeconds int             `json:"timeout_seconds,omitempty"`
+	Retry          *RetryPolicy    `json:"retry,omitempty"`
+	OnError        string          `json:"on_error,omitempty"`  // "" | "fail" | "continue"
+	JoinMode       string          `json:"join_mode,omitempty"` // "" | "all" | "any"
 	Position       Position        `json:"position"`
 	Config         json.RawMessage `json:"config"`
 }
@@ -101,9 +145,10 @@ type Edge struct {
 
 // Definition is one version of a workflow.
 type Definition struct {
-	Trigger Trigger `json:"trigger"`
-	Steps   []Step  `json:"steps"`
-	Edges   []Edge  `json:"edges"`
+	Trigger Trigger      `json:"trigger"`
+	Steps   []Step       `json:"steps"`
+	Edges   []Edge       `json:"edges"`
+	Notes   []CanvasNote `json:"notes,omitempty"`
 	// MaxConcurrent caps the runs of this workflow that have not ended; 0 means defaultConcurrent.
 	MaxConcurrent int `json:"max_concurrent,omitempty"`
 	// DedupeMinutes: an incident change that already started a run of this workflow within this
@@ -228,40 +273,8 @@ func Validate(def Definition, cat Catalog) []Issue {
 		add("", "", "too_deep")
 		return issues
 	}
-	t := def.Trigger
-	switch t.Type {
-	case TriggerManual:
-		seen := map[string]bool{}
-		if len(t.Inputs) > maxInputs {
-			add("", "inputs", "bad_input_name")
-		}
-		for _, name := range t.Inputs {
-			if !inputNamePattern.MatchString(name) || seen[name] {
-				add("", "inputs", "bad_input_name")
-			}
-			seen[name] = true
-		}
-	case TriggerIncident:
-		if len(t.Events) == 0 {
-			add("", "events", "bad_trigger")
-		}
-		for _, event := range t.Events {
-			if !slices.Contains([]string{"created", "reopened", "resolved"}, event) {
-				add("", "events", "bad_trigger")
-			}
-		}
-		for _, severity := range t.Severities {
-			if !slices.Contains([]string{"P1", "P2", "P3", "P4"}, severity) {
-				add("", "severities", "bad_trigger")
-			}
-		}
-	case TriggerSchedule:
-		if t.IntervalMinutes < minInterval || t.IntervalMinutes > maxInterval {
-			add("", "interval_minutes", "bad_interval")
-		}
-	default:
-		add("", "type", "bad_trigger")
-	}
+	validateTrigger(def.Trigger, add)
+	validateNotes(def.Notes, add)
 	if def.MaxConcurrent < 0 || def.MaxConcurrent > maxConcurrent {
 		add("", "max_concurrent", "bad_config")
 	}
@@ -286,6 +299,7 @@ func Validate(def Definition, cat Catalog) []Issue {
 		if s.TimeoutSeconds < 0 || s.TimeoutSeconds > maxWaitSeconds || (s.Type == StepAI && s.TimeoutSeconds > 900) {
 			add(s.ID, "timeout_seconds", "bad_timeout")
 		}
+		validateStepPolicies(s, add)
 		var cfg any
 		switch s.Type {
 		case StepQuery:
@@ -448,6 +462,103 @@ func Validate(def Definition, cat Catalog) []Issue {
 		})
 	}
 	return issues
+}
+
+func validateTrigger(t Trigger, add func(step, field, code string)) {
+	switch t.Type {
+	case TriggerManual:
+		seen := map[string]bool{}
+		if len(t.Inputs) > maxInputs {
+			add("", "inputs", "bad_input_name")
+		}
+		for _, name := range t.Inputs {
+			if !inputNamePattern.MatchString(name) || seen[name] {
+				add("", "inputs", "bad_input_name")
+			}
+			seen[name] = true
+		}
+	case TriggerIncident:
+		if len(t.Events) == 0 {
+			add("", "events", "bad_trigger")
+		}
+		for _, event := range t.Events {
+			if !slices.Contains([]string{"created", "reopened", "resolved"}, event) {
+				add("", "events", "bad_trigger")
+			}
+		}
+		for _, severity := range t.Severities {
+			if !slices.Contains([]string{"P1", "P2", "P3", "P4"}, severity) {
+				add("", "severities", "bad_trigger")
+			}
+		}
+	case TriggerSchedule:
+		cronExpr := strings.TrimSpace(t.Cron)
+		if cronExpr != "" {
+			if t.IntervalMinutes != 0 {
+				add("", "interval_minutes", "bad_interval")
+			}
+			if _, err := ParseCron(cronExpr); err != nil {
+				add("", "cron", "bad_cron")
+			}
+		} else if t.IntervalMinutes < minInterval || t.IntervalMinutes > maxInterval {
+			add("", "interval_minutes", "bad_interval")
+		}
+		if tz := strings.TrimSpace(t.Timezone); tz != "" {
+			if _, err := time.LoadLocation(tz); err != nil {
+				add("", "timezone", "bad_timezone")
+			}
+		}
+	default:
+		add("", "type", "bad_trigger")
+	}
+}
+
+func validateStepPolicies(s Step, add func(step, field, code string)) {
+	if s.Retry != nil {
+		// Security rule: approval-gated write proposals and sleep timers must never auto-retry.
+		if s.Type == StepPropose || s.Type == StepWait {
+			add(s.ID, "retry", "bad_retry")
+		} else {
+			if s.Retry.MaxAttempts < 1 || s.Retry.MaxAttempts > maxRetryAttempts {
+				add(s.ID, "retry.max_attempts", "bad_retry")
+			}
+			if s.Retry.BackoffSeconds < 1 || s.Retry.BackoffSeconds > maxRetryBackoff {
+				add(s.ID, "retry.backoff_seconds", "bad_retry")
+			}
+		}
+	}
+	switch s.OnError {
+	case "", OnErrorFail, OnErrorContinue:
+	default:
+		add(s.ID, "on_error", "bad_on_error")
+	}
+	switch s.JoinMode {
+	case "", JoinModeAll, JoinModeAny:
+	default:
+		add(s.ID, "join_mode", "bad_join_mode")
+	}
+}
+
+func validateNotes(notes []CanvasNote, add func(step, field, code string)) {
+	if len(notes) > maxNotes {
+		add("", "notes", "bad_notes")
+		return
+	}
+	seen := make(map[string]bool, len(notes))
+	for _, n := range notes {
+		id := strings.TrimSpace(n.ID)
+		if id == "" || len(id) > 64 || seen[id] {
+			add("", "notes", "bad_notes")
+			return
+		}
+		seen[id] = true
+		if utf8.RuneCountInString(n.Title) > maxNoteTitleRunes ||
+			utf8.RuneCountInString(n.Text) > maxNoteTextRunes ||
+			len(n.Color) > 32 || n.Width < 0 || n.Height < 0 {
+			add("", "notes", "bad_notes")
+			return
+		}
+	}
 }
 
 func validateProposeStep(stepID string, c *ProposeConfig, cat Catalog, add func(step, field, code string)) {
@@ -658,7 +769,7 @@ func knownReference(path []string, before map[string]bool) bool {
 		// Trigger data may be optional. Its presence is checked when the step actually runs.
 		return true
 	}
-	return len(path) >= 3 && before[path[1]] && (path[2] == "output" || (path[2] == "status" && len(path) == 3))
+	return len(path) >= 3 && before[path[1]] && (path[2] == "output" || ((path[2] == "status" || path[2] == "error") && len(path) == 3))
 }
 
 func positiveID(value any) (int64, bool) {

@@ -200,6 +200,8 @@ type RunStep struct {
 	OutputTruncated bool            `json:"output_truncated"` // any output path lost data
 	ReasonCode      string          `json:"reason_code"`
 	ReasonParams    map[string]any  `json:"reason_params"`
+	Attempt         int             `json:"attempt"`
+	DurationMS      *int            `json:"duration_ms,omitempty"`
 	StartedAt       *time.Time      `json:"started_at"`
 	FinishedAt      *time.Time      `json:"finished_at"`
 

@@ -149,7 +149,7 @@ func templates(lang string) []Template {
 				query("devices", restart.steps[0], "query_devices", map[string]any{}, 260, 0),
 				{ID: "restart", Type: StepPropose, Name: restart.steps[1], Position: Position{X: 520, Y: 0}, Config: exampleConfig(ProposeConfig{
 					Action: "service.restart", DeviceID: json.RawMessage(`"{{ trigger.inputs.device_id }}"`), Params: map[string]string{"unit": "{{ trigger.inputs.unit }}"}, Reason: restart.reason})},
-				{ID: "notify", Type: StepNotify, Name: restart.steps[2], Position: Position{X: 780, Y: 0}, Config: exampleConfig(NotifyConfig{Title: restart.title, Text: restart.text})},
+				{ID: "notify", Type: StepNotify, Name: restart.steps[2], JoinMode: JoinModeAny, Position: Position{X: 780, Y: 0}, Config: exampleConfig(NotifyConfig{Title: restart.title, Text: restart.text})},
 			},
 			Edges: []Edge{{From: TriggerNode, To: "devices"}, {From: "devices", To: "restart"}, {From: "restart", To: "notify"}, {From: TriggerNode, To: "notify"}},
 		}},
