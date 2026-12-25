@@ -10,6 +10,7 @@ import { TypeMark } from './parts';
 interface CanvasToolbarProps {
   nodes: WfNode[];
   canEdit: boolean;
+  panelOpen?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   selectedStepCount: number;
@@ -30,6 +31,7 @@ interface CanvasToolbarProps {
 export function CanvasToolbar({
   nodes,
   canEdit,
+  panelOpen = false,
   canUndo,
   canRedo,
   selectedStepCount,
@@ -92,45 +94,47 @@ export function CanvasToolbar({
     <div
       role="toolbar"
       aria-label={t('canvas.toolbar')}
-      className="wf-toolbar absolute left-1/2 top-3 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-line-strong bg-panel/95 p-1 shadow-float backdrop-blur-sm"
+      data-panel-open={panelOpen ? 'true' : undefined}
+      data-can-edit={canEdit ? 'true' : undefined}
+      className="wf-toolbar absolute z-10 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-xl border border-line-strong bg-panel/95 p-1 shadow-float backdrop-blur-sm"
     >
       {canEdit && (
         <>
           <Tooltip content={`${t('canvas.undo')} (Ctrl+Z)`}>
-            <IconButton size="md" tooltip={false} label={t('canvas.undo')} disabled={!canUndo} onClick={onUndo}>
+            <IconButton size="md" tooltip={false} label={t('canvas.undo')} disabled={!canUndo} onClick={onUndo} className="shrink-0">
               <Undo2 size={14} aria-hidden />
             </IconButton>
           </Tooltip>
           <Tooltip content={`${t('canvas.redo')} (Ctrl+Shift+Z)`}>
-            <IconButton size="md" tooltip={false} label={t('canvas.redo')} disabled={!canRedo} onClick={onRedo}>
+            <IconButton size="md" tooltip={false} label={t('canvas.redo')} disabled={!canRedo} onClick={onRedo} className="shrink-0">
               <Redo2 size={14} aria-hidden />
             </IconButton>
           </Tooltip>
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+          <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
           <Tooltip content={t('canvas.autoLayoutTip')}>
-            <Button size="sm" variant="ghost" onClick={onAutoLayout} className="!h-7 gap-1.5 px-2 text-xs">
+            <Button size="sm" variant="ghost" onClick={onAutoLayout} className="!h-7 shrink-0 gap-1.5 px-2 text-xs">
               <LayoutGrid size={13} aria-hidden />
               <span className="max-sm:hidden">{t('canvas.autoLayout')}</span>
             </Button>
           </Tooltip>
           <Tooltip content={`${t('canvas.duplicate')} (Ctrl+D)`}>
-            <IconButton size="md" tooltip={false} label={t('canvas.duplicate')} disabled={selectedStepCount === 0} onClick={onDuplicate}>
+            <IconButton size="md" tooltip={false} label={t('canvas.duplicate')} disabled={selectedStepCount === 0} onClick={onDuplicate} className="shrink-0">
               <Copy size={14} aria-hidden />
             </IconButton>
           </Tooltip>
           <Tooltip content={noteCount >= maxNotes ? t('notes.limitReached', { max: maxNotes }) : t('notes.add')}>
-            <IconButton size="md" tooltip={false} label={t('notes.add')} disabled={noteCount >= maxNotes} onClick={onAddNote}>
+            <IconButton size="md" tooltip={false} label={t('notes.add')} disabled={noteCount >= maxNotes} onClick={onAddNote} className="shrink-0">
               <StickyNote size={14} aria-hidden />
             </IconButton>
           </Tooltip>
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+          <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
         </>
       )}
 
       <Popover open={searchOpen} onOpenChange={open => { onSearchOpenChange(open); if (!open) setQuery(''); }}>
         <Tooltip content={`${t('canvas.searchNodes')} (Ctrl+K)`}>
           <PopoverPrimitive.Trigger asChild>
-            <IconButton size="md" tooltip={false} label={t('canvas.searchNodes')}>
+            <IconButton size="md" tooltip={false} label={t('canvas.searchNodes')} className="shrink-0">
               <Search size={14} aria-hidden />
             </IconButton>
           </PopoverPrimitive.Trigger>
@@ -196,12 +200,12 @@ export function CanvasToolbar({
 
       {canEdit && (
         <>
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+          <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
           <Button
             size="sm"
             variant="ghost"
             onClick={onOpenCopilot}
-            className="!h-7 gap-1.5 px-2 text-xs text-accent-text hover:bg-accent-soft"
+            className="!h-7 shrink-0 gap-1.5 px-2 text-xs text-accent-text hover:bg-accent-soft"
           >
             <Sparkles size={13} aria-hidden className="text-accent-fg" />
             <span className="max-md:hidden">{t('copilot.toolbarButton')}</span>

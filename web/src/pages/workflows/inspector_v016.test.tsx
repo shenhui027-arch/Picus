@@ -7,7 +7,8 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import en from '../../locales/en/workflows.json';
 import { TooltipProvider } from '../../ui';
-import type { Definition, Step, StepOf, Trigger } from './api';
+import type { Catalog, Definition, Step, StepOf, Trigger } from './api';
+import { CanvasToolbar } from './CanvasToolbar';
 import { CopilotDialog } from './CopilotDialog';
 import { useRefGroups, type CachedStepTest, type RefGroup } from './fields';
 import { Inspector } from './Inspector';
@@ -410,5 +411,139 @@ describe('v0.1.6 Inspector, Cron, Reliability, Live Schema & Copilot UI', () => 
     expect(selectHtml).toContain(en.page.scopePersonal);
     expect(selectHtml).toContain('Legacy Only 99');
     expect(selectHtml).not.toContain('Duplicate Legacy 42');
+  });
+
+  it('shows auto-scaffold on optional-only service-health and shows platform context hint instead of button on incident-postmortem', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { workflows: en, reports: { templates: { anyReadSource: 'Any read source' } } } } });
+    const client = new QueryClient();
+    client.setQueryData(['me'], { role: 'admin', timezone: 'UTC' });
+    client.setQueryData(['pages', 'templates', 'all'], {
+      items: [
+        {
+          key: 'service-health',
+          version: 1,
+          title: 'Service Health',
+          entrypoints: ['assistant', 'alert_workflow'],
+          skills: [],
+          blocks: [],
+          cover: [],
+          example: false,
+          slots: [
+            { key: 'scope', label: 'Scope', required: false, sources: [{ kind: 'platform', pick: 'scope' }] },
+            { key: 'qps', label: 'QPS', required: false, sources: [{ kind: 'query_promql', pick: 'series' }] },
+          ],
+        },
+        {
+          key: 'incident-postmortem',
+          version: 1,
+          title: 'Incident Postmortem',
+          entrypoints: ['postmortem'],
+          skills: [],
+          blocks: [],
+          cover: [],
+          example: false,
+          slots: [
+            { key: 'postmortem', label: 'Postmortem', required: true, sources: [{ kind: 'postmortem', pick: '' }] },
+            { key: 'timeline', label: 'Timeline', required: true, sources: [{ kind: 'postmortem', pick: 'events' }] },
+          ],
+        },
+      ],
+    });
+    client.setQueryData(['pages', 'personal-templates', 'all'], { items: [] });
+    client.setQueryData(['pages', 'custom-templates', {}], { items: [], total: 0 });
+
+    const catalog: Catalog = {
+      tools: [{ name: 'query_promql', description: 'PromQL', schema: {} }],
+      actions: [],
+      channels: [],
+    };
+
+    const renderPageForm = (templateKey: string) => {
+      const pageStep: StepOf<'page'> = {
+        id: 'page_1',
+        name: 'Page',
+        type: 'page',
+        position: { x: 200, y: 0 },
+        config: { template_key: templateKey, bindings: {} },
+      };
+      return renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={client}>
+            <TooltipProvider>
+              <MemoryRouter>
+                <PageForm
+                  step={pageStep}
+                  catalog={catalog}
+                  steps={[pageStep]}
+                  edges={[{ from: TRIGGER, to: 'page_1' }]}
+                  onChange={vi.fn()}
+                  onScaffoldPage={vi.fn()}
+                  error={() => undefined}
+                />
+              </MemoryRouter>
+            </TooltipProvider>
+          </QueryClientProvider>
+        </I18nextProvider>,
+      );
+    };
+
+    const serviceHtml = renderPageForm('service-health');
+    expect(serviceHtml).toContain(en.page.scaffoldQueries);
+    expect(serviceHtml).not.toContain('incident or platform context');
+
+    const postmortemHtml = renderPageForm('incident-postmortem');
+    expect(postmortemHtml).not.toContain(en.page.scaffoldQueries);
+    expect(postmortemHtml).toContain('2 required slots come from incident or platform context rather than query steps.');
+  });
+
+  it('marks CanvasToolbar with panelOpen and canEdit attributes for non-overlapping desktop and mobile layout', async () => {
+    const htmlOpen = await renderMarkup(
+      <CanvasToolbar
+        nodes={[]}
+        canEdit
+        panelOpen
+        canUndo={false}
+        canRedo={false}
+        selectedStepCount={0}
+        noteCount={0}
+        maxNotes={50}
+        searchOpen={false}
+        onSearchOpenChange={vi.fn()}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
+        onAutoLayout={vi.fn()}
+        onDuplicate={vi.fn()}
+        onAddNote={vi.fn()}
+        onFocusNode={vi.fn()}
+        onOpenCopilot={vi.fn()}
+      />,
+    );
+    expect(htmlOpen).toContain('data-panel-open="true"');
+    expect(htmlOpen).toContain('data-can-edit="true"');
+
+    const htmlClosed = await renderMarkup(
+      <CanvasToolbar
+        nodes={[]}
+        canEdit={false}
+        panelOpen={false}
+        canUndo={false}
+        canRedo={false}
+        selectedStepCount={0}
+        noteCount={0}
+        maxNotes={50}
+        searchOpen={false}
+        onSearchOpenChange={vi.fn()}
+        onUndo={vi.fn()}
+        onRedo={vi.fn()}
+        onAutoLayout={vi.fn()}
+        onDuplicate={vi.fn()}
+        onAddNote={vi.fn()}
+        onFocusNode={vi.fn()}
+        onOpenCopilot={vi.fn()}
+      />,
+    );
+    expect(htmlClosed).not.toContain('data-panel-open="true"');
+    expect(htmlClosed).not.toContain('data-can-edit="true"');
   });
 });

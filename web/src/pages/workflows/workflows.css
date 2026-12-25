@@ -259,6 +259,33 @@
   .wf-edge-label { animation: chat-pop var(--motion-base) var(--ease-smooth) both; }
 }
 
+/* ——— Floating canvas toolbar ——— */
+
+.wf-toolbar {
+  --wf-panel-cover: 0px;
+  left: 50%;
+  top: 12px;
+  max-width: calc(100% - 2rem);
+  transform: translateX(-50%);
+  transition:
+    left var(--motion-slow) var(--ease-smooth),
+    max-width var(--motion-slow) var(--ease-smooth);
+}
+/* On narrow screens (< 768px), dock below the top-left "+ Add step" button when editing so neither "+ Add step" nor bottom zoom / IssuesBar overlap. */
+@media (width < 48rem) {
+  .wf-toolbar[data-can-edit='true'] {
+    top: 56px;
+  }
+}
+/* On desktop (>= 768px), center inside the visible left canvas area when the right Inspector drawer is open (PANEL_COVER = 404px). */
+@media (width >= 48rem) {
+  .wf-toolbar[data-panel-open='true'] {
+    --wf-panel-cover: 404px;
+    left: calc((100% - var(--wf-panel-cover)) / 2);
+    max-width: calc(100% - var(--wf-panel-cover) - 32px);
+  }
+}
+
 /* ——— Side panel ——— */
 
 /* The editor, run and version views share one inspector footprint. */
@@ -300,7 +327,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wf-panel, .wf-rise { transition: none; }
+  .wf-panel, .wf-rise, .wf-toolbar { transition: none; }
   .wf-run .wf-node[data-status='running']::before,
   .wf-run .wf-edge-path.wf-edge-running,
   .picus-wf .react-flow__selection, .picus-wf .react-flow__edge { animation: none; }

@@ -4,6 +4,7 @@ import type { Catalog, Definition, StepOf } from './api';
 import { createHistory, pushHistory, redoHistory, undoHistory } from './history';
 import { autoLayoutGraph } from './layout';
 import {
+  analyzePageScaffold,
   connectNewStepFromHandle,
   contentOf,
   duplicateSelection,
@@ -219,6 +220,175 @@ describe('v0.1.6 model helpers & validation', () => {
     if (promNode?.type === 'step' && promNode.data.step.type === 'query') {
       expect(promNode.data.step.config.args.instant).toBe(false);
     }
+    // Direct trigger -> page shortcut edge is removed once upstream queries bridge trigger -> query -> page.
+    expect(scaffolded.edges.some(e => e.source === TRIGGER && e.target === 'page_1')).toBe(false);
+  });
+
+  it('deduplicates shared query tools (e.g. daily-health-brief brief_activity) and removes direct trigger -> page edge', () => {
+    const template: PageTemplate = {
+      key: 'daily-health-brief',
+      version: 2,
+      title: 'Daily Health Brief',
+      entrypoints: ['scheduled_workflow'],
+      skills: [],
+      blocks: [],
+      cover: [],
+      example: false,
+      slots: [
+        { key: 'alerts', label: 'Alerts', required: true, sources: [{ kind: 'brief_activity', pick: 'alerts' }] },
+        { key: 'active_incidents', label: 'Active Incidents', required: true, sources: [{ kind: 'brief_activity', pick: 'active_incidents' }] },
+        { key: 'approvals', label: 'Approvals', required: true, sources: [{ kind: 'brief_activity', pick: 'approvals' }] },
+        { key: 'incidents', label: 'Incident Trend', required: true, sources: [{ kind: 'brief_activity', pick: 'categories' }] },
+        { key: 'services', label: 'Services', required: true, sources: [{ kind: 'get_service_overview', pick: 'rows' }] },
+        { key: 'waterline', label: 'Disk Waterline', required: true, sources: [{ kind: 'brief_host_disk', pick: 'categories' }] },
+      ],
+    };
+    const catalog: Catalog = {
+      tools: [
+        { name: 'brief_activity', description: 'Activity', schema: {} },
+        { name: 'get_service_overview', description: 'Services', schema: {} },
+        { name: 'brief_host_disk', description: 'Disk', schema: {} },
+      ],
+      actions: [],
+      channels: [],
+    };
+    const def = emptyDefinition();
+    const pageStep: StepOf<'page'> = {
+      id: 'page_1',
+      name: 'Daily Brief',
+      type: 'page',
+      position: { x: 600, y: 0 },
+      config: { template_key: template.key, bindings: {} },
+    };
+    def.steps = [pageStep];
+    def.edges = [{ from: TRIGGER, to: 'page_1' }];
+    const flow = toFlow(def);
+
+    const scaffolded = scaffoldPageQueries(pageStep, flow.nodes, flow.edges, template, catalog, s => s.label ?? s.key);
+    expect(scaffolded.createdCount).toBe(3);
+    expect(scaffolded.boundCount).toBe(6);
+
+    const briefNodes = scaffolded.nodes.filter(
+      n => n.type === 'step' && n.data.step.type === 'query' && n.data.step.config.tool === 'brief_activity',
+    );
+    expect(briefNodes).toHaveLength(1);
+    const sharedBriefRef = `workflow_step:${briefNodes[0].id}`;
+
+    const updatedPage = scaffolded.nodes.find(n => n.id === 'page_1')!;
+    if (updatedPage.type === 'step' && updatedPage.data.step.type === 'page') {
+      expect(updatedPage.data.step.config.bindings.alerts).toEqual({ ref: sharedBriefRef, pick: 'alerts' });
+      expect(updatedPage.data.step.config.bindings.active_incidents).toEqual({ ref: sharedBriefRef, pick: 'active_incidents' });
+      expect(updatedPage.data.step.config.bindings.approvals).toEqual({ ref: sharedBriefRef, pick: 'approvals' });
+      expect(updatedPage.data.step.config.bindings.incidents).toEqual({ ref: sharedBriefRef, pick: 'categories' });
+      expect(updatedPage.data.step.config.bindings.services?.pick).toBe('rows');
+      expect(updatedPage.data.step.config.bindings.waterline?.pick).toBe('categories');
+    }
+
+    // Direct trigger -> page_1 shortcut edge is removed; only 3x2 = 6 clean DAG edges remain.
+    expect(scaffolded.edges.some(e => e.source === TRIGGER && e.target === 'page_1')).toBe(false);
+    expect(scaffolded.edges).toHaveLength(6);
+  });
+
+  it('scaffolds optional-only templates like service-health while skipping platform-only slots', () => {
+    const serviceHealth: PageTemplate = {
+      key: 'service-health',
+      version: 1,
+      title: 'Service Health',
+      entrypoints: ['assistant', 'alert_workflow'],
+      skills: [],
+      blocks: [],
+      cover: [],
+      example: false,
+      slots: [
+        { key: 'scope', label: 'Scope', required: false, sources: [{ kind: 'platform', pick: 'scope' }] },
+        { key: 'qps', label: 'QPS', required: false, sources: [{ kind: 'query_promql', pick: 'series' }] },
+        { key: 'error_rate', label: 'Error Rate', required: false, sources: [{ kind: 'query_promql', pick: 'series' }, { kind: 'platform', pick: 'series' }] },
+        { key: 'error_groups', label: 'Error Groups', required: false, sources: [{ kind: 'query_promql', pick: 'vector.topk' }, { kind: 'platform', pick: 'categories' }] },
+        { key: 'logs', label: 'Logs', required: false, sources: [{ kind: 'query_logql', pick: 'lines' }] },
+        { key: 'actions', label: 'Actions', required: false, sources: [{ kind: 'platform', pick: 'actions' }] },
+      ],
+    };
+    const catalog: Catalog = {
+      tools: [
+        { name: 'query_promql', description: 'PromQL', schema: {} },
+        { name: 'query_logql', description: 'LogQL', schema: {} },
+      ],
+      actions: [],
+      channels: [],
+    };
+    const def = emptyDefinition();
+    const pageStep: StepOf<'page'> = {
+      id: 'page_1',
+      name: 'Service Health',
+      type: 'page',
+      position: { x: 600, y: 0 },
+      config: { template_key: serviceHealth.key, bindings: {} },
+    };
+    def.steps = [pageStep];
+    def.edges = [{ from: TRIGGER, to: 'page_1' }];
+    const flow = toFlow(def);
+
+    const analysis = analyzePageScaffold(pageStep, serviceHealth, catalog, []);
+    expect(analysis.platformOnlyRequired).toEqual([]);
+    expect(analysis.scaffoldableSlots.map(s => s.key)).toEqual(['qps', 'error_rate', 'error_groups', 'logs']);
+
+    const scaffolded = scaffoldPageQueries(pageStep, flow.nodes, flow.edges, serviceHealth, catalog, s => s.label ?? s.key);
+    // 1 range query_promql (shared by qps + error_rate) + 1 instant query_promql (error_groups) + 1 query_logql (logs) = 3 nodes.
+    expect(scaffolded.createdCount).toBe(3);
+    expect(scaffolded.boundCount).toBe(4);
+    expect(scaffolded.edges.some(e => e.source === TRIGGER && e.target === 'page_1')).toBe(false);
+
+    const updatedPage = scaffolded.nodes.find(n => n.id === 'page_1')!;
+    if (updatedPage.type === 'step' && updatedPage.data.step.type === 'page') {
+      expect(updatedPage.data.step.config.bindings.scope).toBeUndefined();
+      expect(updatedPage.data.step.config.bindings.actions).toBeUndefined();
+      expect(updatedPage.data.step.config.bindings.qps?.ref).toBe(updatedPage.data.step.config.bindings.error_rate?.ref);
+      expect(updatedPage.data.step.config.bindings.error_groups?.ref).not.toBe(updatedPage.data.step.config.bindings.qps?.ref);
+      expect(updatedPage.data.step.config.bindings.logs?.pick).toBe('lines');
+    }
+  });
+
+  it('treats platform/incident-context-only required slots (e.g. incident-postmortem) as non-scaffoldable', () => {
+    const postmortem: PageTemplate = {
+      key: 'incident-postmortem',
+      version: 1,
+      title: 'Incident Postmortem',
+      entrypoints: ['postmortem'],
+      skills: [],
+      blocks: [],
+      cover: [],
+      example: false,
+      slots: [
+        { key: 'postmortem', label: 'Postmortem', required: true, sources: [{ kind: 'postmortem', pick: '' }] },
+        { key: 'timeline', label: 'Timeline', required: true, sources: [{ kind: 'postmortem', pick: 'events' }] },
+        { key: 'metric', label: 'Metric', required: false, sources: [{ kind: 'query_promql', pick: 'series' }] },
+      ],
+    };
+    const catalog: Catalog = {
+      tools: [{ name: 'query_promql', description: 'PromQL', schema: {} }],
+      actions: [],
+      channels: [],
+    };
+    const def = emptyDefinition();
+    const pageStep: StepOf<'page'> = {
+      id: 'page_1',
+      name: 'Postmortem',
+      type: 'page',
+      position: { x: 600, y: 0 },
+      config: { template_key: postmortem.key, bindings: {} },
+    };
+    def.steps = [pageStep];
+    def.edges = [{ from: TRIGGER, to: 'page_1' }];
+    const flow = toFlow(def);
+
+    const analysis = analyzePageScaffold(pageStep, postmortem, catalog, []);
+    expect(analysis.scaffoldableSlots).toEqual([]);
+    expect(analysis.platformOnlyRequired.map(s => s.key)).toEqual(['postmortem', 'timeline']);
+
+    const scaffolded = scaffoldPageQueries(pageStep, flow.nodes, flow.edges, postmortem, catalog, s => s.label ?? s.key);
+    expect(scaffolded.createdCount).toBe(0);
+    expect(scaffolded.boundCount).toBe(0);
+    expect(scaffolded.edges).toEqual(flow.edges);
   });
 
   it('connectNewStepFromHandle creates a selected step at drop coordinates, preserves condition branches, and works with undo history', () => {
