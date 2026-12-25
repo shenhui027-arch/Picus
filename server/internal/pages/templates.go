@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 // PageTemplate declares the data and layout shared by the template library and publishers.
@@ -75,6 +76,17 @@ type TemplateSlot struct {
 }
 
 func (t PageTemplate) titleKey() string { return "templates.titles." + t.Key }
+
+func (t PageTemplate) defaultHeader() Header {
+	if IsSavedTemplate(t.Key) {
+		title := strings.Join(strings.Fields(t.Title), " ")
+		if present(title) && short(title, headerTitleLimit) && !IsProtocolText(title) && safeMarkdown(title) {
+			return Header{Title: title}
+		}
+		return Header{TitleKey: "templates.titles." + GeneralAnalysisKey}
+	}
+	return Header{TitleKey: t.titleKey()}
+}
 
 // A slot's source must match both Kind and Pick. An empty Pick binds the reference itself.
 type SlotSource struct {

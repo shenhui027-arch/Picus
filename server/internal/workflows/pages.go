@@ -221,7 +221,7 @@ func (m *Module) workflowPageTool(ctx context.Context, run Run, node string, cfg
 				return reject([]pages.Issue{{At: "$", Code: "schema_invalid", Hint: "只提交 template_key 和 bindings，绑定值为上游引用"}})
 			}
 			if cfg.TemplateKey != "" && cfg.TemplateKey != input.TemplateKey ||
-				cfg.TemplateKey == "" && pages.IsPersonalTemplate(input.TemplateKey) {
+				cfg.TemplateKey == "" && pages.IsSavedTemplate(input.TemplateKey) {
 				return reject([]pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择工作流允许的模板"}})
 			}
 			bindings := make(map[string]pages.TemplateBinding, len(input.Bindings))

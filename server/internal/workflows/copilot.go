@@ -205,6 +205,9 @@ func (m *Module) buildCopilotCatalog(ctx context.Context, user auth.User) (Catal
 				if m.pool != nil {
 					if loaded, ok, lErr := pages.LoadTemplate(ctx, m.pool, user.ID, p.Key); lErr == nil && ok {
 						cat.PersonalTemplates[p.Key] = loaded
+						if pages.IsSavedTemplate(loaded.Key) {
+							cat.PersonalTemplates[loaded.Key] = loaded
+						}
 						slots := make([]slotSummary, 0, len(loaded.Slots))
 						for _, s := range loaded.Slots {
 							slots = append(slots, slotSummary{Key: s.Key, Required: s.Required, Sources: s.Sources})

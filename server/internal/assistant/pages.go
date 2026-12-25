@@ -297,9 +297,10 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
 	title := clipReportTitle(literalPageText(c.Title, maxTitleLength))
 	d := pages.Draft{TemplateKey: req.TemplateKey, Title: title, Bindings: req.Bindings}
+	isSavedTemplate := pages.IsSavedTemplate(req.TemplateKey)
 	// Only automatic conversion consumes the final answer. Explicit bindings and
-	// personal templates remain authoritative and never acquire extra blocks.
-	if req.Bindings == nil && !pages.IsPersonalTemplate(req.TemplateKey) {
+	// personal/custom templates remain authoritative and never acquire extra blocks.
+	if req.Bindings == nil && !isSavedTemplate {
 		p.panels, err = readUIPanels(ctx, tx, id, newest)
 		if m.failed(w, r, err) {
 			return
@@ -315,18 +316,18 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		if m.failed(w, r, err) {
 			return
 		}
-		if !pages.IsPersonalTemplate(req.TemplateKey) || template.ObservationLayout {
+		if !isSavedTemplate || template.ObservationLayout {
 			for _, ref := range refs {
 				d.Refs = append(d.Refs, ref.Ref)
 			}
 		} else {
-			req.Bindings = inferPageBindings(template, refs, pages.IsPersonalTemplate(req.TemplateKey))
+			req.Bindings = inferPageBindings(template, refs, isSavedTemplate)
 			d.Bindings = req.Bindings
 		}
 	}
 	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
 	slices.Reverse(excerpts)
-	if pages.IsPersonalTemplate(req.TemplateKey) {
+	if isSavedTemplate {
 		excerpts = nil
 	}
 	wire, err := json.Marshal(req)

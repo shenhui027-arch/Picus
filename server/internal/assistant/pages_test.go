@@ -418,3 +418,119 @@ func TestPageReferenceErrorsBeforePayloadRead(t *testing.T) {
 		t.Fatalf("original result was not resolved: %+v, %v", source, err)
 	}
 }
+
+func TestConvertPageWithCustomTemplate(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := agent.New(testPool, log)
+	tool := agent.Tool{
+		Name: "query_promql", MinRole: "operator", Source: "builtin", Resident: chatting, ReadOnly: true,
+		Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(_ context.Context, _ auth.User, _ json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{
+				Content: `{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`,
+				Summary: "1 item",
+			}, nil
+		},
+	}
+	service := pages.New(testPool, log, 180, 20)
+	module := New(testPool, testModels, engine, agent.Toolbox{agent.Static{tool}}, log)
+	module.UsePages(service)
+	handler := httpapi.New(auth.NewService(testPool), config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, module, service)
+	previousServer := testServer
+	testServer = httptest.NewServer(handler)
+	t.Cleanup(func() { testServer.Close(); testServer = previousServer })
+
+	var oliviaID, bobID int64
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'olivia'`).Scan(&oliviaID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'bob'`).Scan(&bobID); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := pages.CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots: []pages.TemplateSlot{
+			{Key: "top_pods", Label: "Top Pods", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "vector.topk"}}},
+		},
+		Blocks: []pages.TemplateBlock{
+			{Key: "pod_rank", Type: "ranking", Title: "Pod 排行", Width: "full", Slots: []string{"top_pods"}},
+		},
+		Cover: []string{"pod_rank"},
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var oliviaTplID, bobPrivateTplID, platformTplID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Olivia Custom', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		oliviaID, specJSON).Scan(&oliviaTplID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Bob Private Custom', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		bobID, specJSON).Scan(&bobPrivateTplID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Platform Custom', 'analysis', 'platform', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		bobID, specJSON).Scan(&platformTplID); err != nil {
+		t.Fatal(err)
+	}
+
+	conv := newConversation(t, "olivia")
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
+	testModels.set(llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", tool.Name, `{"instant":true}`)),
+		llmtest.Text("这是助手回复的正文，不应作为 excerpt 附着到自定义模板中。"),
+	))
+	first := donePayload(t, chat(t, "olivia", conv.ID, "查询 Pod", nil))
+
+	// Converting with olivia's custom:<id> infers bindings automatically and omits extra excerpts.
+	oliviaKey := fmt.Sprintf("custom:%d", oliviaTplID)
+	status, raw := api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": oliviaKey,
+		"message_id":   first.ID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("convert with personal custom template: %d %s", status, raw)
+	}
+	receipt := decode[pages.Receipt](t, raw)
+	status, body := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", receipt.PageID, receipt.Version), nil)
+	if status != http.StatusOK {
+		t.Fatalf("fetch converted custom page: %d %s", status, body)
+	}
+	detail := decode[struct {
+		TemplateKey string         `json:"template_key"`
+		Snapshot    pages.Snapshot `json:"snapshot"`
+	}](t, body)
+	if detail.TemplateKey != oliviaKey || len(detail.Snapshot.Blocks) != 1 || detail.Snapshot.Blocks[0].Key != "pod_rank" {
+		t.Fatalf("expected only custom template block pod_rank without excerpts, got template=%q blocks=%+v", detail.TemplateKey, detail.Snapshot.Blocks)
+	}
+
+	// Private custom:<id> owned by bob must be rejected for olivia.
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": fmt.Sprintf("custom:%d", bobPrivateTplID),
+		"message_id":   first.ID,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "template_not_found") {
+		t.Fatalf("expected 400 template_not_found for foreign private custom template: %d %s", status, raw)
+	}
+
+	// Platform custom:<id> owned by bob is usable by olivia.
+	platformKey := fmt.Sprintf("custom:%d", platformTplID)
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": platformKey,
+		"message_id":   first.ID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("convert with platform custom template: %d %s", status, raw)
+	}
+}
