@@ -671,6 +671,34 @@ func TestInferESFieldsOnCustomNonECSDocs(t *testing.T) {
 	}
 }
 
+func TestInspectGrafanaUIDGuard(t *testing.T) {
+	s := New(nil, nil, config.Config{
+		Components: []config.Component{
+			{Name: "Grafana", URL: "http://grafana:3000", AuthHeader: "Bearer test"},
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	for _, kind := range []string{"elasticsearch", "opensearch", "alertmanager", "grafana"} {
+		rec := send(s.inspect, http.MethodPost, kind, `{"grafana_uid":"some-uid"}`)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != "datasources.grafana_kind" {
+			t.Errorf("inspect %s with grafana_uid: got %d %s, want 400 datasources.grafana_kind", kind, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Oversized grafana_uid on allowed kind returns datasources.invalid_grafana_uid.
+	longUID := strings.Repeat("a", maxGrafanaUID+1)
+	rec := send(s.inspect, http.MethodPost, "prometheus", `{"grafana_uid":"`+longUID+`"}`)
+	var got struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != "datasources.invalid_grafana_uid" {
+		t.Fatalf("inspect prometheus with long grafana_uid: got %d %s, want 400 datasources.invalid_grafana_uid", rec.Code, rec.Body.String())
+	}
+}
+
 func TestInspectAllExternalDatasources(t *testing.T) {
 	t.Run("loki", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

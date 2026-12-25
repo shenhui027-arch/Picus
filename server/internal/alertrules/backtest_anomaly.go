@@ -21,16 +21,29 @@ import (
 )
 
 type anomalyGrowthDraft struct {
-	Window       string   `json:"window,omitempty"`
-	StartWindow  string   `json:"start_window,omitempty"`
-	DayWindow    string   `json:"day_window,omitempty"`
-	MaxGap       string   `json:"max_gap,omitempty"`
-	MinRiseRatio *float64 `json:"min_rise_ratio,omitempty"`
+	Window             string   `json:"window,omitempty"`
+	StartWindow        string   `json:"start_window,omitempty"`
+	DayWindow          string   `json:"day_window,omitempty"`
+	MaxGap             string   `json:"max_gap,omitempty"`
+	CheckpointLookback string   `json:"checkpoint_lookback,omitempty"`
+	MinRiseRatio       *float64 `json:"min_rise_ratio,omitempty"`
 }
 
 type anomalyVolumeDraft struct {
 	Expr string  `json:"expr"`
 	Min  float64 `json:"min"`
+}
+
+type anomalySourceDraft struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+}
+
+type anomalyDetectDraft struct {
+	For            string   `json:"for,omitempty"`
+	Ratio          *float64 `json:"ratio,omitempty"`
+	AbsoluteMin    *float64 `json:"absolute_min,omitempty"`
+	NewNormalAfter string   `json:"new_normal_after,omitempty"`
 }
 
 type anomalyRuleDraft struct {
@@ -39,11 +52,14 @@ type anomalyRuleDraft struct {
 	Category       string              `json:"category"`
 	Form           string              `json:"form"`
 	Family         string              `json:"family,omitempty"`
+	Source         *anomalySourceDraft `json:"source,omitempty"`
 	Signal         json.RawMessage     `json:"signal"` // string expr OR {expr, by, unit}
-	By             []string            `json:"by"`
-	Unit           string              `json:"unit"`
-	Mode           string              `json:"mode"`
+	By             []string            `json:"by,omitempty"`
+	Unit           string              `json:"unit,omitempty"`
+	Enabled        *bool               `json:"enabled,omitempty"`
+	Mode           string              `json:"mode,omitempty"`
 	Severity       string              `json:"severity,omitempty"`
+	Detect         *anomalyDetectDraft `json:"detect,omitempty"`
 	For            string              `json:"for,omitempty"`
 	Ratio          *float64            `json:"ratio,omitempty"`
 	AbsoluteMin    *float64            `json:"absolute_min,omitempty"`
@@ -248,38 +264,87 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 		}
 	}
 
+	var source *anomaly.Source
+	if draft.Source != nil {
+		sk := strings.TrimSpace(draft.Source.Kind)
+		sn := strings.TrimSpace(draft.Source.Name)
+		switch sk {
+		case "dialect", "component":
+			if sn == "" {
+				issues = append(issues, "source.name 不能为空")
+			}
+		case "spanmetrics":
+		default:
+			issues = append(issues, "source.kind 只能是 dialect、spanmetrics 或 component")
+		}
+		source = &anomaly.Source{Kind: sk, Name: sn}
+	}
+
 	severity := profile.Severity
-	if s := strings.TrimSpace(draft.Severity); s != "" {
-		if incidentSeverity(s) == "" {
+	severityOverride := strings.TrimSpace(draft.Severity)
+	if severityOverride != "" {
+		if incidentSeverity(severityOverride) == "" {
 			issues = append(issues, "severity 必须是 critical、error、warning 或 info")
 		} else {
-			severity = s
+			severity = severityOverride
 		}
+	}
+
+	// Support both nested anomaly.Rule.Detect and flat top-level for/ratio/absolute_min fields.
+	var (
+		forStr            string
+		ratioPtr          *float64
+		absMinPtr         *float64
+		newNormalAfterStr string
+	)
+	if draft.Detect != nil {
+		forStr = strings.TrimSpace(draft.Detect.For)
+		ratioPtr = draft.Detect.Ratio
+		absMinPtr = draft.Detect.AbsoluteMin
+		newNormalAfterStr = strings.TrimSpace(draft.Detect.NewNormalAfter)
+	}
+	if s := strings.TrimSpace(draft.For); s != "" {
+		forStr = s
 	}
 	if draft.Ratio != nil {
-		if !(*draft.Ratio > 1) || math.IsInf(*draft.Ratio, 0) {
-			issues = append(issues, "ratio 必须大于 1")
-		} else {
-			profile.Detect.Ratio = *draft.Ratio
-		}
+		ratioPtr = draft.Ratio
 	}
 	if draft.AbsoluteMin != nil {
-		if !(*draft.AbsoluteMin > 0) || math.IsInf(*draft.AbsoluteMin, 0) {
+		absMinPtr = draft.AbsoluteMin
+	}
+
+	var detectOverride anomaly.Detect
+	hasDetectOverride := false
+	if ratioPtr != nil {
+		if !(*ratioPtr > 1) || math.IsInf(*ratioPtr, 0) {
+			issues = append(issues, "ratio 必须大于 1")
+		} else {
+			profile.Detect.Ratio = *ratioPtr
+			detectOverride.Ratio = *ratioPtr
+			hasDetectOverride = true
+		}
+	}
+	if absMinPtr != nil {
+		if !(*absMinPtr > 0) || math.IsInf(*absMinPtr, 0) {
 			issues = append(issues, "absolute_min 必须大于 0")
 		} else {
-			v := *draft.AbsoluteMin
+			v := *absMinPtr
 			profile.Detect.AbsoluteMin = &v
+			detectOverride.AbsoluteMin = &v
+			hasDetectOverride = true
 		}
 	}
 	if profile.Detect.AbsoluteMin == nil {
 		issues = append(issues, "absolute_min 必须大于 0（请为该信号指定合理的绝对下限）")
 	}
-	if strings.TrimSpace(draft.For) != "" {
-		d, err := model.ParseDuration(strings.TrimSpace(draft.For))
+	if forStr != "" {
+		d, err := model.ParseDuration(forStr)
 		if err != nil || time.Duration(d) < time.Minute || time.Duration(d) > time.Hour || time.Duration(d)%anomaly.EvalInterval != 0 {
 			issues = append(issues, "for 必须在 1m 到 1h 之间且为 1m 的整数倍")
 		} else {
 			profile.Detect.For = d
+			detectOverride.For = d
+			hasDetectOverride = true
 		}
 	}
 	if strings.TrimSpace(draft.BaselineWindow) != "" {
@@ -293,8 +358,33 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 			}
 		}
 	}
-	if draft.Weekly != nil && category != anomaly.CategoryGrowth {
-		profile.Seasonal.Weekly = *draft.Weekly
+	if newNormalAfterStr != "" {
+		d, err := model.ParseDuration(newNormalAfterStr)
+		if err != nil {
+			issues = append(issues, "detect.new_normal_after 时长格式无效")
+		} else if category == anomaly.CategoryGrowth {
+			if d != 0 {
+				issues = append(issues, "growth 类别的 detect.new_normal_after 必须为 0")
+			}
+		} else if d != 0 && (d < 4*profile.Detect.For || d >= profile.Baseline.Window) {
+			issues = append(issues, "detect.new_normal_after 必须为 0，或至少为 for 的四倍且短于基线窗口")
+		} else if d != 0 {
+			profile.Detect.NewNormalAfter = d
+			detectOverride.NewNormalAfter = d
+			hasDetectOverride = true
+		}
+	}
+	var weeklyOverride *bool
+	if draft.Weekly != nil {
+		if category == anomaly.CategoryGrowth {
+			if *draft.Weekly {
+				issues = append(issues, "growth 类别的上周同期比较 weekly 必须关闭")
+			}
+		} else {
+			v := *draft.Weekly
+			profile.Seasonal.Weekly = v
+			weeklyOverride = &v
+		}
 	}
 
 	var vol *anomaly.Volume
@@ -310,14 +400,19 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 		vol = &anomaly.Volume{Expr: strings.TrimSpace(draft.Volume.Expr), Min: draft.Volume.Min}
 	}
 
+	var growthOverride *anomaly.GrowthParams
 	if category == anomaly.CategoryGrowth && profile.Growth != nil {
 		g := *profile.Growth
 		if draft.Growth != nil {
+			var ov anomaly.GrowthParams
+			hasGrowthOv := false
 			if s := strings.TrimSpace(draft.Growth.Window); s != "" {
 				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < time.Hour || time.Duration(d) > 24*time.Hour {
 					issues = append(issues, "growth.window 必须在 1h 到 24h 之间")
 				} else {
 					g.Window = d
+					ov.Window = d
+					hasGrowthOv = true
 					if profile.Baseline.ExcludeRecent < g.Window {
 						profile.Baseline.ExcludeRecent = g.Window
 					}
@@ -328,6 +423,8 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 					issues = append(issues, "growth.start_window 必须 >= 5m 且 <= growth.window/4")
 				} else {
 					g.StartWindow = d
+					ov.StartWindow = d
+					hasGrowthOv = true
 				}
 			}
 			if s := strings.TrimSpace(draft.Growth.DayWindow); s != "" {
@@ -335,6 +432,8 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 					issues = append(issues, "growth.day_window 必须在 10m 到 6h 之间")
 				} else {
 					g.DayWindow = d
+					ov.DayWindow = d
+					hasGrowthOv = true
 				}
 			}
 			if s := strings.TrimSpace(draft.Growth.MaxGap); s != "" {
@@ -342,6 +441,17 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 					issues = append(issues, "growth.max_gap 必须 >= 1m")
 				} else {
 					g.MaxGap = d
+					ov.MaxGap = d
+					hasGrowthOv = true
+				}
+			}
+			if s := strings.TrimSpace(draft.Growth.CheckpointLookback); s != "" {
+				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < anomaly.EvalInterval {
+					issues = append(issues, "growth.checkpoint_lookback 必须 >= 1m")
+				} else {
+					g.CheckpointLookback = d
+					ov.CheckpointLookback = d
+					hasGrowthOv = true
 				}
 			}
 			if draft.Growth.MinRiseRatio != nil {
@@ -349,7 +459,12 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 					issues = append(issues, "growth.min_rise_ratio 必须大于 0")
 				} else {
 					g.MinRiseRatio = *draft.Growth.MinRiseRatio
+					ov.MinRiseRatio = *draft.Growth.MinRiseRatio
+					hasGrowthOv = true
 				}
+			}
+			if hasGrowthOv {
+				growthOverride = &ov
 			}
 		}
 		profile.Growth = &g
@@ -357,25 +472,45 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 		issues = append(issues, "只有 growth 类别可以配置 growth 参数")
 	}
 
+	summary := strings.TrimSpace(draft.Summary)
+	if len(summary) > maxSummaryBytes {
+		issues = append(issues, fmt.Sprintf("summary 不能超过 %d 字节", maxSummaryBytes))
+	}
+	description := strings.TrimSpace(draft.Description)
+	if len(description) > maxDescriptionBytes {
+		issues = append(issues, fmt.Sprintf("description 不能超过 %d 字节", maxDescriptionBytes))
+	}
+
 	enabled := true
+	if draft.Enabled != nil {
+		enabled = *draft.Enabled
+	}
+	var detectPtr *anomaly.Detect
+	if hasDetectOverride {
+		detectPtr = &detectOverride
+	}
 	rule := anomaly.Rule{
 		Name:        name,
 		Category:    category,
 		Form:        form,
 		Title:       title,
 		Family:      family,
+		Source:      source,
 		Signal:      anomaly.Signal{Expr: signalExpr, By: by, Unit: unit},
 		Volume:      vol,
 		Enabled:     &enabled,
 		Mode:        mode,
-		Severity:    severity,
-		Summary:     strings.TrimSpace(draft.Summary),
-		Description: strings.TrimSpace(draft.Description),
+		Severity:    severityOverride,
+		Detect:      detectPtr,
+		Weekly:      weeklyOverride,
+		Growth:      growthOverride,
+		Summary:     summary,
+		Description: description,
 	}
 	resolved := anomaly.Resolved{
 		Rule:     rule,
 		Profile:  profile,
-		Enabled:  true,
+		Enabled:  enabled,
 		Shadow:   mode == anomaly.ModeShadow,
 		Severity: severity,
 	}
@@ -385,6 +520,139 @@ func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []s
 		}
 	}
 	return resolved, issues
+}
+
+type anomalyCatalogSource struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+}
+
+type anomalyCatalogSignal struct {
+	Expr string   `json:"expr"`
+	By   []string `json:"by"`
+	Unit string   `json:"unit"`
+}
+
+type anomalyCatalogVolume struct {
+	Expr string  `json:"expr"`
+	Min  float64 `json:"min"`
+}
+
+type anomalyCatalogDetect struct {
+	For            string   `json:"for,omitempty"`
+	Ratio          float64  `json:"ratio,omitempty"`
+	AbsoluteMin    *float64 `json:"absolute_min,omitempty"`
+	NewNormalAfter string   `json:"new_normal_after,omitempty"`
+}
+
+type anomalyCatalogGrowth struct {
+	Window             string  `json:"window,omitempty"`
+	StartWindow        string  `json:"start_window,omitempty"`
+	MinRiseRatio       float64 `json:"min_rise_ratio,omitempty"`
+	DayWindow          string  `json:"day_window,omitempty"`
+	MaxGap             string  `json:"max_gap,omitempty"`
+	CheckpointLookback string  `json:"checkpoint_lookback,omitempty"`
+}
+
+type anomalyCatalogRule struct {
+	Name        string                `json:"name"`
+	Category    string                `json:"category"`
+	Form        string                `json:"form"`
+	Title       string                `json:"title"`
+	Family      string                `json:"family,omitempty"`
+	Source      *anomalyCatalogSource `json:"source,omitempty"`
+	Signal      anomalyCatalogSignal  `json:"signal"`
+	Volume      *anomalyCatalogVolume `json:"volume,omitempty"`
+	Enabled     *bool                 `json:"enabled,omitempty"`
+	Mode        string                `json:"mode,omitempty"`
+	Severity    string                `json:"severity,omitempty"`
+	Detect      *anomalyCatalogDetect `json:"detect,omitempty"`
+	Weekly      *bool                 `json:"weekly,omitempty"`
+	Growth      *anomalyCatalogGrowth `json:"growth,omitempty"`
+	Summary     string                `json:"summary,omitempty"`
+	Description string                `json:"description,omitempty"`
+}
+
+// normalizeAnomalyRulePayload accepts either a flat anomalyRuleDraft (from AI/MCP/noise) or a
+// nested anomaly.Rule payload, validates it, and serializes it into the strict anomaly.Rule wire
+// structure accepted by decodeStrict[anomaly.Rule] (KnownFields(true)).
+func normalizeAnomalyRulePayload(raw json.RawMessage) (string, json.RawMessage, []string) {
+	var draft anomalyRuleDraft
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		return "", nil, []string{"异常规则 payload 解析失败：" + err.Error()}
+	}
+	resolved, issues := buildAndValidateAnomalyDraft(draft)
+	if len(issues) > 0 {
+		return "", nil, issues
+	}
+	r := resolved.Rule
+	out := anomalyCatalogRule{
+		Name:     r.Name,
+		Category: string(r.Category),
+		Form:     string(r.Form),
+		Title:    r.Title,
+		Family:   r.Family,
+		Signal: anomalyCatalogSignal{
+			Expr: r.Signal.Expr,
+			By:   r.Signal.By,
+			Unit: r.Signal.Unit,
+		},
+		Enabled:     r.Enabled,
+		Mode:        r.Mode,
+		Severity:    r.Severity,
+		Weekly:      r.Weekly,
+		Summary:     r.Summary,
+		Description: r.Description,
+	}
+	if r.Source != nil {
+		out.Source = &anomalyCatalogSource{Kind: r.Source.Kind, Name: r.Source.Name}
+	}
+	if r.Volume != nil {
+		out.Volume = &anomalyCatalogVolume{Expr: r.Volume.Expr, Min: r.Volume.Min}
+	}
+	if r.Detect != nil {
+		d := &anomalyCatalogDetect{
+			Ratio:       r.Detect.Ratio,
+			AbsoluteMin: r.Detect.AbsoluteMin,
+		}
+		if r.Detect.For != 0 {
+			d.For = r.Detect.For.String()
+		}
+		if r.Detect.NewNormalAfter != 0 {
+			d.NewNormalAfter = r.Detect.NewNormalAfter.String()
+		}
+		if d.For != "" || d.Ratio != 0 || d.AbsoluteMin != nil || d.NewNormalAfter != "" {
+			out.Detect = d
+		}
+	}
+	if r.Growth != nil {
+		g := &anomalyCatalogGrowth{
+			MinRiseRatio: r.Growth.MinRiseRatio,
+		}
+		if r.Growth.Window != 0 {
+			g.Window = r.Growth.Window.String()
+		}
+		if r.Growth.StartWindow != 0 {
+			g.StartWindow = r.Growth.StartWindow.String()
+		}
+		if r.Growth.DayWindow != 0 {
+			g.DayWindow = r.Growth.DayWindow.String()
+		}
+		if r.Growth.MaxGap != 0 {
+			g.MaxGap = r.Growth.MaxGap.String()
+		}
+		if r.Growth.CheckpointLookback != 0 {
+			g.CheckpointLookback = r.Growth.CheckpointLookback.String()
+		}
+		if g.Window != "" || g.StartWindow != "" || g.MinRiseRatio != 0 || g.DayWindow != "" || g.MaxGap != "" || g.CheckpointLookback != "" {
+			out.Growth = g
+		}
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", nil, []string{"异常规则 payload 序列化失败：" + err.Error()}
+	}
+	return r.Name, encoded, nil
 }
 
 func simulateAnomalyWindows(series []promSeries, resolved anomaly.Resolved, step time.Duration) []BacktestFiringWindow {

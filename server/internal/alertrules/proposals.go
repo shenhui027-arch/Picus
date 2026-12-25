@@ -285,8 +285,8 @@ func (s *Service) approveProposalHandler(w http.ResponseWriter, r *http.Request,
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	if p.Domain == ProposalDomainRedaction && !user.Can("admin") {
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "auth.forbidden", "审批脱敏规则提案需要管理员权限")
+	if code, msg := authorizeProposalReview(p.Domain, user); code != "" {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, code, msg)
 		return
 	}
 	if p.Status != ProposalStatusPending {
@@ -387,8 +387,8 @@ func (s *Service) rejectProposalHandler(w http.ResponseWriter, r *http.Request, 
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	if p.Domain == ProposalDomainRedaction && !user.Can("admin") {
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "auth.forbidden", "审批脱敏规则提案需要管理员权限")
+	if code, msg := authorizeProposalReview(p.Domain, user); code != "" {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, code, msg)
 		return
 	}
 	if p.Status != ProposalStatusPending {
@@ -449,14 +449,119 @@ func (s *Service) applyApprovedProposal(ctx context.Context, p ConfigProposal, u
 	return s.catalog.ApplyEntry(ctx, dir, key, value, user.Username, auditNote)
 }
 
+func proposalRequiresAdmin(domain string) bool {
+	switch domain {
+	case ProposalDomainAlertRule, ProposalDomainAnomalyRule, ProposalDomainRedaction:
+		return true
+	default:
+		return false
+	}
+}
+
+func authorizeProposalReview(domain string, user auth.User) (code, message string) {
+	if proposalRequiresAdmin(domain) && !user.Can("admin") {
+		return "alertrules.forbidden", proposalAdminForbiddenMessage(domain)
+	}
+	if !user.Can("operator") {
+		return "alertrules.forbidden", "审批或拒绝配置提案需要运维或管理员权限"
+	}
+	return "", ""
+}
+
+func proposalAdminForbiddenMessage(domain string) string {
+	switch domain {
+	case ProposalDomainAlertRule:
+		return "审批或拒绝告警规则提案需要管理员权限"
+	case ProposalDomainAnomalyRule:
+		return "审批或拒绝异常检测规则提案需要管理员权限"
+	case ProposalDomainRedaction:
+		return "审批或拒绝脱敏规则提案需要管理员权限"
+	default:
+		return "操作该配置提案需要管理员权限"
+	}
+}
+
+type alertRuleCatalogPayload struct {
+	Name        string            `json:"name"`
+	Expr        string            `json:"expr"`
+	For         string            `json:"for,omitempty"`
+	Severity    string            `json:"severity"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Summary     string            `json:"summary,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Enabled     bool              `json:"enabled"`
+}
+
+func normalizeAlertRulePayload(raw json.RawMessage) (string, json.RawMessage, []string) {
+	var draft customRuleDraft
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		return "", nil, []string{"告警规则 payload 解析失败：" + err.Error()}
+	}
+	if draft.Severity == "" {
+		draft.Severity = "warning"
+	}
+	summary := draft.Summary
+	if summary == "" && draft.Annotations != nil {
+		summary = draft.Annotations["summary"]
+	}
+	description := draft.Description
+	if description == "" && draft.Annotations != nil {
+		description = draft.Annotations["description"]
+	}
+	spec, problem := validate(Input{
+		Name:        strings.TrimSpace(draft.Name),
+		Expr:        strings.TrimSpace(draft.Expr),
+		For:         strings.TrimSpace(draft.For),
+		Severity:    strings.TrimSpace(draft.Severity),
+		Labels:      draft.Labels,
+		Summary:     summary,
+		Description: description,
+		Enabled:     draft.Enabled,
+	})
+	if problem != nil {
+		return "", nil, []string{problem.Message}
+	}
+	out := alertRuleCatalogPayload{
+		Name:        spec.Name,
+		Expr:        spec.Expr,
+		For:         spec.For,
+		Severity:    spec.Severity,
+		Summary:     spec.Summary,
+		Description: spec.Description,
+		Enabled:     spec.Enabled,
+	}
+	if len(spec.Labels) > 0 {
+		out.Labels = spec.Labels
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", nil, []string{"告警规则 payload 序列化失败：" + err.Error()}
+	}
+	return spec.Name, encoded, nil
+}
+
 func catalogTargetForProposal(p ConfigProposal) (dir, key string, value json.RawMessage, err error) {
 	key = p.EntryKey
 	value = p.Payload
 	switch p.Domain {
 	case ProposalDomainAlertRule:
-		return Dir, key, value, nil
+		normKey, normVal, issues := normalizeAlertRulePayload(p.Payload)
+		if len(issues) > 0 {
+			return "", "", nil, fmt.Errorf("告警规则提案标准化失败：%s", strings.Join(issues, "；"))
+		}
+		if key == "" {
+			key = normKey
+		}
+		return Dir, key, normVal, nil
 	case ProposalDomainAnomalyRule:
-		return anomaly.RulesDir, key, value, nil
+		normKey, normVal, issues := normalizeAnomalyRulePayload(p.Payload)
+		if len(issues) > 0 {
+			return "", "", nil, fmt.Errorf("异常检测规则提案标准化失败：%s", strings.Join(issues, "；"))
+		}
+		if key == "" {
+			key = normKey
+		}
+		return anomaly.RulesDir, key, normVal, nil
 	case ProposalDomainRedaction:
 		return "redaction", key, value, nil
 	case ProposalDomainAlertPolicy:
@@ -492,54 +597,27 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 	res := proposalValidationResult{Valid: true, Issues: []string{}}
 	switch domain {
 	case ProposalDomainAlertRule:
-		var draft customRuleDraft
-		if err := json.Unmarshal(payload, &draft); err != nil {
-			res.Valid = false
-			res.Issues = append(res.Issues, "告警规则 payload 解析失败："+err.Error())
-			return entryKey, res
-		}
-		if draft.Severity == "" {
-			draft.Severity = "warning"
-		}
-		summary := draft.Summary
-		if summary == "" && draft.Annotations != nil {
-			summary = draft.Annotations["summary"]
-		}
-		description := draft.Description
-		if description == "" && draft.Annotations != nil {
-			description = draft.Annotations["description"]
-		}
-		spec, problem := validate(Input{
-			Name: strings.TrimSpace(draft.Name), Expr: strings.TrimSpace(draft.Expr),
-			For: strings.TrimSpace(draft.For), Severity: strings.TrimSpace(draft.Severity),
-			Labels: draft.Labels, Summary: summary, Description: description,
-		})
-		if problem != nil {
-			res.Valid = false
-			res.Issues = append(res.Issues, problem.Message)
-			return entryKey, res
-		}
-		if entryKey == "" {
-			entryKey = spec.Name
-		}
-		res.EntryKey = entryKey
-		return entryKey, res
-
-	case ProposalDomainAnomalyRule:
-		var draft anomalyRuleDraft
-		if err := json.Unmarshal(payload, &draft); err != nil {
-			res.Valid = false
-			res.Issues = append(res.Issues, "异常规则 payload 解析失败："+err.Error())
-			return entryKey, res
-		}
-		resolved, issues := buildAndValidateAnomalyDraft(draft)
+		normKey, _, issues := normalizeAlertRulePayload(payload)
 		if len(issues) > 0 {
 			res.Valid = false
 			res.Issues = issues
 			return entryKey, res
 		}
 		if entryKey == "" {
-			entryKey = resolved.Rule.Name
+			entryKey = normKey
+		}
+		res.EntryKey = entryKey
+		return entryKey, res
+
+	case ProposalDomainAnomalyRule:
+		normKey, _, issues := normalizeAnomalyRulePayload(payload)
+		if len(issues) > 0 {
+			res.Valid = false
+			res.Issues = issues
+			return entryKey, res
+		}
+		if entryKey == "" {
+			entryKey = normKey
 		}
 		res.EntryKey = entryKey
 		return entryKey, res

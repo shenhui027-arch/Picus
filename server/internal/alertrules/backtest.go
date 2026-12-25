@@ -62,6 +62,7 @@ type customRuleDraft struct {
 	Summary     string            `json:"summary,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Group       string            `json:"group,omitempty"`
+	Enabled     *bool             `json:"enabled,omitempty"`
 }
 
 func (s *Service) backtestHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {

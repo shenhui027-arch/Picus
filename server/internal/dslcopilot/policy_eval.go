@@ -204,6 +204,7 @@ func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, 
 	}
 
 	var compiled amlabels.Matchers
+	seenLabels := make(map[string]struct{}, len(cand.Matchers))
 	hasPositive := false
 	for i, spec := range cand.Matchers {
 		m, positive, warn, errMsg := compileSilenceMatcher(i, spec)
@@ -211,6 +212,11 @@ func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, 
 			issues = append(issues, errMsg)
 			continue
 		}
+		if _, duplicate := seenLabels[m.Name]; duplicate {
+			issues = append(issues, fmt.Sprintf("matchers[%d]：标签 %q 重复，Picus 静默规则不支持重复标签名", i, m.Name))
+			continue
+		}
+		seenLabels[m.Name] = struct{}{}
 		if warn != "" {
 			warnings = append(warnings, warn)
 		}
@@ -220,7 +226,7 @@ func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, 
 		compiled = append(compiled, m)
 	}
 	if len(cand.Matchers) > 0 && !hasPositive {
-		issues = append(issues, "至少需要一个正向匹配条件（= 或 =~），避免匹配所有告警")
+		issues = append(issues, "至少需要一个正向匹配条件（=），避免匹配所有告警")
 	}
 	return compiled, issues, warnings
 }
@@ -234,50 +240,36 @@ func compileSilenceMatcher(idx int, spec SilenceMatcherSpec) (*amlabels.Matcher,
 		return nil, false, "", fmt.Sprintf("matchers[%d]：标签名 %q 不合法", idx, label)
 	}
 	op := strings.TrimSpace(spec.Op)
+	if spec.IsRegex != nil && *spec.IsRegex {
+		return nil, false, "", fmt.Sprintf("matchers[%d]：Picus 静默规则仅支持精确匹配（= 或 !=），不支持正则匹配（is_regex: true）", idx)
+	}
 	var kind amlabels.MatchType
 	switch op {
 	case "=":
 		kind = amlabels.MatchEqual
 	case "!=":
 		kind = amlabels.MatchNotEqual
-	case "=~":
-		kind = amlabels.MatchRegexp
-	case "!~":
-		kind = amlabels.MatchNotRegexp
+	case "=~", "!~":
+		return nil, false, "", fmt.Sprintf("matchers[%d]：Picus 静默规则仅支持精确匹配（= 或 !=），不支持正则操作符 %q", idx, op)
 	case "":
 		isEq := spec.IsEqual == nil || *spec.IsEqual
-		isRe := spec.IsRegex != nil && *spec.IsRegex
-		switch {
-		case isEq && !isRe:
+		if isEq {
 			kind = amlabels.MatchEqual
-		case !isEq && !isRe:
+		} else {
 			kind = amlabels.MatchNotEqual
-		case isEq && isRe:
-			kind = amlabels.MatchRegexp
-		default:
-			kind = amlabels.MatchNotRegexp
 		}
 	default:
-		return nil, false, "", fmt.Sprintf("matchers[%d]：操作符 %q 无效", idx, op)
+		return nil, false, "", fmt.Sprintf("matchers[%d]：操作符 %q 无效（静默规则仅支持 = 或 !=）", idx, op)
 	}
-	var warn string
-	if kind == amlabels.MatchRegexp || kind == amlabels.MatchNotRegexp {
-		re, err := regexp.Compile(spec.Value)
-		if err != nil {
-			return nil, false, "", fmt.Sprintf("matchers[%d]：正则表达式 %q 无效：%v", idx, spec.Value, err)
-		}
-		if kind == amlabels.MatchRegexp && re.MatchString("") && (spec.Value == ".*" || spec.Value == ".+") {
-			warn = fmt.Sprintf("警告：静默条件 %s=~%q 过于宽泛，可能匹配全部告警", label, spec.Value)
-		}
-	} else if spec.Value == "" {
+	if spec.Value == "" {
 		return nil, false, "", fmt.Sprintf("matchers[%d]：标签值不能为空", idx)
 	}
 	m, err := amlabels.NewMatcher(kind, label, spec.Value)
 	if err != nil {
 		return nil, false, "", fmt.Sprintf("matchers[%d]：%v", idx, err)
 	}
-	positive := kind == amlabels.MatchEqual || kind == amlabels.MatchRegexp
-	return m, positive, warn, ""
+	positive := kind == amlabels.MatchEqual
+	return m, positive, "", ""
 }
 
 func compileCandidateInterval(raw json.RawMessage, base *alertpolicy.Intervals) (*alertpolicy.Intervals, string, []string) {
