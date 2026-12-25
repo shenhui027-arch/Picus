@@ -979,5 +979,60 @@
       "kernel_below_5_17": "内核低于 5.17",
       "not_reported": "Edge 尚未上报内核与进程信息"
     }
+  },
+  "translator": {
+    "badge": "AI 查询助手",
+    "nlToQuery": "自然语言 → 查询",
+    "nlToQueryShort": "自然语言 → {{dialect}}",
+    "explainQuery": "解释当前查询",
+    "explainDisabledHint": "当前没有可解释的查询语句",
+    "placeholder": {
+      "promql": "用自然语言描述想查的指标，按 Enter 生成 PromQL…",
+      "logql": "用自然语言描述想查的日志，按 Enter 生成 LogQL…",
+      "traceql": "用自然语言描述想查的调用链，按 Enter 生成 TraceQL…"
+    },
+    "examplesLabel": "快速示例",
+    "examples": {
+      "promql": {
+        "e1": "最近 5 分钟各服务 5xx 错误请求速率",
+        "e2": "CPU 使用率最高的 Top 5 主机",
+        "e3": "checkout 服务 P99 请求延迟"
+      },
+      "logql": {
+        "e1": "checkout 服务最近包含 timeout 的错误日志",
+        "e2": "按服务统计近 15 分钟 ERROR 级别日志量",
+        "e3": "过滤支付服务 JSON 日志中状态码 >= 500 的记录"
+      },
+      "traceql": {
+        "e1": "checkout 服务耗时超过 500ms 的出错调用链",
+        "e2": "HTTP 状态码为 500 的服务端跨度",
+        "e3": "订单服务调用数据库的慢请求"
+      }
+    },
+    "generate": "生成查询",
+    "generating": "正在生成…",
+    "explaining": "正在分析…",
+    "applyAndRun": "填入并查询",
+    "applyAnyway": "填入编辑器",
+    "copyQuery": "复制查询语句",
+    "validSyntax": "语法有效",
+    "invalidSyntax": "语法异常",
+    "riskCount_one": "{{count}} 项风险",
+    "riskCount_other": "{{count}} 项风险",
+    "modeNlToQuery": "自然语言生成",
+    "modeQueryToNl": "查询解释与诊断",
+    "explanationTitle": "语义说明",
+    "metricsUsedTitle": "涉及指标",
+    "clausesTitle": "分步子句拆解",
+    "clausesCount": "{{count}} 步",
+    "riskWarningsTitle": "基数与性能风险提示",
+    "optimizationTipsTitle": "优化建议",
+    "collapse": "收起结果",
+    "expand": "展开结果",
+    "close": "关闭助手面板",
+    "retry": "重试",
+    "noModelHint": "未配置可用的默认大模型，无法将自然语言生成为查询语句（请先在「设置 → 模型」配置）；「解释当前查询」仍可通过离线语法分析使用。",
+    "requestFailed": "查询翻译请求失败，请稍后重试（不影响手动编辑和运行查询）",
+    "applied": "已填入并执行查询"
   }
 }

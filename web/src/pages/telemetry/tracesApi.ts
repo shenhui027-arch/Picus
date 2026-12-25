@@ -25,6 +25,8 @@ interface TraceSearchResult {
 }
 
 export interface TraceSearchFilter {
+  /** Raw TraceQL query (mutually exclusive with extended structured filters). */
+  query?: string;
   service?: string;
   endpoint?: string;
   root_name?: string;
@@ -122,23 +124,32 @@ export function fetchTraceServices(range: TimeRange) {
 }
 
 export function searchTraces(range: TimeRange, filter: TraceSearchFilter, page: { cursor?: string; limit?: number } = {}) {
-  const qs = queryString(range, {
-    service: filter.service,
-    endpoint: filter.endpoint,
-    root_name: filter.root_name,
-    instance: filter.instance,
-    namespace: filter.namespace,
-    environment: filter.environment,
-    status: filter.status,
-    min_duration_ms: filter.minDurationMs,
-    max_duration_ms: filter.maxDurationMs,
-    duration_scope: filter.durationScope && filter.durationScope !== 'trace' ? filter.durationScope : undefined,
-    limit: page.limit ?? traceSearchLimit,
-    cursor: page.cursor || undefined,
-  });
+  const rawQuery = filter.query?.trim();
+  const qs = rawQuery
+    ? queryString(range, {
+      q: rawQuery,
+      limit: page.limit ?? traceSearchLimit,
+      cursor: page.cursor || undefined,
+    })
+    : queryString(range, {
+      service: filter.service,
+      endpoint: filter.endpoint,
+      root_name: filter.root_name,
+      instance: filter.instance,
+      namespace: filter.namespace,
+      environment: filter.environment,
+      status: filter.status,
+      min_duration_ms: filter.minDurationMs,
+      max_duration_ms: filter.maxDurationMs,
+      duration_scope: filter.durationScope && filter.durationScope !== 'trace' ? filter.durationScope : undefined,
+      limit: page.limit ?? traceSearchLimit,
+      cursor: page.cursor || undefined,
+    });
   const params = new URLSearchParams(qs);
-  for (const tag of filter.tags ?? []) {
-    if (tag.trim()) params.append('tag', tag.trim());
+  if (!rawQuery) {
+    for (const tag of filter.tags ?? []) {
+      if (tag.trim()) params.append('tag', tag.trim());
+    }
   }
   return api<TraceSearchResult>(`/telemetry/traces/search?${params}`);
 }
