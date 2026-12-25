@@ -22,7 +22,7 @@ func (s *Service) reviseTakeaway(w http.ResponseWriter, r *http.Request, user au
 		Text    string `json:"text"`
 	}
 	if httpapi.ReadJSON(w, r, &edit) {
-		s.editReport(w, r, user, edit.Version, []BlockEdit{{Key: edit.Key, Takeaway: &edit.Text}}, false)
+		s.editReport(w, r, user, edit.Version, []BlockEdit{{Key: edit.Key, Takeaway: &edit.Text}}, nil, false)
 	}
 }
 
@@ -31,9 +31,10 @@ func (s *Service) reviseBlocks(preview bool) func(http.ResponseWriter, *http.Req
 		var batch struct {
 			Version int64       `json:"version"`
 			Edits   []BlockEdit `json:"edits"`
+			Order   []string    `json:"order,omitempty"`
 		}
 		if httpapi.ReadJSON(w, r, &batch) {
-			s.editReport(w, r, user, batch.Version, batch.Edits, preview)
+			s.editReport(w, r, user, batch.Version, batch.Edits, batch.Order, preview)
 		}
 	}
 }
@@ -41,9 +42,10 @@ func (s *Service) reviseBlocks(preview bool) func(http.ResponseWriter, *http.Req
 // A preview only projects the caller's authorized detail. A commit always
 // re-reads the locked, immutable publication and re-applies the same edits.
 // A stale UI, a removed permission or an intervening confirmation cannot win.
-func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.User, version int64, edits []BlockEdit, preview bool) {
+func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.User, version int64, edits []BlockEdit, order []string, preview bool) {
 	id, valid := positiveID(r.PathValue("id"))
-	if !valid || version <= 0 || version >= (1<<31)-1 || len(edits) == 0 || len(edits) > pageBlockLimit {
+	if !valid || version <= 0 || version >= (1<<31)-1 || (len(edits) == 0 && len(order) == 0) ||
+		len(edits) > MaxCustomTemplateBlocks || len(order) > MaxCustomTemplateBlocks {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_revision", "请检查报告版本和选中的区块")
 		return
 	}
@@ -70,7 +72,7 @@ func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.U
 		if preview {
 			candidate := current
 			candidate.Version++
-			if err := ApplyBlockEdits(&candidate.Snapshot, edits, current.Language); err != nil {
+			if err := ApplyBlockEditsWithOrder(&candidate.Snapshot, edits, order, current.Language); err != nil {
 				return err
 			}
 			diff = compareVersions(current, candidate)
@@ -80,7 +82,7 @@ func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.U
 		if err != nil {
 			return err
 		}
-		if err := ApplyBlockEdits(&in.Snapshot, edits, current.Language); err != nil {
+		if err := ApplyBlockEditsWithOrder(&in.Snapshot, edits, order, current.Language); err != nil {
 			return err
 		}
 		in.Actor, in.CreatedBy = user.Username, &user.ID
@@ -95,7 +97,11 @@ func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.U
 		for i, edit := range edits {
 			keys[i] = edit.Key
 		}
-		return auth.AuditDetailIn(ctx, tx, user.Username, "pages.revision", pageTarget(id), map[string]any{"base_version": version, "block_keys": keys, "version": version + 1})
+		auditDetail := map[string]any{"base_version": version, "block_keys": keys, "version": version + 1}
+		if len(order) > 0 {
+			auditDetail["reordered"] = true
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "pages.revision", pageTarget(id), auditDetail)
 	})
 	switch {
 	case errors.Is(err, errRevisionConflict):

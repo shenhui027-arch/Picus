@@ -93,6 +93,12 @@ func (p *exportProjection) block(kind string, src map[string]any) any {
 		return p.chart(src)
 	case "table":
 		return p.table(src)
+	case "visual_canvas":
+		return p.projectVisualCanvas(src, false)
+	case "compare_card":
+		return p.projectCompareCard(src, false)
+	case "what_if":
+		return p.projectWhatIf(src, false)
 	default:
 		return nil
 	}

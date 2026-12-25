@@ -26,6 +26,9 @@ type BlockEdit struct {
 	Window   *EditWindow   `json:"window,omitempty"`
 	Sort     *EditSort     `json:"sort,omitempty"`
 	Before   *string       `json:"before,omitempty"`
+	After    *string       `json:"after,omitempty"`
+	Hidden   *bool         `json:"hidden,omitempty"`
+	Section  *string       `json:"section,omitempty"`
 }
 
 type seriesIndices []int
@@ -63,7 +66,17 @@ var errInvalidEdit = errors.New("invalid report edit")
 // ApplyBlockEdits is shared by dry run and commit. Every mutation is
 // copy-on-write, including nested arrays, so a rejected batch changes nothing.
 func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) error {
-	if len(edits) == 0 || len(edits) > pageBlockLimit {
+	return ApplyBlockEditsWithOrder(snapshot, edits, nil, language)
+}
+
+// ApplyBlockEditsWithOrder applies atomic copy-on-write block edits and optional
+// drag-and-drop full-order rearrangement in one revision commit.
+func ApplyBlockEditsWithOrder(snapshot *Snapshot, edits []BlockEdit, order []string, language string) error {
+	maxEdits := max(pageBlockLimit, len(snapshot.Blocks))
+	if maxEdits > MaxCustomTemplateBlocks {
+		maxEdits = MaxCustomTemplateBlocks
+	}
+	if (len(edits) == 0 && len(order) == 0) || len(edits) > maxEdits {
 		return errInvalidEdit
 	}
 	blocks := slices.Clone(snapshot.Blocks)
@@ -71,6 +84,12 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) err
 	seen := map[string]bool{}
 	for _, edit := range edits {
 		if seen[edit.Key] || strings.TrimSpace(edit.Key) == "" {
+			return errInvalidEdit
+		}
+		if edit.Before != nil && edit.After != nil {
+			return errInvalidEdit
+		}
+		if len(order) > 0 && (edit.Before != nil || edit.After != nil) {
 			return errInvalidEdit
 		}
 		seen[edit.Key] = true
@@ -85,7 +104,8 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) err
 		if err := edit.apply(&blocks[i], language); err != nil {
 			return err
 		}
-		if edit.Before != nil {
+		switch {
+		case edit.Before != nil:
 			j := slices.IndexFunc(blocks, func(b ResolvedBlock) bool { return b.Key == *edit.Before })
 			if j < 0 || i == j {
 				return errInvalidEdit
@@ -95,9 +115,26 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) err
 			}
 			b := blocks[i]
 			blocks = slices.Insert(slices.Delete(blocks, i, i+1), j, b)
-		} else if reflect.DeepEqual(original, blocks[i]) {
+		case edit.After != nil:
+			j := slices.IndexFunc(blocks, func(b ResolvedBlock) bool { return b.Key == *edit.After })
+			if j < 0 || i == j {
+				return errInvalidEdit
+			}
+			if i < j {
+				j--
+			}
+			b := blocks[i]
+			blocks = slices.Insert(slices.Delete(blocks, i, i+1), j+1, b)
+		case len(order) == 0 && reflect.DeepEqual(original, blocks[i]):
 			return errRevisionConflict
 		}
+	}
+	if len(order) > 0 {
+		reordered, err := reorderBlocks(blocks, order)
+		if err != nil {
+			return err
+		}
+		blocks = reordered
 	}
 	if reflect.DeepEqual(blocks, snapshot.Blocks) {
 		return errRevisionConflict
@@ -106,8 +143,36 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) err
 	return nil
 }
 
+func reorderBlocks(blocks []ResolvedBlock, order []string) ([]ResolvedBlock, error) {
+	if len(order) != len(blocks) {
+		return nil, errInvalidEdit
+	}
+	byKey := make(map[string]ResolvedBlock, len(blocks))
+	for _, b := range blocks {
+		if b.State == "hidden" {
+			return nil, errForbidden
+		}
+		byKey[b.Key] = b
+	}
+	reordered := make([]ResolvedBlock, 0, len(order))
+	seen := make(map[string]bool, len(order))
+	for _, key := range order {
+		if strings.TrimSpace(key) == "" || seen[key] {
+			return nil, errInvalidEdit
+		}
+		b, ok := byKey[key]
+		if !ok {
+			return nil, errNotFound
+		}
+		seen[key] = true
+		reordered = append(reordered, b)
+	}
+	return reordered, nil
+}
+
 func (e BlockEdit) apply(b *ResolvedBlock, language string) error {
-	if e.Takeaway == nil && e.Title == nil && e.Kind == nil && e.Width == nil && e.Sort == nil && e.Series == nil && e.Window == nil && e.Before == nil {
+	if e.Takeaway == nil && e.Title == nil && e.Kind == nil && e.Width == nil && e.Sort == nil &&
+		e.Series == nil && e.Window == nil && e.Before == nil && e.After == nil && e.Hidden == nil && e.Section == nil {
 		return errInvalidEdit
 	}
 	replace := func(at string, value *string, limit int, dst *string) error {
@@ -138,6 +203,21 @@ func (e BlockEdit) apply(b *ResolvedBlock, language string) error {
 			return errInvalidEdit
 		}
 		b.Width = *e.Width
+	}
+	if e.Hidden != nil {
+		b.Hidden = *e.Hidden
+	}
+	if e.Section != nil {
+		sec := strings.TrimSpace(*e.Section)
+		if sec == "" {
+			b.Section = ""
+		} else {
+			masked, hits := redact.String(sec)
+			if hits != 0 || !validStudioString(masked, 64, false) || strings.ContainsAny(masked, "{}[]") {
+				return errInvalidEdit
+			}
+			b.Section = masked
+		}
 	}
 	if e.Sort == nil && e.Kind == nil && e.Series == nil && e.Window == nil {
 		return nil

@@ -36,14 +36,17 @@ type Source struct {
 	Forbidden         bool                       `json:"-"`
 	Expired           bool                       `json:"-"`
 	figure            *frozenTableFigure
+	nativeFigure      *frozenNativeFigure
 }
 
 type Snapshot struct {
-	Timezone string          `json:"timezone,omitempty"`
-	Header   ResolvedHeader  `json:"header"`
-	Blocks   []ResolvedBlock `json:"blocks"`
-	Sources  []Source        `json:"sources"`
-	Warnings []Issue         `json:"warnings,omitempty"`
+	Timezone     string          `json:"timezone,omitempty"`
+	Theme        string          `json:"theme,omitempty"`
+	LayoutPreset string          `json:"layout_preset,omitempty"`
+	Header       ResolvedHeader  `json:"header"`
+	Blocks       []ResolvedBlock `json:"blocks"`
+	Sources      []Source        `json:"sources"`
+	Warnings     []Issue         `json:"warnings,omitempty"`
 }
 
 func snapshotTimestamp(raw string) string {
@@ -106,6 +109,8 @@ type ResolvedBlock struct {
 	Width          string            `json:"width"`
 	Fold           bool              `json:"fold,omitempty"`
 	Cover          bool              `json:"cover,omitempty"`
+	Hidden         bool              `json:"hidden,omitempty"`
+	Section        string            `json:"section,omitempty"`
 	Refs           []string          `json:"refs,omitempty"`
 	Data           any               `json:"data,omitempty"`
 	State          string            `json:"state"`
@@ -288,7 +293,7 @@ func ResolveValidated(checked Document, sources map[string]Source, drafts ...Dra
 	if len(drafts) > 0 {
 		draft = drafts[0]
 	}
-	out := Snapshot{Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
+	out := Snapshot{Theme: checked.Theme, LayoutPreset: checked.LayoutPreset, Blocks: make([]ResolvedBlock, 0, len(checked.Blocks)), Sources: []Source{}}
 	allRefs := map[string]bool{}
 	keys := make(map[string]bool, len(checked.Blocks))
 	for _, b := range checked.Blocks {
