@@ -4,9 +4,11 @@ import type { Catalog, Definition, StepOf } from './api';
 import { createHistory, pushHistory, redoHistory, undoHistory } from './history';
 import { autoLayoutGraph } from './layout';
 import {
+  connectNewStepFromHandle,
   contentOf,
   duplicateSelection,
   emptyDefinition,
+  inputName,
   localIssues,
   NODE_W,
   normalized,
@@ -217,5 +219,74 @@ describe('v0.1.6 model helpers & validation', () => {
     if (promNode?.type === 'step' && promNode.data.step.type === 'query') {
       expect(promNode.data.step.config.args.instant).toBe(false);
     }
+  });
+
+  it('connectNewStepFromHandle creates a selected step at drop coordinates, preserves condition branches, and works with undo history', () => {
+    const def: Definition = {
+      trigger: { type: 'manual', position: { x: 0, y: 0 } },
+      steps: [
+        { id: 'cond_1', name: 'Check', type: 'condition', position: { x: 240, y: 0 }, config: { left: '1', op: 'eq', right: '1' } },
+      ],
+      edges: [{ from: TRIGGER, to: 'cond_1' }],
+    };
+    const flow = toFlow(def);
+    let h = createHistory(flow);
+
+    // Drag from condition false handle onto empty canvas
+    const falseDrop = connectNewStepFromHandle(
+      h.present.nodes,
+      h.present.edges,
+      'cond_1',
+      'false',
+      'notify',
+      'Notify',
+      { x: 540.4, y: 180.6 },
+    );
+    expect(falseDrop).not.toBeNull();
+    expect(falseDrop!.createdId).toBe('notify_1');
+    const createdFalse = falseDrop!.nodes.find(n => n.id === 'notify_1')!;
+    expect(createdFalse.position).toEqual({ x: 540, y: 181 });
+    expect(createdFalse.selected).toBe(true);
+    expect(
+      falseDrop!.edges.some(e => e.source === 'cond_1' && e.target === 'notify_1' && e.data?.branch === 'false'),
+    ).toBe(true);
+
+    h = pushHistory(h, { nodes: falseDrop!.nodes, edges: falseDrop!.edges });
+
+    // Drag from condition true handle onto empty canvas
+    const trueDrop = connectNewStepFromHandle(
+      h.present.nodes,
+      h.present.edges,
+      'cond_1',
+      'true',
+      'query',
+      'Query',
+      { x: 540, y: -40 },
+    );
+    expect(trueDrop).not.toBeNull();
+    expect(
+      trueDrop!.edges.some(e => e.source === 'cond_1' && e.target === trueDrop!.createdId && e.data?.branch === 'true'),
+    ).toBe(true);
+    // Previously selected node is deselected; only the newly created node is selected.
+    expect(trueDrop!.nodes.filter(n => n.selected).map(n => n.id)).toEqual([trueDrop!.createdId]);
+
+    h = pushHistory(h, { nodes: trueDrop!.nodes, edges: trueDrop!.edges });
+    h = undoHistory(h);
+    expect(h.present.nodes.some(n => n.id === trueDrop!.createdId)).toBe(false);
+    expect(h.present.nodes.some(n => n.id === 'notify_1')).toBe(true);
+  });
+
+  it('accepts hyphens in manual trigger input names matching backend validation', () => {
+    expect(inputName.test('service-name')).toBe(true);
+    expect(inputName.test('env_prod-01')).toBe(true);
+    expect(inputName.test('bad name')).toBe(false);
+    expect(inputName.test('bad.name')).toBe(false);
+
+    const def: Definition = {
+      trigger: { type: 'manual', inputs: ['service-name', 'target_env-1'], position: { x: 0, y: 0 } },
+      steps: [{ id: 'w1', name: 'Wait', type: 'wait', position: { x: 200, y: 0 }, config: { seconds: 10 } }],
+      edges: [{ from: TRIGGER, to: 'w1' }],
+    };
+    expect(localIssues(def, undefined)).toEqual([]);
   });
 });

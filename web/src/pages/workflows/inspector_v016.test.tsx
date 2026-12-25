@@ -11,11 +11,13 @@ import type { Definition, Step, StepOf, Trigger } from './api';
 import { CopilotDialog } from './CopilotDialog';
 import { useRefGroups, type CachedStepTest, type RefGroup } from './fields';
 import { Inspector } from './Inspector';
-import { PageForm } from './PageStepForm';
+import { PageForm, TemplateSelect } from './PageStepForm';
+import { useWorkflowReportTemplates } from './parts';
 import { ScheduleTriggerForm } from './ScheduleTriggerForm';
 import { StepReliabilitySection } from './StepReliabilitySection';
 import { isTestableStep } from './TestStepDrawer';
-import type { StepNode } from './model';
+import { localIssues, TRIGGER, type StepNode } from './model';
+import type { CustomTemplate, PageTemplate, PersonalTemplate } from '../reports/types';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 vi.mock('../../ui', async importOriginal => {
@@ -24,6 +26,13 @@ vi.mock('../../ui', async importOriginal => {
     ...ui,
     Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => (open ? <div>{children}</div> : null),
     DialogContent: ({ title, children }: { title: ReactNode; children: ReactNode }) => <section><h2>{title}</h2>{children}</section>,
+    Select: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    SelectTrigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
+    SelectContent: ({ children }: { children: ReactNode }) => <div data-select-content>{children}</div>,
+    SelectGroup: ({ children }: { children: ReactNode }) => <div data-select-group>{children}</div>,
+    SelectLabel: ({ children }: { children: ReactNode }) => <div data-select-label>{children}</div>,
+    SelectItem: ({ value, children }: { value: string; children: ReactNode }) => <div data-select-item={value}>{children}</div>,
   };
 });
 
@@ -194,6 +203,7 @@ describe('v0.1.6 Inspector, Cron, Reliability, Live Schema & Copilot UI', () => 
       }],
     });
     client.setQueryData(['pages', 'personal-templates', 'all'], { items: [] });
+    client.setQueryData(['pages', 'custom-templates', {}], { items: [], total: 0 });
 
     const pageStep: StepOf<'page'> = {
       id: 'page_1',
@@ -221,5 +231,184 @@ describe('v0.1.6 Inspector, Cron, Reliability, Live Schema & Copilot UI', () => 
       </I18nextProvider>,
     );
     expect(html).toContain(en.page.scaffoldQueries);
+  });
+
+  it('registers custom:<id> templates first, deduplicates legacy personal:<id>, and supports binding/validation/scaffold', async () => {
+    const i18n = createInstance();
+    await i18n.init({ lng: 'en', resources: { en: { workflows: en, reports: { templates: { anyReadSource: 'Any read source' } } } } });
+    const client = new QueryClient();
+    client.setQueryData(['me'], { role: 'admin', timezone: 'UTC' });
+
+    const preset: PageTemplate = {
+      key: 'service-health',
+      version: 1,
+      title: 'Service Health',
+      entrypoints: ['assistant', 'manual_workflow'],
+      skills: [],
+      blocks: [{ key: 'summary', type: 'callout', title: 'Summary', width: 'full', slots: null }],
+      cover: ['summary'],
+      example: true,
+      slots: [{ key: 'metrics', label: 'Metrics', required: true, sources: [{ kind: 'query_promql', pick: 'series' }] }],
+    };
+    const customStudio: CustomTemplate = {
+      id: 42,
+      key: 'custom:42',
+      name: 'Studio Ops Brief',
+      description: 'Custom layout spec brief',
+      category: 'operations',
+      scope: 'platform',
+      theme: 'auto',
+      template_key: '',
+      template_version: 1,
+      layout_spec: {
+        blocks: [{ key: 'kpi', type: 'stats', title: 'KPI', width: 'full', slots: ['alerts'] }],
+        cover: ['kpi'],
+        slots: [{ key: 'alerts', label: 'Active Alerts', required: true, sources: [{ kind: 'list_alerts', pick: '' }] }],
+      },
+      bindings: {},
+      owner_id: 1,
+      assistant_eligible: true,
+      can_edit: true,
+      can_delete: true,
+      created_at: '2026-12-25T00:00:00Z',
+      updated_at: '2026-12-25T00:00:00Z',
+    };
+    const customPersonal: CustomTemplate = {
+      id: 43,
+      key: 'custom:43',
+      name: 'Personal Triage Brief',
+      description: 'My forked brief',
+      category: 'analysis',
+      scope: 'personal',
+      theme: 'auto',
+      base_template_key: 'service-health',
+      template_key: 'service-health',
+      template_version: 1,
+      bindings: {},
+      owner_id: 1,
+      assistant_eligible: true,
+      can_edit: true,
+      can_delete: true,
+      created_at: '2026-12-25T00:00:00Z',
+      updated_at: '2026-12-25T00:00:00Z',
+    };
+    const duplicateLegacyPersonal: PersonalTemplate = {
+      key: 'personal:42',
+      name: 'Duplicate Legacy 42',
+      template_key: 'service-health',
+      template_version: 1,
+      bindings: {},
+      created_at: '2026-12-25T00:00:00Z',
+    };
+    const uniqueLegacyPersonal: PersonalTemplate = {
+      key: 'personal:99',
+      name: 'Legacy Only 99',
+      template_key: 'service-health',
+      template_version: 1,
+      bindings: {},
+      created_at: '2026-12-25T00:00:00Z',
+    };
+
+    client.setQueryData(['pages', 'templates', 'all'], { items: [preset] });
+    client.setQueryData(['pages', 'custom-templates', {}], { items: [customStudio, customPersonal], total: 2 });
+    client.setQueryData(['pages', 'personal-templates', 'all'], { items: [duplicateLegacyPersonal, uniqueLegacyPersonal] });
+
+    let capturedCatalog: ReturnType<typeof useWorkflowReportTemplates> | null = null;
+    function CatalogProbe() {
+      capturedCatalog = useWorkflowReportTemplates();
+      return null;
+    }
+
+    const pageStep: StepOf<'page'> = {
+      id: 'page_1',
+      name: 'Publish Custom Brief',
+      type: 'page',
+      position: { x: 400, y: 0 },
+      config: { template_key: 'custom:42', bindings: {} },
+    };
+    const queryStep: StepOf<'query'> = {
+      id: 'query_1',
+      name: 'List Alerts',
+      type: 'query',
+      position: { x: 160, y: 0 },
+      config: { tool: 'list_alerts', args: {} },
+    };
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <MemoryRouter>
+              <CatalogProbe />
+              <PageForm
+                step={pageStep}
+                steps={[queryStep, pageStep]}
+                edges={[{ from: TRIGGER, to: 'query_1' }, { from: 'query_1', to: 'page_1' }]}
+                onChange={vi.fn()}
+                onScaffoldPage={vi.fn()}
+                error={() => undefined}
+              />
+            </MemoryRouter>
+          </TooltipProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+
+    expect(capturedCatalog).not.toBeNull();
+    expect(capturedCatalog!.customs.map(c => c.custom.key)).toEqual(['custom:42', 'custom:43']);
+    expect(capturedCatalog!.personals.map(p => p.personal.key)).toEqual(['personal:99']);
+    expect(capturedCatalog!.byKey.has('custom:42')).toBe(true);
+    expect(capturedCatalog!.byKey.has('custom:43')).toBe(true);
+    expect(capturedCatalog!.byKey.has('personal:42')).toBe(false);
+    expect(capturedCatalog!.byKey.has('personal:99')).toBe(true);
+    expect(capturedCatalog!.templatesMap?.has('custom:42')).toBe(true);
+    expect(capturedCatalog!.templatesMap?.has('custom:43')).toBe(true);
+
+    // PageForm renders custom template title, slot label, and Auto-Scaffold CTA.
+    expect(html).toContain('Studio Ops Brief');
+    expect(html).toContain('Active Alerts');
+    expect(html).toContain(en.page.scaffoldQueries);
+
+    // localIssues accepts custom:42 once required slot is bound, and never raises template_not_found.
+    const defUnbound: Definition = {
+      trigger: { type: 'manual', position: { x: 0, y: 0 } },
+      steps: [queryStep, pageStep],
+      edges: [{ from: TRIGGER, to: 'query_1' }, { from: 'query_1', to: 'page_1' }],
+    };
+    const unboundIssues = localIssues(defUnbound, undefined, capturedCatalog!.templatesMap);
+    expect(unboundIssues).toEqual([
+      { step: 'page_1', code: 'template_slot_required', field: 'bindings.alerts', hint: 'Active Alerts' },
+    ]);
+
+    const defBound: Definition = {
+      ...defUnbound,
+      steps: [
+        queryStep,
+        { ...pageStep, config: { template_key: 'custom:42', bindings: { alerts: { ref: 'workflow_step:query_1' } } } },
+      ],
+    };
+    expect(localIssues(defBound, undefined, capturedCatalog!.templatesMap)).toEqual([]);
+
+    // TemplateSelect renders custom templates with platform/personal scope badges and omits deduplicated legacy personal:42.
+    const selectHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <TemplateSelect
+              control={{ id: 'tpl-select' }}
+              value="custom:42"
+              onValueChange={vi.fn()}
+            />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    expect(selectHtml).toContain(en.page.customGroup);
+    expect(selectHtml).toContain('Studio Ops Brief');
+    expect(selectHtml).toContain(en.page.scopePlatform);
+    expect(selectHtml).toContain('Personal Triage Brief');
+    expect(selectHtml).toContain(en.page.scopePersonal);
+    expect(selectHtml).toContain('Legacy Only 99');
+    expect(selectHtml).not.toContain('Duplicate Legacy 42');
   });
 });

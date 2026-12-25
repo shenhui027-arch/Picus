@@ -288,7 +288,6 @@ export function LogRecordDrawer({
 
 export function RecordUnavailableState({
   recordRef,
-  reason,
 }: {
   recordRef: LogRecordRef;
   reason?: string;
@@ -303,9 +302,7 @@ export function RecordUnavailableState({
         <FileWarning size={18} aria-hidden className="mt-0.5 shrink-0 text-warn" />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="m-0 font-semibold text-fg">
-            {reason === 'record_unavailable' || !reason
-              ? t('logs.record.unavailableTitle')
-              : t('logs.record.unavailableTitle')}
+            {t('logs.record.unavailableTitle')}
           </p>
           <p className="m-0 text-xs leading-5 text-muted">
             {t('logs.record.unavailableDetail')}

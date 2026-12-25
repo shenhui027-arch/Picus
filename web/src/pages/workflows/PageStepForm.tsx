@@ -28,7 +28,7 @@ export function TemplateSelect({
   onValueChange: (next: string) => void;
 }) {
   const { t } = useTranslation('workflows');
-  const { presets, personals, byKey, isPending } = useWorkflowReportTemplates();
+  const { presets, customs, personals, byKey, isPending } = useWorkflowReportTemplates();
   const autoValue = '\u0000';
   const effectiveValue = allowAuto ? (value || autoValue) : value;
   const missing = Boolean(value && !isPending && !byKey.has(value));
@@ -48,6 +48,24 @@ export function TemplateSelect({
           <SelectItem value={value} className="font-mono text-xs">
             {value}
           </SelectItem>
+        )}
+        {customs.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{t('page.customGroup')}</SelectLabel>
+            {customs.map(({ custom, baseTitle }) => (
+              <SelectItem key={custom.key} value={custom.key}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{custom.name}</span>
+                  <Badge tone={custom.scope === 'platform' ? 'accent' : 'neutral'}>
+                    {t(custom.scope === 'platform' ? 'page.scopePlatform' : 'page.scopePersonal')}
+                  </Badge>
+                  {baseTitle && baseTitle !== custom.name && (
+                    <span className="text-xs text-dim">{baseTitle}</span>
+                  )}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
         )}
         {personals.length > 0 && (
           <SelectGroup>
@@ -99,7 +117,7 @@ export function TemplateThumbnail({ entry }: { entry: ResolvedTemplateEntry }) {
         summary={entry.summary}
         object={entry.template.key}
         templateLabel={entry.title}
-        example={!entry.isPersonal && entry.template.example}
+        example={!entry.isPersonal && !entry.isCustom && entry.template.example}
       />
     </div>
   );

@@ -45,7 +45,7 @@ export const limits = {
 
 /** The longest a step of this type may be given: an AI step is capped lower than the rest. */
 export const timeoutMax = (type: StepType) => (type === 'ai' ? limits.aiTimeoutMax : limits.waitMax);
-export const inputName = /^[A-Za-z0-9_]+$/;
+export const inputName = /^[A-Za-z0-9_-]+$/;
 
 /** Default timeout in seconds when a step leaves it empty. */
 export function defaultTimeout(step: Step): number {
@@ -539,6 +539,44 @@ export function spliceStepOnEdge(
     nodes: [...nodes.map(node => (node.selected ? { ...node, selected: false } : node)), inserted],
     edges: [...edges.filter(item => item.id !== edgeIdToSplice), incoming, outgoingEdge],
     insertedId: id,
+  };
+}
+
+/**
+ * Creates a new step at `position`, selects it, and connects `sourceId -> newStep`,
+ * preserving the condition branch (`true` / `false`) when dragged from a condition handle.
+ */
+export function connectNewStepFromHandle(
+  nodes: WfNode[],
+  edges: WfEdge[],
+  sourceId: string,
+  sourceHandleId: string | null | undefined,
+  type: StepType,
+  name: string,
+  position: Position,
+): { nodes: WfNode[]; edges: WfEdge[]; createdId: string } | null {
+  const source = nodes.find(node => node.id === sourceId);
+  if (!source) return null;
+  const stepCount = nodes.filter(node => node.type === 'step').length;
+  if (stepCount >= limits.steps) return null;
+  const id = nextStepId(type, nodes.map(node => node.id));
+  const pos = round(position);
+  const created: StepNode = {
+    id,
+    type: 'step',
+    position: pos,
+    selected: true,
+    data: { step: newStep(type, id, name, pos) },
+  };
+  const isCondition = source.type === 'step' && source.data.step.type === 'condition';
+  const branch: 'true' | 'false' | undefined = isCondition
+    ? (sourceHandleId === 'false' ? 'false' : 'true')
+    : undefined;
+  const edge = toEdge({ from: sourceId, to: id, branch });
+  return {
+    nodes: [...nodes.map(node => (node.selected ? { ...node, selected: false } : node)), created],
+    edges: [...edges, edge],
+    createdId: id,
   };
 }
 

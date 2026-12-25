@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
@@ -6,6 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import telemetryZh from '../../locales/zh-CN/telemetry.json';
 import telemetryEn from '../../locales/en/telemetry.json';
 import { ApiError } from '../../lib/api';
+import { TooltipProvider } from '../../ui';
+import type { LogQueryResult } from './logsApi';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 vi.mock('../../lib/session', () => ({
@@ -16,6 +19,8 @@ vi.mock('../../lib/session', () => ({
 const { classifyLogState, LogCoverageBanner, StructuredLogEmptyOrError } = await import('./LogCoverageBanner');
 const { RecordUnavailableState } = await import('./LogRecordDrawer');
 const { LogSourceSelector } = await import('./StructuredLogBar');
+const { LogTable } = await import('./LogTable');
+const { resolveRetainedStructuredData } = await import('./LogsPage');
 
 async function makeI18n(lng: 'zh-CN' | 'en' = 'zh-CN') {
   const i18n = createInstance();
@@ -212,5 +217,102 @@ describe('LogCoverageBanner & RecordUnavailableState rendering', () => {
       </I18nextProvider>,
     );
     expect(multi).toContain('Elasticsearch');
+  });
+
+  it('preserves page-1 structured rows under top LogCoverageBanner on HTTP 410 cursor_expired and clears when non-cursor params change', async () => {
+    const i18n = await makeI18n('zh-CN');
+    const client = new QueryClient();
+    const page1Result: LogQueryResult = {
+      items: [
+        {
+          time: 1766659200000,
+          timestamp: '2026-12-25T10:00:00.000Z',
+          level: 'ERROR',
+          service: 'checkout-api',
+          environment: 'prod',
+          line: 'upstream payment timeout after 3000ms',
+          labels: {},
+          record_ref: {
+            source: 'elasticsearch',
+            index: 'logs-prod-2026.12.25',
+            doc_id: 'doc-p1-001',
+            environment: 'prod',
+          },
+        },
+      ],
+      total: 1,
+      hits_total: 42,
+      limit: 20,
+      next_cursor: 'cursor-page-2',
+      status: 'complete',
+      coverage: {
+        status: 'complete',
+        complete: true,
+        shards_total: 6,
+        shards_successful: 6,
+        shards_failed: 0,
+      },
+    };
+
+    // Retention helper keeps page-1 data for the same non-cursor resetKey, and clears when resetKey changes.
+    const retained = { key: 'es:checkout-api:1h', data: page1Result };
+    expect(resolveRetainedStructuredData(true, 'es:checkout-api:1h', retained)).toBe(page1Result);
+    expect(resolveRetainedStructuredData(true, 'es:payment-api:1h', retained)).toBeUndefined();
+    expect(resolveRetainedStructuredData(false, 'es:checkout-api:1h', retained)).toBeUndefined();
+
+    // Simulate TanStack Query v5 error state on page 2 (410 cursor_expired -> logs.data becomes undefined).
+    const expiredQuery = {
+      data: undefined,
+      isError: true,
+      error: new ApiError(410, 'cursor expired', 'telemetry.cursor_expired'),
+      isPlaceholderData: false,
+      refetch: vi.fn(),
+    } as unknown as UseQueryResult<LogQueryResult>;
+
+    const htmlWithRetained = renderToStaticMarkup(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <LogTable
+                logs={expiredQuery}
+                retainedData={page1Result}
+                structured
+                traceSearch="tab=traces"
+                onRestartQuery={() => {}}
+              />
+            </TooltipProvider>
+          </I18nextProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    // Top banner with Re-query CTA is visible AND page-1 rows remain inspectable.
+    expect(htmlWithRetained).toContain('查询快照已过期，请重新查询');
+    expect(htmlWithRetained).toContain('重新查询');
+    expect(htmlWithRetained).toContain('upstream payment timeout after 3000ms');
+    expect(htmlWithRetained).toContain('checkout-api');
+    expect(htmlWithRetained).toContain(telemetryZh.logs.record.inspect);
+
+    // Without retained rows (e.g. non-cursor filter changed), renders empty/error state without stale rows.
+    const htmlWithoutRetained = renderToStaticMarkup(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <LogTable
+                logs={expiredQuery}
+                retainedData={undefined}
+                structured
+                traceSearch="tab=traces"
+                onRestartQuery={() => {}}
+              />
+            </TooltipProvider>
+          </I18nextProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(htmlWithoutRetained).toContain('查询快照已过期，请重新查询');
+    expect(htmlWithoutRetained).not.toContain('upstream payment timeout after 3000ms');
   });
 });

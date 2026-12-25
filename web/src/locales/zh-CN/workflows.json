@@ -97,7 +97,7 @@
       "noEvents": "未选事件"
     },
     "inputs": "输入参数",
-    "inputsTip": "运行时填写，步骤里用 {{example}} 引用；名称只用字母、数字和下划线",
+    "inputsTip": "运行时填写，步骤里用 {{example}} 引用；名称只用字母、数字、下划线和短横线",
     "events": "事件变化",
     "severities": "级别",
     "services": "服务",
@@ -185,6 +185,9 @@
   "page": {
     "template": "报告模板",
     "pickTemplate": "选择模板",
+    "customGroup": "自定义模板",
+    "scopePersonal": "个人",
+    "scopePlatform": "平台共享",
     "personalGroup": "个人模板",
     "presetGroup": "预设模板",
     "templatesLoadFailed": "模板列表没能载入",
@@ -407,7 +410,8 @@
     "searchPlaceholder": "按名称、ID、类型或工具搜索节点…",
     "searchEmpty": "没有匹配的节点",
     "insertStep": "在连线上插入步骤",
-    "insertHere": "在此处插入步骤"
+    "insertHere": "在此处插入步骤",
+    "quickConnectTitle": "连接新步骤"
   },
   "runs": {
     "title": "运行记录",
@@ -521,7 +525,7 @@
     "bad_on_error": "失败策略不合法",
     "bad_join_mode": "多入边汇聚方式不合法",
     "bad_notes": "画布便签配置不合法（最多 50 条）",
-    "bad_input_name": "输入参数名只能用字母、数字和下划线，最多 10 个",
+    "bad_input_name": "输入参数名只能用字母、数字、下划线和短横线，最多 10 个",
     "no_steps": "至少要有一个步骤",
     "too_many_steps": "步骤太多，最多 40 个",
     "bad_id": "步骤 ID 不合法",

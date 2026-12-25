@@ -7,10 +7,10 @@ import { useTimezone } from '../../lib/session';
 import { Badge, StaleStrip, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
-import { usePageTemplates, usePersonalTemplates } from '../reports/api';
+import { useCustomTemplates, usePageTemplates, usePersonalTemplates } from '../reports/api';
 import { usePageLabels } from '../reports/labels';
-import { resolvePersonalTemplate } from '../reports/templatePreview';
-import type { PageTemplate, PersonalTemplate } from '../reports/types';
+import { customTemplateToPageTemplate, resolvePersonalTemplate } from '../reports/templatePreview';
+import type { CustomTemplate, PageTemplate, PersonalTemplate, TemplateScope } from '../reports/types';
 import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
 import { plainRefs, unary } from './model';
 
@@ -72,23 +72,28 @@ export interface ResolvedTemplateEntry {
   template: PageTemplate;
   sampleKey: string;
   isPersonal: boolean;
+  isCustom?: boolean;
+  scope?: TemplateScope;
   title: string;
   summary: string;
 }
 
-/** Shared catalog of preset + personal report templates for workflow configuration and validation. */
+/** Shared catalog of preset + custom + legacy personal report templates for workflow configuration and validation. */
 export function useWorkflowReportTemplates() {
   const { t: tReports } = useTranslation('reports');
   const presetsQuery = usePageTemplates();
+  const customQuery = useCustomTemplates();
   const personalsQuery = usePersonalTemplates();
   const presets = presetsQuery.data?.items ?? [];
+  const rawCustoms = customQuery.data?.items ?? [];
   const rawPersonals = personalsQuery.data?.items ?? [];
-  const isPending = presetsQuery.isPending || personalsQuery.isPending;
-  const isError = presetsQuery.isError || personalsQuery.isError;
+  const isPending = presetsQuery.isPending || customQuery.isPending || personalsQuery.isPending;
+  const isError = presetsQuery.isError || customQuery.isError || personalsQuery.isError;
 
   return useMemo(() => {
     const byKey = new Map<string, ResolvedTemplateEntry>();
     const templatesMap = new Map<string, PageTemplate>();
+    const customs: { custom: CustomTemplate; resolved: PageTemplate; baseTitle: string }[] = [];
     const personals: { personal: PersonalTemplate; resolved: PageTemplate; baseTitle: string }[] = [];
 
     for (const tpl of presets) {
@@ -98,7 +103,31 @@ export function useWorkflowReportTemplates() {
       templatesMap.set(tpl.key, tpl);
     }
 
+    const customIds = new Set<string>();
+    for (const custom of rawCustoms) {
+      customIds.add(String(custom.id));
+      const resolved = customTemplateToPageTemplate(custom, presets);
+      if (!resolved) continue;
+      const baseKey = custom.base_template_key || custom.template_key;
+      const baseTitle = baseKey ? (byKey.get(baseKey)?.title ?? baseKey) : '';
+      const sampleKey = baseKey || custom.key;
+      const summary = custom.description?.trim() || baseTitle || custom.name;
+      customs.push({ custom, resolved, baseTitle });
+      byKey.set(custom.key, {
+        template: resolved,
+        sampleKey,
+        isPersonal: custom.scope === 'personal',
+        isCustom: true,
+        scope: custom.scope,
+        title: custom.name,
+        summary,
+      });
+      templatesMap.set(custom.key, resolved);
+    }
+
     for (const personal of rawPersonals) {
+      const match = /^(?:personal:|personal-)(\d+)$/.exec(personal.key);
+      if (match && customIds.has(match[1])) continue;
       const resolved = resolvePersonalTemplate(personal, presets);
       if (!resolved) continue;
       const baseTitle = byKey.get(personal.template_key)?.title ?? personal.template_key;
@@ -115,13 +144,14 @@ export function useWorkflowReportTemplates() {
 
     return {
       presets,
+      customs,
       personals,
       byKey,
       templatesMap: isPending || isError ? undefined : templatesMap,
       isPending,
       isError,
     };
-  }, [presets, rawPersonals, isPending, isError, tReports]);
+  }, [presets, rawCustoms, rawPersonals, isPending, isError, tReports]);
 }
 
 const stepTones: Record<StepStatus, Tone> = { pending: 'neutral', running: 'info', succeeded: 'ok', failed: 'bad', skipped: 'neutral', waiting_approval: 'warn', unknown: 'warn' };

@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Sparkles, Wand2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Spinner, Switch, Textarea } from '../../ui';
 import { useWorkflowCopilot, type Catalog, type CopilotResponse, type Definition } from './api';
@@ -31,6 +31,14 @@ export function CopilotDialog({ open, currentDefinition, catalog, onApply, onClo
   const [prompt, setPrompt] = useState('');
   const [refineCurrent, setRefineCurrent] = useState(hasCurrentSteps);
   const [candidate, setCandidate] = useState<CopilotResponse | null>(null);
+
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setRefineCurrent(hasCurrentSteps);
+    }
+    prevOpenRef.current = open;
+  }, [open, hasCurrentSteps]);
 
   const generate = (event?: FormEvent) => {
     event?.preventDefault();

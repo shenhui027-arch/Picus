@@ -147,6 +147,7 @@ function LogRow({
 
 export function LogTable({
   logs,
+  retainedData,
   traceSearch,
   structured = false,
   onReset,
@@ -155,6 +156,7 @@ export function LogTable({
   onClearInitialRecord,
 }: {
   logs: UseQueryResult<LogQueryResult>;
+  retainedData?: LogQueryResult;
   traceSearch: string;
   structured?: boolean;
   onReset?: () => void;
@@ -177,27 +179,29 @@ export function LogTable({
     onClearInitialRecord?.();
   };
 
+  const displayData = logs.data ?? (structured ? retainedData : undefined);
+
   const sectionRef = useRef<HTMLElement>(null);
   // A new result set (another page, say) invalidates the row identities: close whatever was open and start at its top.
   useEffect(() => {
     setExpanded(null);
     sectionRef.current?.scrollTo({ top: 0 });
-  }, [logs.data]);
+  }, [displayData]);
 
   const coverageState = structured
-    ? classifyLogState(logs.data, logs.isError ? logs.error : null)
+    ? classifyLogState(displayData, logs.isError ? logs.error : null)
     : 'ok';
 
   const showTopCoverageBanner =
     structured &&
-    logs.data !== undefined &&
+    displayData !== undefined &&
     (coverageState === 'partial_shards_failed' ||
       coverageState === 'cursor_expired' ||
       coverageState === 'timeout' ||
       coverageState === 'forbidden');
 
   let body;
-  if (logs.isError && !logs.data) {
+  if (logs.isError && !displayData) {
     body = structured ? (
       <StructuredLogEmptyOrError
         state={coverageState}
@@ -210,13 +214,13 @@ export function LogTable({
     ) : (
       <SourceErrorState error={logs.error} onRetry={() => void logs.refetch()} />
     );
-  } else if (!logs.data) {
+  } else if (!displayData) {
     body = <div className="px-4 py-4 md:px-5"><Skeleton height={160} /></div>;
-  } else if (logs.data.items.length === 0) {
+  } else if (displayData.items.length === 0) {
     body = structured ? (
       <StructuredLogEmptyOrError
         state={coverageState}
-        coverage={logs.data.coverage}
+        coverage={displayData.coverage}
         error={logs.isError ? logs.error : undefined}
         onRetry={() => void logs.refetch()}
         onRestartQuery={onRestartQuery ?? (() => void logs.refetch())}
@@ -229,15 +233,15 @@ export function LogTable({
       />
     );
   } else {
-    const items = logs.data.items;
-    const cov = logs.data.coverage;
+    const items = displayData.items;
+    const cov = displayData.coverage;
     body = (
       <>
         {structured && cov && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-panel-2 bg-bg/50 px-4 py-1.5 text-xs text-muted md:px-5">
-            {logs.data.hits_total !== undefined && (
+            {displayData.hits_total !== undefined && (
               <span className="tabular-nums">
-                {t('logs.coverage.hitsTotal', { count: logs.data.hits_total })}
+                {t('logs.coverage.hitsTotal', { count: displayData.hits_total })}
               </span>
             )}
             {cov.shards_total > 0 && (
@@ -249,8 +253,8 @@ export function LogTable({
                 })}
               </span>
             )}
-            {logs.data.environment && (
-              <Badge tone="neutral">{logs.data.environment}</Badge>
+            {displayData.environment && (
+              <Badge tone="neutral">{displayData.environment}</Badge>
             )}
             <span className="ml-auto text-[11px] text-dim">{t('logs.record.clickRowHint')}</span>
           </div>
@@ -283,8 +287,8 @@ export function LogTable({
           </tbody>
         </table>
         <p className="px-4 py-1.5 text-xs tabular-nums text-dim md:px-5">
-          {structured && logs.data.hits_total !== undefined
-            ? t('logs.table.shownOfTotal', { count: items.length, total: formatNumber(logs.data.hits_total) })
+          {structured && displayData.hits_total !== undefined
+            ? t('logs.table.shownOfTotal', { count: items.length, total: formatNumber(displayData.hits_total) })
             : t('logs.table.shown', { count: items.length })}
         </p>
       </>
@@ -299,14 +303,14 @@ export function LogTable({
     >
       {showTopCoverageBanner ? (
         <LogCoverageBanner
-          coverage={logs.data?.coverage}
+          coverage={displayData?.coverage}
           state={coverageState}
           error={logs.isError ? logs.error : undefined}
           onRestartQuery={onRestartQuery}
           onRetry={() => void logs.refetch()}
         />
       ) : (
-        logs.isError && logs.data && <StaleStrip onRetry={() => void logs.refetch()} />
+        logs.isError && displayData && <StaleStrip onRetry={() => void logs.refetch()} />
       )}
       {body}
       <LogRecordDrawer

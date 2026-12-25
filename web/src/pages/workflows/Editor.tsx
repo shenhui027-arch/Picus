@@ -21,7 +21,7 @@ import { useHistoryStack } from './history';
 import { Inspector, type RunLimits } from './Inspector';
 import { autoLayoutGraph } from './layout';
 import {
-  contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
+  connectNewStepFromHandle, contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
 import { RefreshWarning, useWorkflowReportTemplates } from './parts';
@@ -285,6 +285,22 @@ function EditorBody({
     if (!result) return;
     commitGraph({ nodes: result.nodes, edges: result.edges }, 'content');
     setIssues(current => current.filter(issue => issue.code !== 'no_steps'));
+    setFocusKey(k => k + 1);
+  }, [commitGraph, t]);
+
+  const quickConnectStep = useCallback((sourceId: string, sourceHandleId: string | null, type: StepType, position: Position) => {
+    const result = connectNewStepFromHandle(
+      graphRef.current.nodes,
+      graphRef.current.edges,
+      sourceId,
+      sourceHandleId,
+      type,
+      t(`type.${type}`),
+      position,
+    );
+    if (!result) return;
+    commitGraph({ nodes: result.nodes, edges: result.edges }, 'content');
+    setIssues(current => current.filter(issue => issue.code !== 'no_steps' && issue.code !== 'unreachable'));
     setFocusKey(k => k + 1);
   }, [commitGraph, t]);
 
@@ -638,6 +654,7 @@ function EditorBody({
                 isValidConnection={isValidConnection}
                 onDeleteEdge={deleteEdge}
                 onInsertOnEdge={readOnly ? undefined : insertOnEdge}
+                onQuickConnectStep={readOnly ? undefined : quickConnectStep}
                 onChangeNote={readOnly ? undefined : changeNote}
                 onCommitNote={history.breakCoalesce}
                 onDeleteNote={readOnly ? undefined : deleteNote}

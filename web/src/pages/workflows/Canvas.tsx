@@ -1,11 +1,11 @@
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import {
   Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, MiniMap, Position, ReactFlow, SelectionMode, useNodesInitialized, useReactFlow,
-  type Connection, type EdgeChange, type EdgeProps, type IsValidConnection, type NodeChange, type NodeProps, type OnConnect,
+  type Connection, type EdgeChange, type EdgeProps, type IsValidConnection, type NodeChange, type NodeProps, type OnConnect, type OnConnectEnd, type OnConnectStart,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Maximize, Minus, Plus, RotateCw, ShieldAlert, Split, X } from 'lucide-react';
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, Popover, PopoverContent, Tooltip } from '../../ui';
 import { useColorMode } from '../../ui/useColorMode';
@@ -343,6 +343,7 @@ interface CanvasProps {
   isValidConnection?: (connection: Connection) => boolean;
   onDeleteEdge?: (id: string) => void;
   onInsertOnEdge?: (id: string, type: StepType) => void;
+  onQuickConnectStep?: (sourceId: string, sourceHandleId: string | null, type: StepType, position: { x: number; y: number }) => void;
   onChangeNote?: (id: string, patch: Partial<CanvasNote>, coalesceKey?: string) => void;
   onCommitNote?: () => void;
   onDeleteNote?: (id: string) => void;
@@ -380,6 +381,7 @@ export function Canvas({
   isValidConnection,
   onDeleteEdge,
   onInsertOnEdge,
+  onQuickConnectStep,
   onChangeNote,
   onCommitNote,
   onDeleteNote,
@@ -391,6 +393,80 @@ export function Canvas({
   const flow = useReactFlow<WfNode, WfEdge>();
   const box = useRef<HTMLDivElement>(null);
   const edit = mode === 'edit';
+  const connectStartRef = useRef<{ nodeId: string; handleId: string | null; branch?: 'true' | 'false' } | null>(null);
+  const quickMenuRef = useRef<HTMLDivElement>(null);
+  const [quickMenu, setQuickMenu] = useState<{
+    sourceId: string;
+    sourceHandleId: string | null;
+    branch?: 'true' | 'false';
+    x: number;
+    y: number;
+    flowPosition: { x: number; y: number };
+  } | null>(null);
+
+  const handleConnectStart: OnConnectStart = useCallback((_event, params) => {
+    setQuickMenu(null);
+    if (!edit || !onQuickConnectStep || params.handleType !== 'source' || !params.nodeId) {
+      connectStartRef.current = null;
+      return;
+    }
+    const sourceNode = nodes.find(node => node.id === params.nodeId);
+    const isCondition = sourceNode?.type === 'step' && sourceNode.data.step.type === 'condition';
+    const branch: 'true' | 'false' | undefined = isCondition
+      ? (params.handleId === 'false' ? 'false' : 'true')
+      : undefined;
+    connectStartRef.current = { nodeId: params.nodeId, handleId: params.handleId ?? null, branch };
+  }, [edit, onQuickConnectStep, nodes]);
+
+  const handleConnectEnd: OnConnectEnd = useCallback((event, connectionState) => {
+    const pending = connectStartRef.current;
+    connectStartRef.current = null;
+    if (!edit || !onQuickConnectStep || !pending) return;
+    if (connectionState.isValid || connectionState.toHandle || connectionState.toNode) return;
+    const target = event.target as Element | null;
+    if (target?.closest('.react-flow__handle, .react-flow__node')) return;
+    const rect = box.current?.getBoundingClientRect();
+    if (!rect) return;
+    const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+    if (!point) return;
+    const { clientX, clientY } = point;
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return;
+    const x = Math.max(8, Math.min(clientX - rect.left, Math.max(8, rect.width - 208)));
+    const y = Math.max(8, Math.min(clientY - rect.top, Math.max(8, rect.height - 296)));
+    const flowPos = flow.screenToFlowPosition({ x: clientX, y: clientY });
+    setQuickMenu({
+      sourceId: pending.nodeId,
+      sourceHandleId: pending.handleId,
+      branch: pending.branch,
+      x,
+      y,
+      flowPosition: { x: Math.round(flowPos.x), y: Math.round(flowPos.y - 28) },
+    });
+  }, [edit, onQuickConnectStep, flow]);
+
+  useEffect(() => {
+    if (!edit && quickMenu) setQuickMenu(null);
+  }, [edit, quickMenu]);
+
+  useEffect(() => {
+    if (!quickMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (quickMenuRef.current?.contains(event.target as Node)) return;
+      setQuickMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setQuickMenu(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [quickMenu]);
   // One value for as long as its parts hold still, so dragging a card re-renders that card and not every other one.
   const state = useMemo<CanvasState>(
     () => ({ mode, catalog, issues: issues ?? noIssues, runSteps, runSkipped, walked, runningEdges, onDeleteEdge, onInsertOnEdge }),
@@ -446,6 +522,8 @@ export function Canvas({
           onEdgesChange={onEdgesChange}
           onNodeDragStop={onNodeDragStop ? () => onNodeDragStop() : undefined}
           onConnect={onConnect}
+          onConnectStart={edit && onQuickConnectStep ? handleConnectStart : undefined}
+          onConnectEnd={edit && onQuickConnectStep ? handleConnectEnd : undefined}
           isValidConnection={isValidConnection as IsValidConnection<WfEdge> | undefined}
           onBeforeDelete={onBeforeDelete}
           nodesDraggable={edit}
@@ -479,6 +557,42 @@ export function Canvas({
           />
         </ReactFlow>
         <ZoomButtons onFit={() => fit(motionMs('slow'))} />
+        {quickMenu && edit && onQuickConnectStep && (
+          <div
+            ref={quickMenuRef}
+            role="menu"
+            aria-label={t('canvas.quickConnectTitle')}
+            style={{ left: quickMenu.x, top: quickMenu.y }}
+            className="ui-reveal absolute z-30 w-48 rounded-lg border border-line-strong bg-panel p-1 shadow-float"
+          >
+            <div className="flex items-center justify-between gap-1.5 px-2 py-1">
+              <p className="m-0 text-[11px] font-semibold text-dim">{t('canvas.quickConnectTitle')}</p>
+              {quickMenu.branch && (
+                <span className={`rounded border border-line bg-bg px-1.5 text-[10px] font-semibold leading-4 ${quickMenu.branch === 'true' ? 'text-ok' : 'text-muted'}`}>
+                  {t(`branch.${quickMenu.branch}`)}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {stepTypes.map(type => (
+                <button
+                  key={type}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const { sourceId, sourceHandleId, flowPosition } = quickMenu;
+                    setQuickMenu(null);
+                    onQuickConnectStep(sourceId, sourceHandleId, type, flowPosition);
+                  }}
+                  className="motion-fast flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-fg transition-colors hover:bg-panel-2"
+                >
+                  <TypeMark type={type} size="sm" />
+                  <span>{t(`type.${type}`)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {children}
       </div>
     </CanvasContext.Provider>

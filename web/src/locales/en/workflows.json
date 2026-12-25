@@ -98,7 +98,7 @@
       "noEvents": "No events chosen"
     },
     "inputs": "Inputs",
-    "inputsTip": "Filled in when run; steps read them as {{example}}. Names use letters, digits and underscores only",
+    "inputsTip": "Filled in when run; steps read them as {{example}}. Names use letters, digits, underscores and hyphens only",
     "events": "Incident changes",
     "severities": "Severity",
     "services": "Services",
@@ -190,6 +190,9 @@
   "page": {
     "template": "Report template",
     "pickTemplate": "Choose a template",
+    "customGroup": "Custom templates",
+    "scopePersonal": "Personal",
+    "scopePlatform": "Platform",
     "personalGroup": "Personal templates",
     "presetGroup": "Preset templates",
     "templatesLoadFailed": "Could not load report templates",
@@ -414,7 +417,8 @@
     "searchPlaceholder": "Search nodes by name, ID, type, or tool…",
     "searchEmpty": "No matching nodes",
     "insertStep": "Insert step on connection",
-    "insertHere": "Insert step here"
+    "insertHere": "Insert step here",
+    "quickConnectTitle": "Connect new step"
   },
   "runs": {
     "title": "Runs",
@@ -529,7 +533,7 @@
     "bad_on_error": "Invalid on-error policy",
     "bad_join_mode": "Invalid join mode",
     "bad_notes": "Invalid canvas notes (at most 50)",
-    "bad_input_name": "Input names use letters, digits and underscores only, at most 10",
+    "bad_input_name": "Input names use letters, digits, underscores and hyphens only, at most 10",
     "no_steps": "Add at least one step",
     "too_many_steps": "Too many steps; at most 40",
     "bad_id": "Invalid step ID",

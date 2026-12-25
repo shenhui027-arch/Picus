@@ -13,10 +13,23 @@ import { errorMessage, fixedRange, GrafanaLink, isErrorLevel, isWarnLevel, Pager
 import { ExploreHeader, exploreTabParams } from './ExploreTabs';
 import { defaultLogQuery, exploreLogQuery, logIdentityLabels, logServiceScope, logServiceSelector } from './links';
 import { toLogBuckets } from './logBuckets';
-import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchStructuredLogs, fetchVolume, logLimit, logPageSizes, type LogRecordRef, type StructuredLogFilter, type StructuredLogSourceKind } from './logsApi';
+import { fetchFacets, fetchLogLabelValues, fetchLogs, fetchLogStats, fetchStructuredLogs, fetchVolume, logLimit, logPageSizes, type LogQueryResult, type LogRecordRef, type StructuredLogFilter, type StructuredLogSourceKind } from './logsApi';
 import { excludedValues, facetValue, toggleExclude, toggleFacet, withoutFacet } from './logqlFacets';
 import { LogTable } from './LogTable';
 import { LogSourceSelector, StructuredKeywordInput, StructuredLogFilterRow } from './StructuredLogBar';
+
+export interface RetainedStructuredResult {
+  key: string;
+  data: LogQueryResult;
+}
+
+export function resolveRetainedStructuredData(
+  isStructured: boolean,
+  resetKey: string,
+  retained: RetainedStructuredResult | null,
+): LogQueryResult | undefined {
+  return isStructured && retained?.key === resetKey ? retained.data : undefined;
+}
 
 function historyDepth(state: unknown): number {
   if (typeof state !== 'object' || state === null || !('logsDepth' in state)) return 0;
@@ -676,7 +689,22 @@ export function LogsPage() {
     retry: false,
   });
 
+  // Retain the last successful structured query rows scoped to non-cursor query params (`resetKey`),
+  // so an HTTP 410 `cursor_expired` on page 2 keeps page-1 rows inspectable under the top banner.
+  const [lastStructuredResult, setLastStructuredResult] = useState<RetainedStructuredResult | null>(null);
+  useEffect(() => {
+    if (!isStructured) {
+      setLastStructuredResult(null);
+      return;
+    }
+    if (logs.isSuccess && !logs.isPlaceholderData && logs.data) {
+      setLastStructuredResult({ key: resetKey, data: logs.data });
+    }
+  }, [isStructured, resetKey, logs.isSuccess, logs.isPlaceholderData, logs.data]);
+  const retainedStructuredData = resolveRetainedStructuredData(isStructured, resetKey, lastStructuredResult);
+
   const restartStructuredQuery = () => {
+    setLastStructuredResult(null);
     pages.first();
     setRunSeq(n => n + 1);
   };
@@ -769,6 +797,7 @@ export function LogsPage() {
             )}
             <LogTable
               logs={logs}
+              retainedData={retainedStructuredData}
               structured={isStructured}
               traceSearch={exploreTabParams(params, 'logs', 'traces', serviceLabel).toString()}
               onReset={isStructured ? clearStructuredFilters : applied === defaultQuery ? undefined : () => runLoki(defaultQuery)}

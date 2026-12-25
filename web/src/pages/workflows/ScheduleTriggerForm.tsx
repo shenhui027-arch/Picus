@@ -51,11 +51,14 @@ export function ScheduleTriggerForm({
   const [preview, setPreview] = useState<CronPreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  // Sync mode if an external restore/copilot changes the trigger shape.
+  // Sync mode bidirectionally if an external restore/copilot changes the trigger shape,
+  // without kicking the user out of cron mode while clearing the cron input text.
   const hasCron = Boolean(trigger.cron?.trim());
+  const isIntervalTrigger = !hasCron && (trigger.cron === undefined || trigger.interval_minutes !== undefined);
   useEffect(() => {
     if (hasCron && mode !== 'cron') setMode('cron');
-  }, [hasCron, mode]);
+    else if (isIntervalTrigger && mode !== 'interval') setMode('interval');
+  }, [hasCron, isIntervalTrigger, mode]);
 
   const mutatePreviewRef = useRef(cronPreview.mutate);
   mutatePreviewRef.current = cronPreview.mutate;

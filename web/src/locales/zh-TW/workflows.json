@@ -97,7 +97,7 @@
       "noEvents": "未選事件"
     },
     "inputs": "輸入參數",
-    "inputsTip": "執行時填寫，步驟裡用 {{example}} 引用；名稱只用字母、數字和下劃線",
+    "inputsTip": "執行時填寫，步驟裡用 {{example}} 引用；名稱只用字母、數字、下劃線和短橫線",
     "events": "事件變化",
     "severities": "級別",
     "services": "服務",
@@ -185,6 +185,9 @@
   "page": {
     "template": "報告模板",
     "pickTemplate": "選擇模板",
+    "customGroup": "自定義模板",
+    "scopePersonal": "個人",
+    "scopePlatform": "平台共享",
     "personalGroup": "個人模板",
     "presetGroup": "預設模板",
     "templatesLoadFailed": "模板列表沒能載入",
@@ -407,7 +410,8 @@
     "searchPlaceholder": "按名稱、ID、類型或工具搜尋節點…",
     "searchEmpty": "沒有匹配的節點",
     "insertStep": "在連線上插入步驟",
-    "insertHere": "在此處插入步驟"
+    "insertHere": "在此處插入步驟",
+    "quickConnectTitle": "連線新步驟"
   },
   "runs": {
     "title": "執行記錄",
