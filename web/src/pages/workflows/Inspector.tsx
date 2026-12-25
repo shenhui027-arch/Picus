@@ -648,7 +648,7 @@ export function Inspector({
       case 'query': form = <QueryForm step={step} catalog={catalog} {...props} />; break;
       case 'condition': form = <ConditionForm step={step} {...props} />; break;
       case 'ai': form = <AIForm step={step} catalog={catalog} steps={steps} edges={edges} {...props} />; break;
-      case 'page': form = <PageForm step={step} steps={steps} edges={edges} onScaffoldPage={onScaffoldPage} {...props} />; break;
+      case 'page': form = <PageForm step={step} catalog={catalog} steps={steps} edges={edges} onScaffoldPage={onScaffoldPage} {...props} />; break;
       case 'notify': form = <NotifyForm step={step} catalog={catalog} {...props} />; break;
       case 'propose': form = <ProposeForm step={step} catalog={catalog} {...props} />; break;
       case 'wait': form = <WaitForm step={step} {...props} />; break;

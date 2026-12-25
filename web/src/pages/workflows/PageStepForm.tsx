@@ -1,4 +1,4 @@
-import { Wand2 } from 'lucide-react';
+import { Info, Wand2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, Tooltip } from '../../ui';
@@ -7,9 +7,9 @@ import { CoverPreview } from '../reports/blocks/Thumbnails';
 import { usePageLabels } from '../reports/labels';
 import { buildTemplateSnapshot } from '../reports/templatePreview';
 import type { PageTemplate } from '../reports/types';
-import type { Edge, PageBinding, Step, StepOf } from './api';
+import type { Catalog, Edge, PageBinding, Step, StepOf } from './api';
 import { Row, type Control } from './fields';
-import { ancestorsOf, compatibleSlotPicks, workflowStepRefPrefix } from './model';
+import { analyzePageScaffold, ancestorsOf, compatibleSlotPicks, workflowStepRefPrefix } from './model';
 import { useWorkflowReportTemplates, type ResolvedTemplateEntry } from './parts';
 
 type Errors = (field: string) => string | undefined;
@@ -134,6 +134,7 @@ export function useUpstreamQueries(stepID: string, steps: Step[] | undefined, ed
 
 export function PageForm({
   step,
+  catalog,
   steps,
   edges,
   onChange,
@@ -142,6 +143,7 @@ export function PageForm({
   disabled,
 }: {
   step: StepOf<'page'>;
+  catalog?: Catalog;
   steps?: Step[];
   edges?: Edge[];
   onChange: (step: Step) => void;
@@ -184,6 +186,10 @@ export function PageForm({
   const slots = entry?.template.slots ?? [];
   const boundCount = slots.filter(slot => Boolean(bindings[slot.key]?.ref?.trim())).length;
   const missingRequired = slots.filter(slot => slot.required && !bindings[slot.key]?.ref?.trim());
+  const { scaffoldableSlots, platformOnlyRequired } = useMemo(
+    () => (entry ? analyzePageScaffold(step, entry.template, catalog, upstreamQueries) : { scaffoldableSlots: [], platformOnlyRequired: [] }),
+    [entry, step, catalog, upstreamQueries],
+  );
   const emptyOption = '\u0000';
 
   return (
@@ -224,7 +230,7 @@ export function PageForm({
               ) : null}
             </div>
 
-            {!disabled && missingRequired.length > 0 && onScaffoldPage && (
+            {!disabled && scaffoldableSlots.length > 0 && onScaffoldPage && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -236,7 +242,14 @@ export function PageForm({
               </Button>
             )}
 
-            {upstreamQueries.length === 0 && (
+            {platformOnlyRequired.length > 0 && (
+              <p className="m-0 flex items-start gap-2 rounded-lg border border-line bg-bg/40 px-3 py-2 text-xs leading-5 text-muted">
+                <Info size={13} aria-hidden className="mt-0.5 shrink-0 text-dim" />
+                <span>{t('page.platformSlotsHint', { count: platformOnlyRequired.length })}</span>
+              </p>
+            )}
+
+            {upstreamQueries.length === 0 && !(platformOnlyRequired.length > 0 && scaffoldableSlots.length === 0) && (
               <p className="m-0 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs text-muted">
                 {t('page.noUpstreamQueries')}
               </p>

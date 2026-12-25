@@ -580,9 +580,76 @@ export function connectNewStepFromHandle(
   };
 }
 
+/** Source kinds injected by platform/incident/report runtime rather than callable workflow query tools. */
+const nonToolSourceKinds = new Set([
+  'platform',
+  'postmortem',
+  'postmortem_actions',
+  'postmortem_disposal',
+  'report',
+  'incident',
+  'inspection_run',
+  'health',
+  'security',
+]);
+
 /**
- * Automatically creates compatible upstream query nodes for unbound required slots of a `page` step,
- * connects them (`trigger -> query -> page`), and binds each slot.
+ * Resolves the best callable read-only tool + pick selector for a template slot given the workflow catalog.
+ * Returns null if the slot can only be satisfied by platform/incident context or unavailable tools.
+ */
+export function resolveScaffoldSource(
+  slot: TemplateSlot,
+  catalog: Catalog | undefined,
+): { tool: string; pick: string } | null {
+  const availableTools = catalog ? new Set(catalog.tools.map(tool => tool.name)) : null;
+  for (const source of slot.sources) {
+    if (!source.kind || nonToolSourceKinds.has(source.kind)) continue;
+    if (source.kind === '*') {
+      const firstTool = catalog?.tools[0]?.name ?? '';
+      if (firstTool) return { tool: firstTool, pick: source.pick ?? '' };
+      continue;
+    }
+    if (availableTools === null || availableTools.has(source.kind)) {
+      return { tool: source.kind, pick: source.pick ?? '' };
+    }
+  }
+  return null;
+}
+
+/**
+ * Classifies unbound page slots for auto-scaffolding:
+ * - `scaffoldableSlots`: unbound slots that can be satisfied by an existing upstream query or a callable catalog tool
+ *   (prioritizing unbound required slots; falling back to unbound optional slots when no unbound required slots remain).
+ * - `platformOnlyRequired`: unbound required slots that rely on incident/platform context and cannot be created as query steps.
+ */
+export function analyzePageScaffold(
+  pageStep: StepOf<'page'>,
+  template: PageTemplate,
+  catalog: Catalog | undefined,
+  upstreamQueries: StepOf<'query'>[],
+): { scaffoldableSlots: TemplateSlot[]; platformOnlyRequired: TemplateSlot[] } {
+  const bindings = pageStep.config.bindings ?? {};
+  const isUnbound = (slot: TemplateSlot) => !bindings[slot.key]?.ref?.trim();
+  const isScaffoldable = (slot: TemplateSlot) =>
+    upstreamQueries.some(q => compatibleSlotPicks(slot, q).length > 0) ||
+    resolveScaffoldSource(slot, catalog) !== null;
+
+  const unboundRequired = template.slots.filter(slot => slot.required && isUnbound(slot));
+  const scaffoldableRequired = unboundRequired.filter(isScaffoldable);
+  const platformOnlyRequired = unboundRequired.filter(slot => !isScaffoldable(slot));
+
+  if (unboundRequired.length > 0) {
+    return { scaffoldableSlots: scaffoldableRequired, platformOnlyRequired };
+  }
+
+  const scaffoldableOptional = template.slots.filter(slot => !slot.required && isUnbound(slot) && isScaffoldable(slot));
+  return { scaffoldableSlots: scaffoldableOptional, platformOnlyRequired: [] };
+}
+
+/**
+ * Automatically creates compatible upstream query nodes for unbound scaffoldable slots of a `page` step,
+ * deduplicating shared tools (reusing existing or newly created compatible queries), removes any redundant
+ * direct `trigger -> page` shortcut edge when upstream queries are inserted, and binds each slot.
  */
 export function scaffoldPageQueries(
   pageStep: StepOf<'page'>,
@@ -598,7 +665,8 @@ export function scaffoldPageQueries(
     .map(id => byId.get(id))
     .filter((s): s is StepOf<'query'> => s?.type === 'query');
 
-  const availableTools = new Set((catalog?.tools ?? []).map(tool => tool.name));
+  const { scaffoldableSlots } = analyzePageScaffold(pageStep, template, catalog, upstreamQueries);
+  const candidateQueries: StepOf<'query'>[] = [...upstreamQueries];
   const taken = new Set(nodes.map(n => n.id));
   const nextBindings: Record<string, PageBinding> = { ...(pageStep.config.bindings ?? {}) };
   const newNodes: StepNode[] = [];
@@ -611,12 +679,11 @@ export function scaffoldPageQueries(
   const baseX = Math.max(240, (pageNode?.position.x ?? 480) - GAP_X);
   const baseY = pageNode?.position.y ?? 0;
 
-  for (const slot of template.slots) {
-    if (!slot.required) continue;
+  for (const slot of scaffoldableSlots) {
     if (nextBindings[slot.key]?.ref?.trim()) continue;
 
-    // 1. Prefer an existing compatible upstream query if one is already present.
-    const existing = upstreamQueries.find(q => compatibleSlotPicks(slot, q).length > 0);
+    // 1. Prefer an existing or already-scaffolded compatible query node (deduplicating shared tools like brief_activity).
+    const existing = candidateQueries.find(q => compatibleSlotPicks(slot, q).length > 0);
     if (existing) {
       const picks = compatibleSlotPicks(slot, existing);
       const pick = picks[0] ?? '';
@@ -629,47 +696,31 @@ export function scaffoldPageQueries(
 
     if (stepCount >= limits.steps) break;
 
-    // 2. Choose the first compatible source kind available in the catalog (or declared on the slot).
-    let chosenTool = '';
-    let chosenPick = '';
-    for (const source of slot.sources) {
-      if (source.kind === '*') {
-        const firstTool = catalog?.tools[0]?.name ?? '';
-        if (firstTool) {
-          chosenTool = firstTool;
-          chosenPick = source.pick ?? '';
-          break;
-        }
-        continue;
-      }
-      if (availableTools.size === 0 || availableTools.has(source.kind)) {
-        chosenTool = source.kind;
-        chosenPick = source.pick ?? '';
-        break;
-      }
-    }
-    if (!chosenTool) continue;
+    // 2. Choose the first callable read-only tool source available in the catalog.
+    const chosen = resolveScaffoldSource(slot, catalog);
+    if (!chosen) continue;
 
     const id = nextStepId('query', taken);
     taken.add(id);
     stepCount += 1;
     const position: Position = { x: baseX, y: baseY + createdCount * GAP_Y };
     const args: Record<string, unknown> = {};
-    if (chosenTool === 'query_promql' && chosenPick && chosenPick !== 'count') {
-      const rangePick = chosenPick === 'series' || chosenPick === 'histogram' || chosenPick.startsWith('series.');
+    if (chosen.tool === 'query_promql' && chosen.pick && chosen.pick !== 'count') {
+      const rangePick = chosen.pick === 'series' || chosen.pick === 'histogram' || chosen.pick.startsWith('series.');
       args.instant = !rangePick;
     }
     const queryStep: StepOf<'query'> = {
       id,
       type: 'query',
-      name: labelForSlot(slot) || chosenTool,
+      name: labelForSlot(slot) || chosen.tool,
       position,
-      config: { tool: chosenTool, args },
+      config: { tool: chosen.tool, args },
     };
+    candidateQueries.push(queryStep);
     newNodes.push({ id, type: 'step', position, data: { step: queryStep } });
     newEdges.push(toEdge({ from: TRIGGER, to: id }), toEdge({ from: id, to: pageStep.id }));
-    nextBindings[slot.key] = chosenPick
-      ? { ref: `${workflowStepRefPrefix}${id}`, pick: chosenPick }
+    nextBindings[slot.key] = chosen.pick
+      ? { ref: `${workflowStepRefPrefix}${id}`, pick: chosen.pick }
       : { ref: `${workflowStepRefPrefix}${id}` };
     createdCount += 1;
     boundCount += 1;
@@ -688,9 +739,14 @@ export function scaffoldPageQueries(
     };
   });
 
+  // Remove now-redundant direct `trigger -> page` shortcut edge once upstream query nodes bridge them.
+  const baseEdges = newNodes.length > 0
+    ? edges.filter(edge => !(edge.source === TRIGGER && edge.target === pageStep.id))
+    : edges;
+
   return {
     nodes: [...updatedNodes, ...newNodes],
-    edges: [...edges, ...newEdges],
+    edges: [...baseEdges, ...newEdges],
     createdCount,
     boundCount,
   };

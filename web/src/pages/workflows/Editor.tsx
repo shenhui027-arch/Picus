@@ -410,7 +410,10 @@ function EditorBody({
       catalog.data,
       slot => resolveLabel(slot.label_key, slot.label ?? slot.key),
     );
-    if (result.boundCount === 0) return;
+    if (result.boundCount === 0) {
+      toast({ title: t('page.scaffoldNone'), tone: 'neutral' });
+      return;
+    }
     const laidOut = autoLayoutGraph(result.nodes, result.edges);
     commitGraph({ nodes: laidOut, edges: result.edges }, 'content');
     setIssues(current => current.filter(issue => issue.step !== pageStep.id || !issue.field?.startsWith('bindings.')));
@@ -665,6 +668,7 @@ function EditorBody({
                 <CanvasToolbar
                   nodes={nodes}
                   canEdit={canOperate}
+                  panelOpen={!!selected}
                   canUndo={history.canUndo}
                   canRedo={history.canRedo}
                   selectedStepCount={selectedStepsCount}

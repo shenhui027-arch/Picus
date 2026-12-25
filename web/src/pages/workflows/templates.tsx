@@ -2,7 +2,7 @@ import { ArrowRight, ChevronDown, Clock, FilePlus2, Play, Sparkles } from 'lucid
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { useIsAdmin } from '../../lib/session';
+import { useIsAdmin, useTimezone } from '../../lib/session';
 import { Badge, Button, buttonClass, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Spinner, toast, Tooltip } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import { CoverPreview } from '../reports/blocks/Thumbnails';
@@ -93,14 +93,31 @@ function PresetBriefCard({
     [pageTpl, tReports, tpl.name, tpl.description, tpl.key],
   );
 
+  const siteTimezone = useTimezone();
+  const cron = tpl.definition.trigger.cron?.trim() ?? '';
+  const timezone = tpl.definition.trigger.timezone?.trim() ?? '';
   const minutes = tpl.definition.trigger.interval_minutes ?? 1440;
-  const freqLabel =
-    minutes >= 43200
+  const freqLabel = cron
+    ? t('trigger.summary.cron', { cron })
+    : minutes >= 43200
       ? t('templates.monthly')
       : minutes >= 10080
         ? t('templates.weekly')
         : t('templates.daily');
+  const cronTooltip = cron
+    ? (timezone
+      ? t('trigger.summary.cronTz', { cron, timezone })
+      : t('trigger.siteTimezone', { timezone: siteTimezone || 'UTC' }))
+    : '';
   const stopped = existingWorkflow?.enabled === false;
+  const scheduleBadge = (
+    <Badge tone="info">
+      <span className={cron ? 'inline-flex items-center gap-1 font-mono' : 'inline-flex items-center gap-1'}>
+        <Clock size={11} aria-hidden className="shrink-0" />
+        {freqLabel}
+      </span>
+    </Badge>
+  );
 
   const enableButton = (
     <Button
@@ -132,12 +149,15 @@ function PresetBriefCard({
       <div className="flex flex-1 flex-col justify-between gap-2.5 px-3.5 pb-3.5">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="info">
-              <span className="inline-flex items-center gap-1">
-                <Clock size={11} aria-hidden />
-                {freqLabel}
-              </span>
-            </Badge>
+            {cron ? (
+              <Tooltip content={cronTooltip}>
+                <span tabIndex={0} className="inline-flex">
+                  {scheduleBadge}
+                </span>
+              </Tooltip>
+            ) : (
+              scheduleBadge
+            )}
             <Badge tone="ok">{t('templates.noModel')}</Badge>
             {existingWorkflow && (
               <span className="ml-auto">
