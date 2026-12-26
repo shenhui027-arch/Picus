@@ -47,38 +47,64 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 		DocID:       docID,
 		Environment: effectiveEnv,
 	}
+	coverage := LogCoverage{Status: "complete", Complete: true}
+	unavailable := func() esRecordResult {
+		return esRecordResult{Reason: "record_unavailable", RecordRef: ref, Coverage: coverage}
+	}
 	path := "/" + url.PathEscape(index) + "/_doc/" + url.PathEscape(docID)
 	var docResp struct {
-		Index  string         `json:"_index"`
-		ID     string         `json:"_id"`
-		Found  bool           `json:"found"`
-		Source map[string]any `json:"_source"`
+		esSearchHit
+		Found bool `json:"found"`
 	}
-	statusCode, _, err := m.esRequestJSON(ctx, store.component, http.MethodGet, path, nil, &docResp)
+	_, _, err := m.esRequestJSON(ctx, store.component, http.MethodGet, path, nil, &docResp)
 	if err != nil {
 		var st *statusError
 		if errors.As(err, &st) && st.status == http.StatusNotFound {
-			return esRecordResult{
-				Available: false,
-				Reason:    "record_unavailable",
-				RecordRef: ref,
-				Coverage:  LogCoverage{Status: "complete", Complete: true},
-			}, nil
+			return unavailable(), nil
 		}
 		return esRecordResult{}, err
 	}
-	if statusCode == http.StatusNotFound || !docResp.Found {
-		return esRecordResult{
-			Available: false,
-			Reason:    "record_unavailable",
-			RecordRef: ref,
-			Coverage:  LogCoverage{Status: "complete", Complete: true},
-		}, nil
+	if !docResp.Found || docResp.Source == nil {
+		return unavailable(), nil
 	}
-	hit := esSearchHit{
-		Index:  cmp.Or(docResp.Index, index),
-		ID:     cmp.Or(docResp.ID, docID),
-		Source: docResp.Source,
+	hit := docResp.esSearchHit
+	hit.Index, hit.ID = cmp.Or(hit.Index, index), cmp.Or(hit.ID, docID)
+	if hit.Index != index || hit.ID != docID {
+		return unavailable(), nil
+	}
+
+	// GET is real-time, while search may still see an older document. Only
+	// supplement missing mappings from the exact same revision, never its source.
+	if missing := esFieldsToFetch(store.cfg, hit.Source); len(missing) > 0 {
+		if hit.SeqNo == nil || *hit.SeqNo < 0 || hit.PrimaryTerm <= 0 {
+			return unavailable(), nil
+		}
+		filters := []any{map[string]any{"term": map[string]any{"_id": docID}}}
+		if field := store.cfg.Fields.Environment; field != "" && effectiveEnv != "" {
+			filters = append(filters, map[string]any{"term": map[string]any{field: effectiveEnv}})
+		}
+		body := map[string]any{
+			"size": 1, "_source": false, "seq_no_primary_term": true, "fields": missing,
+			"query": map[string]any{"bool": map[string]any{"filter": filters}},
+		}
+		var resp esSearchResponse
+		if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, "/"+url.PathEscape(index)+"/_search", body, &resp); err != nil {
+			return esRecordResult{}, err
+		}
+		coverage = buildCoverage(resp, nil)
+		if !coverage.Complete {
+			return unavailable(), nil
+		}
+		if len(resp.Hits.Hits) == 1 {
+			mapped := resp.Hits.Hits[0]
+			if mapped.Index != index || mapped.ID != docID ||
+				mapped.SeqNo == nil || *mapped.SeqNo != *hit.SeqNo || mapped.PrimaryTerm != hit.PrimaryTerm {
+				return unavailable(), nil
+			}
+			hit.Fields = mapped.Fields
+		} else if effectiveEnv == "" || !slices.Contains(missing, store.cfg.Fields.Environment) {
+			return unavailable(), nil
+		}
 	}
 	item, ok := extractESLogItem(store, hit, effectiveEnv)
 	if !ok {
@@ -93,7 +119,7 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 		RecordRef: *item.RecordRef,
 		Item:      &item,
 		Document:  docResp.Source,
-		Coverage:  LogCoverage{Status: "complete", Complete: true},
+		Coverage:  coverage,
 	}, nil
 }
 
@@ -164,7 +190,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 			"pit":              map[string]any{"id": activePIT, "keep_alive": esPITKeepAlive},
 			"query":            filter,
 			"track_total_hits": false,
-			"fields":           []string{fields.Timestamp},
+			"fields":           esFieldsToFetch(store.cfg, nil),
 			"sort":             esLogSort(fields.Timestamp, order),
 		}
 		if len(after) > 0 {

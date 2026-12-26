@@ -496,11 +496,7 @@ func lookupField(doc map[string]any, path string) (any, bool) {
 	return cur, true
 }
 
-func fieldString(doc map[string]any, path string) string {
-	v, ok := lookupField(doc, path)
-	if !ok || v == nil {
-		return ""
-	}
+func esFieldString(v any) string {
 	switch x := v.(type) {
 	case string:
 		return x
@@ -525,19 +521,19 @@ func fieldString(doc map[string]any, path string) string {
 
 // parseESTimestamp parses a timestamp from _source, fields, or sort[0] while preserving exact
 // nanosecond precision for mixed date (millisecond) and date_nanos (nanosecond) indices.
-func parseESTimestamp(sourceVal any, fieldVals []json.RawMessage, sortFirst json.RawMessage) (raw string, ns int64) {
-	if s, ok := sourceVal.(string); ok && s != "" {
-		if t, err := parseTimestampString(s); err == nil {
-			return s, t.UnixNano()
-		}
-	}
-	if n, ok := parseTimestampNumber(sourceVal); ok {
-		t := time.Unix(0, n).UTC()
-		return t.Format(time.RFC3339Nano), n
-	}
+func parseESTimestamp(sourceVal any, fieldVals []any, sortFirst json.RawMessage) (raw string, ns int64) {
+	var fieldVal any
 	if len(fieldVals) > 0 {
-		if r, n, ok := parseRawTimestamp(fieldVals[0]); ok {
-			return r, n
+		fieldVal = fieldVals[0]
+	}
+	for _, v := range []any{sourceVal, fieldVal} {
+		if s, ok := v.(string); ok && s != "" {
+			if t, err := parseTimestampString(s); err == nil {
+				return s, t.UnixNano()
+			}
+		}
+		if n, ok := parseTimestampNumber(v); ok {
+			return time.Unix(0, n).UTC().Format(time.RFC3339Nano), n
 		}
 	}
 	if len(sortFirst) > 0 {
