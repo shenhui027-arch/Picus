@@ -3,7 +3,6 @@ package telemetry
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -178,43 +177,28 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	activePIT := pitID
 	defer func() { m.closePIT(store, activePIT) }()
 
-	fields := store.cfg.EffectiveFields()
 	effectiveEnv := cmp.Or(anchor.Environment, store.cfg.Environment)
 	query := buildESBoolQuery(store.cfg, esQueryFilter{
 		Start: anchorTime.Add(-win), End: anchorTime.Add(win),
 		Service: anchor.Service, Host: anchor.Host, Environment: effectiveEnv,
 	})
-	search := func(filter map[string]any, order string, size int, after []json.RawMessage) ([]esSearchHit, error) {
-		body := map[string]any{
-			"size":             size,
-			"pit":              map[string]any{"id": activePIT, "keep_alive": esPITKeepAlive},
-			"query":            filter,
-			"track_total_hits": false,
-			"fields":           esFieldsToFetch(store.cfg, nil),
-			"sort":             esLogSort(fields.Timestamp, order),
-		}
-		if len(after) > 0 {
-			body["search_after"] = after
-		}
-		var resp esSearchResponse
-		if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, "/_search", body, &resp); err != nil {
+	search := func(filter map[string]any, order string, size int, pos esLogPosition) ([]esSearchHit, error) {
+		resp, err := m.searchESHits(ctx, store, &activePIT, filter, order, size, pos, len(pos.SearchAfter) > 0, false)
+		if err != nil {
 			return nil, err
-		}
-		if resp.PitID != "" {
-			activePIT = resp.PitID
 		}
 		result.Coverage = MergeLogCoverage(result.Coverage, buildCoverage(resp, pitShards))
 		return resp.Hits.Hits, nil
 	}
 
-	// _shard_doc only identifies a record inside this PIT. Resolve the exact anchor here
+	// Shard positions only identify records inside this PIT. Resolve the exact anchor here
 	// instead of reusing a cursor from the initial search or comparing document IDs.
 	ref := anchor.RecordRef
 	hits, err := search(map[string]any{"bool": map[string]any{"filter": []any{
 		query,
 		map[string]any{"term": map[string]any{"_index": ref.Index}},
 		map[string]any{"term": map[string]any{"_id": ref.DocID}},
-	}}}, "asc", 1, nil)
+	}}}, "asc", 1, esLogPosition{})
 	if err != nil {
 		return esContextResult{}, err
 	}
@@ -224,7 +208,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	if len(hits) != 1 || hits[0].Index != ref.Index || hits[0].ID != ref.DocID {
 		return esContextResult{}, &userError{status: http.StatusConflict, code: "telemetry.context_anchor_unavailable", message: "当前日志快照中无法定位原始记录，请重新查询"}
 	}
-	position := hits[0].Sort
+	position := esLogPosition{SearchAfter: hits[0].Sort, TieKey: hits[0].tieKey()}
 	indexedNS, err := esContextTime(hits[0])
 	if err != nil {
 		return esContextResult{}, err
@@ -236,7 +220,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		if want == 0 {
 			return nil
 		}
-		hits, err := search(query, order, want+1, position)
+		hits, err := search(query, order, want, position)
 		if err != nil {
 			return err
 		}
