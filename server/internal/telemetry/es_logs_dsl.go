@@ -386,7 +386,26 @@ func parseLogQLToESFilter(query string, f *esQueryFilter) error {
 	return nil
 }
 
+// Facets and label probes expose logical names that can be used in a
+// follow-up selector. The physical field stays inside this adapter.
+func indexedLogLabel(label string) string {
+	switch label {
+	case "service_name", "service", "app", "application", "container", "job":
+		return "service_name"
+	case "detected_level", "level", "severity_text":
+		return "detected_level"
+	case "host", "hostname", "host_name", "instance", "node_name":
+		return "host_name"
+	case "deployment_environment", "deployment_environment_name", "env", "environment":
+		return "deployment_environment"
+	case "trace_id", "traceid", "traceID", "traceId":
+		return "trace_id"
+	}
+	return label
+}
+
 func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool {
+	name := indexedLogLabel(m.Name)
 	values := []string{m.Value}
 	switch m.Type {
 	case labels.MatchEqual:
@@ -396,8 +415,8 @@ func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool 
 	default:
 		return false
 	}
-	switch m.Name {
-	case "detected_level", "level", "severity_text":
+	switch name {
+	case "detected_level":
 		if len(f.Levels) != 0 || len(values) == 0 {
 			return false
 		}
@@ -408,7 +427,7 @@ func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool 
 		}
 		f.Levels = values
 		return true
-	case "trace_id", "traceid", "traceID", "traceId":
+	case "trace_id":
 		if f.TraceID != "" || m.Type != labels.MatchEqual || !traceIDPattern.MatchString(m.Value) || strings.Trim(m.Value, "0") == "" {
 			return false
 		}
@@ -418,8 +437,8 @@ func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool 
 	if pipeline || m.Value == "" {
 		return false
 	}
-	switch m.Name {
-	case "service_name", "service", "app", "application", "container", "job":
+	switch name {
+	case "service_name":
 		if f.Service != "" || len(f.Services) != 0 || f.RequireService {
 			return false
 		}
@@ -433,12 +452,12 @@ func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool 
 		default:
 			return false
 		}
-	case "deployment_environment", "deployment_environment_name", "env", "environment":
+	case "deployment_environment":
 		if f.Environment != "" || m.Type != labels.MatchEqual {
 			return false
 		}
 		f.Environment = m.Value
-	case "host", "hostname", "host_name", "instance", "node_name":
+	case "host_name":
 		if f.Host != "" || m.Type != labels.MatchEqual {
 			return false
 		}

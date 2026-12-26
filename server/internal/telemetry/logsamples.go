@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
 )
@@ -201,11 +200,8 @@ func (m *Module) logPeakSpan(ctx context.Context, query string, tr timeRange) (t
 	return timeRange{start, end}, nil
 }
 
-func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, u auth.User) {
-	if m.shouldUseESLogs(r) {
-		m.esLogSamples(w, r, u)
-		return
-	}
+func (l lokiLogs) samples(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	query, err := requireQuery(r)
 	var tr timeRange
 	var limit int

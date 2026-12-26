@@ -208,7 +208,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	if len(hits) != 1 || hits[0].Index != ref.Index || hits[0].ID != ref.DocID {
 		return esContextResult{}, &userError{status: http.StatusConflict, code: "telemetry.context_anchor_unavailable", message: "当前日志快照中无法定位原始记录，请重新查询"}
 	}
-	position := esLogPosition{SearchAfter: hits[0].Sort, TieKey: hits[0].tieKey()}
+	position := store.dialect.position(hits[0], nil)
 	indexedNS, err := esContextTime(hits[0])
 	if err != nil {
 		return esContextResult{}, err

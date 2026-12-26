@@ -71,6 +71,7 @@ type esStoreResolved struct {
 	source    source
 	component config.Component
 	cfg       config.LogSourceConfig
+	dialect   *esLogDialect
 }
 
 type esCursorPayload struct {
@@ -84,11 +85,6 @@ type esCursorPayload struct {
 	PITShards   *esShardsMeta `json:"shards,omitempty"`
 	StartNs     int64         `json:"st"`
 	EndNs       int64         `json:"en"`
-}
-
-type esLogPosition struct {
-	SearchAfter []json.RawMessage `json:"sa"`
-	TieKey      string            `json:"tie,omitempty"`
 }
 
 type esShardsMeta struct {
@@ -243,32 +239,8 @@ func (m *Module) resolveESStore(requestedSource, requestedEnv string) (esStoreRe
 			params:  map[string]any{"source": chosen.kind, "bound_environment": chosen.cfg.Environment, "requested_environment": reqEnv},
 		}
 	}
+	chosen.dialect = esDialectFor(chosen.cfg.Engine)
 	return chosen, nil
-}
-
-// shouldUseESLogs decides whether an existing log endpoint should route to ES/OpenSearch rather than Loki.
-func (m *Module) shouldUseESLogs(r *http.Request) bool {
-	q := r.URL.Query()
-	src := strings.ToLower(strings.TrimSpace(q.Get("source")))
-	if src == "elasticsearch" || src == "opensearch" {
-		return true
-	}
-	if src == "loki" {
-		return false
-	}
-	lokiConfigured := m.source(lokiSource.name).URL != ""
-	esComp := m.source(elasticsearchSource.name)
-	osComp := m.source(opensearchSource.name)
-	env := strings.TrimSpace(q.Get("environment"))
-	if env != "" {
-		if esComp.URL != "" && esComp.LogSource != nil && esComp.LogSource.Environment == env {
-			return true
-		}
-		if osComp.URL != "" && osComp.LogSource != nil && osComp.LogSource.Environment == env {
-			return true
-		}
-	}
-	return !lokiConfigured && (esComp.URL != "" || osComp.URL != "")
 }
 
 func (m *Module) esQueryFingerprint(store esStoreResolved, indices []string, f esQueryFilter, order string) string {
@@ -400,41 +372,6 @@ func escapeIndicesPath(indices []string) string {
 	return strings.Join(escaped, ",")
 }
 
-func (m *Module) openPIT(ctx context.Context, store esStoreResolved, indices []string) (string, *esShardsMeta, error) {
-	path := "/" + escapeIndicesPath(indices)
-	if store.cfg.Engine == "opensearch" {
-		path += "/_search/point_in_time?keep_alive=" + esPITKeepAlive
-	} else {
-		path += "/_pit?keep_alive=" + esPITKeepAlive
-	}
-	var resp struct {
-		ID     string        `json:"id"`
-		PitID  string        `json:"pit_id"`
-		Shards *esShardsMeta `json:"_shards"`
-	}
-	if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, path, nil, &resp); err != nil {
-		return "", nil, err
-	}
-	pitID := cmp.Or(resp.ID, resp.PitID)
-	if pitID == "" {
-		return "", nil, &badResponseError{errors.New("cluster did not return a point-in-time id")}
-	}
-	return pitID, resp.Shards, nil
-}
-
-func (m *Module) closePIT(store esStoreResolved, pitID string) {
-	if pitID == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), esPITCloseTimeout)
-	defer cancel()
-	if store.cfg.Engine == "opensearch" {
-		_, _, _ = m.esRequestJSON(ctx, store.component, http.MethodDelete, "/_search/point_in_time", map[string]any{"pit_id": []string{pitID}}, nil)
-		return
-	}
-	_, _, _ = m.esRequestJSON(ctx, store.component, http.MethodDelete, "/_pit", map[string]any{"id": pitID}, nil)
-}
-
 func isPITExpiredError(err error) bool {
 	var st *statusError
 	if !errors.As(err, &st) {
@@ -482,108 +419,6 @@ func buildCoverage(resp esSearchResponse, pitShards *esShardsMeta) LogCoverage {
 		cov.Complete = false
 	}
 	return cov
-}
-
-func (h esSearchHit) tieKey() string {
-	return h.Index + "\x00" + h.ID
-}
-
-func sameESPosition(a, b []json.RawMessage) bool {
-	return len(a) == 2 && len(b) == 2 && bytes.Equal(a[0], b[0]) && bytes.Equal(a[1], b[1])
-}
-
-func orderOpenSearchTies(hits []esSearchHit, pos esLogPosition, order string) []esSearchHit {
-	compare := func(a, b string) int {
-		if order == "desc" {
-			return strings.Compare(b, a)
-		}
-		return strings.Compare(a, b)
-	}
-	for i := 0; i < len(hits); {
-		j := i + 1
-		for j < len(hits) && sameESPosition(hits[i].Sort, hits[j].Sort) {
-			j++
-		}
-		if j > i+1 {
-			slices.SortFunc(hits[i:j], func(a, b esSearchHit) int {
-				return compare(a.tieKey(), b.tieKey())
-			})
-		}
-		i = j
-	}
-	for pos.TieKey != "" && len(hits) > 0 && sameESPosition(hits[0].Sort, pos.SearchAfter) && compare(hits[0].tieKey(), pos.TieKey) <= 0 {
-		hits = hits[1:]
-	}
-	return hits
-}
-
-// OpenSearch 2.19 has no _shard_doc. Inside a PIT, _doc is unique per shard,
-// so only hits from different shards can tie. Order each such group locally
-// by (index, id) without enabling fielddata on _id.
-func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, lookahead, trackTotal bool) (esSearchResponse, error) {
-	os := store.cfg.Engine == "opensearch"
-	docField := "_shard_doc"
-	if os {
-		docField = "_doc"
-	}
-	size := limit
-	if lookahead {
-		size++
-	}
-	body := map[string]any{
-		"query":            query,
-		"track_total_hits": trackTotal,
-		"fields":           esFieldsToFetch(store.cfg, nil),
-		"sort": []any{
-			map[string]any{store.cfg.EffectiveFields().Timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
-			map[string]any{docField: order},
-		},
-	}
-	if len(pos.SearchAfter) > 0 {
-		body["search_after"] = pos.SearchAfter
-	}
-	if os && pos.TieKey != "" {
-		// Re-read the boundary group, including the anchor, in either direction.
-		doc, err := strconv.ParseInt(string(pos.SearchAfter[1]), 10, 32)
-		if err != nil {
-			return esSearchResponse{}, &badResponseError{errors.New("invalid OpenSearch _doc sort value")}
-		}
-		if order == "asc" {
-			doc--
-		} else {
-			doc++
-		}
-		body["search_after"] = []any{pos.SearchAfter[0], doc}
-		size++
-	}
-
-	for {
-		body["size"] = size
-		body["pit"] = map[string]any{"id": *pit, "keep_alive": esPITKeepAlive}
-		var resp esSearchResponse
-		if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, "/_search", body, &resp); err != nil {
-			return esSearchResponse{}, err
-		}
-		if resp.PitID != "" {
-			*pit = resp.PitID
-		}
-		if !os || !lookahead {
-			return resp, nil
-		}
-
-		hits := orderOpenSearchTies(resp.Hits.Hits, pos, order)
-		// A full response may end mid-group. Never page past unseen members.
-		if len(resp.Hits.Hits) < size || len(hits) > limit && !sameESPosition(hits[limit-1].Sort, hits[len(hits)-1].Sort) {
-			resp.Hits.Hits = hits[:min(len(hits), limit+1)]
-			return resp, nil
-		}
-		// Grow only the extra rows geometrically, up to the default result window.
-		const maxWindow = 10000
-		if size >= maxWindow {
-			return esSearchResponse{}, &badResponseError{errors.New("OpenSearch log tie exceeds result window")}
-		}
-		size = min(maxWindow, size+max(4, size-limit))
-	}
 }
 
 // Multi-fields and aliases need not have a corresponding key in _source.
@@ -686,12 +521,8 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 			pitShards = nil
 		}
 		last := hits[len(hits)-1]
-		next := esLogPosition{SearchAfter: last.Sort}
-		if store.cfg.Engine == "opensearch" && sameESPosition(last.Sort, resp.Hits.Hits[limit].Sort) {
-			next.TieKey = last.tieKey()
-		}
 		nextCursor = m.encodeESCursor(esCursorPayload{
-			esLogPosition: next,
+			esLogPosition: store.dialect.position(last, &resp.Hits.Hits[limit]),
 			SourceID:      store.kind,
 			Engine:        store.cfg.Engine,
 			Environment:   effectiveEnv,

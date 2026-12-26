@@ -12,55 +12,10 @@ import (
 	"picus/internal/httpapi"
 )
 
-// logSearch serves GET /api/v1/telemetry/logs — the structured, read-only log query endpoint
-// supporting Elasticsearch, OpenSearch, and Loki with explicit coverage semantics.
-func (m *Module) logSearch(w http.ResponseWriter, r *http.Request, u auth.User) {
-	q := r.URL.Query()
-	if q.Get("dsl") != "" || q.Get("raw_query") != "" || q.Get("raw_dsl") != "" {
-		m.failES(w, r, elasticsearchSource, badRequest("telemetry.raw_dsl_forbidden", "只支持结构化筛选条件，不接受原始查询 DSL"))
-		return
-	}
-	srcParam := strings.ToLower(strings.TrimSpace(q.Get("source")))
-	if srcParam == "loki" || (srcParam == "" && !m.shouldUseESLogs(r)) {
-		m.lokiStructuredSearch(w, r, u)
-		return
-	}
-	m.esLogQuery(w, r, u)
-}
-
-func (m *Module) lokiStructuredSearch(w http.ResponseWriter, r *http.Request, u auth.User) {
-	q := r.URL.Query()
-	if strings.TrimSpace(q.Get("query")) != "" {
-		m.logQuery(w, r, u)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
-	defer cancel()
-	serviceLabel := m.lokiServiceLabel(ctx)
-	var matchers []string
-	if svc := strings.TrimSpace(q.Get("service")); svc != "" {
-		matchers = append(matchers, serviceLabel+"="+strconv.Quote(svc))
-	} else {
-		matchers = append(matchers, serviceLabel+`=~".+"`)
-	}
-	if env := strings.TrimSpace(q.Get("environment")); env != "" {
-		matchers = append(matchers, `deployment_environment=`+strconv.Quote(env))
-	}
-	logql := "{" + strings.Join(matchers, ",") + "}"
-	if lvl := strings.TrimSpace(q.Get("level")); lvl != "" {
-		logql += ` | detected_level=` + strconv.Quote(strings.ToLower(lvl))
-	}
-	if tid := strings.TrimSpace(q.Get("trace_id")); tid != "" {
-		logql += ` | trace_id=` + strconv.Quote(tid)
-	}
-	if kw := strings.TrimSpace(cmp.Or(q.Get("q"), q.Get("keyword"))); kw != "" {
-		logql += ` |= ` + strconv.Quote(kw)
-	}
-	cloned := r.Clone(r.Context())
-	nq := cloned.URL.Query()
-	nq.Set("query", logql)
-	cloned.URL.RawQuery = nq.Encode()
-	m.logQuery(w, cloned, u)
+// The structured search route and legacy LogQL-compatible route both
+// translate into the same indexed query.
+func (s indexedLogs) search(w http.ResponseWriter, r *http.Request) {
+	s.query(w, r)
 }
 
 func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error) {
@@ -115,7 +70,8 @@ func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error
 	return f, nil
 }
 
-func (m *Module) esLogQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s indexedLogs) query(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	var limit int
@@ -296,8 +252,9 @@ func parseClampedInt(raw string, def, lo, hi int) int {
 	return max(lo, min(n, hi))
 }
 
-// esTraceLogs resolves trace-correlated logs from Elasticsearch or OpenSearch for /traces/{id}/logs.
-func (m *Module) esTraceLogs(w http.ResponseWriter, r *http.Request, trace traceView, service, traceID string, tr timeRange, limit int) {
+// trace resolves trace-correlated logs from Elasticsearch or OpenSearch for /traces/{id}/logs.
+func (s indexedLogs) trace(w http.ResponseWriter, r *http.Request, trace traceView, service, traceID string, tr timeRange, limit int) {
+	m := s.Module
 	q := r.URL.Query()
 	env := strings.TrimSpace(q.Get("environment"))
 	if env == "" {
