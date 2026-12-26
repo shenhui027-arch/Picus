@@ -215,7 +215,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
                         {formatDuration(win.duration_seconds, t)}
                       </Td>
                       <Td className="whitespace-nowrap font-mono tabular-nums">
-                        {formatNumber(win.peak, { maximumFractionDigits: 4 })}
+                        {win.peak === null ? '—' : formatNumber(win.peak, { maximumFractionDigits: 4 })}
                       </Td>
                       <Td className="max-w-[260px] truncate font-mono text-[11px] text-muted" title={formatLabels(win.labels)}>
                         {formatLabels(win.labels)}

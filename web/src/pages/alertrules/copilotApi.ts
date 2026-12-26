@@ -9,7 +9,7 @@ export interface BacktestFiringWindow {
   start: string;
   end: string;
   duration_seconds: number;
-  peak: number;
+  peak: number | null;
   labels: Record<string, string>;
 }
 
