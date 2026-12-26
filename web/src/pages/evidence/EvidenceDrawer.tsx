@@ -9,6 +9,8 @@ import { useToolDisplayName } from '../assistant/toolDisplay';
 import { formatSpan } from '../investigate/format';
 import { formatDuration, useTelemetryConfig } from '../telemetry/common';
 import { LogRecordDrawer } from '../telemetry/LogRecordDrawer';
+import { sourceDisplayName } from '../telemetry/logExplore';
+import { logRecordKey } from './logReplay';
 import { EvidenceReader } from './EvidenceReader';
 import { extractPrimaryQuery, extractRecordRefs, extractResultFacts, recordRefExploreHref, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader, type LogRecordRef } from './sourceLink';
 import { EvidenceFigure } from '../../genui/OperationFigure';
@@ -131,10 +133,7 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
     return [...entries];
   }, [item.facts, item.tool, result, logs, t]);
   const source = !compact ? item.source : undefined;
-  const computedLink = item.source ? null : sourceLinkFor(logs ? { ...item, args: logs.args } : item, serviceLabel);
-  const link = computedLink ?? (!item.source && recordRefs.length > 0
-    ? { href: recordRefExploreHref(recordRefs[0]), labelKey: 'logs' as const, approximate: false, dropped: [] as string[] }
-    : null);
+  const link = item.source ? null : sourceLinkFor(logs ? { ...item, args: logs.args } : item, serviceLabel);
   const at = item.at && Number.isFinite(Date.parse(item.at)) ? formatClock(item.at, timezone, true) : '';
   return (
     <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
@@ -182,10 +181,10 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
             {recordRefs.slice(0, 10).map(ref => (
               <li
-                key={`${ref.source}:${ref.index}:${ref.doc_id}`}
+                key={logRecordKey(ref)}
                 className="flex flex-wrap items-center gap-2 rounded-md border border-panel-2 bg-panel px-2.5 py-1.5 text-xs"
               >
-                <Badge tone="accent">{ref.source === 'opensearch' ? 'OpenSearch' : 'Elasticsearch'}</Badge>
+                <Badge tone="accent">{sourceDisplayName(ref.source)}</Badge>
                 <span className="min-w-0 truncate font-mono text-fg" title={`${ref.index} / ${ref.doc_id}`}>
                   {ref.index} / {ref.doc_id}
                 </span>

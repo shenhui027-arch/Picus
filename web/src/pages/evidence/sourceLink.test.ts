@@ -365,6 +365,29 @@ describe('sourceLinkFor', () => {
     expect(samples?.text).toBe('timeout');
   });
 
+  it('keeps partial raw logs and safe records available when a structured query cannot be replayed', () => {
+    const ref = { source: 'opensearch', index: 'logs-prod', doc_id: 'doc/1', environment: 'prod' };
+    const query = '{app="shop"} |= "timeout"';
+    const archive = JSON.stringify({
+      source_kind: ref.source, query, coverage: { complete: false },
+      window: { start: '2026-11-25T09:00:00Z', end: AT },
+      lines: [
+        { line: 'timeout', record_ref: ref },
+        { line: '[REDACTED]', record_ref: { ...ref, doc_id: '[REDACTED]' } },
+      ],
+    });
+    const logs = recordedLogs('query_logql', archive, { query });
+    expect(logs).toMatchObject({ partial: true, text: 'timeout\n[REDACTED]' });
+    expect(sourceLinkFor({ tool: 'query_logql', args: logs?.args, at: AT })).toBeNull();
+    expect(extractRecordRefs({}, archive)).toEqual([ref]);
+    for (const conditions of [
+      { indices: [null] }, { indices: ['api-*'], index: 'other-*' }, { services: 'shop' },
+      { q: 'timeout', keyword: 'denied' }, { host: ['machine'] },
+    ]) {
+      expect(sourceLinkFor({ tool: 'query_logs', args: { source: ref.source, ...conditions }, at: AT })).toBeNull();
+    }
+  });
+
   it('extracts deduplicated ES/OpenSearch record_ref entries from evidence results', () => {
     const refs = extractRecordRefs(
       { source: 'elasticsearch', service: 'checkout' },

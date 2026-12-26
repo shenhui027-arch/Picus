@@ -1,4 +1,5 @@
-import { queryString, type TimeRange } from './common';
+import { queryString, type TimeRange } from './query';
+import { isStructuredLogSource, structuredParams } from './logExplore';
 import { api } from '../../lib/api';
 
 export type StructuredLogSourceKind = 'elasticsearch' | 'opensearch';
@@ -145,6 +146,21 @@ export interface VolumeResult extends LogAggregation {
   count: number;
 }
 
+// Loki points mark the ends of query-relative steps. A date histogram marks UTC-aligned
+// starts, including the bucket beginning at an inclusive upper bound.
+export function logVolumeGrid(volume: VolumeResult, range: TimeRange) {
+  const step = Math.max(1, volume.step);
+  const aligned = isStructuredLogSource(volume.source_kind);
+  const start = aligned ? Math.floor(range.start / step) * step : range.start;
+  const span = (range.end - start) / step;
+  return {
+    count: aligned ? Math.floor(span) + 1 : Math.ceil(span),
+    endTime: (index: number) => (start + (index + 1) * step) * 1000,
+    labelTime: (index: number) => Math.max(range.start, start + (aligned ? index : index + 1) * step) * 1000,
+    indexAt: (time: number) => Math.floor((time / 1000 - start - (aligned ? 0 : step / 2)) / step),
+  };
+}
+
 interface FacetGroup {
   label: string;
   title: string;
@@ -161,19 +177,6 @@ export const logPageSizes = [50, 100, 200, 500];
 
 export const fetchLogs = (query: string, range: TimeRange, page: { cursor?: string; limit?: number } = {}) =>
   api<LogQueryResult>(`/telemetry/logs/query?${queryString(range, { query, limit: page.limit ?? logLimit, cursor: page.cursor || undefined })}`);
-
-function structuredParams(filter: StructuredLogFilter) {
-  return {
-    source: filter.source,
-    service: filter.service?.trim() || undefined,
-    environment: filter.environment?.trim() || undefined,
-    level: filter.level?.trim() || undefined,
-    trace_id: filter.trace_id?.trim() || undefined,
-    host: filter.host?.trim() || undefined,
-    indices: filter.indices?.length ? filter.indices.join(',') : undefined,
-    q: filter.keyword?.trim() || undefined,
-  };
-}
 
 export function structuredLogsPath(
   filter: StructuredLogFilter,

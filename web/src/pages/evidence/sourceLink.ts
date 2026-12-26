@@ -1,170 +1,19 @@
 /**
  * Recreates a cited query in Explore using the URL parameters the console supports. Pure; no network.
  */
-import { splitQuery } from '../telemetry/logqlFacets';
+import { deriveLogQuery, logReplayLink, parseRecordRef, recordRefExploreHref } from './logReplay';
+import {
+  appendWindow, asRecord, escapeRegex, makeSourceLink, parseTimestampMs, readNumber, readString, recordedText,
+  resolveWindow, stripStepHeader, type ArgsRecord, type CitedCall, type SourceLink,
+} from './recordedCall';
 
-/** One tool call as the evidence UI sees it: the step's name and arguments, and when it ran. */
-export interface CitedCall {
-  tool: string;
-  args: unknown;
-  /** When the call ran (RFC 3339); anchors relative windows without an explicit end. */
-  at: string;
-}
+export { escapeRegex, stripStepHeader, type CitedCall, type SourceLink } from './recordedCall';
+export { extractRecordRefs, parseRecordRef, recordedLogs, recordRefExploreHref } from './logReplay';
+export type { LogRecordRef } from '../telemetry/logsApi';
 
-export interface SourceLink {
-  /** A console path, always starting with "/". */
-  href: string;
-  /** i18n key under evidence.source.*: metrics, logs, traces, device, knowledge. */
-  labelKey: 'metrics' | 'logs' | 'traces' | 'device' | 'knowledge';
-  approximate: boolean;
-  /** Parameters or conditions that the console could not fully reproduce. */
-  dropped: string[];
-}
-
-export interface LogRecordRef {
-  source: 'elasticsearch' | 'opensearch';
-  index: string;
-  doc_id: string;
-  timestamp?: string;
-  environment?: string;
-}
-
-export function parseRecordRef(value: unknown): LogRecordRef | null {
-  const obj = asRecord(value);
-  if (!obj) return null;
-  const rawSource = structuredLogSource(obj);
-  if (!rawSource) return null;
-  const index = readString(obj, 'index');
-  const docId = readString(obj, 'doc_id');
-  if (!index || !docId) return null;
-  const timestamp = readString(obj, 'timestamp') ?? undefined;
-  const environment = readString(obj, 'environment') ?? undefined;
-  return {
-    source: rawSource,
-    index,
-    doc_id: docId,
-    ...(timestamp ? { timestamp } : {}),
-    ...(environment ? { environment } : {}),
-  };
-}
-
-/** Builds a direct Explore logs deep-link pointing at an immutable ES/OpenSearch log record. */
-export function recordRefExploreHref(
-  ref: LogRecordRef,
-  window?: { from: number; to: number } | null,
-): string {
-  const params = new URLSearchParams({
-    tab: 'logs',
-    source: ref.source,
-    record_source: ref.source,
-    record_index: ref.index,
-    record_doc_id: ref.doc_id,
-  });
-  if (ref.environment) {
-    params.set('environment', ref.environment);
-    params.set('record_env', ref.environment);
-  }
-  if (ref.timestamp) {
-    params.set('record_ts', ref.timestamp);
-  }
-  if (window) {
-    appendWindow(params, window);
-  } else if (ref.timestamp) {
-    const ms = parseTimestampMs(ref.timestamp);
-    if (ms !== null) {
-      const sec = Math.floor(ms / 1000);
-      appendWindow(params, { from: sec - 300, to: sec + 300 });
-    }
-  }
-  return `/explore?${params}`;
-}
-
-/** Collects deduplicated ES/OpenSearch `record_ref` entries from tool args and JSON output. */
-export function extractRecordRefs(args: unknown, result?: string): LogRecordRef[] {
-  const seen = new Set<string>();
-  const out: LogRecordRef[] = [];
-  const push = (candidate: unknown) => {
-    const ref = parseRecordRef(candidate);
-    if (!ref) return;
-    const key = `${ref.source}:${ref.index}:${ref.doc_id}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(ref);
-  };
-
-  const argsObj = asRecord(args);
-  if (argsObj) {
-    push(argsObj.record_ref);
-    push(argsObj);
-  }
-
-  if (result) {
-    const clean = stripStepHeader(result).trim();
-    const start = clean.indexOf('{');
-    const end = clean.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      const payload = asRecord(clean.slice(start, end + 1));
-      if (payload) {
-        push(payload.record_ref);
-        const item = asRecord(payload.item);
-        if (item) push(item.record_ref);
-        for (const listKey of ['items', 'lines', 'samples', 'records'] as const) {
-          const rows = payload[listKey];
-          if (!Array.isArray(rows)) continue;
-          for (const row of rows) {
-            const rowObj = asRecord(row);
-            if (!rowObj) continue;
-            push(rowObj.record_ref);
-          }
-        }
-      }
-    }
-  }
-
-  return out;
-}
-
-type ArgsRecord = Record<string, unknown>;
-
-const STEP_HEADER_RE = /^\[(?:m\d+:)?E\d+\]\s*工具\s+\S+\s+的(?:结果|结论|调用失败)[^\n]*\r?\n/;
 const CITE_TAG_RE = /\[(?:m\d+:)?E\d+(?:\s*,\s*(?:m\d+:)?E\d+)*\]/g;
 const KNOWLEDGE_REF_RE = /^K(\d+)(?::(\d+))?(?:@([^\s]+))?$/;
 const DEVICE_PREFIX_RE = /^device:(\d+)$/;
-
-/** Strips the agent protocol header line (`[E4] 工具 ... 的结果...`) when present. */
-export function stripStepHeader(raw: string): string {
-  return raw.replace(STEP_HEADER_RE, '');
-}
-
-function asRecord(args: unknown): ArgsRecord | null {
-  if (typeof args === 'string') {
-    const trimmed = args.trim();
-    if (!trimmed.startsWith('{')) return null;
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ArgsRecord) : null;
-    } catch {
-      return null;
-    }
-  }
-  if (args && typeof args === 'object' && !Array.isArray(args)) {
-    return args as ArgsRecord;
-  }
-  return null;
-}
-
-// Do not trim a command or query when copying its recorded text.
-function recordedText(record: ArgsRecord, ...keys: string[]): string | null {
-  for (const key of keys) {
-    const text = record[key];
-    if (typeof text === 'string' && text.trim()) return text;
-  }
-  return null;
-}
-
-function readString(record: ArgsRecord, ...keys: string[]): string | null {
-  return recordedText(record, ...keys)?.trim() ?? null;
-}
 
 // Only project complete search hits. An unparseable archive must stay readable as raw text.
 export function recordedTraces(tool: string, text: string) {
@@ -189,44 +38,6 @@ export function recordedTraces(tool: string, text: string) {
   return { rows, source: readString(record, 'source'), note: readString(record, 'note') };
 }
 
-function structuredLogSource(record: ArgsRecord | null): LogRecordRef['source'] | null {
-  const kind = record && readString(record, 'source_kind', 'source')?.toLowerCase();
-  return kind === 'elasticsearch' || kind === 'opensearch' ? kind : null;
-}
-
-// A digest or an aggregation can still identify its source and window without containing raw lines.
-export function recordedLogs(tool: string, text: string, original?: unknown) {
-  if (!['query_logql', 'log_samples', 'log_stats', 'log_overview'].includes(tool)) return null;
-  const end = text.lastIndexOf('}');
-  const record = asRecord(text.slice(0, end + 1));
-  if (!record) return null;
-  const args = asRecord(original);
-  const source = readString(record, 'source_kind')?.toLowerCase() ?? structuredLogSource(record) ?? structuredLogSource(args);
-  const lines = Array.isArray(record.lines) && record.lines.every(row => typeof row?.line === 'string')
-    ? record.lines.map(row => row.line as string) : null;
-  if (!lines && !source) return null;
-  const window = asRecord(record.window ?? record.fault_window);
-  const query = readString(record, 'query', 'logql', 'selector') ?? readString(asRecord(record.scope) ?? {}, 'selector');
-  const multiple = Array.isArray(record.windows) && record.windows.length > 1;
-  const start = parseTimestampMs(window?.start);
-  const finish = parseTimestampMs(window?.end);
-  const requestedSource = args && readString(args, 'source_kind', 'source')?.toLowerCase();
-  const requestedQuery = args && readString(args, 'query');
-  const conflict = source && ((requestedSource && requestedSource !== source) || (requestedQuery && requestedQuery !== query));
-  let replay = source ? null : args;
-  if (!conflict && !multiple && query && start !== null && finish !== null && start < finish) {
-    replay = { ...args, query, start: window?.start, end: window?.end, ref: record.ref ?? args?.ref };
-    if (source) replay.source_kind = source;
-  }
-  return {
-    text: lines?.join('\n'),
-    query,
-    partial: record.has_more === true || record.more === true || Number(record.lines_clipped) > 0
-      || Number(record.returned) > (lines?.length ?? 0) || Array.isArray(record.patterns),
-    args: replay,
-  };
-}
-
 function readPositiveInt(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -239,61 +50,6 @@ function readPositiveInt(value: unknown): number | null {
     }
   }
   return null;
-}
-
-function readNumber(record: ArgsRecord, ...keys: string[]): number | null {
-  for (const key of keys) {
-    const val = record[key];
-    if (typeof val === 'number' && Number.isFinite(val)) return val;
-    if (typeof val === 'string' && val.trim() !== '') {
-      const parsed = Number(val);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  return null;
-}
-
-function parseTimestampMs(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    if (value <= 0) return null;
-    return value > 1e12 ? value : value * 1000;
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-      const num = Number(trimmed);
-      if (!Number.isFinite(num) || num <= 0) return null;
-      return num > 1e12 ? num : num * 1000;
-    }
-    const ms = Date.parse(trimmed);
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-}
-
-function resolveWindow(args: ArgsRecord, at: string, defaultMinutes: number | null): { from: number; to: number } | null {
-  const startMs = parseTimestampMs(args.start ?? args.from);
-  const endMs = parseTimestampMs(args.end ?? args.to) ?? parseTimestampMs(at);
-  if (endMs === null) return null;
-  const to = Math.floor(endMs / 1000);
-  if (startMs !== null) {
-    const from = Math.floor(startMs / 1000);
-    return from <= to ? { from: Math.min(from, to - 1), to } : null;
-  }
-  const lookbackMinutes = readNumber(args, 'lookback_minutes');
-  const minutes = lookbackMinutes !== null && lookbackMinutes > 0 ? lookbackMinutes : defaultMinutes;
-  return minutes === null ? null : { from: to - Math.max(60, Math.round(minutes * 60)), to };
-}
-
-function appendWindow(params: URLSearchParams, window: { from: number; to: number } | null): void {
-  if (!window) return;
-  params.set('from', String(window.from));
-  params.set('to', String(window.to));
-}
-
-function makeSourceLink(href: string, labelKey: SourceLink['labelKey'], dropped: string[] = []): SourceLink {
-  return { href, labelKey, approximate: dropped.length > 0, dropped };
 }
 
 function traceSearchLink(args: ArgsRecord, at: string): SourceLink {
@@ -358,70 +114,6 @@ function traceSearchLink(args: ArgsRecord, at: string): SourceLink {
   return makeSourceLink(`/explore?${params}`, 'traces', [...dropped]);
 }
 
-export function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function deriveLogQuery(args: ArgsRecord, serviceLabel: string | null): string | null {
-  const direct = readString(args, 'query', 'logql', 'q', 'selector');
-  if (direct) return direct;
-  if (!serviceLabel) return null;
-  const service = readString(args, 'service');
-  if (service) return `{${serviceLabel}=${JSON.stringify(service)}}`;
-  const rawServices = args.services;
-  if (Array.isArray(rawServices)) {
-    const list = rawServices
-      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-      .map(item => item.trim());
-    if (list.length === 1) return `{${serviceLabel}=${JSON.stringify(list[0])}}`;
-    if (list.length > 1) {
-      const joined = list.map(escapeRegex).join('|');
-      return `{${serviceLabel}=~${JSON.stringify(joined)}}`;
-    }
-  }
-  const host = readString(args, 'host');
-  if (host) return `{${serviceLabel}=~".+"} | host_name=${JSON.stringify(host)}`;
-  return args.all === true ? `{${serviceLabel}=~".+"}` : null;
-}
-
-// The structured Explore form can only express one exact value per field. Never copy
-// a partial selector or turn a LogQL line filter into a match_phrase search.
-const logFields: Record<string, string> = {
-  service_name: 'service', service: 'service', app: 'service', application: 'service', container: 'service', job: 'service',
-  deployment_environment: 'environment', deployment_environment_name: 'environment', env: 'environment', environment: 'environment',
-  host: 'host', hostname: 'host', host_name: 'host', instance: 'host', node_name: 'host',
-  detected_level: 'level', level: 'level', severity_text: 'level',
-  trace_id: 'trace_id', traceid: 'trace_id', traceID: 'trace_id', traceId: 'trace_id',
-};
-
-function applyStructuredQuery(params: URLSearchParams, query: string): boolean {
-  if (!query.startsWith('{')) {
-    if (/[{}]/.test(query) || /^(?:\||!=|!~)/.test(query) || params.has('q')) return false;
-    params.set('q', query);
-    return true;
-  }
-  const { matchers, head, stages } = splitQuery(query);
-  if (!matchers?.length || head.trim()) return false;
-  for (const stage of stages) {
-    const part = splitQuery(`{${stage.slice(1)}}`);
-    if (part.matchers?.length !== 1 || part.head.trim() || part.stages.length) return false;
-    const field = logFields[part.matchers[0].name];
-    if (field !== 'level' && field !== 'trace_id') return false;
-    matchers.push(part.matchers[0]);
-  }
-  const seen = new Set<string>();
-  for (const { name, op, value, text } of matchers) {
-    const key = logFields[name];
-    if (typeof key !== 'string' || op !== '=' || !value || value.trim() !== value || seen.has(key)) return false;
-    // The facet editor tolerates unknown escapes. A replay needs a lossless round trip.
-    if (!text.endsWith(JSON.stringify(value)) && !text.endsWith('`' + value + '`')) return false;
-    if ((key === 'level' && value.includes(',')) || (params.has(key) && params.get(key) !== value)) return false;
-    params.set(key, value);
-    seen.add(key);
-  }
-  return true;
-}
-
 function extractDeviceId(tool: string, args: ArgsRecord): number | null {
   const fromDeviceId = readPositiveInt(args.device_id);
   if (fromDeviceId !== null) return fromDeviceId;
@@ -474,56 +166,6 @@ export function sourceLinkFor(call: CitedCall, serviceLabel: string | null = 'se
     return makeSourceLink(recordRefExploreHref(directRecordRef, window), 'logs');
   }
 
-  const source = structuredLogSource(args);
-  if (
-    source &&
-    (call.tool === 'query_logs' ||
-      call.tool === 'search_logs' ||
-      call.tool === 'query_logql' ||
-      call.tool === 'log_samples' ||
-      call.tool === 'log_overview' ||
-      call.tool === 'log_stats' ||
-      call.tool === 'get_log_record')
-  ) {
-    // The template and multi-service constraints have no equivalent in the structured form.
-    if (call.tool === 'log_samples' || call.tool === 'get_log_record' || args.all === true) return null;
-    const params = new URLSearchParams({ tab: 'logs', source });
-    if (Array.isArray(args.services)) {
-      if (args.services.length !== 1 || typeof args.services[0] !== 'string' || !args.services[0].trim()) return null;
-      params.set('service', args.services[0].trim());
-    }
-    for (const key of ['service', 'environment', 'level', 'trace_id', 'host'] as const) {
-      const value = readString(args, key);
-      if (value && params.has(key) && params.get(key) !== value) return null;
-      if (value) params.set(key, value);
-    }
-    const keyword = readString(args, 'q', 'keyword');
-    if (keyword) params.set('q', keyword);
-    const query = readString(args, 'query', 'logql', 'selector');
-    if (['query', 'logql', 'selector'].some(key => args[key] != null && readString(args, key) !== query)) return null;
-    if (query && !applyStructuredQuery(params, query)) return null;
-    if (!query && call.tool === 'query_logql' && !keyword) return null;
-    if (args.order === 'asc') params.set('order', 'asc');
-    const rawIndices = args.indices;
-    if (Array.isArray(rawIndices)) {
-      const cleaned = rawIndices
-        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-        .map(item => item.trim());
-      if (cleaned.length > 0) params.set('indices', cleaned.join(','));
-    } else {
-      const singleIndex = readString(args, 'indices', 'index');
-      if (singleIndex) params.set('indices', singleIndex);
-    }
-    const overview = call.tool === 'log_overview';
-    const start = args.start ?? args.from;
-    const end = args.end ?? args.to;
-    if ((start != null && parseTimestampMs(start) === null) || (end != null && parseTimestampMs(end) === null)) return null;
-    const window = resolveWindow(args, call.at, overview ? 30 : 60);
-    if (!window) return null;
-    appendWindow(params, window);
-    return makeSourceLink(`/explore?${params}`, 'logs', overview ? ['baseline_windows'] : []);
-  }
-
   switch (call.tool) {
     case 'query_promql':
     case 'get_metric_series': {
@@ -543,30 +185,14 @@ export function sourceLinkFor(call: CitedCall, serviceLabel: string | null = 'se
       return makeSourceLink(`/explore?${params}`, 'metrics', dropped);
     }
 
+    case 'query_logs':
+    case 'search_logs':
+    case 'get_log_record':
     case 'query_logql':
     case 'log_samples':
     case 'log_overview':
-    case 'log_stats': {
-      const kind = readString(args, 'source_kind', 'source')?.toLowerCase();
-      if (kind && kind !== 'loki') return null;
-      const query = deriveLogQuery(args, serviceLabel);
-      if (!query) return null;
-      const params = new URLSearchParams({ tab: 'logs', q: query });
-      const dropped: string[] = [];
-      // Samples use the referenced template's window and have no call-relative default.
-      const defaultMinutes = call.tool === 'log_samples' ? null : call.tool === 'log_overview' ? 30 : 60;
-      const window = resolveWindow(args, call.at, defaultMinutes);
-      if (call.tool === 'log_overview') {
-        // The backend expands a single service's dependencies and discovers the Loki environment label.
-        for (const key of ['service', 'environment', 'baseline_start', 'baseline_end']) {
-          if (readString(args, key)) dropped.push(key);
-        }
-      }
-      if (call.tool === 'log_samples' && readString(args, 'ref')) dropped.push('ref');
-      if (!window) dropped.push('window');
-      appendWindow(params, window);
-      return makeSourceLink(`/explore?${params}`, 'logs', dropped);
-    }
+    case 'log_stats':
+      return logReplayLink(call.tool, args, call.at, serviceLabel);
 
     case 'get_trace': {
       const traceId = readString(args, 'trace_id', 'trace', 'id');

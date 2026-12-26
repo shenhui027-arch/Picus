@@ -11,6 +11,7 @@ import { errorMessage, formatDuration, formatTime, GrafanaLink, logLevelTone, Sk
 import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
 import { LogRecordDrawer } from './LogRecordDrawer';
 import type { LogRecordRef } from './logsApi';
+import { traceLogsHref } from './logExplore';
 import { fetchTrace, fetchTraceLogs, type Span, type TraceDetail } from './tracesApi';
 import { TraceFlameGraph } from './TraceFlameGraph';
 import { computeCriticalPath, computeSelfTimes, seriesBackgrounds, TraceWaterfall, waterfallRows } from './TraceWaterfall';
@@ -193,21 +194,6 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
     }),
     [trace.start, trace.duration_ms],
   );
-  const traceLogsSource =
-    traceLogsQuery.data?.source_kind === 'elasticsearch' || traceLogsQuery.data?.source_kind === 'opensearch'
-      ? traceLogsQuery.data.source_kind
-      : undefined;
-  const logsParams = new URLSearchParams({
-    trace_id: trace.trace_id,
-    ...(traceLogsSource ? { source: traceLogsSource } : {}),
-    ...(highlightedService ? { service: highlightedService } : {}),
-    ...(traceLogsQuery.data?.environment || trace.environment
-      ? { environment: traceLogsQuery.data?.environment || trace.environment! }
-      : {}),
-    from: String(traceRange.start),
-    to: String(traceRange.end),
-  });
-
   const toggleSort = (col: SpanSortKey) => {
     if (sortKey === col) setSortDesc(d => !d);
     else {
@@ -529,7 +515,7 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
         {view === 'logs' && (
           <div className="flex flex-col gap-2 p-4">
             <ExploreLink
-              to={`/explore?tab=logs&${logsParams.toString()}`}
+              to={traceLogsHref(trace, traceRange, highlightedService, traceLogsQuery.data)}
               className="self-end text-xs font-medium text-accent-fg motion-fast transition-colors hover:underline"
             >
               {t('traces.detail.viewLogs')}

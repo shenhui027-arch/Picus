@@ -33,6 +33,7 @@ it('scopes each aggregation to the structured search, keeping pagination and sor
       items: [{ level: 'error', points: [[100000, 2]] }, { level: 'WARNING', points: [[110000, 3]] }, { level: 'unknown', points: [[120000, 4]] }],
     }, range);
     expect(buckets.map(b => [b.error, b.warn, b.other])).toEqual([[2, 0, 0], [0, 3, 0], [0, 0, 4]]);
+    expect(buckets.map(b => [b.labelTime, b.time])).toEqual([[101000, 110000], [110000, 120000], [120000, 130000]]);
   }
   const query = '{app="shop"}';
   expect(new URL(logAnalysisPath('volume', query, range), 'http://x').searchParams.get('query')).toBe(query);
@@ -92,4 +93,12 @@ it('builds structured ES/OpenSearch log, record, and context paths without raw D
   expect(ctxParams.get('before')).toBe('15');
   expect(ctxParams.get('after')).toBe('15');
   expect(ctxParams.get('window_seconds')).toBe('120');
+});
+
+it('keeps Loki step ends and counts ERR as an error without changing the number of buckets', () => {
+  const buckets = toLogBuckets({
+    step: 10, count: 4, total: 2,
+    items: [{ level: 'ERR', points: [[111000, 3]] }, { level: 'info', points: [[121000, 1]] }],
+  }, { start: 101, end: 120 });
+  expect(buckets.map(b => [b.labelTime, b.time, b.error, b.other])).toEqual([[111000, 111000, 3, 0], [121000, 121000, 0, 1]]);
 });

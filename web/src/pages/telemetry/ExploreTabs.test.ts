@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { exploreTabParams, logSourceParams } from './ExploreTabs';
 import { exploreLogQuery } from './links';
+import { resolveLogExplore, structuredExploreParams, traceLogsHref } from './logExplore';
 
 it('builds and carries the detected Loki service label', () => {
   const query = exploreLogQuery(new URLSearchParams({ service: 'checkout', host: 'node-a' }), 'app');
@@ -67,4 +68,36 @@ describe('Explore log scope', () => {
     const explicit = '{service_name="other"} |= "error"';
     expect(exploreLogQuery(new URLSearchParams({ service: 'checkout', host: 'node-a', q: explicit }))).toBe(explicit);
   });
+});
+
+it('preserves legacy q links and keeps structured phrases, logical labels and record identity scoped to their source', () => {
+  const config = { default_log_source: 'opensearch' as const, loki_service_label: 'job' };
+  const params = new URLSearchParams({ q: 'timeout & retry', from: '100', to: '400' });
+  expect(resolveLogExplore(params, config)).toMatchObject({ kind: 'loki', filter: null, serviceLabel: 'job' });
+  expect(exploreLogQuery(params, 'job')).toBe('timeout & retry');
+  for (const source of ['elasticsearch', 'opensearch'] as const) {
+    const filter = {
+      source, keyword: '{literal} & retry', service: 'shop', indices: ['api-*', 'billing-*'],
+      trace_id: '0123456789abcdef', level: 'warn', order: 'asc' as const,
+    };
+    const next = structuredExploreParams(params, filter, 'prod');
+    const resolved = resolveLogExplore(next, config);
+    expect(resolved).toMatchObject({ kind: source, serviceLabel: 'service_name', levelLabel: 'detected_level',
+      filter: { ...filter, environment: 'prod' } });
+    expect([next.get('from'), next.get('to')]).toEqual(['100', '400']);
+    next.set('record_source', 'loki');
+    next.set('record_index', 'logs-1');
+    next.set('record_doc_id', 'opaque');
+    expect(resolveLogExplore(next, config).record).toBeNull();
+  }
+});
+
+it('keeps the actual source, environment and absolute span window when navigating from a trace', () => {
+  const trace = { trace_id: '0123456789abcdef', environment: 'fallback' };
+  for (const source of ['loki', 'elasticsearch', 'opensearch']) {
+    const link = traceLogsHref(trace, { start: 100, end: 400 }, 'a & b', { source_kind: source, environment: 'prod' });
+    expect(Object.fromEntries(new URL(link, 'http://localhost').searchParams)).toEqual({
+      tab: 'logs', source, service: 'a & b', trace_id: trace.trace_id, environment: 'prod', from: '100', to: '400',
+    });
+  }
 });

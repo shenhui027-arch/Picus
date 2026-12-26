@@ -3,16 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Badge, Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui';
 import type { LogSourceKind, TelemetryLogSource } from './common';
 import type { StructuredLogFilter } from './logsApi';
+import { sourceDisplayName } from './logExplore';
 
 const levelOptions = ['all', 'fatal', 'error', 'warn', 'info', 'debug'] as const;
-
-export function sourceDisplayName(kind: LogSourceKind, source?: TelemetryLogSource): string {
-  if (source?.label) return source.label;
-  if (source?.name) return source.name;
-  if (kind === 'elasticsearch') return 'Elasticsearch';
-  if (kind === 'opensearch') return 'OpenSearch';
-  return 'Loki';
-}
 
 export function LogSourceSelector({
   sources,
