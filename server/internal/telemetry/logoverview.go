@@ -56,17 +56,18 @@ const (
 )
 
 type logOverview struct {
-	Selector   string             `json:"selector"`
-	Fault      overviewSpan       `json:"fault"`
-	Baseline   []overviewSpan     `json:"baseline"`
-	Lines      overviewLines      `json:"lines"`
-	Templates  []overviewTemplate `json:"templates"`
-	Rest       overviewRest       `json:"rest"`
-	Unmerged   []overviewUnmerged `json:"unmerged"`
-	Scan       overviewScan       `json:"scan"`
-	SourceKind string             `json:"source_kind,omitempty"`
-	Status     string             `json:"status,omitempty"`
-	Coverage   *LogCoverage       `json:"coverage,omitempty"`
+	Selector       string             `json:"selector"`
+	Fault          overviewSpan       `json:"fault"`
+	Baseline       []overviewSpan     `json:"baseline"`
+	Lines          overviewLines      `json:"lines"`
+	Templates      []overviewTemplate `json:"templates"`
+	Rest           overviewRest       `json:"rest"`
+	Unmerged       []overviewUnmerged `json:"unmerged"`
+	Scan           overviewScan       `json:"scan"`
+	SourceKind     string             `json:"source_kind,omitempty"`
+	SourceSnapshot string             `json:"source_snapshot,omitempty"`
+	Status         string             `json:"status,omitempty"`
+	Coverage       *LogCoverage       `json:"coverage,omitempty"`
 }
 
 type overviewSpan struct {
@@ -98,6 +99,7 @@ type overviewTemplate struct {
 	FirstNS           string           `json:"first_ns"`
 	LastNS            string           `json:"last_ns"`
 	Query             string           `json:"query"`
+	Anchor            string           `json:"anchor,omitempty"`
 	Samples           []overviewSample `json:"samples"`
 }
 

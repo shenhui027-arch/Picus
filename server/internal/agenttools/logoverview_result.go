@@ -70,11 +70,14 @@ type logRouteTemplate struct {
 	FirstNS           string           `json:"first_ns"`
 	LastNS            string           `json:"last_ns"`
 	Query             string           `json:"query"`
+	Anchor            string           `json:"anchor"`
 	Samples           []logRouteSample `json:"samples"`
 }
 
 type logRouteOverview struct {
-	Lines struct {
+	SourceKind     string `json:"source_kind"`
+	SourceSnapshot string `json:"source_snapshot"`
+	Lines          struct {
 		Fault    logClassCounts `json:"fault"`
 		Baseline logClassCounts `json:"baseline"`
 	} `json:"lines"`
@@ -354,6 +357,10 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		selector = "{" + strings.Join(slices.Compact(parts), ",") + "}"
 	}
 	q.Set("query", selector)
+	if resp.SourceKind != "" {
+		q.Set("source", resp.SourceKind)
+		q.Set("source_snapshot", resp.SourceSnapshot)
+	}
 	queryKey := q.Encode()
 	stamp := t.now()
 	for i := range resp.Templates {
@@ -361,8 +368,10 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		sum := sha256.Sum256([]byte(queryKey + ":" + item.ID))
 		item.SampleRef = fmt.Sprintf("S%x:%s", sum[:8], item.ID)
 		key.ref = item.SampleRef
-		t.templates.put(key,
-			templateEntry{query: item.Query, text: item.Template, service: item.Service, fault: fault, baseline: baseline, inserted: stamp})
+		t.templates.put(key, templateEntry{
+			query: item.Query, text: item.Template, service: item.Service, level: item.Level, anchor: item.Anchor,
+			source: resp.SourceKind, snapshot: resp.SourceSnapshot, fault: fault, baseline: baseline, inserted: stamp,
+		})
 	}
 	return resp, nil
 }
