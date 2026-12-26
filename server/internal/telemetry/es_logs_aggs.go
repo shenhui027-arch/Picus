@@ -123,12 +123,12 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 		if bErr != nil {
 			baselineComplete = false
 			failure := esFailureCoverage(bErr)
-			cov = mergeLogCoverage(cov, failure)
+			cov = MergeLogCoverage(cov, failure)
 			failed = append(failed, overviewFailed{Query: "baseline", Error: failure.Status})
 			continue
 		}
 		linesRead += len(bPage.Items)
-		cov = mergeLogCoverage(cov, bPage.Coverage)
+		cov = MergeLogCoverage(cov, bPage.Coverage)
 		if !bPage.Coverage.Complete || bPage.HitsTotal > int64(len(bPage.Items)) {
 			baselineComplete = false
 		}
@@ -271,7 +271,7 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if templateText != "" {
 		parsedTmpl = logpattern.ParseTemplate(templateText)
 	}
-	cov := mergeLogCoverage(coverage, page.Coverage)
+	cov := MergeLogCoverage(coverage, page.Coverage)
 	body := logSamplesBody{
 		Items:      []logSampleItem{},
 		Query:      cmp.Or(q.Get("query"), f.Keyword),

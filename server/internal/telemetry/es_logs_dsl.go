@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql/parser"
 
 	"picus/internal/config"
 	"picus/internal/logpattern"
@@ -20,10 +24,8 @@ var (
 	concreteIndexRe = regexp.MustCompile(`^[a-zA-Z0-9_.][a-zA-Z0-9_.:@-]{0,254}$`)
 	// dataStreamSuffixRe strips trailing "-YYYY.MM.DD-NNNNNN" or "-NNNNNN" generation suffix.
 	dataStreamSuffixRe = regexp.MustCompile(`(?:-\d{4}\.\d{2}\.\d{2})?-\d{6}$`)
-	// logQLMatcherRe extracts simple key="val" or key=~"val" matchers from a LogQL selector.
-	logQLMatcherRe = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|=)\s*"((?:\\.|[^"\\])*)"`)
-	// logQLContainsRe extracts |= "..." literal phrase filters from a LogQL pipeline.
-	logQLContainsRe = regexp.MustCompile(`\|=\s*"((?:\\.|[^"\\])*)"`)
+	// Consume exactly one stage, including its quoted argument, at the current position.
+	logQLStageRe = regexp.MustCompile(`^(\|=|!=|\|\s*[a-zA-Z_][a-zA-Z0-9_]*\s*(?:=~|=))\s*("(?:\\.|[^"\\])*")`)
 )
 
 // globMatch matches name against a glob pattern containing '*' and '?' without path-separator magic.
@@ -164,6 +166,10 @@ type esQueryFilter struct {
 	Keyword     string
 	Indices     []string
 
+	RequireService bool     `json:",omitempty"`
+	IncludePhrases []string `json:",omitempty"`
+	ExcludePhrases []string `json:",omitempty"`
+
 	// Implicit time bounds follow the first page for the lifetime of its PIT.
 	defaultStart bool
 	defaultEnd   bool
@@ -175,6 +181,7 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 	fields := cfg.EffectiveFields()
 	filters := make([]any, 0, 8)
 	must := make([]any, 0, 2)
+	var mustNot []any
 
 	// Bounded time window using nanosecond-compatible format for mixed date + date_nanos indices.
 	timeRangeClause := map[string]any{
@@ -219,6 +226,9 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 		filters = append(filters, map[string]any{"terms": map[string]any{fields.Service: f.Services}})
 	} else if f.Service != "" {
 		filters = append(filters, map[string]any{"term": map[string]any{fields.Service: f.Service}})
+	} else if f.RequireService {
+		filters = append(filters, map[string]any{"exists": map[string]any{"field": fields.Service}})
+		mustNot = append(mustNot, map[string]any{"term": map[string]any{fields.Service: ""}})
 	}
 
 	if len(f.Levels) > 0 {
@@ -234,15 +244,25 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 		filters = append(filters, map[string]any{"term": map[string]any{fields.Host: f.Host}})
 	}
 
+	phrase := func(value string) map[string]any {
+		return map[string]any{"match_phrase": map[string]any{fields.Message: value}}
+	}
 	if f.Keyword != "" {
-		must = append(must, map[string]any{
-			"match_phrase": map[string]any{fields.Message: f.Keyword},
-		})
+		must = append(must, phrase(f.Keyword))
+	}
+	for _, value := range f.IncludePhrases {
+		must = append(must, phrase(value))
+	}
+	for _, value := range f.ExcludePhrases {
+		mustNot = append(mustNot, phrase(value))
 	}
 
 	boolClause := map[string]any{"filter": filters}
 	if len(must) > 0 {
 		boolClause["must"] = must
+	}
+	if len(mustNot) > 0 {
+		boolClause["must_not"] = mustNot
 	}
 	return map[string]any{"bool": boolClause}
 }
@@ -305,92 +325,120 @@ func traceIDVariants(id string) []string {
 	return out
 }
 
-// parseLogQLToESFilter safely translates simple LogQL stream selectors and literal line filters
-// (used by existing agent tools & console routes) into structured ES/OS filters.
-func parseLogQLToESFilter(query string) esQueryFilter {
-	var f esQueryFilter
+// parseLogQLToESFilter adds the supported LogQL subset to the structured filters.
+// Reject the entire query if any predicate cannot be represented, including a
+// second constraint on a label that would otherwise replace the first.
+func parseLogQLToESFilter(query string, f *esQueryFilter) error {
+	unsupported := badRequest("telemetry.unsupported_logql", "Elasticsearch 和 OpenSearch 无法完整转换该 LogQL，请使用简单的标签筛选及 |= 或 != 文本条件")
 	query = strings.TrimSpace(query)
-	if query == "" {
-		return f
-	}
-	addLevels := func(op, val string) {
-		if op == "=" {
-			if val != "" {
-				f.Levels = append(f.Levels, val)
-			}
-			return
+	if !strings.HasPrefix(query, "{") {
+		// Template samples also send a plain-text anchor as the query.
+		if query == "" || strings.ContainsAny(query, "{}") || strings.HasPrefix(query, "|") || strings.HasPrefix(query, "!=") || strings.HasPrefix(query, "!~") {
+			return unsupported
 		}
-		for _, part := range strings.Split(val, "|") {
-			if p := strings.TrimSpace(part); p != "" {
-				f.Levels = append(f.Levels, p)
-			}
-		}
+		f.IncludePhrases = append(f.IncludePhrases, query)
+		return nil
 	}
+
 	selector := logSampleSelector(query)
-	pipeline := query
-	if selector != "" {
-		pipeline = strings.TrimSpace(strings.TrimPrefix(query, selector))
-		for _, m := range logQLMatcherRe.FindAllStringSubmatch(selector, -1) {
-			key, op, val := m[1], m[2], unquoteLogQL(m[3])
-			if val == "" || val == ".+" || val == ".*" {
-				continue
-			}
-			switch key {
-			case "service_name", "service", "app", "application", "container", "job":
-				if op == "=" {
-					f.Service = val
-				} else if op == "=~" {
-					for _, part := range strings.Split(val, "|") {
-						part = strings.TrimSpace(part)
-						if part != "" && !strings.ContainsAny(part, ".*+?[]()^$") {
-							f.Services = append(f.Services, part)
-						}
-					}
-				}
-			case "deployment_environment", "deployment_environment_name", "env", "environment":
-				if op == "=" {
-					f.Environment = val
-				}
-			case "host", "hostname", "host_name", "instance", "node_name":
-				if op == "=" {
-					f.Host = val
-				}
-			case "detected_level", "level", "severity_text":
-				addLevels(op, val)
-			case "trace_id", "traceid", "traceID", "traceId":
-				if op == "=" && traceIDPattern.MatchString(val) {
-					f.TraceID = val
-				}
-			}
+	matchers, err := parser.ParseMetricSelector(selector)
+	if err != nil || len(matchers) == 0 {
+		return unsupported
+	}
+	for _, matcher := range matchers {
+		if !addESLogQLMatcher(f, matcher, false) {
+			return unsupported
 		}
 	}
-	if pipeline != "" {
-		for _, m := range logQLMatcherRe.FindAllStringSubmatch(pipeline, -1) {
-			key, op, val := m[1], m[2], unquoteLogQL(m[3])
-			switch key {
-			case "detected_level", "level", "severity_text":
-				addLevels(op, val)
-			case "trace_id", "traceid", "traceID", "traceId":
-				if op == "=" && traceIDPattern.MatchString(val) {
-					f.TraceID = val
-				}
+
+	for rest := strings.TrimSpace(query[len(selector):]); rest != ""; {
+		stage := logQLStageRe.FindStringSubmatch(rest)
+		if stage == nil {
+			return unsupported
+		}
+		switch stage[1] {
+		case "|=", "!=":
+			value, err := strconv.Unquote(stage[2])
+			if err != nil || value == "" {
+				return unsupported
+			}
+			if stage[1] == "|=" {
+				f.IncludePhrases = append(f.IncludePhrases, value)
+			} else {
+				f.ExcludePhrases = append(f.ExcludePhrases, value)
+			}
+		default:
+			matchers, err := parser.ParseMetricSelector("{" + stage[0][1:] + "}")
+			if err != nil || len(matchers) != 1 || !addESLogQLMatcher(f, matchers[0], true) {
+				return unsupported
 			}
 		}
-		if matches := logQLContainsRe.FindAllStringSubmatch(pipeline, -1); len(matches) > 0 {
-			f.Keyword = unquoteLogQL(matches[0][1])
-		} else if selector == "" {
-			// Plain text query without LogQL selector syntax: treat safely as keyword phrase match.
-			f.Keyword = query
-		}
+		rest = strings.TrimSpace(rest[len(stage[0]):])
 	}
-	return f
+	return nil
 }
 
-func unquoteLogQL(s string) string {
-	if u, err := strconv.Unquote(`"` + s + `"`); err == nil {
-		return u
+func addESLogQLMatcher(f *esQueryFilter, m *labels.Matcher, pipeline bool) bool {
+	values := []string{m.Value}
+	switch m.Type {
+	case labels.MatchEqual:
+	case labels.MatchRegexp:
+		// SetMatches only returns values when they cover the complete regexp.
+		values = m.SetMatches()
+	default:
+		return false
 	}
-	return s
+	switch m.Name {
+	case "detected_level", "level", "severity_text":
+		if len(f.Levels) != 0 || len(values) == 0 {
+			return false
+		}
+		for _, value := range values {
+			if value == "" || strings.TrimSpace(value) != value {
+				return false
+			}
+		}
+		f.Levels = values
+		return true
+	case "trace_id", "traceid", "traceID", "traceId":
+		if f.TraceID != "" || m.Type != labels.MatchEqual || !traceIDPattern.MatchString(m.Value) || strings.Trim(m.Value, "0") == "" {
+			return false
+		}
+		f.TraceID = m.Value
+		return true
+	}
+	if pipeline || m.Value == "" {
+		return false
+	}
+	switch m.Name {
+	case "service_name", "service", "app", "application", "container", "job":
+		if f.Service != "" || len(f.Services) != 0 || f.RequireService {
+			return false
+		}
+		switch {
+		case m.Type == labels.MatchEqual:
+			f.Service = m.Value
+		case m.Value == ".+":
+			f.RequireService = true
+		case len(values) > 0 && !slices.Contains(values, ""):
+			f.Services = values
+		default:
+			return false
+		}
+	case "deployment_environment", "deployment_environment_name", "env", "environment":
+		if f.Environment != "" || m.Type != labels.MatchEqual {
+			return false
+		}
+		f.Environment = m.Value
+	case "host", "hostname", "host_name", "instance", "node_name":
+		if f.Host != "" || m.Type != labels.MatchEqual {
+			return false
+		}
+		f.Host = m.Value
+	default:
+		return false
+	}
+	return true
 }
 
 // lookupField reads a dot-separated field path from an ES _source map, supporting both flat dotted

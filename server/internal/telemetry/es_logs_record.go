@@ -177,7 +177,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		if resp.PitID != "" {
 			activePIT = resp.PitID
 		}
-		result.Coverage = mergeLogCoverage(result.Coverage, buildCoverage(resp, pitShards))
+		result.Coverage = MergeLogCoverage(result.Coverage, buildCoverage(resp, pitShards))
 		return resp.Hits.Hits, nil
 	}
 
@@ -258,7 +258,8 @@ func esFailureCoverage(err error) LogCoverage {
 	}
 }
 
-func mergeLogCoverage(a, b LogCoverage) LogCoverage {
+// MergeLogCoverage combines shard counts and preserves incomplete coverage across log reads.
+func MergeLogCoverage(a, b LogCoverage) LogCoverage {
 	out := LogCoverage{
 		Status:           "complete",
 		Complete:         a.Complete && b.Complete,
