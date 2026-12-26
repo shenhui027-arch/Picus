@@ -564,6 +564,18 @@ func TestOverviewVerdict(t *testing.T) {
 	if strings.Contains(got, "只看了日志") {
 		t.Errorf("the blind spot every overview has is repeated: %q", got)
 	}
+	for _, kind := range []string{"elasticsearch", "opensearch"} {
+		fromStore := resp
+		fromStore.SourceKind = kind
+		withBase := ts.overviewVerdict(out, fromStore, nil, fault)
+		noData := logOverviewOutput{Scope: out.Scope, Coverage: logCoverage{Fault: "complete"}}
+		withoutBase := ts.overviewVerdict(noData, logRouteOverview{SourceKind: kind}, nil, fault)
+		for _, verdict := range []string{withBase, withoutBase} {
+			if !strings.Contains(verdict, kind) || strings.Contains(verdict, "Loki") {
+				t.Errorf("overview attributed to wrong store, want %q in %q", kind, verdict)
+			}
+		}
+	}
 	if got := ts.overviewVerdict(out, resp, map[string]int{"new": 1}, fault); got != "" {
 		t.Errorf("a new template concluded %q", got)
 	}
