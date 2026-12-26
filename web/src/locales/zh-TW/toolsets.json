@@ -133,7 +133,7 @@
     },
     "query_logql": {
       "name": "查詢日誌",
-      "desc": "按關鍵字、trace_id 或條件精確查日誌原文"
+      "desc": "按標籤或 trace_id 查日誌原文，僅 Loki 支援 LogQL 行過濾"
     },
     "log_stats": {
       "name": "日誌量統計",

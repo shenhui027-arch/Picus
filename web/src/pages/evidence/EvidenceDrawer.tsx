@@ -116,22 +116,22 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const result = useMemo(() => stripStepHeader(item.result ?? ''), [item.result]);
-  const logs = useMemo(() => recordedLogs(item.tool, result), [item.tool, result]);
+  const logs = useMemo(() => recordedLogs(item.tool, result, item.args), [item.tool, result, item.args]);
   const traces = useMemo(() => recordedTraces(item.tool, result), [item.tool, result]);
   const recordRefs = useMemo(() => extractRecordRefs(item.args, result), [item.args, result]);
   const [inspectingRecord, setInspectingRecord] = useState<LogRecordRef | null>(null);
   const [view, setView] = useState<'results' | 'record'>('results');
-  const showLogs = !!logs?.text && view === 'results';
+  const logText = view === 'results' ? logs?.text : undefined;
   const facts = useMemo(() => {
     const entries = new Map(item.facts?.map(fact => [fact.label, fact.value]));
-    for (const fact of logs ? [] : extractResultFacts(item.tool, result)) {
+    for (const fact of logs?.text !== undefined ? [] : extractResultFacts(item.tool, result)) {
       const label = t(`drawer.factLabels.${fact.key}`);
       if (!entries.has(label)) entries.set(label, fact.value);
     }
     return [...entries];
   }, [item.facts, item.tool, result, logs, t]);
   const source = !compact ? item.source : undefined;
-  const computedLink = item.source ? null : sourceLinkFor(logs?.args ? { ...item, args: logs.args } : item, serviceLabel);
+  const computedLink = item.source ? null : sourceLinkFor(logs ? { ...item, args: logs.args } : item, serviceLabel);
   const link = computedLink ?? (!item.source && recordRefs.length > 0
     ? { href: recordRefExploreHref(recordRefs[0]), labelKey: 'logs' as const, approximate: false, dropped: [] as string[] }
     : null);
@@ -210,7 +210,7 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
           </ul>
         </div>
       )}
-      <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.args?.query : undefined} />
+      <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.query ?? undefined : undefined} />
       {children}
       {item.conclusion && <EvidenceReader compact text={stripStepHeader(item.conclusion)} title={t('drawer.conclusion')} />}
       {(logs?.text || traces) && (
@@ -223,8 +223,8 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
         </div>
       )}
       {traces && view === 'results' ? <TraceResults traces={traces} /> : result ? (
-        <EvidenceReader key={view} text={showLogs ? logs.text : result}
-          title={t(showLogs ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
+        <EvidenceReader key={view} text={logText || result}
+          title={t(logText ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
       ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}
       <LogRecordDrawer
         recordRef={inspectingRecord}
