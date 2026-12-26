@@ -27,22 +27,27 @@ const domainTone = (domain: string): Tone => {
   }
 };
 
-const statusTone = (status: string): Tone => {
+const statusTone = (status: string): Exclude<Tone, 'accent'> => {
   switch (status) {
     case 'pending': return 'warn';
-    case 'applied':
-    case 'approved': return 'ok';
+    case 'approved': return 'info';
+    case 'uncertain': return 'warn';
+    case 'applied': return 'ok';
     case 'failed': return 'bad';
     default: return 'neutral';
   }
 };
 
-function hasJsonContent(val: unknown): boolean {
-  if (val == null) return false;
-  if (typeof val === 'object' && !Array.isArray(val)) {
-    return Object.keys(val as Record<string, unknown>).length > 0;
-  }
-  return true;
+function EvidenceBlock({ label, value }: { label: string; value: unknown }) {
+  if (value == null || (typeof value === 'object' && !Object.keys(value).length)) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-[11px] font-medium text-muted">{label}</span>
+      <pre className="m-0 max-h-56 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
+        {JSON.stringify(value, null, 2)}
+      </pre>
+    </div>
+  );
 }
 
 /** Single proposal card (exported for focused unit testing). */
@@ -69,6 +74,8 @@ export function ProposalItemCard({
   const [note, setNote] = useState('');
 
   const isPending = proposal.status === 'pending';
+  const { conflict } = proposal;
+  const legacy = !proposal.payload_sha256;
   const needsAdmin = requiresAdminForProposal(proposal.domain);
   const canReview = isPending && (needsAdmin ? isAdmin : canOperate);
   const busy = approving || rejecting;
@@ -76,7 +83,7 @@ export function ProposalItemCard({
   const adminRequiredHint = t('proposals.adminRequired', { domain: domainLabel });
 
   return (
-    <article className="flex flex-col gap-3 rounded-xl border border-line bg-panel/45 p-3.5">
+    <article className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-panel/45 p-3.5 [overflow-wrap:anywhere]">
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -111,6 +118,15 @@ export function ProposalItemCard({
             <code className="rounded bg-panel-2 px-1 py-0.5 font-mono text-[11px] text-fg">{proposal.entry_key}</code>
           </span>
         )}
+        {proposal.base_version != null && (
+          <span>{t('proposals.baseVersion', { version: proposal.base_version })}</span>
+        )}
+        {proposal.execution_id && (
+          <span className="break-all">{t('proposals.executionId', { id: proposal.execution_id })}</span>
+        )}
+        {proposal.receipt && (
+          <span className="break-all">{t('proposals.receipt', { receipt: proposal.receipt })}</span>
+        )}
         {proposal.reviewed_by && (
           <span>
             {t('proposals.reviewer', { who: proposal.reviewed_by })}
@@ -129,7 +145,20 @@ export function ProposalItemCard({
         </p>
       )}
 
-      {proposal.apply_error && (
+      {legacy && isPending && (
+        <p role="status" className="m-0 text-xs leading-5 text-warn">{t('proposals.legacyPending')}</p>
+      )}
+
+      {conflict ? (
+        <div role="alert" className="break-words rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs leading-5 text-fg">
+          {conflict.reload_required
+            ? t('proposals.reloadRequired')
+            : t('proposals.versionConflict', { base: conflict.base_version, latest: conflict.latest_version })}
+          {!!conflict.changed_fields?.length && (
+            <div className="break-all font-mono">{conflict.changed_fields.join(', ')}</div>
+          )}
+        </div>
+      ) : proposal.apply_error && (
         <div role="alert" className="flex items-start gap-2 rounded-lg border border-bad-line bg-bad-soft/60 px-2.5 py-2 text-xs text-bad-text">
           <ShieldAlert size={14} aria-hidden className="mt-0.5 shrink-0" />
           <span>
@@ -151,28 +180,17 @@ export function ProposalItemCard({
         </button>
         {expanded && (
           <div className="ui-reveal mt-2 flex flex-col gap-2.5">
-            <div className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-dim">{t('proposals.payloadLabel')}</span>
-              <pre className="m-0 max-h-56 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
-                {JSON.stringify(proposal.payload, null, 2)}
-              </pre>
-            </div>
-            {hasJsonContent(proposal.validation) && (
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-dim">{t('proposals.validationLabel')}</span>
-                <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
-                  {JSON.stringify(proposal.validation, null, 2)}
-                </pre>
-              </div>
+            <EvidenceBlock label={t('proposals.payloadLabel')} value={proposal.payload} />
+            {!legacy && (
+              <>
+                <EvidenceBlock label={t('proposals.validationLabel')} value={proposal.validation} />
+                <EvidenceBlock label={t('proposals.backtestLabel')} value={proposal.backtest} />
+              </>
             )}
-            {hasJsonContent(proposal.backtest) && (
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-dim">{t('proposals.backtestLabel')}</span>
-                <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-line bg-code-bg p-2.5 font-mono text-[11px] leading-4 text-code-fg">
-                  {JSON.stringify(proposal.backtest, null, 2)}
-                </pre>
-              </div>
-            )}
+            <EvidenceBlock
+              label={t('proposals.unverified')}
+              value={proposal.submitter_evidence ?? (legacy ? { validation: proposal.validation, backtest: proposal.backtest } : null)}
+            />
           </div>
         )}
       </div>
@@ -192,7 +210,7 @@ export function ProposalItemCard({
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={busy}
+                  disabled={busy || legacy}
                   onClick={() => onApprove(proposal.id, note.trim())}
                 >
                   {approving ? <Spinner size={12} /> : <Check size={13} aria-hidden />}
@@ -240,9 +258,16 @@ export function ConfigProposalsDrawer({ open, onClose }: { open: boolean; onClos
         onSuccess: updated => {
           if (updated.status === 'failed') {
             toast({ title: t('proposals.failedToast', { id }), description: updated.apply_error, tone: 'bad' });
-          } else {
+          } else if (updated.status === 'applied') {
             toast({ title: t('proposals.approvedToast', { id }), tone: 'ok' });
+          } else {
+            toast({
+              title: t('proposals.reviewResult', { id, status: t(`proposals.status.${updated.status}`, { defaultValue: updated.status }) }),
+              description: updated.apply_error,
+              tone: statusTone(updated.status),
+            });
           }
+          if (updated.status !== 'applied') setFilter('');
         },
         onError: err => toast({ title: err.message, tone: 'bad' }),
       },

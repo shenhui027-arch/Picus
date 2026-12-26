@@ -12,7 +12,7 @@ type uiNode struct {
 
 func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
 	visible := map[string]bool{}
-	args, problems := inspectUI(raw, func(id string, _ uiNode, _ any) { visible[id] = true })
+	args, problems := inspectUI(raw, false, func(id string, _ uiNode, _ any) { visible[id] = true })
 	args.visible = visible
 	if len(args.scopeConflicts) > 0 {
 		problems = append(problems, `服务请求量和错误率必须按入站请求统计。请在分子、分母均按 span_kind 筛选 SERVER 和 CONSUMER（含 SPAN_KIND_ 前缀），或明确标注为原始 Span 统计。请勿混合两个口径。`)
@@ -22,9 +22,13 @@ func checkShowUI(raw json.RawMessage) (showUIArgs, []string) {
 
 // Retain numeric literals from the wire for selections; scope and ranking
 // checks use the same component tree validated by the standalone renderer.
-func inspectUI(raw json.RawMessage, figure func(string, uiNode, any)) (showUIArgs, []string) {
+func inspectUI(raw json.RawMessage, stored bool, figure func(string, uiNode, any)) (showUIArgs, []string) {
 	var args showUIArgs
-	components, problems := genui.Inspect(raw, func(id, name string, props map[string]any, base any) {
+	inspect := genui.Inspect
+	if stored {
+		inspect = genui.InspectStored
+	}
+	components, problems := inspect(raw, func(id, name string, props map[string]any, base any) {
 		if figure != nil {
 			figure(id, uiNode{name: name, props: props}, base)
 		}

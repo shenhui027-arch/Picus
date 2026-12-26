@@ -3,12 +3,12 @@ import {
   buildInterGroupWaypoints,
   buildRoundedOrthogonalPath,
   packCorridorTracks,
-  placeRow,
   planInterGroupLink,
   shiftLayoutNonNegative,
   type InterGroupCandidate,
   type InterGroupPlan,
 } from './interGroupRouting';
+import { placeRow } from './placeRow';
 import { pickSkipChannelX, type UsedSkipChannel } from './skipChannels';
 
 /**

@@ -1,5 +1,6 @@
 import { createContext } from 'react';
-import { reportUnit } from './format';
+import { formatWhatIfNumber } from './format';
+import { snapWhatIfValue, type WhatIfGrid } from './whatIfGrid';
 import { evaluateSafeExpr } from './safeExpr';
 
 export interface WhatIfControl {
@@ -66,34 +67,11 @@ export function computeWhatIfTone(
   return 'ok';
 }
 
-export function defaultControlStep(min: number, max: number, step?: number): number {
-  if (typeof step === 'number' && Number.isFinite(step) && step > 0) return step;
-  const span = max - min;
-  if (span >= 10 && Number.isInteger(min) && Number.isInteger(max)) return 1;
-  const auto = Number((span / 100).toPrecision(2));
-  return auto > 0 ? auto : 0.01;
-}
-
-export function formatWhatIfNumber(value: number | null, unit?: string): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  const normalized = Object.is(value, -0) ? 0 : value;
-  const abs = Math.abs(normalized);
-  const formatted = Number.isInteger(normalized)
-    ? String(normalized)
-    : abs >= 100
-      ? normalized.toFixed(1).replace(/\.0$/, '')
-      : normalized.toFixed(2).replace(/\.?0+$/, '');
-  const suffix = reportUnit(unit, false) ?? '';
-  if (!suffix) return formatted;
-  return suffix === '%' ? `${formatted}%` : `${formatted} ${suffix}`;
-}
-
-export function buildWhatIfDefaults(controls: readonly WhatIfControl[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  for (const c of controls) {
-    map[c.key] = Math.max(c.min, Math.min(c.max, c.value));
-  }
-  return map;
+export function buildWhatIfValues(controls: readonly (WhatIfControl & WhatIfGrid)[], stored?: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(controls.map(c => {
+    const candidate = stored?.[c.key];
+    return [c.key, snapWhatIfValue(c, typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : c.value)];
+  }));
 }
 
 export function buildWhatIfOverrideSnapshot({
@@ -119,15 +97,15 @@ export function buildWhatIfOverrideSnapshot({
   let changed = false;
 
   for (const c of controls) {
-    const base = defaults[c.key] ?? Math.max(c.min, Math.min(c.max, c.value));
+    const base = defaults[c.key];
     const current = values[c.key] ?? base;
-    if (Math.abs(current - base) > 1e-9) {
+    if (current !== base) {
       changed = true;
       summaryPairs.push({
         kind: 'control',
         label: c.label,
-        baselineDisplay: formatWhatIfNumber(base, c.unit),
-        currentDisplay: formatWhatIfNumber(current, c.unit),
+        baselineDisplay: formatWhatIfNumber(base, c.unit, true),
+        currentDisplay: formatWhatIfNumber(current, c.unit, true),
       });
     }
   }
@@ -136,15 +114,14 @@ export function buildWhatIfOverrideSnapshot({
     for (const metric of metrics) {
       const baseVal = evaluateSafeExpr(metric.expr, defaults);
       const currVal = evaluateSafeExpr(metric.expr, values);
-      const differs =
-        (baseVal === null) !== (currVal === null)
-        || (baseVal !== null && currVal !== null && Math.abs(baseVal - currVal) > 1e-9);
-      if (differs) {
+      const baselineDisplay = formatWhatIfNumber(baseVal, metric.unit);
+      const currentDisplay = formatWhatIfNumber(currVal, metric.unit);
+      if (baselineDisplay !== currentDisplay) {
         summaryPairs.push({
           kind: 'metric',
           label: metric.label,
-          baselineDisplay: formatWhatIfNumber(baseVal, metric.unit),
-          currentDisplay: formatWhatIfNumber(currVal, metric.unit),
+          baselineDisplay,
+          currentDisplay,
         });
       }
     }

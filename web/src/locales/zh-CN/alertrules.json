@@ -392,7 +392,8 @@
       "custom": "PromQL 自定义规则"
     },
     "issuesTitle": "校验提示",
-    "modelUnavailable": "未配置可用的大语言模型，请先在「设置 → 模型」配置默认对话模型。"
+    "modelUnavailable": "未配置可用的大语言模型，请先在「设置 → 模型」配置默认对话模型。",
+    "backtestStale": "草稿或时间窗口已变更。请重新回测以查看当前结果。"
   },
   "backtest": {
     "title": "Prometheus 历史回放试算",
@@ -400,7 +401,7 @@
     "invalid": "校验未通过",
     "promUnavailable": "Prometheus 不可用：未能拉取历史样本，仅完成了语法与结构校验（不会伪造回放数据）。",
     "window": "回放窗口",
-    "firingCount": "预计触发",
+    "firingCount": "窗口内首次触发",
     "firingTimes": "{{count}} 次",
     "seriesCount": "覆盖序列",
     "cardinalityRisk": "基数风险",
@@ -419,7 +420,16 @@
     "colDuration": "持续时长",
     "colPeak": "峰值",
     "colLabels": "标签",
-    "seconds": "{{value}} 秒"
+    "seconds": "{{value}} 秒",
+    "evaluated": "可判定 {{count}} 个点",
+    "shortBursts": "短于 3 分钟的触发 {{count}} 次",
+    "unknown": "无法判定 {{count}} 个点，其中 {{warmup}} 个处于预热期",
+    "noCoverage": "没有可判定的样本，无法评估触发次数。",
+    "noObservedFirings": "可判定的时段内未见触发",
+    "windowsLimited": "历史触发 {{total}} 次，展示 {{shown}} 次",
+    "interval": "评估间隔 {{seconds}} 秒",
+    "estimatedInterval": "按 {{seconds}} 秒默认间隔估算",
+    "leftUnknown": "{{count}} 条序列缺少窗口开始前的状态"
   },
   "noiseDiagnose": {
     "open": "噪声治理",
@@ -507,10 +517,11 @@
     },
     "status": {
       "pending": "待审批",
-      "approved": "已批准",
+      "approved": "已批准，待执行确认",
       "applied": "已生效",
       "rejected": "已驳回",
-      "failed": "下发失败"
+      "failed": "下发失败",
+      "uncertain": "执行结果待核对"
     },
     "proposer": "提交者：{{who}}",
     "reviewer": "审批者：{{who}}",
@@ -518,8 +529,8 @@
     "showDetails": "展开 Payload 与校验/回放详情",
     "hideDetails": "收起详情",
     "payloadLabel": "候选配置 Payload",
-    "validationLabel": "校验结果",
-    "backtestLabel": "历史回放结果",
+    "validationLabel": "服务端校验",
+    "backtestLabel": "服务端回测",
     "reviewNotePlaceholder": "可选：填写审批或驳回备注…",
     "approve": "批准生效",
     "reject": "驳回",
@@ -529,6 +540,14 @@
     "approvedToast": "提案 #{{id}} 已批准并生效",
     "failedToast": "提案 #{{id}} 批准后下发失败",
     "rejectedToast": "提案 #{{id}} 已驳回",
-    "applyError": "下发失败原因"
+    "applyError": "下发失败原因",
+    "legacyPending": "旧提案未绑定校验依据，需驳回后重新提交。",
+    "versionConflict": "提交时版本为 {{base}}，当前版本为 {{latest}}。请核对变更后重新提交。",
+    "unverified": "提交者提供的说明（未核验）",
+    "reviewResult": "提案 #{{id}} · {{status}}",
+    "baseVersion": "基准版本 {{version}}",
+    "executionId": "执行编号 {{id}}",
+    "receipt": "回执 {{receipt}}",
+    "reloadRequired": "目录文件已更新。请先重新加载目录，核对最新内容后再提交。"
   }
 }

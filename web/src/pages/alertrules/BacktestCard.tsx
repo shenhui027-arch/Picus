@@ -41,6 +41,10 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
   const promUnavailable = !result.prometheus_available || !!result.prometheus_unavailable;
   const windows = result.firing_windows ?? [];
   const records = result.recording_rules ?? [];
+  const noCoverage = result.evaluated_points === 0;
+  const leftUnknown = result.left_boundary_unknown_count ?? 0;
+  const partial = (result.unknown_points ?? 0) > 0 || leftUnknown > 0;
+  const hasHistory = result.valid && !promUnavailable;
 
   return (
     <section
@@ -65,7 +69,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
         </span>
       </header>
 
-      {result.summary && (
+      {result.summary && result.evaluated_points == null && (
         <p className="m-0 text-xs leading-5 text-muted">{result.summary}</p>
       )}
 
@@ -90,7 +94,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
         </div>
       )}
 
-      {result.valid && !promUnavailable && (
+      {hasHistory && !noCoverage && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-lg border border-panel-2 bg-panel/60 px-2.5 py-2">
             <div className="text-[11px] text-dim">{t('backtest.firingCount')}</div>
@@ -120,6 +124,34 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
               </Badge>
             </div>
           </div>
+        </div>
+      )}
+
+      {hasHistory && result.evaluated_points != null && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted">
+          {noCoverage ? (
+            <span className="text-warn">{t('backtest.noCoverage')}</span>
+          ) : (
+            <>
+              <span>{t('backtest.evaluated', { count: result.evaluated_points })}</span>
+              {result.short_burst_count != null && (
+                <span>{t('backtest.shortBursts', { count: result.short_burst_count })}</span>
+              )}
+            </>
+          )}
+          {!!result.evaluation_interval_seconds && (
+            <span>{t(result.evaluation_interval_estimated ? 'backtest.estimatedInterval' : 'backtest.interval', {
+              seconds: result.evaluation_interval_seconds,
+            })}</span>
+          )}
+          {leftUnknown > 0 && (
+            <span className="text-warn">{t('backtest.leftUnknown', { count: leftUnknown })}</span>
+          )}
+          {(result.unknown_points ?? 0) > 0 && (
+            <span className="text-warn">
+              {t('backtest.unknown', { count: result.unknown_points ?? 0, warmup: result.warmup_points ?? 0 })}
+            </span>
+          )}
         </div>
       )}
 
@@ -153,12 +185,14 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
         </div>
       )}
 
-      {result.valid && !promUnavailable && (
+      {hasHistory && !noCoverage && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-dim">
-            {windows.length > 0
-              ? t('backtest.windowsTitle', { count: windows.length })
-              : t('backtest.windowsEmpty', { window: result.window })}
+            {windows.length > 0 ? (
+              result.firing_windows_truncated || windows.length < result.firing_count
+                ? t('backtest.windowsLimited', { shown: windows.length, total: result.firing_count })
+                : t('backtest.windowsTitle', { count: result.firing_count })
+            ) : partial ? t('backtest.noObservedFirings') : t('backtest.windowsEmpty', { window: result.window })}
           </span>
           {windows.length > 0 && (
             <div className="max-h-48 overflow-auto rounded-lg border border-line bg-panel/40">
@@ -172,7 +206,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
                   </Tr>
                 </THead>
                 <TBody>
-                  {windows.slice(0, compact ? 5 : 15).map((win, idx) => (
+                  {windows.map((win, idx) => (
                     <Tr key={`${win.start}-${idx}`}>
                       <Td className="whitespace-nowrap tabular-nums text-muted">
                         {formatRecent(win.start, timezone)}

@@ -23,6 +23,15 @@ export interface BacktestResult {
   prometheus_available: boolean;
   prometheus_unavailable?: boolean;
   firing_count: number;
+  short_burst_count?: number;
+  firing_windows_limit?: number;
+  firing_windows_truncated?: boolean;
+  evaluated_points?: number;
+  unknown_points?: number;
+  warmup_points?: number;
+  left_boundary_unknown_count?: number;
+  evaluation_interval_seconds?: number;
+  evaluation_interval_estimated?: boolean;
   firing_windows: BacktestFiringWindow[];
   series_count: number;
   cardinality_risk: 'low' | 'medium' | 'high' | string;
@@ -98,7 +107,7 @@ export interface NoiseDiagnoseResponse {
 }
 
 export type ProposalDomain = 'alert_rule' | 'anomaly_rule' | 'alert_policy' | 'silence' | 'redaction';
-export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+export type ProposalStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed' | 'uncertain';
 
 export interface ConfigProposal {
   id: number;
@@ -107,6 +116,12 @@ export interface ConfigProposal {
   title: string;
   summary: string;
   payload: unknown;
+  base_version?: number;
+  payload_sha256?: string;
+  submitter_evidence?: { validation?: unknown; backtest?: unknown };
+  execution_id?: string;
+  receipt?: string;
+  conflict?: { base_version: number; latest_version: number; reload_required?: boolean; changed_fields?: string[] };
   validation: unknown;
   backtest: unknown;
   status: ProposalStatus | string;
@@ -131,8 +146,7 @@ export interface ProposeConfigRequest {
   title: string;
   summary: string;
   payload: unknown;
-  validation?: unknown;
-  backtest?: unknown;
+  window?: BacktestWindow;
   source?: 'mcp' | 'copilot';
 }
 

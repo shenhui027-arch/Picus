@@ -9,6 +9,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 	"picus/internal/pages"
 )
 
@@ -205,9 +206,13 @@ func TestEvalWhatIfExpr(t *testing.T) {
 		{"clamp(round(qps * latency_ms / (replicas * 1000) * 10, 1), 0, 100)", 75},
 	}
 	for _, tc := range cases {
-		got, ok := evalWhatIfExpr(tc.expr, vars)
+		formula, err := genui.ParseWhatIfExpr(tc.expr, vars)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := formula.Eval(vars)
 		if !ok || got != tc.want {
-			t.Errorf("evalWhatIfExpr(%q) = (%v, %v), want (%v, true)", tc.expr, got, ok, tc.want)
+			t.Errorf("WhatIf(%q) = (%v, %v), want (%v, true)", tc.expr, got, ok, tc.want)
 		}
 	}
 	invalid := []string{
@@ -235,8 +240,9 @@ func TestEvalWhatIfExpr(t *testing.T) {
 		strings.Repeat("qps + ", 60) + "1",
 	}
 	for _, expr := range invalid {
-		if got, ok := evalWhatIfExpr(expr, vars); ok {
-			t.Errorf("evalWhatIfExpr(%q) = (%v, true), want false", expr, got)
+		formula, _ := genui.ParseWhatIfExpr(expr, vars)
+		if got, ok := formula.Eval(vars); ok {
+			t.Errorf("WhatIf(%q) = (%v, true), want false", expr, got)
 		}
 	}
 }

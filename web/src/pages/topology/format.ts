@@ -176,12 +176,6 @@ function codedDetail(params: Params | null | undefined, fallback: unknown): stri
   return errorText(params.error_code, (params.error_params as Params | null | undefined) ?? params, text);
 }
 
-/** The detail line of a graph warning, translated when the server sent an error code. */
-export function warningDetail(warning: Coded): string | undefined {
-  const text = codedDetail(warning.params, warning.params?.detail);
-  return text || undefined;
-}
-
 /** Why a run failed; the cluster's own reason, or the raw upstream text, follows when there is one. */
 export function runErrorText(error: RunError): string {
   const words = codeText('runError', error.code);

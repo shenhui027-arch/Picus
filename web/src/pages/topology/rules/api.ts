@@ -49,7 +49,6 @@ export interface ComponentFamily {
   [other: string]: unknown;
 }
 
-export const componentKinds = ['middleware', 'collector', 'tool', 'infra_daemon'] as const;
 export const iconKeys = ['database', 'cache', 'document-db', 'queue', 'coordination', 'proxy', 'search', 'storage', 'workflow', 'monitoring', 'sentinel', 'generic'] as const;
 export const traitKeys = ['proxy', 'service_entry'] as const;
 

@@ -26,7 +26,7 @@ func (s uiSelection) resolve(panels []uiPanel) (json.RawMessage, error) {
 		var selected uiNode
 		var base any
 		count := 0
-		args, problems := inspectUI(raw.Bytes(), func(id string, node uiNode, scope any) {
+		args, problems := inspectUI(raw.Bytes(), true, func(id string, node uiNode, scope any) {
 			if id == s.ComponentID {
 				count++
 				selected, base = node, scope

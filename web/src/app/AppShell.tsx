@@ -14,8 +14,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
-import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, matchPath, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
@@ -51,8 +50,8 @@ import {
   type NavItem,
 } from './nav';
 import { type NavCountEntry, useNavCounts } from './navApi';
-import { isRoutePreloaded, prefetchRouteData, preloadRoute } from './pages';
 import { PicusMark } from './PicusMark';
+import { canAnimateRouteChange, usePreloadHandlers, useReducedMotion } from './routeNavigation';
 import {
   foldShortcut,
   isMac,
@@ -131,20 +130,6 @@ function resolveGroupAttention(
   return null;
 }
 
-const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
-function subscribeReducedMotion(onChange: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const media = window.matchMedia(reducedMotionQuery);
-  media.addEventListener('change', onChange);
-  return () => media.removeEventListener('change', onChange);
-}
-const useReducedMotion = () =>
-  useSyncExternalStore(
-    subscribeReducedMotion,
-    () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(reducedMotionQuery).matches : false),
-    () => false,
-  );
-
 function topRouteKey(path: string): string {
   return (path.split(/[?#]/)[0] || '/').split('/')[1] || 'home';
 }
@@ -155,44 +140,6 @@ function markVtNavigation(targetPath: string, currentPathname: string) {
   const key = topRouteKey(targetPath);
   if (key === topRouteKey(currentPathname)) return;
   pendingVt = { key, at: Date.now() };
-}
-
-function canAnimateRouteChange(targetPath: string, currentPathname: string, reducedMotion: boolean): boolean {
-  if (reducedMotion || targetPath === currentPathname) return false;
-  if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function') return false;
-  return isRoutePreloaded(targetPath);
-}
-
-function usePreloadHandlers(path: string) {
-  const queryClient = useQueryClient();
-  const hoverTimerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    if (hoverTimerRef.current !== undefined) window.clearTimeout(hoverTimerRef.current);
-  }, []);
-  const cancelHover = useCallback(() => {
-    if (hoverTimerRef.current !== undefined) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = undefined;
-    }
-  }, []);
-  const onMouseEnter = useCallback(() => {
-    preloadRoute(path);
-    cancelHover();
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = undefined;
-      prefetchRouteData(queryClient, path);
-    }, 80);
-  }, [path, queryClient, cancelHover]);
-  const onFocus = useCallback(() => {
-    preloadRoute(path);
-    prefetchRouteData(queryClient, path);
-  }, [path, queryClient]);
-  const onPointerDown = useCallback(() => {
-    cancelHover();
-    preloadRoute(path);
-    prefetchRouteData(queryClient, path);
-  }, [path, queryClient, cancelHover]);
-  return { onMouseEnter, onMouseLeave: cancelHover, onFocus, onPointerDown };
 }
 
 function BadgeView({ badge, folded = false }: { badge: ResolvedBadge | null; folded?: boolean }) {

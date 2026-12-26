@@ -7,7 +7,7 @@ import type { TFunction } from 'i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { askAssistant, usePageSubject } from '../../lib/assistantDock';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Box, Boxes, ChevronDown, Container, Cpu, Globe, Layers, Network, Plus, ScanSearch, Server, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, Layers, Plus, ScanSearch, Sparkles, X } from 'lucide-react';
 import { useTimezone } from '../../lib/session';
 import { Ago, Badge, Button, buttonClass, ConfirmDialog, EmptyState, IconButton, InfoTip, ScrollFade, Spinner, StatusDot, toast, Tooltip } from '../../ui';
 import { ServiceTraffic } from '../telemetry/Traffic';
@@ -17,7 +17,7 @@ import { metricsHref, observationWindow, scopedLogsHref, serverCallsQuery, servi
 import { coverageQuery, deviceSelector, panelsQuery } from '../telemetry/metricsApi';
 import { useDeleteNode, useDiscovery, useNodeDetail, usePresenceTimeline, type Impact, type ImpactItem, type NodeDetail, type NodeKind, type Presence, type PresenceChange, type TopoNode } from './api';
 import { catalogEntry, useCatalog } from './catalog';
-import { iconForKey } from './icons';
+import { NodeHeading } from './NodeHeading';
 import { motionMs } from './motion';
 import { ComponentPack, MetricChart } from './ComponentPack';
 import { ResourceTrends } from './ResourceTrends';
@@ -467,7 +467,6 @@ function useHostCpuQuery(deviceId: number | undefined) {
 function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, onScopeHost, scopedHost, focusHops, onFocusHops }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; candidates: TopoNode[]; onSelect: (id: number | null) => void; onLocate: Locate; onScopeHost?: (id: number | null) => void; scopedHost: number | null; focusHops?: number | null; onFocusHops?: (hops: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
-  const label = useContext(InstanceNames).get(node.id);
   useCatalog(); // the type chip reads as the catalog says once it has arrived
   const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
   usePageSubject(subject);
@@ -479,9 +478,6 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   const { interval, seconds } = observationWindow(params);
   const { range } = useTimeRange(seconds, interval && { start: interval.from, end: interval.to });
   const identity = serviceIdentity(detail);
-  const Icon = node.kind === 'middleware' ? iconForKey(catalogEntry(node.subtype)?.family.icon)
-    : { host: Server, service: Box, application: Boxes, container: Container, process: Cpu, external: Globe,
-      cluster: Boxes, workload: Boxes, interface: Network, network_device: Network }[node.kind];
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   // An instance a container publishes on the host says which container it runs in.
   const containerId = typeof node.attrs?.container_id === 'string' ? node.attrs.container_id : '';
@@ -515,17 +511,7 @@ function Detail({ detail, impact, canOperate, candidates, onSelect, onLocate, on
   return (
     <>
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2.5 pr-7">
-          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-fg"><Icon size={19} aria-hidden /></span>
-          <h2 title={label && nodeDisplayName(node)} className="min-w-0 text-lg font-semibold leading-6 tracking-tight [overflow-wrap:anywhere]">{label ?? nodeDisplayName(node)}</h2>
-          <span className="flex shrink-0 flex-col items-start gap-1 text-xs leading-5">
-            {/* Health is of when it was last seen: shown only while it still is. */}
-            {(!node.presence || node.presence.state === 'online' || node.presence.state === 'unknown') && <Badge tone={statusTone[node.status]}>{t(statusLabelKey(node))}</Badge>}
-            {node.presence && node.presence.state !== 'online'
-              ? <Badge tone={node.presence.state === 'disconnected' ? 'warn' : 'neutral'}>{t(`presence.state.${node.presence.state}`)}</Badge>
-              : node.presence?.new ? <Badge tone="info">{t('presence.badge.new')}</Badge> : node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
-          </span>
-        </div>
+        <NodeHeading node={node} />
         <p className="text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">
           {node.discovered && <span className="mr-1 inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
           {node.manual && <><Badge>{t('panel.manual')}</Badge> </>}

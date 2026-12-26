@@ -24,7 +24,6 @@ export const ARCH_BAND_ITEM_H = 26;
 export const ARCH_BAND_ITEM_GAP = 8;
 
 export const ARCH_FONT_SANS = PRESENTATION_LIGHT_THEME.fontSans;
-export const ARCH_FONT_MONO = PRESENTATION_LIGHT_THEME.fontMono;
 
 export function archRowTierTone(row: ArchRow): TierTone {
   if (row === 'access') return 'access';

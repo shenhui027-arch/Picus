@@ -18,11 +18,6 @@ export const REPORT_SPACE = {
   s64: 64,
 } as const;
 
-export const REPORT_RADIUS = {
-  sm: 8,
-  lg: 12,
-} as const;
-
 export const REPORT_PALETTE = PRESENTATION_LIGHT_THEME;
 
 export const DECK_LAYOUT = {

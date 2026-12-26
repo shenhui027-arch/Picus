@@ -191,7 +191,6 @@ export function useChatModels() {
 }
 
 export type LlmUsageDays = 7 | 14 | 30;
-export const llmUsageDaysOptions: LlmUsageDays[] = [7, 14, 30];
 
 export interface LlmUsageTotals {
   runs: number;

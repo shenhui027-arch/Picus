@@ -574,6 +574,8 @@
       "metric": "指标项",
       "delta": "变化",
       "simulationBadge": "AI 示意推演",
+      "invalidFormula": "历史公式无效，该指标不可用",
+      "alignedValue": "历史初值 {{from}} 已对齐到 {{to}}",
       "reset": "重置",
       "canvasBadge": "AI 示意画布",
       "canvasBlocked": "该示意画布包含受限指令或外链，已被沙箱安全策略拦截。",

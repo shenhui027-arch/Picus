@@ -3,6 +3,7 @@ import type { MapComponent, MapSystem, MapView } from './api';
 import { routeDeployUnitLinks, type DeployMemberAnchor } from './deployLinks';
 import {
   buildDeployModel,
+  deploymentHosts,
   dualEdgeRuntimes,
   placeColumns,
   unitMembers,
@@ -125,6 +126,32 @@ describe('placeColumns', () => {
 });
 
 describe('buildDeployModel', () => {
+  it('keeps merged IDs but attributes multi-host restarts only through unambiguous live host links', () => {
+    const hostByNode = deploymentHosts(
+      [{ id: 1, kind: 'host' }, { id: 2, kind: 'host' }, { id: 3, kind: 'host', same_machine_as: 1 }],
+      [
+        { from: 22, to: 3, relation: 'runs_on', stale: false },
+        { from: 21, to: 2, relation: 'runs_on', stale: false },
+        { from: 22, to: 2, relation: 'runs_on', stale: true },
+        { from: 23, to: 1, relation: 'runs_on', stale: false },
+        { from: 23, to: 2, relation: 'runs_on', stale: false },
+        { from: 24, to: 1, relation: 'calls', stale: false },
+      ],
+    );
+    const map = makeView({ components: [
+      comp({ key: 'a', name: 'cache', host_ids: [1], node_ids: [11] }),
+      comp({ key: 'b', name: 'cache', host_ids: [1], node_ids: [12] }),
+      comp({ key: 'c', name: 'cache', host_ids: [2], node_ids: [13] }),
+      comp({ key: 'unit', name: 'db', host_ids: [1, 2], node_ids: [21, 22, 23, 24, 25] }),
+    ] });
+    const hosts = [host({ id: 1, name: 'h1' }), host({ id: 2, name: 'h2' })];
+    const model = buildDeployModel(map, hosts, { hostByNode, chipsPerSection: 6, language: 'en' });
+    expect(model.cards.map(card => card.sections[0].chips.map(chip => chip.nodeIds))).toEqual([
+      [[11, 12], [22]], [[13], [21]],
+    ]);
+    expect(map.components[0].node_ids).toEqual([11]);
+  });
+
   it('assigns multi-host unit member indices, primary/replica roles, and preserves total count when offline', () => {
     const systems: MapSystem[] = [{ id: 'sys-core', name: 'Core', derived: false, entry_ids: ['api'] }];
     const map = makeView({

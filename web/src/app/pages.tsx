@@ -132,23 +132,6 @@ const routePreloads: RoutePreloadEntry[] = [
   { pattern: '/settings/*', namespaces: ['settings'], loadChunk: loadSettings },
 ];
 
-const settingsLoaders: Record<string, () => Promise<unknown>> = {
-  account: () => import('../pages/account/AccountSection'),
-  models: () => import('../pages/llm/ModelsSection'),
-  investigation: () => import('../pages/investigate/AutoSection'),
-  redaction: () => import('../pages/redaction/RedactionSection'),
-  'site-notes': () => import('../pages/investigate/SiteNotesSection'),
-  datasources: () => import('../pages/settings/DataSourcesSection'),
-  edge: () => import('../pages/devices/EdgeSection'),
-  kubernetes: () => import('../pages/kube/ClustersSection'),
-  discovery: () => import('../pages/topology/DiscoverySection'),
-  users: () => import('../pages/settings/UsersSection'),
-  'api-tokens': () => import('../pages/settings/APITokensSection'),
-  imbot: () => import('../pages/imbot/BotsSection'),
-  audit: () => import('../pages/settings/AuditSection'),
-  about: () => import('../pages/settings/AboutSection'),
-};
-
 const preloadedRoutes = new Set<string>();
 const loadedRoutes = new Set<string>();
 
@@ -181,15 +164,6 @@ export function preloadRoute(path: string) {
       preloadedRoutes.delete(entry.pattern);
     },
   );
-}
-
-/** Warm up an individual settings section chunk ahead of navigation. */
-export function preloadSettingsSection(sectionPath: string) {
-  const key = sectionPath.replace(/^\/?settings\/?/, '').split(/[/?#]/)[0] || 'account';
-  const load = settingsLoaders[key];
-  if (!load) return;
-  void i18n.loadNamespaces?.('settings')?.catch(() => {});
-  void load().catch(() => {});
 }
 
 function browserTimezone(): string {
@@ -393,8 +367,3 @@ export const pages: Record<string, ComponentType> = {
 
   '/settings/*': lazy(loadSettings),
 };
-
-/** Whether the navigation entry at this path has a real page behind it. */
-export function isBuilt(path: string): boolean {
-  return path in pages || `${path}/*` in pages;
-}

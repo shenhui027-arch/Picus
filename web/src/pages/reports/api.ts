@@ -148,6 +148,8 @@ export interface CreateCustomTemplateInput {
 
 export interface UpdateCustomTemplateInput {
   id: number;
+  /** Use the original timestamp verbatim. Date would drop the server's microseconds. */
+  expected_updated_at: string;
   name?: string;
   description?: string;
   category?: TemplateCategory;
@@ -204,6 +206,11 @@ export function useUpdateCustomTemplate() {
         method: 'PUT',
         body,
       }),
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'pages.template_conflict') {
+        void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      }
+    },
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
       void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });

@@ -628,10 +628,19 @@ describe('ArchSvg, archToSvg, and archToDrawio', () => {
       buildArchModel(map, { system: 'all', showStatus: true, showProtocols: true }),
     );
 
+    const restartMarks = new Map([
+      ['unit:nginx', { countText: '999+', label: '1248 restarts', abnormal: true }],
+      ['host:1', { countText: '3', label: '3 restarts', abnormal: false }],
+    ]);
     const screenMarkup = renderToStaticMarkup(
-      createElement(ArchSvg, { arch, theme: 'screen', showStatus: true, showProtocols: true }),
+      createElement(ArchSvg, { arch, theme: 'screen', showStatus: true, showProtocols: true, restartMarks }),
     );
     const exportSvg = archToSvg(arch, baseExportOptions({ theme: 'light', ratio: '16:9' }));
+    expect(screenMarkup).toContain('>999+</text>');
+    for (const mark of restartMarks.values()) {
+      expect(screenMarkup).toContain(`aria-label="${mark.label}"`);
+      expect(exportSvg).not.toContain(mark.label);
+    }
 
     for (const svg of [screenMarkup, exportSvg]) {
       expect(svg).toContain('>Ng</text>');

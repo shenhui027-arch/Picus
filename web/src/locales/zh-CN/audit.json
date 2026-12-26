@@ -276,6 +276,7 @@
     "telemetry_capabilities_refresh": "刷新可观测能力",
     "config_proposal_create": "提交配置提案",
     "config_proposal_approve": "批准配置提案",
+    "config_proposal_execute": "执行配置提案",
     "config_proposal_reject": "驳回配置提案"
   },
   "errors": {

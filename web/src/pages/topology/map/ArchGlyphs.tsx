@@ -1,7 +1,30 @@
+import { RotateCcw } from 'lucide-react';
 import type { MapStatus } from './api';
 import type { ArchBlock } from './archModel';
 import { archRowTierTone, type ArchThemePalette } from './archTheme';
 import { statusDotShape } from './visual';
+
+export interface ArchRestart {
+  countText: string;
+  label: string;
+  abnormal: boolean;
+}
+
+/** The icon and its gap use 11 px, followed by the compact count. */
+export const restartGlyphWidth = (mark: ArchRestart) => 11 + mark.countText.length * 7;
+
+/** Screen-only annotation. Keep the same node rectangles and routes as the static exports. */
+export function renderRestartGlyph(mark: ArchRestart, x: number, cy: number, pal: ArchThemePalette) {
+  const color = mark.abnormal ? pal.warn : pal.sub;
+  return (
+    <g transform={`translate(${x},${cy})`} color={color} role="img" aria-label={mark.label}>
+      <RotateCcw size={9} y={-4.5} strokeWidth={2.5} aria-hidden />
+      <text x={11} y={0} dominantBaseline="central" fontSize={11} fontWeight={600} fill={color}>
+        {mark.countText}
+      </text>
+    </g>
+  );
+}
 
 export function renderUnitBadge(
   block: ArchBlock,

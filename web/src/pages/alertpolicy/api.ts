@@ -314,14 +314,6 @@ export interface SilenceMatcherSpec {
   is_equal?: boolean;
 }
 
-export interface SilenceCandidate {
-  comment?: string;
-  duration?: string;
-  starts_at?: string;
-  ends_at?: string;
-  matchers: SilenceMatcherSpec[];
-}
-
 export interface DraftPolicyRequest {
   prompt: string;
   kind?: 'auto' | PolicyKind;

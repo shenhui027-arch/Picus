@@ -125,11 +125,6 @@ export const settingsNavItem: NavItem = {
   icon: Settings,
 };
 
-export const flatNavItems: NavItem[] = [
-  ...primaryNavItems.flatMap(item => (item.children ? item.children : [item])),
-  settingsNavItem,
-];
-
 export const allNavItems: NavItem[] = [
   ...primaryNavItems.flatMap(item => (item.children ? [item, ...item.children] : [item])),
   settingsNavItem,

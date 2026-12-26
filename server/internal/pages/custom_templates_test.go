@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -323,10 +324,46 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 	sharedID := strconv.FormatInt(shared.ID, 10)
 	call(404, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"name":"hijack"}`, op2, s.updateCustomTemplate)
 	call(403, "PUT", "/api/v1/pages/templates/custom/"+sharedID, sharedID, `{"name":"hijack"}`, op1, s.updateCustomTemplate)
-	call(403, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"scope":"platform"}`, op1, s.updateCustomTemplate)
-	w = call(200, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, `{"name":"我的排障模板 v2","theme":"compact"}`, op1, s.updateCustomTemplate)
-	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || mine.Name != "我的排障模板 v2" || mine.Theme != "compact" {
+	update := func(status int, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return call(status, "PUT", "/api/v1/pages/templates/custom/"+mineID, mineID, body, op1, s.updateCustomTemplate)
+	}
+	for _, body := range []string{`{"name":"no version"}`, `{"expected_updated_at":null}`, `{"expected_updated_at":"0001-01-01T00:00:00Z"}`} {
+		update(400, body)
+	}
+	// Two tabs opened the same template. Even if the clock moves back, only the first edit can commit.
+	if _, err := pool.Exec(ctx, `UPDATE page_templates SET updated_at = clock_timestamp() + interval '1 hour' WHERE id = $1`, mine.ID); err != nil {
+		t.Fatal(err)
+	}
+	w = call(200, "GET", "/api/v1/pages/templates/custom/"+mineID, mineID, "", op1, s.getCustomTemplate)
+	var base CustomTemplate
+	if err := json.Unmarshal(w.Body.Bytes(), &base); err != nil || base.UpdatedAt.IsZero() {
+		t.Fatalf("missing edit version: %s (%v)", w.Body, err)
+	}
+	version := base.UpdatedAt.Format(time.RFC3339Nano)
+	update(403, `{"expected_updated_at":"`+version+`","scope":"platform"}`)
+	w = update(200, `{"expected_updated_at":"`+version+`","description":"值班排障"}`)
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || !mine.UpdatedAt.After(base.UpdatedAt) || mine.Description != "值班排障" {
+		t.Fatalf("first edit failed: %s (%v)", w.Body, err)
+	}
+	for _, stale := range []string{`"name":"改名","description":"日常排障"`, `"description":"同时改说明"`} {
+		w = update(409, `{"expected_updated_at":"`+version+`",`+stale+`}`)
+		var conflict struct {
+			Code   string                          `json:"code"`
+			Params struct{ Latest CustomTemplate } `json:"params"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &conflict); err != nil || conflict.Code != "pages.template_conflict" ||
+			conflict.Params.Latest.Description != mine.Description || !conflict.Params.Latest.UpdatedAt.Equal(mine.UpdatedAt) {
+			t.Fatalf("missing latest template on conflict: %s (%v)", w.Body, err)
+		}
+	}
+	w = update(200, `{"expected_updated_at":"`+mine.UpdatedAt.Format(time.RFC3339Nano)+`","name":"我的排障模板 v2","theme":"compact"}`)
+	if err := json.Unmarshal(w.Body.Bytes(), &mine); err != nil || mine.Name != "我的排障模板 v2" || mine.Theme != "compact" || mine.Description != "值班排障" {
 		t.Fatalf("update failed: %s (%v)", w.Body, err)
+	}
+	var updates int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'pages.template.update' AND target = $1`, mine.Key).Scan(&updates); err != nil || updates != 2 {
+		t.Fatalf("expected only two committed updates, got %d (%v)", updates, err)
 	}
 
 	// Fork platform template AND preset template into personal editable templates.

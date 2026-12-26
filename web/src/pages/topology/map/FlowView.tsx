@@ -33,10 +33,11 @@ import {
 } from '../../../ui';
 import { formatPercent } from '../../../lib/format';
 import { useHomeIncidents } from '../../home/api';
+import { ComponentTooltip } from './ComponentTooltip';
 import { useResetLayout, useSaveLayout, useTopologyLayout } from './api';
 import { dropIntoOrder, flowLayoutScope, laneAt, layoutHints, positionsFromOrder } from './flowEdit';
 import { observationWindow } from '../../telemetry/links';
-import { formatCompactMs, formatCompactRps, reasonText } from '../format';
+import { formatCompactMs, formatCompactRps } from '../format';
 import { motionMs, viewMotion } from '../motion';
 import '../topology.css';
 import type { MapComponent, MapView } from './api';
@@ -786,7 +787,11 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
 
   // Hover tooltip positioning & data.
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const hoverNodeComp = hovered?.kind === 'node' ? rawCompByKey.get(hovered.key) : undefined;
+  const foldedNode = hovered?.kind === 'node' && hovered.key.startsWith('collapsed:')
+    ? flowNodes.find(node => node.id === hovered.key)
+    : undefined;
+  const foldedData = foldedNode?.type === 'component' ? foldedNode.data : undefined;
+  const hoverNodeComp = hovered?.kind === 'node' ? foldedData?.component ?? rawCompByKey.get(hovered.key) : undefined;
   const hoverEdgeLink = hovered?.kind === 'edge' ? linkByEdgeId.get(hovered.edgeId) : undefined;
   const endpointName = (key: string) => {
     const comp = rawCompByKey.get(key);
@@ -1067,23 +1072,12 @@ function FlowViewInner({ map, onSelectNode, selectedId = null, incidentNodes, au
               style={tooltipPosition(hovered)}
             >
               {hoverNodeComp ? (
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-semibold text-fg">{hoverNodeComp.fullName ?? hoverNodeComp.name}</span>
-                    <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverNodeComp.status}`)}</span>
-                  </div>
-                  <p className="text-xs text-dim">{componentTechLine(hoverNodeComp, t)}</p>
-                  {hoverNodeComp.reason && (
-                    <p className="text-xs text-muted">
-                      {reasonText(hoverNodeComp.reason)}
-                    </p>
-                  )}
-                  {!hoverNodeComp.fullName && hoverNodeComp.host_ids.length > 0 && (
-                    <p className="font-mono text-[11px] text-dim">
-                      {hoverNodeComp.host_ids.map(hid => hostById.get(hid)?.name ?? `#${hid}`).join(', ')}
-                    </p>
-                  )}
-                </div>
+                <ComponentTooltip
+                  view="flow"
+                  component={hoverNodeComp}
+                  techLine={foldedData?.techLine ?? componentTechLine(hoverNodeComp, t)}
+                  hostById={hostById}
+                />
               ) : hoverEdgeLink ? (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs font-medium text-fg">

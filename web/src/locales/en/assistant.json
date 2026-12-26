@@ -584,6 +584,8 @@
       "metric": "Metric",
       "delta": "Delta",
       "simulationBadge": "AI Simulation",
+      "invalidFormula": "Invalid saved formula. Metric unavailable.",
+      "alignedValue": "Original value {{from}} adjusted to the nearest step, {{to}}.",
       "reset": "Reset",
       "canvasBadge": "AI Visual Canvas",
       "canvasBlocked": "This canvas contains restricted directives or external links and was blocked by the sandbox policy.",
