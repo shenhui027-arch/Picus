@@ -1192,6 +1192,9 @@ func TestESLogRecordRevision(t *testing.T) {
 							t.Fatalf("%s: missing original document: %v", route.name, got)
 						}
 					}
+					if got["record_ref"].(map[string]any)["revision"] != revision {
+						t.Fatalf("%s: lost verified revision", route.name)
+					}
 					if route.extra != "" {
 						ctx := got
 						if route.name != "context" {
@@ -1201,6 +1204,10 @@ func TestESLogRecordRevision(t *testing.T) {
 						lines, _ := ctx["before"].([]any)
 						if anchor["line"] != "original evidence" || len(lines) != 1 || lines[0].(map[string]any)["line"] != "previous line" {
 							t.Fatalf("%s: missing original context: %v", route.name, got)
+						}
+						neighbor := lines[0].(map[string]any)["record_ref"].(map[string]any)
+						if v, _ := neighbor["revision"].(string); v == "" || v == revision {
+							t.Fatalf("%s: neighbor must carry its own revision", route.name)
 						}
 					}
 				}
@@ -1393,6 +1400,8 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 		makeDoc("logs-test", "early", 1, stamp.Add(-time.Minute), false, "gateway", "info", "", "", "", "ready"),
 		makeDoc("logs-test", "a", 2, stamp, false, "svc-a", "error", "", "", "", msg),
 		makeDoc("logs-test", "b", 3, stamp, false, "svc-b", "error", "", "", "", msg),
+		makeDoc("logs-test", "c1", 4, stamp, false, "svc-c", "error", "", "", "", msg),
+		makeDoc("logs-test", "c2", 5, stamp, false, "svc-c", "error", "", "", "", msg),
 	})
 	defer cluster.Close()
 	m := newESTestModule(config.Component{
@@ -1401,17 +1410,24 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 	})
 	target := "/?source=elasticsearch" + rangeQuery
 	peak := decode(t, call(m.logSamples, target+"&order=peak"))
-	if peak["total"] != float64(2) || peak["start"] != float64(stamp.Unix()) {
+	if peak["total"] != float64(4) || peak["start"] != float64(stamp.Unix()) {
 		t.Fatalf("peak minute: %v", peak)
 	}
 	var overview logOverview
 	if err := json.Unmarshal(call(m.logOverview, target+"&baseline=1789990000-1789993600").Body.Bytes(), &overview); err != nil {
 		t.Fatal(err)
 	}
-	seen := 0
+	seen, ambiguous := 0, false
 	for _, tmpl := range overview.Templates {
 		for _, sample := range tmpl.Samples {
 			if sample.Line == msg {
+				if tmpl.Service == "svc-c" {
+					if sample.RecordRef != nil {
+						t.Fatalf("ambiguous sample linked to %v", sample.RecordRef)
+					}
+					ambiguous = true
+					continue
+				}
 				if sample.RecordRef == nil || "svc-"+sample.RecordRef.DocID != tmpl.Service {
 					t.Fatalf("wrong record for %s: %+v", tmpl.Service, sample.RecordRef)
 				}
@@ -1419,7 +1435,7 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 			}
 		}
 	}
-	if seen != 2 {
+	if seen != 2 || !ambiguous {
 		t.Fatalf("missing evidence: %+v", overview)
 	}
 }
