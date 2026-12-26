@@ -14,7 +14,11 @@ var openSearchLogDialect = esLogDialect{
 	closePITBody: func(id string) any {
 		return map[string][]string{"pit_id": {id}}
 	},
-	docField:   "_doc",
+	docField: "_doc",
+	filterAnchor: func(body map[string]any, identity []any) {
+		filters := append([]any{body["query"]}, identity...)
+		body["query"] = map[string]any{"bool": map[string]any{"filter": filters}}
+	},
 	searchPage: searchOpenSearchPage,
 	position: func(hit esSearchHit, next *esSearchHit) esLogPosition {
 		pos := esLogPosition{SearchAfter: hit.Sort}

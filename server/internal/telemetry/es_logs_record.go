@@ -182,8 +182,9 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		Start: anchorTime.Add(-win), End: anchorTime.Add(win),
 		Service: anchor.Service, Host: anchor.Host, Environment: effectiveEnv,
 	})
-	search := func(filter map[string]any, order string, size int, pos esLogPosition) ([]esSearchHit, error) {
-		resp, err := m.searchESHits(ctx, store, &activePIT, filter, order, size, pos, len(pos.SearchAfter) > 0, false)
+	search := func(ref *LogRecordRef, order string, size int, pos esLogPosition) ([]esSearchHit, error) {
+		opts := esHitOptions{anchor: ref, lookahead: len(pos.SearchAfter) > 0}
+		resp, err := m.searchESHits(ctx, store, &activePIT, query, order, size, pos, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -194,11 +195,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	// Shard positions only identify records inside this PIT. Resolve the exact anchor here
 	// instead of reusing a cursor from the initial search or comparing document IDs.
 	ref := anchor.RecordRef
-	hits, err := search(map[string]any{"bool": map[string]any{"filter": []any{
-		query,
-		map[string]any{"term": map[string]any{"_index": ref.Index}},
-		map[string]any{"term": map[string]any{"_id": ref.DocID}},
-	}}}, "asc", 1, esLogPosition{})
+	hits, err := search(ref, "asc", 1, esLogPosition{})
 	if err != nil {
 		return esContextResult{}, err
 	}
@@ -220,7 +217,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		if want == 0 {
 			return nil
 		}
-		hits, err := search(query, order, want, position)
+		hits, err := search(nil, order, want, position)
 		if err != nil {
 			return err
 		}

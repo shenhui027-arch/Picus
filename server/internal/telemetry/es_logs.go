@@ -487,7 +487,8 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		}
 	}()
 
-	resp, err := m.searchESHits(ctx, store, &activePIT, buildESBoolQuery(store.cfg, f), order, limit, position, keepPITForCursor, true)
+	opts := esHitOptions{lookahead: keepPITForCursor, trackTotal: true}
+	resp, err := m.searchESHits(ctx, store, &activePIT, buildESBoolQuery(store.cfg, f), order, limit, position, opts)
 	if err != nil {
 		if cursorToken != "" && isPITExpiredError(err) {
 			activePIT = "" // already expired on server
