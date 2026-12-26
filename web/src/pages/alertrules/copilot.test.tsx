@@ -176,13 +176,31 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
       ...base, evaluated_points: 210, firing_count: 80, firing_windows_truncated: true, firing_windows_limit: 50,
       firing_windows: Array.from({ length: 50 }, (_, i) => ({
         start: '2026-12-25T11:00:00Z', end: '2026-12-25T11:03:00Z', duration_seconds: 180,
-        peak: 4, labels: { host: 'sample-' + i },
+        peak: i === 0 ? null : i - 1, labels: { host: 'sample-' + i },
       })),
     };
     const html = renderToStaticMarkup(wrap(i18n, <BacktestCard result={result} compact />));
     expect(html).toContain(i18n.t('alertrules:backtest.windowsLimited', { total: 80, shown: 50 }));
+    expect(html).toMatch(/>—<\/td><td[^>]*>[^<]*sample-0\b/);
+    expect(html).toMatch(/>0<\/td><td[^>]*>[^<]*sample-1\b/);
     expect(html).toContain('sample-49');
     expect(html).toContain(i18n.t('alertrules:backtest.unknown', { count: 4, warmup: 3 }));
+  });
+
+  it.each([false, true])('shows replay issues without inferring history or an outage (Prometheus available: %s)', async available => {
+    const i18n = await makeI18n();
+    const issue = '无法等价回放此规则';
+    const result = {
+      valid: true, issues: [issue], generated_promql: 'up @ end()', window: '24h', prometheus_available: available,
+      firing_count: 0, firing_windows: [], series_count: 0, cardinality_risk: 'low', noise_grade: 'unknown',
+      summary: '规则校验通过，未执行回放', evaluated_points: 0,
+    };
+    const html = renderToStaticMarkup(wrap(i18n, <BacktestCard result={result} />));
+    expect(html).toContain(alertrules.backtest.valid);
+    expect(html).toContain(issue);
+    expect(html).not.toContain(alertrules.backtest.promUnavailable);
+    expect(html).not.toContain(alertrules.backtest.noCoverage);
+    expect(html).not.toContain(alertrules.backtest.firingCount);
   });
 
   it('shows honest Prometheus unavailable notice when prometheus_available is false', async () => {
