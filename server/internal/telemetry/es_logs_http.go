@@ -116,8 +116,17 @@ func (s indexedLogs) query(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-// logRecord serves GET /api/v1/telemetry/logs/record?source=...&index=...&doc_id=...
-// Fetches the exact original document directly independent of PIT.
+func writeESUnavailable(w http.ResponseWriter, ref LogRecordRef, coverage LogCoverage, reason string) {
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"available":  false,
+		"reason":     cmp.Or(reason, "record_unavailable"),
+		"record_ref": ref,
+		"status":     coverage.Status,
+		"coverage":   coverage,
+	})
+}
+
+// logRecord serves indexed documents, optionally pinned to their evidence revision.
 func (m *Module) logRecord(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
 	index := strings.TrimSpace(q.Get("index"))
@@ -144,19 +153,13 @@ func (m *Module) logRecord(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 
-	res, err := m.fetchESRecord(ctx, store, index, docID, env)
+	res, err := m.fetchESRecord(ctx, store, index, docID, env, q["revision"]...)
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
 	}
 	if !res.Available {
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-			"available":  false,
-			"reason":     res.Reason,
-			"record_ref": res.RecordRef,
-			"status":     res.Coverage.Status,
-			"coverage":   res.Coverage,
-		})
+		writeESUnavailable(w, res.RecordRef, res.Coverage, res.Reason)
 		return
 	}
 	out := map[string]any{
@@ -175,6 +178,10 @@ func (m *Module) logRecord(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		ctxRes, err := m.fetchESContext(ctx, store, *res.Item, ctxLines, ctxLines, winSec)
 		if err != nil {
 			m.failES(w, r, store.source, err)
+			return
+		}
+		if ctxRes.reason != "" {
+			writeESUnavailable(w, res.RecordRef, ctxRes.Coverage, ctxRes.reason)
 			return
 		}
 		out["context"] = ctxRes
@@ -203,24 +210,22 @@ func (m *Module) logContext(w http.ResponseWriter, r *http.Request, _ auth.User)
 
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	rec, err := m.fetchESRecord(ctx, store, index, docID, env)
+	rec, err := m.fetchESRecord(ctx, store, index, docID, env, q["revision"]...)
 	if err != nil {
 		m.failES(w, r, store.source, err)
 		return
 	}
 	if !rec.Available || rec.Item == nil {
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-			"available":  false,
-			"reason":     cmp.Or(rec.Reason, "record_unavailable"),
-			"record_ref": rec.RecordRef,
-			"status":     rec.Coverage.Status,
-			"coverage":   rec.Coverage,
-		})
+		writeESUnavailable(w, rec.RecordRef, rec.Coverage, rec.Reason)
 		return
 	}
 	ctxRes, err := m.fetchESContext(ctx, store, *rec.Item, beforeN, afterN, windowSec)
 	if err != nil {
 		m.failES(w, r, store.source, err)
+		return
+	}
+	if ctxRes.reason != "" {
+		writeESUnavailable(w, rec.RecordRef, ctxRes.Coverage, ctxRes.reason)
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{

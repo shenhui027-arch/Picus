@@ -1,14 +1,12 @@
-import { isStructuredLogSource } from '../telemetry/logExplore';
+import { isRedactedLogRecord, isStructuredLogSource, logRecordKey } from '../telemetry/logExplore';
 import { splitQuery } from '../telemetry/logqlFacets';
 import type { LogRecordRef } from '../telemetry/logsApi';
 import {
-  appendWindow, asRecord, escapeRegex, makeSourceLink, parseTimestampMs, readString, resolveWindow, stripStepHeader,
+  appendWindow, asRecord, escapeRegex, makeSourceLink, parseTimestampMs, readString, recordedText, resolveWindow, stripStepHeader,
   type ArgsRecord, type SourceLink,
 } from './recordedCall';
 
-export function logRecordKey(ref: LogRecordRef) {
-  return JSON.stringify([ref.source, ref.index, ref.doc_id, ref.environment]);
-}
+export { logRecordKey };
 
 export function parseRecordRef(value: unknown): LogRecordRef | null {
   const obj = asRecord(value);
@@ -17,18 +15,19 @@ export function parseRecordRef(value: unknown): LogRecordRef | null {
   if (!rawSource) return null;
   const index = readString(obj, 'index');
   const docId = readString(obj, 'doc_id');
-  if (!index || !docId || [index, docId, obj.environment, obj.timestamp].some(
-    part => typeof part === 'string' && part.includes('[REDACTED]'),
-  )) return null;
+  if (!index || !docId) return null;
+  const revision = recordedText(obj, 'revision');
   const timestamp = readString(obj, 'timestamp') ?? undefined;
   const environment = readString(obj, 'environment') ?? undefined;
-  return {
+  const ref: LogRecordRef = {
     source: rawSource,
     index,
     doc_id: docId,
+    ...(revision ? { revision } : {}),
     ...(timestamp ? { timestamp } : {}),
     ...(environment ? { environment } : {}),
   };
+  return isRedactedLogRecord(ref) ? null : ref;
 }
 
 /** Builds a direct Explore logs deep-link pointing at an immutable ES/OpenSearch log record. */
@@ -50,6 +49,7 @@ export function recordRefExploreHref(
   if (ref.timestamp) {
     params.set('record_ts', ref.timestamp);
   }
+  if (ref.revision) params.set('record_revision', ref.revision);
   if (window) {
     appendWindow(params, window);
   } else if (ref.timestamp) {
@@ -91,14 +91,12 @@ export function extractRecordRefs(args: unknown, result?: string): LogRecordRef[
         push(payload.record_ref);
         const item = asRecord(payload.item);
         if (item) push(item.record_ref);
-        for (const listKey of ['items', 'lines', 'samples', 'records'] as const) {
-          const rows = payload[listKey];
-          if (!Array.isArray(rows)) continue;
-          for (const row of rows) {
-            const rowObj = asRecord(row);
-            if (!rowObj) continue;
-            push(rowObj.record_ref);
-          }
+        const pushRows = (rows: unknown) => {
+          if (Array.isArray(rows)) for (const row of rows) push(asRecord(row)?.record_ref);
+        };
+        for (const key of ['items', 'lines', 'samples', 'records']) pushRows(payload[key]);
+        if (Array.isArray(payload.templates)) {
+          for (const template of payload.templates) pushRows(asRecord(template)?.samples);
         }
       }
     }

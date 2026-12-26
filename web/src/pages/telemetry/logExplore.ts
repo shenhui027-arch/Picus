@@ -19,18 +19,30 @@ export function sourceDisplayName(kind: LogSourceKind, source?: TelemetryLogSour
   return 'Loki';
 }
 
+export function logRecordKey(ref: LogRecordRef) {
+  return JSON.stringify([ref.source, ref.index, ref.doc_id, ref.environment, ref.revision]);
+}
+
+export function isRedactedLogRecord(ref: LogRecordRef) {
+  return [ref.index, ref.doc_id, ref.environment, ref.timestamp, ref.revision].some(
+    part => typeof part === 'string' && part.includes('[REDACTED]'),
+  );
+}
+
 function parseRecordRefFromParams(params: URLSearchParams): LogRecordRef | null {
   const source = params.get('record_source');
   const index = params.get('record_index');
   const docId = params.get('record_doc_id');
   if (!isStructuredLogSource(source) || !index || !docId) return null;
-  return {
+  const ref: LogRecordRef = {
     source,
     index,
     doc_id: docId,
+    revision: params.get('record_revision') || undefined,
     environment: params.get('record_env') || params.get('environment') || undefined,
     timestamp: params.get('record_ts') || undefined,
   };
+  return isRedactedLogRecord(ref) ? null : ref;
 }
 
 function parseStructuredFilter(params: URLSearchParams, source: StructuredLogSourceKind, boundEnv?: string): StructuredLogFilter {
@@ -101,7 +113,7 @@ export function structuredExploreParams(params: URLSearchParams, filter: Structu
 }
 
 export function clearLogRecord(params: URLSearchParams) {
-  for (const key of ['record_source', 'record_index', 'record_doc_id', 'record_env', 'record_ts']) params.delete(key);
+  for (const key of ['record_source', 'record_index', 'record_doc_id', 'record_revision', 'record_env', 'record_ts']) params.delete(key);
 }
 
 /** Explicit LogQL overrides stale URL facets. A structured keyword never carries facets. */

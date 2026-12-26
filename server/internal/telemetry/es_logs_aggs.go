@@ -114,8 +114,12 @@ func (s indexedLogs) overview(w http.ResponseWriter, r *http.Request) {
 			})
 			if item.RecordRef != nil {
 				key := esSampleKey{item.Service, lvl, logpattern.Sample{NS: item.ns, Raw: item.Line}}
-				if refByKey[key] == nil {
+				if prior, seen := refByKey[key]; !seen {
 					refByKey[key] = item.RecordRef
+				} else if prior != nil && *prior != *item.RecordRef {
+					// Template samples retain text and time, not document identity.
+					// Never attach an arbitrary original to an ambiguous sample.
+					refByKey[key] = nil
 				}
 			}
 		}

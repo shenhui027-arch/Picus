@@ -67,9 +67,10 @@ type esHitOptions struct {
 
 func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, opts esHitOptions) (esSearchResponse, error) {
 	body := map[string]any{
-		"query":            query,
-		"track_total_hits": opts.trackTotal,
-		"fields":           esFieldsToFetch(store.cfg, nil),
+		"query":               query,
+		"track_total_hits":    opts.trackTotal,
+		"seq_no_primary_term": true,
+		"fields":              esFieldsToFetch(store.cfg, nil),
 		"sort": []any{
 			map[string]any{store.cfg.EffectiveFields().Timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
 			map[string]any{store.dialect.docField: order},

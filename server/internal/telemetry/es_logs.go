@@ -31,15 +31,15 @@ const (
 	esMaxCtxWindow     = 300
 )
 
-// LogRecordRef is the immutable provenance reference carried on every ES/OpenSearch log hit so
-// original documents can always be fetched directly via GET /{index}/_doc/{doc_id} even after a
-// pagination PIT has expired.
+// LogRecordRef identifies a document in the indexed log adapters. Only a
+// revision-bound reference can verify an original after the search PIT expires.
 type LogRecordRef struct {
 	Source      string `json:"source"`
 	Index       string `json:"index"`
 	DocID       string `json:"doc_id"`
 	Timestamp   string `json:"timestamp,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	Revision    string `json:"revision,omitempty"`
 }
 
 // LogShardError describes one shard failure returned by Elasticsearch or OpenSearch.
@@ -82,6 +82,7 @@ type esCursorPayload struct {
 	Environment string        `json:"env"`
 	Fingerprint string        `json:"fp"`
 	PITID       string        `json:"pit"`
+	IndexSet    string        `json:"iset,omitempty"`
 	PITShards   *esShardsMeta `json:"shards,omitempty"`
 	StartNs     int64         `json:"st"`
 	EndNs       int64         `json:"en"`
@@ -453,9 +454,10 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 	}
 	effectiveEnv := cmp.Or(f.Environment, store.cfg.Environment)
 
-	var pitID string
+	var pitID, indexSet string
 	var position esLogPosition
 	var pitShards *esShardsMeta
+	var indexIDs esIndexIDs
 	if cursorToken != "" {
 		cur, err := m.decodeESCursor(cursorToken)
 		if err != nil {
@@ -472,7 +474,17 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		}
 		pitID, pitShards = cur.PITID, cur.PITShards
 		position = cur.esLogPosition
+		// Keep the original PIT fingerprint even if this page cannot verify it.
+		// A legacy cursor without one must never adopt the current indices.
+		indexSet = cur.IndexSet
+		if indexSet != "" {
+			indexIDs = m.esIndexIdentities(ctx, store, indices)
+			if indexIDs.fingerprint() != indexSet {
+				indexIDs = nil
+			}
+		}
 	} else {
+		indexIDs = m.esIndexIdentities(ctx, store, indices)
 		pitID, pitShards, err = m.openPIT(ctx, store, indices)
 		if err != nil {
 			return esLogPage{}, err
@@ -505,7 +517,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 
 	items := make([]logItem, 0, len(hits))
 	for _, h := range hits {
-		item, ok := extractESLogItem(store, h, effectiveEnv)
+		item, ok := extractESLogItem(store, h, effectiveEnv, indexIDs)
 		if !ok {
 			continue
 		}
@@ -521,6 +533,9 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		} else {
 			pitShards = nil
 		}
+		if cursorToken == "" {
+			indexSet = indexIDs.fingerprint()
+		}
 		last := hits[len(hits)-1]
 		nextCursor = m.encodeESCursor(esCursorPayload{
 			esLogPosition: store.dialect.position(last, &resp.Hits.Hits[limit]),
@@ -530,6 +545,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 			Fingerprint:   m.esQueryFingerprint(store, indices, f, order),
 			PITShards:     pitShards,
 			PITID:         activePIT,
+			IndexSet:      indexSet,
 			StartNs:       f.Start.UnixNano(),
 			EndNs:         f.End.UnixNano(),
 		})
@@ -586,7 +602,7 @@ func (h esSearchHit) environment(path string) (string, bool) {
 	return env, true
 }
 
-func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string) (logItem, bool) {
+func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string, indexIDs esIndexIDs) (logItem, bool) {
 	fields := store.cfg.EffectiveFields()
 	docEnv, valid := h.environment(fields.Environment)
 	if store.cfg.Fields.Environment == "" {
@@ -646,6 +662,7 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 		DocID:       h.ID,
 		Timestamp:   rawTS,
 		Environment: docEnv,
+		Revision:    indexIDs.revision(store, h, docEnv),
 	}
 	return logItem{
 		Time:        nsToMs(ns),

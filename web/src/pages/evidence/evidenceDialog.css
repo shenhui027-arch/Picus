@@ -20,6 +20,12 @@
   line-height: 21px;
 }
 .investigation-dialog .evidence-reader { max-height: none; }
+/* Radix portals the backdrop immediately before its drawer. Use the dialog layer
+   so the later record portal covers the evidence and its menus can still open above it. */
+.investigation-dialog ~ .ui-overlay:has(+ .log-record-drawer),
+.investigation-dialog ~ .log-record-drawer {
+  z-index: 50;
+}
 .investigation-dialog .evidence-controls {
   position: sticky;
   top: -16px;

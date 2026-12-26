@@ -469,6 +469,10 @@
       "sameTime": "索引时间戳相同，先后顺序未知",
       "sameTimeTruncated": "仅显示部分同刻日志",
       "noContext": "该时间窗内没有前后上下文日志",
+      "changedTitle": "日志记录已更改",
+      "changedDetail": "当前版本与原件不符，无法显示原始日志。",
+      "unverifiedTitle": "无法验证原始日志",
+      "unverifiedDetail": "缺少版本信息，无法确认当前记录是否为原件。",
       "unavailableTitle": "原始日志记录已清理或不可用（不会用重新搜索结果替代原件）",
       "unavailableDetail": "直接按索引与文档 ID 读取原件未命中，该文档可能已超过保留期或被 ILM/ISM 清理。"
     }

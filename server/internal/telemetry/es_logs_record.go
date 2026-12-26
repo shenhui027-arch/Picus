@@ -24,9 +24,9 @@ type esRecordResult struct {
 	Coverage  LogCoverage
 }
 
-// fetchESRecord retrieves an exact original document directly by index + doc_id via GET /{index}/_doc/{doc_id}.
-// It never relies on PIT and never substitutes a fresh search result if the document was purged.
-func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index, docID, requestedEnv string) (esRecordResult, error) {
+// A direct ID lookup reads the current document. An evidence lookup also
+// supplies the saved revision and must never return a replacement document.
+func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index, docID, requestedEnv string, revision ...string) (esRecordResult, error) {
 	if !indexMatchesAllowlist(index, store.cfg.Indices) {
 		return esRecordResult{}, &userError{
 			status:  http.StatusForbidden,
@@ -47,6 +47,12 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 		Environment: effectiveEnv,
 	}
 	coverage := LogCoverage{Status: "complete", Complete: true}
+	if len(revision) > 0 {
+		if len(revision) != 1 || revision[0] == "" {
+			return esRecordResult{Reason: esRevisionMissing, RecordRef: ref, Coverage: coverage}, nil
+		}
+		ref.Revision = revision[0]
+	}
 	unavailable := func() esRecordResult {
 		return esRecordResult{Reason: "record_unavailable", RecordRef: ref, Coverage: coverage}
 	}
@@ -67,6 +73,9 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 		return unavailable(), nil
 	}
 	hit := docResp.esSearchHit
+	if ref.Revision != "" && (hit.Index == "" || hit.ID == "") {
+		return unavailable(), nil
+	}
 	hit.Index, hit.ID = cmp.Or(hit.Index, index), cmp.Or(hit.ID, docID)
 	if hit.Index != index || hit.ID != docID {
 		return unavailable(), nil
@@ -105,12 +114,21 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 			return unavailable(), nil
 		}
 	}
-	item, ok := extractESLogItem(store, hit, effectiveEnv)
+	var indexIDs esIndexIDs
+	if ref.Revision != "" {
+		indexIDs = m.esIndexIdentities(ctx, store, []string{index})
+	}
+	item, ok := extractESLogItem(store, hit, effectiveEnv, indexIDs)
 	if !ok {
 		return esRecordResult{}, &userError{
 			status:  http.StatusForbidden,
 			code:    "telemetry.environment_mismatch",
 			message: "目标记录属于其他环境，禁止跨环境读取",
+		}
+	}
+	if ref.Revision != "" {
+		if reason := esRevisionProblem(ref.Revision, item.RecordRef.Revision); reason != "" {
+			return esRecordResult{Reason: reason, RecordRef: ref, Coverage: coverage}, nil
 		}
 	}
 	return esRecordResult{
@@ -123,6 +141,7 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 }
 
 type esContextResult struct {
+	reason            string
 	Anchor            *logItem    `json:"anchor,omitempty"`
 	Before            []logItem   `json:"before"`
 	SameTime          []logItem   `json:"same_time"`
@@ -177,6 +196,10 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	activePIT := pitID
 	defer func() { m.closePIT(store, activePIT) }()
 
+	var indexIDs esIndexIDs
+	if anchor.RecordRef.Revision != "" {
+		indexIDs = m.esIndexIdentities(ctx, store, indices)
+	}
 	effectiveEnv := cmp.Or(anchor.Environment, store.cfg.Environment)
 	query := buildESBoolQuery(store.cfg, esQueryFilter{
 		Start: anchorTime.Add(-win), End: anchorTime.Add(win),
@@ -199,11 +222,25 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	if err != nil {
 		return esContextResult{}, err
 	}
+	if ref.Revision != "" && len(hits) == 0 {
+		return esContextResult{reason: "record_unavailable", Coverage: result.Coverage}, nil
+	}
 	if len(hits) == 0 && !result.Coverage.Complete {
 		return result, nil
 	}
 	if len(hits) != 1 || hits[0].Index != ref.Index || hits[0].ID != ref.DocID {
 		return esContextResult{}, &userError{status: http.StatusConflict, code: "telemetry.context_anchor_unavailable", message: "当前日志快照中无法定位原始记录，请重新查询"}
+	}
+	// GET is realtime, while this PIT can still see a different revision.
+	// Do not combine the original with another document's neighborhood.
+	if ref.Revision != "" {
+		current, ok := extractESLogItem(store, hits[0], effectiveEnv, indexIDs)
+		if !ok {
+			return esContextResult{reason: "record_unavailable", Coverage: result.Coverage}, nil
+		}
+		if reason := esRevisionProblem(ref.Revision, current.RecordRef.Revision); reason != "" {
+			return esContextResult{reason: reason, Coverage: result.Coverage}, nil
+		}
 	}
 	position := store.dialect.position(hits[0], nil)
 	indexedNS, err := esContextTime(hits[0])
@@ -230,7 +267,7 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 				result.SameTimeTruncated = result.SameTimeTruncated || ns == indexedNS
 				break
 			}
-			item, ok := extractESLogItem(store, h, effectiveEnv)
+			item, ok := extractESLogItem(store, h, effectiveEnv, indexIDs)
 			if !ok {
 				continue
 			}

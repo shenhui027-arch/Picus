@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -704,6 +705,47 @@ func TestESLogCursorBindsSnapshotAndSource(t *testing.T) {
 	}
 }
 
+func TestESLogCursorRecoversRevisionAfterSettingsFailure(t *testing.T) {
+	stamp := fixedNow.Add(-time.Minute)
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", []fakeESDoc{
+		makeDoc("logs-test", "a", 1, stamp, false, "svc", "info", "", "", "", "one"),
+		makeDoc("logs-test", "b", 2, stamp, false, "svc", "info", "", "", "", "two"),
+		makeDoc("logs-test", "c", 3, stamp, false, "svc", "info", "", "", "", "three"),
+	})
+	defer cluster.Close()
+	var settings atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/logs-test/_settings/index.uuid" {
+			if settings.Add(1) == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"logs-test":{"settings":{"index":{"uuid":"original"}}}}`)
+			return
+		}
+		cluster.serve(w, r)
+	}))
+	defer server.Close()
+	m := newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: server.URL,
+		LogSource: &config.LogSourceConfig{Indices: []string{"logs-test"}},
+	})
+	cursor := ""
+	for i, id := range []string{"a", "b", "c"} {
+		page := decode(t, call(m.logSearch, "/?source=elasticsearch&order=asc&limit=1&cursor="+url.QueryEscape(cursor)+rangeQuery))
+		items, _ := page["items"].([]any)
+		cursor, _ = page["next_cursor"].(string)
+		if page["status"] != "complete" || len(items) != 1 || (cursor == "") != (i == 2) {
+			t.Fatalf("page %d: %v", i+1, page)
+		}
+		ref := items[0].(map[string]any)["record_ref"].(map[string]any)
+		revision, _ := ref["revision"].(string)
+		if ref["doc_id"] != id || (revision != "") != (i != 1) {
+			t.Fatalf("page %d: unexpected record reference %v", i+1, ref)
+		}
+	}
+}
+
 func TestESLogMixedDateAndDateNanosPagination(t *testing.T) {
 	base := time.Unix(1790001000, 123000000).UTC()
 	docs := []fakeESDoc{
@@ -1063,6 +1105,158 @@ func TestESLogExpiredCursorAndDirectRecordFetch(t *testing.T) {
 	}
 }
 
+func TestESLogRecordRevision(t *testing.T) {
+	const index = ".ds-logs-prod-app-2026.12.25-000001"
+	stamp := fixedNow.Add(-time.Minute)
+	doc := func(id string, seq int64, ts time.Time, line string) fakeESDoc {
+		d := makeDoc(index, id, seq, ts, false, "api", "info", "prod", "web-1", "", line)
+		d.GetSeqNo = &seq // serveSearch uses ShardDoc as the indexed _seq_no.
+		return d
+	}
+	original := doc("anchor", 0, stamp, "original evidence")
+	before := doc("before", 1, stamp.Add(-time.Second), "previous line")
+	updated := doc("anchor", 2, stamp, "replacement evidence")
+	rewritten := doc("anchor", 2, stamp, "original evidence")
+	for _, engine := range []string{"Elasticsearch", "OpenSearch"} {
+		kind := strings.ToLower(engine)
+		for _, tc := range []struct {
+			name       string
+			current    *fakeESDoc
+			recreated  bool
+			legacy     bool
+			settings   int
+			afterGET   bool
+			wantReason string
+		}{
+			{name: "unchanged after PIT expiry", current: &original},
+			{name: "same timestamp overwritten", current: &updated, wantReason: "record_changed"},
+			{name: "same content rewritten", current: &rewritten, wantReason: "record_changed"},
+			{name: "same name recreated", current: &original, recreated: true, wantReason: "record_changed"},
+			{name: "purged", wantReason: "record_unavailable"},
+			{name: "legacy reference", current: &updated, legacy: true, wantReason: "record_revision_missing"},
+			{name: "settings forbidden", current: &original, settings: http.StatusForbidden, wantReason: "record_revision_missing"},
+			{name: "settings unavailable", current: &original, settings: http.StatusNotFound, wantReason: "record_revision_missing"},
+			{name: "overwritten between GET and context PIT", current: &original, afterGET: true, wantReason: "record_changed"},
+		} {
+			t.Run(engine+"/"+tc.name, func(t *testing.T) {
+				cluster := newFakeESCluster(kind, map[string]string{"elasticsearch": "8.19.0", "opensearch": "2.19.0"}[kind], []fakeESDoc{original, before})
+				defer cluster.Close()
+				var saved, gotAnchor atomic.Bool
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.Method + " " + r.URL.Path {
+					case "GET /logs-prod-*/_settings/index.uuid", "GET /" + index + "/_settings/index.uuid":
+						if tc.settings != 0 {
+							http.Error(w, http.StatusText(tc.settings), tc.settings)
+							return
+						}
+						uuid := "N7cuZkdMSbS7rqFrwqV8LQ"
+						if tc.recreated && saved.Load() {
+							uuid = "H1CLbgOhTFy4ia0Bc1oXrg"
+						}
+						_, _ = fmt.Fprintf(w, `{%q:{"settings":{"index":{"uuid":%q}}}}`, index, uuid)
+						return
+					case "GET /" + index + "/_doc/anchor":
+						gotAnchor.Store(true)
+					case "POST /logs-prod-*/_pit", "POST /logs-prod-*/_search/point_in_time":
+						if tc.afterGET && gotAnchor.Swap(false) {
+							cluster.mu.Lock()
+							cluster.docs[0] = updated
+							cluster.mu.Unlock()
+						}
+					}
+					cluster.serve(w, r)
+				}))
+				defer server.Close()
+				m := newESTestModule(config.Component{
+					Name: engine, URL: server.URL,
+					LogSource: &config.LogSourceConfig{Engine: kind, Environment: "prod", Indices: []string{"logs-prod-*"}},
+				})
+				page := decode(t, call(m.logSearch, "/?source="+kind+"&environment=prod&limit=1"+rangeQuery))
+				items, _ := page["items"].([]any)
+				cursor, _ := page["next_cursor"].(string)
+				if page["status"] != "complete" || len(items) != 1 || cursor == "" {
+					t.Fatalf("expected a searchable first page: %v", page)
+				}
+				item := items[0].(map[string]any)
+				ref, _ := item["record_ref"].(map[string]any)
+				revision, _ := ref["revision"].(string)
+				hasRevision := strings.TrimSpace(revision) != ""
+				if item["line"] != "original evidence" || ref["source"] != kind || ref["environment"] != "prod" ||
+					ref["index"] != index || ref["doc_id"] != "anchor" || hasRevision != (tc.settings == 0) {
+					t.Fatalf("unexpected search evidence: %v", item)
+				}
+				saved.Store(true)
+				cluster.expireAllPITs()
+				if tc.current == nil {
+					cluster.purgeDoc(index, "anchor")
+				}
+				if tc.legacy {
+					revision = ""
+				}
+				q := url.Values{"revision": {revision}}
+				for _, key := range []string{"source", "environment", "index", "doc_id"} {
+					q.Set(key, ref[key].(string))
+				}
+				target := "/?" + q.Encode()
+				for _, route := range []struct {
+					name    string
+					handler handlerFunc
+					extra   string
+				}{
+					{"record", m.logRecord, ""},
+					{"context", m.logContext, "&before=1&after=1"},
+					{"record with context", m.logRecord, "&context=1"},
+				} {
+					if tc.afterGET && route.extra == "" {
+						continue
+					}
+					if tc.current != nil {
+						cluster.mu.Lock()
+						cluster.docs[0] = *tc.current
+						cluster.mu.Unlock()
+					}
+					rec := call(route.handler, target+route.extra)
+					got := decode(t, rec)
+					if rec.Code != http.StatusOK || got["available"] != (tc.wantReason == "") {
+						t.Fatalf("%s: status %d, body %v", route.name, rec.Code, got)
+					}
+					if tc.wantReason != "" {
+						if got["reason"] != tc.wantReason || got["document"] != nil || got["item"] != nil || got["anchor"] != nil ||
+							got["context"] != nil || strings.Contains(rec.Body.String(), "replacement evidence") || strings.Contains(rec.Body.String(), "previous line") {
+							t.Fatalf("%s: expected only an unavailable reference (%s), got %v", route.name, tc.wantReason, got)
+						}
+						continue
+					}
+					if route.name != "context" {
+						document, _ := got["document"].(map[string]any)
+						if document["message"] != "original evidence" {
+							t.Fatalf("%s: missing original document: %v", route.name, got)
+						}
+					}
+					if got["record_ref"].(map[string]any)["revision"] != revision {
+						t.Fatalf("%s: lost verified revision", route.name)
+					}
+					if route.extra != "" {
+						ctx := got
+						if route.name != "context" {
+							ctx, _ = got["context"].(map[string]any)
+						}
+						anchor, _ := ctx["anchor"].(map[string]any)
+						lines, _ := ctx["before"].([]any)
+						if anchor["line"] != "original evidence" || len(lines) != 1 || lines[0].(map[string]any)["line"] != "previous line" {
+							t.Fatalf("%s: missing original context: %v", route.name, got)
+						}
+						neighbor := lines[0].(map[string]any)["record_ref"].(map[string]any)
+						if v, _ := neighbor["revision"].(string); v == "" || v == revision {
+							t.Fatalf("%s: neighbor must carry its own revision", route.name)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestESLogExplicitCoverageAndErrors(t *testing.T) {
 	base := fixedNow.Add(-5 * time.Minute)
 	cluster := newFakeESCluster("elasticsearch", "8.19.0", []fakeESDoc{
@@ -1247,6 +1441,8 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 		makeDoc("logs-test", "early", 1, stamp.Add(-time.Minute), false, "gateway", "info", "", "", "", "ready"),
 		makeDoc("logs-test", "a", 2, stamp, false, "svc-a", "error", "", "", "", msg),
 		makeDoc("logs-test", "b", 3, stamp, false, "svc-b", "error", "", "", "", msg),
+		makeDoc("logs-test", "c1", 4, stamp, false, "svc-c", "error", "", "", "", msg),
+		makeDoc("logs-test", "c2", 5, stamp, false, "svc-c", "error", "", "", "", msg),
 	})
 	defer cluster.Close()
 	m := newESTestModule(config.Component{
@@ -1255,17 +1451,24 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 	})
 	target := "/?source=elasticsearch" + rangeQuery
 	peak := decode(t, call(m.logSamples, target+"&order=peak"))
-	if peak["total"] != float64(2) || peak["start"] != float64(stamp.Unix()) {
+	if peak["total"] != float64(4) || peak["start"] != float64(stamp.Unix()) {
 		t.Fatalf("peak minute: %v", peak)
 	}
 	var overview logOverview
 	if err := json.Unmarshal(call(m.logOverview, target+"&baseline=1789990000-1789993600").Body.Bytes(), &overview); err != nil {
 		t.Fatal(err)
 	}
-	seen := 0
+	seen, ambiguous := 0, false
 	for _, tmpl := range overview.Templates {
 		for _, sample := range tmpl.Samples {
 			if sample.Line == msg {
+				if tmpl.Service == "svc-c" {
+					if sample.RecordRef != nil {
+						t.Fatalf("ambiguous sample linked to %v", sample.RecordRef)
+					}
+					ambiguous = true
+					continue
+				}
 				if sample.RecordRef == nil || "svc-"+sample.RecordRef.DocID != tmpl.Service {
 					t.Fatalf("wrong record for %s: %+v", tmpl.Service, sample.RecordRef)
 				}
@@ -1273,7 +1476,7 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 			}
 		}
 	}
-	if seen != 2 {
+	if seen != 2 || !ambiguous {
 		t.Fatalf("missing evidence: %+v", overview)
 	}
 }
