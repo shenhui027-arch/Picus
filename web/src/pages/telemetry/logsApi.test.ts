@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { extractRecordRefs, recordRefExploreHref } from '../evidence/logReplay';
+import { clearLogRecord, resolveLogExplore } from './logExplore';
 
 vi.mock('../../i18n', () => ({ default: { exists: () => false, t: (key: string) => key } }));
 
@@ -93,6 +95,27 @@ it('builds structured ES/OpenSearch log, record, and context paths without raw D
   expect(ctxParams.get('before')).toBe('15');
   expect(ctxParams.get('after')).toBe('15');
   expect(ctxParams.get('window_seconds')).toBe('120');
+});
+
+it('keeps each archived revision through template samples, Explore and both original-record requests', () => {
+  const legacy = { source: 'opensearch' as const, index: 'logs-a', doc_id: 'doc-1', environment: 'prod', timestamp: '2026-12-24T10:00:00Z' };
+  const first = { ...legacy, revision: 'v1.first' };
+  const second = { ...legacy, revision: 'v1.second' };
+  const refs = extractRecordRefs({ record_ref: first }, JSON.stringify({
+    lines: [{ record_ref: first }, { record_ref: { ...legacy, revision: 'v1.[REDACTED]' } }],
+    templates: [{ samples: [{ record_ref: second }, { record_ref: first }] }],
+  }));
+  expect(refs).toEqual([first, second]);
+  for (const ref of [...refs, legacy]) {
+    const params = new URL(recordRefExploreHref(ref), 'http://x').searchParams;
+    const record = resolveLogExplore(params).record!;
+    expect(record).toEqual(ref);
+    for (const path of [logRecordPath(record), logContextPath(record)]) {
+      expect(new URL(path, 'http://x').searchParams.get('revision')).toBe(params.get('record_revision'));
+    }
+    clearLogRecord(params);
+    expect(params.has('record_revision')).toBe(false);
+  }
 });
 
 it('keeps Loki step ends and counts ERR as an error without changing the number of buckets', () => {

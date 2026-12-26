@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, FileText } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
@@ -190,7 +190,10 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
                 </span>
                 {ref.environment && <Badge tone="neutral">{ref.environment}</Badge>}
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => setInspectingRecord(ref)}>
+                  <Button size="sm" variant="secondary" aria-haspopup="dialog" onClick={event => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setInspectingRecord(ref);
+                  }}>
                     <FileText size={12} aria-hidden />
                     {t('drawer.inspectOriginal')}
                   </Button>
@@ -225,11 +228,16 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
         <EvidenceReader key={view} text={logText || result}
           title={t(logText ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
       ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}
-      <LogRecordDrawer
-        recordRef={inspectingRecord}
-        onClose={() => setInspectingRecord(null)}
-        onSelectRecord={setInspectingRecord}
-      />
+      {recordRefs.length > 0 && (
+        // Loading the telemetry locale must not suspend the parent dialog and detach its focus scope.
+        <Suspense fallback={null}>
+          <LogRecordDrawer
+            recordRef={inspectingRecord}
+            onClose={() => setInspectingRecord(null)}
+            onSelectRecord={setInspectingRecord}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

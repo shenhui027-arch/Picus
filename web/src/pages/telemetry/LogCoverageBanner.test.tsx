@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { createInstance } from 'i18next';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
@@ -8,16 +9,20 @@ import telemetryZh from '../../locales/zh-CN/telemetry.json';
 import telemetryEn from '../../locales/en/telemetry.json';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
-import type { LogLine, LogQueryResult } from './logsApi';
+import type { LogLine, LogQueryResult, LogRecordRef } from './logsApi';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+vi.mock('../../ui', async importOriginal => ({
+  ...await importOriginal<typeof import('../../ui')>(),
+  Drawer: ({ open, children }: { open: boolean; children: ReactNode }) => open ? children : null,
+}));
 vi.mock('../../lib/session', () => ({
   useIsAdmin: () => true,
   useTimezone: () => 'UTC',
 }));
 
 const { classifyLogState, LogCoverageBanner, StructuredLogEmptyOrError } = await import('./LogCoverageBanner');
-const { ContextLinesList, RecordUnavailableState } = await import('./LogRecordDrawer');
+const { ContextLinesList, LogRecordDrawer, RecordUnavailableState } = await import('./LogRecordDrawer');
 const { LogSourceSelector } = await import('./StructuredLogBar');
 const { LogTable } = await import('./LogTable');
 const { LogsPage, resolveRetainedStructuredData } = await import('./LogsPage');
@@ -111,6 +116,41 @@ it('uses the probed Loki environment alias and shows the effective scope when bo
   expect(partial).toContain('matched by service only');
   expect(partial).toContain(notice);
   expect(partial).not.toContain('matched by legacy label');
+});
+
+it('shows only the requested original and keeps the record and context caches separate per revision', async () => {
+  const i18n = await makeI18n();
+  const client = new QueryClient();
+  const legacy: LogRecordRef = { source: 'elasticsearch', index: 'logs-a', doc_id: 'doc-1' };
+  const original = { ...legacy, revision: 'v1.first' };
+  const replacement = { ...legacy, revision: 'v1.second' };
+  const render = (recordRef: LogRecordRef) => renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider><LogRecordDrawer recordRef={recordRef} onClose={() => {}} /></TooltipProvider>
+      </I18nextProvider>
+    </QueryClientProvider>,
+  );
+  const queries = (kind: string) => client.getQueryCache().findAll({ queryKey: ['telemetry', 'logs', kind] });
+  render(original);
+  const key = queries('record')[0].queryKey;
+  const seed = (record_ref: LogRecordRef, message: string) =>
+    client.setQueryData(key, { available: true, record_ref, document: { message } });
+  seed(original, 'original-content');
+  expect(render(original)).toContain('original-content');
+  expect(render(replacement)).not.toContain('original-content');
+  for (const kind of ['record', 'context']) expect(queries(kind)).toHaveLength(2);
+  seed(replacement, 'replacement-content');
+  expect(render(original)).toContain(telemetryZh.logs.record.changedTitle);
+  expect(render(original)).not.toContain('replacement-content');
+  client.setQueryData(key, { available: false, record_ref: original, reason: 'record_changed' });
+  expect(render(original)).toContain(telemetryZh.logs.record.changedTitle);
+  seed(legacy, 'unverified-content');
+  for (const ref of [legacy, original, { ...legacy, revision: '[REDACTED]' }]) {
+    const html = render(ref);
+    expect(html).toContain(telemetryZh.logs.record.unverifiedTitle);
+    expect(html).not.toContain('unverified-content');
+  }
 });
 
 it('groups same-time peers with their anchor, shows truncation and accepts older responses', async () => {

@@ -9,6 +9,7 @@ import { formatTime, logLevelTone, Skeleton, SourceErrorState } from './common';
 import { ExploreLink } from './exploreNavigation';
 import { classifyLogState, LogCoverageBanner, StructuredLogEmptyOrError } from './LogCoverageBanner';
 import { LogRecordDrawer } from './LogRecordDrawer';
+import { logRecordKey } from './logExplore';
 import type { LogLine, LogQueryResult, LogRecordRef } from './logsApi';
 import { TraceDetailPanel } from './TraceDetail';
 
@@ -169,10 +170,11 @@ export function LogTable({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [drawerTraceId, setDrawerTraceId] = useState<string | null>(null);
   const [activeRecord, setActiveRecord] = useState<LogRecordRef | null>(initialRecordRef ?? null);
+  const initialRecordKey = initialRecordRef && logRecordKey(initialRecordRef);
 
   useEffect(() => {
-    if (initialRecordRef) setActiveRecord(initialRecordRef);
-  }, [initialRecordRef?.source, initialRecordRef?.index, initialRecordRef?.doc_id, initialRecordRef?.environment]);
+    setActiveRecord(initialRecordRef ?? null);
+  }, [initialRecordKey]);
 
   const closeRecord = () => {
     setActiveRecord(null);
@@ -270,7 +272,7 @@ export function LogTable({
           </thead>
           <tbody>
             {items.map((line, i) => {
-              const id = line.record_ref ? `${line.record_ref.index}:${line.record_ref.doc_id}` : `${i}-${line.time}`;
+              const id = line.record_ref ? logRecordKey(line.record_ref) : `${i}-${line.time}`;
               return (
                 <LogRow
                   key={id}

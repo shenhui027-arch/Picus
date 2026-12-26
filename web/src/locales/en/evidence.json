@@ -68,7 +68,7 @@
     "partialLogs": "Only the returned excerpts are available",
     "originalRecords_one": "Original log record ({{count}})",
     "originalRecords_other": "Original log records ({{count}})",
-    "originalRecordsHint": "Direct lookup by index and document ID — independent of expired search cursors",
+    "originalRecordsHint": "Only matching versions are shown. Verification still works after the search snapshot expires.",
     "inspectOriginal": "Inspect original",
     "openInLogs": "Open in Logs"
   }
