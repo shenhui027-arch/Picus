@@ -6,6 +6,7 @@ import { useTimezone } from '../../lib/session';
 import { Badge, Button, CopyButton, Drawer, EmptyState, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill } from '../../ui';
 import { errorMessage, formatTime, logLevelTone, Skeleton, SourceErrorState } from './common';
 import { ExploreLink } from './exploreNavigation';
+import { sourceDisplayName } from './logExplore';
 import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
 import { fetchLogContext, fetchLogRecord, type LogContextResponse, type LogLine, type LogRecordRef } from './logsApi';
 
@@ -107,7 +108,7 @@ export function LogRecordDrawer({
       meta={
         resolvedRef && (
           <span className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted">
-            <Badge tone="accent">{resolvedRef.source === 'opensearch' ? 'OpenSearch' : 'Elasticsearch'}</Badge>
+            <Badge tone="accent">{sourceDisplayName(resolvedRef.source)}</Badge>
             <span className="truncate">{resolvedRef.index}</span>
             <span className="text-dim">/</span>
             <span className="truncate text-fg">{resolvedRef.doc_id}</span>

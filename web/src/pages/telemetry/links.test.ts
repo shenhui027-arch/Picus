@@ -30,11 +30,22 @@ it('carries the selected service identity and absolute time into logs and traces
     '{service_name="checkout",deployment_environment="prod"}',
   );
   const noEnvLabels = logServiceScope(logs, { ...labels, deployment_environment: [] });
-  expect(exploreLogQuery(logs, 'service_name', noEnvLabels)).toContain('deployment_environment_name="prod"');
+  expect(noEnvLabels.environment).toBe('');
+  expect(exploreLogQuery(logs, 'service_name', noEnvLabels)).toBe('{service_name="checkout",service_namespace="shop"}');
   expect(traceServiceScope('shop', 'prod', { items: ['resource.deployment.environment.name'], truncated: false })).toEqual({
     namespace: '', environment: 'prod',
   });
   expect(traceServiceScope('shop', 'prod', { items: [], truncated: true })).toEqual({ namespace: 'shop', environment: 'prod' });
+});
+
+it('quotes a literal Loki keyword after the discovered scope without rewriting an explicit q link', () => {
+  const keyword = 'denied "api" | x\\y';
+  const params = new URLSearchParams({ source: 'loki', service: 'shop', environment: 'prod', keyword, from: '100', to: '400' });
+  const scope = logServiceScope(params, { deployment_environment_name: [], deployment_environment: ['prod'] });
+  expect(exploreLogQuery(params, 'app', scope)).toBe('{app="shop",deployment_environment="prod"} |= ' + JSON.stringify(keyword));
+  params.set('q', '{job="shop"} |= "original"');
+  expect(exploreLogQuery(params, 'app', scope)).toBe('{job="shop"} |= "original"');
+  expect([params.get('from'), params.get('to')]).toEqual(['100', '400']);
 });
 
 it('checks all span kinds without mixing services that share a name or requiring a rate', () => {

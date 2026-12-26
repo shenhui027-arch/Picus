@@ -70,8 +70,8 @@ it('offers one configuration action for missing Loki, keeping a local aggregatio
     total: 1, hits_total: 1, limit: 200,
   });
   const facets = ['telemetry', 'logs', 'facets', query, 100, 400, 0];
-  const service = { label: 'svc', values: [{ value: 'shop', count: 1 }] };
-  const level = { label: 'severity', values: [{ value: 'error', count: 1 }] };
+  const service = { label: 'service_name', values: [{ value: 'shop', count: 1 }] };
+  const level = { label: 'detected_level', values: [{ value: 'error', count: 1 }] };
   client.setQueryData(facets, { items: [service, level] });
   client.setQueryData(['telemetry', 'logs', 'volume', query, 100, 400], {
     source_kind: source, step: 5, count: 0, items: [], coverage: { complete: false },
@@ -87,6 +87,30 @@ it('offers one configuration action for missing Loki, keeping a local aggregatio
   expect(withoutService).not.toContain(telemetryZh.logs.volume.topServices);
   expect(withoutService).toContain(`aria-label="${telemetryZh.logs.facets.label}"`);
   expect(withoutService).toContain('visible in prod');
+});
+
+it('uses the probed Loki environment alias and shows the effective scope when both labels are absent', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['telemetry', 'config'], { loki_service_label: 'app', log_sources: [{ kind: 'loki', name: 'Loki' }], explore: {} });
+  const selector = '{app="shop"}';
+  const labelKey = (name: string) => ['telemetry', 'log-label', name, selector, 100, 400];
+  const seed = (query: string, line: string) => client.setQueryData(['telemetry', 'logs', 'query', query, 100, 400], {
+    items: [{ time: 130000, line, service: 'shop', level: 'info', labels: {} }], total: 1, limit: 200,
+  });
+  seed('{app="shop",deployment_environment="prod"}', 'matched by legacy label');
+  seed(selector, 'matched by service only');
+  client.setQueryData(labelKey('deployment_environment_name'), []);
+  client.setQueryData(labelKey('deployment_environment'), ['prod']);
+  const search = '&service=shop&environment=prod';
+  const notice = telemetryZh.scope.partial.replace('{{scope}}', 'shop');
+  const legacy = await renderLogs(client, search);
+  expect(legacy).toContain('matched by legacy label');
+  expect(legacy).not.toContain(notice);
+  client.setQueryData(labelKey('deployment_environment'), []);
+  const partial = await renderLogs(client, search);
+  expect(partial).toContain('matched by service only');
+  expect(partial).toContain(notice);
+  expect(partial).not.toContain('matched by legacy label');
 });
 
 it('groups same-time peers with their anchor, shows truncation and accepts older responses', async () => {

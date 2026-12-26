@@ -60,8 +60,8 @@ export function VolumeSection({ query, range, runSeq, pickedLevel, onPickLevel, 
   );
   const dates = useMemo(() => {
     const mode = range.end - range.start >= 86400 ? 'date' : stepMs < 60_000 ? 'time' : 'minute';
-    return buckets.map(b => formatTime(typeof query === 'string' ? b.time : Math.max(range.start * 1000, b.time - stepMs), timeZone, mode));
-  }, [buckets, range.start, range.end, timeZone, stepMs, query]);
+    return buckets.map(b => formatTime(b.labelTime, timeZone, mode));
+  }, [buckets, range.start, range.end, timeZone, stepMs]);
   const series = useMemo<TrendSeries[]>(() => [
     { name: t('logs.volume.levels.error'), data: buckets.map(b => b.error), type: 'bar', stack: 'volume', tone: 'bad', barMaxWidth: 24 },
     { name: t('logs.volume.levels.warn'), data: buckets.map(b => b.warn), type: 'bar', stack: 'volume', tone: 'warn', barMaxWidth: 24 },
