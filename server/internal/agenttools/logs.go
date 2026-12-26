@@ -35,7 +35,7 @@ const logqlSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "只支持返回日志行的 LogQL，如按当前 Loki 流标签选择服务后追加 |= \"timeout\"。"},
+    "query": {"type": "string", "description": "选择要查的日志流，如 {service_name=\"api\"}。仅 Loki 可追加 |= \"timeout\" 等行过滤。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "回看分钟数，默认 60。与 start 二选一。"},
     "start": {"type": "string", "description": "开始时间，RFC3339。"},
     "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"},
@@ -201,10 +201,10 @@ func digestLogQL(v *logqlOut) (any, string) {
 
 func (t *toolset) queryLogQL() agent.Tool {
 	out := tool("query_logql", "日志", []string{"日志检索", "logging", "Loki", "LogQL"},
-		brief("要按关键字、trace_id 或具体条件精确查日志原文时用：执行 LogQL，返回最新的匹配行。"),
-		"按关键字、trace_id 等条件精查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
+		brief("按标签或 trace_id 查日志原文，仅 Loki 支持 LogQL 行过滤。"),
+		"按标签或 trace_id 查询日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
 			"匹配行按时间从新到旧，含时间、级别、服务、trace_id（如有）和正文。超过 500 字符的正文会截断，lines_clipped 记截断行数。共用标签在 common_labels。"+
-			"按级别用管道 | detected_level=\"error\"（结构化元数据），|= \"error\" 只匹配正文。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
+			"按级别用管道 | detected_level=\"error\"（结构化元数据）。只有 Loki 支持 |=、!= 等行过滤。Elasticsearch 和 OpenSearch 可用简单标签选择器，不能将短语检索当作原文子串匹配。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
 		logqlSchema, t.runLogQL)
 	out.Digest = digestOf(t.verdicts, digestLogQL)
 	return out

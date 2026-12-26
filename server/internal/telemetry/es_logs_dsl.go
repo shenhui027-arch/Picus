@@ -24,8 +24,9 @@ var (
 	concreteIndexRe = regexp.MustCompile(`^[a-zA-Z0-9_.][a-zA-Z0-9_.:@-]{0,254}$`)
 	// dataStreamSuffixRe strips trailing "-YYYY.MM.DD-NNNNNN" or "-NNNNNN" generation suffix.
 	dataStreamSuffixRe = regexp.MustCompile(`(?:-\d{4}\.\d{2}\.\d{2})?-\d{6}$`)
-	// Consume exactly one stage, including its quoted argument, at the current position.
-	logQLStageRe = regexp.MustCompile(`^(\|=|!=|\|\s*[a-zA-Z_][a-zA-Z0-9_]*\s*(?:=~|=))\s*("(?:\\.|[^"\\])*")`)
+	// Only label stages are translatable. An analyzed message field cannot
+	// guarantee LogQL's case-sensitive substring semantics for |= and !=.
+	logQLStageRe = regexp.MustCompile(`^\|\s*[a-zA-Z_][a-zA-Z0-9_]*\s*(?:=~|=)\s*"(?:\\.|[^"\\])*"`)
 )
 
 // globMatch matches name against a glob pattern containing '*' and '?' without path-separator magic.
@@ -168,7 +169,6 @@ type esQueryFilter struct {
 
 	RequireService bool     `json:",omitempty"`
 	IncludePhrases []string `json:",omitempty"`
-	ExcludePhrases []string `json:",omitempty"`
 
 	// Template identity narrows, never replaces, the original overview scope.
 	templateService *string
@@ -277,9 +277,6 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 	for _, value := range f.IncludePhrases {
 		must = append(must, phrase(value))
 	}
-	for _, value := range f.ExcludePhrases {
-		mustNot = append(mustNot, phrase(value))
-	}
 
 	boolClause := map[string]any{"filter": filters}
 	if len(must) > 0 {
@@ -353,7 +350,7 @@ func traceIDVariants(id string) []string {
 // Reject the entire query if any predicate cannot be represented, including a
 // second constraint on a label that would otherwise replace the first.
 func parseLogQLToESFilter(query string, f *esQueryFilter) error {
-	unsupported := badRequest("telemetry.unsupported_logql", "Elasticsearch 和 OpenSearch 无法完整转换该 LogQL，请使用简单的标签筛选及 |= 或 != 文本条件")
+	unsupported := badRequest("telemetry.unsupported_logql", "Elasticsearch 和 OpenSearch 仅支持部分 LogQL 标签筛选，不支持 |=、!= 等行过滤")
 	query = strings.TrimSpace(query)
 	if !strings.HasPrefix(query, "{") {
 		// The compatibility endpoint also accepts a plain-text search phrase.
@@ -376,28 +373,15 @@ func parseLogQLToESFilter(query string, f *esQueryFilter) error {
 	}
 
 	for rest := strings.TrimSpace(query[len(selector):]); rest != ""; {
-		stage := logQLStageRe.FindStringSubmatch(rest)
-		if stage == nil {
+		stage := logQLStageRe.FindString(rest)
+		if stage == "" {
 			return unsupported
 		}
-		switch stage[1] {
-		case "|=", "!=":
-			value, err := strconv.Unquote(stage[2])
-			if err != nil || value == "" {
-				return unsupported
-			}
-			if stage[1] == "|=" {
-				f.IncludePhrases = append(f.IncludePhrases, value)
-			} else {
-				f.ExcludePhrases = append(f.ExcludePhrases, value)
-			}
-		default:
-			matchers, err := parser.ParseMetricSelector("{" + stage[0][1:] + "}")
-			if err != nil || len(matchers) != 1 || !addESLogQLMatcher(f, matchers[0], true) {
-				return unsupported
-			}
+		matchers, err := parser.ParseMetricSelector("{" + stage[1:] + "}")
+		if err != nil || len(matchers) != 1 || !addESLogQLMatcher(f, matchers[0], true) {
+			return unsupported
 		}
-		rest = strings.TrimSpace(rest[len(stage[0]):])
+		rest = strings.TrimSpace(rest[len(stage):])
 	}
 	return nil
 }

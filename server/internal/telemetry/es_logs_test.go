@@ -1260,7 +1260,7 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 }
 
 func TestESLogTemplateSamplesKeepOverviewScope(t *testing.T) {
-	const query = `{service_name=~"api|worker",env="prod",instance="web\"}1"} |= "connection" != "retry"`
+	const query = `{service_name=~"api|worker",env="prod",instance="web\"}1"}`
 	const msg = "connection timed out on request 123"
 	base := fixedNow.Add(-4 * time.Minute)
 	doc := func(id, svc, level, env, host, line string) fakeESDoc {
@@ -1270,7 +1270,7 @@ func TestESLogTemplateSamplesKeepOverviewScope(t *testing.T) {
 		doc("right", "api", "ERR", "prod", `web"}1`, msg),
 		doc("env", "api", "error", "dev", `web"}1`, msg),
 		doc("host", "api", "error", "prod", "web2", msg),
-		doc("excluded", "api", "error", "prod", `web"}1`, msg+" retry"),
+		doc("excluded", "api", "error", "prod", `web"}1`, "connection refused on request 123"),
 	}
 	// The wrong stream alone can fill the entire sample page and win the peak.
 	for i := range 501 {
@@ -1354,7 +1354,7 @@ func TestESLogTemplateSamplesKeepInferredLevels(t *testing.T) {
 func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
 	base := fixedNow.Add(-time.Minute)
 	docs := []fakeESDoc{
-		makeDoc("logs-test", "both", 1, base, false, "api", "error", "", `web"}1`, "0123456789abcdef", `timeout database "primary"`),
+		makeDoc("logs-test", "both", 1, base, false, "api", "error", "", `web"}1|=!=`, "0123456789abcdef", `timeout database "primary"`),
 		makeDoc("logs-test", "first", 2, base, false, "api", "error", "", "", "", "timeout"),
 		makeDoc("logs-test", "second", 3, base, false, "api", "error", "", "", "", "database"),
 		makeDoc("logs-test", "health", 4, base, false, "api", "error", "", "", "", "timeout database healthcheck"),
@@ -1386,6 +1386,8 @@ func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
 				`{service_name="api"} | detected_level=~"error|warn.*"`,
 				`{service_name="api"} | level="error" | level="info"`,
 				`{service_name="api"} | trace_id="invalid"`,
+				`{service_name="api"} |= "timeout" != "healthcheck" |= "database" != "retry"`,
+				`{service_name="api"} |= "database \"primary\""`,
 				`{service_name="api"} |= "timeout" |~ "database"`,
 				`{service_name="api"} !~ "healthcheck"`,
 				`{service_name="api"} | json |= "timeout"`,
@@ -1396,6 +1398,18 @@ func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
 				rec := call(m.logQuery, "/?query="+url.QueryEscape(query)+rangeQuery)
 				if rec.Code != http.StatusBadRequest || decode(t, rec)["code"] != "telemetry.unsupported_logql" {
 					t.Fatalf("unsupported query %q: %d %s", query, rec.Code, rec.Body.String())
+				}
+			}
+			for name, handler := range map[string]handlerFunc{
+				"search": m.logSearch, "query": m.logQuery, "overview": m.logOverview, "samples": m.logSamples,
+				"stats": m.logStats, "volume": m.logVolume, "facets": m.logFacets, "labels": m.logLabels,
+			} {
+				for _, query := range []string{`{service_name="api"} |= "TIME"`, `{service_name="api"} | level="error" != "out"`} {
+					q := url.Values{"source": {kind}, "query": {query}, "keyword": {"database"}}
+					rec := call(handler, "/?"+q.Encode()+rangeQuery)
+					if rec.Code != http.StatusBadRequest || decode(t, rec)["code"] != "telemetry.unsupported_logql" {
+						t.Fatalf("%s accepted line filter %q: %d %s", name, query, rec.Code, rec.Body.String())
+					}
 				}
 			}
 			rec := call(m.logQuery, "/?service=other&query="+url.QueryEscape(`{service_name="api"}`)+rangeQuery)
@@ -1413,13 +1427,10 @@ func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
 				query string
 				want  int
 			}{
-				{`{service_name="api"} |= "timeout" |= "database"`, 3},
-				{`{service_name="api"} |= "timeout" != "healthcheck" |= "database" != "retry"`, 1},
-				{`{service_name="api"} != "healthcheck"`, 4},
-				{`{service_name="api"} |= "database \"primary\""`, 1},
-				{`{service_name="api",host="web\"}1"} | trace_id="0123456789abcdef"`, 1},
-				{`{service_name=~"api|api\\.v2"} | detected_level=~"error|fatal" |= "database"`, 4},
-				{`{service_name=~".+"} |= "database"`, 5},
+				{`database "primary"`, 1},
+				{`{service_name="api",host="web\"}1|=!="} | trace_id="0123456789abcdef"`, 1},
+				{`{service_name=~"api|api\\.v2"} | detected_level=~"error|fatal"`, 5},
+				{`{service_name=~".+"}`, 6},
 			} {
 				body := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(tc.query)+rangeQuery))
 				if body["hits_total"] != float64(tc.want) {
@@ -1456,8 +1467,8 @@ func TestESLogTelemetryOverviewSamplesAndTraceCorrelation(t *testing.T) {
 		},
 	)
 
-	// 1. /logs/query with LogQL selector (as agenttools.query_logql sends).
-	qBody := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(`{service_name="order-api"} | detected_level="error" |= "timeout"`)+rangeQuery))
+	// 1. /logs/query with a LogQL selector and a structured keyword.
+	qBody := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(`{service_name="order-api"}`)+"&keyword=timeout"+rangeQuery))
 	if qBody["source_kind"] != "elasticsearch" || qBody["total"] != float64(2) || qBody["status"] != "complete" {
 		t.Fatalf("logQuery auto-route = %v", qBody)
 	}

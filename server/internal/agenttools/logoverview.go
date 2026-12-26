@@ -28,7 +28,7 @@ const logScopeProperties = `
     "all": {"type":"boolean","description":"为 true 时查看所有有服务标签的日志。与 service、services、selector 互斥。"},
     "service": {"type":"string","description":"一个服务名；log_overview 会包含它的上下游依赖。"},
     "services": {"type":"array","minItems":1,"maxItems":30,"items":{"type":"string"},"description":"只看这些服务，不扩展依赖。"},
-    "selector": {"type":"string","description":"Loki 流选择器，不能带管道。"},
+    "selector": {"type":"string","description":"日志流标签选择器，不能带管道。"},
     "start": {"type":"string","description":"开始时间，RFC3339；与 lookback_minutes 二选一。"},
     "end": {"type":"string","description":"结束时间，RFC3339，默认现在。"}`
 
@@ -71,7 +71,7 @@ func (a scopeArgs) validate() error {
 	}
 	if a.Selector != "" {
 		if !strings.HasPrefix(a.Selector, "{") || !strings.HasSuffix(a.Selector, "}") || strings.Contains(a.Selector, "|") {
-			return userError("selector 只能是流选择器，不能带管道；要过滤内容请用 query_logql")
+			return userError("selector 只能是流选择器，不能带管道。Loki 行过滤请用 query_logql")
 		}
 		return nil
 	}
@@ -156,8 +156,8 @@ func (t *toolset) logWindow(a timeArgs, def, maxMinutes int) (window, error) {
 
 func (t *toolset) logStats() agent.Tool {
 	return tool("log_stats", "日志", []string{"日志聚合", "频次", "Loki", "statistics"},
-		brief("要看日志量按级别、服务和时间怎么分布时用：返回精确的行数统计，不含日志原文。"),
-		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 或 all:true 选一项。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
+		brief("要看日志量按级别、服务和时间怎么分布时用：返回行数统计，不含日志原文。"),
+		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 或 all:true 选一项。按数据源统计，覆盖不完整时不得视为全量。", logStatsSchema, t.runLogStats)
 }
 
 type logStatsLevel struct {
