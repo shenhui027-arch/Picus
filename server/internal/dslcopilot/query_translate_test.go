@@ -164,6 +164,39 @@ func TestQueryRegexLiterals(t *testing.T) {
 	}
 }
 
+func TestLogQLGroundingUsesOnlyObservedLokiLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []string
+		status int
+	}{
+		{"observed", []string{"orders"}, http.StatusOK},
+		{"empty", nil, http.StatusOK},
+		{"missing", nil, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := New(Deps{Telemetry: &fakeTelemetry{lokiLbl: "app", svcs: tc.values}}, nil)
+			labels := svc.readAPI
+			calls := 0
+			svc.readAPI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.URL.Path != "/api/v1/telemetry/logs/labels" || r.URL.Query().Get("source") != "loki" {
+					t.Fatalf("unexpected metadata request: %s", r.URL)
+				}
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					return
+				}
+				labels.ServeHTTP(w, r)
+			})
+			got := svc.groundMetadata(t.Context(), auth.User{Role: "viewer"}, "logql", "")
+			if calls != 1 || strings.Contains(got, "app") != (len(tc.values) > 0) || strings.Contains(got, "orders") != (len(tc.values) > 0) {
+				t.Fatalf("metadata calls=%d, grounding=%q", calls, got)
+			}
+		})
+	}
+}
+
 func TestTranslateQuery_LogQL_ValidationAndRisks(t *testing.T) {
 	svc := New(Deps{}, nil)
 

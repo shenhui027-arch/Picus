@@ -35,7 +35,7 @@ const logqlSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "选择要查的日志流，如 {service_name=\"api\"}。仅 Loki 可追加 |= \"timeout\" 等行过滤。"},
+    "query": {"type": "string", "description": "只支持返回日志行的 LogQL，如按当前 Loki 流标签选择服务后追加 |= \"timeout\"。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "回看分钟数，默认 60。与 start 二选一。"},
     "start": {"type": "string", "description": "开始时间，RFC3339。"},
     "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"},
@@ -43,42 +43,6 @@ const logqlSchema = `{
   },
   "required": ["query"]
 }`
-
-// Loki omits coverage. ES and OpenSearch can return incomplete results with HTTP 200.
-type logSearchMeta struct {
-	SourceKind string                 `json:"source_kind,omitempty"`
-	Status     string                 `json:"status,omitempty"`
-	Coverage   *telemetry.LogCoverage `json:"coverage,omitempty"`
-}
-
-// Keep only coverage facts, never backend errors or shard details. Samples can
-// span several searches, including windows that did not win a peak comparison.
-func (m *logSearchMeta) include(part logSearchMeta) {
-	m.SourceKind = part.SourceKind
-	if part.Coverage == nil && part.Status == "" {
-		return
-	}
-	c := telemetry.LogCoverage{Complete: part.Status == "complete"}
-	if part.Coverage != nil {
-		c = *part.Coverage
-		c.ShardErrors, c.ErrorCode, c.Error = nil, "", ""
-	}
-	if part.Status != "" && part.Status != "complete" {
-		c.Status = part.Status
-	}
-	if m.Coverage == nil {
-		m.Coverage = &telemetry.LogCoverage{Complete: true}
-	}
-	c = telemetry.MergeLogCoverage(*m.Coverage, c)
-	if !c.Complete && c.Status == "complete" {
-		c.Status = "partial"
-	}
-	m.Status, m.Coverage = c.Status, &c
-}
-
-func (m logSearchMeta) partial() bool {
-	return m.Coverage != nil && !m.Coverage.Complete
-}
 
 // Only a partial scan with no signal is inconclusive. An error we did see
 // remains evidence even if part of the search is missing.
@@ -91,7 +55,7 @@ func partialLogSummary(summary string, signal bool) string {
 
 // logqlOut is the result of query_logql as the tool writes it.
 type logqlOut struct {
-	logSearchMeta
+	telemetry.LogEvidence
 	Source        string            `json:"source"`
 	Query         string            `json:"query"`
 	Window        windowOut         `json:"window"`
@@ -201,10 +165,10 @@ func digestLogQL(v *logqlOut) (any, string) {
 
 func (t *toolset) queryLogQL() agent.Tool {
 	out := tool("query_logql", "日志", []string{"日志检索", "logging", "Loki", "LogQL"},
-		brief("按标签或 trace_id 查日志原文，仅 Loki 支持 LogQL 行过滤。"),
-		"按标签或 trace_id 查询日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
+		brief("要按关键字、trace_id 或具体条件查日志原文时用：执行 LogQL，返回最新的匹配行。"),
+		"按关键字、trace_id 等条件查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
 			"匹配行按时间从新到旧，含时间、级别、服务、trace_id（如有）和正文。超过 500 字符的正文会截断，lines_clipped 记截断行数。共用标签在 common_labels。"+
-			"按级别用管道 | detected_level=\"error\"（结构化元数据）。只有 Loki 支持 |=、!= 等行过滤。Elasticsearch 和 OpenSearch 可用简单标签选择器，不能将短语检索当作原文子串匹配。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
+			"按级别用管道 | detected_level=\"error\"（结构化元数据），|= \"error\" 只匹配正文。行过滤取决于数据源支持，不支持时会报错。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
 		logqlSchema, t.runLogQL)
 	out.Digest = digestOf(t.verdicts, digestLogQL)
 	return out
@@ -243,7 +207,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit + 1)}}
 	win.values(q)
 	var resp struct {
-		logSearchMeta
+		telemetry.LogEvidence
 		Source string `json:"source"`
 		Items  []struct {
 			Time    float64           `json:"time"`
@@ -266,9 +230,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		LevelCountsOf: "返回的这些行",
 		Lines:         []logqlLine{},
 	}
-	out.include(resp.logSearchMeta)
+	out.Include(resp.LogEvidence)
 	source := cmp.Or(singleLine(resp.Source), resp.SourceKind, "Loki")
-	if out.partial() {
+	if out.Partial() {
 		out.Note = partialLogsNote
 	}
 	if len(resp.Items) > limit {
@@ -276,7 +240,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	}
 	out.Returned = len(resp.Items)
 	if len(resp.Items) == 0 {
-		if out.partial() {
+		if out.Partial() {
 			return win.withSpan(result(out, summaryPartial))
 		}
 		out.Note = noLogsNote
@@ -355,14 +319,14 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	// are all there were: a sample of the newest lines says nothing of the older ones. A few lines
 	// are given as they are (fewLogLines).
 	judge := !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines
-	if out.partial() || judge {
+	if out.Partial() || judge {
 		var suspect int64
 		for _, item := range resp.Items {
 			if suspectLine(item.Level, item.Line) {
 				suspect++
 			}
 		}
-		if out.partial() {
+		if out.Partial() {
 			return finish(result(out, partialLogSummary("已读 "+summary, suspect > 0)))
 		}
 		if suspect <= t.verdicts.LogWarnLines {

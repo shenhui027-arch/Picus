@@ -271,25 +271,24 @@ func (s *Service) groundMetadata(ctx context.Context, user auth.User, dialect, n
 			fmt.Fprintf(&b, "- Probed object metrics & labels:\n  %s\n", strings.Join(present, "\n  "))
 		}
 	case "logql":
-		var svcResp struct {
-			Label string `json:"loki_service_label"`
-		}
-		if s.fetchReadAPIJSON(gCtx, user, "/api/v1/telemetry/logs/service-label", &svcResp) && svcResp.Label != "" {
-			fmt.Fprintf(&b, "- Loki service label: %s\n", svcResp.Label)
-		}
+		// Without a label filter Loki returns its detected service label and
+		// observed values together. A configured fallback alone is not evidence.
 		var lblResp struct {
 			Items []struct {
 				Name   string   `json:"name"`
 				Values []string `json:"values"`
 			} `json:"items"`
 		}
-		if s.fetchReadAPIJSON(gCtx, user, "/api/v1/telemetry/logs/labels", &lblResp) {
+		if s.fetchReadAPIJSON(gCtx, user, "/api/v1/telemetry/logs/labels?source=loki", &lblResp) {
 			for _, item := range lblResp.Items {
+				if item.Name == "" || len(item.Values) == 0 {
+					continue
+				}
 				vals := item.Values
 				if len(vals) > 25 {
 					vals = vals[:25]
 				}
-				fmt.Fprintf(&b, "- Loki label %s values: %s\n", item.Name, strings.Join(vals, ", "))
+				fmt.Fprintf(&b, "- Loki service label: %s, values: %s\n", item.Name, strings.Join(vals, ", "))
 			}
 		}
 	case "traceql":

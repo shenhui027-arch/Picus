@@ -227,6 +227,7 @@ func TestPartialLogSearchEvidence(t *testing.T) {
 		{"quiet stats", "log_stats", logStatsAPI, scope, `{` + timeout + `,"total":6,"levels":[{"level":"info","count":6}],"points":[{"counts":{"info":6}}]}`, "timeout", "total", 6},
 		{"empty stats", "log_stats", logStatsAPI, scope, `{` + shards + `,"total":0}`, "partial_shards_failed", "total", 0},
 		{"trace logs", "query_apm", "GET /api/v1/telemetry/traces/{id}/logs", `{"view":"trace-logs","trace_id":"0af7651916cd43dd8448eb211c80319c"}`, `{` + shards + `,"total":0,"items":[],"partial":true}`, "partial_shards_failed", "total", 0},
+		{"trace timeout without partial flag", "query_apm", "GET /api/v1/telemetry/traces/{id}/logs", `{"view":"trace-logs","trace_id":"0af7651916cd43dd8448eb211c80319c"}`, `{` + timeout + `,"total":0,"items":[]}`, "timeout", "total", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, verdicts := range []Verdicts{DefaultVerdicts(), {Off: true}} {
@@ -569,7 +570,7 @@ func TestOverviewVerdict(t *testing.T) {
 		fromStore.SourceKind = kind
 		withBase := ts.overviewVerdict(out, fromStore, nil, fault)
 		noData := logOverviewOutput{Scope: out.Scope, Coverage: logCoverage{Fault: "complete"}}
-		withoutBase := ts.overviewVerdict(noData, logRouteOverview{SourceKind: kind}, nil, fault)
+		withoutBase := ts.overviewVerdict(noData, logRouteOverview{LogSampleOrigin: telemetry.LogSampleOrigin{SourceKind: kind}}, nil, fault)
 		for _, verdict := range []string{withBase, withoutBase} {
 			if !strings.Contains(verdict, kind) || strings.Contains(verdict, "Loki") {
 				t.Errorf("overview attributed to wrong store, want %q in %q", kind, verdict)
