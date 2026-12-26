@@ -89,7 +89,17 @@ func (c *Client) Silences(ctx context.Context) ([]Silence, error) {
 // CreateSilence tries addresses in order, moving on after a transport error or a 5xx response.
 // It returns the response's silenceID, or wraps ErrRejected with up to 300 bytes of a 400 response.
 func (c *Client) CreateSilence(ctx context.Context, s NewSilence) (string, error) {
+	return c.createSilence(ctx, s, c.Addresses())
+}
+
+// CreateSilenceOnce is for durable approvals. A lost response is ambiguous:
+// another POST, even to a different member, could create a second silence.
+func (c *Client) CreateSilenceOnce(ctx context.Context, s NewSilence) (string, error) {
 	addresses := c.Addresses()
+	return c.createSilence(ctx, s, addresses[:min(1, len(addresses))])
+}
+
+func (c *Client) createSilence(ctx context.Context, s NewSilence, addresses []Address) (string, error) {
 	if len(addresses) == 0 {
 		return "", ErrNotConfigured
 	}

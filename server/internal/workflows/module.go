@@ -227,6 +227,13 @@ type triggerPayload struct {
 	Incident *incidents.Incident `json:"incident,omitempty"`
 }
 
+// A running driver owns its step snapshots, including any external waits. The
+// periodic tick asks it to check those waits while other steps are executing.
+type runDriver struct {
+	cancel context.CancelFunc
+	tick   chan struct{}
+}
+
 // Module serves /api/v1/workflows and runs the workflows.
 type Module struct {
 	pool  *pgxpool.Pool
@@ -238,9 +245,9 @@ type Module struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
-	slots   chan struct{}                // one token per run being driven, at most maxDriving
-	mu      sync.Mutex                   // serializes admission with Stop and WaitGroup.Wait
-	drivers map[int64]context.CancelFunc // protected by mu; one context per driven run
+	slots   chan struct{}        // one token per run being driven, at most maxDriving
+	mu      sync.Mutex           // serializes admission with Stop and WaitGroup.Wait
+	drivers map[int64]*runDriver // protected by mu; one driver per claimed run
 	// Proposals open their own transactions. Do not hold a pool connection while waiting for
 	// one; this lock serializes filing with cancellation, deletion and interruption instead.
 	proposalMu    sync.RWMutex
@@ -258,7 +265,7 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, deps Deps, log *slog.Logger) *Mo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Module{pool: pool, queue: queue, deps: deps, log: log,
-		ctx: ctx, cancel: cancel, slots: make(chan struct{}, maxDriving), drivers: map[int64]context.CancelFunc{}}
+		ctx: ctx, cancel: cancel, slots: make(chan struct{}, maxDriving), drivers: map[int64]*runDriver{}}
 	jobs.AddWorker[advanceArgs](queue, advanceWorker{m: m})
 	jobs.AddWorker[tickArgs](queue, tickWorker{m: m})
 	queue.AddPeriodic(tickInterval, tickArgs{})
@@ -288,8 +295,8 @@ func (m *Module) Stop(ctx context.Context) {
 func (m *Module) cancelDriver(runID int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if cancel := m.drivers[runID]; cancel != nil {
-		cancel()
+	if driver := m.drivers[runID]; driver != nil {
+		driver.cancel()
 	}
 }
 

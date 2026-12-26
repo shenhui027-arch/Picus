@@ -44,7 +44,25 @@ var retryBackoffDelay = func(seconds int) time.Duration {
 
 // execute runs one step without an external save mutex (used directly by unit tests).
 func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step, steps []RunStep) outcome {
-	return m.executeWithLock(ctx, run, def, step, steps, nil)
+	return m.executeGuarded(ctx, run, def, step, steps, nil)
+}
+
+// The goroutine that calls a dependency must recover its panic. Do not log the
+// panic value or feed it to the next step: dependencies can include secrets.
+func (m *Module) executeGuarded(ctx context.Context, run Run, def Definition, step Step, steps []RunStep, saveMu *sync.Mutex) (result outcome) {
+	defer func() {
+		if v := recover(); v != nil {
+			m.log.Error("workflow step panicked", "run", run.ID, "step", step.ID, "panic_type", fmt.Sprintf("%T", v))
+			if step.Type == StepPropose {
+				// Filing has its own transaction. A request may already exist without
+				// a returned ID, so interruption must withdraw it under proposalMu.
+				result = outcome{err: errors.New("workflow proposal interrupted")}
+				return
+			}
+			result = failed("internal", map[string]any{"cause": "panic"})
+		}
+	}()
+	return m.executeWithLock(ctx, run, def, step, steps, saveMu)
 }
 
 // executeWithLock runs one step with optional retry/backoff and serialized step writes.
@@ -527,7 +545,7 @@ func (m *Module) runPropose(ctx context.Context, run Run, stepID string, cfg Pro
 	defer cancel()
 	m.proposalMu.RLock()
 	defer m.proposalMu.RUnlock()
-	// Match this specific step_id so concurrent propose steps in the same wave never collide.
+	// Match this specific step_id so concurrent propose steps never collide.
 	err := m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
 		JOIN workflow_runs r ON r.id = s.run_id
 		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,

@@ -2,6 +2,7 @@ package alertrules
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,12 +14,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/common/model"
+	"gopkg.in/yaml.v3"
 
 	"picus/internal/alertmanager"
 	"picus/internal/anomaly"
 	"picus/internal/auth"
+	"picus/internal/catalogedit"
 	"picus/internal/httpapi"
-	"picus/internal/textutil"
 )
 
 const (
@@ -28,11 +30,12 @@ const (
 	ProposalDomainSilence     = "silence"
 	ProposalDomainRedaction   = "redaction"
 
-	ProposalStatusPending  = "pending"
-	ProposalStatusApproved = "approved"
-	ProposalStatusRejected = "rejected"
-	ProposalStatusApplied  = "applied"
-	ProposalStatusFailed   = "failed"
+	ProposalStatusPending   = "pending"
+	ProposalStatusApproved  = "approved"
+	ProposalStatusRejected  = "rejected"
+	ProposalStatusApplied   = "applied"
+	ProposalStatusFailed    = "failed"
+	ProposalStatusUncertain = "uncertain"
 
 	ProposalSourceMCP     = "mcp"
 	ProposalSourceCopilot = "copilot"
@@ -40,28 +43,49 @@ const (
 	AuditConfigProposalCreate  = "config.proposal.create"
 	AuditConfigProposalApprove = "config.proposal.approve"
 	AuditConfigProposalReject  = "config.proposal.reject"
+	AuditConfigProposalExecute = "config.proposal.execute"
 )
 
 // ConfigProposal is one pending/reviewed/applied configuration change proposal stored in config_proposals.
 // External MCP tools and AI Copilots NEVER mutate live config directly — they file a ConfigProposal
 // for human approval and audited execution.
 type ConfigProposal struct {
-	ID         int64           `json:"id"`
-	Domain     string          `json:"domain"`
-	EntryKey   string          `json:"entry_key"`
-	Title      string          `json:"title"`
-	Summary    string          `json:"summary"`
-	Payload    json.RawMessage `json:"payload"`
-	Validation json.RawMessage `json:"validation"`
-	Backtest   json.RawMessage `json:"backtest"`
-	Status     string          `json:"status"`
-	Source     string          `json:"source"`
-	ProposedBy string          `json:"proposed_by"`
-	ReviewedBy *string         `json:"reviewed_by"`
-	ReviewedAt *time.Time      `json:"reviewed_at"`
-	ReviewNote string          `json:"review_note"`
-	ApplyError string          `json:"apply_error"`
-	CreatedAt  time.Time       `json:"created_at"`
+	ID                 int64             `json:"id"`
+	Domain             string            `json:"domain"`
+	EntryKey           string            `json:"entry_key"`
+	Title              string            `json:"title"`
+	Summary            string            `json:"summary"`
+	Payload            json.RawMessage   `json:"payload"`
+	BaseVersion        *int              `json:"base_version,omitempty"`
+	PayloadSHA256      string            `json:"payload_sha256,omitempty"`
+	SubmitterEvidence  json.RawMessage   `json:"submitter_evidence,omitempty"`
+	Validation         json.RawMessage   `json:"validation"`
+	Backtest           json.RawMessage   `json:"backtest"`
+	Status             string            `json:"status"`
+	Source             string            `json:"source"`
+	ProposedBy         string            `json:"proposed_by"`
+	ReviewedBy         *string           `json:"reviewed_by"`
+	ReviewedAt         *time.Time        `json:"reviewed_at"`
+	ReviewNote         string            `json:"review_note"`
+	ApplyError         string            `json:"apply_error"`
+	ExecutionID        string            `json:"execution_id,omitempty"`
+	ExecutionStartedAt *time.Time        `json:"-"`
+	Receipt            string            `json:"receipt,omitempty"`
+	Conflict           *proposalConflict `json:"conflict,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	dependency         *catalogedit.EntryDependency
+}
+
+const proposalCols = `id, domain, entry_key, title, summary, payload, validation, backtest,
+	status, source, proposed_by, reviewed_by, reviewed_at, review_note, apply_error, created_at,
+	base_version, NULLIF(submitter_evidence, '{}'::jsonb), COALESCE(execution_id::text, ''),
+	execution_started_at, receipt, conflict`
+
+type proposalConflict struct {
+	BaseVersion    int      `json:"base_version"`
+	LatestVersion  int      `json:"latest_version"`
+	ChangedFields  []string `json:"changed_fields,omitempty"`
+	ReloadRequired bool     `json:"reload_required,omitempty"`
 }
 
 // ProposeConfigRequest creates a new pending ConfigProposal.
@@ -73,21 +97,31 @@ type ProposeConfigRequest struct {
 	Payload    json.RawMessage `json:"payload"`
 	Validation json.RawMessage `json:"validation,omitempty"`
 	Backtest   json.RawMessage `json:"backtest,omitempty"`
+	Window     string          `json:"window,omitempty"`
 	Source     string          `json:"source,omitempty"` // "mcp" | "copilot"
 	ProposedBy string          `json:"proposed_by,omitempty"`
 }
 
 var (
-	errProposalInvalid    = errors.New("invalid config proposal")
-	errProposalNotFound   = errors.New("config proposal not found")
-	errProposalNotPending = errors.New("config proposal is not pending")
-	redactionNameRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	errProposalInvalid = errors.New("invalid config proposal")
+	redactionNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
+type proposalStamp struct {
+	Domain        string                       `json:"domain"`
+	EntryKey      string                       `json:"entry_key"`
+	PayloadSHA256 string                       `json:"payload_sha256"`
+	BaseVersion   *int                         `json:"base_version,omitempty"`
+	CheckedAt     time.Time                    `json:"checked_at"`
+	Dependency    *catalogedit.EntryDependency `json:"dependency,omitempty"`
+}
+
 type proposalValidationResult struct {
-	Valid    bool     `json:"valid"`
-	Issues   []string `json:"issues"`
-	EntryKey string   `json:"entry_key,omitempty"`
+	proposalStamp
+	Valid      bool     `json:"valid"`
+	Issues     []string `json:"issues"`
+	Window     string   `json:"window,omitempty"`
+	normalized json.RawMessage
 }
 
 func validProposalDomain(d string) bool {
@@ -122,10 +156,8 @@ func (s *Service) listProposalsHandler(w http.ResponseWriter, r *http.Request, _
 	if len(clauses) > 0 {
 		where = " WHERE " + strings.Join(clauses, " AND ")
 	}
-	const cols = `id, domain, entry_key, title, summary, payload, validation, backtest,
-		status, source, proposed_by, reviewed_by, reviewed_at, review_note, apply_error, created_at`
 	rows, err := s.pool.Query(r.Context(),
-		`SELECT `+cols+` FROM config_proposals`+where+` ORDER BY created_at DESC, id DESC LIMIT 200`, args...)
+		`SELECT `+proposalCols+` FROM config_proposals`+where+` ORDER BY created_at DESC, id DESC LIMIT 200`, args...)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -155,9 +187,7 @@ func (s *Service) createProposalHandler(w http.ResponseWriter, r *http.Request, 
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
 	}
-	if req.Source == "" {
-		req.Source = ProposalSourceCopilot
-	}
+	req.Source = ProposalSourceCopilot
 	req.ProposedBy = user.Username
 	p, err := s.ProposeConfig(r.Context(), req)
 	if errors.Is(err, errProposalInvalid) {
@@ -208,13 +238,63 @@ func (s *Service) ProposeConfig(ctx context.Context, req ProposeConfigRequest) (
 	if !valRes.Valid {
 		return ConfigProposal{}, fmt.Errorf("%w: %s", errProposalInvalid, strings.Join(valRes.Issues, "；"))
 	}
-	validationJSON := req.Validation
-	if len(validationJSON) == 0 || !json.Valid(validationJSON) {
-		validationJSON, _ = json.Marshal(valRes)
+	// Verify exactly the value that will be applied. HTTP and MCP share this
+	// boundary. Never promote previously supplied reports into these fields.
+	if valRes.normalized != nil {
+		req.Payload = valRes.normalized
 	}
-	backtestJSON := req.Backtest
-	if len(backtestJSON) == 0 || !json.Valid(backtestJSON) {
-		backtestJSON = json.RawMessage(`{}`)
+	var payload json.RawMessage
+	// Hash the same canonical jsonb representation the database will return,
+	// including its key order and number formatting, without float conversion.
+	if err := s.pool.QueryRow(ctx, `SELECT $1::jsonb`, req.Payload).Scan(&payload); err != nil {
+		return ConfigProposal{}, err
+	}
+	valRes.Domain = req.Domain
+	valRes.PayloadSHA256 = fmt.Sprintf("%x", sha256.Sum256(payload))
+	if req.Domain != ProposalDomainSilence {
+		dir, _, _, err := catalogTargetForProposal(ConfigProposal{Domain: req.Domain, EntryKey: entryKey, Payload: payload})
+		if err != nil {
+			return ConfigProposal{}, fmt.Errorf("%w: %s", errProposalInvalid, err)
+		}
+		version, err := catalogedit.EntryVersion(ctx, s.pool, dir, entryKey)
+		if err != nil {
+			return ConfigProposal{}, err
+		}
+		valRes.BaseVersion = &version.Version
+	}
+	valRes.CheckedAt = time.Now().UTC()
+	var backtest any = struct{}{}
+	if req.Domain == ProposalDomainAlertRule || req.Domain == ProposalDomainAnomalyRule {
+		kind := "custom"
+		if req.Domain == ProposalDomainAnomalyRule {
+			kind = "anomaly"
+			profile, err := proposalProfile(payload)
+			if err != nil {
+				return ConfigProposal{}, fmt.Errorf("%w: %s", errProposalInvalid, err)
+			}
+			valRes.Dependency = profile
+		}
+		bt := s.Backtest(ctx, BacktestRequest{Kind: kind, Window: req.Window, Rule: payload})
+		if !bt.Valid {
+			return ConfigProposal{}, fmt.Errorf("%w: %s", errProposalInvalid, strings.Join(bt.Issues, "；"))
+		}
+		if valRes.Dependency != nil {
+			current, err := proposalProfile(payload)
+			if err != nil || *current != *valRes.Dependency {
+				return ConfigProposal{}, fmt.Errorf("%w: 回测期间异常检测参数已变更，请重新提交", errProposalInvalid)
+			}
+		}
+		valRes.Window = bt.Window
+		backtest = struct {
+			proposalStamp
+			BacktestResult
+		}{valRes.proposalStamp, bt}
+	}
+	unverified := make(map[string]json.RawMessage)
+	for name, raw := range map[string]json.RawMessage{"validation": req.Validation, "backtest": req.Backtest} {
+		if json.Valid(raw) && string(raw) != "null" {
+			unverified[name] = raw
+		}
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -224,19 +304,20 @@ func (s *Service) ProposeConfig(ctx context.Context, req ProposeConfigRequest) (
 	defer tx.Rollback(ctx)
 
 	const insertSQL = `INSERT INTO config_proposals
-		(domain, entry_key, title, summary, payload, validation, backtest, status, source, proposed_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
-		RETURNING id, domain, entry_key, title, summary, payload, validation, backtest,
-			status, source, proposed_by, reviewed_by, reviewed_at, review_note, apply_error, created_at`
+		(domain, entry_key, title, summary, payload, validation, backtest, status, source, proposed_by,
+		 base_version, submitter_evidence)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)
+		RETURNING ` + proposalCols
 	p, err := scanConfigProposal(tx.QueryRow(ctx, insertSQL,
-		req.Domain, entryKey, req.Title, req.Summary, []byte(req.Payload), []byte(validationJSON), []byte(backtestJSON),
-		req.Source, req.ProposedBy))
+		req.Domain, entryKey, req.Title, req.Summary, payload, valRes, backtest,
+		req.Source, req.ProposedBy, valRes.BaseVersion, unverified))
 	if err != nil {
 		return ConfigProposal{}, err
 	}
 	err = auth.AuditDetailIn(ctx, tx, req.ProposedBy, AuditConfigProposalCreate,
 		fmt.Sprintf("config_proposal:%d", p.ID),
-		map[string]any{"domain": p.Domain, "entry_key": p.EntryKey, "title": p.Title, "source": p.Source})
+		map[string]any{"domain": p.Domain, "entry_key": p.EntryKey, "title": p.Title, "source": p.Source,
+			"payload_sha256": p.PayloadSHA256, "base_version": p.BaseVersion})
 	if err != nil {
 		return ConfigProposal{}, err
 	}
@@ -247,102 +328,14 @@ func (s *Service) ProposeConfig(ctx context.Context, req ProposeConfigRequest) (
 }
 
 func (s *Service) approveProposalHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
-	id, ok := httpapi.PathID(w, r, "id", "alertrules.proposal_not_found", "配置提案不存在")
+	p, ok := s.reviewProposal(w, r, user, ProposalStatusApproved)
 	if !ok {
 		return
 	}
-	var body struct {
-		ReviewNote string `json:"review_note"`
-	}
-	if r.Body != nil && r.ContentLength != 0 {
-		if !httpapi.ReadJSON(w, r, &body) {
-			return
-		}
-	}
-	note := strings.TrimSpace(body.ReviewNote)
-	if utf8.RuneCountInString(note) > 500 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "alertrules.review_note_too_long", "审批备注不超过 500 字符")
-		return
-	}
-
-	ctx := r.Context()
-	// Step 1: Lock proposal row, verify permission and pending state, mark as approved.
-	tx, err := s.pool.Begin(ctx)
+	// The approval and its audit have committed. Client disconnects must not
+	// cancel execution or the separate transaction recording its outcome.
+	updated, err := s.executeProposal(context.WithoutCancel(r.Context()), p)
 	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	defer tx.Rollback(ctx)
-
-	const selectCols = `id, domain, entry_key, title, summary, payload, validation, backtest,
-		status, source, proposed_by, reviewed_by, reviewed_at, review_note, apply_error, created_at`
-	p, err := scanConfigProposal(tx.QueryRow(ctx, `SELECT `+selectCols+` FROM config_proposals WHERE id = $1 FOR UPDATE`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "alertrules.proposal_not_found", "配置提案不存在")
-		return
-	}
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	if code, msg := authorizeProposalReview(p.Domain, user); code != "" {
-		httpapi.WriteErrorCode(w, http.StatusForbidden, code, msg)
-		return
-	}
-	if p.Status != ProposalStatusPending {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "alertrules.proposal_not_pending", "该配置提案已处理，无法重复审批")
-		return
-	}
-	p, err = scanConfigProposal(tx.QueryRow(ctx,
-		`UPDATE config_proposals SET status = 'approved', reviewed_by = $2, reviewed_at = now(), review_note = $3
-		 WHERE id = $1 RETURNING `+selectCols, id, user.Username, note))
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-
-	// Step 2: Apply the approved change through CatalogEditor or SilenceCreator.
-	applyErr := s.applyApprovedProposal(ctx, p, user, note)
-	finalStatus := ProposalStatusApplied
-	errText := ""
-	if applyErr != nil {
-		finalStatus = ProposalStatusFailed
-		errText = textutil.ClipRunes(applyErr.Error(), 500)
-	}
-
-	// Step 3: Persist final outcome and write audit config.proposal.approve.
-	tx2, err := s.pool.Begin(ctx)
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	defer tx2.Rollback(ctx)
-
-	updated, err := scanConfigProposal(tx2.QueryRow(ctx,
-		`UPDATE config_proposals SET status = $2, apply_error = $3 WHERE id = $1 RETURNING `+selectCols,
-		id, finalStatus, errText))
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	detail := map[string]any{
-		"domain":      updated.Domain,
-		"entry_key":   updated.EntryKey,
-		"status":      updated.Status,
-		"review_note": note,
-	}
-	if errText != "" {
-		detail["apply_error"] = errText
-	}
-	if err := auth.AuditDetailIn(ctx, tx2, user.Username, AuditConfigProposalApprove, fmt.Sprintf("config_proposal:%d", id), detail); err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	if err := tx2.Commit(ctx); err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
@@ -350,103 +343,85 @@ func (s *Service) approveProposalHandler(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Service) rejectProposalHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	if p, ok := s.reviewProposal(w, r, user, ProposalStatusRejected); ok {
+		httpapi.WriteJSON(w, http.StatusOK, p)
+	}
+}
+
+// reviewProposal serializes both decisions. The reviewer, execution intent and
+// approval audit are durable together, before a worker can issue any write.
+func (s *Service) reviewProposal(w http.ResponseWriter, r *http.Request, user auth.User, decision string) (ConfigProposal, bool) {
 	id, ok := httpapi.PathID(w, r, "id", "alertrules.proposal_not_found", "配置提案不存在")
 	if !ok {
-		return
+		return ConfigProposal{}, false
 	}
 	var body struct {
 		ReviewNote string `json:"review_note"`
 	}
-	if r.Body != nil && r.ContentLength != 0 {
-		if !httpapi.ReadJSON(w, r, &body) {
-			return
-		}
+	if r.Body != nil && r.ContentLength != 0 && !httpapi.ReadJSON(w, r, &body) {
+		return ConfigProposal{}, false
 	}
 	note := strings.TrimSpace(body.ReviewNote)
 	if utf8.RuneCountInString(note) > 500 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "alertrules.review_note_too_long", "拒绝说明不超过 500 字符")
-		return
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "alertrules.review_note_too_long", "审批备注不超过 500 字符")
+		return ConfigProposal{}, false
 	}
-
 	ctx := r.Context()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
-		return
+		return ConfigProposal{}, false
 	}
 	defer tx.Rollback(ctx)
 
-	const selectCols = `id, domain, entry_key, title, summary, payload, validation, backtest,
-		status, source, proposed_by, reviewed_by, reviewed_at, review_note, apply_error, created_at`
-	p, err := scanConfigProposal(tx.QueryRow(ctx, `SELECT `+selectCols+` FROM config_proposals WHERE id = $1 FOR UPDATE`, id))
+	p, err := scanConfigProposal(tx.QueryRow(ctx, `SELECT `+proposalCols+` FROM config_proposals WHERE id = $1 FOR UPDATE`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "alertrules.proposal_not_found", "配置提案不存在")
-		return
+		return ConfigProposal{}, false
 	}
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
-		return
+		return ConfigProposal{}, false
 	}
 	if code, msg := authorizeProposalReview(p.Domain, user); code != "" {
 		httpapi.WriteErrorCode(w, http.StatusForbidden, code, msg)
-		return
+		return ConfigProposal{}, false
 	}
 	if p.Status != ProposalStatusPending {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "alertrules.proposal_not_pending", "该配置提案已处理，无法重复操作")
-		return
+		return ConfigProposal{}, false
 	}
-	updated, err := scanConfigProposal(tx.QueryRow(ctx,
-		`UPDATE config_proposals SET status = 'rejected', reviewed_by = $2, reviewed_at = now(), review_note = $3
-		 WHERE id = $1 RETURNING `+selectCols, id, user.Username, note))
+	action := AuditConfigProposalReject
+	if decision == ProposalStatusApproved {
+		if p.PayloadSHA256 == "" {
+			httpapi.WriteErrorCode(w, http.StatusConflict, "alertrules.proposal_unverified", "缺少匹配的服务端校验或版本，请驳回后重新提交")
+			return ConfigProposal{}, false
+		}
+		action = AuditConfigProposalApprove
+	}
+	p, err = scanConfigProposal(tx.QueryRow(ctx,
+		`UPDATE config_proposals SET status = $2, reviewed_by = $3, reviewed_at = now(), review_note = $4,
+		 execution_id = CASE WHEN $2 = 'approved' THEN gen_random_uuid() END
+		 WHERE id = $1 RETURNING `+proposalCols, id, decision, user.Username, note))
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
-		return
+		return ConfigProposal{}, false
 	}
-	err = auth.AuditDetailIn(ctx, tx, user.Username, AuditConfigProposalReject, fmt.Sprintf("config_proposal:%d", id),
-		map[string]any{"domain": updated.Domain, "entry_key": updated.EntryKey, "review_note": note})
-	if err != nil {
+	detail := map[string]any{"domain": p.Domain, "entry_key": p.EntryKey, "review_note": note, "status": decision}
+	if decision == ProposalStatusApproved {
+		detail["execution_id"] = p.ExecutionID
+		detail["base_version"] = p.BaseVersion
+		detail["payload_sha256"] = p.PayloadSHA256
+	}
+	if err := auth.AuditDetailIn(ctx, tx, user.Username, action, fmt.Sprintf("config_proposal:%d", id), detail); err != nil {
 		httpapi.Fail(s.log, w, r, err)
-		return
+		return ConfigProposal{}, false
 	}
 	if err := tx.Commit(ctx); err != nil {
 		httpapi.Fail(s.log, w, r, err)
-		return
+		return ConfigProposal{}, false
 	}
-	httpapi.WriteJSON(w, http.StatusOK, updated)
-}
-
-func (s *Service) applyApprovedProposal(ctx context.Context, p ConfigProposal, user auth.User, reviewNote string) error {
-	auditNote := strings.TrimSpace(reviewNote)
-	if auditNote == "" {
-		auditNote = fmt.Sprintf("审批通过配置提案 #%d（%s）", p.ID, p.Title)
-	}
-	if p.Domain == ProposalDomainSilence {
-		if s.silences != nil {
-			_, err := s.silences.CreateFromProposal(ctx, user, p.Payload)
-			return err
-		}
-		// Fallback to direct Alertmanager client if available.
-		if creator, ok := s.am.(interface {
-			CreateSilence(context.Context, alertmanager.NewSilence) (string, error)
-		}); ok {
-			ns, err := buildAlertmanagerSilence(p.Payload, user)
-			if err != nil {
-				return err
-			}
-			_, err = creator.CreateSilence(ctx, ns)
-			return err
-		}
-		return errors.New("未挂载静默执行器（SilenceCreator），无法创建静默规则")
-	}
-
-	if s.catalog == nil {
-		return errors.New("未挂载目录编辑器（CatalogEditor），无法下发配置")
-	}
-	dir, key, value, err := catalogTargetForProposal(p)
-	if err != nil {
-		return err
-	}
-	return s.catalog.ApplyEntry(ctx, dir, key, value, user.Username, auditNote)
+	return p, true
 }
 
 func proposalRequiresAdmin(domain string) bool {
@@ -481,14 +456,16 @@ func proposalAdminForbiddenMessage(domain string) string {
 	}
 }
 
+// A proposal is a complete, verified candidate. Omitting a normalized zero or
+// empty map would inherit the site's lower layer instead of clearing it.
 type alertRuleCatalogPayload struct {
 	Name        string            `json:"name"`
 	Expr        string            `json:"expr"`
-	For         string            `json:"for,omitempty"`
+	For         string            `json:"for"`
 	Severity    string            `json:"severity"`
-	Labels      map[string]string `json:"labels,omitempty"`
-	Summary     string            `json:"summary,omitempty"`
-	Description string            `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels"`
+	Summary     string            `json:"summary"`
+	Description string            `json:"description"`
 	Enabled     bool              `json:"enabled"`
 }
 
@@ -526,12 +503,10 @@ func normalizeAlertRulePayload(raw json.RawMessage) (string, json.RawMessage, []
 		Expr:        spec.Expr,
 		For:         spec.For,
 		Severity:    spec.Severity,
+		Labels:      spec.Labels,
 		Summary:     spec.Summary,
 		Description: spec.Description,
 		Enabled:     spec.Enabled,
-	}
-	if len(spec.Labels) > 0 {
-		out.Labels = spec.Labels
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
@@ -540,28 +515,16 @@ func normalizeAlertRulePayload(raw json.RawMessage) (string, json.RawMessage, []
 	return spec.Name, encoded, nil
 }
 
+// Rule payloads were normalized before verification. Never regenerate them
+// from mutable defaults after the reviewer has seen the exact stored value.
 func catalogTargetForProposal(p ConfigProposal) (dir, key string, value json.RawMessage, err error) {
 	key = p.EntryKey
 	value = p.Payload
 	switch p.Domain {
 	case ProposalDomainAlertRule:
-		normKey, normVal, issues := normalizeAlertRulePayload(p.Payload)
-		if len(issues) > 0 {
-			return "", "", nil, fmt.Errorf("告警规则提案标准化失败：%s", strings.Join(issues, "；"))
-		}
-		if key == "" {
-			key = normKey
-		}
-		return Dir, key, normVal, nil
+		return Dir, key, value, nil
 	case ProposalDomainAnomalyRule:
-		normKey, normVal, issues := normalizeAnomalyRulePayload(p.Payload)
-		if len(issues) > 0 {
-			return "", "", nil, fmt.Errorf("异常检测规则提案标准化失败：%s", strings.Join(issues, "；"))
-		}
-		if key == "" {
-			key = normKey
-		}
-		return anomaly.RulesDir, key, normVal, nil
+		return anomaly.RulesDir, key, value, nil
 	case ProposalDomainRedaction:
 		return "redaction", key, value, nil
 	case ProposalDomainAlertPolicy:
@@ -596,31 +559,24 @@ func catalogTargetForProposal(p ConfigProposal) (dir, key string, value json.Raw
 func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (string, proposalValidationResult) {
 	res := proposalValidationResult{Valid: true, Issues: []string{}}
 	switch domain {
-	case ProposalDomainAlertRule:
-		normKey, _, issues := normalizeAlertRulePayload(payload)
-		if len(issues) > 0 {
+	case ProposalDomainAlertRule, ProposalDomainAnomalyRule:
+		normalize := normalizeAlertRulePayload
+		if domain == ProposalDomainAnomalyRule {
+			normalize = normalizeAnomalyRulePayload
+		}
+		normKey, value, issues := normalize(payload)
+		if len(issues) != 0 {
 			res.Valid = false
 			res.Issues = issues
 			return entryKey, res
 		}
-		if entryKey == "" {
-			entryKey = normKey
-		}
-		res.EntryKey = entryKey
-		return entryKey, res
-
-	case ProposalDomainAnomalyRule:
-		normKey, _, issues := normalizeAnomalyRulePayload(payload)
-		if len(issues) > 0 {
+		if entryKey != "" && entryKey != normKey {
 			res.Valid = false
-			res.Issues = issues
+			res.Issues = []string{"规则名称与提案条目键不一致"}
 			return entryKey, res
 		}
-		if entryKey == "" {
-			entryKey = normKey
-		}
-		res.EntryKey = entryKey
-		return entryKey, res
+		res.EntryKey, res.normalized = normKey, value
+		return normKey, res
 
 	case ProposalDomainAlertPolicy:
 		var obj map[string]any
@@ -647,7 +603,7 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 		return entryKey, res
 
 	case ProposalDomainSilence:
-		if _, err := buildAlertmanagerSilence(payload, auth.User{Username: "preview"}); err != nil {
+		if _, err := buildAlertmanagerSilence(payload, "preview", time.Now().UTC()); err != nil {
 			res.Valid = false
 			res.Issues = append(res.Issues, err.Error())
 			return entryKey, res
@@ -696,7 +652,7 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 	return entryKey, res
 }
 
-func buildAlertmanagerSilence(payload json.RawMessage, actor auth.User) (alertmanager.NewSilence, error) {
+func buildAlertmanagerSilence(payload json.RawMessage, actor string, now time.Time) (alertmanager.NewSilence, error) {
 	var in struct {
 		Matchers []struct {
 			Name    string `json:"name"`
@@ -736,7 +692,6 @@ func buildAlertmanagerSilence(payload json.RawMessage, actor auth.User) (alertma
 	if !hasEqual {
 		return alertmanager.NewSilence{}, errors.New("静默规则至少需要一个正向匹配条件")
 	}
-	now := time.Now().UTC()
 	startsAt := now
 	if in.StartsAt != nil && !in.StartsAt.IsZero() {
 		startsAt = in.StartsAt.UTC()
@@ -760,15 +715,11 @@ func buildAlertmanagerSilence(payload json.RawMessage, actor auth.User) (alertma
 	if comment == "" {
 		return alertmanager.NewSilence{}, errors.New("请填写静默说明 comment")
 	}
-	createdBy := actor.DisplayName
-	if createdBy == "" {
-		createdBy = actor.Username
-	}
 	return alertmanager.NewSilence{
 		Matchers:  matchers,
 		StartsAt:  startsAt,
 		EndsAt:    endsAt,
-		CreatedBy: createdBy,
+		CreatedBy: actor,
 		Comment:   comment,
 	}, nil
 }
@@ -780,12 +731,70 @@ func scanConfigProposal(row pgx.Row) (ConfigProposal, error) {
 		&p.Payload, &p.Validation, &p.Backtest,
 		&p.Status, &p.Source, &p.ProposedBy,
 		&p.ReviewedBy, &p.ReviewedAt, &p.ReviewNote, &p.ApplyError, &p.CreatedAt,
+		&p.BaseVersion, &p.SubmitterEvidence, &p.ExecutionID, &p.ExecutionStartedAt, &p.Receipt, &p.Conflict,
 	)
-	if len(p.Validation) == 0 {
-		p.Validation = json.RawMessage(`{}`)
+	if err != nil {
+		return ConfigProposal{}, err
 	}
-	if len(p.Backtest) == 0 {
+	// This also hides old or mismatched reports from readers before approval.
+	if !p.verified() {
+		p.Validation = json.RawMessage(`{}`)
 		p.Backtest = json.RawMessage(`{}`)
 	}
-	return p, err
+	return p, nil
+}
+
+// Bind only the effective category used by the rule, in the same typed YAML
+// shape returned by the profile catalog. Other categories may change freely.
+func proposalProfile(payload json.RawMessage) (*catalogedit.EntryDependency, error) {
+	var rule anomaly.Rule
+	if err := yaml.Unmarshal(payload, &rule); err != nil {
+		return nil, err
+	}
+	profile, ok := anomaly.Active().Profiles[rule.Category]
+	if !ok {
+		return nil, fmt.Errorf("缺少异常检测类别 %s 的参数", rule.Category)
+	}
+	data, err := yaml.Marshal(profile)
+	if err != nil {
+		return nil, err
+	}
+	// Typed YAML matches the catalog's Effective output, including default
+	// zero values for nested detect fields. Never trust a client projection.
+	candidate, err := yaml.Marshal(rule)
+	if err != nil {
+		return nil, err
+	}
+	return &catalogedit.EntryDependency{
+		Dir: anomaly.ProfilesDir, Key: string(rule.Category),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), CandidateYAML: string(candidate),
+	}, nil
+}
+
+func (p *ConfigProposal) verified() bool {
+	var v proposalValidationResult
+	if json.Unmarshal(p.Validation, &v) != nil || !v.Valid || v.CheckedAt.IsZero() ||
+		v.Domain != p.Domain || v.EntryKey != p.EntryKey || v.PayloadSHA256 != fmt.Sprintf("%x", sha256.Sum256(p.Payload)) {
+		return false
+	}
+	if p.Domain != ProposalDomainSilence && (p.BaseVersion == nil || v.BaseVersion == nil || *v.BaseVersion != *p.BaseVersion) {
+		return false
+	}
+	if p.Domain == ProposalDomainAlertRule || p.Domain == ProposalDomainAnomalyRule {
+		var bt proposalValidationResult
+		if json.Unmarshal(p.Backtest, &bt) != nil || !bt.Valid || bt.PayloadSHA256 != v.PayloadSHA256 ||
+			bt.Domain != v.Domain || bt.EntryKey != v.EntryKey || bt.BaseVersion == nil || *bt.BaseVersion != *p.BaseVersion ||
+			!bt.CheckedAt.Equal(v.CheckedAt) || v.Window == "" || bt.Window != v.Window {
+			return false
+		}
+		if p.Domain == ProposalDomainAnomalyRule {
+			if v.Dependency == nil || bt.Dependency == nil || *bt.Dependency != *v.Dependency ||
+				v.Dependency.Dir != anomaly.ProfilesDir || v.Dependency.Key == "" || v.Dependency.SHA256 == "" {
+				return false
+			}
+			p.dependency = v.Dependency
+		}
+	}
+	p.PayloadSHA256 = v.PayloadSHA256
+	return true
 }

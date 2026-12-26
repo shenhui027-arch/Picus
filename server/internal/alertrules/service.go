@@ -28,9 +28,10 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 	"gopkg.in/yaml.v3"
 
+	"picus/internal/alertmanager"
 	"picus/internal/anomaly"
-	"picus/internal/auth"
 	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -49,12 +50,14 @@ type Models interface {
 
 // CatalogEditor applies an approved catalog proposal entry to site YAML + database history.
 type CatalogEditor interface {
-	ApplyEntry(ctx context.Context, dir, key string, value json.RawMessage, actor, note string) error
+	ApplyEntry(ctx context.Context, dir, key string, value json.RawMessage, baseVersion int, executionID, actor, note string, dependency *catalogedit.EntryDependency) (int, error)
+	ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error)
 }
 
-// SilenceCreator creates an Alertmanager silence from an approved silence proposal payload.
+// SilenceCreator sends a proposal only once. A lost reply is reconciled by reading silences.
 type SilenceCreator interface {
-	CreateFromProposal(ctx context.Context, actor auth.User, payload json.RawMessage) (string, error)
+	CreateSilenceOnce(context.Context, alertmanager.NewSilence) (string, error)
+	Silences(context.Context) ([]alertmanager.Silence, error)
 }
 
 // Rules reads what Prometheus has loaded (the telemetry module).

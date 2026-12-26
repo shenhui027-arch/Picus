@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"picus/internal/auth"
@@ -192,6 +193,159 @@ func TestParallelReadOnlyDelegateTasks(t *testing.T) {
 	}
 	if eventCount == 0 {
 		t.Fatal("expected events to be delivered")
+	}
+}
+
+func readOnlyDelegations() (turn, []Tool) {
+	tools := fourTools(map[string]*counter{})
+	for i := range tools {
+		tools[i].ReadOnly = true
+	}
+	sre := call(delegateToolName, `{"specialist":"sre","task":"核对服务错误率"}`)
+	network := call(delegateToolName, `{"specialist":"network","task":"检查交换机"}`)
+	sre.ID, network.ID = "sre", "network"
+	return use("", sre, network), tools
+}
+
+func TestDelegateTurnBudget(t *testing.T) {
+	for _, slots := range []int{1, 4} {
+		for _, limit := range []int{3, 4, 5, 6} {
+			t.Run(fmt.Sprintf("slots=%d/limit=%d", slots, limit), func(t *testing.T) {
+				e := NewMemory(nil)
+				e.SetToolConcurrency(slots)
+				delegate, tools := readOnlyDelegations()
+				started := map[string]chan struct{}{"sre": make(chan struct{}), "network": make(chan struct{})}
+				model := &routedModel{handle: func(role string, n int, req llm.Request) (llm.Response, error) {
+					if role == "coord" {
+						if n == 1 {
+							return delegate(req)
+						}
+						return say("已汇总服务和网络的排查结果。")(req)
+					}
+					if n > 1 {
+						return say(role + " 已完成")(req)
+					}
+					if slots > 1 && limit >= 4 {
+						// Neither first request may return until both are in flight.
+						close(started[role])
+						for _, ch := range started {
+							select {
+							case <-ch:
+							case <-time.After(2 * time.Second):
+								return llm.Response{}, fmt.Errorf("delegations did not overlap")
+							}
+						}
+					}
+					if role == "sre" {
+						return use("", call("query_promql", "{}"), call("query_logql", "{}"))(req)
+					}
+					return use("", call("query_devices", "{}"))(req)
+				}}
+				res := mustRun(t, e, t.Context(), Request{Model: model, Tools: tools, Limits: Limits{MaxTurns: limit}})
+				wantSRE := min(2, limit-2)
+				if slots > 1 && limit == 4 {
+					wantSRE = 1 // one evidence turn each, both return partial findings
+				}
+				if res.Status != StatusCompleted || res.Text != "已汇总服务和网络的排查结果。" ||
+					res.Steps != limit || len(model.requests) != limit || model.coord != 2 ||
+					model.sre != wantSRE || model.network != limit-2-wantSRE {
+					t.Fatalf("result %+v, coordinator=%d sre=%d network=%d", res, model.coord, model.sre, model.network)
+				}
+				last := model.requests[limit-1]
+				back := toolMessages(last)
+				if len(back) != 2 || back[0].ToolCallID != "sre" || back[1].ToolCallID != "network" ||
+					!last.Messages[len(last.Messages)-1].MidTurn {
+					t.Fatalf("closing request: %+v", last.Messages)
+				}
+				if model.sre == 1 && (!strings.Contains(back[0].Text, "query_promql data") || !strings.Contains(back[0].Text, "query_logql data")) ||
+					model.network == 1 && !strings.Contains(back[1].Text, "query_devices data") {
+					t.Fatalf("partial evidence lost: %+v", back)
+				}
+			})
+		}
+	}
+}
+
+func TestDelegateTurnBudgetCountsRetries(t *testing.T) {
+	e := NewMemory(nil)
+	waits := noWait(e)
+	delegate, tools := readOnlyDelegations()
+	model := &routedModel{handle: func(role string, n int, req llm.Request) (llm.Response, error) {
+		switch {
+		case role == "network":
+			return llm.Response{}, nil // empty, but its only turn has been spent
+		case n == 1:
+			return llm.Response{}, &llm.Error{Status: 503}
+		case role == "coord" && n == 2:
+			return delegate(req)
+		case role == "sre":
+			return say("已确认服务正常。")(req)
+		default:
+			return say("服务正常，网络状态待确认。")(req)
+		}
+	}}
+	res := mustRun(t, e, t.Context(), Request{Model: model, Tools: tools, Limits: Limits{MaxTurns: 6}})
+	if res.Status != StatusCompleted || res.Text != "服务正常，网络状态待确认。" || res.Steps != 6 ||
+		len(model.requests) != 6 || model.coord != 3 || model.sre != 2 || model.network != 1 || len(*waits) != 2 {
+		t.Fatalf("result %+v, coordinator=%d sre=%d network=%d waits=%v", res, model.coord, model.sre, model.network, *waits)
+	}
+}
+
+func TestDelegateTurnBudgetReturnsUnusedTurns(t *testing.T) {
+	delegate, tools := readOnlyDelegations()
+	var reads counter
+	query := tool("check", "viewer", &reads, "ok")
+	model := &routedModel{handle: func(role string, n int, req llm.Request) (llm.Response, error) {
+		if role != "coord" {
+			return say("无需继续查询。")(req)
+		}
+		switch n {
+		case 1:
+			return delegate(req)
+		case 2:
+			return use("", call("check", "{}"))(req)
+		default:
+			return say("已完成核对。")(req)
+		}
+	}}
+	res := mustRun(t, NewMemory(nil), t.Context(), Request{Model: model, Tools: append(tools, query), Limits: Limits{MaxTurns: 5}})
+	if res.Status != StatusCompleted || res.Steps != 5 || model.coord != 3 || reads.n() != 1 {
+		t.Fatalf("result %+v, coordinator=%d checks=%d", res, model.coord, reads.n())
+	}
+}
+
+func TestDelegateTurnBudgetInterrupted(t *testing.T) {
+	for _, stop := range []string{StopMaxDuration, StopUserCancelled} {
+		t.Run(stop, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := NewMemory(nil)
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				if stop == StopUserCancelled {
+					time.AfterFunc(time.Second, func() { cancel(ErrUserCancelled) })
+				}
+				e.wait = func(ctx context.Context, _ time.Duration) bool {
+					<-ctx.Done()
+					return false
+				}
+				delegate, tools := readOnlyDelegations()
+				model := &routedModel{handle: func(role string, n int, req llm.Request) (llm.Response, error) {
+					if role == "coord" && n == 1 {
+						return delegate(req)
+					}
+					return llm.Response{}, &llm.Error{Status: 503}
+				}}
+				res := mustRun(t, e, ctx, Request{Model: model, Tools: tools, Limits: Limits{MaxTurns: 6, MaxDuration: 2 * time.Second}})
+				if res.StopReason != stop || res.Steps != 3 || model.coord != 1 || model.sre != 1 || model.network != 1 {
+					t.Fatalf("result %+v, coordinator=%d sre=%d network=%d", res, model.coord, model.sre, model.network)
+				}
+				for _, s := range steps(t, e, res.RunID) {
+					if s.Status == StepRunning || s.Retries != 0 {
+						t.Fatalf("unfinished step or retry after stop: %+v", s)
+					}
+				}
+			})
+		})
 	}
 }
 

@@ -107,21 +107,13 @@ func (s *Service) AlertProposalMCPTools() []agent.Tool {
 				domain := ProposalDomainAlertRule
 				if strings.EqualFold(strings.TrimSpace(in.Kind), "anomaly") {
 					domain = ProposalDomainAnomalyRule
-					in.Kind = "anomaly"
-				} else {
-					in.Kind = "custom"
 				}
-				bt := s.Backtest(ctx, BacktestRequest{Kind: in.Kind, Window: in.Window, Rule: in.Rule})
-				if !bt.Valid {
-					return agent.ToolResult{}, &agent.UserError{Message: "规则校验未通过，无法创建提案：" + strings.Join(bt.Issues, "；")}
-				}
-				btJSON, _ := json.Marshal(bt)
 				p, err := s.ProposeConfig(ctx, ProposeConfigRequest{
 					Domain:     domain,
 					Title:      in.Title,
 					Summary:    in.Summary,
 					Payload:    in.Rule,
-					Backtest:   btJSON,
+					Window:     in.Window,
 					Source:     ProposalSourceMCP,
 					ProposedBy: user.Username,
 				})

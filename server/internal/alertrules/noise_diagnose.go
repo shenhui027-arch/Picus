@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/promql/parser"
@@ -18,6 +18,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/telemetry"
 	"picus/internal/textutil"
 )
 
@@ -25,6 +26,8 @@ import (
 type NoiseDiagnoseRequest struct {
 	Limit    int    `json:"limit"`
 	Language string `json:"language"`
+	UseAI    bool   `json:"use_ai"`
+	ModelID  int64  `json:"model_id"`
 }
 
 // NoiseRecommendation is one actionable tuning suggestion with a 1-click backtestable candidate patch.
@@ -54,12 +57,28 @@ type NoisyRuleDiagnosis struct {
 	Recommendations []NoiseRecommendation `json:"recommendations"`
 }
 
-// NoiseDiagnoseResponse is returned by POST /api/v1/alert-rules/noise-diagnose.
+// Pooling isolated firings across unrelated rules cannot establish whether any of them flaps.
+const minNoiseFirings = 3
+
+type NoiseCoverage struct {
+	Status         string     `json:"status"`
+	FirstFiring    *time.Time `json:"first_firing"`
+	LastFiring     *time.Time `json:"last_firing"`
+	Firings        int        `json:"firings"`
+	ObservedRules  int        `json:"observed_rules"`
+	AssessedRules  int        `json:"assessed_rules"`
+	MinimumFirings int        `json:"minimum_firings"`
+	Gaps           []string   `json:"gaps"`
+}
+
+// Total counts matches before the display limit. Summary is reserved for model output.
 type NoiseDiagnoseResponse struct {
 	Items       []NoisyRuleDiagnosis `json:"items"`
 	Total       int                  `json:"total"`
+	Coverage    NoiseCoverage        `json:"coverage"`
 	Summary     string               `json:"summary"`
 	LLMEnriched bool                 `json:"llm_enriched"`
+	LLMError    string               `json:"llm_error,omitempty"`
 }
 
 func (s *Service) noiseDiagnoseHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -77,194 +96,171 @@ func (s *Service) noiseDiagnoseHandler(w http.ResponseWriter, r *http.Request, _
 	httpapi.WriteJSON(w, http.StatusOK, res)
 }
 
-// DiagnoseNoise inspects active custom & anomaly rules together with PostgreSQL firing/investigation
-// statistics, ranks noisy/flapping rules, and produces deterministic + optional LLM-enriched recommendations.
+// DiagnoseNoise reads local history. Only an explicit request may send anonymous
+// statistics to the chat model shown to the operator.
 func (s *Service) DiagnoseNoise(ctx context.Context, req NoiseDiagnoseRequest) (NoiseDiagnoseResponse, error) {
-	limit := req.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 50 {
-		limit = 50
-	}
-
-	var items []NoisyRuleDiagnosis
-
-	if pack := anomaly.Active(); pack != nil && len(pack.Rules) > 0 && s.pool != nil {
-		alertNames := make(map[string]string, len(pack.Rules))
-		byKey := make(map[string]anomaly.Resolved, len(pack.Rules))
-		for _, r := range pack.Rules {
-			alertNames[r.Rule.Name] = anomaly.AlertName(r.Rule.Name)
-			byKey[r.Rule.Name] = r
-		}
-		statsMap, err := anomalyNoise(ctx, s.pool, alertNames)
-		if err != nil {
-			s.log.Warn("noise diagnose: read anomaly noise", "error", err)
-		} else {
-			for key, stats := range statsMap {
-				r := byKey[key]
-				if d, noisy := diagnoseAnomalyRule(r, stats); noisy {
-					items = append(items, d)
-				}
-			}
-		}
-	}
-
-	if s.pool != nil {
-		customByName := map[string]customRule{}
-		if cat := activeRules.Load(); cat != nil {
-			for _, cr := range cat.rules {
-				customByName[cr.Name] = cr
-			}
-		}
-		loadedByName := map[string]v1.AlertingRule{}
-		if s.rules != nil {
-			groups, err := s.rules.AlertRules(ctx)
-			if err != nil {
-				s.log.Warn("noise diagnose: read prometheus alert rules", "error", err)
-			} else {
-				for _, g := range groups {
-					if g.Name == anomaly.GroupName {
-						continue
-					}
-					for _, raw := range g.Rules {
-						if ar, ok := raw.(v1.AlertingRule); ok {
-							if _, exists := loadedByName[ar.Name]; !exists {
-								loadedByName[ar.Name] = ar
-							}
-						}
-					}
-				}
-			}
-		}
-		anomalyNames := map[string]bool{}
-		if pack := anomaly.Active(); pack != nil {
-			for _, r := range pack.Rules {
-				anomalyNames[anomaly.AlertName(r.Rule.Name)] = true
-			}
-		}
-		incidentNoise, err := readIncidentRuleNoise(ctx, s.pool)
-		if err != nil {
-			s.log.Warn("noise diagnose: read incident rule noise", "error", err)
-		} else {
-			for ruleName, stats := range incidentNoise {
-				if anomalyNames[ruleName] {
-					continue
-				}
-				cr, isCustom := customByName[ruleName]
-				ar, hasLoaded := loadedByName[ruleName]
-				if d, noisy := diagnoseStandardRule(ruleName, cr, isCustom, ar, hasLoaded, stats); noisy {
-					items = append(items, d)
-				}
-			}
-		}
-	}
-
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].NoiseScore != items[j].NoiseScore {
-			return items[i].NoiseScore > items[j].NoiseScore
-		}
-		if items[i].Firings30d != items[j].Firings30d {
-			return items[i].Firings30d > items[j].Firings30d
-		}
-		return items[i].RuleName < items[j].RuleName
-	})
-	if len(items) > limit {
-		items = items[:limit]
-	}
-	if items == nil {
-		items = []NoisyRuleDiagnosis{}
-	}
-
 	res := NoiseDiagnoseResponse{
-		Items: items,
-		Total: len(items),
+		Items:    []NoisyRuleDiagnosis{},
+		Coverage: NoiseCoverage{MinimumFirings: minNoiseFirings, Gaps: []string{}},
 	}
-	if len(items) == 0 {
-		res.Summary = "过去 30 天未发现明显抖动或高误报的告警规则，当前规则信噪比表现良好。"
+	if s.pool == nil {
+		res.Coverage.Status = "not_configured"
+		res.Coverage.Gaps = append(res.Coverage.Gaps, "history_unconfigured")
 		return res, nil
 	}
-	res.Summary = fmt.Sprintf("共识别 %d 条高频抖动或高误报规则，最高噪声分 %d（%s），已为每条规则生成可一键回测的调优候选补丁。",
-		len(items), items[0].NoiseScore, items[0].RuleName)
 
-	if s.models != nil {
-		if client, _, err := s.models.Default(ctx, llm.PurposeChat); err == nil {
-			if enrichedSummary, enrichedMap, err := enrichNoiseWithLLM(ctx, client, items, req.Language); err == nil {
-				if enrichedSummary != "" {
-					res.Summary = enrichedSummary
-				}
-				for i := range res.Items {
-					if diag, ok := enrichedMap[res.Items[i].RuleKey]; ok && diag != "" {
-						res.Items[i].Diagnosis = diag
-					}
-				}
-				res.LLMEnriched = true
+	history, err := readIncidentRuleNoise(ctx, s.pool, nil)
+	if err != nil {
+		s.log.Warn("noise diagnose: read incident history", "error", err)
+		res.Coverage.Gaps = append(res.Coverage.Gaps, "incidents")
+	}
+	anomalies := map[string]anomaly.Resolved{}
+	if pack := anomaly.Active(); pack != nil && len(pack.Rules) > 0 {
+		keys := make([]string, 0, len(pack.Rules))
+		for _, r := range pack.Rules {
+			keys = append(keys, r.Rule.Name)
+			anomalies[anomaly.AlertName(r.Rule.Name)] = r
+		}
+		shadow, err := readShadowNoise(ctx, s.pool, keys)
+		if err != nil {
+			s.log.Warn("noise diagnose: read shadow history", "error", err)
+			res.Coverage.Gaps = append(res.Coverage.Gaps, "shadow")
+		} else {
+			if history == nil {
+				history = make(map[string]noiseSample)
+			}
+			for key, sample := range shadow {
+				name := anomaly.AlertName(key)
+				history[name] = history[name].withShadow(sample)
 			}
 		}
+	}
+	if history == nil {
+		res.Coverage.Status = "unavailable"
+		return res, nil
+	}
+
+	loaded := map[string]v1.AlertingRule{}
+	if s.rules == nil {
+		res.Coverage.Gaps = append(res.Coverage.Gaps, "rules_unconfigured")
+	} else if groups, err := s.rules.AlertRules(ctx); err != nil {
+		gap := "rules"
+		if failure, ok := telemetry.FailureOf(err); ok && failure.Code == "telemetry.prometheus_not_configured" {
+			gap = "rules_unconfigured"
+		}
+		s.log.Warn("noise diagnose: read prometheus alert rules", "error", err)
+		res.Coverage.Gaps = append(res.Coverage.Gaps, gap)
+	} else {
+		for _, group := range groups {
+			if group.Name == anomaly.GroupName {
+				continue
+			}
+			for _, raw := range group.Rules {
+				if rule, ok := raw.(v1.AlertingRule); ok {
+					if _, exists := loaded[rule.Name]; !exists {
+						loaded[rule.Name] = rule
+					}
+				}
+			}
+		}
+	}
+
+	res.rankNoise(history, anomalies, loaded, req.Limit)
+	if req.UseAI && res.Coverage.Status == "noisy" {
+		s.explainNoise(ctx, req, &res)
 	}
 	return res, nil
 }
 
-func readIncidentRuleNoise(ctx context.Context, pool interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}) (map[string]AnomalyNoise, error) {
-	const sql = `WITH firings AS (
-		SELECT i.rule, g.starts_at, g.ends_at
-		FROM incidents i
-		JOIN incident_alert_generations g ON g.incident_id = i.id
-		WHERE i.rule <> ''
-		  AND (g.starts_at >= now() - interval '30 days' OR g.ends_at >= now() - interval '30 days')
-	), firing_counts AS (
-		SELECT rule,
-			count(*) FILTER (WHERE starts_at BETWEEN now() - interval '7 days' AND now()) AS firings_7d,
-			count(*) FILTER (WHERE starts_at BETWEEN now() - interval '30 days' AND now()) AS firings_30d,
-			count(*) FILTER (WHERE ends_at BETWEEN now() - interval '30 days' AND now()) AS ended,
-			COALESCE(sum(extract(epoch FROM ends_at - starts_at))
-				FILTER (WHERE ends_at BETWEEN now() - interval '30 days' AND now()), 0)::float8 AS seconds
-		FROM firings
-		GROUP BY rule
-	), latest_reports AS (
-		SELECT DISTINCT ON (r.incident_id) i.rule, r.status, r.no_fault
-		FROM incidents i
-		JOIN investigation_reports r ON r.incident_id = i.id
-		WHERE i.rule <> ''
-		  AND r.finished_at BETWEEN now() - interval '30 days' AND now()
-		  AND r.manual_review IS NULL
-		ORDER BY r.incident_id, r.finished_at DESC, r.id DESC
-	), investigations AS (
-		SELECT rule, count(*) AS investigated,
-			count(*) FILTER (WHERE no_fault <> '') AS no_fault,
-			count(*) FILTER (WHERE status = 'confirmed') AS confirmed
-		FROM latest_reports
-		GROUP BY rule
-	)
-	SELECT f.rule, f.firings_7d, f.firings_30d, f.ended, f.seconds,
-		COALESCE(i.investigated, 0), COALESCE(i.no_fault, 0), COALESCE(i.confirmed, 0)
-	FROM firing_counts f
-	LEFT JOIN investigations i USING (rule)
-	WHERE f.firings_30d > 0`
-
-	rows, err := pool.Query(ctx, sql)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]AnomalyNoise{}
-	var rule string
-	var n AnomalyNoise
-	var ended int
-	var seconds float64
-	if _, err := pgx.ForEachRow(rows, []any{&rule, &n.Firings7d, &n.Firings30d, &ended, &seconds, &n.Investigated30d, &n.NoFault30d, &n.Confirmed30d}, func() error {
-		n.AvgMinutes30d = nil
-		if ended > 0 {
-			mins := seconds / (60 * float64(ended))
-			n.AvgMinutes30d = &mins
+func (res *NoiseDiagnoseResponse) rankNoise(history map[string]noiseSample, anomalies map[string]anomaly.Resolved, loaded map[string]v1.AlertingRule, limit int) {
+	custom := map[string]customRule{}
+	if cat := activeRules.Load(); cat != nil {
+		for _, cr := range cat.rules {
+			custom[cr.Name] = cr
 		}
-		out[rule] = n
-		return nil
-	}); err != nil {
-		return nil, err
 	}
-	return out, nil
+	coverage := &res.Coverage
+	var bounds noiseSample
+	for name, sample := range history {
+		if sample.Firings30d == 0 {
+			continue
+		}
+		coverage.Firings += sample.Firings30d
+		coverage.ObservedRules++
+		bounds.includeBounds(sample)
+		if sample.Firings30d < coverage.MinimumFirings {
+			continue
+		}
+		coverage.AssessedRules++
+		var item NoisyRuleDiagnosis
+		var noisy bool
+		if rule, ok := anomalies[name]; ok {
+			item, noisy = diagnoseAnomalyRule(rule, sample.stats())
+		} else {
+			cr, isCustom := custom[name]
+			ar, hasLoaded := loaded[name]
+			item, noisy = diagnoseStandardRule(name, cr, isCustom, ar, hasLoaded, sample.stats())
+		}
+		if noisy {
+			res.Items = append(res.Items, item)
+		}
+	}
+	coverage.FirstFiring, coverage.LastFiring = bounds.first, bounds.last
+	res.Total = len(res.Items)
+	switch {
+	case len(coverage.Gaps) == 1 && coverage.Gaps[0] == "rules_unconfigured" && coverage.Firings == 0:
+		coverage.Status = "not_configured"
+	case len(coverage.Gaps) > 0:
+		coverage.Status = "partial"
+	case coverage.Firings == 0:
+		coverage.Status = "no_data"
+	case coverage.AssessedRules == 0:
+		coverage.Status = "insufficient"
+	case res.Total == 0:
+		coverage.Status = "quiet"
+	default:
+		coverage.Status = "noisy"
+	}
+	sort.Slice(res.Items, func(i, j int) bool {
+		a, b := res.Items[i], res.Items[j]
+		if a.NoiseScore != b.NoiseScore {
+			return a.NoiseScore > b.NoiseScore
+		}
+		if a.Firings30d != b.Firings30d {
+			return a.Firings30d > b.Firings30d
+		}
+		return a.RuleName < b.RuleName
+	})
+	if limit <= 0 {
+		limit = 20
+	}
+	res.Items = res.Items[:min(res.Total, limit, 50)]
+}
+
+func (s *Service) explainNoise(ctx context.Context, req NoiseDiagnoseRequest, res *NoiseDiagnoseResponse) {
+	if s.models == nil {
+		res.LLMError = "unavailable"
+		return
+	}
+	client, model, err := s.models.Default(ctx, llm.PurposeChat)
+	if err != nil {
+		res.LLMError = "unavailable"
+		return
+	}
+	if model.ID != req.ModelID {
+		res.LLMError = "model_changed"
+		return
+	}
+	summary, diagnoses, err := enrichNoiseWithLLM(ctx, client, res.Items, req.Language)
+	if err != nil || summary == "" {
+		res.LLMError = "failed"
+		return
+	}
+	res.Summary = summary
+	for i := range res.Items {
+		res.Items[i].Diagnosis = strings.TrimSpace(diagnoses[strconv.Itoa(i+1)])
+	}
+	res.LLMEnriched = true
 }
 
 func scoreNoise(stats AnomalyNoise) (score int, falseRatio float64, grade string) {
@@ -299,7 +295,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		return NoisyRuleDiagnosis{}, false
 	}
 
-	var reasons []string
 	var recs []NoiseRecommendation
 	baseDraft := map[string]any{
 		"name":            r.Rule.Name,
@@ -323,7 +318,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 	}
 
 	if stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
-		reasons = append(reasons, fmt.Sprintf("平均持续仅 %.1f 分钟（短时尖刺抖动）", *stats.AvgMinutes30d))
 		patch := cloneMap(baseDraft)
 		nextFor := max(time.Duration(r.Profile.Detect.For)*2, 5*time.Minute)
 		if nextFor > 30*time.Minute {
@@ -340,7 +334,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		})
 	}
 	if r.Rule.Volume == nil && (r.Rule.Category == anomaly.CategoryLatency || r.Rule.Category == anomaly.CategoryErrorRate) {
-		reasons = append(reasons, "缺少最小流量保护（低流量样本易误报）")
 		patch := cloneMap(baseDraft)
 		patch["volume"] = map[string]any{"expr": r.Rule.Signal.Expr, "min": 1.0}
 		raw, _ := json.Marshal(patch)
@@ -353,7 +346,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		})
 	}
 	if stats.Firings7d >= 4 || stats.Firings30d >= 10 {
-		reasons = append(reasons, fmt.Sprintf("近 7 天触发 %d 次 / 30 天 %d 次", stats.Firings7d, stats.Firings30d))
 		patch := cloneMap(baseDraft)
 		patch["ratio"] = r.Profile.Detect.Ratio * 1.25
 		if r.Profile.Detect.AbsoluteMin != nil {
@@ -369,7 +361,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		})
 	}
 	if !r.Shadow && stats.Investigated30d > 0 && falseRatio >= 0.4 {
-		reasons = append(reasons, fmt.Sprintf("AI 调查确认无故障占比 %.0f%%（%d/%d）", falseRatio*100, stats.NoFault30d, stats.Investigated30d))
 		patch := cloneMap(baseDraft)
 		patch["mode"] = anomaly.ModeShadow
 		raw, _ := json.Marshal(patch)
@@ -407,7 +398,6 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		Investigated30d: stats.Investigated30d,
 		NoFault30d:      stats.NoFault30d,
 		FalseAlarmRatio: falseRatio,
-		Diagnosis:       strings.Join(reasons, "；"),
 		Recommendations: recs,
 	}, true
 }
@@ -442,10 +432,8 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 		}
 	}
 
-	var reasons []string
 	var recs []NoiseRecommendation
 	if stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
-		reasons = append(reasons, fmt.Sprintf("平均持续仅 %.1f 分钟（频繁抖动）", *stats.AvgMinutes30d))
 		raw, _ := json.Marshal(map[string]any{
 			"name":     ruleName,
 			"expr":     expr,
@@ -461,12 +449,6 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 		})
 	}
 	if stats.Firings7d >= 4 || (stats.Investigated30d > 0 && falseRatio >= 0.4) {
-		if stats.Firings7d >= 4 {
-			reasons = append(reasons, fmt.Sprintf("近 7 天触发 %d 次", stats.Firings7d))
-		}
-		if stats.Investigated30d > 0 && falseRatio >= 0.4 {
-			reasons = append(reasons, fmt.Sprintf("无故障误报占比 %.0f%%", falseRatio*100))
-		}
 		if raw, ok := buildSwitchToAnomalyPatch(ruleName, severity, expr); ok {
 			recs = append(recs, NoiseRecommendation{
 				Action:         "switch_to_anomaly",
@@ -492,9 +474,6 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 			CandidatePatch: raw,
 		})
 	}
-	if len(reasons) == 0 {
-		reasons = append(reasons, fmt.Sprintf("近 30 天触发 %d 次", stats.Firings30d))
-	}
 
 	return NoisyRuleDiagnosis{
 		RuleKey:         key,
@@ -509,7 +488,6 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 		Investigated30d: stats.Investigated30d,
 		NoFault30d:      stats.NoFault30d,
 		FalseAlarmRatio: falseRatio,
-		Diagnosis:       strings.Join(reasons, "；"),
 		Recommendations: recs,
 	}, true
 }
@@ -524,19 +502,18 @@ func buildSwitchToAnomalyPatch(ruleName, severity, rawExpr string) (json.RawMess
 	}
 	category, unit, form, by, absMin := inferAnomalyShape(ruleName, signalExpr)
 	patch := map[string]any{
-		"name":            sanitizeAnomalyRuleName(ruleName),
-		"title":           textutil.ClipRunes(ruleName+" 动态基线", 64),
-		"category":        category,
-		"form":            form,
-		"signal":          signalExpr,
-		"by":              by,
-		"unit":            unit,
-		"mode":            anomaly.ModeShadow,
-		"severity":        severity,
-		"for":             "5m",
-		"ratio":           1.5,
-		"absolute_min":    absMin,
-		"baseline_window": "1d",
+		"name":         sanitizeAnomalyRuleName(ruleName),
+		"title":        textutil.ClipRunes(ruleName+" 动态基线", 64),
+		"category":     category,
+		"form":         form,
+		"signal":       signalExpr,
+		"by":           by,
+		"unit":         unit,
+		"mode":         anomaly.ModeShadow,
+		"severity":     severity,
+		"for":          "5m",
+		"ratio":        1.5,
+		"absolute_min": absMin,
 	}
 	raw, err := json.Marshal(patch)
 	if err != nil {
@@ -680,11 +657,30 @@ func cloneMap(in map[string]any) map[string]any {
 func enrichNoiseWithLLM(ctx context.Context, client llm.Client, items []NoisyRuleDiagnosis, lang string) (string, map[string]string, error) {
 	cCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	brief, _ := json.Marshal(items)
-	sys := `你是 SRE 告警降噪专家。根据输入的告警噪声统计 JSON，输出简洁的整体总结与每条规则的一句话诊断优化建议。
-只输出严格 JSON：{"summary": "...", "diagnoses": {"<rule_key>": "..."}}。`
-	if strings.HasPrefix(strings.ToLower(lang), "en") {
+	// Explicit numeric allowlist. The index is scoped to this single request.
+	statistics := make([]map[string]any, len(items))
+	for i, item := range items {
+		statistics[i] = map[string]any{
+			"index":            i + 1,
+			"noise_score":      item.NoiseScore,
+			"firings_7d":       item.Firings7d,
+			"firings_30d":      item.Firings30d,
+			"avg_minutes_30d":  item.AvgMinutes30d,
+			"investigated_30d": item.Investigated30d,
+			"no_fault_30d":     item.NoFault30d,
+		}
+	}
+	brief, err := json.Marshal(statistics)
+	if err != nil {
+		return "", nil, err
+	}
+	sys := `你是 SRE 告警降噪专家。根据匿名告警统计，输出简洁的整体总结与每条规则的一句话建议。用输入的 index 对应各条建议，不推测规则名称，不把无故障判断等同于已确认的误报。
+只输出严格 JSON：{"summary": "...", "diagnoses": {"1": "...", "2": "..."}}。`
+	switch {
+	case strings.HasPrefix(strings.ToLower(lang), "en"):
 		sys += " Respond in concise English."
+	case strings.EqualFold(lang, "zh-TW"):
+		sys += " 請使用繁體中文。"
 	}
 	resp, err := client.Chat(cCtx, llm.Request{
 		System:    sys,

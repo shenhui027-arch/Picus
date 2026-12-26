@@ -25,6 +25,7 @@ import (
 	"picus/internal/anomaly"
 	"picus/internal/auth"
 	"picus/internal/catalog"
+	"picus/internal/catalogedit"
 	"picus/internal/config"
 	"picus/internal/incidents"
 	"picus/internal/llm"
@@ -77,15 +78,19 @@ type fakeCatalogEditor struct {
 	err error
 }
 
-func (f *fakeCatalogEditor) ApplyEntry(_ context.Context, dir, key string, value json.RawMessage, actor, note string) error {
+func (f *fakeCatalogEditor) ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error) {
+	return catalogedit.New(testPool, "", slog.Default()).ConfirmEntry(ctx, executionID, dir, key, version, actor)
+}
+
+func (f *fakeCatalogEditor) ApplyEntry(_ context.Context, dir, key string, value json.RawMessage, baseVersion int, executionID, actor, note string, dependency *catalogedit.EntryDependency) (int, error) {
 	if f.err != nil {
-		return f.err
+		return 0, f.err
 	}
 	f.applied = append(f.applied, struct {
 		dir, key, actor, note string
 		value                 json.RawMessage
 	}{dir, key, actor, note, value})
-	return nil
+	return baseVersion + 1, nil
 }
 
 func newTestAlertService(t *testing.T, promURL string) *Service {
@@ -512,12 +517,18 @@ func TestNoiseDiagnoseDeterministicAndLLM(t *testing.T) {
 	}
 
 	svc := newTestAlertService(t, "")
-	// Deterministic mode (no LLM configured)
+	client := &fakeLLMClient{
+		responses: []string{`{"summary":"Review short spikes first.","diagnoses":{"1":"Check the firing delay."}}`},
+	}
+	svc.UseModels(fakeModels{client: client})
+	// Opening the drawer and reopening it are local even with a default model configured.
 	res, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.LLMEnriched || len(res.Items) == 0 {
+	if res.LLMEnriched || len(res.Items) == 0 || res.Summary != "" || res.Coverage.Status != "noisy" ||
+		res.Coverage.Firings < 6 || res.Coverage.FirstFiring == nil || res.Coverage.LastFiring == nil ||
+		!res.Coverage.FirstFiring.Before(*res.Coverage.LastFiring) {
 		t.Fatalf("expected deterministic noise items, got %+v", res)
 	}
 	found := false
@@ -533,16 +544,38 @@ func TestNoiseDiagnoseDeterministicAndLLM(t *testing.T) {
 		t.Fatalf("expected FlappyCacheMiss in noise diagnosis: %+v", res.Items)
 	}
 
-	// With mock LLM enrichment
-	svc.UseModels(fakeModels{client: &fakeLLMClient{
-		responses: []string{`{"summary":"LLM 降噪总结：建议优先治理 FlappyCacheMiss","diagnoses":{"builtin:FlappyCacheMiss":"短时毛刺频繁，建议延长 for 或切换动态基线"}}`},
-	}})
-	resLLM, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{Limit: 10})
+	if _, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{Limit: 10, ModelID: 1, Language: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{UseAI: true, ModelID: 2})
+	if err != nil || changed.LLMError != "model_changed" || client.calls.Load() != 0 {
+		t.Fatalf("unexpected model access before consent to current model: %+v, err=%v, calls=%d", changed, err, client.calls.Load())
+	}
+	resLLM, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{Limit: 10, UseAI: true, ModelID: 1, Language: "en"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resLLM.LLMEnriched || !strings.Contains(resLLM.Summary, "LLM 降噪总结") {
+	if client.calls.Load() != 1 || !resLLM.LLMEnriched || resLLM.Summary != "Review short spikes first." ||
+		len(resLLM.Items) == 0 || resLLM.Items[0].Diagnosis != "Check the firing delay." {
 		t.Fatalf("expected LLM enriched noise diagnosis, got %+v", resLLM)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(client.requests[0].Messages[0].Text), &rows); err != nil || len(rows) != len(resLLM.Items) {
+		t.Fatalf("invalid model payload: %v", err)
+	}
+	for i, row := range rows {
+		if len(row) != 7 || row["index"] != float64(i+1) {
+			t.Fatalf("unexpected anonymous row: %v", row)
+		}
+		for _, field := range []string{"noise_score", "firings_7d", "firings_30d", "avg_minutes_30d", "investigated_30d", "no_fault_30d"} {
+			value, ok := row[field]
+			if _, number := value.(float64); !ok || (!number && !(field == "avg_minutes_30d" && value == nil)) {
+				t.Fatalf("expected numeric %q in %v", field, row)
+			}
+		}
+	}
+	if _, err := svc.DiagnoseNoise(ctx, NoiseDiagnoseRequest{Limit: 10}); err != nil || client.calls.Load() != 1 {
+		t.Fatalf("local refresh repeated model call: err=%v calls=%d", err, client.calls.Load())
 	}
 }
 
@@ -669,7 +702,7 @@ func TestAnomalyRuleProposalNormalizationStrictCatalogDecode(t *testing.T) {
 			dir, gotKey, normalized, err := catalogTargetForProposal(ConfigProposal{
 				Domain:   ProposalDomainAnomalyRule,
 				EntryKey: key,
-				Payload:  json.RawMessage(tc.payload),
+				Payload:  valRes.normalized,
 			})
 			if err != nil {
 				t.Fatalf("catalogTargetForProposal failed: %v", err)
@@ -729,7 +762,7 @@ func TestAlertRuleProposalNormalizationStripsAnnotationsAndGroup(t *testing.T) {
 	dir, gotKey, normalized, err := catalogTargetForProposal(ConfigProposal{
 		Domain:   ProposalDomainAlertRule,
 		EntryKey: key,
-		Payload:  raw,
+		Payload:  valRes.normalized,
 	})
 	if err != nil {
 		t.Fatalf("catalogTargetForProposal failed: %v", err)

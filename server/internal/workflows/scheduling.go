@@ -165,9 +165,17 @@ type settleSnapshot struct {
 
 var errSettleReload = errors.New("reload workflow wait snapshot")
 
-// settleWaiting looks at every parked run. External approval and delivery states are loaded
-// before each transaction so no second pool connection is acquired while holding FOR UPDATE locks.
+// Active drivers check their own waits so settlement cannot race a decision to park.
+// External approval and delivery states are always loaded before taking row locks.
 func (m *Module) settleWaiting(ctx context.Context) error {
+	m.mu.Lock()
+	for _, driver := range m.drivers {
+		select {
+		case driver.tick <- struct{}{}:
+		default:
+		}
+	}
+	m.mu.Unlock()
 	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
@@ -178,7 +186,7 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 	}
 	var problems []error
 	for _, id := range ids {
-		if err := m.settleRun(ctx, id); err != nil {
+		if err := m.settleRun(ctx, id, false); err != nil {
 			m.log.Error("settle workflow run", "run", id, "error", err)
 			problems = append(problems, fmt.Errorf("settle workflow run %d: %w", id, err))
 		}
@@ -219,7 +227,12 @@ func (m *Module) preloadSettle(ctx context.Context, runID int64) (settleSnapshot
 	return snap, nil
 }
 
-func (m *Module) settleRun(ctx context.Context, id int64) error {
+func (m *Module) settleRun(ctx context.Context, id int64, driving bool) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("workflow wait check panicked (%T)", v)
+		}
+	}()
 	for attempt := range 2 {
 		snap, err := m.preloadSettle(ctx, id)
 		if err != nil {
@@ -234,7 +247,7 @@ func (m *Module) settleRun(ctx context.Context, id int64) error {
 			if err != nil {
 				return fmt.Errorf("lock waiting workflow run: %w", err)
 			}
-			if status != RunWaiting && status != RunQueued {
+			if (driving && status != RunRunning) || (!driving && status != RunWaiting && status != RunQueued) {
 				return nil
 			}
 			steps, err := runSteps(ctx, tx, id)
@@ -252,7 +265,8 @@ func (m *Module) settleRun(ctx context.Context, id int64) error {
 				}
 				changed = changed || settled
 			}
-			if !changed {
+			// The driver receives a completion and rechecks the graph itself.
+			if driving || !changed {
 				return nil
 			}
 			after, err := runSteps(ctx, tx, id)
@@ -474,7 +488,7 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 	m.mu.Unlock()
 	var problems []error
 	for _, id := range ids {
-		if err := m.interruptRun(ctx, m.pool, id); err != nil {
+		if err := m.interruptRun(ctx, m.pool, id, true); err != nil {
 			problems = append(problems, fmt.Errorf("interrupt workflow run %d: %w", id, err))
 		}
 	}
@@ -485,10 +499,11 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 // waiting_approval become unknown when their type is notify or propose and failed otherwise, both
 // with reason interrupted; pending steps are skipped with reason run_ended; the run gets status
 // interrupted, reason interrupted, finished_at now. Pending requests filed by the run are
-// withdrawn in that transaction. It does nothing to a run that is not "running".
+// withdrawn in that transaction. The orphan sweep must recheck ownership after locking.
+// A driver interrupting its own run is still registered until this transaction ends.
 func (m *Module) interruptRun(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
-}, runID int64) error {
+}, runID int64, orphanOnly bool) error {
 	m.proposalMu.Lock()
 	defer m.proposalMu.Unlock()
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -500,7 +515,7 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		if err != nil {
 			return fmt.Errorf("lock interrupted workflow run: %w", err)
 		}
-		if status != RunRunning || m.hasDriver(runID) {
+		if status != RunRunning || (orphanOnly && m.hasDriver(runID)) {
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET

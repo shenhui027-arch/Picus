@@ -16,6 +16,7 @@ import (
 
 type catalogApplier interface {
 	Apply(ctx context.Context, dir string, edits []catalogedit.Edit, actor, note string) ([]catalogedit.Applied, error)
+	ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error)
 }
 
 // catalogEditorAdapter adapts *catalogedit.Service to alertrules.CatalogEditor so approved
@@ -27,15 +28,27 @@ type catalogEditorAdapter struct {
 
 var _ alertrules.CatalogEditor = catalogEditorAdapter{}
 
-func (a catalogEditorAdapter) ApplyEntry(ctx context.Context, dir, key string, value json.RawMessage, actor, note string) error {
+func (a catalogEditorAdapter) ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error) {
 	if a.svc == nil {
-		return errors.New("catalog service is not configured")
+		return false, errors.New("catalog service is not configured")
 	}
-	if len(bytes.TrimSpace(value)) == 0 {
-		return errors.New("catalog entry value is empty")
+	return a.svc.ConfirmEntry(ctx, executionID, dir, key, version, actor)
+}
+
+func (a catalogEditorAdapter) ApplyEntry(ctx context.Context, dir, key string, value json.RawMessage, baseVersion int, executionID, actor, note string, dependency *catalogedit.EntryDependency) (int, error) {
+	if a.svc == nil {
+		return 0, errors.New("catalog service is not configured")
 	}
-	_, err := a.svc.Apply(ctx, dir, []catalogedit.Edit{{Key: key, Value: value}}, actor, note)
-	return err
+	if len(bytes.TrimSpace(value)) == 0 || executionID == "" {
+		return 0, errors.New("catalog proposal requires a value and execution ID")
+	}
+	applied, err := a.svc.Apply(ctx, dir, []catalogedit.Edit{{
+		Key: key, Value: value, BaseVersion: &baseVersion, ProposalExecutionID: executionID, Dependency: dependency,
+	}}, actor, note)
+	if err != nil {
+		return 0, err
+	}
+	return applied[0].Version, nil
 }
 
 // wireDSLCopilotAndAlerts instantiates the read-only DSL Copilot HTTP/MCP module, connects LLM
@@ -55,7 +68,9 @@ func (p *platform) wireDSLCopilotAndAlerts(llmService *llm.Service, mcpModule *m
 		if p.catalog != nil {
 			p.alertRules.UseCatalog(catalogEditorAdapter{svc: p.catalog})
 		}
-		// silences.Module does not export a SilenceCreator; alertRules uses its Alertmanager fallback cleanly.
+		if p.amClient != nil {
+			p.alertRules.UseSilences(p.amClient)
+		}
 	}
 
 	var extraReadTools []agent.Tool

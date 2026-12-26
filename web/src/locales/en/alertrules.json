@@ -422,29 +422,67 @@
     "seconds": "{{value}}s"
   },
   "noiseDiagnose": {
-    "open": "AI noise triage",
-    "title": "AI alert noise triage",
-    "subtitle": "Ranks flapping and noisy rules over the last 7/30 days with one-click backtestable tuning patches.",
-    "run": "Re-run diagnosis",
-    "running": "Diagnosing alert noise…",
-    "llmEnriched": "LLM-enriched",
-    "deterministic": "Deterministic",
-    "emptyTitle": "No noisy or flapping rules detected",
+    "open": "Noise triage",
+    "title": "Alert noise triage",
+    "run": "Refresh statistics",
+    "running": "Calculating alert statistics…",
+    "deterministic": "Last 30 days · Local statistics",
+    "llmEnriched": "AI interpretation · Review required",
+    "status": {
+      "not_configured": "Connect a data source to assess alert noise",
+      "unavailable": "Alert history is unavailable. Try again later.",
+      "partial": "Some data is missing. Only available records are shown.",
+      "no_data": "No alert firings in the last 30 days",
+      "insufficient": "Too few samples. Each rule needs at least {{minimum}} firings.",
+      "quiet": "No clear signs of noise in the assessed rules",
+      "noisy": "Rules with possible alert noise"
+    },
+    "counts": "Firings {{firings}} · Rules observed {{observed}} · Assessed {{assessed}} · Flagged {{matched}}",
+    "range": "First firing {{first}} · Last firing {{last}}",
+    "singleFiring": "Fired at {{time}}",
+    "threshold": "Only rules with at least {{minimum}} firings are assessed.",
+    "limited": "Showing the top {{count}} by noise score.",
+    "gaps": {
+      "history_unconfigured": "The history database is not connected.",
+      "incidents": "Could not read incident alerts and investigations.",
+      "shadow": "Could not read shadow rule firings.",
+      "rules_unconfigured": "The Prometheus data source is not configured.",
+      "rules": "Could not read rules from Prometheus."
+    },
+    "loadingModel": "Loading the default chat model…",
+    "modelUnknown": "Cannot load model settings. Local statistics are still available.",
+    "modelMissing": "No default chat model is available.",
+    "model": "Default chat model · {{provider}} / {{name}}",
+    "disclosure": "AI receives only a temporary index, noise score, 7- and 30-day firing counts, average duration, investigation count and no-fault count for each candidate. Rule names, expressions and patches stay local.",
+    "explain": "Interpret with AI",
+    "explaining": "Interpreting…",
+    "aiError": {
+      "unavailable": "The default model is unavailable. Check the settings and try again.",
+      "model_changed": "The default model changed. No data was sent. Check the model and try again.",
+      "failed": "AI interpretation failed. Local statistics are still available."
+    },
     "score": "Noise score {{score}}",
     "firings7d": "7d firings",
     "firings30d": "30d firings",
     "avgMinutes": "Avg duration",
-    "falseAlarm": "False alarm ratio",
-    "recommendations": "Tuning recommendations",
+    "falseAlarm": "No-fault ratio",
+    "recommendations": "Tuning suggestions",
     "backtestAction": "Backtest suggestion",
-    "proposeAction": "Submit tuning proposal",
+    "proposeAction": "Submit proposal",
     "proposedToast": "Submitted tuning proposal #{{id}} for \"{{name}}\"",
     "action": {
-      "increase_for": "Increase for",
-      "switch_to_anomaly": "Switch to anomaly",
-      "add_volume_guard": "Volume guard",
-      "raise_floor": "Raise floor",
-      "shadow_mode": "Shadow mode"
+      "increase_for": "Review the firing delay",
+      "switch_to_anomaly": "Use a dynamic baseline",
+      "add_volume_guard": "Set a volume guard",
+      "raise_floor": "Raise the threshold",
+      "shadow_mode": "Observe in shadow mode"
+    },
+    "suggestion": {
+      "increase_for": "Backtest a {{duration}} delay to see whether it filters out short spikes.",
+      "switch_to_anomaly": "Check how a dynamic baseline handles recurring fluctuations in shadow mode.",
+      "add_volume_guard": "Set a minimum traffic volume to reduce false alarms during quiet periods.",
+      "raise_floor": "Backtest a baseline multiplier of {{ratio}} to see how often the rule fires.",
+      "shadow_mode": "Observe the rule in shadow mode to avoid paging the on-call team."
     }
   },
   "proposals": {

@@ -256,7 +256,8 @@ func (r *run) steer(l *loop) *outcome {
 		framed = append(framed, msgSystemSteer+"\n"+now+"\n"+text)
 		steps = append(steps, Step{Kind: StepSteer, Name: SteerSystemName, Text: text, Status: StepOK, Summary: firstLine(text)})
 		if n := r.limits.MaxTurnsPerSteer; n > 0 && !r.closing && r.closingTurn == 0 {
-			r.steerDeadline = r.turns + min(n, math.MaxInt-r.turns)
+			turns := r.turnCount()
+			r.steerDeadline = turns + min(n, math.MaxInt-turns)
 			if r.limits.MaxTurns > 0 {
 				r.steerDeadline = min(r.steerDeadline, r.limits.MaxTurns)
 			}

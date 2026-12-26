@@ -29,6 +29,10 @@ type stubCatalogApplier struct {
 	err   error
 }
 
+func (s *stubCatalogApplier) ConfirmEntry(context.Context, string, string, string, int, string) (bool, error) {
+	return true, nil
+}
+
 func (s *stubCatalogApplier) Apply(_ context.Context, dir string, edits []catalogedit.Edit, actor, note string) ([]catalogedit.Applied, error) {
 	s.dir = dir
 	s.edits = edits
@@ -41,31 +45,32 @@ func (s *stubCatalogApplier) Apply(_ context.Context, dir string, edits []catalo
 }
 
 func TestCatalogEditorAdapterApplyEntry(t *testing.T) {
-	if err := (catalogEditorAdapter{}).ApplyEntry(t.Context(), "alert-rules", "High5xx", json.RawMessage(`{"name":"High5xx"}`), "admin", "note"); err == nil {
+	if _, err := (catalogEditorAdapter{}).ApplyEntry(t.Context(), "alert-rules", "High5xx", json.RawMessage(`{"name":"High5xx"}`), 0, "exec", "admin", "note", nil); err == nil {
 		t.Fatal("expected error when catalog service is nil")
 	}
 
 	stub := &stubCatalogApplier{}
 	adapter := catalogEditorAdapter{svc: stub}
-	if err := adapter.ApplyEntry(t.Context(), "alert-rules", "High5xx", json.RawMessage("   "), "admin", "note"); err == nil {
+	if _, err := adapter.ApplyEntry(t.Context(), "alert-rules", "High5xx", json.RawMessage("   "), 0, "exec", "admin", "note", nil); err == nil {
 		t.Fatal("expected error when value is empty")
 	}
 
 	raw := json.RawMessage(`{"name":"High5xx","expr":"up == 0","severity":"error"}`)
-	if err := adapter.ApplyEntry(t.Context(), "alert-rules", "High5xx", raw, "op1", "审批通过"); err != nil {
+	if _, err := adapter.ApplyEntry(t.Context(), "alert-rules", "High5xx", raw, 0, "exec", "op1", "审批通过", nil); err != nil {
 		t.Fatalf("ApplyEntry failed: %v", err)
 	}
 	if stub.dir != "alert-rules" || stub.actor != "op1" || stub.note != "审批通过" || len(stub.edits) != 1 {
 		t.Fatalf("unexpected Apply call: %+v", stub)
 	}
 	gotRaw, ok := stub.edits[0].Value.(json.RawMessage)
-	if stub.edits[0].Key != "High5xx" || !ok || string(gotRaw) != string(raw) {
+	if stub.edits[0].Key != "High5xx" || !ok || string(gotRaw) != string(raw) ||
+		stub.edits[0].BaseVersion == nil || *stub.edits[0].BaseVersion != 0 || stub.edits[0].ProposalExecutionID != "exec" {
 		t.Fatalf("unexpected edit payload: %+v", stub.edits[0])
 	}
 
 	wantErr := errors.New("publish failed")
 	stub.err = wantErr
-	if err := adapter.ApplyEntry(t.Context(), "redaction", "tok", json.RawMessage(`{"name":"tok","pattern":"tok_[0-9]+"}`), "admin", "note"); !errors.Is(err, wantErr) {
+	if _, err := adapter.ApplyEntry(t.Context(), "redaction", "tok", json.RawMessage(`{"name":"tok","pattern":"tok_[0-9]+"}`), 1, "exec", "admin", "note", nil); !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
 	}
 }

@@ -25,20 +25,21 @@ type VersionInfo struct {
 }
 
 type versionRow struct {
-	ID         int64     `json:"id"`
-	Category   string    `json:"category"`
-	Key        string    `json:"entry_key"`
-	Version    int       `json:"version"`
-	Op         string    `json:"op"`
-	Source     string    `json:"source"`
-	Layer      string    `json:"layer"`
-	File       string    `json:"file"`
-	Before     *string   `json:"before_yaml"`
-	After      *string   `json:"after_yaml"`
-	Actor      *string   `json:"actor"`
-	Note       string    `json:"note"`
-	RollbackOf *int64    `json:"rollback_of"`
-	CreatedAt  time.Time `json:"created_at"`
+	ProposalExecutionID string    `json:"-"`
+	ID                  int64     `json:"id"`
+	Category            string    `json:"category"`
+	Key                 string    `json:"entry_key"`
+	Version             int       `json:"version"`
+	Op                  string    `json:"op"`
+	Source              string    `json:"source"`
+	Layer               string    `json:"layer"`
+	File                string    `json:"file"`
+	Before              *string   `json:"before_yaml"`
+	After               *string   `json:"after_yaml"`
+	Actor               *string   `json:"actor"`
+	Note                string    `json:"note"`
+	RollbackOf          *int64    `json:"rollback_of"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 const versionCols = "id, category, entry_key, version, op, source, layer, file, before_yaml, after_yaml, actor, note, rollback_of, created_at"
@@ -53,7 +54,9 @@ func getVersion(ctx context.Context, db dbReader, id int64) (versionRow, error) 
 	return scanVersion(db.QueryRow(ctx, "SELECT "+versionCols+" FROM catalog_versions WHERE id=$1", id))
 }
 
-func entryVersion(ctx context.Context, db dbReader, dir, key string) (VersionInfo, error) {
+// EntryVersion is the last recorded version, or zero without a history row.
+// prepareEdits also checks unrecorded site changes before a proposal can write.
+func EntryVersion(ctx context.Context, db dbReader, dir, key string) (VersionInfo, error) {
 	var v VersionInfo
 	err := db.QueryRow(ctx, `SELECT version, created_at, actor FROM catalog_versions
 		WHERE category=$1 AND entry_key=$2 ORDER BY version DESC LIMIT 1`, dir, key).Scan(&v.Version, &v.UpdatedAt, &v.UpdatedBy)
@@ -61,6 +64,15 @@ func entryVersion(ctx context.Context, db dbReader, dir, key string) (VersionInf
 		err = nil
 	}
 	return v, err
+}
+
+// proposalRecorded verifies both the execution ID and its intended destination.
+func proposalRecorded(ctx context.Context, db dbReader, executionID, dir, key string, version int, actor string) (bool, error) {
+	var found bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM catalog_versions
+		WHERE proposal_execution_id = $1::uuid AND category = $2 AND entry_key = $3 AND version = $4 AND actor = $5)`,
+		executionID, dir, key, version, actor).Scan(&found)
+	return found, err
 }
 
 // LatestVersions reads the latest version metadata for each key in a category.
@@ -86,9 +98,9 @@ func LatestVersions(ctx context.Context, db dbReader, dir string) (map[string]Ve
 func recordVersion(ctx context.Context, tx pgx.Tx, v versionRow) error {
 	v = redactedVersion(v)
 	_, err := tx.Exec(ctx, `INSERT INTO catalog_versions
-		(category, entry_key, version, op, source, layer, file, before_yaml, after_yaml, actor, note, rollback_of)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		v.Category, v.Key, v.Version, v.Op, v.Source, v.Layer, v.File, v.Before, v.After, v.Actor, v.Note, v.RollbackOf)
+		(category, entry_key, version, op, source, layer, file, before_yaml, after_yaml, actor, note, rollback_of, proposal_execution_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULLIF($13, '')::uuid)`,
+		v.Category, v.Key, v.Version, v.Op, v.Source, v.Layer, v.File, v.Before, v.After, v.Actor, v.Note, v.RollbackOf, v.ProposalExecutionID)
 	return err
 }
 
@@ -192,4 +204,28 @@ func (s *Service) begin(ctx context.Context, dir string) (pgx.Tx, error) {
 		return nil, err
 	}
 	return tx, nil
+}
+
+// Staging, publication, commit and compensation share the same catalog lock.
+// A publisher can query the pool itself, even with MaxConns=1. Detach the
+// session so it occupies no pool slot and never returns holding a session lock.
+func (s *Service) writerSession(ctx context.Context, dirs []string) (*pgx.Conn, error) {
+	pooled, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn := pooled.Hijack()
+	for _, key := range dirs {
+		if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended('catalog:'||$1, 0))", key); err != nil {
+			closeWriter(conn)
+			return nil, err
+		}
+	}
+	return conn, nil
+}
+
+func closeWriter(conn *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = conn.Close(ctx)
 }

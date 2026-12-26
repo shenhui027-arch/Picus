@@ -190,7 +190,7 @@ func (s *Service) entry(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		s.answer(w, r, nil, refusal(http.StatusNotFound, "entry_not_found", "目录条目不存在", nil))
 		return
 	}
-	version, err := entryVersion(r.Context(), s.pool, d.Dir, key)
+	version, err := EntryVersion(r.Context(), s.pool, d.Dir, key)
 	if err != nil {
 		s.answer(w, r, nil, err)
 		return

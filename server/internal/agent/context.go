@@ -256,7 +256,7 @@ func (r *run) fixedPrefixGuard(l *loop, parts *ContextParts) (outcome, bool) {
 		r.emit(Event{Type: EventNotice, Message: "请求接近模型的上下文窗口上限，已进入结案轮。"})
 	}
 	const closingPrompt = "closing_prompt"
-	if r.turns > 0 && est >= window {
+	if r.turnCount() > 0 && est >= window {
 		if r.draft != nil && !r.draftGrace {
 			r.draftGrace = true
 		} else {

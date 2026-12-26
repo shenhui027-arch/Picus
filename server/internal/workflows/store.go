@@ -134,11 +134,18 @@ func getRun(ctx context.Context, db querier, workflowID, runID int64) (Run, erro
 	return r, nil
 }
 
-// runSteps returns the steps of a run in definition order (seq).
-func runSteps(ctx context.Context, db querier, runID int64) ([]RunStep, error) {
-	rows, err := db.Query(ctx, `SELECT step_id, type, name, status, input, output, output_cut,
+// runSteps returns the steps in definition order. A driver can refresh just the
+// completed rows without refetching all of the earlier inputs and outputs.
+func runSteps(ctx context.Context, db querier, runID int64, ids ...string) ([]RunStep, error) {
+	query := `SELECT step_id, type, name, status, input, output, output_cut,
 		reason_code, reason_params, attempt, duration_ms, started_at, finished_at, wait, deadline_at
-		FROM workflow_run_steps WHERE run_id = $1 ORDER BY seq`, runID)
+		FROM workflow_run_steps WHERE run_id = $1`
+	args := []any{runID}
+	if len(ids) > 0 {
+		query += ` AND step_id = ANY($2::text[])`
+		args = append(args, ids)
+	}
+	rows, err := db.Query(ctx, query+` ORDER BY seq`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow run steps: %w", err)
 	}

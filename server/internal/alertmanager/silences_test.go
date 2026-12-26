@@ -5,12 +5,36 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"picus/internal/config"
 )
 
 type sources struct{ url string }
+
+func TestApprovedSilenceDoesNotRetryAmbiguousPOST(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v2/silences" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`{"silenceID":"duplicate"}`))
+	}))
+	defer server.Close()
+	client := New(sources{url: server.URL}, []string{server.URL})
+	if _, err := client.CreateSilenceOnce(t.Context(), NewSilence{}); err == nil || calls.Load() != 1 {
+		t.Fatalf("single attempt: err=%v posts=%d", err, calls.Load())
+	}
+	calls.Store(0)
+	if id, err := client.CreateSilence(t.Context(), NewSilence{}); err != nil || calls.Load() != 2 || id != "duplicate" {
+		t.Fatalf("ordinary failover: id=%q err=%v posts=%d", id, err, calls.Load())
+	}
+}
 
 func (s sources) Source(string) config.Component { return config.Component{URL: s.url} }
 

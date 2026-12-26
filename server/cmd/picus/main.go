@@ -157,8 +157,12 @@ func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			return err
 		}
+		proposalCount, err := alertrules.QuarantineRestored(ctx, tx)
+		if err != nil {
+			return err
+		}
 		return auth.AuditDetailIn(ctx, tx, "system", "database.restore_reconciled", "database",
-			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount})
+			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount, "config_proposals": proposalCount})
 	})
 	if err != nil {
 		return fmt.Errorf("处理数据库恢复标记: %w", err)
@@ -695,6 +699,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 		}()
 	}
 	bgGo(func() { p.telemetry.StartCapabilityProbe(ctx) })
+	bgGo(func() { p.alertRules.RunProposalRecovery(ctx) })
 	bgGo(func() { skillsModule.Watch(ctx, cfg.Skills.RescanInterval) })
 	bgGo(func() {
 		p.alertRules.WatchShadowIsolation(ctx, time.Minute, func() {
