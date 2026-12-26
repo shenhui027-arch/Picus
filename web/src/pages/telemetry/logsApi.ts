@@ -8,6 +8,7 @@ export interface LogRecordRef {
   source: StructuredLogSourceKind;
   index: string;
   doc_id: string;
+  revision?: string;
   timestamp?: string;
   environment?: string;
 }
@@ -197,36 +198,37 @@ export const fetchStructuredLogs = (
   page: { cursor?: string; limit?: number } = {},
 ) => api<LogQueryResult>(structuredLogsPath(filter, range, page));
 
-export function logRecordPath(
-  ref: Pick<LogRecordRef, 'source' | 'index' | 'doc_id' | 'environment'>,
-  options?: { context?: number; windowSeconds?: number },
-): string {
+function logRecordParams(ref: LogRecordRef) {
   const params = new URLSearchParams({
     source: ref.source,
     index: ref.index,
     doc_id: ref.doc_id,
   });
   if (ref.environment) params.set('environment', ref.environment);
+  if (ref.revision !== undefined) params.set('revision', ref.revision);
+  return params;
+}
+
+export function logRecordPath(
+  ref: LogRecordRef,
+  options?: { context?: number; windowSeconds?: number },
+): string {
+  const params = logRecordParams(ref);
   if (options?.context && options.context > 0) params.set('context', String(options.context));
   if (options?.windowSeconds && options.windowSeconds > 0) params.set('window_seconds', String(options.windowSeconds));
   return `/telemetry/logs/record?${params}`;
 }
 
 export const fetchLogRecord = (
-  ref: Pick<LogRecordRef, 'source' | 'index' | 'doc_id' | 'environment'>,
+  ref: LogRecordRef,
   options?: { context?: number; windowSeconds?: number },
 ) => api<LogRecordResponse>(logRecordPath(ref, options));
 
 export function logContextPath(
-  ref: Pick<LogRecordRef, 'source' | 'index' | 'doc_id' | 'environment'>,
+  ref: LogRecordRef,
   options?: { before?: number; after?: number; windowSeconds?: number },
 ): string {
-  const params = new URLSearchParams({
-    source: ref.source,
-    index: ref.index,
-    doc_id: ref.doc_id,
-  });
-  if (ref.environment) params.set('environment', ref.environment);
+  const params = logRecordParams(ref);
   if (options?.before !== undefined) params.set('before', String(options.before));
   if (options?.after !== undefined) params.set('after', String(options.after));
   if (options?.windowSeconds !== undefined) params.set('window_seconds', String(options.windowSeconds));
@@ -234,7 +236,7 @@ export function logContextPath(
 }
 
 export const fetchLogContext = (
-  ref: Pick<LogRecordRef, 'source' | 'index' | 'doc_id' | 'environment'>,
+  ref: LogRecordRef,
   options?: { before?: number; after?: number; windowSeconds?: number },
 ) => api<LogContextResponse>(logContextPath(ref, options));
 

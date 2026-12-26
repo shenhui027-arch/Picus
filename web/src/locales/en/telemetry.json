@@ -475,6 +475,10 @@
       "sameTime": "Same indexed timestamp, order unknown",
       "sameTimeTruncated": "Only some records with this timestamp are shown",
       "noContext": "No surrounding log lines in this time window",
+      "changedTitle": "Log record has changed",
+      "changedDetail": "The current version differs from the original, so the original log cannot be displayed.",
+      "unverifiedTitle": "Cannot verify the original log",
+      "unverifiedDetail": "Version information is missing. The current record cannot be confirmed as the original.",
       "unavailableTitle": "Original log record has been purged or is unavailable (search results will not be substituted for the original)",
       "unavailableDetail": "Direct lookup by index and document ID returned not found. The document may have expired or been deleted by retention policy."
     }

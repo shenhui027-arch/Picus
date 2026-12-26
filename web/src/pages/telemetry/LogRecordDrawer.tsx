@@ -6,12 +6,19 @@ import { useTimezone } from '../../lib/session';
 import { Badge, Button, CopyButton, Drawer, EmptyState, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill } from '../../ui';
 import { errorMessage, formatTime, logLevelTone, Skeleton, SourceErrorState } from './common';
 import { ExploreLink } from './exploreNavigation';
-import { sourceDisplayName } from './logExplore';
+import { isRedactedLogRecord, logRecordKey, sourceDisplayName } from './logExplore';
 import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
-import { fetchLogContext, fetchLogRecord, type LogContextResponse, type LogLine, type LogRecordRef } from './logsApi';
+import { fetchLogContext, fetchLogRecord, type LogContextResponse, type LogLine, type LogRecordRef, type LogRecordResponse } from './logsApi';
 
 const contextWindows = [30, 60, 120, 300];
 const contextLineCounts = [5, 10, 20, 50];
+
+// Older servers can ignore the revision parameter and return the latest document.
+function unavailableReason(ref: LogRecordRef | null, result?: LogRecordResponse | LogContextResponse) {
+  if (!result?.available) return result?.reason || 'record_unavailable';
+  if (!result.record_ref?.revision) return 'record_revision_missing';
+  if (result.record_ref.revision !== ref?.revision) return 'record_changed';
+}
 
 export function LogRecordDrawer({
   recordRef,
@@ -31,55 +38,41 @@ export function LogRecordDrawer({
   const [tab, setTab] = useState<'document' | 'context'>('document');
   const [windowSeconds, setWindowSeconds] = useState(60);
   const [contextLines, setContextLines] = useState(10);
+  const recordKey = recordRef && logRecordKey(recordRef);
+  const canVerify = !!recordRef?.revision?.trim() && !isRedactedLogRecord(recordRef);
 
   const recordQuery = useQuery({
-    queryKey: [
-      'telemetry',
-      'logs',
-      'record',
-      recordRef?.source ?? '',
-      recordRef?.index ?? '',
-      recordRef?.doc_id ?? '',
-      recordRef?.environment ?? '',
-    ],
+    queryKey: ['telemetry', 'logs', 'record', recordKey],
     queryFn: () => fetchLogRecord(recordRef!),
-    enabled: recordRef !== null,
+    enabled: canVerify,
     staleTime: 60_000,
     retry: false,
   });
 
-  const recordAvailable = recordQuery.data?.available === true;
+  const recordReason = unavailableReason(recordRef, recordQuery.data);
+  const record = canVerify && !recordReason ? recordQuery.data : undefined;
 
   const contextQuery = useQuery({
-    queryKey: [
-      'telemetry',
-      'logs',
-      'context',
-      recordRef?.source ?? '',
-      recordRef?.index ?? '',
-      recordRef?.doc_id ?? '',
-      recordRef?.environment ?? '',
-      contextLines,
-      windowSeconds,
-    ],
+    queryKey: ['telemetry', 'logs', 'context', recordKey, contextLines, windowSeconds],
     queryFn: () =>
       fetchLogContext(recordRef!, {
         before: contextLines,
         after: contextLines,
         windowSeconds,
       }),
-    enabled: recordRef !== null && recordAvailable && tab === 'context',
+    enabled: !!record && tab === 'context',
     staleTime: 30_000,
     retry: false,
   });
+  const contextReason = unavailableReason(recordRef, contextQuery.data);
 
   const formattedJson = useMemo(() => {
-    if (!recordQuery.data?.document) return '';
-    return JSON.stringify(recordQuery.data.document, null, 2);
-  }, [recordQuery.data?.document]);
+    if (!record?.document) return '';
+    return JSON.stringify(record.document, null, 2);
+  }, [record?.document]);
 
-  const item = recordQuery.data?.item;
-  const resolvedRef = recordQuery.data?.record_ref ?? recordRef;
+  const item = record?.item;
+  const resolvedRef = record?.record_ref ?? recordRef;
   const displayTimestamp = item?.timestamp || resolvedRef?.timestamp || (item ? formatTime(item.time, timeZone, 'millis') : '');
   const traceId = item?.trace_id || item?.labels?.trace_id;
 
@@ -117,7 +110,7 @@ export function LogRecordDrawer({
         )
       }
       actions={
-        recordRef && (
+        canVerify && (
           <Button size="sm" variant="ghost" onClick={() => void recordQuery.refetch()} disabled={recordQuery.isFetching}>
             <RefreshCw size={13} aria-hidden />
             {t('common.refresh')}
@@ -127,12 +120,14 @@ export function LogRecordDrawer({
     >
       {recordRef && (
         <div className="flex flex-col gap-4 p-5">
-          {recordQuery.isPending ? (
+          {!canVerify ? (
+            <RecordUnavailableState recordRef={recordRef} reason="record_revision_missing" />
+          ) : recordQuery.isPending ? (
             <Skeleton height={220} />
           ) : recordQuery.isError ? (
             <SourceErrorState error={recordQuery.error} onRetry={() => void recordQuery.refetch()} />
-          ) : !recordQuery.data.available ? (
-            <RecordUnavailableState recordRef={resolvedRef!} reason={recordQuery.data.reason} />
+          ) : recordReason ? (
+            <RecordUnavailableState recordRef={recordRef} reason={recordReason} />
           ) : (
             <>
               <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-lg border border-panel-2 bg-bg/50 p-3 text-xs sm:grid-cols-2">
@@ -262,8 +257,8 @@ export function LogRecordDrawer({
                     </Button>
                   }
                 />
-              ) : !contextQuery.data?.available ? (
-                <RecordUnavailableState recordRef={resolvedRef!} reason={contextQuery.data?.reason} />
+              ) : contextReason ? (
+                <RecordUnavailableState recordRef={recordRef} reason={contextReason} />
               ) : (
                 <div className="flex flex-col gap-2">
                   <LogCoverageBanner
@@ -290,11 +285,13 @@ export function LogRecordDrawer({
 
 export function RecordUnavailableState({
   recordRef,
+  reason,
 }: {
   recordRef: LogRecordRef;
   reason?: string;
 }) {
   const { t } = useTranslation('telemetry');
+  const state = reason === 'record_changed' ? 'changed' : reason === 'record_revision_missing' ? 'unverified' : 'unavailable';
   return (
     <div
       role="alert"
@@ -304,10 +301,10 @@ export function RecordUnavailableState({
         <FileWarning size={18} aria-hidden className="mt-0.5 shrink-0 text-warn" />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="m-0 font-semibold text-fg">
-            {t('logs.record.unavailableTitle')}
+            {t(`logs.record.${state}Title`)}
           </p>
           <p className="m-0 text-xs leading-5 text-muted">
-            {t('logs.record.unavailableDetail')}
+            {t(`logs.record.${state}Detail`)}
           </p>
         </div>
       </div>
@@ -352,11 +349,11 @@ export function ContextLinesList({
 
   const renderLine = (line: LogLine, index: number, isAnchor = false) => {
     const ref = line.record_ref;
-    const select = !isAnchor && ref && onSelectRecord ? () => onSelectRecord(ref) : undefined;
+    const select = !isAnchor && ref && onSelectRecord && !isRedactedLogRecord(ref) ? () => onSelectRecord(ref) : undefined;
     const Row = select ? 'button' : 'div';
     return (
       <Row
-        key={`${ref?.index}-${ref?.doc_id}-${index}`}
+        key={ref ? logRecordKey(ref) : index}
         type={select ? 'button' : undefined}
         onClick={select}
         className={`flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-1.5 text-left leading-5 ${
