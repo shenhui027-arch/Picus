@@ -55,6 +55,17 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/datasources/{kind}/infer-fields", "admin", s.inferFields)
 }
 
+func (src *Source) setLogConfig(extra config.LogSourceConfig) {
+	fields := extra.EffectiveFields()
+	// Omitting the mapping permits both ECS and OTel. Saving the displayed ECS
+	// default as an explicit mapping would silently discard OTel-only records.
+	fields.Environment = extra.Fields.Environment
+	src.Engine = extra.Engine
+	src.Environment = extra.Environment
+	src.Indices = slices.Clone(extra.Indices)
+	src.Fields = &fields
+}
+
 // view describes one source from its saved row, or from the configuration-file default when there is none.
 func (s *Service) view(kind string, rows map[string]saved) Source {
 	name, _ := nameOf(kind)
@@ -70,24 +81,14 @@ func (s *Service) view(kind string, rows map[string]saved) Source {
 			GrafanaUID: r.GrafanaUID, GrafanaName: r.GrafanaName, GrafanaType: r.GrafanaType,
 			Origin: "saved", UpdatedAt: &at, UpdatedBy: r.UpdatedBy}
 		if isLogStoreKind(kind) {
-			extra := parseLogSourceExtra(kind, r.Extra)
-			fields := extra.EffectiveFields()
-			src.Engine = extra.Engine
-			src.Environment = extra.Environment
-			src.Indices = slices.Clone(extra.Indices)
-			src.Fields = &fields
+			src.setLogConfig(parseLogSourceExtra(kind, r.Extra))
 		}
 		return src
 	}
 	def := s.cfg.Component(name)
 	src := Source{Kind: kind, Name: name, URL: redactURL(def.URL), PublicURL: redactURL(def.PublicURL), AuthType: "none", Origin: "default"}
 	if isLogStoreKind(kind) {
-		extra := cloneLogSource(def.LogSource, kind)
-		fields := extra.EffectiveFields()
-		src.Engine = extra.Engine
-		src.Environment = extra.Environment
-		src.Indices = slices.Clone(extra.Indices)
-		src.Fields = &fields
+		src.setLogConfig(*cloneLogSource(def.LogSource, kind))
 	}
 	return src
 }

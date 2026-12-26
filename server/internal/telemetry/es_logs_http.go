@@ -74,6 +74,7 @@ func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error
 	}
 	f := parseLogQLToESFilter(q.Get("query"))
 	f.Start, f.End = tr.start, tr.end
+	f.defaultStart, f.defaultEnd = q.Get("start") == "", q.Get("end") == ""
 	if svc := strings.TrimSpace(q.Get("service")); svc != "" {
 		f.Service = svc
 		f.Services = nil
@@ -333,10 +334,15 @@ func (m *Module) esTraceLogs(w http.ResponseWriter, r *http.Request, trace trace
 			Levels:      []string{"error", "fatal"},
 			Environment: env,
 		}
-		if errResp, aggErr := m.esRunAgg(ctx, store, ef, nil); aggErr == nil {
+		errResp, aggErr := m.esRunAgg(ctx, store, ef, nil)
+		cov := buildCoverage(errResp, nil)
+		if aggErr != nil {
+			cov = esFailureCoverage(aggErr)
+		} else if cov.Complete {
 			n := errResp.Hits.Total.Value
 			errorCount = &n
 		}
+		page.Coverage = mergeLogCoverage(page.Coverage, cov)
 	}
 	body := list(page.Items)
 	body["source"] = page.SourceLabel

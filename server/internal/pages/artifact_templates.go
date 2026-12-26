@@ -197,14 +197,8 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		}
 	}
 	for _, tb := range t.Blocks {
-		b := Block{Key: tb.Key, Type: tb.Type, Title: tb.Title, TitleKey: tb.TitleKey, Width: tb.Width, Kind: tb.Kind,
-			Palette: tb.Palette, Orientation: tb.Orientation, Cover: slices.Contains(t.Cover, tb.Key)}
-		if b.Title != "" {
-			b.TitleKey = ""
-			b.Title = truncate(b.Title, blockTitleLimit(b.Type, "zh-CN"))
-		} else if b.TitleKey == "" {
-			b.TitleKey = "blocks.defaultTitle." + b.Type
-		}
+		b := tb.baseBlock()
+		b.Cover = slices.Contains(t.Cover, tb.Key)
 		var populated bool
 		switch b.Type {
 		case "callout":

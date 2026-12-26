@@ -29,6 +29,7 @@ type PersonalTemplate struct {
 	Bindings        map[string]SlotSource `json:"bindings"`
 	CreatedAt       time.Time             `json:"created_at"`
 	UpdatedAt       *time.Time            `json:"updated_at,omitempty"`
+	layout          *CustomTemplateLayout
 }
 
 func IsPersonalTemplate(key string) bool {
@@ -38,6 +39,9 @@ func IsPersonalTemplate(key string) bool {
 }
 
 func (p PersonalTemplate) AssistantEligible() bool {
+	if p.layout != nil {
+		return customLayoutAssistantEligible(p.layout.Slots, p.Bindings)
+	}
 	p.migrateTemplate()
 	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
 	return ok && t.AssistantEligible && !slices.ContainsFunc(t.Slots, func(s TemplateSlot) bool {
@@ -129,7 +133,7 @@ func (s *Service) listPersonalTemplates(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) PersonalTemplates(ctx context.Context, ownerID int64) ([]PersonalTemplate, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, description, category, scope, theme, template_key, template_version, bindings, created_at, updated_at
+	rows, err := s.pool.Query(ctx, `SELECT id, name, description, category, scope, theme, template_key, template_version, bindings, created_at, updated_at, layout_spec
 		FROM page_templates
 		WHERE owner_id = $1 OR scope = 'platform'
 		ORDER BY updated_at DESC, id DESC`, ownerID)
@@ -142,7 +146,7 @@ func (s *Service) PersonalTemplates(ctx context.Context, ownerID int64) ([]Perso
 		var p PersonalTemplate
 		var id int64
 		var updatedAt time.Time
-		if err := rows.Scan(&id, &p.Name, &p.Description, &p.Category, &p.Scope, &p.Theme, &p.TemplateKey, &p.TemplateVersion, &p.Bindings, &p.CreatedAt, &updatedAt); err != nil {
+		if err := rows.Scan(&id, &p.Name, &p.Description, &p.Category, &p.Scope, &p.Theme, &p.TemplateKey, &p.TemplateVersion, &p.Bindings, &p.CreatedAt, &updatedAt, &p.layout); err != nil {
 			return nil, err
 		}
 		p.Key = "personal:" + strconv.FormatInt(id, 10)

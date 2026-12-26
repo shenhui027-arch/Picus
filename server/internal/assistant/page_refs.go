@@ -417,7 +417,7 @@ func inferPageBindings(template pages.PageTemplate, refs []historyPageRef, allow
 	for _, slot := range template.Slots {
 		for _, ref := range refs {
 			for _, compatible := range slot.Sources {
-				if ref.Tool != compatible.Kind || (compatible.Pick != "" && !slices.Contains(ref.Picks, compatible.Pick)) {
+				if (compatible.Kind != "*" && ref.Tool != compatible.Kind) || (compatible.Pick != "" && !slices.Contains(ref.Picks, compatible.Pick)) {
 					continue
 				}
 				if previous, exists := bindings[slot.Key]; exists && (previous.Ref != ref.Ref || previous.Pick != compatible.Pick) {

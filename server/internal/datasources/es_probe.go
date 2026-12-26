@@ -84,6 +84,28 @@ func cloneLogSource(cfg *config.LogSourceConfig, kind string) *config.LogSourceC
 	return &out
 }
 
+type esProbeHit struct {
+	Source map[string]any `json:"_source"`
+}
+
+// A reverse proxy can return a 200 login page, and the cluster can return 200
+// with a timeout or failed shards. None of those proves an empty readable index.
+func parseESRead(body []byte) ([]esProbeHit, bool) {
+	var result struct {
+		TimedOut bool `json:"timed_out"`
+		Shards   struct {
+			Failed int `json:"failed"`
+		} `json:"_shards"`
+		Hits struct {
+			Hits []esProbeHit `json:"hits"`
+		} `json:"hits"`
+	}
+	if json.Unmarshal(body, &result) != nil || result.TimedOut || result.Shards.Failed > 0 || result.Hits.Hits == nil {
+		return nil, false
+	}
+	return result.Hits.Hits, true
+}
+
 // probeLogStore performs a strictly read-only probe against Elasticsearch or OpenSearch:
 //  1. Direct HTTP GET / to detect cluster engine, name, and version (no Kibana required).
 //  2. Direct HTTP GET /{pattern}/_search?size=0&track_total_hits=false for each allowlisted index
@@ -147,7 +169,7 @@ func probeLogStore(ctx context.Context, client *http.Client, component config.Co
 		forbiddenCount := 0
 		for _, pattern := range cfg.Indices {
 			idxPath := "/" + url.PathEscape(pattern) + "/_search?size=0&track_total_hits=false"
-			_, code, idxErr := esProbeGet(ctx, client, component, idxPath)
+			data, code, idxErr := esProbeGet(ctx, client, component, idxPath)
 			switch {
 			case idxErr != nil:
 				if res.IndicesErrors == nil {
@@ -166,7 +188,14 @@ func probeLogStore(ctx context.Context, client *http.Client, component config.Co
 				}
 				res.IndicesErrors[pattern] = "index_not_found"
 			case code == http.StatusOK:
-				res.IndicesAccessible = append(res.IndicesAccessible, pattern)
+				if _, ok := parseESRead(data); ok {
+					res.IndicesAccessible = append(res.IndicesAccessible, pattern)
+					continue
+				}
+				if res.IndicesErrors == nil {
+					res.IndicesErrors = map[string]string{}
+				}
+				res.IndicesErrors[pattern] = "bad_response"
 			default:
 				if res.IndicesErrors == nil {
 					res.IndicesErrors = map[string]string{}

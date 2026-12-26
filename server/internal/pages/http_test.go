@@ -72,8 +72,22 @@ func TestFilterSnapshotHidesDerivedData(t *testing.T) {
 }
 
 func TestMatchesGalleryQuery(t *testing.T) {
-	p := pageSummary{ID: 42, SourceID: 7,
-		Title: "Grafana 数据源 不可用 · 未得出结论", Summary: "已核验  连接 #retry #7 #+7 #0 #9223372036854775808", Object: "Prometheus"}
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	s := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 180, 1)
+	_, err := pool.Exec(ctx, `WITH author AS (
+			INSERT INTO users(username, password_hash, role) VALUES ('author', 'unused', 'viewer') RETURNING id
+		), conversation AS (
+			INSERT INTO assistant_conversations(user_id) SELECT id FROM author RETURNING id, user_id
+		)
+		INSERT INTO pages(id, kind, source_type, source_id, owner_id, visibility, language, title, summary, object, access)
+		OVERRIDING SYSTEM VALUE
+		SELECT 42, 'conversation', 'conversation', id, user_id, 'platform', 'en',
+			'Grafana 数据源 不可用 · 未得出结论', '已核验  连接 #retry #7 #+7 #0 #9223372036854775808',
+			'Prometheus', '{"blocks":{"open":[]}}' FROM conversation`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		query string
 		want  bool
@@ -94,24 +108,13 @@ func TestMatchesGalleryQuery(t *testing.T) {
 		{"#0", true},
 		{"  ", true},
 	} {
-		req := httptest.NewRequest("GET", "/api/v1/pages?q="+url.QueryEscape(tc.query), nil)
-		f, ok := readFilter(req)
-		if !ok {
-			t.Fatalf("readFilter rejected query %q", tc.query)
-		}
-		if got := matchesGalleryQuery(p, f.query); got != tc.want {
-			t.Errorf("matchesGalleryQuery(%q) = %v, want %v", tc.query, got, tc.want)
-		}
-	}
-	p.Title, p.Summary, p.Object = "", "", ""
-	for _, query := range []string{"grafana", "grafana prometheus", "#retry"} {
-		if matchesGalleryQuery(p, query) {
-			t.Errorf("search %q matched a page with a hidden header", query)
-		}
-	}
-	for _, query := range []string{"", "#42"} {
-		if !matchesGalleryQuery(p, query) {
-			t.Errorf("search %q did not match a visible page with a hidden header", query)
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/pages?q="+url.QueryEscape(tc.query), nil)
+		w := httptest.NewRecorder()
+		s.gallery(w, req, auth.User{Role: "viewer"})
+		var got galleryResult
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK ||
+			(got.Total == 1) != tc.want || len(got.Items) != got.Total {
+			t.Errorf("gallery query %q, want match=%v: %d %s (%v)", tc.query, tc.want, w.Code, w.Body, err)
 		}
 	}
 }

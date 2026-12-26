@@ -88,13 +88,6 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 			message: "目标记录属于其他环境，禁止跨环境读取",
 		}
 	}
-	if requestedEnv != "" && item.Environment != "" && item.Environment != requestedEnv {
-		return esRecordResult{}, &userError{
-			status:  http.StatusForbidden,
-			code:    "telemetry.environment_mismatch",
-			message: "目标记录属于其他环境，禁止跨环境读取",
-		}
-	}
 	return esRecordResult{
 		Available: true,
 		RecordRef: *item.RecordRef,
@@ -251,6 +244,18 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 		return esContextResult{}, err
 	}
 	return result, nil
+}
+
+func esFailureCoverage(err error) LogCoverage {
+	var netTimeout net.Error
+	switch {
+	case errors.Is(err, errESForbidden):
+		return LogCoverage{Status: "forbidden"}
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netTimeout) && netTimeout.Timeout():
+		return LogCoverage{Status: "timeout", TimedOut: true}
+	default:
+		return LogCoverage{Status: "unreachable"}
+	}
 }
 
 func mergeLogCoverage(a, b LogCoverage) LogCoverage {

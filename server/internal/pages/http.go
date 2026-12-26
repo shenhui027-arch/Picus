@@ -156,29 +156,6 @@ func readFilter(r *http.Request) (galleryFilter, bool) {
 	return f, utf8.RuneCountInString(f.query) <= 100 && (f.from == nil || f.to == nil || f.from.Before(*f.to))
 }
 
-func matchesGalleryQuery(p pageSummary, query string) bool {
-	if query == "" {
-		return true
-	}
-	if raw, ok := strings.CutPrefix(query, "#"); ok {
-		raw = strings.TrimLeft(raw, "0")
-		if raw != "" && strings.Trim(raw, "0123456789") == "" {
-			id, valid := positiveID(raw)
-			return valid && p.ID == id
-		}
-	}
-	haystack := strings.ToLower(p.Title + "\n" + p.Summary + "\n" + p.Object)
-	if strings.Contains(haystack, query) {
-		return true
-	}
-	for term := range strings.FieldsSeq(query) {
-		if !strings.Contains(haystack, term) {
-			return false
-		}
-	}
-	return true
-}
-
 const summaryColumns = `p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
 	p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, i.id, COALESCE(r.mode, '')`
 
@@ -240,6 +217,8 @@ func galleryQueryTarget(query string) (int64, []string) {
 			if id, valid := positiveID(raw); valid {
 				return id, nil
 			}
+			// A numeric #id beyond bigint is still an ID lookup, never a text search.
+			return -1, nil
 		}
 	}
 	return 0, strings.Fields(query)

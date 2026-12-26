@@ -270,18 +270,14 @@ func (s *Service) inspectLogStore(ctx context.Context, kind string, comp config.
 		if code != http.StatusOK {
 			continue
 		}
+		hits, ok := parseESRead(body)
+		if !ok {
+			res.Status = "unreachable"
+			res.Summary = "日志索引采样响应无效、超时或存在失败分片"
+			return res
+		}
 		res.Capabilities["read_only_search"] = true
-		var parsed struct {
-			Hits struct {
-				Hits []struct {
-					Source map[string]any `json:"_source"`
-				} `json:"hits"`
-			} `json:"hits"`
-		}
-		if json.Unmarshal(body, &parsed) != nil {
-			continue
-		}
-		for _, h := range parsed.Hits.Hits {
+		for _, h := range hits {
 			if len(h.Source) > 0 {
 				docs = append(docs, h.Source)
 			}

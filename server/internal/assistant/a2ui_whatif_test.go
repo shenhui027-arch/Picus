@@ -12,6 +12,19 @@ import (
 	"picus/internal/genui"
 )
 
+func TestWhatIfOverrideRejectsNullButPreservesZero(t *testing.T) {
+	var ov WhatIfOverride
+	if err := json.Unmarshal([]byte(`{"values":{"count":null}}`), &ov); err == nil {
+		t.Fatal("null must not become an adjustment to zero")
+	}
+	if err := json.Unmarshal([]byte(`{"values":{"count":0}}`), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := ov.Values["count"]; !ok || value != 0 {
+		t.Fatalf("explicit zero lost: %+v", ov.Values)
+	}
+}
+
 // The browser runs the same cases against its parser, display and slider.
 func TestWhatIfContractV1(t *testing.T) {
 	wire, err := os.ReadFile("../genui/testdata/whatif_v1.json")

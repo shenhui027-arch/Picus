@@ -32,7 +32,7 @@ type NoiseDiagnoseRequest struct {
 
 // NoiseRecommendation is one actionable tuning suggestion with a 1-click backtestable candidate patch.
 type NoiseRecommendation struct {
-	Action         string          `json:"action"` // "increase_for" | "switch_to_anomaly" | "add_volume_guard" | "raise_floor" | "shadow_mode"
+	Action         string          `json:"action"` // "increase_for" | "switch_to_anomaly" | "raise_floor" | "shadow_mode"
 	Title          string          `json:"title"`
 	Reason         string          `json:"reason"`
 	BacktestKind   string          `json:"backtest_kind"` // "custom" | "anomaly"
@@ -295,94 +295,66 @@ func diagnoseAnomalyRule(r anomaly.Resolved, stats AnomalyNoise) (NoisyRuleDiagn
 		return NoisyRuleDiagnosis{}, false
 	}
 
-	var recs []NoiseRecommendation
-	baseDraft := map[string]any{
-		"name":            r.Rule.Name,
-		"title":           r.Rule.Title,
-		"category":        string(r.Rule.Category),
-		"form":            string(r.Rule.Form),
-		"signal":          r.Rule.Signal.Expr,
-		"by":              r.Rule.Signal.By,
-		"unit":            r.Rule.Signal.Unit,
-		"mode":            r.Rule.Mode,
-		"severity":        r.Severity,
-		"for":             r.Profile.Detect.For.String(),
-		"ratio":           r.Profile.Detect.Ratio,
-		"baseline_window": r.Profile.Baseline.Window.String(),
+	// Each proposal replaces the full catalog entry. Keep inherited values inherited,
+	// and never substitute the measured latency/error ratio for a traffic signal.
+	type candidate struct {
+		anomalyCatalogRule
+		For         string   `json:"for,omitempty"`
+		Ratio       float64  `json:"ratio,omitempty"`
+		AbsoluteMin *float64 `json:"absolute_min,omitempty"`
 	}
-	if r.Rule.Family != "" {
-		baseDraft["family"] = r.Rule.Family
+	base := candidate{anomalyCatalogRule: anomalyCatalogValue(r.Rule)}
+	if base.Mode == "" {
+		base.Mode = anomaly.ModeActive
 	}
-	if r.Profile.Detect.AbsoluteMin != nil {
-		baseDraft["absolute_min"] = *r.Profile.Detect.AbsoluteMin
-	}
-
-	if stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
-		patch := cloneMap(baseDraft)
-		nextFor := max(time.Duration(r.Profile.Detect.For)*2, 5*time.Minute)
-		if nextFor > 30*time.Minute {
-			nextFor = 30 * time.Minute
+	// The drawer displays these controls at the top level of the draft.
+	if d := base.Detect; d != nil {
+		base.For, base.Ratio, base.AbsoluteMin = d.For, d.Ratio, d.AbsoluteMin
+		base.Detect = nil
+		if d.NewNormalAfter != "" {
+			base.Detect = &anomalyCatalogDetect{NewNormalAfter: d.NewNormalAfter}
 		}
-		patch["for"] = nextFor.String()
-		raw, _ := json.Marshal(patch)
-		recs = append(recs, NoiseRecommendation{
-			Action:         "increase_for",
-			Title:          "拉长持续时间（for）过滤瞬时毛刺",
-			Reason:         fmt.Sprintf("当前平均触发时长 %.1f 分钟，建议将 for 提升至 %s。", *stats.AvgMinutes30d, nextFor),
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
 	}
-	if r.Rule.Volume == nil && (r.Rule.Category == anomaly.CategoryLatency || r.Rule.Category == anomaly.CategoryErrorRate) {
-		patch := cloneMap(baseDraft)
-		patch["volume"] = map[string]any{"expr": r.Rule.Signal.Expr, "min": 1.0}
-		raw, _ := json.Marshal(patch)
-		recs = append(recs, NoiseRecommendation{
-			Action:         "add_volume_guard",
-			Title:          "补充最小流量保护（volume_min）",
-			Reason:         "延迟/错误率规则在低流量时段波动剧烈，建议配置最小流量门槛过滤低量误报。",
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
+	recs := []NoiseRecommendation{}
+	add := func(patch candidate, action, title, reason string) {
+		if raw, err := json.Marshal(patch); err == nil {
+			recs = append(recs, NoiseRecommendation{
+				Action: action, Title: title, Reason: reason, BacktestKind: "anomaly", CandidatePatch: raw,
+			})
+		}
+	}
+	d := r.Profile.Detect
+	if stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
+		current := time.Duration(d.For)
+		next := min(max(current*2, 5*time.Minute), 30*time.Minute, time.Duration(r.Profile.Baseline.ExcludeRecent))
+		if d.NewNormalAfter > 0 {
+			next = min(next, time.Duration(d.NewNormalAfter)/4)
+		}
+		if next = next.Truncate(anomaly.EvalInterval); next > current {
+			patch := base
+			patch.For = model.Duration(next).String()
+			add(patch, "increase_for", "拉长持续时间（for）过滤瞬时毛刺",
+				fmt.Sprintf("当前平均触发时长 %.1f 分钟，建议将 for 提升至 %s。", *stats.AvgMinutes30d, patch.For))
+		}
 	}
 	if stats.Firings7d >= 4 || stats.Firings30d >= 10 {
-		patch := cloneMap(baseDraft)
-		patch["ratio"] = r.Profile.Detect.Ratio * 1.25
-		if r.Profile.Detect.AbsoluteMin != nil {
-			patch["absolute_min"] = *r.Profile.Detect.AbsoluteMin * 1.5
+		patch := base
+		patch.Ratio = d.Ratio * 1.25
+		if d.AbsoluteMin != nil {
+			floor := *d.AbsoluteMin * 1.5
+			patch.AbsoluteMin = &floor
 		}
-		raw, _ := json.Marshal(patch)
-		recs = append(recs, NoiseRecommendation{
-			Action:         "raise_floor",
-			Title:          "提高基线倍数与绝对下限",
-			Reason:         "触发频次偏高，建议适度提高 ratio 与 absolute_min 以降低日常波动告警。",
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
+		add(patch, "raise_floor", "提高基线倍数与绝对下限", "触发频次偏高，建议适度提高 ratio 与 absolute_min 以降低日常波动告警。")
 	}
 	if !r.Shadow && stats.Investigated30d > 0 && falseRatio >= 0.4 {
-		patch := cloneMap(baseDraft)
-		patch["mode"] = anomaly.ModeShadow
-		raw, _ := json.Marshal(patch)
-		recs = append(recs, NoiseRecommendation{
-			Action:         "shadow_mode",
-			Title:          "切回影子模式（shadow）继续观察调优",
-			Reason:         "该规则近期误报率偏高，建议先切换至 shadow 模式避免干扰值班告警。",
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
+		patch := base
+		patch.Mode = anomaly.ModeShadow
+		add(patch, "shadow_mode", "切回影子模式（shadow）继续观察调优", "该规则近期误报率偏高，建议先切换至 shadow 模式避免干扰值班告警。")
 	}
 	if len(recs) == 0 {
-		patch := cloneMap(baseDraft)
-		patch["ratio"] = r.Profile.Detect.Ratio * 1.2
-		raw, _ := json.Marshal(patch)
-		recs = append(recs, NoiseRecommendation{
-			Action:         "raise_floor",
-			Title:          "适度放宽检测阈值",
-			Reason:         "建议通过回测适当提高基线倍数以减少噪声。",
-			BacktestKind:   "anomaly",
-			CandidatePatch: raw,
-		})
+		patch := base
+		patch.Ratio = d.Ratio * 1.2
+		add(patch, "raise_floor", "适度放宽检测阈值", "建议通过回测适当提高基线倍数以减少噪声。")
 	}
 
 	return NoisyRuleDiagnosis{
@@ -411,42 +383,34 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 	key := "builtin:" + ruleName
 	severity := "warning"
 	expr := ""
-	forStr := "5m"
 	if isCustom {
 		source = "custom"
 		key = "custom:" + cr.Name
 		severity = cr.Severity
 		expr = cr.Expr
-		if cr.For != "" {
-			forStr = cr.For
-		}
 	} else if hasLoaded {
 		expr = strings.TrimSpace(ar.Query)
 		if sev := strings.TrimSpace(string(ar.Labels["severity"])); incidentSeverity(sev) != "" {
 			severity = sev
 		}
-		if ar.Duration > 0 {
-			if d := model.Duration(time.Duration(ar.Duration * float64(time.Second))); d > 0 {
-				forStr = d.String()
-			}
-		}
 	}
 
-	var recs []NoiseRecommendation
-	if stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
-		raw, _ := json.Marshal(map[string]any{
-			"name":     ruleName,
-			"expr":     expr,
-			"for":      "10m",
-			"severity": severity,
-		})
-		recs = append(recs, NoiseRecommendation{
-			Action:         "increase_for",
-			Title:          "延长持续时间（for）至 10m",
-			Reason:         fmt.Sprintf("近 30 天平均仅持续 %.1f 分钟即恢复，延长 for 可显著降低瞬时抖动。", *stats.AvgMinutes30d),
-			BacktestKind:   "custom",
-			CandidatePatch: raw,
-		})
+	// A historical name alone cannot be replayed. A built-in rule cannot be
+	// replaced by a same-name custom rule either.
+	recs := []NoiseRecommendation{}
+	if isCustom && stats.AvgMinutes30d != nil && *stats.AvgMinutes30d < 5.0 {
+		if current, err := model.ParseDuration(cr.For); (cr.For == "" || err == nil) && time.Duration(current) < 10*time.Minute {
+			patch := alertRuleCatalogPayload(cr.ruleSpec)
+			patch.For = "10m"
+			raw, _ := json.Marshal(patch)
+			recs = append(recs, NoiseRecommendation{
+				Action:         "increase_for",
+				Title:          "延长持续时间（for）至 10m",
+				Reason:         fmt.Sprintf("近 30 天平均仅持续 %.1f 分钟即恢复，延长 for 可显著降低瞬时抖动。", *stats.AvgMinutes30d),
+				BacktestKind:   "custom",
+				CandidatePatch: raw,
+			})
+		}
 	}
 	if stats.Firings7d >= 4 || (stats.Investigated30d > 0 && falseRatio >= 0.4) {
 		if raw, ok := buildSwitchToAnomalyPatch(ruleName, severity, expr); ok {
@@ -458,21 +422,6 @@ func diagnoseStandardRule(ruleName string, cr customRule, isCustom bool, ar v1.A
 				CandidatePatch: raw,
 			})
 		}
-	}
-	if len(recs) == 0 {
-		raw, _ := json.Marshal(map[string]any{
-			"name":     ruleName,
-			"expr":     expr,
-			"for":      forStr,
-			"severity": severity,
-		})
-		recs = append(recs, NoiseRecommendation{
-			Action:         "increase_for",
-			Title:          "复核并延长持续时间",
-			Reason:         "建议通过历史回测验证触发窗口，适当提高阈值或延长 for。",
-			BacktestKind:   "custom",
-			CandidatePatch: raw,
-		})
 	}
 
 	return NoisyRuleDiagnosis{
@@ -500,9 +449,13 @@ func buildSwitchToAnomalyPatch(ruleName, severity, rawExpr string) (json.RawMess
 	if incidentSeverity(severity) == "" {
 		severity = "warning"
 	}
+	name := sanitizeAnomalyRuleName(ruleName)
+	if _, exists := anomaly.RuleForAlert(anomaly.AlertName(name)); exists {
+		return nil, false
+	}
 	category, unit, form, by, absMin := inferAnomalyShape(ruleName, signalExpr)
 	patch := map[string]any{
-		"name":         sanitizeAnomalyRuleName(ruleName),
+		"name":         name,
 		"title":        textutil.ClipRunes(ruleName+" 动态基线", 64),
 		"category":     category,
 		"form":         form,
@@ -644,14 +597,6 @@ func sanitizeAnomalyRuleName(ruleName string) string {
 		}
 	}
 	return name
-}
-
-func cloneMap(in map[string]any) map[string]any {
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
 }
 
 func enrichNoiseWithLLM(ctx context.Context, client llm.Client, items []NoisyRuleDiagnosis, lang string) (string, map[string]string, error) {

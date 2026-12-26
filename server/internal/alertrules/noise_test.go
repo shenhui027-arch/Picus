@@ -2,8 +2,12 @@ package alertrules
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
+
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
 
 	"picus/internal/anomaly"
 )
@@ -40,6 +44,71 @@ func TestNoiseCoverageRequiresRepeatedFiringsAndCountsBeforeLimit(t *testing.T) 
 				t.Fatalf("wrong time coverage: %+v", c)
 			}
 		})
+	}
+}
+
+func TestNoiseCandidatesPreserveRuleSettings(t *testing.T) {
+	avg := 2.0
+	stats := AnomalyNoise{Firings7d: 6, Firings30d: 6, AvgMinutes30d: &avg}
+	cr := customRule{ruleSpec: ruleSpec{
+		Name: "SlowQuery", Expr: "up == 0", Severity: "warning", For: "2m",
+		Labels: map[string]string{"team": "ops"}, Summary: "summary", Description: "detail", Enabled: false,
+	}}
+	item, ok := diagnoseStandardRule(cr.Name, cr, true, v1.AlertingRule{}, false, stats)
+	if !ok || len(item.Recommendations) == 0 || item.Recommendations[0].Action != "increase_for" {
+		t.Fatalf("missing hold suggestion: %+v", item)
+	}
+	var patch alertRuleCatalogPayload
+	if err := json.Unmarshal(item.Recommendations[0].CandidatePatch, &patch); err != nil || patch.For != "10m" ||
+		patch.Enabled || patch.Labels["team"] != "ops" || patch.Summary != cr.Summary || patch.Description != cr.Description {
+		t.Fatalf("lost custom settings: %+v, err=%v", patch, err)
+	}
+	cr.For = "30m"
+	for _, custom := range []bool{true, false} {
+		item, ok := diagnoseStandardRule(cr.Name, cr, custom, v1.AlertingRule{}, false, stats)
+		if !ok || item.Recommendations == nil || len(item.Recommendations) != 0 {
+			t.Fatalf("must not shorten a hold or recommend an absent rule: %+v", item)
+		}
+	}
+
+	svc := newTestAlertService(t, "")
+	disabled := false
+	rule := anomaly.Rule{
+		Name: "test_noise_latency", Title: "Latency", Category: anomaly.CategoryLatency, Form: anomaly.FormService,
+		Source: &anomaly.Source{Kind: "spanmetrics"}, Enabled: &disabled, Weekly: &disabled,
+		Signal: anomaly.Signal{Expr: "sum by (service) (request_latency_seconds)", By: []string{"service"}, Unit: "seconds"},
+		Detect: &anomaly.Detect{For: model.Duration(5 * time.Minute), NewNormalAfter: model.Duration(24 * time.Minute)},
+		Volume: &anomaly.Volume{Expr: "sum by (service) (request_rate)", Min: 8}, Summary: "keep summary",
+	}
+	for _, volume := range []*anomaly.Volume{rule.Volume, nil} {
+		rule.Volume = volume
+		resolved, err := anomaly.Active().ResolveRule(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, ok := diagnoseAnomalyRule(resolved, stats)
+		if !ok || len(item.Recommendations) != 2 {
+			t.Fatalf("expected hold and threshold candidates only: %+v", item)
+		}
+		for _, rec := range item.Recommendations {
+			bt := svc.Backtest(t.Context(), BacktestRequest{Kind: rec.BacktestKind, Rule: rec.CandidatePatch})
+			if !bt.Valid || bt.GeneratedPromQL == "" || len(bt.RecordingRules) == 0 {
+				t.Fatalf("disabled rule was not compiled for replay: %+v", bt)
+			}
+			var draft anomalyRuleDraft
+			if err := json.Unmarshal(rec.CandidatePatch, &draft); err != nil {
+				t.Fatal(err)
+			}
+			got, issues := buildAndValidateAnomalyDraft(draft)
+			r := got.Rule
+			if len(issues) != 0 || r.Mode != anomaly.ModeActive || r.Enabled == nil || *r.Enabled ||
+				r.Weekly == nil || *r.Weekly || r.Source == nil || *r.Source != *rule.Source || r.Summary != rule.Summary ||
+				(r.Volume == nil) != (volume == nil) || volume != nil && *r.Volume != *volume ||
+				r.Detect == nil || r.Detect.NewNormalAfter != rule.Detect.NewNormalAfter ||
+				rec.Action == "increase_for" && draft.For != "6m" {
+				t.Fatalf("changed unrelated settings or invalid hold: %s, issues=%v", rec.CandidatePatch, issues)
+			}
+		}
 	}
 }
 

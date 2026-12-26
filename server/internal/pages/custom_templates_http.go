@@ -409,7 +409,7 @@ func (s *Service) forkCustomTemplate(w http.ResponseWriter, r *http.Request, u a
 		Theme       string `json:"theme,omitempty"`
 	}
 	if r.Body != nil {
-		body, err := io.ReadAll(io.LimitReader(r.Body, MaxCustomTemplateBytes))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxCustomTemplateBytes))
 		if err != nil {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_template", "无法读取请求内容")
 			return

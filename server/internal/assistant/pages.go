@@ -65,7 +65,14 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 		}
 		runID, _ := agent.RunID(ctx)
 		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
-		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil, nil)
+		template, ok, err := pages.LoadTemplate(ctx, tx, user.ID, d.TemplateKey)
+		if err != nil {
+			return pages.Receipt{}, nil, err
+		}
+		if !ok || !template.AssistantEligible {
+			return pages.Receipt{}, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
+		}
+		out, issues, err := m.publishPage(ctx, tx, p, d, template, language, key, &runID, nil, nil)
 		if err != nil || len(issues) > 0 {
 			return out, issues, err
 		}
@@ -92,15 +99,8 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 	})
 }
 
-func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message, whatIfOverrides map[whatIfTarget]map[string]float64) (pages.Receipt, []pages.Issue, error) {
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, template pages.PageTemplate, language, key string, runID *int64, excerpts []Message, whatIfOverrides map[whatIfTarget]map[string]float64) (pages.Receipt, []pages.Issue, error) {
 	var out pages.Receipt
-	template, ok, err := pages.LoadTemplate(ctx, tx, p.user.ID, d.TemplateKey)
-	if err != nil {
-		return out, nil, err
-	}
-	if !ok || !template.AssistantEligible {
-		return out, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
-	}
 	var issues []pages.Issue
 	refs := make([]string, 0, len(d.Refs)+len(d.Bindings))
 	locations := map[string]string{}
@@ -173,7 +173,7 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(doc.Blocks) == 0 {
 		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
 	}
-	doc, err = pages.Validate(doc, language)
+	doc, err := pages.Validate(doc, language)
 	if err != nil {
 		return publicationError(out, err)
 	}
@@ -333,12 +333,21 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	if isPersonalTemplate || (isCustomTemplate && len(template.Slots) > 0) {
 		excerpts = nil
 	}
-	wire, err := json.Marshal(req)
+	// Studio edits keep the base preset version. Use the same resolved layout for
+	// binding, deduplication and publication, while retaining legacy preset keys.
+	var identity any = req
+	if pages.IsCustomTemplate(template.Key) {
+		identity = struct {
+			Request  any
+			Template pages.PageTemplate
+		}{req, template}
+	}
+	wire, err := json.Marshal(identity)
 	if m.failed(w, r, err) {
 		return
 	}
 	key := fmt.Sprintf("convert_page:%d:%d:%x", newest, template.Version, sha256.Sum256(wire))
-	out, issues, err := m.publishPage(ctx, tx, p, d, req.Language, key, nil, excerpts, validatedOverrides)
+	out, issues, err := m.publishPage(ctx, tx, p, d, template, req.Language, key, nil, excerpts, validatedOverrides)
 	if m.failed(w, r, err) {
 		return
 	}

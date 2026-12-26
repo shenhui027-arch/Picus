@@ -163,6 +163,10 @@ type esQueryFilter struct {
 	Environment string
 	Keyword     string
 	Indices     []string
+
+	// Implicit time bounds follow the first page for the lifetime of its PIT.
+	defaultStart bool
+	defaultEnd   bool
 }
 
 // buildESBoolQuery builds a strictly parameterized ES/OpenSearch bool query from validated filters.
@@ -182,39 +186,30 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 		"range": map[string]any{fields.Timestamp: timeRangeClause},
 	})
 
-	// Environment isolation:
-	// 1. If the admin mapped fields.Environment explicitly, always enforce exact term match for effective env.
-	// 2. If the source is not pinned to a single environment and a request asks for an environment,
-	//    match standard ECS/OTel environment fields.
-	// 3. If the source is pinned to cfg.Environment and fields.Environment was left default, exclude
-	//    documents that carry a conflicting environment value while keeping docs that omit the field.
+	// Explicit mappings are strict. For implicit ECS/OTel, every present field
+	// must agree. Only a pinned source can supply a missing document environment.
 	effectiveEnv := cmp.Or(f.Environment, cfg.Environment)
 	if effectiveEnv != "" {
-		switch {
-		case cfg.Fields.Environment != "":
+		if cfg.Fields.Environment != "" {
 			filters = append(filters, map[string]any{"term": map[string]any{cfg.Fields.Environment: effectiveEnv}})
-		case cfg.Environment == "":
-			filters = append(filters, map[string]any{
-				"bool": map[string]any{
-					"minimum_should_match": 1,
-					"should": []any{
-						map[string]any{"term": map[string]any{fields.Environment: effectiveEnv}},
-						map[string]any{"term": map[string]any{"deployment.environment": effectiveEnv}},
-					},
-				},
-			})
-		default:
-			// Both default fields are optional on a pinned source. Each present field must
-			// agree with the binding, including when ECS and OTel coexist on one document.
+		} else {
+			var matches []any
 			for _, field := range []string{fields.Environment, "deployment.environment"} {
+				match := map[string]any{"term": map[string]any{field: effectiveEnv}}
+				matches = append(matches, match)
 				filters = append(filters, map[string]any{"bool": map[string]any{
 					"minimum_should_match": 1,
 					"should": []any{
-						map[string]any{"term": map[string]any{field: effectiveEnv}},
+						match,
 						map[string]any{"bool": map[string]any{"must_not": []any{
 							map[string]any{"exists": map[string]any{"field": field}},
 						}}},
 					},
+				}})
+			}
+			if cfg.Environment == "" {
+				filters = append(filters, map[string]any{"bool": map[string]any{
+					"minimum_should_match": 1, "should": matches,
 				}})
 			}
 		}
@@ -272,8 +267,10 @@ func expandLevelVariants(levels []string) []string {
 			aliases = []string{"warn", "warning"}
 		case "error", "err":
 			aliases = []string{"error", "err"}
-		case "fatal", "critical", "crit":
-			aliases = []string{"fatal", "critical"}
+		case "fatal", "critical", "crit", "emerg", "alert", "panic":
+			aliases = []string{"fatal", "critical", "crit", "emerg", "alert", "panic"}
+		case "info", "information", "notice":
+			aliases = []string{"info", "information", "notice"}
 		}
 		for _, a := range aliases {
 			add(a)
@@ -316,6 +313,19 @@ func parseLogQLToESFilter(query string) esQueryFilter {
 	if query == "" {
 		return f
 	}
+	addLevels := func(op, val string) {
+		if op == "=" {
+			if val != "" {
+				f.Levels = append(f.Levels, val)
+			}
+			return
+		}
+		for _, part := range strings.Split(val, "|") {
+			if p := strings.TrimSpace(part); p != "" {
+				f.Levels = append(f.Levels, p)
+			}
+		}
+	}
 	selector := logSampleSelector(query)
 	pipeline := query
 	if selector != "" {
@@ -346,15 +356,7 @@ func parseLogQLToESFilter(query string) esQueryFilter {
 					f.Host = val
 				}
 			case "detected_level", "level", "severity_text":
-				if op == "=" {
-					f.Levels = append(f.Levels, val)
-				} else if op == "=~" {
-					for _, part := range strings.Split(val, "|") {
-						if p := strings.TrimSpace(part); p != "" {
-							f.Levels = append(f.Levels, p)
-						}
-					}
-				}
+				addLevels(op, val)
 			case "trace_id", "traceid", "traceID", "traceId":
 				if op == "=" && traceIDPattern.MatchString(val) {
 					f.TraceID = val
@@ -367,9 +369,7 @@ func parseLogQLToESFilter(query string) esQueryFilter {
 			key, op, val := m[1], m[2], unquoteLogQL(m[3])
 			switch key {
 			case "detected_level", "level", "severity_text":
-				if op == "=" && val != "" {
-					f.Levels = append(f.Levels, val)
-				}
+				addLevels(op, val)
 			case "trace_id", "traceid", "traceID", "traceId":
 				if op == "=" && traceIDPattern.MatchString(val) {
 					f.TraceID = val
