@@ -44,7 +44,9 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
   const noCoverage = result.evaluated_points === 0;
   const leftUnknown = result.left_boundary_unknown_count ?? 0;
   const partial = (result.unknown_points ?? 0) > 0 || leftUnknown > 0;
-  const hasHistory = result.valid && !promUnavailable;
+  const hasIssues = result.issues?.length > 0;
+  const canReplay = result.valid && !hasIssues;
+  const hasHistory = canReplay && !promUnavailable;
 
   return (
     <section
@@ -73,7 +75,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
         <p className="m-0 text-xs leading-5 text-muted">{result.summary}</p>
       )}
 
-      {result.issues?.length > 0 && (
+      {hasIssues && (
         <ul role="alert" className="m-0 flex list-none flex-col gap-1 rounded-lg border border-bad-line bg-bad-soft/60 px-3 py-2 text-xs text-bad-text">
           {result.issues.map((issue, idx) => (
             <li key={idx} className="flex items-start gap-1.5">
@@ -84,7 +86,7 @@ export function BacktestCard({ result, compact = false }: { result: BacktestResu
         </ul>
       )}
 
-      {result.valid && promUnavailable && (
+      {canReplay && promUnavailable && (
         <div
           role="status"
           className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft/50 px-3 py-2 text-xs leading-5 text-fg"

@@ -187,6 +187,22 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
     expect(html).toContain(i18n.t('alertrules:backtest.unknown', { count: 4, warmup: 3 }));
   });
 
+  it.each([false, true])('shows replay issues without inferring history or an outage (Prometheus available: %s)', async available => {
+    const i18n = await makeI18n();
+    const issue = '无法等价回放此规则';
+    const result = {
+      valid: true, issues: [issue], generated_promql: 'up @ end()', window: '24h', prometheus_available: available,
+      firing_count: 0, firing_windows: [], series_count: 0, cardinality_risk: 'low', noise_grade: 'unknown',
+      summary: '规则校验通过，未执行回放', evaluated_points: 0,
+    };
+    const html = renderToStaticMarkup(wrap(i18n, <BacktestCard result={result} />));
+    expect(html).toContain(alertrules.backtest.valid);
+    expect(html).toContain(issue);
+    expect(html).not.toContain(alertrules.backtest.promUnavailable);
+    expect(html).not.toContain(alertrules.backtest.noCoverage);
+    expect(html).not.toContain(alertrules.backtest.firingCount);
+  });
+
   it('shows honest Prometheus unavailable notice when prometheus_available is false', async () => {
     const i18n = await makeI18n();
     const html = renderToStaticMarkup(
