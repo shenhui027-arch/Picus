@@ -15,7 +15,8 @@ import type {
 } from './types';
 import { customTemplateToPageTemplate } from './templatePreview';
 
-export const MAX_STUDIO_BLOCKS = 24;
+export const MAX_STUDIO_BLOCKS = 15;
+const MAX_STUDIO_TEXT_BLOCKS = 2;
 export const MAX_STUDIO_SLOTS = 24;
 export const MAX_STUDIO_COVER = 12;
 export const MAX_STUDIO_SECTIONS = 12;
@@ -42,11 +43,6 @@ const SERIES_SOURCES: readonly SlotSource[] = [
   { kind: 'query_promql', pick: 'series' },
   { kind: 'log_stats', pick: 'series' },
 ];
-const RANKING_CHART_SOURCES: readonly SlotSource[] = [
-  { kind: 'query_promql', pick: 'vector.topk' },
-  { kind: 'log_stats', pick: 'categories' },
-  { kind: 'log_stats', pick: 'services' },
-];
 const SCALAR_SOURCES: readonly SlotSource[] = [
   { kind: 'query_promql', pick: 'value' },
   { kind: 'query_promql', pick: 'series.last' },
@@ -68,8 +64,11 @@ export function defaultSourcesForChartKind(kind: ChartKind): SlotSource[] {
         { kind: 'query_promql', pick: 'value' },
         { kind: 'query_promql', pick: 'series.last' },
       ];
-    default:
-      return RANKING_CHART_SOURCES.map(s => ({ ...s }));
+    default: {
+      // Workflow scaffolding takes the first compatible pick. Stacked bars group logs by level.
+      const picks = kind === 'stacked_bar' ? ['categories', 'services'] : ['services', 'categories'];
+      return [{ kind: 'query_promql', pick: 'vector.topk' }, ...picks.map(pick => ({ kind: 'log_stats', pick }))];
+    }
   }
 }
 
@@ -104,7 +103,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'studio.palette.comparisonChart',
     keyPrefix: 'compare_chart',
     category: 'visual',
-    defaultSlot: { required: true, sources: RANKING_CHART_SOURCES },
+    defaultSlot: { required: true, sources: defaultSourcesForChartKind('bar') },
   },
   {
     id: 'topology',
@@ -124,14 +123,7 @@ export const STUDIO_PALETTE: readonly PaletteItem[] = [
     defaultTitleKey: 'blocks.defaultTitle.evidence',
     keyPrefix: 'evidence',
     category: 'metric',
-    defaultSlot: {
-      required: false,
-      sources: [
-        { kind: '*', pick: '' },
-        { kind: 'query_promql', pick: 'series' },
-        { kind: 'query_logql', pick: 'lines' },
-      ],
-    },
+    defaultSlot: { required: false, sources: WILDCARD_SOURCES },
   },
   {
     id: 'checklist',
@@ -338,7 +330,15 @@ function completeStudioKpis(draft: StudioDraft): StudioDraft {
   return { ...draft, blocks, slots };
 }
 
+export function studioBlockLimitError(blocks: StudioBlockDraft[], adding?: BlockType): string | null {
+  const count = blocks.length + (adding ? 1 : 0);
+  if (count < 1 || count > MAX_STUDIO_BLOCKS) return 'studio.validation.blocksRange';
+  const notes = blocks.filter(block => block.type === 'text').length + (adding === 'text' ? 1 : 0);
+  return notes > MAX_STUDIO_TEXT_BLOCKS ? 'studio.validation.textLimit' : null;
+}
+
 export function appendStudioBlock(draft: StudioDraft, item: PaletteItem, title: string): StudioDraft {
+  if (studioBlockLimitError(draft.blocks, item.type)) return draft;
   const key = generateUniqueBlockKey(item.keyPrefix, [...draft.blocks, ...draft.slots].map(entry => entry.key));
   const defaultSlot = createDefaultSlotForPaletteItem(
     key,
@@ -533,9 +533,8 @@ export function validateStudioDraft(draft: StudioDraft): string | null {
   const desc = draft.description.trim();
   if (desc.length > 400) return 'studio.validation.descriptionTooLong';
   if (/[<>]/.test(desc)) return 'studio.validation.invalidChars';
-  if (draft.blocks.length === 0 || draft.blocks.length > MAX_STUDIO_BLOCKS) {
-    return 'studio.validation.blocksRange';
-  }
+  const blockError = studioBlockLimitError(draft.blocks);
+  if (blockError) return blockError;
   for (const blk of draft.blocks) {
     if (blk.slots?.length === 1 && isStudioKpi(blk, draft.slots)) return 'studio.validation.slotsLimit';
     if (blk.title && (blk.title.trim().length > 48 || /[<>]/.test(blk.title))) {

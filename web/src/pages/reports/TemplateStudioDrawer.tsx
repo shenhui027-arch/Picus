@@ -24,6 +24,7 @@ import {
   STUDIO_PALETTE,
   STUDIO_THEMES,
   STUDIO_WIDTHS,
+  studioBlockLimitError,
   updateStudioBlock,
   type PaletteItem,
   type StudioBlockDraft,
@@ -74,6 +75,8 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
     setDraggingKey(null);
   });
   const { draft, setDraft, isAdmin, newSectionTitle, setNewSectionTitle, setErrorMsg, viewingLatest, readOnly } = editor;
+  const blockError = studioBlockLimitError(draft.blocks);
+  const errorMsg = blockError ? t(blockError) : editor.errorMsg;
 
   useEffect(() => {
     if (!open) return;
@@ -100,10 +103,6 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
   );
 
   const appendBlock = (item: PaletteItem) => {
-    if (draft.blocks.length >= MAX_STUDIO_BLOCKS) {
-      setErrorMsg(t('studio.validation.blocksRange'));
-      return;
-    }
     const next = appendStudioBlock(draft, item, t(item.defaultTitleKey));
     if (next === draft) {
       setErrorMsg(t('studio.validation.slotsLimit'));
@@ -229,9 +228,9 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
             <Badge tone="neutral" className="tabular-nums">
               {t('templates.blocksCount', { count: draft.blocks.length })}
             </Badge>
-            {editor.errorMsg && (
+            {errorMsg && (
               <span role="alert" className="font-medium text-bad-text">
-                {editor.errorMsg}
+                {errorMsg}
               </span>
             )}
           </div>
@@ -244,7 +243,7 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
                 {t(viewingLatest ? 'studio.loadLatest' : 'studio.reviewLatest')}
               </Button>
             ) : (
-              <Button size="sm" variant="primary" disabled={editor.saving} onClick={editor.handleSave}>
+              <Button size="sm" variant="primary" disabled={editor.saving || !!blockError} onClick={editor.handleSave}>
                 {editor.saving ? <Spinner size={12} /> : <Save size={13} aria-hidden />}
                 <span>{draft.editingId !== null ? t('studio.saveChanges') : t('studio.createAction')}</span>
               </Button>
@@ -422,12 +421,13 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
               <div className="grid grid-cols-2 gap-1.5" data-studio-palette="">
                 {STUDIO_PALETTE.map(item => {
                   const label = t(item.labelKey);
+                  const limit = studioBlockLimitError(draft.blocks, item.type);
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      title={label}
-                      disabled={draft.blocks.length >= MAX_STUDIO_BLOCKS}
+                      title={limit ? t(limit) : label}
+                      disabled={!!limit}
                       onClick={() => appendBlock(item)}
                       className="motion-fast flex min-w-0 items-center gap-1 rounded-md border border-line bg-panel px-2 py-2 text-left text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent-soft/40 disabled:opacity-45"
                     >
