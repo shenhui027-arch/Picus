@@ -218,7 +218,7 @@ func TestPartialLogSearchEvidence(t *testing.T) {
 	quiet := logLines("info", "info", "info", "info", "info", "info")
 	for _, tc := range []struct {
 		name, tool, route, args, body, status, countKey string
-		count                                          int
+		count                                           int
 	}{
 		{"quiet lines", "query_logql", lokiQuery, query, `{` + shards + `,` + quiet[1:], "partial_shards_failed", "returned", 6},
 		{"empty lines", "query_logql", lokiQuery, query, `{` + timeout + `,"items":[]}`, "timeout", "returned", 0},
