@@ -329,6 +329,24 @@ func TestOverflowCompressesOnce(t *testing.T) {
 	}
 }
 
+func TestTurnBudgetIncludesOverflowRetry(t *testing.T) {
+	calls := make([]llm.ToolCall, keepRecentResults+1)
+	for i := range calls {
+		calls[i] = call("read", "{}")
+	}
+	for _, limit := range []int{2, 3} {
+		model := script(use("", calls...), fail(&llm.Error{Status: 400, Code: "context_length_exceeded"}), say("已根据现有记录汇总。"))
+		res := mustRun(t, NewMemory(nil), t.Context(), Request{Model: model, Limits: Limits{MaxTurns: limit},
+			Tools: []Tool{tool("read", "viewer", nil, strings.Repeat("日志", 100))}})
+		last := model.request(t, limit-1).Messages
+		if model.calls() != limit || res.Steps != limit || !last[len(last)-1].MidTurn ||
+			limit == 2 && res.StopReason != StopMaxTurns ||
+			limit == 3 && (res.Status != StatusCompleted || res.Text != "已根据现有记录汇总。") {
+			t.Fatalf("limit %d: result %+v after %d calls", limit, res, model.calls())
+		}
+	}
+}
+
 // streamingFailure streams a piece of text and then breaks off.
 type streamingFailure struct{ calls int }
 

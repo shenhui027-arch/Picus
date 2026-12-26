@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // A run and one row per step (pending) are written, with the advance job, in the transaction of
 // whatever triggered it (createRun). The advance job only claims the run (queued or waiting ->
 // running) and hands it to a goroutine of this process (drive): a step may take longer than one job
-// attempt. drive works the ready steps one at a time until none is ready, then either ends the run
+// attempt. drive starts ready steps as workers finish, then either ends the run
 // or, when a started step still waits for something outside (an approval, a delivery, a timer),
 // parks it as "waiting". The periodic tick settles parked steps whose wait is over and requeues
 // ready runs missing an advance job. The driver works while "running", the tick while "waiting";
@@ -33,7 +34,7 @@ import (
 
 const (
 	maxDriving         = 4                // runs driven at once in this process
-	maxStepConcurrency = 4                // concurrent steps per DAG wave within one run
+	maxStepConcurrency = 4                // concurrent steps within one run
 	tickInterval       = 5 * time.Second  // how often parked runs, schedules and lost jobs are looked at
 	maxOutputBytes     = 64 << 10         // a step's input or output as stored; larger values are shrunk
 	maxFieldBytes      = 64 << 10         // one expanded string field
@@ -209,7 +210,8 @@ func (m *Module) start(ctx context.Context, runID int64) error {
 		return nil
 	}
 	runCtx, cancelRun := context.WithCancel(m.ctx)
-	m.drivers[runID] = cancelRun
+	driver := &runDriver{cancel: cancelRun, tick: make(chan struct{}, 1)}
+	m.drivers[runID] = driver
 	// Count admission too, so Stop can cancel and wait without holding a mutex over SQL.
 	m.wg.Add(1)
 	m.mu.Unlock()
@@ -244,67 +246,84 @@ func (m *Module) start(ctx context.Context, runID int64) error {
 				}
 			}
 		}()
-		m.drive(runCtx, runID)
+		m.drive(runCtx, runID, driver.tick)
 	}()
 	return nil
 }
 
-// drive works a claimed run until no step is ready.
-//
-// Each wave reads the run's definition and step rows and collects every pending step whose
-// incoming edges have all reached a terminal state (the trigger is always terminal).
-// Join semantics:
-//   - join_mode "" / "all": all incoming edges must be live (succeeded, or failed/unknown with
-//     on_error="continue" on non-condition parents).
-//   - join_mode "any": at least one incoming edge must be live while all others are terminal.
-//
-// Steps whose join condition is not met are marked skipped ("branch" or "upstream") immediately;
-// executable ready steps run concurrently in a bounded worker pool (maxStepConcurrency) with
-// serialized step persistence and clean ctx cancellation.
-//
-// When no step is ready: if any step is still running or waiting_approval (it has a wait), the run
-// is parked as "waiting"; otherwise it ends: "succeeded" when no non-continue step failed or is
-// unknown, else "failed" with reason step_failed / step_unknown naming the first such step.
-func (m *Module) drive(ctx context.Context, runID int64) {
+// A step reports exactly once, after it has either run or unwound its own stack.
+// The driver is the only consumer and the only owner of the in-flight set.
+type stepCompletion struct {
+	id  string
+	out outcome
+}
+
+// drive advances the graph on each completion. A running worker keeps its input
+// snapshot; later completions can only affect steps that have not been dispatched.
+// The driver parks only when all local work has drained and external waits remain.
+func (m *Module) drive(ctx context.Context, runID int64, tick <-chan struct{}) {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
 	released := false
 	defer func() {
-		if recovered := recover(); recovered != nil {
+		recovered := recover()
+		cancel()
+		// Each outstanding worker has a buffered result slot, even on early exit.
+		workers.Wait()
+		if recovered != nil {
 			m.log.Error("workflow driver panicked", "run", runID, "panic_type", fmt.Sprintf("%T", recovered))
 		}
 		if !released {
-			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			defer cancel()
-			if err := m.interruptRun(recordCtx, m.pool, runID); err != nil {
+			recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			defer stop()
+			if err := m.interruptRun(recordCtx, m.pool, runID, false); err != nil {
 				m.log.Error("interrupt workflow run", "run", runID, "error", err)
 			}
 		}
 	}()
+
+	run, version, steps, stop, err := m.loadDriveState(ctx, runID)
+	if stop {
+		released = true
+		return
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("read workflow run", "run", runID, "error", err)
+		}
+		return
+	}
+	def := *version.Definition
+	stepDefByID := make(map[string]Step, len(def.Steps))
+	inputs := make(map[string][]string, len(def.Steps))
+	for _, s := range def.Steps {
+		stepDefByID[s.ID] = s
+		inputs[s.ID] = referencedSteps(s)
+	}
+	index := make(map[string]int, len(steps))
+	for i, step := range steps {
+		index[step.StepID] = i
+	}
+
 	var saveMu sync.Mutex
+	inFlight := make(map[string]bool)
+	done := make(chan stepCompletion, maxStepConcurrency)
+	var settled chan error
 	for ctx.Err() == nil {
-		run, version, steps, stop, err := m.loadDriveState(ctx, runID)
-		if stop {
-			released = true
-			return
-		}
-		if err != nil {
-			if ctx.Err() == nil {
-				m.log.Error("read workflow run", "run", runID, "error", err)
-			}
-			return
-		}
-		def := *version.Definition
-		stepDefByID := make(map[string]Step, len(def.Steps))
-		for _, s := range def.Steps {
-			stepDefByID[s.ID] = s
-		}
 		byID := make(map[string]RunStep, len(steps))
+		var waiting []string
 		for _, s := range steps {
 			byID[s.StepID] = s
+			if s.wait != nil {
+				waiting = append(waiting, s.StepID)
+			}
 		}
-		var skips []stepSkipOutcome
-		var toRun []Step
+		var changed []string
 		for _, step := range def.Steps {
-			if byID[step.ID].Status != StepPending {
+			if ctx.Err() != nil {
+				return
+			}
+			if inFlight[step.ID] || byID[step.ID].Status != StepPending {
 				continue
 			}
 			ready, immediate := evaluateReadyStep(def, step, stepDefByID, byID)
@@ -312,58 +331,112 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 				continue
 			}
 			if immediate != nil {
-				skips = append(skips, stepSkipOutcome{stepID: step.ID, out: *immediate})
-			} else {
-				toRun = append(toRun, step)
+				event := stepCompletion{step.ID, *immediate}
+				if !m.recordStepCompletion(ctx, &saveMu, runID, event, "save skipped workflow step") {
+					return
+				}
+				changed = append(changed, step.ID)
+				continue
 			}
+			// Any releases control early, but neither the join nor its descendants
+			// may read a still-running ancestor as missing. A skipped step is final.
+			if len(inFlight) == maxStepConcurrency || slices.ContainsFunc(inputs[step.ID], func(id string) bool {
+				return !stepEnded(byID[id].Status)
+			}) {
+				continue
+			}
+			// Reserve the ID before starting the goroutine. Its first SQL write can
+			// still be pending when another worker reports a completion.
+			inFlight[step.ID] = true
+			snapshot := steps
+			workers.Go(func() {
+				done <- stepCompletion{step.ID, m.executeGuarded(ctx, run, def, step, snapshot, &saveMu)}
+			})
 		}
-		if len(skips) > 0 {
-			notFound, err := m.saveSkipWave(ctx, runID, skips, &saveMu)
-			if notFound {
-				released = true
+
+		if len(changed) == 0 && len(inFlight) == 0 && settled == nil {
+			status, reason, params, ok := finalizeRunStatus(steps, stepDefByID)
+			if !ok {
+				m.log.Error("workflow has unfinished steps without a wait", "run", runID)
 				return
 			}
+			saveCtx, stop := context.WithTimeout(ctx, saveTimeout)
+			err = finishRun(saveCtx, m.pool, runID, status, reason, params)
+			stop()
 			if err != nil {
+				m.log.Error("finish workflow run", "run", runID, "error", err)
 				return
 			}
-		}
-		if len(toRun) > 0 {
-			notFound, err := m.executeWave(ctx, run, def, toRun, steps, &saveMu)
-			if ctx.Err() != nil {
-				return
-			}
-			if notFound {
-				released = true
-				return
-			}
-			if err != nil {
-				return
-			}
-			continue
-		}
-		if len(skips) > 0 {
-			continue
-		}
-		status, reason, params, ok := finalizeRunStatus(steps, stepDefByID)
-		if !ok {
-			m.log.Error("workflow step has no wait state", "run", runID)
+			released = true
 			return
 		}
-		saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-		err = finishRun(saveCtx, m.pool, runID, status, reason, params)
-		cancel()
-		if err != nil {
-			m.log.Error("finish workflow run", "run", runID, "error", err)
+		if len(changed) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick:
+				if len(waiting) > 0 && settled == nil {
+					// Polling an approval must not delay a different branch's completion.
+					result := make(chan error, 1)
+					settled = result
+					workers.Go(func() {
+						checkCtx, stop := context.WithTimeout(ctx, saveTimeout)
+						defer stop()
+						result <- m.settleRun(checkCtx, runID, true)
+					})
+				}
+				continue
+			case err := <-settled:
+				settled = nil
+				if err != nil && ctx.Err() == nil {
+					m.log.Error("settle running workflow", "run", runID, "error", err)
+				}
+				changed = waiting
+			case event := <-done:
+				delete(inFlight, event.id)
+				if ctx.Err() != nil || !m.recordStepCompletion(ctx, &saveMu, runID, event, "record workflow step") {
+					return
+				}
+				changed = append(changed, event.id)
+			}
+		}
+		steps = m.refreshDriveSteps(ctx, runID, steps, index, changed)
+		if steps == nil {
 			return
 		}
-		released = true
-		return
 	}
 }
 
-type stepSkipOutcome struct {
-	stepID string
-	out    outcome
+// Immediate outcomes and worker completions share the same serialized write.
+// A page may already have committed its step in the publishing transaction.
+func (m *Module) recordStepCompletion(ctx context.Context, saveMu *sync.Mutex, runID int64, event stepCompletion, failure string) bool {
+	err := event.out.err
+	if err == nil && !event.out.saved {
+		err = m.saveStepSerialized(ctx, saveMu, runID, event.id, event.out, nil, 0)
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errRunNotFound) {
+		m.log.Error(failure, "run", runID, "step", event.id, "error", err)
+	}
+	return err == nil
+}
+
+// Refresh only changed rows, including their stored truncation paths. Clone
+// before replacing rows so that workers keep the snapshot they started with.
+func (m *Module) refreshDriveSteps(ctx context.Context, runID int64, steps []RunStep, index map[string]int, changed []string) []RunStep {
+	readCtx, stop := context.WithTimeout(ctx, saveTimeout)
+	defer stop()
+	updated, err := runSteps(readCtx, m.pool, runID, changed...)
+	if err != nil || len(updated) != len(changed) {
+		if ctx.Err() == nil {
+			m.log.Error("refresh workflow steps", "run", runID, "steps", changed, "error", err)
+		}
+		return nil
+	}
+	next := slices.Clone(steps)
+	for _, step := range updated {
+		next[index[step.StepID]] = step
+	}
+	return next
 }
 
 func (m *Module) loadDriveState(ctx context.Context, runID int64) (Run, Version, []RunStep, bool, error) {
@@ -387,11 +460,13 @@ func (m *Module) loadDriveState(ctx context.Context, runID int64) (Run, Version,
 	return run, version, steps, false, nil
 }
 
-// evaluateReadyStep checks whether a pending step's incoming edges are all terminal and, if so,
-// returns either nil (step should execute) or an immediate skip/error outcome.
+// All waits for every incoming edge to finish and be live. Any fires on the
+// first live edge, but cannot skip a node until no unfinished edge can activate it.
+// A failed non-condition parent is live only when it explicitly continues.
 func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, byID map[string]RunStep) (bool, *outcome) {
 	totalIncoming, liveCount := 0, 0
 	otherBranch, failedParent := false, false
+	unfinished, unreadable := false, false
 	for _, edge := range def.Edges {
 		if edge.To != step.ID {
 			continue
@@ -403,7 +478,8 @@ func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, b
 		}
 		source := byID[edge.From]
 		if !stepEnded(source.Status) {
-			return false, nil
+			unfinished = true
+			continue
 		}
 		sourceDef := stepDefByID[edge.From]
 		if source.Status != StepSucceeded {
@@ -423,8 +499,8 @@ func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, b
 				Result *bool `json:"result"`
 			}
 			if json.Unmarshal(source.Output, &output) != nil || output.Result == nil {
-				o := failed("output_unreadable", nil)
-				return true, &o
+				unreadable = true
+				continue
 			}
 			if fmt.Sprint(*output.Result) != edge.Branch {
 				otherBranch = true
@@ -433,10 +509,17 @@ func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, b
 		}
 		liveCount++
 	}
-	live := totalIncoming > 0 && liveCount == totalIncoming
-	if step.JoinMode == JoinModeAny {
-		live = liveCount > 0
+	if step.JoinMode == JoinModeAny && liveCount > 0 {
+		return true, nil
 	}
+	if unfinished {
+		return false, nil
+	}
+	if unreadable {
+		o := failed("output_unreadable", nil)
+		return true, &o
+	}
+	live := totalIncoming > 0 && liveCount == totalIncoming
 	if !live && !(step.Type == StepPage && failedParent && !otherBranch) {
 		reason := "upstream"
 		if otherBranch {
@@ -448,88 +531,11 @@ func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, b
 	return true, nil
 }
 
-func (m *Module) saveSkipWave(ctx context.Context, runID int64, skips []stepSkipOutcome, saveMu *sync.Mutex) (bool, error) {
-	for _, item := range skips {
-		saveMu.Lock()
-		saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-		err := saveStep(saveCtx, m.pool, runID, item.stepID, item.out, nil, 0)
-		cancel()
-		saveMu.Unlock()
-		if err != nil {
-			if errors.Is(err, errRunNotFound) {
-				return true, nil
-			}
-			if ctx.Err() == nil {
-				m.log.Error("save skipped workflow step", "run", runID, "step", item.stepID, "error", err)
-			}
-			return false, err
-		}
-	}
-	return false, nil
-}
-
-func (m *Module) executeWave(ctx context.Context, run Run, def Definition, toRun []Step, steps []RunStep, saveMu *sync.Mutex) (bool, error) {
-	sem := make(chan struct{}, maxStepConcurrency)
-	var wg sync.WaitGroup
-	var errMu sync.Mutex
-	var firstErr error
-	var notFound bool
-
-	for _, s := range toRun {
-		step := s
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			wg.Wait()
-			return false, ctx.Err()
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			next := m.executeWithLock(ctx, run, def, step, steps, saveMu)
-			if ctx.Err() != nil {
-				return
-			}
-			if next.err != nil {
-				errMu.Lock()
-				if errors.Is(next.err, errRunNotFound) {
-					notFound = true
-				} else if firstErr == nil {
-					firstErr = next.err
-					m.log.Error("start workflow step", "run", run.ID, "step", step.ID, "error", next.err)
-				}
-				errMu.Unlock()
-				return
-			}
-			if next.saved {
-				return
-			}
-			saveMu.Lock()
-			saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-			err := saveStep(saveCtx, m.pool, run.ID, step.ID, next, nil, 0)
-			cancel()
-			saveMu.Unlock()
-			if err != nil {
-				errMu.Lock()
-				if errors.Is(err, errRunNotFound) {
-					notFound = true
-				} else if firstErr == nil && ctx.Err() == nil {
-					firstErr = err
-					m.log.Error("save workflow step", "run", run.ID, "step", step.ID, "error", err)
-				}
-				errMu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	return notFound, firstErr
-}
-
 func finalizeRunStatus(steps []RunStep, stepDefByID map[string]Step) (status, reason string, params map[string]any, ok bool) {
 	status = RunSucceeded
-	waiting := false
+	waiting, pending := false, false
 	for _, step := range steps {
+		pending = pending || step.Status == StepPending
 		if step.Status == StepRunning || step.Status == StepWaitingApproval {
 			if step.wait == nil {
 				return "", "", nil, false
@@ -547,5 +553,5 @@ func finalizeRunStatus(steps []RunStep, stepDefByID map[string]Step) (status, re
 	if waiting {
 		return RunWaiting, "", nil, true
 	}
-	return status, reason, params, true
+	return status, reason, params, !pending && len(steps) == len(stepDefByID)
 }

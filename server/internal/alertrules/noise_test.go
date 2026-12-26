@@ -1,10 +1,70 @@
 package alertrules
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"picus/internal/anomaly"
 )
+
+func TestNoiseCoverageRequiresRepeatedFiringsAndCountsBeforeLimit(t *testing.T) {
+	first, last := time.Now().Add(-20*24*time.Hour), time.Now().Add(-time.Hour)
+	sample := func(recent, total int) noiseSample {
+		return noiseSample{AnomalyNoise: AnomalyNoise{Firings7d: recent, Firings30d: total}, first: &first, last: &last}
+	}
+	for _, tc := range []struct {
+		status                               string
+		history                              map[string]noiseSample
+		gaps                                 []string
+		firings, observed, assessed, matched int
+	}{
+		{"no_data", nil, nil, 0, 0, 0, 0},
+		{"not_configured", nil, []string{"rules_unconfigured"}, 0, 0, 0, 0},
+		{"insufficient", map[string]noiseSample{"one": sample(2, 2), "two": sample(1, 1)}, nil, 3, 2, 0, 0},
+		{"quiet", map[string]noiseSample{"one": sample(0, 3)}, nil, 3, 1, 1, 0},
+		{"noisy", map[string]noiseSample{"one": sample(3, 3), "two": sample(6, 8)}, nil, 11, 2, 2, 2},
+		{"partial", map[string]noiseSample{"one": sample(0, 3)}, []string{"shadow"}, 3, 1, 1, 0},
+		{"partial", map[string]noiseSample{"one": sample(3, 3)}, []string{"rules"}, 3, 1, 1, 1},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			res := NoiseDiagnoseResponse{Coverage: NoiseCoverage{MinimumFirings: minNoiseFirings, Gaps: tc.gaps}}
+			res.rankNoise(tc.history, nil, nil, 1)
+			c := res.Coverage
+			if c.Status != tc.status || c.Firings != tc.firings || c.ObservedRules != tc.observed || c.AssessedRules != tc.assessed ||
+				res.Total != tc.matched || len(res.Items) != min(1, tc.matched) || res.Summary != "" {
+				t.Fatalf("unexpected diagnosis: %+v", res)
+			}
+			if tc.firings == 0 && (c.FirstFiring != nil || c.LastFiring != nil) ||
+				tc.firings > 0 && (c.FirstFiring == nil || c.LastFiring == nil || !c.FirstFiring.Equal(first) || !c.LastFiring.Equal(last)) {
+				t.Fatalf("wrong time coverage: %+v", c)
+			}
+		})
+	}
+}
+
+func TestNoiseDiagnoseMissingAndUnreadableHistory(t *testing.T) {
+	svc := newTestAlertService(t, "")
+	client := &fakeLLMClient{responses: []string{`{"summary":"unused"}`}}
+	svc.UseModels(fakeModels{client: client})
+	svc.pool = nil
+	req := NoiseDiagnoseRequest{UseAI: true, ModelID: 1}
+	res, err := svc.DiagnoseNoise(t.Context(), req)
+	if err != nil || res.Coverage.Status != "not_configured" || len(res.Coverage.Gaps) == 0 || client.calls.Load() != 0 {
+		t.Fatalf("missing history: %+v, err=%v", res, err)
+	}
+	if testPool == nil {
+		return
+	}
+	svc.pool = testPool
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	res, err = svc.DiagnoseNoise(ctx, req)
+	if err != nil || res.Coverage.Status != "unavailable" || len(res.Coverage.Gaps) == 0 ||
+		res.Summary != "" || res.LLMEnriched || client.calls.Load() != 0 {
+		t.Fatalf("unreadable history: %+v, err=%v", res, err)
+	}
+}
 
 func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 	if testPool == nil {

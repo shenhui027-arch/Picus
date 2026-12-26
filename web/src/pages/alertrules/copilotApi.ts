@@ -82,8 +82,19 @@ export interface NoisyRuleDiagnosis {
 export interface NoiseDiagnoseResponse {
   items: NoisyRuleDiagnosis[];
   total: number;
+  coverage: {
+    status: 'not_configured' | 'unavailable' | 'partial' | 'no_data' | 'insufficient' | 'quiet' | 'noisy';
+    first_firing: string | null;
+    last_firing: string | null;
+    firings: number;
+    observed_rules: number;
+    assessed_rules: number;
+    minimum_firings: number;
+    gaps: ('history_unconfigured' | 'incidents' | 'shadow' | 'rules_unconfigured' | 'rules')[];
+  };
   summary: string;
   llm_enriched: boolean;
+  llm_error?: 'unavailable' | 'model_changed' | 'failed';
 }
 
 export type ProposalDomain = 'alert_rule' | 'anomaly_rule' | 'alert_policy' | 'silence' | 'redaction';
@@ -141,8 +152,9 @@ export function useAlertBacktest() {
 
 export function useNoiseDiagnose() {
   return useMutation({
-    mutationFn: (req: { limit?: number; language?: string } = {}) =>
+    mutationFn: (req: { limit: number } & ({ use_ai?: false } | { use_ai: true; model_id: number; language: string })) =>
       api<NoiseDiagnoseResponse>('/alert-rules/noise-diagnose', { method: 'POST', body: req }),
+    retry: false,
   });
 }
 

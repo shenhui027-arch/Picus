@@ -88,7 +88,7 @@ func TestInterruptOrphansDoesNotHoldMuDuringQuery(t *testing.T) {
 	}
 	// Register an active driver for runID; interruptRun must leave it untouched.
 	e.m.mu.Lock()
-	e.m.drivers[runID] = func() {}
+	e.m.drivers[runID] = &runDriver{}
 	e.m.mu.Unlock()
 	if err := e.m.interruptOrphans(ctx); err != nil {
 		t.Fatal(err)

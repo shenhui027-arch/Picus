@@ -76,11 +76,17 @@ func TestReconcileRestoredDB(t *testing.T) {
 	SELECT 'managed_reconcile', jsonb_build_object('target_id', id, 'version', 1, 'actor', 'alice'), 5 FROM target;`)
 	actionStates := `SELECT array_agg(status ORDER BY id) FROM action_requests`
 	deliveryStates := `SELECT array_agg(status ORDER BY sha256) FROM managed_deliveries`
+	exec(`INSERT INTO config_proposals(domain,title,payload,status,source,proposed_by,execution_id)
+		VALUES ('silence','older backup','{}','approved','mcp','alice',gen_random_uuid()),
+		       ('silence','not reviewed','{}','pending','mcp','alice',NULL),
+		       ('silence','completed','{}','applied','mcp','alice',gen_random_uuid())`)
+	proposalStates := `SELECT array_agg(status ORDER BY id) FROM config_proposals`
 	if err := reconcileRestoredDB(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	check(actionStates, "approved", "running", "succeeded", "pending", "running", "approved")
 	check(deliveryStates, "applied", "approved", "pending", "running")
+	check(proposalStates, "approved", "pending", "applied")
 
 	exec(`INSERT INTO jobs (kind, args, max_attempts, run_at) VALUES ('database_restore_pending', '{}', 1, 'infinity')`)
 	for range 2 { // The second start must not write a second audit event.
@@ -95,6 +101,8 @@ func TestReconcileRestoredDB(t *testing.T) {
 	check(`SELECT ARRAY[successes::text] FROM change_run_eligibility WHERE scope_key = 'scope1'`, "0")
 	check(`SELECT array_agg(args->>'run_id') FROM jobs WHERE kind IN ('action_execute', 'change_run_dispatch', 'change_run_advance')`, "3")
 	check(deliveryStates, "applied", "unknown", "pending", "unknown")
+	check(proposalStates, "uncertain", "pending", "applied")
+	check(`SELECT ARRAY[detail->>'config_proposals'] FROM audit_log WHERE action = 'database.restore_reconciled'`, "1")
 	check(`SELECT array_agg(result_code ORDER BY sha256) FROM managed_deliveries`, "unchanged", "interrupted", "", "interrupted")
 	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE sealed IS NOT NULL`, "pending")
 	check(`SELECT array_agg(sha256) FROM managed_deliveries WHERE finished_at IS NULL`, "pending")

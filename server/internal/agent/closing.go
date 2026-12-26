@@ -40,9 +40,19 @@ func (r *run) tokenClosingDue() bool {
 	return limit > 0 && r.usage.InputTokens >= limit*closeAtPercent/100
 }
 
-func (r *run) turnClosingDue() bool {
-	return r.limits.MaxTurns > 0 && r.turns >= r.limits.MaxTurns-1 ||
-		r.steerDeadline > 0 && r.turns >= r.steerDeadline
+func (r *run) turnCount() int { return int(r.attempts.Load()) }
+
+// evidenceLeft excludes the coordinator's closing turn. A parallel branch can
+// spend only its reservation, even while the other branches have yet to start.
+func (r *run) evidenceLeft() int {
+	used, left := r.turnCount(), r.remaining
+	if r.limits.MaxTurns > 0 {
+		left = min(left, r.limits.MaxTurns-1-used)
+	}
+	if r.steerDeadline > 0 {
+		left = min(left, r.steerDeadline-used)
+	}
+	return max(left, 0)
 }
 
 // budget is asked before every turn of a loop. It starts the closing turn of the run when the
@@ -92,26 +102,33 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 
 // turnBudget reserves the last allowed turn for the coordinator and stops further turns after it.
 func (r *run) turnBudget(l *loop) (out outcome, stopped bool) {
-	if r.closingTurn > 0 && r.turns >= r.closingTurn {
+	if l.parent != nil {
+		if r.closingTurn > 0 || r.evidenceLeft() == 0 {
+			return outcome{status: StatusCompleted, closed: true}, true
+		}
+		return outcome{}, false
+	}
+	if r.closingTurn > 0 && r.turnCount() >= r.closingTurn {
 		r.notice(l, StopMaxTurns)
 		return outcome{status: StatusLimit, stop: StopMaxTurns}, true
 	}
 	if r.closingTurn == 0 {
-		if !r.turnClosingDue() {
+		if r.evidenceLeft() > 0 {
 			return outcome{}, false
 		}
-		r.closingTurn = r.turns + 1
+		r.closingTurn = r.turnCount() + 1
 		r.emit(Event{Type: EventNotice, Message: "已到调查取证轮数上限，进入结案轮。"})
-	}
-	if l.parent != nil {
-		return outcome{status: StatusCompleted, closed: true}, true
 	}
 	const closingTurnsPrompt = "closing_turns_prompt"
 	if !r.notified[closingTurnsPrompt] {
 		r.notified[closingTurnsPrompt] = true
+		text := "（平台提醒）这是最后一轮。请直接用文字回答，说明已有依据和仍未查明的事项，不要再调用工具。"
+		if l.final != nil {
+			text = fmt.Sprintf(msgClosingTurns, l.final.Name)
+		}
 		l.messages = append(l.messages, llm.Message{
 			Role:    llm.RoleUser,
-			Text:    fmt.Sprintf(msgClosingTurns, l.finalName()),
+			Text:    text,
 			MidTurn: true,
 		})
 	}

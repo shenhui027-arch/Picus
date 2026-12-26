@@ -169,6 +169,37 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
     expect(html).not.toContain(alertrules.backtest.firingCount);
   });
 
+  it('renders local coverage in the selected language without treating missing samples as a clean bill of health', async () => {
+    const english = (await import('../../locales/en/alertrules.json')).default;
+    const traditional = (await import('../../locales/zh-TW/alertrules.json')).default;
+    for (const [lang, resource] of [['zh-CN', alertrules], ['zh-TW', traditional], ['en', english]] as const) {
+      const i18n = createInstance();
+      await i18n.init({ lng: lang, resources: { [lang]: { alertrules: resource } } });
+      for (const status of ['no_data', 'insufficient', 'unavailable', 'not_configured', 'partial', 'quiet'] as const) {
+        const firings = status === 'insufficient' ? 1 : status === 'quiet' ? 3 : 0;
+        const html = renderToStaticMarkup(wrap(i18n, (
+          <NoiseDiagnoseList
+            data={{
+              items: [], total: 0, summary: 'server-side text', llm_enriched: false,
+              coverage: {
+                status, firings, observed_rules: firings ? 1 : 0, assessed_rules: firings === 3 ? 1 : 0,
+                first_firing: firings ? '2026-12-20T12:20:00Z' : null, last_firing: firings ? '2026-12-20T12:20:00Z' : null,
+                minimum_firings: 3, gaps: status === 'partial' ? ['shadow'] : [],
+              },
+            }}
+            backtestResults={{}} backtestingKey={null} proposingKey={null}
+            onBacktest={() => {}} onPropose={() => {}} onExplain={() => {}}
+          />
+        )));
+        expect(html).toContain(resource.noiseDiagnose.status[status].replace('{{minimum}}', '3'));
+        expect(html).not.toContain('server-side text');
+        expect(html).not.toContain(resource.noiseDiagnose.explain);
+        if (status !== 'quiet') expect(html).not.toContain(resource.noiseDiagnose.status.quiet);
+        if (status === 'partial') expect(html).toContain(resource.noiseDiagnose.gaps.shadow);
+      }
+    }
+  });
+
   it('renders NoiseDiagnoseList with ranked noisy rules and tuning action buttons', async () => {
     const i18n = await makeI18n();
     const html = renderToStaticMarkup(
@@ -179,6 +210,10 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
             total: 1,
             llm_enriched: true,
             summary: '共识别 1 条高频抖动规则',
+            coverage: {
+              status: 'noisy', firings: 42, observed_rules: 1, assessed_rules: 1, minimum_firings: 3, gaps: [],
+              first_firing: '2026-12-01T12:00:00Z', last_firing: '2026-12-22T12:20:00Z',
+            },
             items: [
               {
                 rule_key: 'custom:HighCpuSpike',

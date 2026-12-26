@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -165,7 +166,9 @@ type commitResult struct {
 }
 
 type editRequest struct {
-	key, op string
+	key, op             string
+	proposalExecutionID string
+	dependency          *EntryDependency
 	payload
 	baseVersion *int
 	versionID   int64
@@ -173,11 +176,12 @@ type editRequest struct {
 }
 
 type pendingEdit struct {
-	key, op    string
-	version    int
-	rollbackOf *int64
-	previous   []uiFile
-	after      []byte
+	key, op             string
+	proposalExecutionID string
+	version             int
+	rollbackOf          *int64
+	previous            []uiFile
+	after               []byte
 }
 
 type batchItem struct {
@@ -192,8 +196,8 @@ type batchResult struct {
 	Warnings []Issue           `json:"warnings"`
 }
 
-func (s *Service) stage(d catalog.Domain, edits []pendingEdit) (string, error) {
-	tmp, err := copyCategory(s.root, d.Dir)
+func (s *Service) stage(d catalog.Domain, edits []pendingEdit, related ...string) (string, error) {
+	tmp, err := copyCategory(s.root, append([]string{d.Dir}, related...)...)
 	if err != nil {
 		return "", err
 	}
@@ -232,7 +236,7 @@ func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain,
 			return nil, refusal(http.StatusBadRequest, "invalid_input", "批次中的条目键须非空且唯一", map[string]any{"key": key})
 		}
 		seen[key] = true
-		edit := pendingEdit{key: key, op: request.op}
+		edit := pendingEdit{key: key, op: request.op, proposalExecutionID: request.proposalExecutionID}
 		var err error
 		if request.op == "put" {
 			edit.after, err = candidate(d, key, request.payload)
@@ -240,14 +244,22 @@ func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain,
 				return nil, err
 			}
 		}
-		latest, err := entryVersion(ctx, tx, d.Dir, key)
+		latest, err := EntryVersion(ctx, tx, d.Dir, key)
 		if err != nil {
 			return nil, err
 		}
 		latest.Version += increments[key]
 		if request.baseVersion != nil && *request.baseVersion != latest.Version {
-			return nil, refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试",
-				map[string]any{"key": key, "latest": latest.Version})
+			params := map[string]any{"key": key, "latest": latest.Version}
+			if request.proposalExecutionID != "" {
+				params["reload_required"] = increments[key] != 0
+				var paths []string
+				for _, change := range Changes(effectiveYAML(s.root, d, key), edit.after) {
+					paths = append(paths, change.Path)
+				}
+				params["changed_fields"] = paths
+			}
+			return nil, refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试", params)
 		}
 		edit.version = latest.Version + 1
 		edit.previous, err = savedUI(s.root, d.Dir, key)
@@ -278,6 +290,24 @@ func (s *Service) prepareEdits(ctx context.Context, tx pgx.Tx, d catalog.Domain,
 	return pending, nil
 }
 
+// batchWrite owns the database session and the tentative changes of one
+// publication. Its session locks outlive both short database transactions.
+type batchWrite struct {
+	service  *Service
+	domain   catalog.Domain
+	dirs     []string
+	writer   *pgx.Conn
+	proposal bool
+	scan     *scanPlan
+	edits    []pendingEdit
+
+	oldActive func()
+	undos     []func() error
+	activated bool
+	published bool
+	keepFiles bool
+}
+
 func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []editRequest, actor, note string, entry *entryDetail) (result batchResult, err error) {
 	result = batchResult{Items: []batchItem{}, Apply: d.Apply, Warnings: []Issue{}}
 	if d.Key == nil {
@@ -287,39 +317,47 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		return result, nil
 	}
 
-	unlock := catalog.Lock(d.Dir)
-	defer unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	// Use the same order for process and database locks. A local scan of a
+	// dependency must not take the last pool connection while we publish.
+	dependency := requests[0].dependency
+	dirs := []string{d.Dir}
+	if dependency != nil && dependency.Dir != d.Dir {
+		dirs = append(dirs, dependency.Dir)
+		slices.Sort(dirs)
+	}
+	for _, dir := range dirs {
+		unlock := catalog.Lock(dir)
+		defer unlock()
+	}
+	proposal := requests[0].proposalExecutionID != ""
+	if !proposal {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var scan *scanPlan
-	edits, err := func() ([]pendingEdit, error) {
-		tx, err := s.begin(ctx, d.Dir)
-		if err != nil {
-			return nil, err
-		}
-		defer rollbackTx(ctx, tx)
-
-		scan, err = s.planScan(ctx, tx, d)
-		if err != nil {
-			return nil, err
-		}
-		edits, err := s.prepareEdits(ctx, tx, d, requests, scan)
-		if err != nil || len(edits) != 0 {
-			return edits, err
-		}
-		// A skipped restore has no publication phase, but still syncs site files.
-		if err := scan.apply(ctx, tx, d.Dir); err != nil {
-			return nil, err
-		}
-		return nil, tx.Commit(ctx)
-	}()
+	writer, err := s.writerSession(ctx, dirs)
 	if err != nil {
 		return result, err
 	}
-	if len(edits) == 0 {
-		return result, nil
+	w := batchWrite{service: s, domain: d, dirs: dirs, writer: writer, proposal: proposal}
+	// A rollback may need to replace a disconnected session.
+	defer func() { closeWriter(w.writer) }()
+	var related []string
+	if dependency != nil {
+		other, err := domain(dependency.Dir)
+		if err != nil {
+			return result, err
+		}
+		if sha(effectiveYAML(s.root, other, dependency.Key)) != dependency.SHA256 {
+			return result, refusal(http.StatusConflict, "dependency_changed", "依赖的目录参数已变更，请重载后重新回测并提交审批", nil)
+		}
+		related = append(related, other.Dir)
 	}
-	tmp, err := s.stage(d, edits)
+	if err := w.plan(ctx, requests); err != nil || len(w.edits) == 0 {
+		return result, err
+	}
+	edits := w.edits
+	tmp, err := s.stage(d, edits, related...)
 	if err != nil {
 		return result, err
 	}
@@ -328,6 +366,11 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	problems, warnings := catalog.SplitIssues(buildErr)
 	if len(problems) != 0 {
 		return result, invalid(tmp, problems, warnings)
+	}
+	if dependency != nil && dependency.CandidateYAML != "" &&
+		string(effectiveYAML(tmp, d, edits[0].key)) != dependency.CandidateYAML {
+		return result, refusal(http.StatusConflict, "candidate_changed",
+			"合并下层文件后的有效规则与回测不一致，请核对并补齐规则内容后重新提交审批", nil)
 	}
 	layers, err := readEntries(tmp, d)
 	if err != nil {
@@ -354,38 +397,14 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
+	if err := w.writer.Ping(ctx); err != nil {
 		return result, err
 	}
-	oldActive := catalog.ActiveSnapshot(d.Dir)
-	undos := make([]func() error, 0, len(edits))
-	var activated, published, committed bool
+	w.oldActive = catalog.ActiveSnapshot(d.Dir)
+	w.undos = make([]func() error, 0, len(edits))
 	defer func() {
-		if committed {
-			return
-		}
-		var revert error
-		for i := len(undos) - 1; i >= 0; i-- {
-			revert = errors.Join(revert, undos[i]())
-		}
-		if activated {
-			if oldActive != nil {
-				oldActive()
-			} else {
-				restore, buildErr := d.Build(s.root)
-				problems, _ := catalog.SplitIssues(buildErr)
-				if problems.Err() == nil && restore != nil {
-					restore()
-				}
-				revert = errors.Join(revert, problems.Err())
-			}
-		}
-		if published && revert == nil {
-			revert = d.PublishActive(context.WithoutCancel(ctx))
-		}
-		if revert != nil {
-			s.log.Error("catalog write could not be fully reverted", "category", d.Dir, "error", revert)
-			err = fmt.Errorf("%w（回撤失败：%v）", err, revert)
+		if !w.keepFiles {
+			err = w.revert(ctx, err)
 		}
 	}()
 	for _, edit := range edits {
@@ -395,7 +414,7 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 			}
 		}
 		undo, err := replaceUI(s.root, d.Dir, edit.key, edit.previous, edit.after)
-		undos = append(undos, undo)
+		w.undos = append(w.undos, undo)
 		if err != nil {
 			return result, err
 		}
@@ -409,58 +428,163 @@ func (s *Service) commitBatch(ctx context.Context, d catalog.Domain, requests []
 	if d.Publish != nil {
 		if activate != nil {
 			activate()
-			activated = true
+			w.activated = true
 		}
 		if err := d.PublishActive(ctx); err != nil {
 			return result, err
 		}
-		published = true
+		w.published = true
 	}
-	if err := func() error {
-		tx, err := s.begin(ctx, d.Dir)
-		if err != nil {
-			return err
-		}
-		defer rollbackTx(ctx, tx)
-
-		// The advisory lock was released during publication. Reject stale plans
-		// before writing any file history, including changes to other keys.
-		current, err := fingerprints(ctx, tx, d.Dir)
-		if err != nil {
-			return err
-		}
-		if !maps.Equal(current, scan.base) {
-			return refusal(http.StatusConflict, "conflict", "目录已有新版本，请刷新后重试", nil)
-		}
-		if err := scan.apply(ctx, tx, d.Dir); err != nil {
-			return err
-		}
-		for _, edit := range edits {
-			latest, err := entryVersion(ctx, tx, d.Dir, edit.key)
-			if err != nil {
-				return err
-			}
-			if latest.Version != edit.version-1 {
-				return refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试",
-					map[string]any{"key": edit.key, "latest": latest.Version})
-			}
-			if err := recordEdit(ctx, tx, d.Dir, actor, note, edit); err != nil {
-				return err
-			}
-			result.Items = append(result.Items, batchItem{Key: edit.key, Version: edit.version, Op: edit.op})
-		}
-		return tx.Commit(ctx)
-	}(); err != nil {
+	if err := w.record(ctx, actor, note, &result); err != nil {
 		return result, err
 	}
-	committed = true
+	w.keepFiles = true
 	// Without an external publisher, expose the new runtime value only after commit.
-	if activate != nil && !activated {
+	if activate != nil && !w.activated {
 		activate()
 	}
 	catalog.ActivatedBy(d.Dir, actor, activate, warnings)
 	result.Warnings = issuesAt(s.root, warnings)
 	return result, nil
+}
+
+func (w *batchWrite) plan(ctx context.Context, requests []editRequest) error {
+	tx, err := w.writer.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(ctx, tx)
+	w.scan, err = w.service.planScan(ctx, tx, w.domain)
+	if err != nil {
+		return err
+	}
+	w.edits, err = w.service.prepareEdits(ctx, tx, w.domain, requests, w.scan)
+	if err != nil || len(w.edits) != 0 {
+		return err
+	}
+	// A skipped restore has no publication phase, but still syncs site files.
+	if err := w.scan.apply(ctx, tx, w.domain.Dir); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// record commits the file fingerprints, history and audit in one transaction.
+func (w *batchWrite) record(ctx context.Context, actor, note string, result *batchResult) error {
+	tx, err := w.writer.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(ctx, tx)
+
+	// Reject intervening history changes even from an older, unlocked writer.
+	current, err := fingerprints(ctx, tx, w.domain.Dir)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(current, w.scan.base) {
+		return refusal(http.StatusConflict, "conflict", "目录已有新版本，请刷新后重试", nil)
+	}
+	if err := w.scan.apply(ctx, tx, w.domain.Dir); err != nil {
+		return err
+	}
+	for _, edit := range w.edits {
+		latest, err := EntryVersion(ctx, tx, w.domain.Dir, edit.key)
+		if err != nil {
+			return err
+		}
+		if latest.Version != edit.version-1 {
+			return refusal(http.StatusConflict, "conflict", "该条目已有新版本，请刷新后重试",
+				map[string]any{"key": edit.key, "latest": latest.Version})
+		}
+		if err := recordEdit(ctx, tx, w.domain.Dir, actor, note, edit); err != nil {
+			return err
+		}
+		result.Items = append(result.Items, batchItem{Key: edit.key, Version: edit.version, Op: edit.op})
+	}
+	commitErr := tx.Commit(ctx)
+	if commitErr == nil || !w.proposal {
+		return commitErr
+	}
+	return w.confirmCommit(ctx, actor, commitErr)
+}
+
+// A live session still owns the lock and orders this check after COMMIT.
+// A lost session requires fresh reconciliation under the same domain lock.
+func (w *batchWrite) confirmCommit(ctx context.Context, actor string, commitErr error) error {
+	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	e := w.edits[0]
+	found, checkErr := proposalRecorded(check, w.writer, e.proposalExecutionID, w.domain.Dir, e.key, e.version, actor)
+	if checkErr == nil {
+		if found {
+			return nil
+		}
+		return commitErr
+	}
+	w.keepFiles = true // Do not undo a possibly committed edit.
+	w.service.log.Error("catalog commit result unavailable", "category", w.domain.Dir, "error", checkErr)
+	return refusal(http.StatusServiceUnavailable, "outcome_unknown", "无法确认目录提交结果，请核对实际配置", nil)
+}
+
+// If the session disconnected after replacing files, regain the same locks
+// and verify no newer writer committed before attempting compensation.
+func (w *batchWrite) ensureRollbackLock(ctx context.Context) error {
+	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if w.writer.Ping(check) == nil {
+		return nil
+	}
+	closeWriter(w.writer)
+	replacement, err := w.service.writerSession(check, w.dirs)
+	if err != nil {
+		return err
+	}
+	w.writer = replacement
+	current, err := fingerprints(check, w.writer, w.domain.Dir)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(current, w.scan.base) {
+		return errors.New("catalog updated after writer disconnected")
+	}
+	return nil
+}
+
+func (w *batchWrite) revert(ctx context.Context, cause error) error {
+	if len(w.undos) != 0 {
+		if err := w.ensureRollbackLock(ctx); err != nil {
+			w.service.log.Error("catalog rollback ownership lost", "category", w.domain.Dir, "error", err)
+			return refusal(http.StatusServiceUnavailable, "outcome_unknown", "无法安全回撤目录，请核对实际配置", nil)
+		}
+	}
+	var revert error
+	for i := len(w.undos) - 1; i >= 0; i-- {
+		revert = errors.Join(revert, w.undos[i]())
+	}
+	if w.activated {
+		if w.oldActive != nil {
+			w.oldActive()
+		} else {
+			restore, buildErr := w.domain.Build(w.service.root)
+			problems, _ := catalog.SplitIssues(buildErr)
+			if problems.Err() == nil && restore != nil {
+				restore()
+			}
+			revert = errors.Join(revert, problems.Err())
+		}
+	}
+	if w.published && revert == nil {
+		revert = w.domain.PublishActive(context.WithoutCancel(ctx))
+	}
+	if revert == nil {
+		return cause
+	}
+	w.service.log.Error("catalog write could not be fully reverted", "category", w.domain.Dir, "error", revert)
+	if w.proposal {
+		return refusal(http.StatusServiceUnavailable, "outcome_unknown", "目录回撤未完成，请核对实际配置", nil)
+	}
+	return fmt.Errorf("%w（回撤失败：%v）", cause, revert)
 }
 
 func recordEdit(ctx context.Context, tx pgx.Tx, dir, actor, note string, edit pendingEdit) error {
@@ -469,6 +593,7 @@ func recordEdit(ctx context.Context, tx pgx.Tx, dir, actor, note string, edit pe
 	row := versionRow{
 		Category: dir, Key: edit.key, Version: edit.version, Op: edit.op, Source: "ui", Layer: "ui", File: path,
 		Before: nullableYAML(before.data), After: nullableYAML(edit.after), Actor: &actor, Note: note, RollbackOf: edit.rollbackOf,
+		ProposalExecutionID: edit.proposalExecutionID,
 	}
 	if edit.after == nil && before.path != "" {
 		row.File = before.path
@@ -486,7 +611,11 @@ func recordEdit(ctx context.Context, tx pgx.Tx, dir, actor, note string, edit pe
 	if err := recordFile(ctx, tx, dir, path, edit.after); err != nil {
 		return err
 	}
-	return auth.AuditDetailIn(ctx, tx, actor, "catalog."+edit.op, target(dir, edit.key), map[string]any{"version": edit.version, "note": note})
+	detail := map[string]any{"version": edit.version, "note": note}
+	if edit.proposalExecutionID != "" {
+		detail["execution_id"] = edit.proposalExecutionID
+	}
+	return auth.AuditDetailIn(ctx, tx, actor, "catalog."+edit.op, target(dir, edit.key), detail)
 }
 
 func target(dir, key string) string { return fmt.Sprintf("catalog:%s/%s", dir, key) }

@@ -63,7 +63,7 @@ type scanPlan struct {
 	versions []versionRow
 }
 
-func fingerprints(ctx context.Context, tx pgx.Tx, dir string) (map[string]fingerprint, error) {
+func fingerprints(ctx context.Context, tx dbReader, dir string) (map[string]fingerprint, error) {
 	saved := map[string]fingerprint{}
 	rows, err := tx.Query(ctx, "SELECT path, sha256, content FROM catalog_files WHERE category=$1", dir)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *Service) scanFile(plan *scanPlan, d catalog.Domain, file catalog.SiteFi
 
 func (p *scanPlan) apply(ctx context.Context, tx pgx.Tx, dir string) error {
 	for _, row := range p.versions {
-		latest, err := entryVersion(ctx, tx, dir, row.Key)
+		latest, err := EntryVersion(ctx, tx, dir, row.Key)
 		if err != nil {
 			return err
 		}

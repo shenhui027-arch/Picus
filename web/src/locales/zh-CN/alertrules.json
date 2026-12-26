@@ -422,29 +422,67 @@
     "seconds": "{{value}} 秒"
   },
   "noiseDiagnose": {
-    "open": "AI 噪声治理",
-    "title": "AI 告警噪声治理",
-    "subtitle": "分析近 7/30 天触发频次、持续时长与 AI 无故障误报占比，为高频抖动规则提供可一键回放验证的调优补丁。",
-    "run": "重新诊断",
-    "running": "正在诊断告警噪声…",
-    "llmEnriched": "AI 增强诊断",
-    "deterministic": "统计规则诊断",
-    "emptyTitle": "未发现高频抖动或高误报规则",
+    "open": "噪声治理",
+    "title": "告警噪声治理",
+    "run": "重新统计",
+    "running": "正在统计告警噪声…",
+    "deterministic": "近 30 天 · 本地统计",
+    "llmEnriched": "AI 解读 · 待人工核实",
+    "status": {
+      "not_configured": "数据源未接入，暂时无法判断",
+      "unavailable": "无法读取告警历史，请稍后重试",
+      "partial": "部分数据缺失，仅显示可用记录",
+      "no_data": "近 30 天没有告警触发记录",
+      "insufficient": "样本不足，单条规则至少需要触发 {{minimum}} 次",
+      "quiet": "已评估的规则中未发现明显噪声",
+      "noisy": "以下规则可能存在告警噪声"
+    },
+    "counts": "触发 {{firings}} 次 · 涉及 {{observed}} 条规则 · 已评估 {{assessed}} 条 · 命中 {{matched}} 条",
+    "range": "首次触发 {{first}} · 末次触发 {{last}}",
+    "singleFiring": "触发时间 {{time}}",
+    "threshold": "仅评估触发至少 {{minimum}} 次的规则。",
+    "limited": "按噪声分显示前 {{count}} 条。",
+    "gaps": {
+      "history_unconfigured": "未连接历史数据库。",
+      "incidents": "无法读取事件告警和调查记录。",
+      "shadow": "无法读取影子规则的触发记录。",
+      "rules_unconfigured": "未配置 Prometheus 数据源。",
+      "rules": "无法读取 Prometheus 规则配置。"
+    },
+    "loadingModel": "正在读取默认对话模型…",
+    "modelUnknown": "无法读取模型配置，本地统计仍可用。",
+    "modelMissing": "暂无可用的默认对话模型。",
+    "model": "默认对话模型 · {{provider}} / {{name}}",
+    "disclosure": "点击后仅发送候选规则的临时序号、噪声分、7 天和 30 天触发次数、平均时长、调查数和无故障数。规则名、表达式和补丁不会发送。",
+    "explain": "AI 解读",
+    "explaining": "正在解读…",
+    "aiError": {
+      "unavailable": "默认模型不可用，请检查配置后重试。",
+      "model_changed": "默认模型已更改，未发送数据。请核对模型后重试。",
+      "failed": "AI 解读失败，仍显示本地统计。"
+    },
     "score": "噪声分 {{score}}",
     "firings7d": "7 天触发",
     "firings30d": "30 天触发",
     "avgMinutes": "平均持续",
     "falseAlarm": "无故障占比",
     "recommendations": "调优建议",
-    "backtestAction": "回放验证此建议",
+    "backtestAction": "回测建议",
     "proposeAction": "提交调优提案",
     "proposedToast": "已为「{{name}}」提交调优提案 #{{id}}",
     "action": {
-      "increase_for": "延长持续时间",
+      "increase_for": "复核持续时间",
       "switch_to_anomaly": "转动态基线",
       "add_volume_guard": "流量保护",
       "raise_floor": "提高门槛",
       "shadow_mode": "影子观察"
+    },
+    "suggestion": {
+      "increase_for": "回测持续 {{duration}} 后再触发能否减少短时告警。",
+      "switch_to_anomaly": "先以影子模式观察动态基线对周期性波动的反应。",
+      "add_volume_guard": "设置最小流量门槛，减少低流量时段的误报。",
+      "raise_floor": "回测将基线倍数调整为 {{ratio}} 后的触发情况。",
+      "shadow_mode": "先切回影子模式观察，避免干扰值班。"
     }
   },
   "proposals": {

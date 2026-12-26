@@ -1,0 +1,52 @@
+package store_test
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestProposalExecutionUpgrade(t *testing.T) {
+	ctx := t.Context()
+	provider, db := migrationProvider(t)
+	if _, err := provider.UpTo(ctx, 20261225130000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO config_proposals
+		(domain,entry_key,title,payload,validation,backtest,status,source,proposed_by)
+		SELECT 'alert_rule',s,s,'{}','{"valid":true}','{"summary":"untrusted"}',s,'mcp','legacy'
+		FROM unnest(ARRAY['pending','approved','applied','rejected']) AS s`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 20261226100000); err != nil {
+		t.Fatal(err)
+	}
+	var preserved int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM config_proposals
+		WHERE status=entry_key AND base_version IS NULL AND execution_id IS NULL
+		  AND execution_started_at IS NULL AND validation='{}' AND backtest='{}'
+		  AND submitter_evidence #>> '{validation,valid}'='true'
+		  AND submitter_evidence #>> '{backtest,summary}'='untrusted'`).Scan(&preserved)
+	if err != nil || preserved != 4 {
+		t.Fatalf("preserved legacy proposals=%d err=%v", preserved, err)
+	}
+	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "outstanding configuration proposals") {
+		t.Fatalf("unsafe downgrade not blocked: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE config_proposals SET status = 'rejected' WHERE status='pending';
+		UPDATE config_proposals SET status = 'uncertain' WHERE status='approved'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "outstanding configuration proposals") {
+		t.Fatalf("unresolved execution was lost: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE config_proposals SET status = 'applied' WHERE status='uncertain'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM config_proposals
+		WHERE validation='{"valid":true}' AND backtest='{"summary":"untrusted"}'`).Scan(&preserved); err != nil || preserved != 4 {
+		t.Fatalf("legacy proposals after downgrade=%d err=%v", preserved, err)
+	}
+}

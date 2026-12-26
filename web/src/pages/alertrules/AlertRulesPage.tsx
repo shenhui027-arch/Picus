@@ -9,7 +9,7 @@ import { useCanOperate, useIsAdmin } from '../../lib/session';
 import { useCanEditCatalog } from '../../ui/catalog';
 import {
   Badge, Button, buttonClass, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, FilterSelect, IconButton, Input, PageHeader,
-  PinnedPage, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
+  PinnedPage, SearchBox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SkeletonRows, Spinner, Switch, Table, TableScroll, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { fetchTraceServices } from '../telemetry/tracesApi';
 import { ApmAlertTemplatesDrawer } from '../devices/ServiceApmPanels';
@@ -200,7 +200,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   );
 
   const actionNode = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       {proposalsButton}
       {canOperate && (
         <>
@@ -235,7 +235,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
       {data && showDelivery && <DeliveryBar delivery={data.delivery} />}
 
       {loadError && (
-        <div className="ui-reveal">
+        <div className="ui-reveal wrap-anywhere [&_[role=alert]>div]:max-w-full [&_[role=alert]>div:first-child]:basis-48">
           <WarningBanner
             title={t(items.length === 0 ? 'loadErrorEmpty' : 'loadError')}
             actions={
@@ -255,7 +255,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   );
 
   const filterRow = items.length > 0 && (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
       <SearchBox
         value={search}
         onChange={setSearch}
@@ -303,7 +303,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
 
   const listAndDialogs = (
     <>
-      <div>
+      <div className="min-w-0 max-w-full">
         {rules.isPending && <div role="status" aria-label={t('loading')}><SkeletonRows rows={6} /></div>}
         {rules.isError && !data && (
           <EmptyState icon={<AlertTriangle size={20} />} tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void rules.refetch()}>{t('retry')}</Button>}>{rules.error.message}</EmptyState>
@@ -317,11 +317,12 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
           <div className="page-enter"><EmptyState icon={<Search size={20} />} title={t('list.emptyFiltered')} action={<Button size="sm" onClick={clearFilters}>{t('filters.clear')}</Button>} /></div>
         )}
         {shown.length > 0 && (
+          <TableScroll aria-label={t('title')} className="isolate">
             <Table className="min-w-[980px]">
               <THead>
                 <Tr>
                   <Th className="w-[1%]">{t('columns.state')}</Th><Th>{t('columns.name')}</Th><Th>{t('columns.expr')}</Th><Th>{t('columns.for')}</Th>
-                  <Th>{t('columns.level')}</Th><Th>{t('columns.source')}</Th><Th className="w-[1%]"><span className="sr-only">{t('columns.actions')}</span></Th>
+                  <Th>{t('columns.level')}</Th><Th>{t('columns.source')}</Th><Th className="sticky right-0 w-[1%] bg-panel-2"><span className="sr-only">{t('columns.actions')}</span></Th>
                 </Tr>
               </THead>
               <TBody>
@@ -364,7 +365,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                       <Td className="whitespace-nowrap text-muted">{rule.for || t('forNow')}</Td>
                       <Td className="whitespace-nowrap"><LevelLabel rule={rule} /></Td>
                       <Td className="whitespace-nowrap"><SourceLabel rule={rule} /></Td>
-                      <Td className="whitespace-nowrap" onClick={stop}>
+                      <Td className="sticky right-0 bg-panel whitespace-nowrap shadow-[-1px_0_var(--color-line)]" onClick={stop}>
                         <span className="inline-flex items-center gap-2">
                           {isAnomaly(rule) && (
                             <Tooltip content={t('anomaly.toggleHint')}>
@@ -401,6 +402,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
                 })}
               </TBody>
             </Table>
+          </TableScroll>
         )}
       </div>
 
@@ -464,7 +466,7 @@ export function AlertRulesSection({ embedded = false }: { embedded?: boolean }) 
   if (embedded) {
     return (
       <>
-        <div className="flex flex-col gap-3 border-b border-panel-2 px-4 py-3.5 md:px-5">
+        <div className="flex min-w-0 max-w-full flex-col gap-3 border-b border-panel-2 px-4 py-3.5 md:px-5">
           {(showDelivery || loadError || actionNode) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 flex-[1_1_20rem]">{deliveryAndBanner}</div>
