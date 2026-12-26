@@ -36,6 +36,105 @@ type replayTransport func(*http.Request) (*http.Response, error)
 
 func (f replayTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func replayPeak(t *testing.T, window BacktestFiringWindow) string {
+	t.Helper()
+	b, err := json.Marshal(window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	return string(fields["peak"])
+}
+
+type replayRow struct {
+	metric map[string]string
+	values []string // consecutive evaluations through the query end, "" for a gap
+}
+
+func replayCustom(t *testing.T, rule string, rows ...replayRow) (BacktestResult, int64) {
+	t.Helper()
+	svc := newTestAlertService(t, "http://prometheus.invalid")
+	svc.rules = replayIntervals{seconds: 15}
+	var end int64
+	svc.client.Transport = replayTransport(func(req *http.Request) (*http.Response, error) {
+		if len(rows) == 0 {
+			t.Fatal("unsupported template must not issue queries")
+		}
+		end, _ = strconv.ParseInt(req.URL.Query().Get("end"), 10, 64)
+		var result []map[string]any
+		for _, row := range rows {
+			var values [][2]any
+			for i, value := range row.values {
+				if value != "" {
+					values = append(values, [2]any{end - int64(len(row.values)-1-i)*15, value})
+				}
+			}
+			result = append(result, map[string]any{"metric": row.metric, "values": values})
+		}
+		raw, err := json.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": result}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+	})
+	res := svc.Backtest(t.Context(), BacktestRequest{Kind: "custom", Window: "6h", Rule: json.RawMessage(rule)})
+	return res, end
+}
+
+func TestBacktestCustomAlertIdentity(t *testing.T) {
+	const static = `{"name":"High","expr":"load > 1","for":"30s","labels":{"instance":"cluster"}}`
+	a := replayRow{map[string]string{"__name__": "load", "instance": "a"}, []string{"2", "3", ""}}
+	b := replayRow{map[string]string{"__name__": "load", "instance": "b"}, []string{"4"}}
+	miss := replayRow{map[string]string{missLabel: "1", "instance": "a"}, []string{"0"}}
+	got, end := replayCustom(t, static, a, b, miss)
+	if got.SeriesCount != 1 || got.EvaluatedPoints != 3 || got.FiringCount != 1 || got.FiringWindows[0].Start.Unix() != end {
+		t.Fatalf("static override did not preserve the alert across sources: %+v", got)
+	}
+	labels := got.FiringWindows[0].Labels
+	if labels["instance"] != "cluster" || labels["alertname"] != "High" || labels["severity"] != "warning" || len(labels) != 3 {
+		t.Fatalf("unexpected rendered labels: %v", labels)
+	}
+
+	const dynamic = `{"name":"High","expr":"load > 1","for":"30s","labels":{"instance":"cluster","source":"{{ $labels.instance }}","observed":"{{ $value }}"}}`
+	a.values = []string{"2", "3", "2", "2", "2"}
+	got, end = replayCustom(t, dynamic, a)
+	if got.FiringCount != 1 || got.FiringWindows[0].Start.Unix() != end || got.EvaluatedPoints != 5 ||
+		got.FiringWindows[0].Labels["observed"] != "2" || got.FiringWindows[0].Labels["source"] != "a" {
+		t.Fatalf("value changes must restart pending: %+v", got)
+	}
+	collision, _ := replayCustom(t, static, a, b)
+	unsupported, _ := replayCustom(t, `{"name":"High","expr":"load > 1","labels":{"observed":"{{ query \"up\" | first | value }}"}}`)
+	for _, res := range []BacktestResult{collision, unsupported} {
+		if !res.Valid || len(res.Issues) == 0 || res.NoiseGrade != "unknown" || res.PrometheusUnavailable ||
+			res.EvaluatedPoints != 0 || res.FiringCount != 0 || len(res.FiringWindows) != 0 {
+			t.Fatalf("unreplayable labels must not produce an estimate: %+v", res)
+		}
+	}
+}
+
+func TestBacktestNonFiniteSamples(t *testing.T) {
+	for _, tc := range []struct {
+		expr   string
+		values []string
+		peak   string
+	}{
+		{"errors / requests > 1", []string{"2", "+Inf", "3", "+Inf"}, "null"},
+		{"load", []string{"1", "NaN", "NaN", "NaN"}, "null"},
+		{"load", []string{"1", "-Inf", "-Inf", "-3"}, "-3"},
+	} {
+		rule := `{"name":"High","expr":"` + tc.expr + `","for":"30s"}`
+		res, end := replayCustom(t, rule, replayRow{map[string]string{"instance": "db"}, tc.values})
+		if res.EvaluatedPoints != 4 || res.UnknownPoints != 1441-4 || res.FiringCount != 1 ||
+			res.FiringWindows[0].Start.Unix() != end-15 || res.FiringWindows[0].End.Unix() != end ||
+			replayPeak(t, res.FiringWindows[0]) != tc.peak {
+			t.Fatalf("%v: %+v", tc.values, res)
+		}
+	}
+}
+
 func TestBacktestSplitRangeKeepsPendingAcrossQueries(t *testing.T) {
 	svc := newTestAlertService(t, "http://prometheus.invalid")
 	svc.rules = replayIntervals{seconds: 15}
@@ -70,7 +169,7 @@ func TestBacktestSplitRangeKeepsPendingAcrossQueries(t *testing.T) {
 	res := svc.Backtest(t.Context(), req)
 	if requests != 4 || !res.PrometheusAvailable || res.EvaluationIntervalEstimated || res.EvaluationIntervalSeconds != 15 ||
 		res.EvaluatedPoints != 4 || res.UnknownPoints != 40317 || res.SeriesCount != 1 || res.FiringCount != 1 ||
-		res.FiringWindows[0].Start.Unix() != firstFiring || res.FiringWindows[0].End.Unix() != firstFiring || res.FiringWindows[0].Peak != 0 {
+		res.FiringWindows[0].Start.Unix() != firstFiring || res.FiringWindows[0].End.Unix() != firstFiring || replayPeak(t, res.FiringWindows[0]) != "0" {
 		t.Fatalf("split query replay (%d requests): %+v", requests, res)
 	}
 	svc.rules = replayIntervals{seconds: 1}
