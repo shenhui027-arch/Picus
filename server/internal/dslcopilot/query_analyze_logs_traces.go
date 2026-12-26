@@ -3,6 +3,7 @@ package dslcopilot
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,9 +14,7 @@ import (
 
 var (
 	rangeDurationRe   = regexp.MustCompile(`\[([0-9]+[smhdwy](?:[0-9]+[smhdwy])*)\]`)
-	logqlRegexStageRe = regexp.MustCompile(`(\|~|!~)\s*("((?:\\.|[^"\\])*)"|` + "`([^`]*)`)")
 	logqlGroupByRe    = regexp.MustCompile(`\bby\s*\(([^)]*)\)`)
-	traceqlRegexRe    = regexp.MustCompile(`(=~|!~)\s*"((?:\\.|[^"\\])*)"`)
 	traceqlUnscopedRe = regexp.MustCompile(`(?:^|[\s(&|!])\.([a-zA-Z_][a-zA-Z0-9_.-]*)`)
 )
 
@@ -32,11 +31,12 @@ func analyzeLogQL(query, lang string) queryAnalysis {
 		return out
 	}
 	selStart, selEnd := -1, -1
-	if err := scanBraceBlocks(trimmed, func(start, end int) {
+	regexes, err := scanQuery(trimmed, "|~", func(start, end int) {
 		if selStart < 0 {
 			selStart, selEnd = start, end
 		}
-	}); err != nil {
+	})
+	if err != nil {
 		out.syntaxError = "LogQL 语法错误：" + err.Error()
 		return out
 	}
@@ -56,12 +56,9 @@ func analyzeLogQL(query, lang string) queryAnalysis {
 		return out
 	}
 
-	for _, m := range logqlRegexStageRe.FindAllStringSubmatch(trimmed, -1) {
-		pattern := m[3]
-		if pattern == "" {
-			pattern = m[4]
-		}
-		if _, err := regexp.Compile(pattern); err != nil {
+	for _, re := range regexes {
+		pattern, err := re.validate()
+		if err != nil {
 			out.syntaxError = fmt.Sprintf("LogQL 正则过滤 %q 语法无效：%v", pattern, err)
 			return out
 		}
@@ -250,9 +247,10 @@ func analyzeTraceQL(query, lang string) queryAnalysis {
 		return out
 	}
 	var blocks []string
-	if err := scanBraceBlocks(trimmed, func(start, end int) {
+	regexes, err := scanQuery(trimmed, "=~", func(start, end int) {
 		blocks = append(blocks, trimmed[start:end+1])
-	}); err != nil {
+	})
+	if err != nil {
 		out.syntaxError = "TraceQL 语法错误：" + err.Error()
 		return out
 	}
@@ -262,12 +260,13 @@ func analyzeTraceQL(query, lang string) queryAnalysis {
 		return out
 	}
 
-	for _, m := range traceqlRegexRe.FindAllStringSubmatch(trimmed, -1) {
-		if _, err := regexp.Compile(m[2]); err != nil {
-			out.syntaxError = fmt.Sprintf("TraceQL 正则 %q 无效：%v", m[2], err)
+	for _, re := range regexes {
+		pattern, err := re.validate()
+		if err != nil {
+			out.syntaxError = fmt.Sprintf("TraceQL 正则 %q 无效：%v", pattern, err)
 			return out
 		}
-		if m[1] == "=~" && (m[2] == ".*" || m[2] == ".+") {
+		if re.op == "=~" && (pattern == ".*" || pattern == ".+") {
 			out.riskWarnings = appendUnique(out.riskWarnings, "高扫描风险：TraceQL 使用了无界正则 =~ \".*\"，会扫描大量 Span")
 		}
 	}
@@ -315,11 +314,30 @@ func analyzeTraceQL(query, lang string) queryAnalysis {
 	return out
 }
 
-// Validate every delimiter, including those after the first LogQL selector.
-// Only outer brace pairs are selectors. Indices refer to the original UTF-8 bytes.
-func scanBraceBlocks(s string, visit func(start, end int)) error {
+type queryRegex struct {
+	op, literal string
+}
+
+func (re queryRegex) validate() (string, error) {
+	pattern := re.literal[1 : len(re.literal)-1]
+	if re.literal[0] == '"' {
+		decoded, err := strconv.Unquote(re.literal)
+		if err != nil {
+			return pattern, err
+		}
+		pattern = decoded
+	}
+	_, err := regexp.Compile(pattern)
+	return pattern, err
+}
+
+// Validate every delimiter and visit outer selectors using original UTF-8 byte offsets.
+// Only an operator immediately before a whole string can introduce a regex.
+func scanQuery(s, matchOp string, visit func(start, end int)) ([]queryRegex, error) {
 	start, depth := 0, 0
 	var stack []byte
+	var regexes []queryRegex
+	quoteStart := 0
 	inQuote := byte(0)
 	escaped := false
 	for i := 0; i < len(s); i++ {
@@ -331,14 +349,26 @@ func scanBraceBlocks(s string, visit func(start, end int)) error {
 		if inQuote != 0 {
 			if c == '\\' && inQuote == '"' {
 				escaped = true
-			} else if c == inQuote {
-				inQuote = 0
+				continue
+			}
+			if c != inQuote {
+				continue
+			}
+			inQuote = 0
+			prefix := strings.TrimRight(s[:quoteStart], " \t\n\f\r")
+			if c == '\'' || len(prefix) < 2 {
+				continue
+			}
+			op := prefix[len(prefix)-2:]
+			if op == matchOp || op == "!~" {
+				regexes = append(regexes, queryRegex{op, s[quoteStart : i+1]})
 			}
 			continue
 		}
 		switch c {
 		case '"', '\'', '`':
 			inQuote = c
+			quoteStart = i
 		case '{', '(', '[':
 			if c == '{' {
 				if depth == 0 {
@@ -349,11 +379,11 @@ func scanBraceBlocks(s string, visit func(start, end int)) error {
 			stack = append(stack, c)
 		case '}', ')', ']':
 			if len(stack) == 0 {
-				return fmt.Errorf("多余的闭合符号 %q", c)
+				return nil, fmt.Errorf("多余的闭合符号 %q", c)
 			}
 			open := stack[len(stack)-1]
 			if (c == '}' && open != '{') || (c == ')' && open != '(') || (c == ']' && open != '[') {
-				return fmt.Errorf("括号不匹配：%q 与 %q", open, c)
+				return nil, fmt.Errorf("括号不匹配：%q 与 %q", open, c)
 			}
 			stack = stack[:len(stack)-1]
 			if c == '}' {
@@ -365,10 +395,10 @@ func scanBraceBlocks(s string, visit func(start, end int)) error {
 		}
 	}
 	if inQuote != 0 {
-		return fmt.Errorf("存在未闭合的引号 %q", inQuote)
+		return nil, fmt.Errorf("存在未闭合的引号 %q", inQuote)
 	}
 	if len(stack) > 0 {
-		return fmt.Errorf("存在未闭合的符号 %q", stack[len(stack)-1])
+		return nil, fmt.Errorf("存在未闭合的符号 %q", stack[len(stack)-1])
 	}
-	return nil
+	return regexes, nil
 }

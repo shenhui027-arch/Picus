@@ -120,7 +120,7 @@ func TestTranslateQuery_PromQL_DeterministicFallbackAndRisks(t *testing.T) {
 func TestSharedBraceScan(t *testing.T) {
 	query := `("前缀 {ignore}") { a = "escaped \" }" && { nested } } || {} || { b = '{' }`
 	var blocks []string
-	err := scanBraceBlocks(query, func(start, end int) {
+	_, err := scanQuery(query, "=~", func(start, end int) {
 		blocks = append(blocks, query[start:end+1])
 	})
 	if err != nil || len(blocks) != 3 || blocks[0] != `{ a = "escaped \" }" && { nested } }` || blocks[1] != "{}" || blocks[2] != `{ b = '{' }` {
@@ -134,6 +134,33 @@ func TestSharedBraceScan(t *testing.T) {
 	}
 	if q := analyzeTraceQL(`{ .x = "}" } || {}`, "en"); !q.valid || len(q.clauses) != 2 {
 		t.Fatalf("TraceQL: %+v", q)
+	}
+}
+
+func TestQueryRegexLiterals(t *testing.T) {
+	for _, tc := range []struct {
+		dialect, query string
+		valid, warning bool
+	}{
+		{"logql", `{service="web"} |~ "\\("`, true, false},
+		{"logql", "{service=\"web\"} !~ `\\(`", true, false},
+		{"logql", `{service="web"} |~ "(a\"b)"`, true, false},
+		{"logql", `{service="web"} |~ "\("`, false, false},
+		{"logql", "{service=\"web\"} |= `|~ \"(\"`", true, false},
+		{"logql", `{service="web"} |= "fake |~ " |~ "("`, false, false},
+		{"logql", `{service="web"} |~ "\x2e*"`, true, true},
+		{"traceql", `{ resource.service.name =~ "\\(" }`, true, false},
+		{"traceql", `{ resource.service.name !~ "\x28" }`, false, false},
+		{"traceql", `{ resource.service.name =~ "(a\"b)" }`, true, false},
+		{"traceql", "{ resource.service.name = `=~ \".*\"` }", true, false},
+		{"traceql", "{ resource.service.name = `=~ \"ok\"` && span.name !~ `[` }", false, false},
+	} {
+		t.Run(tc.dialect+"/"+tc.query, func(t *testing.T) {
+			got := analyzeQuery(tc.dialect, tc.query, "en")
+			if got.valid != tc.valid || (got.syntaxError == "") != tc.valid || (len(got.riskWarnings) > 0) != tc.warning {
+				t.Fatalf("valid=%v, syntax error=%q, warnings=%v", got.valid, got.syntaxError, got.riskWarnings)
+			}
+		})
 	}
 }
 
