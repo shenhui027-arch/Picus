@@ -419,6 +419,17 @@ func TestPageReferenceErrorsBeforePayloadRead(t *testing.T) {
 	}
 }
 
+func TestInferPageBindingsWildcardRequiresUniqueSource(t *testing.T) {
+	template := pages.PageTemplate{Slots: []pages.TemplateSlot{{Key: "summary", Sources: []pages.SlotSource{{Kind: "*"}}}}}
+	refs := []historyPageRef{{Ref: "E1", Tool: "query_promql"}, {Ref: "E2", Tool: "query_logql"}}
+	if bindings := inferPageBindings(template, refs[:1], true); bindings["summary"].Ref != "E1" {
+		t.Fatalf("missing unique wildcard binding: %+v", bindings)
+	}
+	if bindings := inferPageBindings(template, refs, true); len(bindings) != 0 {
+		t.Fatalf("ambiguous wildcard should stay unbound: %+v", bindings)
+	}
+}
+
 func TestConvertPageWithCustomTemplate(t *testing.T) {
 	setup(t)
 	ctx := context.Background()
@@ -513,6 +524,32 @@ func TestConvertPageWithCustomTemplate(t *testing.T) {
 	}](t, body)
 	if detail.TemplateKey != oliviaKey || len(detail.Snapshot.Blocks) != 1 || detail.Snapshot.Blocks[0].Key != "pod_rank" {
 		t.Fatalf("expected only custom template block pod_rank without excerpts, got template=%q blocks=%+v", detail.TemplateKey, detail.Snapshot.Blocks)
+	}
+
+	// Studio edits do not change the preset version. Only the edited layout gets a new receipt.
+	if _, err := testPool.Exec(ctx, `UPDATE page_templates SET theme = 'compact', updated_at = clock_timestamp() WHERE id = $1`, oliviaTplID); err != nil {
+		t.Fatal(err)
+	}
+	var edited pages.Receipt
+	for attempt := 0; attempt < 2; attempt++ {
+		status, raw := api(t, "olivia", "POST", path+"/report", map[string]any{"template_key": oliviaKey, "message_id": first.ID})
+		if status != http.StatusCreated {
+			t.Fatalf("convert after Studio edit: %d %s", status, raw)
+		}
+		got := decode[pages.Receipt](t, raw)
+		if got.PageID == receipt.PageID || attempt > 0 && (edited.PageID != got.PageID || edited.Version != got.Version) {
+			t.Fatalf("incorrect deduplication after edit: old=%+v edited=%+v got=%+v", receipt, edited, got)
+		}
+		edited = got
+	}
+	for _, check := range []struct {
+		page pages.Receipt
+		want string
+	}{{receipt, "auto"}, {edited, "compact"}} {
+		status, raw := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", check.page.PageID, check.page.Version), nil)
+		if status != http.StatusOK || decode[struct{ Snapshot pages.Snapshot }](t, raw).Snapshot.Theme != check.want {
+			t.Fatalf("expected frozen theme %q, got %d %s", check.want, status, raw)
+		}
 	}
 
 	// Private custom:<id> owned by bob must be rejected for olivia.

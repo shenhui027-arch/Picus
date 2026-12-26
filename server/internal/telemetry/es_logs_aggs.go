@@ -4,17 +4,25 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
 )
+
+type esSampleKey struct {
+	service string
+	level   string
+	sample  logpattern.Sample
+}
 
 // esLogOverview runs log pattern mining for GET /api/v1/telemetry/logs/overview against ES/OpenSearch.
 func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -64,7 +72,7 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 	}
 
 	entries := make([]logpattern.Entry, 0, len(faultPage.Items))
-	refByKey := make(map[string]*LogRecordRef, len(faultPage.Items))
+	refByKey := make(map[esSampleKey]*LogRecordRef, len(faultPage.Items))
 	appendItems := func(items []logItem, window int) {
 		for _, item := range items {
 			lvl := logpattern.NormalizeLevel(item.Level)
@@ -93,7 +101,10 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 				Window:  window,
 			})
 			if item.RecordRef != nil {
-				refByKey[strconv.FormatInt(item.ns, 10)+"\x00"+item.Line] = item.RecordRef
+				key := esSampleKey{item.Service, lvl, logpattern.Sample{NS: item.ns, Raw: item.Line}}
+				if refByKey[key] == nil {
+					refByKey[key] = item.RecordRef
+				}
 			}
 		}
 	}
@@ -101,6 +112,7 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 
 	baselineSeconds := 0.0
 	baselineComplete := true
+	failed := []overviewFailed{}
 	for _, span := range baseline {
 		body.Baseline = append(body.Baseline, overviewSpan{span.start.Unix(), span.end.Unix()})
 		baselineSeconds += span.end.Sub(span.start).Seconds()
@@ -110,6 +122,9 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 		queries++
 		if bErr != nil {
 			baselineComplete = false
+			failure := esFailureCoverage(bErr)
+			cov = mergeLogCoverage(cov, failure)
+			failed = append(failed, overviewFailed{Query: "baseline", Error: failure.Status})
 			continue
 		}
 		linesRead += len(bPage.Items)
@@ -133,14 +148,14 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 		BaselineOtherSampled:   !baselineComplete,
 		Peeled:                 []overviewPeeled{},
 		LimitsHit:              []string{},
-		Failed:                 []overviewFailed{},
+		Failed:                 failed,
 		Gaps:                   []overviewGap{},
 	}
 	populateESOverviewTemplates(&body, entries, refByKey, baselineSeconds, fault.end.Sub(fault.start).Seconds(), faultComplete, baselineComplete)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func populateESOverviewTemplates(body *logOverview, entries []logpattern.Entry, refByKey map[string]*LogRecordRef, baselineSec, faultSec float64, faultComplete, baselineComplete bool) {
+func populateESOverviewTemplates(body *logOverview, entries []logpattern.Entry, refByKey map[esSampleKey]*LogRecordRef, baselineSec, faultSec float64, faultComplete, baselineComplete bool) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].Window != entries[j].Window {
 			return entries[i].Window < entries[j].Window
@@ -166,7 +181,7 @@ func populateESOverviewTemplates(body *logOverview, entries []logpattern.Entry, 
 		samples := make([]overviewSample, 0, len(tmpl.Samples))
 		for _, s := range tmpl.Samples {
 			outS := overviewOutputSample(s)
-			outS.RecordRef = refByKey[strconv.FormatInt(s.NS, 10)+"\x00"+s.Raw]
+			outS.RecordRef = refByKey[esSampleKey{tmpl.Service, tmpl.Level, s}]
 			samples = append(samples, outS)
 		}
 		body.Templates = append(body.Templates, overviewTemplate{
@@ -209,8 +224,38 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 	defer cancel()
 
 	sortOrder := "asc"
+	coverage := LogCoverage{Status: "complete", Complete: true}
 	if order == "latest" {
 		sortOrder = "desc"
+	} else if order == "peak" && f.End.Sub(f.Start) > time.Minute {
+		// Find the busiest minute across the full query, not just the first page.
+		field := store.cfg.EffectiveFields().Timestamp
+		resp, err := m.esRunAgg(ctx, store, f, map[string]any{
+			"minutes": map[string]any{"date_histogram": map[string]any{
+				"field": field, "fixed_interval": "60s", "min_doc_count": 1,
+				"offset": strconv.FormatInt(f.Start.UnixMilli()%60000, 10) + "ms",
+			}},
+		})
+		if err != nil {
+			m.failES(w, r, store.source, err)
+			return
+		}
+		coverage = buildCoverage(resp, nil)
+		var peak, count int64
+		for _, b := range resp.Aggregations["minutes"].Buckets {
+			if b.DocCount > count || (b.DocCount == count && b.ms < peak) {
+				peak, count = b.ms, b.DocCount
+			}
+		}
+		if count > 0 {
+			start := time.UnixMilli(peak)
+			if start.After(f.Start) {
+				f.Start = start
+			}
+			if end := start.Add(time.Minute - time.Nanosecond); end.Before(f.End) {
+				f.End = end
+			}
+		}
 	}
 	readLimit := min(500, max(40, limit*8))
 	templateText := q.Get("template")
@@ -226,7 +271,7 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if templateText != "" {
 		parsedTmpl = logpattern.ParseTemplate(templateText)
 	}
-	cov := page.Coverage
+	cov := mergeLogCoverage(coverage, page.Coverage)
 	body := logSamplesBody{
 		Items:      []logSampleItem{},
 		Query:      cmp.Or(q.Get("query"), f.Keyword),
@@ -263,6 +308,26 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
+// A terms key may be numeric (e.g. a port). Keep json.Number precision for
+// terms and require integer milliseconds for the date histogram.
+type esAggregation struct {
+	Buckets []struct {
+		Key      any           `json:"key"`
+		DocCount int64         `json:"doc_count"`
+		Levels   esAggregation `json:"levels"`
+		ms       int64
+	} `json:"buckets"`
+}
+
+func (a esAggregation) levelCounts() map[string]int64 {
+	counts := make(map[string]int64, len(a.Buckets))
+	for _, b := range a.Buckets {
+		level := cmp.Or(normalizeESLevel(fmt.Sprint(b.Key), ""), "unknown")
+		counts[level] += b.DocCount
+	}
+	return counts
+}
+
 // esRunAgg executes a read-only zero-hit aggregation query on ES/OpenSearch.
 func (m *Module) esRunAgg(ctx context.Context, store esStoreResolved, f esQueryFilter, aggs map[string]any) (esSearchResponse, error) {
 	indices, err := resolveAllowedIndices(f.Indices, store.cfg.Indices)
@@ -273,12 +338,33 @@ func (m *Module) esRunAgg(ctx context.Context, store esStoreResolved, f esQueryF
 		"size":             0,
 		"query":            buildESBoolQuery(store.cfg, f),
 		"track_total_hits": true,
-		"aggs":             aggs,
+	}
+	if len(aggs) != 0 {
+		body["aggs"] = aggs
 	}
 	var resp esSearchResponse
 	path := "/" + escapeIndicesPath(indices) + "/_search"
 	if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, path, body, &resp); err != nil {
 		return esSearchResponse{}, err
+	}
+	for name := range aggs {
+		buckets := resp.Aggregations[name].Buckets
+		if buckets == nil {
+			return esSearchResponse{}, &badResponseError{fmt.Errorf("missing %s buckets", name)}
+		}
+		for i := range buckets {
+			b := &buckets[i]
+			if b.Key == nil || b.DocCount < 0 || ((name == "timeline" || name == "by_service") && b.Levels.Buckets == nil) {
+				return esSearchResponse{}, &badResponseError{fmt.Errorf("invalid %s bucket", name)}
+			}
+			if name == "timeline" || name == "minutes" {
+				n, _ := b.Key.(json.Number)
+				b.ms, err = n.Int64()
+				if err != nil {
+					return esSearchResponse{}, &badResponseError{err}
+				}
+			}
+		}
 	}
 	return resp, nil
 }
@@ -324,61 +410,23 @@ func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User)
 		m.failES(w, r, store.source, err)
 		return
 	}
-	var aggs struct {
-		ByLevel struct {
-			Buckets []struct {
-				Key      string `json:"key"`
-				DocCount int64  `json:"doc_count"`
-			} `json:"buckets"`
-		} `json:"by_level"`
-		ByService struct {
-			Buckets []struct {
-				Key      string `json:"key"`
-				DocCount int64  `json:"doc_count"`
-				Levels   struct {
-					Buckets []struct {
-						Key      string `json:"key"`
-						DocCount int64  `json:"doc_count"`
-					} `json:"buckets"`
-				} `json:"levels"`
-			} `json:"buckets"`
-		} `json:"by_service"`
-		Timeline struct {
-			Buckets []struct {
-				Key    int64 `json:"key"`
-				Levels struct {
-					Buckets []struct {
-						Key      string `json:"key"`
-						DocCount int64  `json:"doc_count"`
-					} `json:"buckets"`
-				} `json:"levels"`
-			} `json:"buckets"`
-		} `json:"timeline"`
-	}
-	_ = json.Unmarshal(resp.Aggregations, &aggs)
-
 	cov := buildCoverage(resp, nil)
 	body := logStatsBody{
 		ServiceLabel: fields.Service, Total: resp.Hits.Total.Value,
 		Levels: []statsLevel{}, Services: []statsService{}, Points: []statsPoint{}, Step: step,
 	}
-	for _, b := range aggs.ByLevel.Buckets {
-		body.Levels = append(body.Levels, statsLevel{Level: statsLevelName(b.Key), Count: b.DocCount})
+	for level, count := range resp.Aggregations["by_level"].levelCounts() {
+		body.Levels = append(body.Levels, statsLevel{Level: level, Count: count})
 	}
-	sort.Slice(body.Levels, func(i, j int) bool { return levelRank(body.Levels[i].Level) < levelRank(body.Levels[j].Level) })
-	for _, b := range aggs.ByService.Buckets {
-		lvls := map[string]int64{}
-		for _, lb := range b.Levels.Buckets {
-			lvls[statsLevelName(lb.Key)] += lb.DocCount
-		}
-		body.Services = append(body.Services, statsService{Service: b.Key, Count: b.DocCount, Levels: lvls})
+	sort.Slice(body.Levels, func(i, j int) bool {
+		a, b := body.Levels[i].Level, body.Levels[j].Level
+		return cmp.Or(cmp.Compare(levelRank(a), levelRank(b)), cmp.Compare(a, b)) < 0
+	})
+	for _, b := range resp.Aggregations["by_service"].Buckets {
+		body.Services = append(body.Services, statsService{Service: fmt.Sprint(b.Key), Count: b.DocCount, Levels: b.Levels.levelCounts()})
 	}
-	for _, b := range aggs.Timeline.Buckets {
-		counts := map[string]int64{}
-		for _, lb := range b.Levels.Buckets {
-			counts[statsLevelName(lb.Key)] += lb.DocCount
-		}
-		body.Points = append(body.Points, statsPoint{Time: b.Key, Counts: counts})
+	for _, b := range resp.Aggregations["timeline"].Buckets {
+		body.Points = append(body.Points, statsPoint{Time: b.ms, Counts: b.Levels.levelCounts()})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"service_label": body.ServiceLabel,
@@ -423,26 +471,10 @@ func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.failES(w, r, store.source, err)
 		return
 	}
-	var aggs struct {
-		Timeline struct {
-			Buckets []struct {
-				Key    int64 `json:"key"`
-				Levels struct {
-					Buckets []struct {
-						Key      string `json:"key"`
-						DocCount int64  `json:"doc_count"`
-					} `json:"buckets"`
-				} `json:"levels"`
-			} `json:"buckets"`
-		} `json:"timeline"`
-	}
-	_ = json.Unmarshal(resp.Aggregations, &aggs)
-
 	byLevel := map[string][]point{}
-	for _, tb := range aggs.Timeline.Buckets {
-		for _, lb := range tb.Levels.Buckets {
-			lvl := statsLevelName(lb.Key)
-			byLevel[lvl] = append(byLevel[lvl], point{ms: tb.Key, value: float64(lb.DocCount)})
+	for _, tb := range resp.Aggregations["timeline"].Buckets {
+		for lvl, count := range tb.Levels.levelCounts() {
+			byLevel[lvl] = append(byLevel[lvl], point{ms: tb.ms, value: float64(count)})
 		}
 	}
 	items := make([]volumeItem, 0, len(byLevel))
@@ -483,36 +515,17 @@ func (m *Module) esLogFacets(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.failES(w, r, store.source, err)
 		return
 	}
-	var aggs struct {
-		Services struct {
-			Buckets []struct {
-				Key      string `json:"key"`
-				DocCount int64  `json:"doc_count"`
-			} `json:"buckets"`
-		} `json:"services"`
-		Levels struct {
-			Buckets []struct {
-				Key      string `json:"key"`
-				DocCount int64  `json:"doc_count"`
-			} `json:"buckets"`
-		} `json:"levels"`
-	}
-	_ = json.Unmarshal(resp.Aggregations, &aggs)
-
-	toVals := func(bs []struct {
-		Key      string `json:"key"`
-		DocCount int64  `json:"doc_count"`
-	}) []facetValue {
-		out := make([]facetValue, 0, len(bs))
-		for _, b := range bs {
-			out = append(out, facetValue{Value: b.Key, Count: b.DocCount})
+	toVals := func(agg esAggregation) []facetValue {
+		out := make([]facetValue, 0, len(agg.Buckets))
+		for _, b := range agg.Buckets {
+			out = append(out, facetValue{Value: fmt.Sprint(b.Key), Count: b.DocCount})
 		}
 		return out
 	}
 	cov := buildCoverage(resp, nil)
 	body := list([]facet{
-		{Label: fields.Service, Title: "服务", Values: toVals(aggs.Services.Buckets)},
-		{Label: fields.Level, Title: "级别", Values: toVals(aggs.Levels.Buckets)},
+		{Label: fields.Service, Title: "服务", Values: toVals(resp.Aggregations["services"])},
+		{Label: fields.Level, Title: "级别", Values: toVals(resp.Aggregations["levels"])},
 	})
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
@@ -561,18 +574,11 @@ func (m *Module) esLogLabels(w http.ResponseWriter, r *http.Request, _ auth.User
 		m.failES(w, r, store.source, err)
 		return
 	}
-	var aggs struct {
-		Values struct {
-			Buckets []struct {
-				Key string `json:"key"`
-			} `json:"buckets"`
-		} `json:"values"`
-	}
-	_ = json.Unmarshal(resp.Aggregations, &aggs)
-	vals := make([]string, 0, len(aggs.Values.Buckets))
-	for _, b := range aggs.Values.Buckets {
-		if b.Key != "" {
-			vals = append(vals, b.Key)
+	buckets := resp.Aggregations["values"].Buckets
+	vals := make([]string, 0, len(buckets))
+	for _, b := range buckets {
+		if value := fmt.Sprint(b.Key); value != "" {
+			vals = append(vals, value)
 		}
 	}
 	sort.Strings(vals)

@@ -366,6 +366,10 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 		t.Fatalf("expected only two committed updates, got %d (%v)", updates, err)
 	}
 
+	// A valid prefix must not turn an oversized request into a successful fork.
+	call(400, "POST", "/api/v1/pages/templates/custom/"+sharedID+"/fork", sharedID,
+		"{}"+strings.Repeat(" ", MaxCustomTemplateBytes), op2, s.forkCustomTemplate)
+
 	// Fork platform template AND preset template into personal editable templates.
 	w = call(201, "POST", "/api/v1/pages/templates/custom/"+sharedID+"/fork", sharedID, `{"name":"基于团队版自定"}`, op2, s.forkCustomTemplate)
 	var forked CustomTemplate
@@ -376,6 +380,16 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 	var forkedPreset CustomTemplate
 	if err := json.Unmarshal(w.Body.Bytes(), &forkedPreset); err != nil || forkedPreset.Scope != "personal" || forkedPreset.LayoutSpec == nil {
 		t.Fatalf("fork preset failed: %s (%v)", w.Body, err)
+	}
+
+	// The legacy personal listing used by the assistant must respect Studio slot restrictions.
+	call(201, "POST", "/api/v1/pages/templates/custom", "",
+		`{"name":"Platform data only","scope":"personal","layout_spec":{"slots":[{"key":"cpu","label":"CPU","required":true,"sources":[{"kind":"platform","pick":"value"}]}],"blocks":[{"key":"overview","type":"text","slots":["cpu"]}]}}`, op1, s.createCustomTemplate)
+	w = call(200, "GET", "/api/v1/pages/templates/personal?entrypoint=assistant", "", "", op1, s.listPersonalTemplates)
+	var eligible struct{ Items []PersonalTemplate }
+	if err := json.Unmarshal(w.Body.Bytes(), &eligible); err != nil || len(eligible.Items) != 2 ||
+		slices.ContainsFunc(eligible.Items, func(p PersonalTemplate) bool { return p.Name == "Platform data only" }) {
+		t.Fatalf("unexpected assistant template listing: %s (%v)", w.Body, err)
 	}
 
 	// Delete permissions + audit log.
@@ -389,6 +403,35 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 		mine.Key, shared.Key).Scan(&deleteAudits); err != nil || deleteAudits != 2 {
 		t.Fatalf("expected 2 delete audit entries, got %d (%v)", deleteAudits, err)
 	}
+}
+
+func TestMixedStudioLayoutDropsIncompleteBlocks(t *testing.T) {
+	spec := &CustomTemplateLayout{
+		Slots: []TemplateSlot{required("metric", "CPU", SlotSource{Kind: "*"})},
+		Blocks: []TemplateBlock{
+			{Key: "empty", Type: "text"},
+			{Key: "unpaired", Type: "comparison", Slots: []string{"metric"}},
+			{Key: "no_refs", Type: "evidence"},
+			{Key: "note", Type: "text", Title: "CPU", TitleKey: "blocks.defaultTitle.text", Slots: []string{"metric"}},
+		},
+	}
+	if err := normalizeAndValidateLayout(spec); err != nil {
+		t.Fatal(err)
+	}
+	tpl, _ := customTemplateToPageTemplate(11, "CPU", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+	sources := map[string]Source{"E1": {Ref: "E1", Kind: "query_promql", State: "ok", MinRole: "viewer", Summary: "Observed"}}
+	bindings := map[string]TemplateBinding{"metric": {Ref: "E1"}}
+	check := func(doc Document, dropped []string, issues []Issue) {
+		t.Helper()
+		if len(issues) > 0 || !slices.Equal(dropped, []string{"empty", "unpaired", "no_refs"}) ||
+			len(doc.Blocks) != 1 || doc.Blocks[0].Title != "CPU" || doc.Blocks[0].TitleKey != "" || doc.Blocks[0].Body != "Observed" {
+			t.Fatalf("unexpected mixed layout: doc=%+v dropped=%v issues=%+v", doc, dropped, issues)
+		}
+	}
+	_, doc, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, true)
+	check(doc, dropped, issues)
+	doc, _, dropped, issues = ExpandWorkflowTemplate(tpl, bindings, sources)
+	check(doc, dropped, issues)
 }
 
 func TestBlankStudioCustomTemplateObservationLayout(t *testing.T) {

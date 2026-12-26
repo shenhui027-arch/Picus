@@ -20,9 +20,28 @@ const (
 )
 
 type WhatIfOverride struct {
-	StepID      int64              `json:"step_id"`
-	ComponentID string             `json:"component_id"`
-	Values      map[string]float64 `json:"values"`
+	StepID      int64        `json:"step_id"`
+	ComponentID string       `json:"component_id"`
+	Values      whatIfValues `json:"values"`
+}
+
+// A missing adjustment is not a numeric zero, even on grids that include zero.
+type whatIfValues map[string]float64
+
+func (values *whatIfValues) UnmarshalJSON(raw []byte) error {
+	var input map[string]*float64
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
+	}
+	out := make(whatIfValues, len(input))
+	for key, value := range input {
+		if value == nil {
+			return fmt.Errorf("what_if_overrides values must be numbers")
+		}
+		out[key] = *value
+	}
+	*values = out
+	return nil
 }
 
 type whatIfTarget struct {

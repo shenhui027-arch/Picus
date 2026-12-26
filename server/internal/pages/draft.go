@@ -413,7 +413,8 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 				slot, _ := templateSlot(t, "before")
 				b.EvidenceRows = comparisonEvidence(t, slot, draftRefs(d), r)
 			}
-			if b.Type != "" && (conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
+			if b.Type != "" && (b.Type != "evidence" || len(b.EvidenceRows) > 0) &&
+				(conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
 				if b.Type == "callout" {
 					b.Tone = header.Tone
 					b.Refs = draftRefs(d)
@@ -636,13 +637,22 @@ func templatePick(slot TemplateSlot, source Source, mode string, explicit *strin
 	return match, found
 }
 
-func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, slots []TemplateSlot, summary string) Block {
-	sources := r.sources
-	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold,
-		Title: t.Title, TitleKey: t.TitleKey, Unit: t.Unit, Orientation: t.Orientation, Palette: t.Palette}
-	if b.Title == "" && b.TitleKey == "" {
+func (t TemplateBlock) baseBlock() Block {
+	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width,
+		Title: t.Title, TitleKey: t.TitleKey, Orientation: t.Orientation, Palette: t.Palette}
+	if b.Title != "" {
+		b.TitleKey = ""
+		b.Title = truncate(b.Title, blockTitleLimit(b.Type, "zh-CN"))
+	} else if b.TitleKey == "" {
 		b.TitleKey = "blocks.defaultTitle." + b.Type
 	}
+	return b
+}
+
+func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, slots []TemplateSlot, summary string) Block {
+	sources := r.sources
+	b := t.baseBlock()
+	b.Fold, b.Unit = t.Fold, t.Unit
 	var refs []string
 	for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 		refs = appendRef(refs, bindings[key].Ref)
@@ -662,8 +672,11 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 		if len(refs) == 0 {
 			return Block{}
 		}
-		b.Refs, b.TitleKey, b.Points = refs, "blocks.defaultTitle.callout", []string{summary}
+		b.Refs, b.Points = refs, []string{summary}
 	case "text":
+		if len(t.Slots) == 0 {
+			return Block{}
+		}
 		body := cmp.Or(summary, s.Summary)
 		if IsProtocolText(body) {
 			body = ""
@@ -678,6 +691,9 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
 		}
 	case "comparison":
+		if len(t.Slots) < 2 {
+			return Block{}
+		}
 		before, after := bindings[t.Slots[0]], bindings[t.Slots[1]]
 		field, ok := comparableFields(r, before, after)
 		if !ok {

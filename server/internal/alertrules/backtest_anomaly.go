@@ -83,6 +83,9 @@ func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, res 
 		Profiles: map[anomaly.Category]anomaly.Profile{resolved.Profile.Category: resolved.Profile},
 		Rules:    []anomaly.Resolved{resolved},
 	}
+	// Compile disabled drafts for the hypothetical replay as well. Only the
+	// local pack changes, never the rule's persisted Enabled setting.
+	pack.Rules[0].Enabled = true
 	group, err := anomaly.Generate(pack)
 	if err != nil {
 		res.Issues = append(res.Issues, err.Error())
@@ -347,7 +350,14 @@ func normalizeAnomalyRulePayload(raw json.RawMessage) (string, json.RawMessage, 
 	if len(issues) > 0 {
 		return "", nil, issues
 	}
-	r := resolved.Rule
+	encoded, err := json.Marshal(anomalyCatalogValue(resolved.Rule))
+	if err != nil {
+		return "", nil, []string{"异常规则 payload 序列化失败：" + err.Error()}
+	}
+	return resolved.Rule.Name, encoded, nil
+}
+
+func anomalyCatalogValue(r anomaly.Rule) anomalyCatalogRule {
 	out := anomalyCatalogRule{
 		Name:     r.Name,
 		Category: string(r.Category),
@@ -410,11 +420,7 @@ func normalizeAnomalyRulePayload(raw json.RawMessage) (string, json.RawMessage, 
 			out.Growth = g
 		}
 	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		return "", nil, []string{"异常规则 payload 序列化失败：" + err.Error()}
-	}
-	return r.Name, encoded, nil
+	return out
 }
 
 func anomalyLookback(p anomaly.Profile) time.Duration {

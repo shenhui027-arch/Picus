@@ -80,6 +80,7 @@ type esCursorPayload struct {
 	Environment string            `json:"env"`
 	Fingerprint string            `json:"fp"`
 	PITID       string            `json:"pit"`
+	PITShards   *esShardsMeta     `json:"shards,omitempty"`
 	SearchAfter []json.RawMessage `json:"sa"`
 	StartNs     int64             `json:"st"`
 	EndNs       int64             `json:"en"`
@@ -120,7 +121,7 @@ type esSearchResponse struct {
 		} `json:"total"`
 		Hits []esSearchHit `json:"hits"`
 	} `json:"hits"`
-	Aggregations json.RawMessage `json:"aggregations"`
+	Aggregations map[string]esAggregation `json:"aggregations"`
 }
 
 type esLogPage struct {
@@ -264,55 +265,42 @@ func (m *Module) shouldUseESLogs(r *http.Request) bool {
 }
 
 func (m *Module) esQueryFingerprint(store esStoreResolved, indices []string, f esQueryFilter, order string) string {
+	// The PIT belongs to the original endpoint and mapping. A settings save
+	// can replace either without changing the public source kind.
+	f.Indices = indices
+	f.Environment = cmp.Or(f.Environment, store.cfg.Environment)
+	f.Start, f.End = f.Start.UTC(), f.End.UTC()
 	data, _ := json.Marshal(struct {
-		SourceID    string   `json:"src"`
-		Engine      string   `json:"eng"`
-		Environment string   `json:"env"`
-		Indices     []string `json:"idx"`
-		Start       int64    `json:"st"`
-		End         int64    `json:"en"`
-		Service     string   `json:"svc"`
-		Services    []string `json:"svcs"`
-		Levels      []string `json:"lvls"`
-		TraceID     string   `json:"tid"`
-		Host        string   `json:"host"`
-		Keyword     string   `json:"kw"`
-		Order       string   `json:"ord"`
-	}{
-		SourceID:    store.kind,
-		Engine:      store.cfg.Engine,
-		Environment: cmp.Or(f.Environment, store.cfg.Environment),
-		Indices:     indices,
-		Start:       f.Start.UnixNano(),
-		End:         f.End.UnixNano(),
-		Service:     f.Service,
-		Services:    f.Services,
-		Levels:      f.Levels,
-		TraceID:     f.TraceID,
-		Host:        f.Host,
-		Keyword:     f.Keyword,
-		Order:       order,
-	})
+		Source   string
+		Endpoint string
+		Revision uint64
+		Config   config.LogSourceConfig
+		Filter   esQueryFilter
+		Order    string
+	}{store.kind, store.component.URL, store.component.Revision, store.cfg, f, order})
 	sum := sha256.Sum256(data)
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 func (m *Module) encodeESCursor(p esCursorPayload) string {
+	if len(m.cursorKey) == 0 {
+		return ""
+	}
 	p.Version = 1
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return ""
 	}
-	mac := hmac.New(sha256.New, m.cursorSecret())
+	mac := hmac.New(sha256.New, m.cursorKey)
 	_, _ = mac.Write(raw)
 	sig := mac.Sum(nil)
 	return base64.RawURLEncoding.EncodeToString(raw) + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
-func (m *Module) decodeESCursor(token, sourceID, environment, fingerprint string) (esCursorPayload, error) {
+func (m *Module) decodeESCursor(token string) (esCursorPayload, error) {
 	var p esCursorPayload
 	payloadPart, sigPart, ok := strings.Cut(token, ".")
-	if !ok || payloadPart == "" || sigPart == "" {
+	if len(m.cursorKey) == 0 || !ok || payloadPart == "" || sigPart == "" {
 		return p, invalidCursor()
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(payloadPart)
@@ -323,7 +311,7 @@ func (m *Module) decodeESCursor(token, sourceID, environment, fingerprint string
 	if err != nil {
 		return p, invalidCursor()
 	}
-	mac := hmac.New(sha256.New, m.cursorSecret())
+	mac := hmac.New(sha256.New, m.cursorKey)
 	_, _ = mac.Write(raw)
 	if !hmac.Equal(sig, mac.Sum(nil)) {
 		return p, invalidCursor()
@@ -331,18 +319,10 @@ func (m *Module) decodeESCursor(token, sourceID, environment, fingerprint string
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return p, invalidCursor()
 	}
-	if p.Version != 1 || p.SourceID != sourceID || p.Environment != environment ||
-		p.Fingerprint != fingerprint || p.PITID == "" || len(p.SearchAfter) == 0 {
+	if p.Version != 1 || p.PITID == "" || len(p.SearchAfter) == 0 {
 		return p, invalidCursor()
 	}
 	return p, nil
-}
-
-func (m *Module) cursorSecret() []byte {
-	if len(m.cursorKey) > 0 {
-		return m.cursorKey
-	}
-	return []byte("picus-es-cursor-fallback-key")
 }
 
 // esRequestJSON sends an HTTP request to ES/OpenSearch using the module's SSRF-safe client and
@@ -386,11 +366,20 @@ func (m *Module) esRequestJSON(ctx context.Context, store config.Component, meth
 	if resp.StatusCode/100 != 2 {
 		return resp.StatusCode, raw, &statusError{status: resp.StatusCode, body: string(raw)}
 	}
-	if out != nil && len(raw) > 0 {
+	if out != nil {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		if err := dec.Decode(out); err != nil {
 			return resp.StatusCode, raw, &badResponseError{err}
+		}
+		if result, ok := out.(*esSearchResponse); ok {
+			if result.Hits.Hits == nil {
+				return resp.StatusCode, raw, &badResponseError{errors.New("missing hits.hits in log search response")}
+			}
+			for i := range result.Shards.Failures {
+				reason := &result.Shards.Failures[i].Reason
+				reason.Reason = redactAuth(reason.Reason, store.AuthHeader)
+			}
 		}
 	}
 	return resp.StatusCode, raw, nil
@@ -506,17 +495,25 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		order = "desc"
 	}
 	effectiveEnv := cmp.Or(f.Environment, store.cfg.Environment)
-	fp := m.esQueryFingerprint(store, indices, f, order)
 
 	var pitID string
 	var searchAfter []json.RawMessage
 	var pitShards *esShardsMeta
 	if cursorToken != "" {
-		cur, err := m.decodeESCursor(cursorToken, store.kind, effectiveEnv, fp)
+		cur, err := m.decodeESCursor(cursorToken)
 		if err != nil {
 			return esLogPage{}, err
 		}
-		pitID = cur.PITID
+		if f.defaultStart {
+			f.Start = time.Unix(0, cur.StartNs)
+		}
+		if f.defaultEnd {
+			f.End = time.Unix(0, cur.EndNs)
+		}
+		if cur.Fingerprint != m.esQueryFingerprint(store, indices, f, order) {
+			return esLogPage{}, invalidCursor()
+		}
+		pitID, pitShards = cur.PITID, cur.PITShards
 		searchAfter = cur.SearchAfter
 	} else {
 		pitID, pitShards, err = m.openPIT(ctx, store, indices)
@@ -577,13 +574,21 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		items = append(items, item)
 	}
 
+	coverage := buildCoverage(resp, pitShards)
 	nextCursor := ""
 	if hasMore && len(hits) > 0 && len(hits[len(hits)-1].Sort) > 0 {
+		// A partial PIT stays partial on every page. Carry counts, never raw shard errors.
+		if pitShards != nil && pitShards.Failed > 0 {
+			pitShards.Failures = nil
+		} else {
+			pitShards = nil
+		}
 		nextCursor = m.encodeESCursor(esCursorPayload{
 			SourceID:    store.kind,
 			Engine:      store.cfg.Engine,
 			Environment: effectiveEnv,
-			Fingerprint: fp,
+			Fingerprint: m.esQueryFingerprint(store, indices, f, order),
+			PITShards:   pitShards,
 			PITID:       activePIT,
 			SearchAfter: slices.Clone(hits[len(hits)-1].Sort),
 			StartNs:     f.Start.UnixNano(),
@@ -600,7 +605,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		SourceKind:  store.kind,
 		Engine:      store.cfg.Engine,
 		Environment: effectiveEnv,
-		Coverage:    buildCoverage(resp, pitShards),
+		Coverage:    coverage,
 	}, nil
 }
 
@@ -609,18 +614,18 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 	docEnv := fieldString(h.Source, fields.Environment)
 	if store.cfg.Fields.Environment == "" {
 		// Direct GET does not pass through the search filter. Enforce the same binding here.
-		if bound := store.cfg.Environment; bound != "" {
+		if effectiveEnv != "" {
 			for _, field := range []string{fields.Environment, "deployment.environment"} {
-				if v, ok := lookupField(h.Source, field); ok && v != nil && fieldString(h.Source, field) != bound {
+				if v, ok := lookupField(h.Source, field); ok && v != nil && fieldString(h.Source, field) != effectiveEnv {
 					return logItem{}, false
 				}
 			}
 		}
-		docEnv = cmp.Or(docEnv, fieldString(h.Source, "deployment.environment"))
-	} else if effectiveEnv != "" && docEnv != effectiveEnv {
+		docEnv = cmp.Or(docEnv, fieldString(h.Source, "deployment.environment"), store.cfg.Environment)
+	}
+	if effectiveEnv != "" && docEnv != effectiveEnv {
 		return logItem{}, false
 	}
-	env := cmp.Or(docEnv, effectiveEnv)
 	srcTS, _ := lookupField(h.Source, fields.Timestamp)
 	var sortFirst json.RawMessage
 	if len(h.Sort) > 0 {
@@ -657,8 +662,8 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 	if host != "" {
 		labels["host"] = host
 	}
-	if env != "" {
-		labels["environment"] = env
+	if docEnv != "" {
+		labels["environment"] = docEnv
 	}
 	if traceID != "" {
 		labels["trace_id"] = traceID
@@ -669,7 +674,7 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 		Index:       h.Index,
 		DocID:       h.ID,
 		Timestamp:   rawTS,
-		Environment: env,
+		Environment: docEnv,
 	}
 	return logItem{
 		Time:        nsToMs(ns),
@@ -679,7 +684,7 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 		Level:       lvl,
 		Service:     svc,
 		Host:        host,
-		Environment: env,
+		Environment: docEnv,
 		Labels:      labels,
 		TraceID:     traceID,
 		RecordRef:   ref,

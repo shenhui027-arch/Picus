@@ -47,15 +47,17 @@ type fakeESCluster struct {
 	forceTimedOut bool
 	forceDelay    time.Duration
 	forceShards   *esShardsMeta
+	openShards    esShardsMeta
 	requireAuth   string
 }
 
 func newFakeESCluster(engine, version string, docs []fakeESDoc) *fakeESCluster {
 	c := &fakeESCluster{
-		engine:  engine,
-		version: version,
-		docs:    slices.Clone(docs),
-		pits:    map[string][]fakeESDoc{},
+		engine:     engine,
+		version:    version,
+		docs:       slices.Clone(docs),
+		pits:       map[string][]fakeESDoc{},
+		openShards: esShardsMeta{Total: 2, Successful: 2},
 	}
 	c.Server = httptest.NewServer(http.HandlerFunc(c.serve))
 	return c
@@ -155,13 +157,14 @@ func (c *fakeESCluster) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.pits[pitID] = snap
+		openShards := c.openShards
 		c.mu.Unlock()
 
 		if c.engine == "opensearch" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"pit_id":        pitID,
 				"creation_time": time.Now().UnixMilli(),
-				"_shards":       map[string]any{"total": 2, "successful": 2, "skipped": 0, "failed": 0},
+				"_shards":       openShards,
 			})
 		} else {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": pitID})
@@ -486,7 +489,7 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 					counts[v]++
 				}
 			}
-			var buckets []map[string]any
+			buckets := make([]map[string]any, 0, len(counts))
 			for k, cnt := range counts {
 				b := map[string]any{"key": k, "doc_count": cnt}
 				if sub, ok := spec["aggs"].(map[string]any); ok {
@@ -507,7 +510,20 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 			})
 			out[name] = map[string]any{"buckets": buckets}
 		}
-		if _, ok := spec["date_histogram"].(map[string]any); ok {
+		if hist, ok := spec["date_histogram"].(map[string]any); ok {
+			if hist["fixed_interval"] == "60s" && hist["offset"] != nil {
+				offset, _ := strconv.ParseInt(strings.TrimSuffix(hist["offset"].(string), "ms"), 10, 64)
+				counts := map[int64]int{}
+				for _, d := range docs {
+					counts[(d.TSNs/1e6-offset)/60000*60000+offset]++
+				}
+				buckets := make([]map[string]any, 0, len(counts))
+				for stamp, count := range counts {
+					buckets = append(buckets, map[string]any{"key": stamp, "doc_count": count})
+				}
+				out[name] = map[string]any{"buckets": buckets}
+				continue
+			}
 			bucketKey := (fixedNow.UnixMilli() / 60000) * 60000
 			b := map[string]any{"key": bucketKey, "doc_count": int64(len(docs))}
 			if sub, ok := spec["aggs"].(map[string]any); ok {
@@ -605,6 +621,39 @@ func TestESLogEnginesPITLifecycle(t *testing.T) {
 				t.Fatalf("requests=%v closedPITs=%v", reqs, closed)
 			}
 		})
+	}
+}
+
+func TestESLogCursorBindsSnapshotAndSource(t *testing.T) {
+	base := fixedNow.Add(-time.Minute)
+	cluster := newFakeESCluster("opensearch", "2.19.0", []fakeESDoc{
+		makeDoc("logs-test", "a", 1, base, false, "svc", "info", "prod", "", "", "one"),
+		makeDoc("logs-test", "b", 2, base, false, "svc", "info", "prod", "", "", "two"),
+	})
+	defer cluster.Close()
+	cluster.mu.Lock()
+	cluster.openShards = esShardsMeta{Total: 2, Successful: 1, Failed: 1}
+	cluster.mu.Unlock()
+	comp := config.Component{Name: "OpenSearch", URL: cluster.URL, LogSource: &config.LogSourceConfig{Indices: []string{"logs-test"}}}
+	m := newESTestModule(comp)
+	const target = "/?source=opensearch&limit=1"
+	first := decode(t, call(m.logSearch, target))
+	if first["status"] != "partial_shards_failed" || first["next_cursor"] == "" {
+		t.Fatalf("first page: %v", first)
+	}
+	next := target + "&cursor=" + url.QueryEscape(first["next_cursor"].(string))
+	// A saved source may have new credentials at the very same endpoint.
+	comp.Revision++
+	m.source = config.Config{Components: []config.Component{comp}}.Component
+	if rec := call(m.logSearch, next); rec.Code != http.StatusBadRequest || decode(t, rec)["code"] != "telemetry.invalid_cursor" {
+		t.Fatalf("stale cursor: %d %s", rec.Code, rec.Body.String())
+	}
+	comp.Revision--
+	m.source = config.Config{Components: []config.Component{comp}}.Component
+	m.now = func() time.Time { return fixedNow.Add(20 * time.Second) }
+	second := decode(t, call(m.logSearch, next))
+	if second["status"] != "partial_shards_failed" || second["total"] != float64(1) || second["next_cursor"] != "" {
+		t.Fatalf("next page: %v", second)
 	}
 }
 
@@ -732,7 +781,7 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 		doc("conflict", 4, "error", "prod"),
 		doc("missing", 3, "", ""),
 		doc("otel-dev", 2, "error", ""),
-		doc("otel-prod", 1, "info", ""),
+		doc("otel-prod", 1, "INFO", ""),
 	}
 	docs[2].Source["deployment.environment"] = "dev"
 	delete(docs[3].Source, "log")
@@ -775,6 +824,10 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 	if volume["count"] != float64(3) || len(volume["items"].([]any)) != 2 {
 		t.Fatalf("volume: %v", volume)
 	}
+	info := volume["items"].([]any)[0].(map[string]any)
+	if pts := info["points"].([]any); info["level"] != "info" || len(pts) != 1 || pts[0].([]any)[1] != float64(2) {
+		t.Fatalf("level counts split within same bucket: %v", info)
+	}
 	// A source binding also applies without an explicit environment on a direct record request.
 	ref := "/?source=elasticsearch&index=logs-mixed&doc_id="
 	if rec := call(m.logRecord, ref+"conflict"); rec.Code != http.StatusForbidden {
@@ -784,6 +837,23 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 	if ctx["available"] != true || ctx["before"].([]any)[0].(map[string]any)["line"] != "otel-prod" ||
 		ctx["after"].([]any)[0].(map[string]any)["line"] != "prod" {
 		t.Fatalf("context: %v", ctx)
+	}
+
+	// With no source binding, prod must be established by the document itself.
+	m = newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: cluster.URL,
+		LogSource: &config.LogSourceConfig{Engine: "elasticsearch", Indices: []string{"logs-mixed"}},
+	})
+	if page := decode(t, call(m.logSearch, target)); page["hits_total"] != float64(2) || page["total"] != float64(2) {
+		t.Fatalf("unbound search: %v", page)
+	}
+	if got := decode(t, call(m.esLogStats, target)); got["total"] != float64(2) {
+		t.Fatalf("unbound stats: %v", got)
+	}
+	for _, id := range []string{"missing", "conflict"} {
+		if rec := call(m.logRecord, ref+id+"&environment=prod"); rec.Code != http.StatusForbidden {
+			t.Fatalf("unbound %s: %d %s", id, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -1031,6 +1101,44 @@ func TestESLogContextSeparatesSameTimeAcrossIndices(t *testing.T) {
 	}
 }
 
+func TestESLogPeakAndCoincidentSamples(t *testing.T) {
+	stamp := fixedNow.Add(-4 * time.Minute)
+	const msg = "database timeout"
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", []fakeESDoc{
+		makeDoc("logs-test", "early", 1, stamp.Add(-time.Minute), false, "gateway", "info", "", "", "", "ready"),
+		makeDoc("logs-test", "a", 2, stamp, false, "svc-a", "error", "", "", "", msg),
+		makeDoc("logs-test", "b", 3, stamp, false, "svc-b", "error", "", "", "", msg),
+	})
+	defer cluster.Close()
+	m := newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: cluster.URL,
+		LogSource: &config.LogSourceConfig{Indices: []string{"logs-test"}},
+	})
+	target := "/?source=elasticsearch" + rangeQuery
+	peak := decode(t, call(m.logSamples, target+"&order=peak"))
+	if peak["total"] != float64(2) || peak["start"] != float64(stamp.Unix()) {
+		t.Fatalf("peak minute: %v", peak)
+	}
+	var overview logOverview
+	if err := json.Unmarshal(call(m.logOverview, target+"&baseline=1789990000-1789993600").Body.Bytes(), &overview); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tmpl := range overview.Templates {
+		for _, sample := range tmpl.Samples {
+			if sample.Line == msg {
+				if sample.RecordRef == nil || "svc-"+sample.RecordRef.DocID != tmpl.Service {
+					t.Fatalf("wrong record for %s: %+v", tmpl.Service, sample.RecordRef)
+				}
+				seen++
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("missing evidence: %+v", overview)
+	}
+}
+
 func TestESLogTelemetryOverviewSamplesAndTraceCorrelation(t *testing.T) {
 	base := fixedNow.Add(-5 * time.Minute)
 	const traceID = "0123456789abcdef0123456789abcdef"
@@ -1061,6 +1169,11 @@ func TestESLogTelemetryOverviewSamplesAndTraceCorrelation(t *testing.T) {
 	qBody := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(`{service_name="order-api"} | detected_level="error" |= "timeout"`)+rangeQuery))
 	if qBody["source_kind"] != "elasticsearch" || qBody["total"] != float64(2) || qBody["status"] != "complete" {
 		t.Fatalf("logQuery auto-route = %v", qBody)
+	}
+
+	errorQuery := `{service_name="order-api"} | detected_level=~"error|fatal|critical"`
+	if body := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(errorQuery)+rangeQuery)); body["total"] != float64(2) {
+		t.Fatalf("level alternatives ignored in pipeline: %v", body)
 	}
 
 	// 2. /logs/overview mines templates with record_ref provenance.

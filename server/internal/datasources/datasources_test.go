@@ -25,6 +25,26 @@ import (
 
 var testPool *pgxpool.Pool
 
+func TestLogSourceViewPreservesEnvironmentMapping(t *testing.T) {
+	for _, mapping := range []string{"", "service.environment", "custom.env"} {
+		cfg := config.LogSourceConfig{
+			Engine: "elasticsearch", Environment: "prod", Indices: []string{"logs-*"},
+			Fields: config.LogFieldConfig{Environment: mapping},
+		}
+		s := &Service{cfg: config.Config{Components: []config.Component{{Name: "Elasticsearch", LogSource: &cfg}}}}
+		extra, err := marshalLogSourceExtra(cfg.Engine, &cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range []map[string]saved{nil, {cfg.Engine: {Extra: extra}}} {
+			src := s.view(cfg.Engine, rows)
+			if src.Fields == nil || src.Fields.Environment != mapping || src.Fields.Service != "service.name" || src.Environment != "prod" {
+				t.Fatalf("mapping %q, origin %s: fields=%+v binding=%q", mapping, src.Origin, src.Fields, src.Environment)
+			}
+		}
+	}
+}
+
 func TestPrometheusExploreMatchesAndCaches(t *testing.T) {
 	for _, tc := range []struct {
 		name, auth, publicURL, entries string
@@ -613,6 +633,27 @@ func TestLogStoreReadOnlyProbeDetectsEngineVersionAndPermissions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLogStoreIncompleteReadIsNotAnEmptyIndex(t *testing.T) {
+	for _, reply := range []string{"<html>login</html>", `{}`, `{"timed_out":true,"hits":{"hits":[]}}`, `{"_shards":{"failed":1},"hits":{"hits":[]}}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				_, _ = io.WriteString(w, `{"version":{"number":"8.19.0"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, reply)
+		}))
+		s := &Service{probeClient: srv.Client()}
+		comp := config.Component{URL: srv.URL}
+		cfg := config.LogSourceConfig{Engine: "elasticsearch", Indices: []string{"logs-*"}}
+		probe := probeLogStore(t.Context(), s.probeClient, comp, cfg)
+		inspect := s.inspectLogStore(t.Context(), cfg.Engine, comp, cfg.Indices)
+		srv.Close()
+		if probe.Status != "unreachable" || inspect.Status != "unreachable" || inspect.Capabilities["read_only_search"] {
+			t.Fatalf("reply %q: probe=%+v inspect=%+v", reply, probe, inspect)
+		}
 	}
 }
 
