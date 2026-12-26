@@ -103,11 +103,13 @@ type esShardsMeta struct {
 }
 
 type esSearchHit struct {
-	Index  string                       `json:"_index"`
-	ID     string                       `json:"_id"`
-	Source map[string]any               `json:"_source"`
-	Fields map[string][]json.RawMessage `json:"fields"`
-	Sort   []json.RawMessage            `json:"sort"`
+	Index       string            `json:"_index"`
+	ID          string            `json:"_id"`
+	SeqNo       *int64            `json:"_seq_no"`
+	PrimaryTerm int64             `json:"_primary_term"`
+	Source      map[string]any    `json:"_source"`
+	Fields      map[string][]any  `json:"fields"`
+	Sort        []json.RawMessage `json:"sort"`
 }
 
 type esSearchResponse struct {
@@ -484,6 +486,26 @@ func esLogSort(timestamp, order string) []any {
 	}
 }
 
+// Multi-fields and aliases need not have a corresponding key in _source.
+// Searches also need the default timestamp. After a GET, supplement only
+// explicitly configured paths that were missing in that document.
+func esFieldsToFetch(cfg config.LogSourceConfig, source map[string]any) []string {
+	f := cfg.Fields
+	if source == nil {
+		f.Timestamp = cfg.EffectiveFields().Timestamp
+	}
+	var paths []string
+	for _, path := range []string{f.Timestamp, f.Environment, f.Service, f.Host, f.Level, f.TraceID, f.Message} {
+		if path == "" || slices.Contains(paths, path) {
+			continue
+		}
+		if v, _ := lookupField(source, path); v == nil {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
 // searchESPage runs a bounded PIT + search_after query against ES 7.17/8.19 or OpenSearch 2.19.
 // When keepPITForCursor is false, the PIT is always closed before returning.
 func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQueryFilter, limit int, order, cursorToken string, keepPITForCursor bool) (esLogPage, error) {
@@ -540,7 +562,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		"pit":              map[string]any{"id": pitID, "keep_alive": esPITKeepAlive},
 		"query":            buildESBoolQuery(store.cfg, f),
 		"track_total_hits": true,
-		"fields":           []string{fields.Timestamp},
+		"fields":           esFieldsToFetch(store.cfg, nil),
 		"sort":             esLogSort(fields.Timestamp, order),
 	}
 	if len(searchAfter) > 0 {
@@ -609,21 +631,53 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 	}, nil
 }
 
-func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string) (logItem, bool) {
-	fields := store.cfg.EffectiveFields()
-	docEnv := fieldString(h.Source, fields.Environment)
-	if store.cfg.Fields.Environment == "" {
-		// Direct GET does not pass through the search filter. Enforce the same binding here.
-		if effectiveEnv != "" {
-			for _, field := range []string{fields.Environment, "deployment.environment"} {
-				if v, ok := lookupField(h.Source, field); ok && v != nil && fieldString(h.Source, field) != effectiveEnv {
-					return logItem{}, false
-				}
+func (h esSearchHit) fieldString(path string) string {
+	if v, _ := lookupField(h.Source, path); v != nil {
+		return esFieldString(v)
+	}
+	if values := h.Fields[path]; len(values) > 0 {
+		return esFieldString(values[0])
+	}
+	return ""
+}
+
+// A term query can match just one member of an array. Never assign such a
+// document to a single environment unless all available values agree.
+func (h esSearchHit) environment(path string) (string, bool) {
+	var env string
+	values := h.Fields[path]
+	if v, _ := lookupField(h.Source, path); v != nil {
+		if list, ok := v.([]any); ok {
+			if len(list) == 0 {
+				return "", false
+			}
+			values = append(values, list...)
+		} else {
+			env = esFieldString(v)
+			if env == "" {
+				return "", false
 			}
 		}
-		docEnv = cmp.Or(docEnv, fieldString(h.Source, "deployment.environment"), store.cfg.Environment)
 	}
-	if effectiveEnv != "" && docEnv != effectiveEnv {
+	for _, value := range values {
+		s := esFieldString(value)
+		if s == "" || env != "" && env != s {
+			return "", false
+		}
+		env = s
+	}
+	return env, true
+}
+
+func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string) (logItem, bool) {
+	fields := store.cfg.EffectiveFields()
+	docEnv, valid := h.environment(fields.Environment)
+	if store.cfg.Fields.Environment == "" {
+		deployment, ok := h.environment("deployment.environment")
+		valid = valid && ok && (deployment == "" || deployment == effectiveEnv)
+		docEnv = cmp.Or(docEnv, deployment, store.cfg.Environment)
+	}
+	if effectiveEnv != "" && (!valid || docEnv != effectiveEnv) {
 		return logItem{}, false
 	}
 	srcTS, _ := lookupField(h.Source, fields.Timestamp)
@@ -632,16 +686,16 @@ func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string)
 		sortFirst = h.Sort[0]
 	}
 	rawTS, ns := parseESTimestamp(srcTS, h.Fields[fields.Timestamp], sortFirst)
-	msg := fieldString(h.Source, fields.Message)
+	msg := h.fieldString(fields.Message)
 	if msg == "" && h.Source != nil {
 		if encoded, err := json.Marshal(h.Source); err == nil {
 			msg = string(encoded)
 		}
 	}
-	svc := fieldString(h.Source, fields.Service)
-	lvl := normalizeESLevel(fieldString(h.Source, fields.Level), msg)
-	host := fieldString(h.Source, fields.Host)
-	traceID := strings.ToLower(strings.TrimSpace(fieldString(h.Source, fields.TraceID)))
+	svc := h.fieldString(fields.Service)
+	lvl := normalizeESLevel(h.fieldString(fields.Level), msg)
+	host := h.fieldString(fields.Host)
+	traceID := strings.ToLower(strings.TrimSpace(h.fieldString(fields.TraceID)))
 	if traceID != "" && (!traceIDPattern.MatchString(traceID) || strings.Trim(traceID, "0") == "") {
 		traceID = ""
 	}

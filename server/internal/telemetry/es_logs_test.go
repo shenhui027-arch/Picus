@@ -28,6 +28,18 @@ type fakeESDoc struct {
 	RawTS    string
 	DateOnly bool // simulates a `date` (ms) index vs `date_nanos` index
 	Source   map[string]any
+	Indexed  map[string][]any // mapped paths that don't exist in _source
+	GetSeqNo *int64           // real-time GET may be ahead of the indexed revision
+}
+
+func (d fakeESDoc) fieldString(name string) string {
+	if values := d.Indexed[name]; len(values) > 0 {
+		return fmt.Sprint(values[0])
+	}
+	if v, _ := lookupField(d.Source, name); v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
 }
 
 type fakeESCluster struct {
@@ -203,10 +215,12 @@ func (c *fakeESCluster) serve(w http.ResponseWriter, r *http.Request) {
 		for _, d := range c.docs {
 			if d.Index == index && d.ID == docID {
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"_index":  d.Index,
-					"_id":     d.ID,
-					"found":   true,
-					"_source": d.Source,
+					"_index":        d.Index,
+					"_id":           d.ID,
+					"found":         true,
+					"_source":       d.Source,
+					"_seq_no":       d.GetSeqNo,
+					"_primary_term": 1,
 				})
 				return
 			}
@@ -238,10 +252,13 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 			ID        string `json:"id"`
 			KeepAlive string `json:"keep_alive"`
 		} `json:"pit"`
-		Query       map[string]any    `json:"query"`
-		Sort        []map[string]any  `json:"sort"`
-		SearchAfter []json.RawMessage `json:"search_after"`
-		Aggs        map[string]any    `json:"aggs"`
+		Query            map[string]any    `json:"query"`
+		Sort             []map[string]any  `json:"sort"`
+		SearchAfter      []json.RawMessage `json:"search_after"`
+		Aggs             map[string]any    `json:"aggs"`
+		Fields           []string          `json:"fields"`
+		Source           *bool             `json:"_source"`
+		SeqNoPrimaryTerm bool              `json:"seq_no_primary_term"`
 	}
 	if r.Body != nil {
 		dec := json.NewDecoder(r.Body)
@@ -332,13 +349,27 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 
 	hits := make([]map[string]any, 0, len(page))
 	for _, d := range page {
-		hits = append(hits, map[string]any{
-			"_index":  d.Index,
-			"_id":     d.ID,
-			"_source": d.Source,
-			"fields":  map[string]any{"@timestamp": []string{d.RawTS}},
-			"sort":    []int64{d.TSNs, d.ShardDoc},
-		})
+		fields := make(map[string][]any)
+		for _, path := range req.Fields {
+			if values := d.Indexed[path]; len(values) > 0 {
+				fields[path] = values
+			} else if path == "@timestamp" {
+				fields[path] = []any{d.RawTS}
+			}
+		}
+		hit := map[string]any{
+			"_index": d.Index,
+			"_id":    d.ID,
+			"fields": fields,
+			"sort":   []int64{d.TSNs, d.ShardDoc},
+		}
+		if req.Source == nil || *req.Source {
+			hit["_source"] = d.Source
+		}
+		if req.SeqNoPrimaryTerm {
+			hit["_seq_no"], hit["_primary_term"] = d.ShardDoc, 1
+		}
+		hits = append(hits, hit)
 	}
 
 	resp := map[string]any{
@@ -412,7 +443,7 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	if exists, ok := clause["exists"].(map[string]any); ok {
 		field, _ := exists["field"].(string)
 		v, present := lookupField(d.Source, field)
-		return present && v != nil
+		return present && v != nil || len(d.Indexed[field]) > 0
 	}
 	if rng, ok := clause["range"].(map[string]any); ok {
 		for _, v := range rng {
@@ -432,7 +463,7 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if term, ok := clause["term"].(map[string]any); ok {
 		for field, val := range term {
-			got := fieldString(d.Source, field)
+			got := d.fieldString(field)
 			switch field {
 			case "_index":
 				got = d.Index
@@ -447,7 +478,7 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if terms, ok := clause["terms"].(map[string]any); ok {
 		for field, vals := range terms {
-			got := fieldString(d.Source, field)
+			got := d.fieldString(field)
 			arr, _ := vals.([]any)
 			found := false
 			for _, v := range arr {
@@ -464,7 +495,7 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if mp, ok := clause["match_phrase"].(map[string]any); ok {
 		for field, val := range mp {
-			if !strings.Contains(strings.ToLower(fieldString(d.Source, field)), strings.ToLower(fmt.Sprint(val))) {
+			if !strings.Contains(strings.ToLower(d.fieldString(field)), strings.ToLower(fmt.Sprint(val))) {
 				return false
 			}
 		}
@@ -485,7 +516,7 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 			missing, _ := terms["missing"].(string)
 			counts := map[string]int64{}
 			for _, d := range docs {
-				if v := cmp.Or(fieldString(d.Source, field), missing); v != "" {
+				if v := cmp.Or(d.fieldString(field), missing); v != "" {
 					counts[v]++
 				}
 			}
@@ -495,7 +526,7 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 				if sub, ok := spec["aggs"].(map[string]any); ok {
 					var subDocs []fakeESDoc
 					for _, d := range docs {
-						if cmp.Or(fieldString(d.Source, field), missing) == k {
+						if cmp.Or(d.fieldString(field), missing) == k {
 							subDocs = append(subDocs, d)
 						}
 					}
@@ -854,6 +885,95 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 		if rec := call(m.logRecord, ref+id+"&environment=prod"); rec.Code != http.StatusForbidden {
 			t.Fatalf("unbound %s: %d %s", id, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestESLogConfiguredFieldsOutsideSource(t *testing.T) {
+	const traceID = "0123456789abcdef0123456789abcdef"
+	fields := config.LogFieldConfig{
+		Timestamp: "event.time", Environment: "env.keyword", Service: "app.raw",
+		Level: "severity.keyword", Host: "node.keyword", TraceID: "trace.raw", Message: "text.raw",
+	}
+	doc := func(id string, seq int64, env, host string) fakeESDoc {
+		stamp := fixedNow.Add(-time.Minute + time.Duration(seq)*time.Second + 123*time.Nanosecond)
+		d := makeDoc("logs-mixed", id, seq, stamp, false, "", "", "", "", "", id)
+		d.GetSeqNo = &seq
+		d.Source = map[string]any{"text": id, "env": env, "opaque": true}
+		d.Indexed = map[string][]any{
+			fields.Timestamp: {d.TSNs}, fields.Environment: {env}, fields.Service: {"api"},
+			fields.Level: {"ERR"}, fields.Host: {host}, fields.TraceID: {traceID}, fields.Message: {id},
+		}
+		return d
+	}
+	for _, engine := range []string{"Elasticsearch", "OpenSearch"} {
+		t.Run(engine, func(t *testing.T) {
+			kind := strings.ToLower(engine)
+			docs := []fakeESDoc{
+				doc("before", 1, "prod", "n1"), doc("other-host", 2, "prod", "n2"),
+				doc("anchor", 3, "prod", "n1"), doc("wrong-env", 4, "dev", "n1"),
+			}
+			cluster := newFakeESCluster(kind, map[string]string{"elasticsearch": "8.19.0", "opensearch": "2.19.0"}[kind], docs)
+			defer cluster.Close()
+			m := newESTestModule(config.Component{
+				Name: engine, URL: cluster.URL,
+				LogSource: &config.LogSourceConfig{Engine: kind, Environment: "prod", Indices: []string{"logs-mixed"}, Fields: fields},
+			})
+			target := "/?source=" + kind + "&service=api&host=n1" + rangeQuery
+			page := decode(t, call(m.logSearch, target))
+			if page["hits_total"] != float64(2) || page["total"] != float64(2) {
+				t.Fatalf("mapped hits: %v", page)
+			}
+			checkItem := func(item map[string]any, want fakeESDoc) {
+				t.Helper()
+				if item["line"] != want.ID || item["service"] != "api" || item["host"] != "n1" || item["level"] != "error" ||
+					item["trace_id"] != traceID || item["environment"] != "prod" || item["timestamp"] != want.RawTS {
+					t.Fatalf("mapped %s: %v", want.ID, item)
+				}
+			}
+			checkItem(page["items"].([]any)[0].(map[string]any), docs[2])
+			samples := decode(t, call(m.logSamples, target+"&order=peak&template_service=api&template_level=error"))
+			if samples["total"] != float64(2) || samples["items"].([]any)[0].(map[string]any)["line"] != "before" {
+				t.Fatalf("mapped samples: %v", samples)
+			}
+			ref := "/?source=" + kind + "&index=logs-mixed&doc_id="
+			record := decode(t, call(m.logRecord, ref+"anchor&context=1"))
+			if record["available"] != true {
+				t.Fatalf("mapped record: %v", record)
+			}
+			checkItem(record["item"].(map[string]any), docs[2])
+			original := record["document"].(map[string]any)
+			if len(original) != 3 || original["text"] != "anchor" || original["env"] != "prod" || original["opaque"] != true {
+				t.Fatalf("original document modified: %v", original)
+			}
+			before := record["context"].(map[string]any)["before"].([]any)
+			if len(before) != 1 {
+				t.Fatalf("mapped context: %v", record)
+			}
+			checkItem(before[0].(map[string]any), docs[0])
+
+			mixed := doc("mixed", 5, "prod", "n1")
+			mixed.Indexed[fields.Environment] = []any{"prod", "dev"}
+			cluster.addDoc(mixed)
+			missing := doc("missing", 6, "prod", "n1")
+			delete(missing.Indexed, fields.Environment)
+			cluster.addDoc(missing)
+			for _, id := range []string{"wrong-env", "mixed", "missing"} {
+				if rec := call(m.logRecord, ref+id); rec.Code != http.StatusForbidden {
+					t.Fatalf("unverified environment %s: %d %s", id, rec.Code, rec.Body.String())
+				}
+			}
+			stale := doc("stale", 7, "prod", "n1")
+			*stale.GetSeqNo = stale.ShardDoc + 1
+			cluster.addDoc(stale)
+			unknown := doc("unknown", 8, "prod", "n1")
+			unknown.GetSeqNo = nil
+			cluster.addDoc(unknown)
+			for _, id := range []string{"stale", "unknown"} {
+				if rec := decode(t, call(m.logRecord, ref+id)); rec["available"] != false || rec["document"] != nil {
+					t.Fatalf("unverified revision %s: %v", id, rec)
+				}
+			}
+		})
 	}
 }
 
