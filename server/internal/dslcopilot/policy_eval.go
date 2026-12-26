@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/alertpolicy"
+	"picus/internal/silences"
 )
 
 func compileCandidate(
@@ -33,7 +34,7 @@ func compileCandidate(
 	case "inhibit":
 		cand.afterInhibits, cand.candidateInhibitName, cand.candidateInhibitTarget, cand.issues = compileCandidateInhibit(raw, baseInhibits)
 	case "silence":
-		cand.candidateSilence, cand.issues, cand.warnings = compileCandidateSilence(raw)
+		cand.candidateSilence, cand.issues = compileCandidateSilence(raw)
 	case "interval":
 		cand.afterIntervals, cand.candidateIntervalName, cand.issues = compileCandidateInterval(raw, baseIntervals)
 	}
@@ -181,119 +182,34 @@ type replaySilence struct {
 	start, end time.Time
 }
 
-func compileCandidateSilence(raw json.RawMessage) (*replaySilence, []string, []string) {
+func compileCandidateSilence(raw json.RawMessage) (*replaySilence, []string) {
 	var cand SilenceCandidate
 	if err := json.Unmarshal(raw, &cand); err != nil {
-		return nil, []string{fmt.Sprintf("silence JSON 解析失败：%v", err)}, nil
+		return nil, []string{fmt.Sprintf("silence JSON 解析失败：%v", err)}
 	}
-	var issues, warnings []string
-	silence := &replaySilence{}
-	var duration time.Duration
-	if len(cand.Matchers) == 0 || len(cand.Matchers) > maxSilenceMatchers {
-		issues = append(issues, fmt.Sprintf("matchers 数量必须在 1 到 %d 之间", maxSilenceMatchers))
+	// Validate exactly the same window and predicates that a submitted draft
+	// would use, while still allowing replay against historical firing times.
+	start, end, _, err := silences.ParseWindow(cand.StartsAt, cand.EndsAt, cand.Duration)
+	if err != nil {
+		return nil, []string{err.Error()}
 	}
-	if cand.Duration != "" {
-		if d, err := model.ParseDuration(cand.Duration); err != nil || d <= 0 {
-			issues = append(issues, fmt.Sprintf("duration %q 不是合法的正时长", cand.Duration))
-		} else if time.Duration(d) > 90*24*time.Hour {
-			issues = append(issues, "静默时长不能超过 90d")
-		} else {
-			duration = time.Duration(d)
-		}
+	matchers, err := silences.ParseMatchers(cand.Matchers)
+	if err != nil {
+		return nil, []string{err.Error()}
 	}
-	if cand.StartsAt != "" {
-		if start, err := time.Parse(time.RFC3339, cand.StartsAt); err != nil {
-			issues = append(issues, "starts_at 必须为 RFC3339 格式")
-		} else {
-			silence.start = start
+	silence := &replaySilence{start: start, end: end}
+	for _, spec := range matchers {
+		kind := amlabels.MatchEqual
+		if !spec.IsEqual {
+			kind = amlabels.MatchNotEqual
 		}
-	}
-	if cand.EndsAt != "" {
-		if end, err := time.Parse(time.RFC3339, cand.EndsAt); err != nil {
-			issues = append(issues, "ends_at 必须为 RFC3339 格式")
-		} else {
-			silence.end = end
-		}
-	}
-	// Without an absolute anchor, replay the hypothetical silence at each firing.
-	if duration > 0 {
-		switch {
-		case !silence.start.IsZero() && silence.end.IsZero():
-			silence.end = silence.start.Add(duration)
-		case silence.start.IsZero() && !silence.end.IsZero():
-			silence.start = silence.end.Add(-duration)
-		}
-	}
-	if !silence.start.IsZero() && !silence.end.IsZero() && !silence.end.After(silence.start) {
-		issues = append(issues, "ends_at 必须晚于 starts_at")
-	}
-
-	seenLabels := make(map[string]struct{}, len(cand.Matchers))
-	hasPositive := false
-	for i, spec := range cand.Matchers {
-		m, positive, warn, errMsg := compileSilenceMatcher(i, spec)
-		if errMsg != "" {
-			issues = append(issues, errMsg)
-			continue
-		}
-		if _, duplicate := seenLabels[m.Name]; duplicate {
-			issues = append(issues, fmt.Sprintf("matchers[%d]：标签 %q 重复，Picus 静默规则不支持重复标签名", i, m.Name))
-			continue
-		}
-		seenLabels[m.Name] = struct{}{}
-		if warn != "" {
-			warnings = append(warnings, warn)
-		}
-		if positive {
-			hasPositive = true
+		m, err := amlabels.NewMatcher(kind, spec.Name, spec.Value)
+		if err != nil {
+			return nil, []string{err.Error()}
 		}
 		silence.matchers = append(silence.matchers, m)
 	}
-	if len(cand.Matchers) > 0 && !hasPositive {
-		issues = append(issues, "至少需要一个正向匹配条件（=），避免匹配所有告警")
-	}
-	return silence, issues, warnings
-}
-
-func compileSilenceMatcher(idx int, spec SilenceMatcherSpec) (*amlabels.Matcher, bool, string, string) {
-	label := strings.TrimSpace(spec.Name)
-	if label == "" {
-		label = strings.TrimSpace(spec.Label)
-	}
-	if label == "" || !model.LabelName(label).IsValidLegacy() {
-		return nil, false, "", fmt.Sprintf("matchers[%d]：标签名 %q 不合法", idx, label)
-	}
-	op := strings.TrimSpace(spec.Op)
-	if spec.IsRegex != nil && *spec.IsRegex {
-		return nil, false, "", fmt.Sprintf("matchers[%d]：Picus 静默规则仅支持精确匹配（= 或 !=），不支持正则匹配（is_regex: true）", idx)
-	}
-	var kind amlabels.MatchType
-	switch op {
-	case "=":
-		kind = amlabels.MatchEqual
-	case "!=":
-		kind = amlabels.MatchNotEqual
-	case "=~", "!~":
-		return nil, false, "", fmt.Sprintf("matchers[%d]：Picus 静默规则仅支持精确匹配（= 或 !=），不支持正则操作符 %q", idx, op)
-	case "":
-		isEq := spec.IsEqual == nil || *spec.IsEqual
-		if isEq {
-			kind = amlabels.MatchEqual
-		} else {
-			kind = amlabels.MatchNotEqual
-		}
-	default:
-		return nil, false, "", fmt.Sprintf("matchers[%d]：操作符 %q 无效（静默规则仅支持 = 或 !=）", idx, op)
-	}
-	if spec.Value == "" {
-		return nil, false, "", fmt.Sprintf("matchers[%d]：标签值不能为空", idx)
-	}
-	m, err := amlabels.NewMatcher(kind, label, spec.Value)
-	if err != nil {
-		return nil, false, "", fmt.Sprintf("matchers[%d]：%v", idx, err)
-	}
-	positive := kind == amlabels.MatchEqual
-	return m, positive, "", ""
+	return silence, nil
 }
 
 func compileCandidateInterval(raw json.RawMessage, base *alertpolicy.Intervals) (*alertpolicy.Intervals, string, []string) {

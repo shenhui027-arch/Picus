@@ -6,6 +6,7 @@ package silences
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -280,27 +281,19 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, "至少需要一个等于条件")
 		return
 	}
-	now := m.now()
-	if in.StartsAt.IsZero() || in.StartsAt.Before(now) {
-		in.StartsAt = now
-	}
-	if !in.EndsAt.After(in.StartsAt) || in.EndsAt.Sub(in.StartsAt) > maxDuration {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "silences.time_invalid", "结束时间必须晚于开始时间，静默时长不能超过 90 天")
-		return
-	}
-	in.Comment = strings.TrimSpace(in.Comment)
-	if in.Comment == "" || utf8.RuneCountInString(in.Comment) > maxCommentRune {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "silences.comment_required", "请填写静默说明，最多 500 个字符")
-		return
-	}
 	createdBy := user.DisplayName
 	if createdBy == "" {
 		createdBy = user.Username
 	}
 	ctx := r.Context()
-	id, err := m.am.CreateSilence(ctx, alertmanager.NewSilence{
+	ns := alertmanager.NewSilence{
 		Matchers: matchers, StartsAt: in.StartsAt, EndsAt: in.EndsAt, CreatedBy: createdBy, Comment: in.Comment,
-	})
+	}
+	if code, err := PrepareCreate(&ns, m.now()); err != nil {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, code, err.Error())
+		return
+	}
+	id, err := m.am.CreateSilence(ctx, ns)
 	switch {
 	case errors.Is(err, alertmanager.ErrNotConfigured):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "silences.not_configured", "未配置 Alertmanager")
@@ -313,7 +306,7 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		httpapi.WriteErrorCode(w, http.StatusBadGateway, "silences.unreachable", "无法连接 Alertmanager")
 		return
 	}
-	detail := map[string]any{"matchers": in.Matchers, "starts_at": in.StartsAt, "ends_at": in.EndsAt, "comment": in.Comment}
+	detail := map[string]any{"matchers": in.Matchers, "starts_at": ns.StartsAt, "ends_at": ns.EndsAt, "comment": ns.Comment}
 	if err := auth.AuditDetailIn(ctx, m.pool, user.Username, "silence.create", "silence:"+id, detail); err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -350,6 +343,123 @@ func (m *Module) expire(w http.ResponseWriter, r *http.Request, user auth.User) 
 	}
 	m.requestRefresh()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// MatcherSpec accepts both policy drafts and Picus silence matchers. An
+// omitted is_equal means equality in drafts, unlike the console's explicit bool.
+type MatcherSpec struct {
+	Name    string `json:"name,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Op      string `json:"op,omitempty"`
+	Value   string `json:"value"`
+	IsRegex *bool  `json:"is_regex,omitempty"`
+	IsEqual *bool  `json:"is_equal,omitempty"`
+	// Alertmanager serializes the same flags in camel case.
+	AMRegex *bool `json:"isRegex,omitempty"`
+	AMEqual *bool `json:"isEqual,omitempty"`
+}
+
+// ParseMatchers gives replay and actual execution exactly the same predicates.
+func ParseMatchers(specs []MatcherSpec) ([]alertmanager.Matcher, error) {
+	if len(specs) == 0 || len(specs) > maxMatchers {
+		return nil, fmt.Errorf("匹配条件数量必须在 1 到 %d 之间", maxMatchers)
+	}
+	in := make([]Matcher, len(specs))
+	for i, spec := range specs {
+		name, label := strings.TrimSpace(spec.Name), strings.TrimSpace(spec.Label)
+		if name == "" {
+			name = label
+		} else if label != "" && name != label {
+			return nil, fmt.Errorf("matchers[%d]：name 与 label 不一致", i)
+		}
+		op := strings.TrimSpace(spec.Op)
+		if (spec.IsRegex != nil && *spec.IsRegex) || (spec.AMRegex != nil && *spec.AMRegex) ||
+			(op != "" && op != "=" && op != "!=") {
+			return nil, fmt.Errorf("matchers[%d]：静默仅支持精确匹配（= 或 !=）", i)
+		}
+		if spec.AMEqual != nil {
+			if spec.IsEqual != nil && *spec.IsEqual != *spec.AMEqual {
+				return nil, fmt.Errorf("matchers[%d]：is_equal 与 isEqual 不一致", i)
+			}
+			spec.IsEqual = spec.AMEqual
+		}
+		equal := op != "!="
+		if spec.IsEqual != nil {
+			if op != "" && *spec.IsEqual != equal {
+				return nil, fmt.Errorf("matchers[%d]：op 与 is_equal 不一致", i)
+			}
+			equal = *spec.IsEqual
+		}
+		if strings.TrimSpace(spec.Value) == "" {
+			return nil, fmt.Errorf("matchers[%d]：标签值不能为空", i)
+		}
+		in[i] = Matcher{Name: name, Value: spec.Value, IsEqual: equal}
+	}
+	matchers, code, index := checkMatchers(in)
+	switch code {
+	case "":
+		return matchers, nil
+	case "silences.matchers_all_negative":
+		return nil, errors.New("静默规则至少需要一个正向匹配条件")
+	default:
+		return nil, fmt.Errorf("matchers[%d]：标签名无效或重复，或标签值超过 %d 个字符", index, maxValueRunes)
+	}
+}
+
+// ParseWindow resolves absolute anchors without consulting the clock. Replay
+// anchors a relative duration at each firing, execution at its durable claim.
+func ParseWindow(startsAt, endsAt, duration string) (time.Time, time.Time, time.Duration, error) {
+	var start, end time.Time
+	var span time.Duration
+	if startsAt != "" {
+		t, err := time.Parse(time.RFC3339, startsAt)
+		if err != nil || t.IsZero() {
+			return start, end, 0, errors.New("starts_at 必须为 RFC3339 格式")
+		}
+		start = t.UTC()
+	}
+	if endsAt != "" {
+		t, err := time.Parse(time.RFC3339, endsAt)
+		if err != nil || t.IsZero() {
+			return start, end, 0, errors.New("ends_at 必须为 RFC3339 格式")
+		}
+		end = t.UTC()
+	}
+	if duration = strings.TrimSpace(duration); duration != "" {
+		d, err := model.ParseDuration(duration)
+		if err != nil || d <= 0 || time.Duration(d) > maxDuration {
+			return start, end, 0, errors.New("静默 duration 无效（例如 2h、24h，最长 90 天）")
+		}
+		span = time.Duration(d)
+		switch {
+		case !start.IsZero() && end.IsZero():
+			end = start.Add(span)
+		case start.IsZero() && !end.IsZero():
+			start = end.Add(-span)
+		case !start.IsZero() && !end.Equal(start.Add(span)):
+			return start, end, 0, errors.New("静默 duration 与起止时间不一致")
+		}
+	}
+	if !start.IsZero() && !end.IsZero() && (!end.After(start) || end.Sub(start) > maxDuration) {
+		return start, end, 0, errors.New("静默结束时间必须晚于开始时间且不超过 90 天")
+	}
+	return start, end, span, nil
+}
+
+// PrepareCreate applies the live constraints shared by direct creation and
+// approved drafts. A delayed approval must not extend a fixed end time.
+func PrepareCreate(ns *alertmanager.NewSilence, now time.Time) (string, error) {
+	if ns.StartsAt.IsZero() || ns.StartsAt.Before(now) {
+		ns.StartsAt = now
+	}
+	if !ns.EndsAt.After(ns.StartsAt) || ns.EndsAt.Sub(ns.StartsAt) > maxDuration {
+		return "silences.time_invalid", errors.New("结束时间必须晚于开始时间，静默时长不能超过 90 天")
+	}
+	ns.Comment = strings.TrimSpace(ns.Comment)
+	if ns.Comment == "" || utf8.RuneCountInString(ns.Comment) > maxCommentRune {
+		return "silences.comment_required", errors.New("请填写静默说明，最多 500 个字符")
+	}
+	return "", nil
 }
 
 // checkMatchers validates the console's matchers (see create) and converts them; code is the

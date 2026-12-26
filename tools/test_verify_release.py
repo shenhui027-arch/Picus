@@ -42,20 +42,29 @@ class ReleaseCheck(unittest.TestCase):
             def checksum(p):
                 (root / (p.name + ".sha256")).write_text(digest(p) + "  " + p.name + "\n")
 
-            sums = hashlib.sha256(b"edge").hexdigest() + "  ./edge/" + edge.name + "\n"
-
-            def package(p, revision):
+            def package(p, revision, *, arch="amd64", missing=False, corrupt=False):
+                files = {"VERSION": "1.2.3", "EDGE_VERSION": "1.2.3", "BUILD_COMMIT": revision,
+                         "install.sh": "installer", "bin/picus": "cli"}
+                if p == platform:
+                    files.update({"images/picus-1.2.3.tar.gz": "image", "edge/" + edge.name: "edge"})
+                else:
+                    files["NATIVE"] = arch
+                    if not missing:
+                        files["bin/picus-server"] = "server"
+                sums = "".join(hashlib.sha256(value.encode()).hexdigest() + "  " + key + "\n"
+                               for key, value in files.items())
+                files["SHA256SUMS"] = sums
+                if corrupt:
+                    files["bin/picus-server"] = "changed"
                 with tarfile.open(p, "w:gz") as tar:
-                    files = {"VERSION": "1.2.3", "BUILD_COMMIT": revision}
-                    if p == platform:
-                        files.update({"SHA256SUMS": sums, "edge/" + edge.name: "edge"})
                     for key, value in files.items():
                         info = tarfile.TarInfo(p.name[:-7] + "/" + key)
                         info.size = len(value)
                         tar.addfile(info, io.BytesIO(value.encode()))
                 checksum(p)
+                return sums
 
-            package(platform, commit)
+            sums = package(platform, commit)
             package(native, commit)
             edge.write_bytes(b"edge")
             checksum(edge)
@@ -75,6 +84,12 @@ class ReleaseCheck(unittest.TestCase):
             package(native, "c" * 40)
             with self.assertRaisesRegex(ValueError, "构建信息"):
                 verify_assets(record, commit)
+            for options, reason in (({"arch": "arm64"}, "构建信息"),
+                                    ({"missing": True}, "缺少必要文件"),
+                                    ({"corrupt": True}, "与清单不一致")):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
+                    package(native, commit, **options)
+                    verify_assets(record, commit)
             package(native, commit)
             edge.write_bytes(b"old edge")
             with self.assertRaisesRegex(ValueError, "校验文件"):

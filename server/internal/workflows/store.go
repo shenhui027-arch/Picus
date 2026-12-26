@@ -196,10 +196,11 @@ func claimRun(ctx context.Context, db querier, runID int64) (ok bool, err error)
 	return ok && err == nil, err
 }
 
-// saveStep writes what became of a step: status, output and cut paths, reason, wait and
+// saveLockedStep requires the caller to check and lock the run in this transaction.
+// It writes what became of a step: status, output and cut paths, reason, wait and
 // deadline; started_at is set when it leaves pending and finished_at when the status is final.
 // input is written only when not nil, through the same size cap as output.
-func saveStep(ctx context.Context, db querier, runID int64, stepID string, o outcome, input any, deadlineSeconds int) error {
+func saveLockedStep(ctx context.Context, tx pgx.Tx, runID int64, stepID string, o outcome, input any, deadlineSeconds int) error {
 	output, cut, err := encodeOutput(o.output)
 	if err != nil {
 		return fmt.Errorf("encode workflow output: %w", err)
@@ -220,33 +221,28 @@ func saveStep(ctx context.Context, db querier, runID int64, stepID string, o out
 	if params == nil {
 		params = map[string]any{}
 	}
-	return inTransaction(ctx, db, func(tx pgx.Tx) error {
-		if err := lockRunning(ctx, tx, runID, true); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `UPDATE workflow_run_steps s SET status = $3,
-			input = CASE WHEN $4::jsonb IS NULL THEN input ELSE $4 END,
-			output = $5, output_cut = $6, reason_code = $7, reason_params = $8, wait = $9,
-			deadline_at = CASE WHEN $10::int > 0 THEN COALESCE(deadline_at, now() + make_interval(secs => $10)) ELSE deadline_at END,
-			started_at = CASE WHEN $3 = 'pending' THEN started_at ELSE COALESCE(started_at, now()) END,
-			finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END,
-			attempt = CASE WHEN $12::int > 0 THEN $12 ELSE attempt END,
-			duration_ms = CASE
-				WHEN $13::int IS NOT NULL THEN $13
-				WHEN $11 AND duration_ms IS NULL AND started_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (now() - started_at)) * 1000)::int)
-				ELSE duration_ms
-			END
-			WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')`,
-			runID, stepID, o.status, rawInput, output, cut, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status), o.attempt, o.durationMS)
-		if err != nil {
-			return fmt.Errorf("save workflow step: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return errRunNotFound
-		}
-		return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.step", runTarget(runID),
-			map[string]any{"step": stepID, "status": o.status, "reason_code": o.reasonCode})
-	})
+	tag, err := tx.Exec(ctx, `UPDATE workflow_run_steps s SET status = $3,
+		input = CASE WHEN $4::jsonb IS NULL THEN input ELSE $4 END,
+		output = $5, output_cut = $6, reason_code = $7, reason_params = $8, wait = $9,
+		deadline_at = CASE WHEN $10::int > 0 THEN COALESCE(deadline_at, now() + make_interval(secs => $10)) ELSE deadline_at END,
+		started_at = CASE WHEN $3 = 'pending' THEN started_at ELSE COALESCE(started_at, now()) END,
+		finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END,
+		attempt = CASE WHEN $12::int > 0 THEN $12 ELSE attempt END,
+		duration_ms = CASE
+			WHEN $13::int IS NOT NULL THEN $13
+			WHEN $11 AND duration_ms IS NULL AND started_at IS NOT NULL THEN GREATEST(0, (EXTRACT(EPOCH FROM (now() - started_at)) * 1000)::int)
+			ELSE duration_ms
+		END
+		WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')`,
+		runID, stepID, o.status, rawInput, output, cut, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status), o.attempt, o.durationMS)
+	if err != nil {
+		return fmt.Errorf("save workflow step: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errRunNotFound
+	}
+	return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.step", runTarget(runID),
+		map[string]any{"step": stepID, "status": o.status, "reason_code": o.reasonCode})
 }
 
 // finishRun ends a run that is running, or parks it (status RunWaiting, no finished_at).

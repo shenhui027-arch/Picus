@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/prometheus/common/model"
 	"gopkg.in/yaml.v3"
 
 	"picus/internal/alertmanager"
@@ -21,6 +20,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/catalogedit"
 	"picus/internal/httpapi"
+	"picus/internal/silences"
 )
 
 const (
@@ -528,32 +528,76 @@ func catalogTargetForProposal(p ConfigProposal) (dir, key string, value json.Raw
 	case ProposalDomainRedaction:
 		return "redaction", key, value, nil
 	case ProposalDomainAlertPolicy:
-		dir = "notification-policies"
-		var meta struct {
-			CatalogDir string          `json:"catalog_dir"`
-			Kind       string          `json:"kind"`
-			Entry      json.RawMessage `json:"entry"`
-		}
-		if json.Unmarshal(p.Payload, &meta) == nil {
-			switch strings.ToLower(strings.TrimSpace(meta.CatalogDir)) {
-			case "notification-policies", "inhibit-rules", "time-intervals":
-				dir = strings.ToLower(strings.TrimSpace(meta.CatalogDir))
-			default:
-				switch strings.ToLower(strings.TrimSpace(meta.Kind)) {
-				case "inhibit", "inhibit-rules":
-					dir = "inhibit-rules"
-				case "interval", "time-intervals":
-					dir = "time-intervals"
-				}
-			}
-			if len(meta.Entry) > 0 && json.Valid(meta.Entry) {
-				value = meta.Entry
-			}
-		}
-		return dir, key, value, nil
+		return policyProposalTarget(p.EntryKey, p.Payload)
 	default:
 		return "", "", nil, fmt.Errorf("不支持的目录域 %q", p.Domain)
 	}
+}
+
+// An explicit routing hint must never silently fall back to a different
+// catalog. Only the policy entry itself belongs in the strict catalog YAML.
+func policyProposalTarget(key string, raw json.RawMessage) (string, string, json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) == 0 {
+		return "", "", nil, errors.New("策略 payload 必须是非空 JSON 对象")
+	}
+	var dir, kind string
+	if v, ok := fields["catalog_dir"]; ok {
+		if json.Unmarshal(v, &dir) != nil {
+			return "", "", nil, errors.New("策略 catalog_dir 必须为字符串")
+		}
+		dir = strings.ToLower(strings.TrimSpace(dir))
+		switch dir {
+		case "notification-policies", "inhibit-rules", "time-intervals":
+		default:
+			return "", "", nil, errors.New("不支持的策略 catalog_dir")
+		}
+		delete(fields, "catalog_dir")
+	}
+	if v, ok := fields["kind"]; ok {
+		if json.Unmarshal(v, &kind) != nil {
+			return "", "", nil, errors.New("策略 kind 必须为字符串")
+		}
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "policy", "notification-policies":
+			kind = "notification-policies"
+		case "inhibit", "inhibit-rules":
+			kind = "inhibit-rules"
+		case "interval", "time-intervals":
+			kind = "time-intervals"
+		default:
+			return "", "", nil, errors.New("不支持的策略 kind")
+		}
+		if dir != "" && dir != kind {
+			return "", "", nil, errors.New("策略 kind 与 catalog_dir 不一致")
+		}
+		dir = kind
+		delete(fields, "kind")
+	}
+	if dir == "" {
+		dir = "notification-policies"
+	}
+	var outerName, name string
+	if entry, ok := fields["entry"]; ok {
+		delete(fields, "entry")
+		if v, ok := fields["name"]; ok {
+			if json.Unmarshal(v, &outerName) != nil {
+				return "", "", nil, errors.New("策略 name 必须为字符串")
+			}
+			delete(fields, "name")
+		}
+		if len(fields) != 0 || json.Unmarshal(entry, &fields) != nil {
+			return "", "", nil, errors.New("策略条目必须集中填写在 entry 对象中")
+		}
+	}
+	if json.Unmarshal(fields["name"], &name) != nil || strings.TrimSpace(name) == "" {
+		return "", "", nil, errors.New("策略提案缺少条目名称 name")
+	}
+	if (key != "" && key != name) || (outerName != "" && outerName != name) {
+		return "", "", nil, errors.New("策略名称与提案条目键不一致")
+	}
+	value, err := json.Marshal(fields)
+	return dir, name, value, err
 }
 
 func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (string, proposalValidationResult) {
@@ -579,28 +623,14 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 		return normKey, res
 
 	case ProposalDomainAlertPolicy:
-		var obj map[string]any
-		if err := json.Unmarshal(payload, &obj); err != nil || len(obj) == 0 {
+		_, name, _, err := policyProposalTarget(entryKey, payload)
+		if err != nil {
 			res.Valid = false
-			res.Issues = append(res.Issues, "策略 payload 必须是非空 JSON 对象")
+			res.Issues = []string{err.Error()}
 			return entryKey, res
 		}
-		if entryKey == "" {
-			if n, ok := obj["name"].(string); ok {
-				entryKey = strings.TrimSpace(n)
-			} else if nested, ok := obj["entry"].(map[string]any); ok {
-				if n, ok := nested["name"].(string); ok {
-					entryKey = strings.TrimSpace(n)
-				}
-			}
-		}
-		if entryKey == "" {
-			res.Valid = false
-			res.Issues = append(res.Issues, "策略提案缺少条目名称 name")
-			return entryKey, res
-		}
-		res.EntryKey = entryKey
-		return entryKey, res
+		res.EntryKey = name
+		return name, res
 
 	case ProposalDomainSilence:
 		if _, err := buildAlertmanagerSilence(payload, "preview", time.Now().UTC()); err != nil {
@@ -624,9 +654,10 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 			res.Issues = append(res.Issues, "脱敏规则 payload 解析失败："+err.Error())
 			return entryKey, res
 		}
-		name := strings.TrimSpace(r.Name)
-		if name == "" {
-			name = entryKey
+		name := r.Name
+		if entryKey != "" && name != entryKey {
+			res.Valid = false
+			res.Issues = append(res.Issues, "脱敏规则名称与提案条目键不一致")
 		}
 		if !redactionNameRe.MatchString(name) || name == "_settings" {
 			res.Valid = false
@@ -654,74 +685,34 @@ func validateProposalPayload(domain, entryKey string, payload json.RawMessage) (
 
 func buildAlertmanagerSilence(payload json.RawMessage, actor string, now time.Time) (alertmanager.NewSilence, error) {
 	var in struct {
-		Matchers []struct {
-			Name    string `json:"name"`
-			Value   string `json:"value"`
-			IsRegex bool   `json:"is_regex"`
-			IsEqual *bool  `json:"is_equal"`
-		} `json:"matchers"`
-		StartsAt *time.Time `json:"starts_at"`
-		EndsAt   *time.Time `json:"ends_at"`
-		Duration string     `json:"duration"`
-		Comment  string     `json:"comment"`
+		Matchers []silences.MatcherSpec `json:"matchers"`
+		StartsAt string                 `json:"starts_at"`
+		EndsAt   string                 `json:"ends_at"`
+		Duration string                 `json:"duration"`
+		Comment  string                 `json:"comment"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return alertmanager.NewSilence{}, fmt.Errorf("静默 payload 解析失败：%w", err)
 	}
-	if len(in.Matchers) == 0 || len(in.Matchers) > 10 {
-		return alertmanager.NewSilence{}, errors.New("静默规则必须包含 1 到 10 个匹配条件")
+	matchers, err := silences.ParseMatchers(in.Matchers)
+	if err != nil {
+		return alertmanager.NewSilence{}, err
 	}
-	matchers := make([]alertmanager.Matcher, 0, len(in.Matchers))
-	hasEqual := false
-	for _, m := range in.Matchers {
-		if !model.LabelName(m.Name).IsValidLegacy() || strings.TrimSpace(m.Value) == "" {
-			return alertmanager.NewSilence{}, fmt.Errorf("静默匹配条件 %q 无效", m.Name)
+	start, end, duration, err := silences.ParseWindow(in.StartsAt, in.EndsAt, in.Duration)
+	if err != nil {
+		return alertmanager.NewSilence{}, err
+	}
+	if end.IsZero() {
+		if duration == 0 {
+			return alertmanager.NewSilence{}, errors.New("静默规则必须指定 ends_at 或 duration")
 		}
-		isEqual := true
-		if m.IsEqual != nil {
-			isEqual = *m.IsEqual
-		}
-		if m.IsRegex {
-			if _, err := regexp.Compile(m.Value); err != nil {
-				return alertmanager.NewSilence{}, fmt.Errorf("静默正则 %q 无效：%v", m.Value, err)
-			}
-		}
-		hasEqual = hasEqual || isEqual
-		matchers = append(matchers, alertmanager.Matcher{Name: m.Name, Value: m.Value, IsRegex: m.IsRegex, IsEqual: isEqual})
+		end = now.Add(duration)
 	}
-	if !hasEqual {
-		return alertmanager.NewSilence{}, errors.New("静默规则至少需要一个正向匹配条件")
+	ns := alertmanager.NewSilence{Matchers: matchers, StartsAt: start, EndsAt: end, CreatedBy: actor, Comment: in.Comment}
+	if _, err := silences.PrepareCreate(&ns, now); err != nil {
+		return alertmanager.NewSilence{}, err
 	}
-	startsAt := now
-	if in.StartsAt != nil && !in.StartsAt.IsZero() {
-		startsAt = in.StartsAt.UTC()
-	}
-	var endsAt time.Time
-	if in.EndsAt != nil && !in.EndsAt.IsZero() {
-		endsAt = in.EndsAt.UTC()
-	} else if dStr := strings.TrimSpace(in.Duration); dStr != "" {
-		d, err := model.ParseDuration(dStr)
-		if err != nil || time.Duration(d) <= 0 || time.Duration(d) > 90*24*time.Hour {
-			return alertmanager.NewSilence{}, errors.New("静默 duration 无效（例如 2h、24h，最长 90 天）")
-		}
-		endsAt = startsAt.Add(time.Duration(d))
-	} else {
-		return alertmanager.NewSilence{}, errors.New("静默规则必须指定 ends_at 或 duration")
-	}
-	if !endsAt.After(startsAt) || endsAt.Sub(startsAt) > 90*24*time.Hour {
-		return alertmanager.NewSilence{}, errors.New("静默结束时间必须晚于开始时间且不超过 90 天")
-	}
-	comment := strings.TrimSpace(in.Comment)
-	if comment == "" {
-		return alertmanager.NewSilence{}, errors.New("请填写静默说明 comment")
-	}
-	return alertmanager.NewSilence{
-		Matchers:  matchers,
-		StartsAt:  startsAt,
-		EndsAt:    endsAt,
-		CreatedBy: actor,
-		Comment:   comment,
-	}, nil
+	return ns, nil
 }
 
 func scanConfigProposal(row pgx.Row) (ConfigProposal, error) {

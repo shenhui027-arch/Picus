@@ -115,13 +115,16 @@ func (r *run) chatWithRetries(l *loop, specs []llm.ToolSpec, parts *ContextParts
 			})
 		addUsage(&calls.spent, resp.Usage)
 		addUsage(&r.usage, resp.Usage)
-		empty := err == nil && emptyAnswer(resp, partial.Len())
-		if err == nil && !empty {
-			break
+		if r.batch != nil {
+			r.batch.input.Add(int64(resp.Usage.InputTokens))
 		}
 		if r.ctx.Err() != nil {
-			// Stopped or out of time, after an empty answer too: the turn ends that way, not as done.
+			// A caller can cancel just before a client returns a successful response.
 			err = cmp.Or(err, r.ctx.Err())
+			break
+		}
+		empty := err == nil && emptyAnswer(resp, partial.Len())
+		if err == nil && !empty {
 			break
 		}
 		overflow := llm.Classify(err).Kind == llm.FailureOverflow
@@ -134,6 +137,10 @@ func (r *run) chatWithRetries(l *loop, specs []llm.ToolSpec, parts *ContextParts
 			break
 		}
 		before := len(l.messages)
+		if out, stopped := r.budget(l); stopped {
+			calls.stop = &out
+			break
+		}
 		if out, stopped := r.turnBudget(l); stopped {
 			calls.stop = &out
 			break
@@ -158,6 +165,11 @@ func (r *run) chatWithRetries(l *loop, specs []llm.ToolSpec, parts *ContextParts
 		partial.Reset() // void, whatever comes next
 		if !r.e.wait(r.ctx, wait) {
 			err = cmp.Or(err, r.ctx.Err())
+			break
+		}
+		// A sibling may have spent the remaining token budget during backoff.
+		if l.parent != nil && r.tokenClosingDue() {
+			calls.stop = &outcome{status: StatusCompleted, closed: true}
 			break
 		}
 		calls.retries++

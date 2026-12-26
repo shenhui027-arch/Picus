@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -274,6 +275,59 @@ func (f *lostSilenceReply) Silences(context.Context) ([]alertmanager.Silence, er
 		item.Matchers = []alertmanager.Matcher{{Name: "service", Value: "unrelated", IsEqual: true}}
 	}
 	return []alertmanager.Silence{item}, nil
+}
+
+func TestProposalCatalogRoutingBindsApprovedEntry(t *testing.T) {
+	for _, payload := range []string{
+		`{"kind":"inhibit","name":"pause","enabled":false}`,
+		`{"catalog_dir":"inhibit-rules","entry":{"name":"pause","enabled":false}}`,
+	} {
+		p := ConfigProposal{Domain: ProposalDomainAlertPolicy, EntryKey: "pause", Payload: json.RawMessage(payload)}
+		dir, key, value, err := catalogTargetForProposal(p)
+		var fields map[string]any
+		if err != nil || dir != "inhibit-rules" || key != "pause" || json.Unmarshal(value, &fields) != nil ||
+			len(fields) != 2 || fields["name"] != key || fields["enabled"] != false {
+			t.Fatalf("policy target %s/%s: %s err=%v", dir, key, value, err)
+		}
+	}
+	for _, payload := range []string{
+		`{"catalog_dir":"typo","entry":{"name":"pause"}}`,
+		`{"kind":"inhibit","catalog_dir":"time-intervals","entry":{"name":"pause"}}`,
+		`{"kind":"interval","entry":{"name":"other"}}`,
+	} {
+		if _, v := validateProposalPayload(ProposalDomainAlertPolicy, "pause", json.RawMessage(payload)); v.Valid {
+			t.Errorf("accepted ambiguous policy target: %s", payload)
+		}
+	}
+	if _, v := validateProposalPayload(ProposalDomainRedaction, "expected", json.RawMessage(`{"name":"other","pattern":"internal"}`)); v.Valid {
+		t.Error("redaction target differed from the submitted entry key")
+	}
+}
+
+func TestProposalSilenceUsesReplayPredicatesAndWindow(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	payload := json.RawMessage(`{"matchers":[{"name":"service","value":"api"},{"label":"env","op":"!=","value":"prod"},{"name":"zone","isEqual":false,"value":"west"}],
+		"duration":"1h","ends_at":"2026-12-01T12:00:00Z","comment":" maintenance "}`)
+	got, err := buildAlertmanagerSilence(payload, "reviewer", now)
+	if err != nil || len(got.Matchers) != 3 || !got.Matchers[0].IsEqual || got.Matchers[1].Name != "env" ||
+		got.Matchers[1].IsEqual || got.Matchers[2].IsEqual || got.Comment != "maintenance" || !got.StartsAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("silence predicates or scheduled window changed: %+v err=%v", got, err)
+	}
+	if _, err := buildAlertmanagerSilence(payload, "reviewer", now.Add(3*time.Hour)); err == nil {
+		t.Fatal("approval must not revive an expired silence")
+	}
+	for _, condition := range []string{
+		`{"name":"env","op":"!=","is_equal":true,"value":"prod"}`,
+		`{"name":"env","is_regex":true,"value":".*"}`,
+		`{"name":"env","isRegex":true,"value":".*"}`,
+		`{"name":"env","isEqual":false,"is_equal":true,"value":"prod"}`,
+		`{"name":"service","value":"duplicate"}`,
+	} {
+		raw := fmt.Sprintf(`{"matchers":[{"name":"service","value":"api"},%s],"duration":"1h","comment":"test"}`, condition)
+		if _, err := buildAlertmanagerSilence(json.RawMessage(raw), "reviewer", now); err == nil {
+			t.Errorf("accepted invalid predicate: %s", condition)
+		}
+	}
 }
 
 func TestProposalAmbiguousSilenceReconcilesWithoutAnotherPOST(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	amlabels "github.com/prometheus/alertmanager/pkg/labels"
 
 	"picus/internal/alertpolicy"
+	"picus/internal/silences"
 )
 
 const (
@@ -20,7 +21,6 @@ const (
 	maxReplayedReal     = 200
 	maxSyntheticAlerts  = 200
 	maxSampleOutput     = 100
-	maxSilenceMatchers  = 10
 )
 
 // SyntheticAlert is a caller-supplied alert injected alongside real historical alerts during replay.
@@ -76,23 +76,13 @@ type SimulatePolicyResponse struct {
 	Samples             []PolicySimSample `json:"samples"`
 }
 
-// SilenceMatcherSpec accepts either Alertmanager/Picus silence format or alertpolicy Matcher format.
-type SilenceMatcherSpec struct {
-	Name    string `json:"name,omitempty"`
-	Label   string `json:"label,omitempty"`
-	Op      string `json:"op,omitempty"`
-	Value   string `json:"value"`
-	IsRegex *bool  `json:"is_regex,omitempty"`
-	IsEqual *bool  `json:"is_equal,omitempty"`
-}
-
 // SilenceCandidate is the structured silence candidate accepted by simulate and emitted by AI draft.
 type SilenceCandidate struct {
-	Comment  string               `json:"comment,omitempty"`
-	Duration string               `json:"duration,omitempty"`
-	StartsAt string               `json:"starts_at,omitempty"`
-	EndsAt   string               `json:"ends_at,omitempty"`
-	Matchers []SilenceMatcherSpec `json:"matchers"`
+	Comment  string                 `json:"comment,omitempty"`
+	Duration string                 `json:"duration,omitempty"`
+	StartsAt string                 `json:"starts_at,omitempty"`
+	EndsAt   string                 `json:"ends_at,omitempty"`
+	Matchers []silences.MatcherSpec `json:"matchers"`
 }
 
 type replayedAlert struct {
@@ -129,7 +119,6 @@ type compiledCandidate struct {
 	candidateInhibitTarget amlabels.Matchers
 	candidateInhibitName   string
 	issues                 []string
-	warnings               []string
 }
 
 // SimulatePolicy replays real recent alerts and synthetic alerts against both the current active
@@ -166,7 +155,6 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 		return res, nil
 	}
 	res.Valid = true
-	res.RiskWarnings = append(res.RiskWarnings, cand.warnings...)
 
 	beforeRules := indexInhibits(baseInhibits)
 	afterRules := beforeRules

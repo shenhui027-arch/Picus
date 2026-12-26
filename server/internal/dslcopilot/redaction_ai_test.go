@@ -109,15 +109,24 @@ func TestTestRedaction_IncludeBuiltinAndInputCap(t *testing.T) {
 	svc := New(Deps{}, nil)
 
 	res, err := svc.TestRedaction(context.Background(), TestRedactionRequest{
-		Pattern:         `custom_tok_[0-9]{8}`,
-		PositiveSamples: []string{"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefgh123456"},
-		IncludeBuiltin:  true,
+		Pattern: `custom_tok_[0-9]{8}`,
+		PositiveSamples: []string{
+			"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefgh123456",
+			"custom_tok_12345678 password=sample",
+		},
+		IncludeBuiltin: true,
 	})
 	if err != nil {
 		t.Fatalf("TestRedaction failed: %v", err)
 	}
-	if !res.Valid || res.PositivePassed != 1 || !strings.Contains(res.PositiveResults[0].Output, "[REDACTED]") {
-		t.Fatalf("expected builtin JWT rule to match when include_builtin=true, got %+v", res)
+	if !res.Valid || res.ReadyToSave || res.PositivePassed != 1 || len(res.PositiveResults) != 2 {
+		t.Fatalf("builtins must not make a missing candidate match pass: %+v", res)
+	}
+	if got := res.PositiveResults[0]; got.Matched || got.Hits != 0 || len(got.Spans) != 0 || !strings.Contains(got.Output, "[REDACTED]") {
+		t.Fatalf("builtin-only match incorrectly credited to candidate: %+v", got)
+	}
+	if got := res.PositiveResults[1]; !got.Matched || got.Hits != 1 || len(got.Spans) != 1 || got.Output != "[REDACTED] password=[REDACTED]" {
+		t.Fatalf("mixed sample lost candidate hit or combined output: %+v", got)
 	}
 
 	// Oversized input (> 64 KiB) returns bad input error

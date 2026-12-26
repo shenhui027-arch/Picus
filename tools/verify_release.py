@@ -1,6 +1,7 @@
 """Read-only release preflight. Never create, move or delete a tag or an asset."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -35,25 +36,55 @@ def check_unused(repo, tag):
         raise ValueError("已有同版本发布或草稿 " + tag)
 
 
-def verify_build(archive, commit, version, expected=None):
+def manifest_files(data):
+    entries = {}
+    for line in data.decode().splitlines():
+        sha, _, name = line.partition("  ")
+        if not name or name in entries or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ValueError("归档内清单格式无效或包含重名文件")
+        entries[name] = sha
+    return entries
+
+
+def verify_build(archive, commit, version, *, native_arch=None, expected=None):
     root = archive.name[:-len(".tar.gz")]
-    wanted = {root + "/BUILD_COMMIT": commit, root + "/VERSION": version}
-    contents = {root + "/" + name: sha for name, sha in (expected or {}).items()}
-    seen = set()
+    wanted = {"BUILD_COMMIT": commit, "VERSION": version, "EDGE_VERSION": version}
+    if native_arch:
+        wanted["NATIVE"] = native_arch
+    executable = "bin/picus-server" if native_arch else "images/picus-" + version + ".tar.gz"
+    required = {"install.sh", "bin/picus", executable, "SHA256SUMS", *wanted}
+    declared, actual = {}, {}
     with tarfile.open(archive, "r|gz") as files:
         for member in files:
-            if member.name in wanted:
-                if (member.name in seen or not member.isfile() or member.size > 256 or
-                        files.extractfile(member).read().decode().strip() != wanted[member.name]):
+            if member.isdir():
+                continue
+            name = member.name[len(root) + 1:]
+            if (not member.isfile() or not member.name.startswith(root + "/") or name in actual
+                    or any(part in ("", ".", "..") for part in name.split("/"))):
+                raise ValueError(archive.name + " 内存在异常或重名文件")
+            if name in required and member.size == 0:
+                raise ValueError(archive.name + " 内缺少有效的 " + name)
+            source = files.extractfile(member)
+            if name == "SHA256SUMS":
+                if member.size > 16 * 1024 * 1024:
+                    raise ValueError(archive.name + " 内清单过大")
+                data = source.read()
+                declared = manifest_files(data)
+                actual[name] = hashlib.sha256(data).hexdigest()
+            elif name in wanted:
+                data = source.read(257)
+                if len(data) > 256 or data.decode().strip() != wanted[name]:
                     raise ValueError(archive.name + " 的构建信息不匹配")
-                seen.add(member.name)
-            elif member.name in contents:
-                if (member.name in seen or not member.isfile() or
-                        stream_digest(files.extractfile(member)) != contents[member.name]):
-                    raise ValueError(archive.name + " 内置 Edge 或清单摘要不匹配")
-                seen.add(member.name)
-    if seen != wanted.keys() | contents.keys():
-        raise ValueError(archive.name + " 缺少版本或提交信息")
+                actual[name] = hashlib.sha256(data).hexdigest()
+            else:
+                actual[name] = stream_digest(source)
+    if not required <= actual.keys():
+        raise ValueError(archive.name + " 缺少必要文件 " + ", ".join(sorted(required - actual.keys())))
+    if any(actual.get(name) != sha for name, sha in (expected or {}).items()):
+        raise ValueError(archive.name + " 内置 Edge 或清单摘要不匹配")
+    del actual["SHA256SUMS"]
+    if actual != declared:
+        raise ValueError(archive.name + " 内文件与清单不一致")
 
 
 def verify_assets(record, commit):
@@ -91,10 +122,10 @@ def verify_assets(record, commit):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_digest):
         raise ValueError("缺少平台清单摘要")
     # Check the bytes that will be published, not a mutable unpacked directory.
-    verify_build(dist / (platform + ".tar.gz"), commit, version, {
+    verify_build(dist / (platform + ".tar.gz"), commit, version, expected={
         "SHA256SUMS": manifest_digest[7:], "edge/" + edge: assets[edge],
     })
-    verify_build(dist / native, commit, version)
+    verify_build(dist / native, commit, version, native_arch=arch)
     return {"tag": "v" + version, "commit": commit, "assets": assets}
 
 

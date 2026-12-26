@@ -1,8 +1,10 @@
 package store_test
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProposalExecutionUpgrade(t *testing.T) {
@@ -48,5 +50,53 @@ func TestProposalExecutionUpgrade(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM config_proposals
 		WHERE validation='{"valid":true}' AND backtest='{"summary":"untrusted"}'`).Scan(&preserved); err != nil || preserved != 4 {
 		t.Fatalf("legacy proposals after downgrade=%d err=%v", preserved, err)
+	}
+}
+
+func TestProposalRollbackWaitsForSubmission(t *testing.T) {
+	provider, db := migrationProvider(t)
+	const version = 20261226100000
+	if _, err := provider.UpTo(t.Context(), version); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO config_proposals (domain, title, payload, proposed_by)
+		VALUES ('alert_rule', 'concurrent', '{}', 'operator')`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := provider.Down(ctx)
+		done <- err
+	}()
+	for {
+		var blocked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM pg_locks
+			WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("downgrade returned before submission committed: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "outstanding configuration proposals") {
+		t.Fatalf("downgrade missed concurrent submission: %v", err)
+	}
+	if got, err := provider.GetDBVersion(ctx); err != nil || got != version {
+		t.Fatalf("version after refusal: %d, %v", got, err)
 	}
 }
