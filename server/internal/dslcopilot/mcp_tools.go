@@ -122,11 +122,22 @@ func (s *Service) testRedactionPatternTool() agent.Tool {
 		Run: func(ctx context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
 			var req TestRedactionRequest
 			if err := json.Unmarshal(args, &req); err != nil {
-				return agent.ToolResult{}, &agent.UserError{Message: "参数 JSON 无效：" + err.Error()}
+				return agent.ToolResult{}, &agent.UserError{Message: "脱敏测试参数 JSON 无效"}
 			}
 			res, err := s.TestRedaction(ctx, req)
 			if err != nil {
 				return agent.ToolResult{}, toToolError(err)
+			}
+			// Unlike the local HTTP preview, tool results can enter model history.
+			// A miss or partial match can leave any part of a sample in the output.
+			if res.Error != "" {
+				res.Error = "正则未通过 Go RE2 编译或安全检查"
+			}
+			for i, p := range res.PositiveResults {
+				res.PositiveResults[i] = PositiveSampleResult{Matched: p.Matched, Hits: p.Hits}
+			}
+			for i, n := range res.NegativeResults {
+				res.NegativeResults[i] = NegativeSampleResult{FalsePositive: n.FalsePositive, Hits: n.Hits}
 			}
 			raw, err := json.Marshal(res)
 			if err != nil {
