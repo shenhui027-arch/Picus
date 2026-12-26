@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import type { PageTemplate } from '../reports/types';
 import type { StepOf } from './api';
-import { emptyDefinition, localIssues, normalized, retainedStepTests, TRIGGER } from './model';
+import { emptyDefinition, localIssues, normalized, TRIGGER } from './model';
+import { retainedStepTests } from './stepTests';
 
 it('round-trips older queries with null or omitted arguments through the editor', () => {
   const definition = emptyDefinition();

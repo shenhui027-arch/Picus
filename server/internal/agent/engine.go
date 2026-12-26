@@ -215,7 +215,7 @@ type run struct {
 	full            map[string]string      // results whose heads were given to the model, keyed by ref
 	queryHashes     map[string]queryResult // original read-only results, keyed by ref for reuse
 
-	batch     *batchShared  // concurrent specialists share evidence IDs and input accounting
+	batch     *batchShared // concurrent specialists share evidence IDs and input accounting
 	steps     []Step
 	refs      int
 	attempts  *atomic.Int64 // shared by every loop in this run

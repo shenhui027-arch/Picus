@@ -11,20 +11,21 @@ import { usePageLabels } from '../reports/labels';
 import type { PageTemplate } from '../reports/types';
 import {
   useCatalog, useCreateWorkflow, useSaveWorkflow, useSetEnabled, useStartRun, useVersion, useWorkflow,
-  type CanvasNote, type CopilotResponse, type Definition, type Issue, type ManualRunInput, type Position, type Step, type StepOf, type StepType, type Template, type TestStepResponse, type Trigger, type Workflow, type WorkflowInput,
+  type CanvasNote, type CopilotResponse, type Definition, type Issue, type ManualRunInput, type Position, type Step, type StepOf, type StepType, type Template, type Trigger, type Workflow, type WorkflowInput,
 } from './api';
 import { Canvas, dragType } from './Canvas';
 import { CanvasToolbar } from './CanvasToolbar';
 import { AddStepMenu, buildNewNote, draftOf, EditorHeader, EditorLoadState, EditorOverlays, focusInside, IssuesBar, nodeElement, Palette, useEditorShortcuts, valueAt } from './EditorChrome';
-import { RefsContext, useRefGroups, type CachedStepTest } from './fields';
+import { RefsContext, useRefGroups } from './fields';
 import { useHistoryStack } from './history';
 import { Inspector, type RunLimits } from './Inspector';
 import { autoLayoutGraph } from './layout';
 import {
-  connectNewStepFromHandle, contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, retainedStepTests, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
+  connectNewStepFromHandle, contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
 import { RefreshWarning, useWorkflowReportTemplates } from './parts';
+import { useStepTests } from './stepTests';
 import { VersionView } from './versions';
 
 /** What has changed since the last save, marked as it happens rather than found by comparing the whole definition on every render. */
@@ -119,12 +120,7 @@ function EditorBody({
   if (review && (!canSave || viewing !== null || !sameRevision(review.workflow, workflow))) setReview(null);
   const definition = useMemo(() => fromFlow(nodes, edges, { ...runLimits, notes }), [nodes, edges, runLimits, notes]);
   const trigger = definition.trigger;
-  const [tested, setTested] = useState<{ draft: Definition; results: Record<string, CachedStepTest> } | null>(null);
-  const testCache = tested?.results ?? {};
-  if (tested && tested.draft !== definition) {
-    const results = retainedStepTests(tested.results, tested.draft, definition);
-    setTested(Object.keys(results).length ? { draft: definition, results } : null);
-  }
+  const { testCache, handleCacheTestResult } = useStepTests(definition);
 
   // Someone saved a newer version (seen on a refetch): a draft with nothing unsaved follows it; one with edits keeps them, and saving asks first.
   const newer = !!workflow && (workflow.version !== base.version || workflow.updated_at !== base.updatedAt);
@@ -455,23 +451,6 @@ function EditorBody({
     setFitTrigger(n => n + 1);
     toast({ title: t('copilot.appliedToast'), tone: 'ok' });
   }, [commitGraph, description, mark, name, saved, t]);
-
-  const handleCacheTestResult = useCallback((stepId: string, response: TestStepResponse) => {
-    const result = {
-      status: response.status,
-      output: response.output,
-      error: response.reason_code || undefined,
-      schema_paths: response.schema_paths ?? [],
-      duration_ms: response.duration_ms,
-    };
-    setTested(current => ({
-      draft: definition,
-      results: {
-        ...retainedStepTests(current?.results ?? {}, current?.draft ?? definition, definition, stepId),
-        [stepId]: result,
-      },
-    }));
-  }, [definition]);
 
   // ——— Saving and running ———
 
