@@ -311,7 +311,21 @@ func TestNativeFrozenBlocksThroughProjectionExportAndLookup(t *testing.T) {
 			{Type: "what_if", Key: "ui-50-2", Title: "扩容推演", Ref: whatIfRef, Pick: "frozen"},
 		},
 	}
-	snap, err := Resolve(fullDoc, "zh-CN", map[string]Source{canvasRef: sCanvas, cmpRef: sCompare, whatIfRef: sWhatIf})
+	sources := map[string]Source{canvasRef: sCanvas, cmpRef: sCompare, whatIfRef: sWhatIf}
+	spec := &CustomTemplateLayout{}
+	bindings := map[string]TemplateBinding{}
+	for _, b := range fullDoc.Blocks {
+		spec.Slots = append(spec.Slots, optional(b.Key, b.Title, SlotSource{"show_ui", "frozen"}))
+		spec.Blocks = append(spec.Blocks, TemplateBlock{Key: b.Key, Type: b.Type, Title: b.Title, Slots: []string{b.Key}})
+		bindings[b.Key] = TemplateBinding{Ref: b.Ref, Pick: b.Pick}
+	}
+	tpl, _ := customTemplateToPageTemplate(19, fullDoc.Header.Title, "analysis", fullDoc.Theme, GeneralAnalysisKey, 1, nil, spec)
+	tpl.LayoutPreset = fullDoc.LayoutPreset
+	_, expanded, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, true)
+	if len(issues) != 0 || len(dropped) != 0 || len(expanded.Blocks) != len(fullDoc.Blocks) {
+		t.Fatalf("Studio lost sealed figures: %+v dropped=%v issues=%v", expanded.Blocks, dropped, issues)
+	}
+	snap, err := Resolve(expanded, "zh-CN", sources)
 	if err != nil || len(snap.Blocks) != 3 || snap.Theme != "editorial" || snap.LayoutPreset != "two-column" {
 		t.Fatalf("resolve native blocks failed: %v %+v", err, snap)
 	}
