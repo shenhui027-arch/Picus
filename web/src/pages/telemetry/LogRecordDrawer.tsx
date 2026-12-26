@@ -7,7 +7,7 @@ import { Badge, Button, CopyButton, Drawer, EmptyState, Segmented, Select, Selec
 import { errorMessage, formatTime, logLevelTone, Skeleton, SourceErrorState } from './common';
 import { ExploreLink } from './exploreNavigation';
 import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
-import { fetchLogContext, fetchLogRecord, type LogLine, type LogRecordRef } from './logsApi';
+import { fetchLogContext, fetchLogRecord, type LogContextResponse, type LogLine, type LogRecordRef } from './logsApi';
 
 const contextWindows = [30, 60, 120, 300];
 const contextLineCounts = [5, 10, 20, 50];
@@ -84,10 +84,12 @@ export function LogRecordDrawer({
 
   const contextCoverageState = useMemo(() => {
     if (!contextQuery.data?.coverage) return 'ok' as const;
+    const { before = [], same_time = [], after = [] } = contextQuery.data;
+    const items = [...before, ...same_time, ...after];
     return classifyLogState(
       {
-        items: [...(contextQuery.data.before ?? []), ...(contextQuery.data.after ?? [])],
-        total: (contextQuery.data.before?.length ?? 0) + (contextQuery.data.after?.length ?? 0),
+        items,
+        total: items.length,
         limit: contextLines * 2,
         status: contextQuery.data.status,
         coverage: contextQuery.data.coverage,
@@ -270,9 +272,8 @@ export function LogRecordDrawer({
                     onRetry={() => void contextQuery.refetch()}
                   />
                   <ContextLinesList
-                    before={contextQuery.data.before ?? []}
+                    context={contextQuery.data}
                     anchor={contextQuery.data.anchor ?? item}
-                    after={contextQuery.data.after ?? []}
                     timeZone={timeZone}
                     onSelectRecord={onSelectRecord}
                   />
@@ -330,58 +331,65 @@ function MetaRow({ label, value, mono = false }: { label: string; value: string;
   );
 }
 
-function ContextLinesList({
-  before,
+export function ContextLinesList({
+  context,
   anchor,
-  after,
   timeZone,
   onSelectRecord,
 }: {
-  before: LogLine[];
+  context: Pick<LogContextResponse, 'before' | 'same_time' | 'same_time_truncated' | 'after'>;
   anchor?: LogLine;
-  after: LogLine[];
   timeZone: string | undefined;
   onSelectRecord?: (ref: LogRecordRef) => void;
 }) {
   const { t } = useTranslation('telemetry');
-  const rows: { line: LogLine; kind: 'before' | 'anchor' | 'after' }[] = [
-    ...before.map(line => ({ line, kind: 'before' as const })),
-    ...(anchor ? [{ line: anchor, kind: 'anchor' as const }] : []),
-    ...after.map(line => ({ line, kind: 'after' as const })),
-  ];
+  const { before = [], same_time: peers = [], after = [] } = context;
 
-  if (rows.length === 0) {
+  if (!anchor && !before.length && !peers.length && !after.length && !context.same_time_truncated) {
     return <EmptyState compact title={t('logs.record.noContext')} />;
   }
 
+  const renderLine = (line: LogLine, index: number, isAnchor = false) => {
+    const ref = line.record_ref;
+    const select = !isAnchor && ref && onSelectRecord ? () => onSelectRecord(ref) : undefined;
+    const Row = select ? 'button' : 'div';
+    return (
+      <Row
+        key={`${ref?.index}-${ref?.doc_id}-${index}`}
+        type={select ? 'button' : undefined}
+        onClick={select}
+        className={`flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-1.5 text-left leading-5 ${
+          isAnchor
+            ? 'bg-accent-soft/70 font-medium text-fg'
+            : select
+              ? 'cursor-pointer text-muted hover:bg-panel-2/50 hover:text-fg'
+              : 'text-muted'
+        }`}
+      >
+        <span className="shrink-0 tabular-nums text-[11px] text-dim">
+          {line.timestamp ? line.timestamp.replace('T', ' ').replace('Z', '') : formatTime(line.time, timeZone, 'millis')}
+        </span>
+        {isAnchor && <Badge tone="accent">{t('logs.record.anchor')}</Badge>}
+        {line.level && <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>}
+        <span className="min-w-0 flex-[1_1_12rem] break-all text-fg">{line.line}</span>
+      </Row>
+    );
+  };
+
   return (
     <div className="ui-scroll max-h-[52vh] divide-y divide-panel-2 overflow-auto rounded-lg border border-line bg-bg font-mono text-xs">
-      {rows.map(({ line, kind }, idx) => {
-        const isAnchor = kind === 'anchor';
-        const clickable = !isAnchor && !!line.record_ref && !!onSelectRecord;
-        return (
-          <div
-            key={`${kind}-${idx}-${line.record_ref?.doc_id ?? line.time}`}
-            onClick={() => {
-              if (clickable && line.record_ref) onSelectRecord(line.record_ref);
-            }}
-            className={`flex items-baseline gap-2 px-3 py-1.5 leading-5 ${
-              isAnchor
-                ? 'bg-accent-soft/70 font-medium text-fg'
-                : clickable
-                  ? 'cursor-pointer text-muted hover:bg-panel-2/50 hover:text-fg'
-                  : 'text-muted'
-            }`}
-          >
-            <span className="shrink-0 tabular-nums text-[11px] text-dim">
-              {line.timestamp ? line.timestamp.replace('T', ' ').replace('Z', '') : formatTime(line.time, timeZone, 'millis')}
-            </span>
-            {isAnchor && <Badge tone="accent">{t('logs.record.anchor')}</Badge>}
-            {line.level && <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>}
-            <span className="min-w-0 flex-1 break-all text-fg">{line.line}</span>
+      {before.map((line, i) => renderLine(line, i))}
+      {peers.length > 0 || context.same_time_truncated ? (
+        <section aria-label={t('logs.record.sameTime')} className="divide-y divide-panel-2 bg-panel/50">
+          <div className="flex flex-wrap gap-x-2 px-3 py-1.5 font-sans leading-5 text-muted">
+            <span>{t('logs.record.sameTime')}</span>
+            {context.same_time_truncated && <span className="text-warn">{t('logs.record.sameTimeTruncated')}</span>}
           </div>
-        );
-      })}
+          {anchor && renderLine(anchor, 0, true)}
+          {peers.map((line, i) => renderLine(line, i))}
+        </section>
+      ) : anchor && renderLine(anchor, 0, true)}
+      {after.map((line, i) => renderLine(line, i))}
     </div>
   );
 }

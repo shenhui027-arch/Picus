@@ -367,6 +367,7 @@
       "zoomRange": "縮放至此時間段",
       "topServices": "Top 服務日誌分佈",
       "topServicesEmpty": "當前時段暫無按服務的日誌統計",
+      "incomplete": "統計結果不完整，請重試",
       "topServicesHint": "點選柱條按服務篩選",
       "stackAbsolute": "數量",
       "stackPercent": "佔比 %",
@@ -465,6 +466,8 @@
       "linesOption_other": "前後 {{count}} 行",
       "windowOption": "±{{seconds}} 秒",
       "anchor": "當前原件",
+      "sameTime": "索引時間戳相同，先後順序未知",
+      "sameTimeTruncated": "僅顯示部分同刻日誌",
       "noContext": "該時間窗內沒有前後上下文日誌",
       "unavailableTitle": "原始日誌記錄已清理或不可用（不會用重新搜尋結果替代原件）",
       "unavailableDetail": "直接按索引與文件 ID 讀取原件未命中，該文件可能已超過保留期或被 ILM/ISM 清理。"
@@ -706,6 +709,7 @@
     "opensearch_not_configured": "沒有配置 OpenSearch 資料來源",
     "log_source_not_configured": "沒有配置可用的只讀日誌資料來源",
     "record_ref_required": "讀取原始日誌需要提供 index 和 doc_id",
+    "context_anchor_unavailable": "在當前快照中找不到原始日誌，請重新查詢",
     "invalid_doc_id": "文件 ID 格式不正確",
     "invalid_environment": "環境名稱格式不正確"
   },

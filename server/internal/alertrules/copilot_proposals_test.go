@@ -120,7 +120,7 @@ func fakePromServer(t *testing.T) *httptest.Server {
 		case "/api/v1/query_range":
 			q := r.URL.Query().Get("query")
 			now := time.Now().UTC().Truncate(time.Minute)
-			// Emit 10 samples spaced 2 minutes apart so both custom (for=5m) and growth backtests trigger cleanly.
+			// Enough consecutive evaluations for custom, but no prior-day history for growth.
 			vals := make([][2]any, 0, 10)
 			if strings.Contains(q, "process_resident_memory_bytes") {
 				// Steady monotonic growth from 100MB to 350MB (memory leak pattern)
@@ -131,8 +131,14 @@ func fakePromServer(t *testing.T) *httptest.Server {
 				}
 			} else {
 				// Custom rule firing continuously for 12 minutes
-				for i := 0; i < 7; i++ {
-					ts := float64(now.Add(-time.Duration(14-2*i) * time.Minute).Unix())
+				step, err := time.ParseDuration(r.URL.Query().Get("step") + "s")
+				if err != nil || step <= 0 {
+					t.Errorf("invalid query step: %v", r.URL.Query().Get("step"))
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				for offset := 12 * time.Minute; offset >= 0; offset -= step {
+					ts := float64(now.Add(-offset).Unix())
 					vals = append(vals, [2]any{ts, "0.25"})
 				}
 			}
@@ -183,7 +189,8 @@ func TestDiscoverMetricsAndBacktest(t *testing.T) {
 		"severity": "error",
 	})
 	btCustom := svc.Backtest(context.Background(), BacktestRequest{Kind: "custom", Window: "24h", Rule: customRule})
-	if !btCustom.Valid || !btCustom.PrometheusAvailable || btCustom.FiringCount < 1 || btCustom.SeriesCount != 1 {
+	if !btCustom.Valid || !btCustom.PrometheusAvailable || btCustom.FiringCount < 1 || btCustom.SeriesCount != 1 ||
+		!btCustom.EvaluationIntervalEstimated || btCustom.EvaluationIntervalSeconds != 15 {
 		t.Fatalf("custom backtest unexpected: %+v", btCustom)
 	}
 
@@ -212,7 +219,8 @@ func TestDiscoverMetricsAndBacktest(t *testing.T) {
 		},
 	})
 	btAnomaly := svc.Backtest(context.Background(), BacktestRequest{Kind: "anomaly", Window: "24h", Rule: anomalyRule})
-	if !btAnomaly.Valid || !btAnomaly.PrometheusAvailable || len(btAnomaly.RecordingRules) == 0 || btAnomaly.GeneratedPromQL == "" || btAnomaly.FiringCount < 1 {
+	if !btAnomaly.Valid || !btAnomaly.PrometheusAvailable || len(btAnomaly.RecordingRules) == 0 || btAnomaly.GeneratedPromQL == "" ||
+		btAnomaly.FiringCount != 0 || btAnomaly.WarmupPoints == 0 || btAnomaly.EvaluatedPoints != 0 || btAnomaly.NoiseGrade != "unknown" {
 		t.Fatalf("anomaly growth backtest unexpected: %+v", btAnomaly)
 	}
 
@@ -1042,7 +1050,7 @@ unless (
 			}
 
 			// Verify candidate_patch passes backtestAnomaly validation with valid: true!
-			bt := svc.backtestAnomaly(context.Background(), switchRec.CandidatePatch, "24h", 24*time.Hour, 5*time.Minute)
+			bt := svc.Backtest(context.Background(), BacktestRequest{Kind: "anomaly", Window: "24h", Rule: switchRec.CandidatePatch})
 			if !bt.Valid || len(bt.Issues) > 0 {
 				t.Fatalf("backtestAnomaly rejected candidate_patch for %s: valid=%v issues=%v summary=%q patch=%s",
 					tc.ruleName, bt.Valid, bt.Issues, bt.Summary, string(switchRec.CandidatePatch))

@@ -7,7 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +17,14 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/telemetry"
+)
+
+const (
+	firingWindowsLimit    = 50
+	bundledEvaluationStep = 15 * time.Second // deploy/config/prometheus.yml
+	maxPointsPerQuery     = 11000
+	maxQueriesPerSignal   = 8
 )
 
 // BacktestRequest validates a custom or anomaly alert rule candidate and evaluates it over Prometheus history.
@@ -37,19 +45,28 @@ type BacktestFiringWindow struct {
 
 // BacktestResult is returned by POST /api/v1/alert-rules/backtest.
 type BacktestResult struct {
-	Valid                 bool                   `json:"valid"`
-	Issues                []string               `json:"issues"`
-	GeneratedPromQL       string                 `json:"generated_promql"`
-	RecordingRules        []string               `json:"recording_rules,omitempty"`
-	Window                string                 `json:"window"`
-	PrometheusAvailable   bool                   `json:"prometheus_available"`
-	PrometheusUnavailable bool                   `json:"prometheus_unavailable,omitempty"`
-	FiringCount           int                    `json:"firing_count"`
-	FiringWindows         []BacktestFiringWindow `json:"firing_windows"`
-	SeriesCount           int                    `json:"series_count"`
-	CardinalityRisk       string                 `json:"cardinality_risk"` // "low" | "medium" | "high"
-	NoiseGrade            string                 `json:"noise_grade"`      // "low" | "medium" | "high" | "unknown"
-	Summary               string                 `json:"summary"`
+	Valid                       bool                   `json:"valid"`
+	Issues                      []string               `json:"issues"`
+	GeneratedPromQL             string                 `json:"generated_promql"`
+	RecordingRules              []string               `json:"recording_rules,omitempty"`
+	Window                      string                 `json:"window"`
+	EvaluationIntervalSeconds   float64                `json:"evaluation_interval_seconds,omitempty"`
+	EvaluationIntervalEstimated bool                   `json:"evaluation_interval_estimated"`
+	PrometheusAvailable         bool                   `json:"prometheus_available"`
+	PrometheusUnavailable       bool                   `json:"prometheus_unavailable,omitempty"`
+	FiringCount                 int                    `json:"firing_count"`
+	ShortBurstCount             int                    `json:"short_burst_count"`
+	FiringWindowsLimit          int                    `json:"firing_windows_limit"`
+	FiringWindowsTruncated      bool                   `json:"firing_windows_truncated"`
+	EvaluatedPoints             int                    `json:"evaluated_points"`
+	UnknownPoints               int                    `json:"unknown_points"`
+	WarmupPoints                int                    `json:"warmup_points"` // subset of unknown_points
+	LeftBoundaryUnknownCount    int                    `json:"left_boundary_unknown_count,omitempty"`
+	FiringWindows               []BacktestFiringWindow `json:"firing_windows"`
+	SeriesCount                 int                    `json:"series_count"`
+	CardinalityRisk             string                 `json:"cardinality_risk"` // "low" | "medium" | "high"
+	NoiseGrade                  string                 `json:"noise_grade"`      // "low" | "medium" | "high" | "unknown"
+	Summary                     string                 `json:"summary"`
 }
 
 type customRuleDraft struct {
@@ -77,11 +94,11 @@ func (s *Service) backtestHandler(w http.ResponseWriter, r *http.Request, _ auth
 func parseBacktestWindow(raw string) (label string, dur time.Duration, step time.Duration, ok bool) {
 	switch strings.TrimSpace(raw) {
 	case "", "24h":
-		return "24h", 24 * time.Hour, 2 * time.Minute, true
+		return "24h", 24 * time.Hour, bundledEvaluationStep, true
 	case "6h":
-		return "6h", 6 * time.Hour, time.Minute, true
+		return "6h", 6 * time.Hour, bundledEvaluationStep, true
 	case "7d":
-		return "7d", 7 * 24 * time.Hour, 10 * time.Minute, true
+		return "7d", 7 * 24 * time.Hour, bundledEvaluationStep, true
 	default:
 		return raw, 0, 0, false
 	}
@@ -91,11 +108,12 @@ func parseBacktestWindow(raw string) (label string, dur time.Duration, step time
 func (s *Service) Backtest(ctx context.Context, req BacktestRequest) BacktestResult {
 	winLabel, winDur, step, winOK := parseBacktestWindow(req.Window)
 	res := BacktestResult{
-		Issues:          []string{},
-		Window:          winLabel,
-		FiringWindows:   []BacktestFiringWindow{},
-		CardinalityRisk: "low",
-		NoiseGrade:      "unknown",
+		Issues:             []string{},
+		Window:             winLabel,
+		FiringWindows:      []BacktestFiringWindow{},
+		FiringWindowsLimit: firingWindowsLimit,
+		CardinalityRisk:    "low",
+		NoiseGrade:         "unknown",
 	}
 	if !winOK {
 		res.Issues = append(res.Issues, "window 仅支持 6h、24h 或 7d")
@@ -109,9 +127,9 @@ func (s *Service) Backtest(ctx context.Context, req BacktestRequest) BacktestRes
 
 	switch kind {
 	case "custom":
-		return s.backtestCustom(ctx, req.Rule, winLabel, winDur, step)
+		return s.backtestCustom(ctx, req.Rule, res, winDur, step)
 	case "anomaly":
-		return s.backtestAnomaly(ctx, req.Rule, winLabel, winDur, step)
+		return s.backtestAnomaly(ctx, req.Rule, res, winDur)
 	default:
 		res.Issues = append(res.Issues, "kind 必须是 custom 或 anomaly")
 		res.Summary = "不支持的规则类型"
@@ -119,14 +137,7 @@ func (s *Service) Backtest(ctx context.Context, req BacktestRequest) BacktestRes
 	}
 }
 
-func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, winLabel string, winDur, step time.Duration) BacktestResult {
-	res := BacktestResult{
-		Issues:          []string{},
-		Window:          winLabel,
-		FiringWindows:   []BacktestFiringWindow{},
-		CardinalityRisk: "low",
-		NoiseGrade:      "unknown",
-	}
+func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, res BacktestResult, winDur, step time.Duration) BacktestResult {
 	var draft customRuleDraft
 	if err := json.Unmarshal(raw, &draft); err != nil {
 		res.Issues = append(res.Issues, "规则 JSON 解析失败："+err.Error())
@@ -154,17 +165,13 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, winLa
 		Description: description,
 	}
 	spec, problem := validate(in)
+	var forDur time.Duration
 	if problem != nil {
 		res.Issues = append(res.Issues, problem.Message)
-	}
-	if _, err := parser.ParseExpr(in.Expr); err != nil && problem == nil {
-		res.Issues = append(res.Issues, "PromQL 语法错误："+err.Error())
-	}
-	if len(res.Issues) == 0 {
-		// Also validate via rulefmt.Parse (which invokes rulefmt.RuleNode.Validate).
-		if _, _, err := renderRules([]ruleSpec{spec}); err != nil {
-			res.Issues = append(res.Issues, err.Error())
-		}
+	} else if _, group, err := renderRules([]ruleSpec{spec}); err != nil {
+		res.Issues = append(res.Issues, err.Error())
+	} else {
+		forDur = time.Duration(group.Rules[0].For)
 	}
 	res.GeneratedPromQL = spec.Expr
 	if len(res.Issues) > 0 {
@@ -173,14 +180,18 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, winLa
 	}
 	res.Valid = true
 
-	var forDur time.Duration
-	if spec.For != "" {
-		if d, err := model.ParseDuration(spec.For); err == nil {
-			forDur = time.Duration(d)
-		}
+	ctx, cancel := context.WithTimeout(ctx, promQueryTimeout)
+	defer cancel()
+	liveStep := s.customEvaluationStep(ctx)
+	if liveStep > 0 {
+		step = liveStep
 	}
-
-	series, available, errMsg := s.promQueryRange(ctx, spec.Expr, winDur, step)
+	res.EvaluationIntervalSeconds = step.Seconds()
+	res.EvaluationIntervalEstimated = liveStep == 0
+	span := backtestRange(winDur, step)
+	expr, _ := parser.ParseExpr(spec.Expr) // validate already checked this exact expression.
+	query, markMisses := customBacktestQuery(expr)
+	series, available, errMsg := s.promQueryRange(ctx, query, span.withPending(forDur), markMisses)
 	if !available {
 		res.PrometheusAvailable = false
 		res.PrometheusUnavailable = true
@@ -193,20 +204,41 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, winLa
 		return res
 	}
 
-	res.PrometheusAvailable = true
-	res.SeriesCount = len(series)
-	res.CardinalityRisk = classifyCardinality(res.SeriesCount)
-	windows := extractCustomFiringWindows(series, forDur, step)
-	res.FiringWindows = windows
-	res.FiringCount = len(windows)
-	res.NoiseGrade = classifyNoise(windows, winDur)
-	res.Summary = formatBacktestSummary(res, "自定义规则")
+	for _, ps := range series {
+		res.evaluateSeries(ps, span, forDur, nil)
+	}
+	res.summarize("自定义规则", winDur)
+	if liveStep == 0 {
+		res.Summary += fmt.Sprintf("未取得规则组评估间隔，按内置配置 %s 估算。", step)
+	}
 	return res
 }
 
+// The report duration must not change the rule's cadence. A ten-minute
+// display bucket, for example, can hide a recovery inside a two-minute hold.
+func (s *Service) customEvaluationStep(ctx context.Context) time.Duration {
+	reader, ok := s.rules.(interface {
+		AlertRuleFields(context.Context) ([]telemetry.RuleGroupFields, error)
+	})
+	if !ok {
+		return 0
+	}
+	groups, err := reader.AlertRuleFields(ctx)
+	if err != nil {
+		return 0
+	}
+	for _, g := range groups {
+		if g.Name == groupName && g.Interval != nil && *g.Interval >= 0.001 && *g.Interval <= 86400 {
+			return time.Duration(math.Round(*g.Interval*1000)) * time.Millisecond
+		}
+	}
+	return 0
+}
+
 type promSample struct {
-	ts  time.Time
-	val float64
+	ts   time.Time
+	val  float64
+	miss bool
 }
 
 type promSeries struct {
@@ -214,113 +246,275 @@ type promSeries struct {
 	samples []promSample
 }
 
-func (s *Service) promQueryRange(ctx context.Context, expr string, winDur, step time.Duration) ([]promSeries, bool, string) {
+type evaluationRange struct {
+	start, end time.Time
+	step       time.Duration
+}
+
+func backtestRange(duration, step time.Duration) evaluationRange {
+	end := time.Now().UTC().Truncate(step)
+	return evaluationRange{start: end.Add(-duration.Truncate(step)), end: end, step: step}
+}
+
+// The preceding evaluation and its whole hold distinguish a new firing at
+// the left edge from an episode that had already reached firing earlier.
+func (r evaluationRange) withPending(hold time.Duration) evaluationRange {
+	r.start = r.start.Add(-hold).Add(-r.step)
+	if rem := hold % r.step; rem != 0 {
+		r.start = r.start.Add(-(r.step - rem))
+	}
+	return r
+}
+
+const missLabel = "__picus_backtest_miss__"
+
+// PromQL comparisons normally filter false values. Keep them in a distinct
+// vector so a measured false, a matching value of zero and absent input
+// remain distinguishable. Other expressions retain
+// Prometheus alert semantics: any returned sample counts as a match.
+func customBacktestQuery(expr parser.Expr) (string, bool) {
+	for {
+		p, ok := expr.(*parser.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = p.Expr
+	}
+	comparison, ok := expr.(*parser.BinaryExpr)
+	if !ok || !comparison.Op.IsComparisonOperator() || comparison.ReturnBool {
+		return expr.String(), false
+	}
+	observed := *comparison
+	observed.ReturnBool = true
+	return fmt.Sprintf(`(%s) or label_replace(((%s) == 0), %q, "1", "", "")`, comparison, &observed, missLabel), true
+}
+
+func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluationRange, markMisses bool) ([]promSeries, bool, string) {
 	source := s.prometheusSource()
 	if strings.TrimSpace(source.URL) == "" {
 		return nil, false, ""
 	}
-	qCtx, cancel := context.WithTimeout(ctx, promQueryTimeout)
-	defer cancel()
-	end := time.Now().Truncate(time.Second)
-	start := end.Add(-winDur)
-	params := url.Values{
-		"query": {expr},
-		"start": {strconv.FormatInt(start.Unix(), 10)},
-		"end":   {strconv.FormatInt(end.Unix(), 10)},
-		"step":  {strconv.Itoa(int(step.Seconds()))},
+	// Both endpoints are inclusive. Do not silently downsample when exact
+	// evaluation would exceed the per-signal request budget.
+	if span.end.Sub(span.start)/span.step+1 > maxQueriesPerSignal*maxPointsPerQuery {
+		return nil, false, fmt.Sprintf("按 %s 评估会超过回测查询上限，请缩短回测窗口", span.step)
 	}
-	var resp struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
-		Data   struct {
-			ResultType string `json:"resultType"`
-			Result     []struct {
-				Metric map[string]string `json:"metric"`
-				Values [][]any           `json:"values"`
-			} `json:"result"`
-		} `json:"data"`
+	unixSeconds := func(t time.Time) string {
+		return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', -1, 64)
 	}
-	if err := s.promGetJSON(qCtx, source, "/api/v1/query_range", params, &resp); err != nil {
-		return nil, false, err.Error()
-	}
-	if resp.Status != "success" {
-		return nil, false, resp.Error
-	}
-	out := make([]promSeries, 0, len(resp.Data.Result))
-	for _, r := range resp.Data.Result {
-		ps := promSeries{
-			labels:  r.Metric,
-			samples: make([]promSample, 0, len(r.Values)),
+	var out []promSeries
+	indices := map[string]int{}
+	for start := span.start; !start.After(span.end); {
+		end := start.Add((maxPointsPerQuery - 1) * span.step)
+		if end.After(span.end) {
+			end = span.end
 		}
-		for _, pair := range r.Values {
-			if len(pair) != 2 {
-				continue
-			}
-			tsNum, ok1 := pair[0].(float64)
-			valStr, ok2 := pair[1].(string)
-			if !ok1 || !ok2 {
-				continue
-			}
-			v, err := strconv.ParseFloat(valStr, 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				continue
-			}
-			ps.samples = append(ps.samples, promSample{
-				ts:  time.Unix(int64(tsNum), int64((tsNum-math.Floor(tsNum))*1e9)).UTC(),
-				val: v,
-			})
+		params := url.Values{
+			"query": {expr},
+			"start": {unixSeconds(start)},
+			"end":   {unixSeconds(end)},
+			"step":  {strconv.FormatFloat(span.step.Seconds(), 'f', -1, 64)},
 		}
-		if len(ps.samples) > 0 {
-			out = append(out, ps)
+		var resp struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+			Data   struct {
+				ResultType string `json:"resultType"`
+				Result     []struct {
+					Metric map[string]string `json:"metric"`
+					Values [][]any           `json:"values"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		if err := s.promGetJSON(ctx, source, "/api/v1/query_range", params, &resp); err != nil {
+			return nil, false, err.Error()
+		}
+		if resp.Status != "success" {
+			return nil, false, resp.Error
+		}
+		if resp.Data.ResultType != "matrix" {
+			return nil, false, "Prometheus 未返回时间序列矩阵"
+		}
+		for _, r := range resp.Data.Result {
+			miss := markMisses && r.Metric[missLabel] == "1"
+			if markMisses {
+				delete(r.Metric, missLabel)
+			}
+			// Alert identity and PromQL matching ignore the metric name.
+			delete(r.Metric, string(model.MetricNameLabel))
+			key := seriesKey(r.Metric)
+			idx, exists := indices[key]
+			if !exists {
+				idx = len(out)
+				indices[key] = idx
+				out = append(out, promSeries{labels: r.Metric, samples: make([]promSample, 0, len(r.Values))})
+			}
+			ps := &out[idx]
+			for _, pair := range r.Values {
+				if len(pair) != 2 {
+					continue
+				}
+				tsNum, ok1 := pair[0].(float64)
+				valStr, ok2 := pair[1].(string)
+				if !ok1 || !ok2 {
+					continue
+				}
+				v, err := strconv.ParseFloat(valStr, 64)
+				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+					continue
+				}
+				at := time.UnixMilli(int64(math.Round(tsNum * 1000))).UTC()
+				if at.Before(start) || at.After(end) || at.Sub(start)%span.step != 0 {
+					continue
+				}
+				ps.samples = append(ps.samples, promSample{ts: at, val: v, miss: miss})
+			}
+		}
+		start = end.Add(span.step)
+	}
+	for i := range out {
+		slices.SortFunc(out[i].samples, func(a, b promSample) int { return a.ts.Compare(b.ts) })
+		for j := 1; j < len(out[i].samples); j++ {
+			if out[i].samples[j-1].ts.Equal(out[i].samples[j].ts) {
+				return nil, false, "同一告警标签在同一时刻存在重复样本"
+			}
 		}
 	}
 	return out, true, ""
 }
 
-func extractCustomFiringWindows(series []promSeries, forDur, step time.Duration) []BacktestFiringWindow {
-	maxGap := step*2 + time.Second
-	var windows []BacktestFiringWindow
-	for _, ps := range series {
-		if len(ps.samples) == 0 {
+func seriesKey(labels map[string]string) string {
+	b, _ := json.Marshal(labels)
+	return string(b)
+}
+
+// Count a firing only in the report containing its first firing evaluation.
+// Prelude evaluations establish state without joining the report's statistics.
+func (res *BacktestResult) evaluateSeries(ps promSeries, span evaluationRange, hold time.Duration, detector *anomalyDetector) {
+	var since, prev time.Time
+	var firing BacktestFiringWindow
+	flush := func() {
+		if !firing.Start.IsZero() && !firing.Start.Before(span.start) {
+			firing.DurationSeconds = int64(max(firing.End.Sub(firing.Start), span.step).Seconds())
+			res.recordFiring(firing)
+		}
+		since = time.Time{}
+		firing = BacktestFiringWindow{}
+	}
+	// A gap always interrupts pending. Once a growth alert fires, the
+	// production present_over_time guard holds the episode while the last
+	// value is strictly inside the lookback, without inventing observations.
+	advanceMissing := func(until time.Time) {
+		if prev.IsZero() || !until.After(prev) {
+			return
+		}
+		if firing.Start.IsZero() || detector == nil || detector.profile.Growth == nil {
+			flush()
+			return
+		}
+		lastHeld := prev.Add((time.Duration(detector.profile.Growth.MaxGap) - time.Nanosecond).Truncate(span.step))
+		if until.After(lastHeld) {
+			firing.End = lastHeld
+			flush()
+		} else {
+			firing.End = until
+		}
+	}
+	from := span.withPending(hold).start
+	var observed, boundaryKnown bool
+	evaluated := 0
+	for _, sample := range ps.samples {
+		if sample.ts.Before(from) || sample.ts.After(span.end) {
 			continue
 		}
-		start := ps.samples[0].ts
-		prev := start
-		peak := ps.samples[0].val
-		flush := func() {
-			dur := prev.Sub(start)
-			if dur >= forDur {
-				dSec := int64(dur.Seconds())
-				if dSec == 0 {
-					dSec = int64(step.Seconds())
-				}
-				windows = append(windows, BacktestFiringWindow{
-					Start:           start,
-					End:             prev,
-					DurationSeconds: dSec,
-					Peak:            peak,
-					Labels:          ps.labels,
-				})
+		if !prev.IsZero() && sample.ts.Sub(prev) != span.step {
+			advanceMissing(sample.ts.Add(-span.step))
+			boundaryKnown = !firing.Start.IsZero()
+		}
+		prev = sample.ts
+		match, known := !sample.miss, true
+		if detector != nil {
+			match, known = detector.evaluate(sample, since.IsZero(), !firing.Start.IsZero())
+		}
+		if !sample.ts.Before(span.start) {
+			observed = true
+			if known {
+				evaluated++
+			} else if detector.warming {
+				res.WarmupPoints++
+			}
+			if sample.ts.Equal(span.start) && known && match && !boundaryKnown {
+				res.LeftBoundaryUnknownCount++
 			}
 		}
-		for i := 1; i < len(ps.samples); i++ {
-			cur := ps.samples[i]
-			if cur.ts.Sub(prev) > maxGap {
-				flush()
-				start = cur.ts
-				peak = cur.val
-			} else if cur.val > peak {
-				peak = cur.val
-			}
-			prev = cur.ts
+		if !known || !match {
+			boundaryKnown = known
+			flush()
+			continue
 		}
-		flush()
+		if since.IsZero() {
+			since = sample.ts
+		}
+		if sample.ts.Sub(since) < hold {
+			continue
+		}
+		if firing.Start.IsZero() {
+			firing = BacktestFiringWindow{Start: sample.ts, Peak: sample.val, Labels: ps.labels}
+		}
+		boundaryKnown = true
+		firing.End = sample.ts
+		firing.Peak = max(firing.Peak, sample.val)
 	}
-	sort.Slice(windows, func(i, j int) bool { return windows[i].Start.After(windows[j].Start) })
-	if len(windows) > 50 {
-		windows = windows[:50]
+	advanceMissing(span.end)
+	flush()
+	if observed {
+		res.SeriesCount++
+		res.EvaluatedPoints += evaluated
+		res.UnknownPoints += int(span.end.Sub(span.start)/span.step) + 1 - evaluated
 	}
-	return windows
+}
+
+// Accumulate over the entire replay, retaining only the most recent details.
+func (res *BacktestResult) recordFiring(w BacktestFiringWindow) {
+	res.FiringCount++
+	if w.DurationSeconds < 180 {
+		res.ShortBurstCount++
+	}
+	res.FiringWindowsTruncated = res.FiringCount > firingWindowsLimit
+	pos, _ := slices.BinarySearchFunc(res.FiringWindows, w, func(a, b BacktestFiringWindow) int {
+		return b.Start.Compare(a.Start)
+	})
+	if pos >= firingWindowsLimit {
+		return
+	}
+	if len(res.FiringWindows) == firingWindowsLimit {
+		res.FiringWindows = res.FiringWindows[:firingWindowsLimit-1]
+	}
+	res.FiringWindows = slices.Insert(res.FiringWindows, pos, w)
+}
+
+func (res *BacktestResult) summarize(label string, winDur time.Duration) {
+	res.PrometheusAvailable = true
+	res.CardinalityRisk = classifyCardinality(res.SeriesCount)
+	res.NoiseGrade = "unknown"
+	if res.EvaluatedPoints == 0 {
+		res.Summary = fmt.Sprintf("%s校验通过：过去 %s 内无可判定的评估点，无法评估历史触发情况。", label, res.Window)
+		if res.WarmupPoints > 0 {
+			res.Summary += fmt.Sprintf("有 %d 个评估点预热不足。", res.WarmupPoints)
+		}
+		return
+	}
+	res.NoiseGrade = classifyNoise(res.FiringCount, res.ShortBurstCount, winDur)
+	res.Summary = formatBacktestSummary(*res, label)
+	if res.UnknownPoints > 0 {
+		res.Summary += fmt.Sprintf("另有 %d 个评估点未知，其中 %d 个预热不足。", res.UnknownPoints, res.WarmupPoints)
+	}
+	if res.LeftBoundaryUnknownCount > 0 {
+		res.Summary += fmt.Sprintf("有 %d 条序列缺少窗口开始前的完整状态，按可见样本估算。", res.LeftBoundaryUnknownCount)
+	}
+	if res.FiringWindowsTruncated {
+		res.Summary += fmt.Sprintf("仅返回最近 %d 条明细。", firingWindowsLimit)
+	}
 }
 
 func classifyCardinality(seriesCount int) string {
@@ -334,20 +528,14 @@ func classifyCardinality(seriesCount int) string {
 	}
 }
 
-func classifyNoise(windows []BacktestFiringWindow, winDur time.Duration) string {
+func classifyNoise(count, shortBursts int, winDur time.Duration) string {
 	days := winDur.Hours() / 24.0
 	if days <= 0 {
 		days = 1
 	}
-	perDay := float64(len(windows)) / days
-	shortBursts := 0
-	for _, w := range windows {
-		if w.DurationSeconds < 180 {
-			shortBursts++
-		}
-	}
+	perDay := float64(count) / days
 	switch {
-	case perDay >= 6 || (len(windows) >= 4 && shortBursts*2 >= len(windows)):
+	case perDay >= 6 || (count >= 4 && shortBursts*2 >= count):
 		return "high"
 	case perDay >= 2:
 		return "medium"
@@ -358,7 +546,7 @@ func classifyNoise(windows []BacktestFiringWindow, winDur time.Duration) string 
 
 func formatBacktestSummary(res BacktestResult, label string) string {
 	if res.FiringCount == 0 {
-		return fmt.Sprintf("%s校验通过：过去 %s 内覆盖 %d 条时间序列，未触发告警（噪声评级：%s，基数风险：%s）。",
+		return fmt.Sprintf("%s校验通过：过去 %s 内覆盖 %d 条时间序列，可判定的样本中未见告警触发（噪声评级：%s，基数风险：%s）。",
 			label, res.Window, res.SeriesCount, res.NoiseGrade, res.CardinalityRisk)
 	}
 	return fmt.Sprintf("%s校验通过：过去 %s 内覆盖 %d 条时间序列，预计触发 %d 次告警（噪声评级：%s，基数风险：%s）。",

@@ -84,6 +84,14 @@ export interface StructuredLogFilter {
   order?: 'desc' | 'asc';
 }
 
+export type LogAnalysisQuery = string | StructuredLogFilter;
+
+interface SameTimeContext {
+  /** Peers of the anchor at the index's timestamp precision, with no known relative order. */
+  same_time?: LogLine[];
+  same_time_truncated?: boolean;
+}
+
 export interface LogRecordResponse {
   available: boolean;
   reason?: string;
@@ -95,7 +103,7 @@ export interface LogRecordResponse {
   document?: Record<string, unknown>;
   status?: LogCoverageStatus;
   coverage?: LogCoverage;
-  context?: {
+  context?: SameTimeContext & {
     anchor?: LogLine;
     before: LogLine[];
     after: LogLine[];
@@ -104,7 +112,7 @@ export interface LogRecordResponse {
   };
 }
 
-export interface LogContextResponse {
+export interface LogContextResponse extends SameTimeContext {
   available: boolean;
   reason?: string;
   source?: string;
@@ -125,7 +133,12 @@ export interface VolumeSeries {
   points: [number, number][];
 }
 
-export interface VolumeResult {
+interface LogAggregation {
+  source_kind?: StructuredLogSourceKind;
+  coverage?: LogCoverage;
+}
+
+export interface VolumeResult extends LogAggregation {
   items: VolumeSeries[];
   total: number;
   step: number;
@@ -138,18 +151,19 @@ interface FacetGroup {
   values: { value: string; count: number }[];
 }
 
+export interface LogFacetsResult extends LogAggregation {
+  items: FacetGroup[];
+  total: number;
+}
+
 export const logLimit = 200;
 export const logPageSizes = [50, 100, 200, 500];
 
 export const fetchLogs = (query: string, range: TimeRange, page: { cursor?: string; limit?: number } = {}) =>
   api<LogQueryResult>(`/telemetry/logs/query?${queryString(range, { query, limit: page.limit ?? logLimit, cursor: page.cursor || undefined })}`);
 
-export function structuredLogsPath(
-  filter: StructuredLogFilter,
-  range: TimeRange,
-  page: { cursor?: string; limit?: number } = {},
-): string {
-  return `/telemetry/logs?${queryString(range, {
+function structuredParams(filter: StructuredLogFilter) {
+  return {
     source: filter.source,
     service: filter.service?.trim() || undefined,
     environment: filter.environment?.trim() || undefined,
@@ -158,6 +172,16 @@ export function structuredLogsPath(
     host: filter.host?.trim() || undefined,
     indices: filter.indices?.length ? filter.indices.join(',') : undefined,
     q: filter.keyword?.trim() || undefined,
+  };
+}
+
+export function structuredLogsPath(
+  filter: StructuredLogFilter,
+  range: TimeRange,
+  page: { cursor?: string; limit?: number } = {},
+): string {
+  return `/telemetry/logs?${queryString(range, {
+    ...structuredParams(filter),
     order: filter.order && filter.order !== 'desc' ? filter.order : undefined,
     limit: page.limit ?? logLimit,
     cursor: page.cursor || undefined,
@@ -211,7 +235,12 @@ export const fetchLogContext = (
   options?: { before?: number; after?: number; windowSeconds?: number },
 ) => api<LogContextResponse>(logContextPath(ref, options));
 
-export const fetchVolume = (query: string, range: TimeRange) => api<VolumeResult>(`/telemetry/logs/volume?${queryString(range, { query })}`);
+export function logAnalysisPath(kind: 'volume' | 'facets' | 'stats', query: LogAnalysisQuery, range: TimeRange) {
+  const params = typeof query === 'string' ? { query } : structuredParams(query);
+  return `/telemetry/logs/${kind}?${queryString(range, params)}`;
+}
+
+export const fetchVolume = (query: LogAnalysisQuery, range: TimeRange) => api<VolumeResult>(logAnalysisPath('volume', query, range));
 /** Where one Loki label's values are probed; `selector` limits them to the streams it matches (one service's). */
 export const logLabelPath = (label: string, range: TimeRange, selector?: string) => `/telemetry/logs/labels?${queryString(range, { label, query: selector })}`;
 /** The values one Loki label takes in the window; empty when no matching stream carries it. */
@@ -224,7 +253,7 @@ export interface LogStatsService {
   levels: Record<string, number>;
 }
 
-export interface LogStatsResult {
+export interface LogStatsResult extends LogAggregation {
   service_label: string;
   total: number;
   levels: { level: string; count: number }[];
@@ -234,5 +263,5 @@ export interface LogStatsResult {
   points: { time: number; counts: Record<string, number> }[];
 }
 
-export const fetchFacets = (query: string, range: TimeRange) => api<{ items: FacetGroup[]; total: number }>(`/telemetry/logs/facets?${queryString(range, { query })}`);
-export const fetchLogStats = (query: string, range: TimeRange) => api<LogStatsResult>(`/telemetry/logs/stats?${queryString(range, { query })}`);
+export const fetchFacets = (query: LogAnalysisQuery, range: TimeRange) => api<LogFacetsResult>(logAnalysisPath('facets', query, range));
+export const fetchLogStats = (query: LogAnalysisQuery, range: TimeRange) => api<LogStatsResult>(logAnalysisPath('stats', query, range));

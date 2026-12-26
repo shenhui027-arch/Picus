@@ -106,10 +106,12 @@ export function logServiceScope(params: URLSearchParams, values: Partial<Record<
   const namespace = values.service_namespace?.length === 0 ? '' : params.get('namespace') ?? '';
   const requested = params.get('environment') ?? '';
   const aliases = ['deployment_environment_name', 'deployment_environment'] as const;
+  // An empty probe must not turn an environment-bound search into a cross-environment one.
   const environmentLabel = aliases.find(label => values[label]?.includes(requested))
     ?? aliases.find(label => values[label]?.length)
-    ?? aliases.find(label => values[label] === undefined);
-  return { namespace, environment: environmentLabel ? requested : '', environmentLabel };
+    ?? aliases.find(label => values[label] === undefined)
+    ?? aliases[0];
+  return { namespace, environment: requested, environmentLabel };
 }
 
 export function traceServiceScope(namespace: string, environment: string, tags?: { items: string[]; truncated: boolean }) {
@@ -127,9 +129,9 @@ export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service
   const host = params.get('host');
   const trace = params.get('trace_id');
   let query = defaultLogQuery(serviceLabel);
-  if (service) {
-    const matchers = [exactly(serviceLabel, service)];
-    if (scope.namespace) matchers.push(exactly('service_namespace', scope.namespace));
+  if (service || scope.environment) {
+    const matchers = [hostMatcher(serviceLabel, service ?? '')];
+    if (service && scope.namespace) matchers.push(exactly('service_namespace', scope.namespace));
     if (scope.environment && scope.environmentLabel) matchers.push(exactly(scope.environmentLabel, scope.environment));
     query = `{${matchers.join(',')}}`;
   }

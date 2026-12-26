@@ -301,6 +301,8 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 		return cmp.Or(cmp.Compare(b.TSNs, a.TSNs), cmp.Compare(b.ShardDoc, a.ShardDoc))
 	})
 
+	// search_after changes the page, not the hit count for the query.
+	total := int64(len(matched))
 	// Apply search_after with exact 64-bit integer nanosecond + shard_doc comparison!
 	if len(req.SearchAfter) >= 2 {
 		afterTS, _ := strconv.ParseInt(strings.TrimSpace(string(req.SearchAfter[0])), 10, 64)
@@ -320,7 +322,6 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 		matched = filtered
 	}
 
-	total := int64(len(matched))
 	page := matched
 	if req.Size >= 0 && len(page) > req.Size {
 		page = page[:req.Size]
@@ -382,6 +383,13 @@ func matchesFakeQuery(d fakeESDoc, query map[string]any) bool {
 			}
 		}
 	}
+	if excluded, ok := boolMap["must_not"].([]any); ok {
+		for _, raw := range excluded {
+			if clause, ok := raw.(map[string]any); ok && matchesFakeClause(d, clause) {
+				return false
+			}
+		}
+	}
 	if shoulds, ok := boolMap["should"].([]any); ok && len(shoulds) > 0 {
 		anyMatch := false
 		for _, raw := range shoulds {
@@ -398,6 +406,11 @@ func matchesFakeQuery(d fakeESDoc, query map[string]any) bool {
 }
 
 func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
+	if exists, ok := clause["exists"].(map[string]any); ok {
+		field, _ := exists["field"].(string)
+		v, present := lookupField(d.Source, field)
+		return present && v != nil
+	}
 	if rng, ok := clause["range"].(map[string]any); ok {
 		for _, v := range rng {
 			bounds, _ := v.(map[string]any)
@@ -416,7 +429,14 @@ func matchesFakeClause(d fakeESDoc, clause map[string]any) bool {
 	}
 	if term, ok := clause["term"].(map[string]any); ok {
 		for field, val := range term {
-			if fieldString(d.Source, field) != fmt.Sprint(val) {
+			got := fieldString(d.Source, field)
+			switch field {
+			case "_index":
+				got = d.Index
+			case "_id":
+				got = d.ID
+			}
+			if got != fmt.Sprint(val) {
 				return false
 			}
 		}
@@ -459,9 +479,10 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 		spec, _ := raw.(map[string]any)
 		if terms, ok := spec["terms"].(map[string]any); ok {
 			field, _ := terms["field"].(string)
+			missing, _ := terms["missing"].(string)
 			counts := map[string]int64{}
 			for _, d := range docs {
-				if v := fieldString(d.Source, field); v != "" {
+				if v := cmp.Or(fieldString(d.Source, field), missing); v != "" {
 					counts[v]++
 				}
 			}
@@ -471,7 +492,7 @@ func buildFakeAggs(docs []fakeESDoc, aggs map[string]any) map[string]any {
 				if sub, ok := spec["aggs"].(map[string]any); ok {
 					var subDocs []fakeESDoc
 					for _, d := range docs {
-						if fieldString(d.Source, field) == k {
+						if cmp.Or(fieldString(d.Source, field), missing) == k {
 							subDocs = append(subDocs, d)
 						}
 					}
@@ -700,6 +721,72 @@ func TestESLogEnvironmentIsolation(t *testing.T) {
 	}
 }
 
+func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
+	base := fixedNow.Add(-time.Minute)
+	doc := func(id string, seq int64, level, env string) fakeESDoc {
+		return makeDoc("logs-mixed", id, seq, base.Add(time.Duration(seq)*time.Second), false, "svc", level, env, "h1", "", id)
+	}
+	docs := []fakeESDoc{
+		doc("dev", 6, "error", "dev"),
+		doc("prod", 5, "info", "prod"),
+		doc("conflict", 4, "error", "prod"),
+		doc("missing", 3, "", ""),
+		doc("otel-dev", 2, "error", ""),
+		doc("otel-prod", 1, "info", ""),
+	}
+	docs[2].Source["deployment.environment"] = "dev"
+	delete(docs[3].Source, "log")
+	docs[4].Source["deployment.environment"] = "dev"
+	docs[5].Source["deployment.environment"] = "prod"
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", docs)
+	defer cluster.Close()
+	m := newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: cluster.URL,
+		LogSource: &config.LogSourceConfig{Engine: "elasticsearch", Environment: "prod", Indices: []string{"logs-mixed"}},
+	})
+	target := "/?source=elasticsearch&service=svc&environment=prod" + rangeQuery
+	cursor := ""
+	for i, want := range []string{"prod", "missing", "otel-prod"} {
+		page := decode(t, call(m.logSearch, target+"&limit=1&cursor="+url.QueryEscape(cursor)))
+		if page["hits_total"] != float64(3) || page["total"] != float64(1) {
+			t.Fatalf("page %d: %v", i, page)
+		}
+		item := page["items"].([]any)[0].(map[string]any)
+		cursor = page["next_cursor"].(string)
+		if item["line"] != want || item["environment"] != "prod" || (cursor == "") != (i == 2) {
+			t.Fatalf("expected %s on page %d: %v", want, i, page)
+		}
+	}
+
+	var stats logStatsBody
+	if err := json.Unmarshal(call(m.esLogStats, target).Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != 3 || len(stats.Services) != 1 || stats.Services[0].Count != 3 || len(stats.Points) != 1 ||
+		!slices.Equal(stats.Levels, []statsLevel{{Level: "info", Count: 2}, {Level: "unknown", Count: 1}}) {
+		t.Fatalf("stats: %+v", stats)
+	}
+	for _, counts := range []map[string]int64{stats.Services[0].Levels, stats.Points[0].Counts} {
+		if len(counts) != 2 || counts["info"] != 2 || counts["unknown"] != 1 {
+			t.Fatalf("unexpected level counts: %v", counts)
+		}
+	}
+	volume := decode(t, call(m.esLogVolume, target))
+	if volume["count"] != float64(3) || len(volume["items"].([]any)) != 2 {
+		t.Fatalf("volume: %v", volume)
+	}
+	// A source binding also applies without an explicit environment on a direct record request.
+	ref := "/?source=elasticsearch&index=logs-mixed&doc_id="
+	if rec := call(m.logRecord, ref+"conflict"); rec.Code != http.StatusForbidden {
+		t.Fatalf("conflicting record: %d %s", rec.Code, rec.Body.String())
+	}
+	ctx := decode(t, call(m.logContext, ref+"missing&before=1&after=1"))
+	if ctx["available"] != true || ctx["before"].([]any)[0].(map[string]any)["line"] != "otel-prod" ||
+		ctx["after"].([]any)[0].(map[string]any)["line"] != "prod" {
+		t.Fatalf("context: %v", ctx)
+	}
+}
+
 func TestESLogExpiredCursorAndDirectRecordFetch(t *testing.T) {
 	base := fixedNow.Add(-5 * time.Minute)
 	docs := []fakeESDoc{
@@ -886,6 +973,61 @@ func TestESLogContextLinesAndSecurity(t *testing.T) {
 	badCur := call(m.logSearch, "/?source=elasticsearch&cursor=tampered.sig"+rangeQuery)
 	if badCur.Code != http.StatusBadRequest || decode(t, badCur)["code"] != "telemetry.invalid_cursor" {
 		t.Fatalf("tampered cursor not rejected: %d %s", badCur.Code, badCur.Body.String())
+	}
+}
+
+func TestESLogContextSeparatesSameTimeAcrossIndices(t *testing.T) {
+	base := time.Unix(1790001000, 123000000).UTC()
+	doc := func(index, id string, shard int64, offset time.Duration) fakeESDoc {
+		return makeDoc(index, id, shard, base.Add(offset), index == "logs-date", "svc", "info", "prod", "h1", "", index+"/"+id)
+	}
+	docs := []fakeESDoc{
+		doc("logs-nanos", "before", 8, -time.Nanosecond),
+		doc("logs-date", "shared", 1, 0),
+		doc("logs-nanos", "shared", 2, 0),
+		doc("logs-nanos", "peer", 3, 0),
+		doc("logs-nanos", "after", 9, time.Nanosecond),
+	}
+	// A date index can retain extra digits in _source that it did not index.
+	docs[1].Source["@timestamp"] = base.Add(500 * time.Microsecond).Format(time.RFC3339Nano)
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", docs)
+	defer cluster.Close()
+	m := newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: cluster.URL,
+		LogSource: &config.LogSourceConfig{Engine: "elasticsearch", Environment: "prod", Indices: []string{"logs-*"}},
+	})
+	lines := func(v any) []string {
+		t.Helper()
+		raw, ok := v.([]any)
+		if !ok {
+			t.Fatalf("expected a log array, got %v", v)
+		}
+		var out []string
+		for _, item := range raw {
+			out = append(out, item.(map[string]any)["line"].(string))
+		}
+		return out
+	}
+	const ref = "/?source=elasticsearch&index=logs-nanos&doc_id=shared"
+	peers := []string{"logs-date/shared", "logs-nanos/peer"}
+	ctx := decode(t, call(m.logContext, ref+"&before=2&after=2"))
+	if ctx["status"] != "complete" || !slices.Equal(lines(ctx["before"]), []string{"logs-nanos/before"}) ||
+		!slices.Equal(lines(ctx["same_time"]), peers) || !slices.Equal(lines(ctx["after"]), []string{"logs-nanos/after"}) ||
+		ctx["same_time_truncated"] == true {
+		t.Fatalf("unexpected context around shared ID: %v", ctx)
+	}
+	cluster.addDoc(doc("logs-nanos", "earlier-peer", 0, 0))
+	cluster.addDoc(doc("logs-nanos", "later-peer", 4, 0))
+	rec := decode(t, call(m.logRecord, ref+"&context=1"))
+	bounded := rec["context"].(map[string]any)
+	if bounded["same_time_truncated"] != true || !slices.Equal(lines(bounded["same_time"]), peers) ||
+		len(lines(bounded["before"])) != 0 || len(lines(bounded["after"])) != 0 {
+		t.Fatalf("unexpected limited context: %v", rec)
+	}
+	cluster.mu.Lock()
+	defer cluster.mu.Unlock()
+	if cluster.nextPIT != 2 || len(cluster.closedPITs) != 2 || len(cluster.pits) != 0 {
+		t.Fatalf("each context should use and close one PIT: opened=%d closed=%v", cluster.nextPIT, cluster.closedPITs)
 	}
 }
 

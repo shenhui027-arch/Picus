@@ -198,11 +198,25 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 				"bool": map[string]any{
 					"minimum_should_match": 1,
 					"should": []any{
-						map[string]any{"term": map[string]any{"service.environment": effectiveEnv}},
+						map[string]any{"term": map[string]any{fields.Environment: effectiveEnv}},
 						map[string]any{"term": map[string]any{"deployment.environment": effectiveEnv}},
 					},
 				},
 			})
+		default:
+			// Both default fields are optional on a pinned source. Each present field must
+			// agree with the binding, including when ECS and OTel coexist on one document.
+			for _, field := range []string{fields.Environment, "deployment.environment"} {
+				filters = append(filters, map[string]any{"bool": map[string]any{
+					"minimum_should_match": 1,
+					"should": []any{
+						map[string]any{"term": map[string]any{field: effectiveEnv}},
+						map[string]any{"bool": map[string]any{"must_not": []any{
+							map[string]any{"exists": map[string]any{"field": field}},
+						}}},
+					},
+				}})
+			}
 		}
 	}
 

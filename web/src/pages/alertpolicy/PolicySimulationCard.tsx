@@ -3,6 +3,8 @@ import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Table, TBody, Td, Th, THead, ToggleChips, Tr, type Tone } from '../../ui';
+import { formatClock } from '../../lib/format';
+import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
 import {
   rootPolicy,
@@ -163,6 +165,9 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
   const { t } = useTranslation('alertpolicy');
   const [filter, setFilter] = useState<'all' | 'changed'>('all');
 
+  const timezone = useTimezone();
+  const unknown = simulation.unknown_count ?? 0;
+  const incomplete = !simulation.valid || simulation.total_replayed === 0 || unknown > 0;
   const highRisk = simulation.p1_affected_count > 0 || simulation.risk_level === 'high';
   const changedSamples = simulation.samples.filter(s => s.changed);
   const rows = filter === 'changed' ? changedSamples : simulation.samples;
@@ -172,7 +177,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
     { key: 'rerouted', label: t('ai.metrics.rerouted'), value: simulation.rerouted_count, accent: simulation.rerouted_count > 0 ? 'info' as const : 'neutral' as const },
     { key: 'silenced', label: t('ai.metrics.newlySilenced'), value: simulation.newly_silenced_count, accent: simulation.newly_silenced_count > 0 ? 'warn' as const : 'neutral' as const },
     { key: 'inhibited', label: t('ai.metrics.newlyInhibited'), value: simulation.newly_inhibited_count, accent: simulation.newly_inhibited_count > 0 ? 'warn' as const : 'neutral' as const },
-    { key: 'p1', label: t('ai.metrics.p1Affected'), value: simulation.p1_affected_count, accent: simulation.p1_affected_count > 0 ? 'bad' as const : 'ok' as const },
+    { key: 'p1', label: t('ai.metrics.p1Affected'), value: simulation.p1_affected_count, accent: simulation.p1_affected_count > 0 ? 'bad' as const : incomplete ? 'neutral' as const : 'ok' as const },
   ];
 
   return (
@@ -186,9 +191,13 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
             {t('ai.replayBreakdown', { real: simulation.real_alert_count, synthetic: simulation.synthetic_count })}
           </span>
         </div>
-        <Badge tone={riskTone[simulation.risk_level]}>
-          {t(`ai.risk.${simulation.risk_level}`)}
-        </Badge>
+        {incomplete && simulation.risk_level === 'low' ? (
+          <Badge tone="warn">{t('ai.risk.incomplete')}</Badge>
+        ) : (
+          <Badge tone={riskTone[simulation.risk_level]}>
+            {t(`ai.risk.${simulation.risk_level}`)}
+          </Badge>
+        )}
       </div>
 
       {!simulation.valid && simulation.issues.length > 0 && (
@@ -236,7 +245,11 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
         </div>
       )}
 
-      {!highRisk && simulation.valid && simulation.risk_warnings.length === 0 && simulation.total_replayed > 0 && (
+      {unknown > 0 && (
+        <p role="status" className="m-0 text-xs leading-5 text-warn">{t('ai.unknownSamples', { count: unknown })}</p>
+      )}
+
+      {!highRisk && !incomplete && simulation.risk_warnings.length === 0 && (
         <div className="flex items-center gap-2 rounded-lg border border-ok-line bg-ok-soft px-3 py-2 text-xs text-ok">
           <CheckCircle2 size={14} aria-hidden className="shrink-0" />
           <span>{t('ai.p1SafeHint')}</span>
@@ -337,6 +350,12 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
                             <Badge tone={p1 ? 'bad' : 'warn'}>{t('ai.changedBadge')}</Badge>
                           )}
                         </span>
+                        {sample.fired_at && (
+                          <span className="mt-0.5 block text-[11px] font-normal tabular-nums text-muted">
+                            <time dateTime={sample.fired_at}>{formatClock(sample.fired_at, timezone, true)}</time>
+                            {sample.ends_at && <> → <time dateTime={sample.ends_at}>{formatClock(sample.ends_at, timezone, true)}</time></>}
+                          </span>
+                        )}
                       </Td>
                       <Td className="whitespace-nowrap">
                         <Badge tone={severityTone(sample.severity, sample.labels)}>{sample.severity || '—'}</Badge>
@@ -347,7 +366,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
                       <Td className="whitespace-nowrap font-mono text-[11.5px]">
                         <span className="inline-flex items-center gap-1.5">
                           <span className={cx('rounded bg-panel-2 px-1.5 py-0.5 text-muted', sample.changed && 'line-through decoration-dim/70')}>
-                            {sample.before_action}
+                            {sample.before_action === 'unknown' ? t('ai.sample.unknown') : sample.before_action}
                           </span>
                           <ArrowRight size={11} aria-hidden className="shrink-0 text-dim" />
                           <span
@@ -360,7 +379,7 @@ export function SimulationImpactCard({ simulation }: { simulation: SimulatePolic
                                 : 'bg-panel-2 text-muted',
                             )}
                           >
-                            {sample.after_action}
+                            {sample.after_action === 'unknown' ? t('ai.sample.unknown') : sample.after_action}
                           </span>
                         </span>
                       </Td>

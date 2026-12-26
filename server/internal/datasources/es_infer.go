@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -353,20 +354,12 @@ func inferESFieldsFromDocs(docs []map[string]any) (config.LogFieldConfig, map[st
 	for _, doc := range docs {
 		flat := map[string]any{}
 		flattenJSON("", doc, flat, 0)
-		row := make(map[string]any, min(len(flat), 12))
 		for k, v := range flat {
 			valuesByKey[k] = append(valuesByKey[k], v)
-			if len(row) < 12 {
-				row[k] = compactPreviewValue(v)
-			}
 		}
-		preview = append(preview, row)
+		preview = append(preview, flat)
 	}
-	allKeys := make([]string, 0, len(valuesByKey))
-	for k := range valuesByKey {
-		allKeys = append(allKeys, k)
-	}
-	sort.Strings(allKeys)
+	allKeys := slices.Sorted(maps.Keys(valuesByKey))
 
 	used := map[string]bool{}
 	confidence := map[string]string{}
@@ -409,6 +402,22 @@ func inferESFieldsFromDocs(docs []map[string]any) (config.LogFieldConfig, map[st
 		Message:     pick("message", scoreMessageField),
 	}
 
+	// Keep recognized log fields in every sample before filling the remaining slots by name.
+	priority := []string{fields.Timestamp, fields.Message, fields.Service, fields.Level, fields.TraceID, fields.Host, fields.Environment}
+	previewKeys := append(priority, allKeys...)
+	for i, flat := range preview {
+		row := make(map[string]any, min(len(flat), 12))
+		for _, k := range previewKeys {
+			if v, ok := flat[k]; ok {
+				row[k] = compactPreviewValue(v)
+				if len(row) == 12 {
+					break
+				}
+			}
+		}
+		preview[i] = row
+	}
+
 	var services []string
 	if fields.Service != "" {
 		seen := map[string]bool{}
@@ -430,7 +439,9 @@ func flattenJSON(prefix string, src map[string]any, dst map[string]any, depth in
 	if depth > 4 {
 		return
 	}
-	for k, v := range src {
+	// A literal dotted key takes precedence over the same path in a nested object.
+	for _, k := range slices.Sorted(maps.Keys(src)) {
+		v := src[k]
 		full := k
 		if prefix != "" {
 			full = prefix + "." + k

@@ -245,26 +245,15 @@ func galleryQueryTarget(query string) (int64, []string) {
 	return 0, strings.Fields(query)
 }
 
-func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
-	f, ok := readFilter(r)
-	if !ok {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_filter", "画廊筛选条件无效")
-		return
-	}
-	queryID, queryTerms := galleryQueryTarget(f.query)
-	const jsonEmptyArr = `'[]'::jsonb`
-	const jsonEmptyObj = `'{}'::jsonb`
-	baseCTE := `WITH candidate AS (
-		SELECT p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
-			p.title, p.summary, p.object, p.status, p.current_version, p.updated_at, p.cover,
-			COALESCE(NULLIF(p.access->'header', 'null'::jsonb), ` + jsonEmptyArr + `) AS header_refs,
-			COALESCE(NULLIF(p.access->'blocks', 'null'::jsonb), ` + jsonEmptyObj + `) AS blocks_map,
-			COALESCE(p.access->>'title_key', '') AS title_key,
-			COALESCE(p.access->>'summary_key', '') AS summary_key,
-			i.id AS incident_id,
-			COALESCE(r.mode, '') AS mode,
-			` + inconclusiveReportNameSQL + ` AS report_name,
-			` + allowedSourceRefs("COALESCE(NULLIF(p.access->'sources', 'null'::jsonb), "+jsonEmptyArr+")") + ` AS allowed
+// PostgreSQL can inline a single-use CTE, repeating the source checks inside
+// every block and header expression. Evaluate them once per candidate, then
+// share the visible rows between the tab counts and the requested page.
+var gallerySQL = `WITH candidate AS MATERIALIZED (
+		SELECT p.id, p.kind, p.updated_at,
+			CASE WHEN cardinality($10::text[]) > 0 THEN lower(p.title || E'\n' || p.summary || E'\n' || p.object) END AS search_text,
+			COALESCE(NULLIF(p.access->'header', 'null'::jsonb), '[]'::jsonb) AS header_refs,
+			COALESCE(NULLIF(p.access->'blocks', 'null'::jsonb), '{}'::jsonb) AS blocks_map,
+			to_jsonb(` + allowedSourceRefs("COALESCE(NULLIF(p.access->'sources', 'null'::jsonb), '[]'::jsonb)") + `) AS allowed
 		FROM pages p ` + sourceJoins + `
 		WHERE p.deleted_at IS NULL AND ` + pageScope + `
 			AND ($4 = '' OR p.source_type = $4) AND ($5::bigint = 0 OR p.source_id = $5)
@@ -273,118 +262,106 @@ func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
 			AND ($8::timestamptz IS NULL OR p.updated_at < $8)
 			AND ($9::bigint = 0 OR p.id = $9)
 	),
-	visible AS (
-		SELECT c.*,
-			COALESCE((SELECT bool_and(hr.ref = ANY(c.allowed))
-				FROM jsonb_array_elements_text(c.header_refs) AS hr(ref)), true) AS show_header,
-			ARRAY(SELECT b.key FROM jsonb_each(c.blocks_map) AS b(key, refs)
-				WHERE COALESCE((SELECT bool_and(br.ref = ANY(c.allowed))
-					FROM jsonb_array_elements_text(COALESCE(NULLIF(b.refs, 'null'::jsonb), ` + jsonEmptyArr + `)) AS br(ref)), true)
-			) AS visible_blocks,
-			(SELECT count(*) FROM jsonb_object_keys(c.blocks_map))::int AS total_blocks
+	matched AS MATERIALIZED (
+		SELECT c.id, c.kind, c.updated_at, c.allowed @> c.header_refs AS show_header,
+			b.visible_keys, b.total_blocks
 		FROM candidate c
+		CROSS JOIN LATERAL (
+			SELECT array_agg(key) FILTER (WHERE c.allowed @> COALESCE(NULLIF(value, 'null'::jsonb), '[]'::jsonb)) AS visible_keys,
+				count(*) AS total_blocks
+			FROM jsonb_each(c.blocks_map)
+		) b
+		WHERE b.visible_keys IS NOT NULL
+			AND (COALESCE(cardinality($10::text[]), 0) = 0 OR (c.allowed @> c.header_refs AND NOT EXISTS (
+				SELECT 1 FROM unnest($10::text[]) AS q(term) WHERE strpos(c.search_text, q.term) = 0
+			)))
 	),
-	matched AS (
-		SELECT * FROM visible v
-		WHERE cardinality(v.visible_blocks) > 0
-			AND ($10::text[] IS NULL OR cardinality($10::text[]) = 0 OR NOT EXISTS (
-				SELECT 1 FROM unnest($10::text[]) AS q(term)
-				WHERE strpos(lower(
-					CASE WHEN v.show_header THEN v.title || E'\n' || v.summary || E'\n' || v.object ELSE '' END
-				), q.term) = 0
-			))
-	)`
+	counts AS (
+		SELECT kind, count(*) AS n FROM matched GROUP BY kind
+	),
+	selected AS (
+		SELECT * FROM matched WHERE $11 = 'all' OR kind = $11
+		ORDER BY updated_at DESC, id DESC LIMIT $12 OFFSET $13
+	),
+	items AS (
+		SELECT p.id, p.kind, p.source_type, p.source_id, p.owner_id, p.visibility, p.language,
+			CASE WHEN m.show_header THEN p.title ELSE '' END AS title,
+			CASE WHEN m.show_header THEN p.summary ELSE '' END AS summary,
+			CASE WHEN m.show_header THEN p.object ELSE '' END AS object,
+			p.status, p.current_version, p.updated_at, i.id AS incident_id, COALESCE(r.mode, '') AS mode,
+			p.cover AS raw_cover, m.show_header, m.visible_keys, m.total_blocks,
+			CASE WHEN m.show_header THEN p.access->>'title_key' END AS title_key,
+			CASE WHEN m.show_header THEN p.access->>'summary_key' END AS summary_key,
+			CASE WHEN m.show_header THEN ` + inconclusiveReportNameSQL + ` END AS report_name
+		FROM selected m JOIN pages p ON p.id = m.id ` + sourceJoins + `
+	)
+	SELECT COALESCE((SELECT json_object_agg(kind, n) FROM counts), '{}'::json),
+		COALESCE((SELECT json_agg(items ORDER BY updated_at DESC, id DESC) FROM items), '[]'::json)`
 
-	args := []any{rolesOf(u), u.ID, u.Can("admin"), f.source, f.sourceID, f.mine, f.from, f.to, queryID, queryTerms}
-	countRows, err := s.pool.Query(r.Context(), baseCTE+` SELECT kind, count(*) FROM matched GROUP BY kind`, args...)
+func galleryArgs(u auth.User, f galleryFilter) []any {
+	queryID, queryTerms := galleryQueryTarget(f.query)
+	return []any{rolesOf(u), u.ID, u.Can("admin"), f.source, f.sourceID, f.mine, f.from, f.to, queryID, queryTerms,
+		f.tab, pageSize, (f.page - 1) * pageSize}
+}
+
+func (s *Service) gallery(w http.ResponseWriter, r *http.Request, u auth.User) {
+	f, ok := readFilter(r)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_filter", "画廊筛选条件无效")
+		return
+	}
+	var counts map[string]int
+	var items []struct {
+		pageSummary
+		IncidentID  *int64          `json:"incident_id"`
+		ReportName  *string         `json:"report_name"`
+		RawCover    json.RawMessage `json:"raw_cover"`
+		ShowHeader  bool            `json:"show_header"`
+		VisibleKeys []string        `json:"visible_keys"`
+		TotalBlocks int             `json:"total_blocks"`
+	}
+	ctx := r.Context()
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		// The planner estimates 100 records per JSON source list. Large galleries
+		// can still cross the JIT threshold even with one source per page.
+		if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, gallerySQL, galleryArgs(u, f)...).Scan(&counts, &items)
+	})
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	defer countRows.Close()
-	out := galleryResult{Items: []pageSummary{}, Page: f.page, PageSize: pageSize,
+	out := galleryResult{Items: make([]pageSummary, 0, len(items)), Page: f.page, PageSize: pageSize,
 		Counts: map[string]int{"all": 0, "investigation": 0, "inspection": 0, "brief": 0, "conversation": 0, "postmortem": 0}}
-	for countRows.Next() {
-		var kind string
-		var n int
-		if err := countRows.Scan(&kind, &n); err != nil {
-			httpapi.Fail(s.log, w, r, err)
-			return
-		}
+	for kind, n := range counts {
 		out.Counts["all"] += n
-		out.Counts[kind] += n
+		out.Counts[kind] = n
 	}
-	if err := countRows.Err(); err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	if f.tab == "all" {
-		out.Total = out.Counts["all"]
-	} else {
-		out.Total = out.Counts[f.tab]
-	}
-	offset := (f.page - 1) * pageSize
-	if offset >= out.Total {
-		httpapi.WriteJSON(w, http.StatusOK, out)
-		return
-	}
-
-	pageArgs := append(args, f.tab, pageSize, offset)
-	rows, err := s.pool.Query(r.Context(), baseCTE+`
-		SELECT id, kind, source_type, source_id, owner_id, visibility, language,
-			CASE WHEN show_header THEN title ELSE '' END,
-			CASE WHEN show_header THEN summary ELSE '' END,
-			CASE WHEN show_header THEN object ELSE '' END,
-			status, current_version, updated_at, incident_id, mode,
-			cover, show_header, visible_blocks, total_blocks,
-			CASE WHEN show_header THEN title_key ELSE '' END,
-			CASE WHEN show_header THEN summary_key ELSE '' END,
-			report_name
-		FROM matched
-		WHERE $11 = 'all' OR kind = $11
-		ORDER BY updated_at DESC, id DESC
-		LIMIT $12 OFFSET $13`, pageArgs...)
-	if err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p pageSummary
-		var incidentID *int64
-		var reportName *string
-		var cover []byte
-		var showHeader bool
-		var visibleKeys []string
-		var totalBlocks int
-		if err := scanSummary(rows, &p, &incidentID, &cover, &showHeader, &visibleKeys, &totalBlocks, &p.TitleKey, &p.SummaryKey, &reportName); err != nil {
-			httpapi.Fail(s.log, w, r, err)
-			return
-		}
-		visible := make(map[string]bool, len(visibleKeys))
-		for _, k := range visibleKeys {
+	out.Total = out.Counts[f.tab]
+	for _, item := range items {
+		p := item.pageSummary
+		visible := make(map[string]bool, len(item.VisibleKeys))
+		for _, k := range item.VisibleKeys {
 			visible[k] = true
 		}
-		if showHeader {
-			if title, matched := shortInconclusiveTitle(p, reportName); matched {
+		if item.ShowHeader {
+			if title, matched := shortInconclusiveTitle(p, item.ReportName); matched {
 				p.Title = title
 				if title == "" {
 					p.TitleKey = "pages.report.title"
 				}
 			}
 		}
-		p.Cover, err = reportCover(cover, visible)
+		p.Cover, err = reportCover(item.RawCover, visible)
 		if err != nil {
 			httpapi.Fail(s.log, w, r, err)
 			return
 		}
-		p.Partial = !showHeader || len(visible) != totalBlocks
-		p.link(u, incidentID)
+		p.Partial = !item.ShowHeader || len(visible) != item.TotalBlocks
+		p.link(u, item.IncidentID)
 		out.Items = append(out.Items, p)
-	}
-	if err := rows.Err(); err != nil {
-		httpapi.Fail(s.log, w, r, err)
-		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }

@@ -477,7 +477,8 @@
     "risk": {
       "low": "低风险",
       "medium": "中风险",
-      "high": "高危风险"
+      "high": "高危风险",
+      "incomplete": "证据不足"
     },
     "validationFailed": "候选规则校验未通过",
     "p1BannerTitle": "高危安全预警：将影响 {{count}} 条 P1 / 严重告警",
@@ -508,7 +509,9 @@
     "sample": {
       "inhibitedBy": "抑制：{{rule}}",
       "silencedBy": "静默：{{rule}}",
-      "mutedBy": "时段静音：{{rule}}"
-    }
+      "mutedBy": "时段静音：{{rule}}",
+      "unknown": "状态未知"
+    },
+    "unknownSamples": "有 {{count}} 条记录的历史状态无法确认，未计入变更或受影响的告警。"
   }
 }

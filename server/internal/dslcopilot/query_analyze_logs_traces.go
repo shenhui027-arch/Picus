@@ -31,13 +31,17 @@ func analyzeLogQL(query, lang string) queryAnalysis {
 		out.syntaxError = "LogQL 查询不能为空"
 		return out
 	}
-	if err := checkBalancedDelimiters(trimmed); err != nil {
+	selStart, selEnd := -1, -1
+	if err := scanBraceBlocks(trimmed, func(start, end int) {
+		if selStart < 0 {
+			selStart, selEnd = start, end
+		}
+	}); err != nil {
 		out.syntaxError = "LogQL 语法错误：" + err.Error()
 		return out
 	}
 
-	selStart, selEnd, ok := findFirstBraceBlock(trimmed)
-	if !ok {
+	if selStart < 0 {
 		out.syntaxError = "LogQL 语法错误：缺少日志流选择器 {label=\"value\"}"
 		return out
 	}
@@ -245,12 +249,14 @@ func analyzeTraceQL(query, lang string) queryAnalysis {
 		out.syntaxError = "TraceQL 查询不能为空"
 		return out
 	}
-	if err := checkBalancedDelimiters(trimmed); err != nil {
+	var blocks []string
+	if err := scanBraceBlocks(trimmed, func(start, end int) {
+		blocks = append(blocks, trimmed[start:end+1])
+	}); err != nil {
 		out.syntaxError = "TraceQL 语法错误：" + err.Error()
 		return out
 	}
 
-	blocks := extractBraceBlocks(trimmed)
 	if len(blocks) == 0 {
 		out.syntaxError = "TraceQL 语法错误：至少需要一个 Span 选择器区块 { ... }"
 		return out
@@ -309,7 +315,10 @@ func analyzeTraceQL(query, lang string) queryAnalysis {
 	return out
 }
 
-func checkBalancedDelimiters(s string) error {
+// Validate every delimiter, including those after the first LogQL selector.
+// Only outer brace pairs are selectors. Indices refer to the original UTF-8 bytes.
+func scanBraceBlocks(s string, visit func(start, end int)) error {
+	start, depth := 0, 0
 	var stack []byte
 	inQuote := byte(0)
 	escaped := false
@@ -331,6 +340,12 @@ func checkBalancedDelimiters(s string) error {
 		case '"', '\'', '`':
 			inQuote = c
 		case '{', '(', '[':
+			if c == '{' {
+				if depth == 0 {
+					start = i
+				}
+				depth++
+			}
 			stack = append(stack, c)
 		case '}', ')', ']':
 			if len(stack) == 0 {
@@ -341,6 +356,12 @@ func checkBalancedDelimiters(s string) error {
 				return fmt.Errorf("括号不匹配：%q 与 %q", open, c)
 			}
 			stack = stack[:len(stack)-1]
+			if c == '}' {
+				depth--
+				if depth == 0 {
+					visit(start, i)
+				}
+			}
 		}
 	}
 	if inQuote != 0 {
@@ -350,81 +371,4 @@ func checkBalancedDelimiters(s string) error {
 		return fmt.Errorf("存在未闭合的符号 %q", stack[len(stack)-1])
 	}
 	return nil
-}
-
-func findFirstBraceBlock(s string) (int, int, bool) {
-	inQuote := byte(0)
-	escaped := false
-	depth := 0
-	start := -1
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if inQuote != 0 {
-			if c == '\\' && inQuote == '"' {
-				escaped = true
-			} else if c == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if c == '"' || c == '`' || c == '\'' {
-			inQuote = c
-			continue
-		}
-		if c == '{' {
-			if depth == 0 {
-				start = i
-			}
-			depth++
-		} else if c == '}' && depth > 0 {
-			depth--
-			if depth == 0 {
-				return start, i, true
-			}
-		}
-	}
-	return 0, 0, false
-}
-
-func extractBraceBlocks(s string) []string {
-	var blocks []string
-	inQuote := byte(0)
-	escaped := false
-	depth := 0
-	start := -1
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if inQuote != 0 {
-			if c == '\\' && inQuote == '"' {
-				escaped = true
-			} else if c == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if c == '"' || c == '`' || c == '\'' {
-			inQuote = c
-			continue
-		}
-		if c == '{' {
-			if depth == 0 {
-				start = i
-			}
-			depth++
-		} else if c == '}' && depth > 0 {
-			depth--
-			if depth == 0 {
-				blocks = append(blocks, s[start:i+1])
-			}
-		}
-	}
-	return blocks
 }

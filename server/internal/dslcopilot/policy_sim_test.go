@@ -13,6 +13,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/testdb"
 )
 
 type fakeLLMClient struct {
@@ -128,6 +129,179 @@ func TestSimulatePolicy_P1InhibitRegression(t *testing.T) {
 	}
 	if !foundInhibited {
 		t.Fatalf("expected PaymentDown sample to show inhibited_by=bad-inhibit-p1, got %+v", res.Samples)
+	}
+}
+
+func TestSimulatePolicyInhibitAtTargetTime(t *testing.T) {
+	svc := New(Deps{}, nil)
+	at := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
+	stamp := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+	const hour = time.Hour
+	for _, tc := range []struct {
+		name, start, end   string
+		inhibited, unknown int
+	}{
+		{"future", stamp(74 * hour), "", 0, 0},
+		{"recovered", stamp(-3 * hour), stamp(-hour), 0, 0},
+		{"exact end", stamp(-hour), stamp(0), 0, 0},
+		{"same instant", stamp(0), "", 1, 0},
+		{"inside maintenance", stamp(-hour), stamp(hour), 1, 0},
+		{"missing end", stamp(-hour), "", 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := SimulatePolicyRequest{
+				Kind:      "inhibit",
+				Candidate: json.RawMessage(`{"name":"maintenance","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"severity","op":"=","value":"P1"}],"equal":["service"]}`),
+				SyntheticAlerts: []SyntheticAlert{
+					{Alertname: "Down", Service: "db", Severity: "P1", FiredAt: stamp(0)},
+					{Alertname: "Maintenance", Service: "db", Severity: "P3", FiredAt: tc.start, EndsAt: tc.end},
+					{Alertname: "Maintenance", Service: "other", Severity: "P3", FiredAt: stamp(-hour)},
+				},
+			}
+			res, err := svc.SimulatePolicy(context.Background(), req)
+			if err != nil || !res.Valid || res.NewlyInhibitedCount != tc.inhibited || res.P1AffectedCount != tc.inhibited ||
+				res.UnknownCount != tc.unknown || res.ReroutedCount != 0 || len(res.Samples) != 3 {
+				t.Fatalf("unexpected temporal replay: %+v, %v", res, err)
+			}
+			for _, sample := range res.Samples {
+				if sample.Alertname == "Down" && (sample.Unknown != (tc.unknown != 0) || (sample.AfterAction == "unknown") != sample.Unknown || sample.Changed != (tc.inhibited != 0)) {
+					t.Fatalf("unexpected target sample: %+v", sample)
+				}
+			}
+		})
+	}
+}
+
+func TestSimulatePolicyGenerationHistory(t *testing.T) {
+	db := testdb.New("dslcopilot")
+	defer db.Close()
+	pool := db.Pool(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	// Same fingerprint in two generations. The first spans the lookback edge.
+	// It is a possible source but not an extra target in the one-day report.
+	_, err := pool.Exec(t.Context(), `
+		WITH incident AS (
+			INSERT INTO incidents (group_key,title,severity,status,service,started_at,last_seen_at)
+			VALUES ('replay-maint','Maintenance','P3','resolved','db',$1::timestamptz - interval '30h',$1) RETURNING id
+		), alert AS (
+			INSERT INTO incident_alerts (incident_id,fingerprint,status,labels,starts_at)
+			SELECT id,'maint','resolved','{"alertname":"Maintenance","service":"db"}',$1::timestamptz - interval '5h' FROM incident
+			RETURNING incident_id,fingerprint
+		)
+		INSERT INTO incident_alert_generations (incident_id,fingerprint,starts_at,ends_at)
+		SELECT incident_id,fingerprint,$1::timestamptz - interval '30h',$1::timestamptz - interval '12h' FROM alert
+		UNION ALL
+		SELECT incident_id,fingerprint,$1::timestamptz - interval '5h',$1::timestamptz - interval '1h' FROM alert`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(Deps{Pool: pool}, nil)
+	req := SimulatePolicyRequest{Kind: "inhibit", LookbackDays: 1,
+		Candidate: json.RawMessage(`{"name":"maintenance","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"severity","op":"=","value":"P1"}],"equal":["service"]}`)}
+	for _, h := range []int{18, 12, 6, 3, 1} {
+		req.SyntheticAlerts = append(req.SyntheticAlerts, SyntheticAlert{Alertname: "Down", Severity: "P1", Service: "db", FiredAt: now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339)})
+	}
+	res, err := svc.SimulatePolicy(t.Context(), req)
+	if err != nil || !res.Valid || res.RealAlertCount != 1 || res.TotalReplayed != 6 || res.NewlyInhibitedCount != 2 || res.P1AffectedCount != 2 || res.UnknownCount != 0 {
+		t.Fatalf("generation replay: %+v, %v", res, err)
+	}
+	for _, sample := range res.Samples {
+		want := sample.FiredAt.Equal(now.Add(-18*time.Hour)) || sample.FiredAt.Equal(now.Add(-3*time.Hour))
+		if sample.Changed != want {
+			t.Fatalf("wrong source generation: %+v", sample)
+		}
+	}
+
+	// The incident has since escalated. Its earlier warning keeps its own
+	// severity, and remains a source even after the target sample fills up.
+	_, err = pool.Exec(t.Context(), `
+		WITH incident AS (
+			INSERT INTO incidents (group_key,title,severity,status,service,started_at,last_seen_at)
+			VALUES ('replay-escalated','Maintenance','P1','resolved','db',$1::timestamptz - interval '12h',$1) RETURNING id
+		), alert AS (
+			INSERT INTO incident_alerts (incident_id,fingerprint,status,labels,starts_at)
+			SELECT id,'escalated','resolved','{"alertname":"Maintenance","service":"db","severity":"warning"}',$1::timestamptz - interval '12h' FROM incident
+			RETURNING incident_id,fingerprint,starts_at
+		)
+		INSERT INTO incident_alert_generations (incident_id,fingerprint,starts_at,ends_at)
+		SELECT incident_id,fingerprint,starts_at,$1::timestamptz - interval '1h' FROM alert`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silence, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{Kind: "silence", LookbackDays: 1,
+		Candidate: json.RawMessage(`{"matchers":[{"label":"severity","op":"=","value":"warning"}]}`)})
+	if err != nil || silence.P1AffectedCount != 0 || silence.NewlySilencedCount != 1 || silence.Samples[0].Severity != "warning" {
+		t.Fatalf("later incident severity leaked into history: %+v, %v", silence, err)
+	}
+	req.SyntheticAlerts = []SyntheticAlert{{Alertname: "Down", Severity: "P1", Service: "db", FiredAt: now.Add(-10 * time.Hour).Format(time.RFC3339)}}
+	check := func(wantInhibited, wantUnknown int) {
+		t.Helper()
+		got, err := svc.SimulatePolicy(t.Context(), req)
+		if err != nil || got.NewlyInhibitedCount != wantInhibited || got.P1AffectedCount != wantInhibited || got.UnknownCount != wantUnknown || got.RealAlertCount > maxReplayedReal {
+			t.Fatalf("source coverage: %+v, %v", got, err)
+		}
+	}
+	check(1, 0)
+	_, err = pool.Exec(t.Context(), `
+		INSERT INTO incidents(group_key,title,severity,status,service,started_at,last_seen_at)
+		SELECT 'replay-noise-'||n,'Unrelated','P3','firing','cache',$1::timestamptz - interval '9h' + n*interval '1m',$1
+		FROM generate_series(1,200) n`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0)
+	// An end copied from receipt time gives only an upper bound, even with no reconciliation.
+	if _, err = pool.Exec(t.Context(), `UPDATE incident_alert_generations SET resolved_received_at=ends_at WHERE fingerprint='escalated'`); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 1)
+}
+
+func TestSimulatePolicySourceLimitPreservesEarlierEvidence(t *testing.T) {
+	svc := New(Deps{}, nil)
+	start := time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC)
+	svc.alertLoader = func(context.Context, int) ([]replayedAlert, error) {
+		out := make([]replayedAlert, 0, maxSourcesPerRule+1)
+		for i := 0; i <= maxSourcesPerRule; i++ {
+			at := start.Add(time.Duration(i) * time.Second)
+			end := at.Add(time.Second)
+			a := normalizeAlert("Maintenance", "warning", "db", "", nil, at, false)
+			a.EndsAt = &end
+			out = append(out, a)
+		}
+		return out, nil
+	}
+	res, err := svc.SimulatePolicy(t.Context(), SimulatePolicyRequest{
+		Kind:      "inhibit",
+		Candidate: json.RawMessage(`{"name":"maint","source":[{"label":"alertname","op":"=","value":"Maintenance"}],"target":[{"label":"severity","op":"=","value":"P1"}],"equal":["service"]}`),
+		SyntheticAlerts: []SyntheticAlert{
+			{Alertname: "Earlier", Severity: "P1", Service: "db", FiredAt: start.Format(time.RFC3339)},
+			{Alertname: "Omitted", Severity: "P1", Service: "db", FiredAt: start.Add(maxSourcesPerRule * time.Second).Format(time.RFC3339)},
+		},
+	})
+	if err != nil || res.RealAlertCount != maxReplayedReal || res.NewlyInhibitedCount != 1 || res.P1AffectedCount != 1 || res.UnknownCount != 1 || res.Samples[0].Alertname != "Earlier" || res.Samples[1].Alertname != "Omitted" || !res.Samples[1].Unknown {
+		t.Fatalf("incomplete source evidence: %+v, %v", res, err)
+	}
+}
+
+func TestSimulatePolicySilenceBoundaries(t *testing.T) {
+	svc := New(Deps{}, nil)
+	req := SimulatePolicyRequest{
+		Kind:      "silence",
+		Candidate: json.RawMessage(`{"starts_at":"2026-11-22T01:00:00Z","duration":"1h","matchers":[{"label":"service","op":"=","value":"db"}]}`),
+		SyntheticAlerts: []SyntheticAlert{
+			{Alertname: "Before", Service: "db", FiredAt: "2026-11-22T00:59:59Z"},
+			{Alertname: "Start", Service: "db", FiredAt: "2026-11-22T01:00:00Z"},
+			{Alertname: "End", Service: "db", FiredAt: "2026-11-22T02:00:00Z"},
+		},
+	}
+	res, err := svc.SimulatePolicy(context.Background(), req)
+	if err != nil || !res.Valid || res.NewlySilencedCount != 1 || res.Samples[0].Alertname != "Start" {
+		t.Fatalf("wrong maintenance interval: %+v, %v", res, err)
+	}
+	req.SyntheticAlerts[1].EndsAt = "2026-11-22T00:59:59Z"
+	if res, err = svc.SimulatePolicy(context.Background(), req); err != nil || res.Valid || len(res.Issues) == 0 {
+		t.Fatalf("invalid alert interval accepted: %+v, %v", res, err)
 	}
 }
 

@@ -112,6 +112,9 @@ export function StructuredLogFilterRow({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          {draft.level && !levelOptions.some(level => level === draft.level) && (
+            <SelectItem value={draft.level}>{draft.level.toUpperCase()}</SelectItem>
+          )}
           {levelOptions.map(lvl => (
             <SelectItem key={lvl} value={lvl}>
               {lvl === 'all' ? t('logs.structured.allLevels') : lvl.toUpperCase()}

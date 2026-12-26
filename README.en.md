@@ -142,6 +142,13 @@ Drag across the P99 spike and Shift-click two slow requests in the table. The co
 
 ![Workflows](docs/images/en/workflows.png)
 
+### v0.1.6 release candidate (unreleased)
+
+- **[Inbound MCP tokens](docs/使用手册.md#入站令牌)** default to `read_only`. Existing tokens stay read-only after upgrade. Admins can add `propose_rules` when issuing a token to let a client submit changes for review. To revoke access, delete the token and issue a read-only replacement if needed.
+- **[Configuration proposals](docs/使用手册.md#配置提案)** require human review under **Alert rules → Pending proposals**. Approval (`approved`) starts execution. Only `applied` confirms the change. For `failed`, check the error. Resolve version conflicts against the latest configuration and resubmit for review. For `uncertain`, use the execution ID to verify the outcome before taking further action.
+- **[Noise triage](docs/使用手册.md#噪声治理)** computes statistics in Picus by default. Choosing **Interpret with AI** (`use_ai=true`) sends the default chat model temporary numbers, firing counts, average durations, investigation and no-fault counts, and noise scores. The console includes up to 20 candidates and the API allows up to 50. Picus excludes rule names, expressions, patches and raw records from the request.
+- **[Rollback checks](docs/部署.md#候选版回退检查)** block the Elasticsearch / OpenSearch `Down` migration if any data source uses `api_key` or has nonempty `extra`. Compose rollback restores the pre-upgrade snapshot. Save any later writes separately first.
+
 ### Fits your environment
 
 - **Offline installation**. The release includes Kubernetes Edge images for amd64 and arm64. Build the platform’s third-party image bundle before installing offline.

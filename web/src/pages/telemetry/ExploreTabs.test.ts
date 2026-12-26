@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exploreTabParams } from './ExploreTabs';
+import { exploreTabParams, logSourceParams } from './ExploreTabs';
 import { exploreLogQuery } from './links';
 
 it('builds and carries the detected Loki service label', () => {
@@ -12,6 +12,29 @@ it('builds and carries the detected Loki service label', () => {
 
 describe('Explore log scope', () => {
   const scoped = '{service_name="checkout"} | host_name="node-a"';
+
+  it('switches log sources with exact scope and time, without reusing raw queries, stale records or index names', () => {
+    const loki = new URLSearchParams({
+      tab: 'logs', source: 'loki', from: '100', to: '400', service: 'old', environment: 'dev',
+      q: '{app="api",deployment_environment="prod",host_name="node-a"} |= "timeout"',
+    });
+    const es = logSourceParams(loki, 'loki', 'elasticsearch', 'app');
+    expect(Object.fromEntries(es)).toEqual({
+      tab: 'logs', source: 'elasticsearch', from: '100', to: '400', service: 'api', environment: 'prod', host: 'node-a',
+    });
+    es.set('indices', 'logs-prod-*');
+    es.set('record_doc_id', 'doc1');
+    es.set('q', 'timeout');
+    const os = logSourceParams(es, 'elasticsearch', 'opensearch', 'app');
+    expect(os.get('q')).toBe('timeout');
+    expect(os.has('record_doc_id') || os.has('indices')).toBe(false);
+    expect(exploreTabParams(os, 'logs', 'traces', 'app').get('service')).toBe('api');
+    const back = logSourceParams(os, 'opensearch', 'loki', 'app');
+    expect(exploreLogQuery(back, 'app')).toBe('{app="api",deployment_environment_name="prod"} | host_name="node-a"');
+    back.delete('service');
+    expect(exploreLogQuery(back, 'app')).toContain('deployment_environment_name="prod"');
+    expect(logSourceParams(back, 'loki', 'elasticsearch', 'app', 'qa').get('environment')).toBe('qa');
+  });
 
   it('keeps both applied facets and the absolute window through Metrics', () => {
     const start = new URLSearchParams({ tab: 'logs', host: 'stale-node', q: scoped, from: '1700000000', to: '1700000900' });

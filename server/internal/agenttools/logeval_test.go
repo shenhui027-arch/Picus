@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -25,12 +24,11 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the log overview (docs/设计/排障算法.md): eighteen labelled
-// fault scenarios, served by a stand-in for Loki, go through the real telemetry routes and the
-// real tools, and the answers are scored by rule. No environment and no model are needed, so it
-// runs with the other tests on every change.
+// Each labelled scenario checks the miner on every entry (recall), then the real tools and
+// telemetry routes against a Loki stand-in under the production budget (capacity).
 //
 //	go test ./internal/agenttools -run TestLogOverviewEval -v
+//	go test ./internal/agenttools -run '^TestLogOverviewEval$/^s12$/^recall$' -v
 //
 // LOGEVAL_REPORT=<file> also writes the table as Markdown. LOGEVAL_LOKI_URL=<url> pushes the
 // scenarios into a real Loki and scores against it instead of the stand-in (slower; used to check
@@ -80,6 +78,11 @@ type evalRow struct {
 	templates        int // listed + folded
 	unmerged         []string
 	severeComplete   bool
+	coverage         string
+	stage            string
+	indexTime        time.Duration
+	overviewTime     time.Duration
+	minerRare        [2]int // same truth set as rareSevere, mined directly without an HTTP budget
 	rareSevere       [2]int // retained, total: warn-and-above truth templates with < evalLowFreq lines in the fault window
 	lowFreq          [2]int // correctly separated, total (parser level, every line)
 	mined, truth     int    // templates the miner made of every line, templates the generator wrote
@@ -98,19 +101,22 @@ func TestLogOverviewEval(t *testing.T) {
 	}
 	var rows []evalRow
 	for _, name := range logeval.Names() {
-		sc := logeval.Build(name, end)
-		if realLoki != "" && !sc.Now.IsZero() {
-			// Lines stamped hours ago but pushed just now sit in the ingester, which Loki only asks
-			// about the last query_ingesters_within (3h by default): a real Loki cannot serve this
-			// scenario until they are flushed. It is judged on the stand-in only.
-			t.Logf("%s: skipped against a real Loki (freshly pushed old lines are not queryable there)", name)
-			continue
-		}
-		row := evalScenario(t, sc, realLoki)
-		rows = append(rows, row)
-		for _, p := range row.problems {
-			t.Errorf("%s: %s", name, p)
-		}
+		t.Run(name, func(t *testing.T) {
+			sc := logeval.Build(name, end)
+			source := realLoki
+			if realLoki != "" && !sc.Now.IsZero() {
+				// A real Loki cannot query freshly pushed historical lines until they are flushed.
+				source = ""
+				sc.Kind += "（Loki 替身）"
+			}
+			row := evalScenario(t, sc, source)
+			if row.stage != "" { // A recall-only run has no HTTP results to report.
+				rows = append(rows, row)
+			}
+		})
+	}
+	if len(rows) == 0 {
+		return
 	}
 	report := evalReport(rows, realLoki != "")
 	t.Log("\n" + report)
@@ -124,12 +130,59 @@ func TestLogOverviewEval(t *testing.T) {
 func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	t.Helper()
 	row := evalRow{name: sc.Name, kind: sc.Kind, lines: len(sc.Lines)}
+	fault := window{start: sc.FaultAt.Add(-2 * time.Minute), end: sc.End}
+	if !sc.ResolvedAt.IsZero() {
+		fault.end = sc.ResolvedAt
+	}
+	entries := evalEntries(sc)
+	rare := evalRareEntries(sc, entries, fault)
+	if sc.Name == "s12" && (row.lines != 300_000 || len(rare) != 4) {
+		t.Fatalf("long-tail fixture: got %d lines and %d rare warn-and-above templates, want 300000 and 4", row.lines, len(rare))
+	}
+	t.Run("recall", func(t *testing.T) {
+		var mined []*logpattern.Template
+		row.lowFreq, mined, row.truth = evalGrouping(entries)
+		row.mined = len(mined)
+		var found []evalTemplate
+		for _, tpl := range mined {
+			found = append(found, evalTemplate{tpl.Tokens, tpl.Service})
+		}
+		row.minerRare = evalRecall(rare, found)
+		t.Logf("source=%d mined=%d rare_warn_plus=%d/%d", row.lines, row.mined, row.minerRare[0], row.minerRare[1])
+		if row.minerRare[0] != row.minerRare[1] {
+			problem := fmt.Sprintf("full-input miner retained %d/%d rare warn-and-above templates", row.minerRare[0], row.minerRare[1])
+			row.problems = append(row.problems, problem)
+			t.Error(problem)
+		}
+	})
+	t.Run("capacity", func(t *testing.T) {
+		first := len(row.problems)
+		row.stage, row.coverage = "setup", "unknown"
+		defer func() {
+			if t.Failed() && len(row.problems) == first {
+				row.problems = append(row.problems, "failed during "+row.stage)
+			}
+			t.Logf("stage=%s fixture_index=%s overview=%s coverage=%s %s",
+				row.stage, row.indexTime, row.overviewTime, row.coverage, row.scanSummary())
+		}()
+		evalCapacity(t, sc, realLoki, fault, rare, &row)
+		for _, problem := range row.problems[first:] {
+			t.Error(problem)
+		}
+	})
+	return row
+}
+
+func evalCapacity(t *testing.T, sc logeval.Scenario, realLoki string, fault window, rare []evalEntry, row *evalRow) {
+	t.Helper()
 	services := evalServices(sc)
 
 	lokiURL, selector := realLoki, ""
 	var stand *logeval.Loki
 	if realLoki == "" {
+		start := time.Now()
 		stand = logeval.NewLoki(sc.Lines, map[string]string{"scenario": sc.Name})
+		row.indexTime = time.Since(start)
 		server := httptest.NewServer(stand)
 		defer server.Close()
 		lokiURL = server.URL
@@ -147,19 +200,47 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	api := httpapi.ReadOnly(tm, evalIncidents{service: sc.AlertService, busy: sc.Busy})
 	// The investigation's clock and window: it may run long after the incident, and looks at the
 	// incident's own time (see investigate.openingWindow), not at "now".
-	now, faultEnd := sc.End, sc.End
+	now := sc.End
 	if !sc.Now.IsZero() {
 		now = sc.Now
 	}
-	if !sc.ResolvedAt.IsZero() {
-		faultEnd = sc.ResolvedAt
-	}
-	tools := Builtin(api, nil, func() time.Time { return now })
+	// Keep the exact route response the tool consumes, including templates later folded for
+	// the model. A second request would get a new time budget and possibly different gaps.
+	var snapshot *httptest.ResponseRecorder
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/telemetry/logs/overview" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		if snapshot != nil {
+			t.Fatal("log_overview requested the overview route more than once")
+		}
+		snapshot = httptest.NewRecorder()
+		queriesBefore := 0
+		if stand != nil {
+			queriesBefore = stand.Queries()
+		}
+		start := time.Now()
+		api.ServeHTTP(snapshot, r)
+		row.overviewTime = time.Since(start)
+		if stand != nil {
+			row.lokiQueries = stand.Queries() - queriesBefore // requests observed even without a scan
+		}
+		for key, values := range snapshot.Header() {
+			w.Header()[key] = values
+		}
+		w.WriteHeader(snapshot.Code)
+		_, _ = w.Write(snapshot.Body.Bytes())
+	})
+	tools := Builtin(capture, nil, func() time.Time { return now })
 	call := func(name string, args map[string]any) (string, map[string]any) {
+		row.stage = name
 		raw, _ := json.Marshal(args)
 		res, err := toolNamed(t, tools, name).Run(context.Background(), viewer, raw)
 		if err != nil {
-			t.Fatalf("%s: %s(%s): %v", sc.Name, name, raw, err)
+			problem := fmt.Sprintf("stage=%s %s overview=%s: %v", name, row.scanSummary(), row.overviewTime, err)
+			row.problems = append(row.problems, problem)
+			t.Fatal(problem)
 		}
 		var out map[string]any
 		if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
@@ -169,7 +250,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	}
 
 	// The overview, asked the way the investigation asks it: from two minutes before the fault until now.
-	faultStart := sc.FaultAt.Add(-2 * time.Minute)
+	faultStart, faultEnd := fault.start, fault.end
 	args := map[string]any{"start": faultStart.Format(time.RFC3339), "end": faultEnd.Format(time.RFC3339)}
 	if selector == "" {
 		args["services"] = services
@@ -185,6 +266,13 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 		}
 	}
 	content, overview := call("log_overview", args)
+	if snapshot == nil {
+		t.Fatal("log_overview did not request the overview route")
+	}
+	var route logRouteOverview
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &route); err != nil {
+		t.Fatalf("decode overview snapshot: %v", err)
+	}
 	row.overviewBytes = len(content)
 	listed := asList(t, overview["templates"])
 	rootID := ""
@@ -198,69 +286,29 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	others := asMap(t, overview["others"])
 	row.templates = len(listed) + int(others["templates"].(float64))
 	scan := asMap(t, overview["scan"])
-	row.lokiQueries, row.linesRead = int(scan["loki_queries"].(float64)), int(scan["lines_read"].(float64))
-	row.severeComplete = scan["warn_plus"] == "complete"
+	row.lokiQueries, row.linesRead = route.Scan.Queries, route.Scan.LinesRead
+	row.severeComplete = scan["warn_plus"] == "complete" && scan["baseline_warn_plus"] == "complete"
+	row.coverage = fmt.Sprint(asMap(t, overview["coverage"])["status"])
+	if scan["loki_queries"] != float64(row.lokiQueries) || scan["lines_read"] != float64(row.linesRead) {
+		row.problems = append(row.problems, "tool and overview route disagree about query or line counts")
+	}
 	if list, ok := overview["unmerged"].([]any); ok {
 		for _, item := range list {
 			row.unmerged = append(row.unmerged, fmt.Sprintf("%v/%v", asMap(t, item)["service"], asMap(t, item)["level"]))
 		}
 	}
 
-	// Everything the route found, not only what the tool listed: are the rare severe templates there?
-	scope := asMap(t, overview["scope"])
-	var spans []string
-	for _, w := range asList(t, overview["baseline_windows"]) {
-		s, _ := time.Parse(time.RFC3339, fmt.Sprint(asMap(t, w)["start"]))
-		e, _ := time.Parse(time.RFC3339, fmt.Sprint(asMap(t, w)["end"]))
-		spans = append(spans, fmt.Sprintf("%d-%d", s.Unix(), e.Unix()))
-	}
-	q := url.Values{"query": {fmt.Sprint(scope["selector"])}, "start": {fmt.Sprint(faultStart.Unix())}, "end": {fmt.Sprint(faultEnd.Unix())}, "baseline": {strings.Join(spans, ",")}}
-	rec := httptest.NewRecorder()
-	req, _ := http.NewRequestWithContext(httpapi.WithUser(context.Background(), viewer), http.MethodGet, "/api/v1/telemetry/logs/overview?"+q.Encode(), nil)
-	api.ServeHTTP(rec, req)
-	var route struct {
-		Templates []struct {
-			Template string `json:"template"`
-			Level    string `json:"level"`
-			Service  string `json:"service"`
-		} `json:"templates"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &route); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("%s: overview route: %d %v", sc.Name, rec.Code, err)
-	}
-	type parsed struct {
-		tokens  []logpattern.Token
-		service string
-	}
-	var found []parsed
+	var found []evalTemplate
 	for _, tpl := range route.Templates {
-		found = append(found, parsed{logpattern.ParseTemplate(tpl.Template), tpl.Service})
+		found = append(found, evalTemplate{logpattern.ParseTemplate(tpl.Template), tpl.Service})
 		if strings.HasPrefix(tpl.Template, "at ") || strings.HasPrefix(tpl.Template, "... ") {
 			row.stackAsTemplates++
 		}
 	}
-	entries := evalEntries(sc)
-	rare := map[string][]evalEntry{} // truth -> its fault-window entries, severe only
-	for _, e := range entries {
-		if e.ns >= faultStart.UnixNano() && e.ns < faultEnd.UnixNano() && logpattern.Severe(logpattern.NormalizeLevel(e.level)) {
-			rare[e.truth] = append(rare[e.truth], e)
-		}
+	row.rareSevere = evalRecall(rare, found)
+	if problem := row.coverageProblem(route); problem != "" {
+		row.problems = append(row.problems, problem)
 	}
-	for truth, lines := range rare {
-		// A root cause seen once in an unmergeable stream is judged as a single line below, not as a template.
-		if len(lines) >= evalLowFreq || truth == sc.StormTruth || sc.RootOnce && truth == sc.RootTruth {
-			continue
-		}
-		row.rareSevere[1]++
-		if slices.ContainsFunc(found, func(p parsed) bool {
-			return p.service == lines[0].service && logpattern.Matches(p.tokens, lines[0].raw)
-		}) {
-			row.rareSevere[0]++
-		}
-	}
-
-	// Template quality on its own, with every line and no fetching: are low-frequency templates told apart?
-	row.lowFreq, row.mined, row.truth = evalGrouping(entries)
 
 	// The log part of an investigation before and after, in bytes given to the model.
 	if rootID == "" && len(listed) > 0 {
@@ -299,6 +347,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 		}
 	}
 	if selector == "" {
+		row.stage = "comparison"
 		row.beforeBytes, row.beforeRootSeen = evalBefore(t, tools, sc, services, faultStart)
 	}
 
@@ -341,7 +390,63 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	if row.stackAsTemplates > 0 {
 		row.problems = append(row.problems, fmt.Sprintf("%d stack frames became templates", row.stackAsTemplates))
 	}
-	return row
+	row.stage = "scored"
+}
+
+// A partial scan can retain every expected template by chance. Keep the measured recall, but
+// fail capacity independently, including a budget hit during the final baseline checks.
+func (row evalRow) coverageProblem(route logRouteOverview) string {
+	scan := route.Scan
+	if row.coverage == "complete" && row.severeComplete && scan.SevereComplete && scan.BaselineSevereComplete &&
+		len(scan.Gaps) == 0 && len(scan.Failed) == 0 && len(scan.LimitsHit) == 0 && scan.Queries > 0 && scan.LinesRead > 0 {
+		return ""
+	}
+	stage := "log_overview"
+	if len(scan.Gaps) > 0 {
+		gap := scan.Gaps[0]
+		stage += "/fetch"
+		if gap.Reason == "failed" {
+			stage = "log_overview/count"
+		}
+		stage += "/" + gap.Window + "/" + gap.Levels
+	}
+	return fmt.Sprintf("stage=%s coverage=%s warn_plus_complete=%t limits=%v failed=%d gaps=%d queries=%d lines_read=%d elapsed=%s",
+		stage, row.coverage, row.severeComplete, scan.LimitsHit, len(scan.Failed), len(scan.Gaps), scan.Queries, scan.LinesRead, row.overviewTime)
+}
+
+func (row evalRow) scanSummary() string {
+	if row.coverage == "unknown" {
+		if row.lokiQueries > 0 {
+			return fmt.Sprintf("observed_requests=%d lines_read=unknown", row.lokiQueries)
+		}
+		return "queries=unknown lines_read=unknown"
+	}
+	return fmt.Sprintf("queries=%d lines_read=%d rare_warn_plus=%d/%d", row.lokiQueries, row.linesRead, row.rareSevere[0], row.rareSevere[1])
+}
+
+func TestLogOverviewEvalCoverage(t *testing.T) {
+	// Matching every rare template may still hide an unread window or a late timeout.
+	row := evalRow{coverage: "complete", severeComplete: true, rareSevere: [2]int{4, 4}}
+	var route logRouteOverview
+	route.Scan.SevereComplete, route.Scan.BaselineSevereComplete = true, true
+	route.Scan.Queries, route.Scan.LinesRead = 36, 7037
+	if problem := row.coverageProblem(route); problem != "" {
+		t.Fatal(problem)
+	}
+	partial := row
+	partial.coverage = "partial"
+	if partial.coverageProblem(route) == "" {
+		t.Error("accepted partial coverage despite complete recall")
+	}
+	empty := route
+	empty.Scan.LinesRead = 0
+	if row.coverageProblem(empty) == "" {
+		t.Error("accepted a scan that read no lines")
+	}
+	route.Scan.LimitsHit = []string{"timeout"}
+	if row.coverageProblem(route) == "" {
+		t.Error("accepted an overview that exhausted its budget")
+	}
 }
 
 func evalServices(sc logeval.Scenario) []string {
@@ -365,7 +470,7 @@ type evalEntry struct {
 
 // evalEntries joins continuation lines the way the telemetry module does, per service.
 func evalEntries(sc logeval.Scenario) []evalEntry {
-	var out []evalEntry
+	out := make([]evalEntry, 0, len(sc.Lines))
 	last := map[string]int{}
 	for _, l := range sc.Lines {
 		if logpattern.Continuation(l.Text) {
@@ -380,10 +485,46 @@ func evalEntries(sc logeval.Scenario) []evalEntry {
 	return out
 }
 
+// Keep one witness per rare truth. A one-off root in an unmergeable stream is checked as a
+// single raw line in the tool output. The threshold and exclusions apply to both evaluations.
+func evalRareEntries(sc logeval.Scenario, entries []evalEntry, fault window) []evalEntry {
+	counts := map[string]int{}
+	var first []evalEntry
+	start, end := fault.start.UnixNano(), fault.end.UnixNano()
+	for _, e := range entries {
+		if e.ns < start || e.ns >= end || !logpattern.Severe(logpattern.NormalizeLevel(e.level)) ||
+			e.truth == sc.StormTruth || sc.RootOnce && e.truth == sc.RootTruth {
+			continue
+		}
+		counts[e.truth]++
+		if counts[e.truth] == 1 {
+			first = append(first, e)
+		}
+	}
+	return slices.DeleteFunc(first, func(e evalEntry) bool { return counts[e.truth] >= evalLowFreq })
+}
+
+type evalTemplate struct {
+	tokens  []logpattern.Token
+	service string
+}
+
+func evalRecall(rare []evalEntry, found []evalTemplate) [2]int {
+	retained := 0
+	for _, line := range rare {
+		if slices.ContainsFunc(found, func(tpl evalTemplate) bool {
+			return tpl.service == line.service && logpattern.Matches(tpl.tokens, line.raw)
+		}) {
+			retained++
+		}
+	}
+	return [2]int{retained, len(rare)}
+}
+
 // evalGrouping mines every entry and reports how many low-frequency truth templates came out as
 // exactly one template of their own (the grouping accuracy of the log parsing benchmarks, kept to
-// the templates that matter most here), plus the number of templates mined and written.
-func evalGrouping(entries []evalEntry) (lowFreq [2]int, mined, truth int) {
+// the templates that matter most here), plus the mined templates and the number written.
+func evalGrouping(entries []evalEntry) (lowFreq [2]int, mined []*logpattern.Template, truth int) {
 	miner := logpattern.NewMiner()
 	byTruth := map[string]map[*logpattern.Template]int{}
 	byTemplate := map[*logpattern.Template]map[string]int{}
@@ -416,7 +557,7 @@ func evalGrouping(entries []evalEntry) (lowFreq [2]int, mined, truth int) {
 			}
 		}
 	}
-	return lowFreq, len(miner.Templates()), len(count)
+	return lowFreq, miner.Templates(), len(count)
 }
 
 // evalBefore replays the six log queries a model typically made before the overview existed (the
@@ -461,13 +602,18 @@ func evalReport(rows []evalRow, real bool) string {
 	var b strings.Builder
 	source := "Loki 替身（确定性生成的场景）"
 	if real {
-		source = "真实 Loki"
+		source = "真实 Loki（历史场景单独标出替身）"
 	}
 	fmt.Fprintf(&b, "日志概览评测，数据来源：%s。token 按 %d 字节 1 个估。\n\n", source, evalBytesToken)
-	b.WriteString("| 场景 | 行数 | 根因模板排名 | 概览字节 | Loki 查询 / 读取行数 | 模板数（概览 / 全量归并 / 应有） | 稀有 warn+ 模板保留 | 低频模板分对 | 不归并 | 现状 6 次查询 token（见到根因） | 概览 + 下钻 token | 结论 |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| 场景 | 行数 | 根因模板排名 | 概览字节 | 替身索引 / 概览耗时 | 覆盖 | Loki 查询 / 读取行数 | 模板数（概览 / 全量归并 / 应有） | 稀有 warn+ 保留（全量 / 概览） | 低频模板分对 | 不归并 | 现状 6 次查询 token（见到根因） | 概览 + 下钻 token | 结论 |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	passed, low := 0, [2]int{}
 	for _, r := range rows {
+		if r.coverage == "unknown" {
+			fmt.Fprintf(&b, "| %s %s | %d | — | — | — | 未返回 | %s | — | — | — | — | — | — | 未通过 |\n",
+				r.name, r.kind, r.lines, r.scanSummary())
+			continue
+		}
 		rank := "未进概览"
 		if r.rootRank < 0 {
 			rank = "作为单例原文给出"
@@ -489,14 +635,28 @@ func evalReport(rows []evalRow, real bool) string {
 		if len(r.unmerged) > 0 {
 			unmerged = strings.Join(r.unmerged, "、")
 		}
-		fmt.Fprintf(&b, "| %s %s | %d | %s | %d | %d / %d | %d / %d / %d | %d/%d | %d/%d | %s | %s | %d | %s |\n",
-			r.name, r.kind, r.lines, rank, r.overviewBytes, r.lokiQueries, r.linesRead, r.templates, r.mined, r.truth,
-			r.rareSevere[0], r.rareSevere[1], r.lowFreq[0], r.lowFreq[1], unmerged, before, r.afterBytes/evalBytesToken, verdict)
+		index, fullCounts, fullRecall, grouping := "—", "—", "—", "—"
+		if r.indexTime > 0 {
+			index = r.indexTime.Round(time.Millisecond).String()
+		}
+		if r.truth > 0 {
+			fullCounts = fmt.Sprintf("%d / %d", r.mined, r.truth)
+			fullRecall = fmt.Sprintf("%d/%d", r.minerRare[0], r.minerRare[1])
+			grouping = fmt.Sprintf("%d/%d", r.lowFreq[0], r.lowFreq[1])
+		}
+		fmt.Fprintf(&b, "| %s %s | %d | %s | %d | %s / %s | %s | %d / %d | %d / %s | %s / %d/%d | %s | %s | %s | %d | %s |\n",
+			r.name, r.kind, r.lines, rank, r.overviewBytes, index, r.overviewTime.Round(time.Millisecond), r.coverage,
+			r.lokiQueries, r.linesRead, r.templates, fullCounts, fullRecall, r.rareSevere[0], r.rareSevere[1], grouping, unmerged, before, r.afterBytes/evalBytesToken, verdict)
 	}
-	fmt.Fprintf(&b, "\n通过 %d / %d。低频模板（少于 %d 行）被正确分出来：%d / %d", passed, len(rows), evalLowFreq, low[0], low[1])
+	fmt.Fprintf(&b, "\n通过 %d / %d。", passed, len(rows))
 	if low[1] > 0 {
-		fmt.Fprintf(&b, "（%.0f%%）", 100*float64(low[0])/float64(low[1]))
+		fmt.Fprintf(&b, "低频模板（少于 %d 行）被正确分出来 %d / %d（%.0f%%）。", evalLowFreq, low[0], low[1], 100*float64(low[0])/float64(low[1]))
 	}
-	b.WriteString("。\n")
+	b.WriteString("\n")
+	for _, r := range rows {
+		for _, problem := range r.problems {
+			fmt.Fprintf(&b, "\n- %s %s\n", r.name, problem)
+		}
+	}
 	return b.String()
 }

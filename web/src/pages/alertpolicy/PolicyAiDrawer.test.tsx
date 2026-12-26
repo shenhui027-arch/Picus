@@ -161,6 +161,17 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(html).not.toContain('data-testid="p1-safety-banner"');
     expect(html).toContain(enAlertpolicy.ai.p1SafeHint);
     expect(html).toContain('14-Day Real Alert Replay Impact');
+
+    const incomplete = await renderMarkup(<SimulationImpactCard simulation={{
+      ...safeSim, unknown_count: 1, samples: [{
+        alertname: 'A', severity: 'P1', service: 'test', labels: {}, fired_at: '2026-12-25T11:00:00Z',
+        ends_at: '2026-12-25T11:03:00Z', unknown: true, before_action: 'notify', after_action: 'unknown', changed: false,
+      }],
+    }} />, 'en');
+    expect(incomplete).not.toContain(enAlertpolicy.ai.p1SafeHint);
+    expect(incomplete).toContain(enAlertpolicy.ai.risk.incomplete);
+    expect(incomplete).toContain(enAlertpolicy.ai.sample.unknown);
+    expect(incomplete).toContain('2026-12-25T11:03:00Z');
   });
 
   it('renders PolicyAiDrawer with SRE presets, lookback selector, candidate preview, and apply-to-form CTA', async () => {

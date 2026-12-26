@@ -4,18 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
-	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/prometheus/common/model"
-	"github.com/prometheus/prometheus/model/rulefmt"
-	"github.com/prometheus/prometheus/promql/parser"
-	"gopkg.in/yaml.v3"
 
 	"picus/internal/anomaly"
 )
@@ -71,16 +64,7 @@ type anomalyRuleDraft struct {
 	Description    string              `json:"description,omitempty"`
 }
 
-var anomalyRuleNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-
-func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, winLabel string, winDur, step time.Duration) BacktestResult {
-	res := BacktestResult{
-		Issues:          []string{},
-		Window:          winLabel,
-		FiringWindows:   []BacktestFiringWindow{},
-		CardinalityRisk: "low",
-		NoiseGrade:      "unknown",
-	}
+func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, res BacktestResult, winDur time.Duration) BacktestResult {
 	var draft anomalyRuleDraft
 	if err := json.Unmarshal(raw, &draft); err != nil {
 		res.Issues = append(res.Issues, "异常规则 JSON 解析失败："+err.Error())
@@ -112,19 +96,27 @@ func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, winL
 			res.GeneratedPromQL = r.Expr
 		}
 	}
-	if content, err := yaml.Marshal(rulefmt.RuleGroups{Groups: []rulefmt.RuleGroup{group}}); err == nil {
-		if _, errs := rulefmt.Parse(content, false); len(errs) > 0 {
-			for _, e := range errs {
-				res.Issues = append(res.Issues, e.Error())
-			}
-			res.Summary = "异常规则组无法被 Prometheus 加载"
-			return res
-		}
-	}
 	res.Valid = true
 
-	// Evaluate the underlying signal expression over Prometheus history and simulate baseline/growth detection.
-	series, available, errMsg := s.promQueryRange(ctx, resolved.Rule.Signal.Expr, winDur, step)
+	// Use the same resolved profile and evaluation cadence as the generated group.
+	// Prelude samples feed the recording windows but are never counted as firings.
+	span := backtestRange(winDur, time.Duration(group.Interval))
+	res.EvaluationIntervalSeconds = span.step.Seconds()
+	hold := time.Duration(resolved.Profile.Detect.For)
+	pending := span.withPending(hold)
+	history := pending
+	history.start = pending.start.Add(-anomalyLookback(resolved.Profile))
+	ctx, cancel := context.WithTimeout(ctx, promQueryTimeout)
+	defer cancel()
+	series, available, errMsg := s.promQueryRange(ctx, resolved.Rule.Signal.Expr, history, false)
+	volumes := make(map[string][]promSample)
+	if volume := resolved.Rule.Volume; available && volume != nil {
+		var guards []promSeries
+		guards, available, errMsg = s.promQueryRange(ctx, volume.Expr, pending, false)
+		for _, guard := range guards {
+			volumes[seriesKey(guard.labels)] = guard.samples
+		}
+	}
 	if !available {
 		res.PrometheusAvailable = false
 		res.PrometheusUnavailable = true
@@ -137,13 +129,10 @@ func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, winL
 		return res
 	}
 
-	res.PrometheusAvailable = true
-	res.SeriesCount = len(series)
-	res.CardinalityRisk = classifyCardinality(res.SeriesCount)
-	windows := simulateAnomalyWindows(series, resolved, step)
-	res.FiringWindows = windows
-	res.FiringCount = len(windows)
-	res.NoiseGrade = classifyNoise(windows, winDur)
+	for _, ps := range series {
+		detector := newAnomalyDetector(resolved, ps.samples, volumes[seriesKey(ps.labels)], pending)
+		res.evaluateSeries(ps, span, hold, detector)
+	}
 	modeLabel := "异常基线规则"
 	if resolved.Rule.Category == anomaly.CategoryGrowth {
 		modeLabel = "异常增长率规则"
@@ -151,7 +140,7 @@ func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, winL
 	if resolved.Shadow {
 		modeLabel += "（影子模式）"
 	}
-	res.Summary = formatBacktestSummary(res, modeLabel)
+	res.summarize(modeLabel, winDur)
 	return res
 }
 
@@ -183,364 +172,116 @@ func parseSignalField(draft *anomalyRuleDraft) (expr string, by []string, unit s
 	return expr, by, unit
 }
 
+// Convert the flat AI/MCP form and nested catalog form to the same persistable
+// Rule first. Only the catalog resolver may apply profile defaults and overrides.
 func buildAndValidateAnomalyDraft(draft anomalyRuleDraft) (anomaly.Resolved, []string) {
-	var issues []string
-	name := strings.TrimSpace(draft.Name)
-	if name == "" || len(name) > 64 || !anomalyRuleNameRe.MatchString(name) {
-		issues = append(issues, "name 必须以小写字母开头，只能包含小写字母、数字和下划线，最长 64 字符")
-	}
-	category := anomaly.Category(strings.TrimSpace(draft.Category))
-	pack := anomaly.Active()
-	var profile anomaly.Profile
-	if pack != nil {
-		if p, ok := pack.Profiles[category]; ok {
-			profile = p
-		}
-	}
-	if profile.Category == "" {
-		issues = append(issues, fmt.Sprintf("category %q 无效，可选 latency、error_rate、saturation、backlog、growth", draft.Category))
-	}
-	form := anomaly.Form(strings.TrimSpace(draft.Form))
-	if form == "" {
-		form = anomaly.FormService
-	}
-	if !slices.Contains([]anomaly.Form{
-		anomaly.FormService, anomaly.FormHost, anomaly.FormContainer,
-		anomaly.FormPod, anomaly.FormProcess, anomaly.FormComponent,
-	}, form) {
-		issues = append(issues, "form 必须是 service、host、container、pod、process 或 component")
-	}
-	family := strings.TrimSpace(draft.Family)
-	if form == anomaly.FormComponent && family == "" {
-		issues = append(issues, "form 为 component 时必须填写 family")
-	}
-	if form != anomaly.FormComponent && family != "" {
-		issues = append(issues, "只有 form 为 component 时才能填写 family")
-	}
-	title := strings.TrimSpace(draft.Title)
-	if title == "" {
-		title = name
-	}
-	if utf8.RuneCountInString(title) > 64 {
-		issues = append(issues, "title 最长 64 个字符")
-	}
-	mode := strings.TrimSpace(draft.Mode)
-	if mode == "" {
-		mode = anomaly.ModeShadow
-	}
-	if mode != anomaly.ModeActive && mode != anomaly.ModeShadow {
-		issues = append(issues, "mode 必须是 shadow 或 active")
-	}
-
-	signal, signalIssues := validateAnomalySignal(&draft, category)
-	issues = append(issues, signalIssues...)
-
-	var source *anomaly.Source
-	if draft.Source != nil {
-		sk := strings.TrimSpace(draft.Source.Kind)
-		sn := strings.TrimSpace(draft.Source.Name)
-		switch sk {
-		case "dialect", "component":
-			if sn == "" {
-				issues = append(issues, "source.name 不能为空")
-			}
-		case "spanmetrics":
-		default:
-			issues = append(issues, "source.kind 只能是 dialect、spanmetrics 或 component")
-		}
-		source = &anomaly.Source{Kind: sk, Name: sn}
-	}
-
-	severity := profile.Severity
-	severityOverride := strings.TrimSpace(draft.Severity)
-	if severityOverride != "" {
-		if incidentSeverity(severityOverride) == "" {
-			issues = append(issues, "severity 必须是 critical、error、warning 或 info")
-		} else {
-			severity = severityOverride
-		}
-	}
-
-	detectPtr, weeklyOverride, detectIssues := applyAnomalyDetectDraft(draft, category, &profile)
-	issues = append(issues, detectIssues...)
-
-	vol, growthOverride, vgIssues := applyAnomalyVolumeAndGrowth(draft, category, &profile)
-	issues = append(issues, vgIssues...)
-
-	summary := strings.TrimSpace(draft.Summary)
-	if len(summary) > maxSummaryBytes {
-		issues = append(issues, fmt.Sprintf("summary 不能超过 %d 字节", maxSummaryBytes))
-	}
-	description := strings.TrimSpace(draft.Description)
-	if len(description) > maxDescriptionBytes {
-		issues = append(issues, fmt.Sprintf("description 不能超过 %d 字节", maxDescriptionBytes))
-	}
-
-	enabled := true
-	if draft.Enabled != nil {
-		enabled = *draft.Enabled
-	}
+	expr, by, unit := parseSignalField(&draft)
 	rule := anomaly.Rule{
-		Name:        name,
-		Category:    category,
-		Form:        form,
-		Title:       title,
-		Family:      family,
-		Source:      source,
-		Signal:      signal,
-		Volume:      vol,
-		Enabled:     &enabled,
-		Mode:        mode,
-		Severity:    severityOverride,
-		Detect:      detectPtr,
-		Weekly:      weeklyOverride,
-		Growth:      growthOverride,
-		Summary:     summary,
-		Description: description,
+		Name: strings.TrimSpace(draft.Name), Category: anomaly.Category(strings.TrimSpace(draft.Category)),
+		Form: anomaly.Form(strings.TrimSpace(draft.Form)), Title: strings.TrimSpace(draft.Title),
+		Family: strings.TrimSpace(draft.Family), Signal: anomaly.Signal{Expr: expr, By: by, Unit: unit},
+		Enabled: draft.Enabled, Mode: strings.TrimSpace(draft.Mode), Severity: strings.TrimSpace(draft.Severity),
+		Weekly: draft.Weekly, Summary: strings.TrimSpace(draft.Summary), Description: strings.TrimSpace(draft.Description),
 	}
-	resolved := anomaly.Resolved{
-		Rule:     rule,
-		Profile:  profile,
-		Enabled:  enabled,
-		Shadow:   mode == anomaly.ModeShadow,
-		Severity: severity,
+	if rule.Title == "" {
+		rule.Title = rule.Name
 	}
-	if len(issues) == 0 {
-		if _, reason := anomaly.Unsuitable(resolved); reason != "" {
-			issues = append(issues, reason)
-		}
+	if rule.Form == "" {
+		rule.Form = anomaly.FormService
 	}
-	return resolved, issues
-}
-
-func validateAnomalySignal(draft *anomalyRuleDraft, category anomaly.Category) (anomaly.Signal, []string) {
-	var issues []string
-	signalExpr, by, unit := parseSignalField(draft)
-	if signalExpr == "" {
-		issues = append(issues, "signal 表达式不能为空")
-	} else if parsed, err := parser.ParseExpr(signalExpr); err != nil {
-		issues = append(issues, "signal PromQL 语法错误："+err.Error())
-	} else if parsed.Type() != parser.ValueTypeVector {
-		issues = append(issues, "signal PromQL 必须返回瞬时向量")
+	if rule.Mode == "" {
+		rule.Mode = anomaly.ModeShadow
 	}
-	if len(by) == 0 {
-		issues = append(issues, "by 必须至少包含一个对象标签（如 service、instance）")
-	} else {
-		seen := map[string]bool{}
-		for _, lbl := range by {
-			if !model.LabelName(lbl).IsValidLegacy() || lbl == "__name__" || lbl == "severity" || lbl == "alertname" || strings.HasPrefix(lbl, "picus_") {
-				issues = append(issues, fmt.Sprintf("对象标签 %q 不可用", lbl))
-			} else if seen[lbl] {
-				issues = append(issues, fmt.Sprintf("对象标签 %q 重复", lbl))
-			}
-			seen[lbl] = true
-		}
+	if rule.Enabled == nil {
+		enabled := true
+		rule.Enabled = &enabled
 	}
-	if unit == "" {
-		switch category {
+	if rule.Signal.Unit == "" {
+		switch rule.Category {
 		case anomaly.CategoryLatency:
-			unit = "seconds"
+			rule.Signal.Unit = "seconds"
 		case anomaly.CategoryErrorRate:
-			unit = "ratio"
+			rule.Signal.Unit = "ratio"
 		default:
-			unit = "number"
+			rule.Signal.Unit = "number"
 		}
 	}
-	return anomaly.Signal{Expr: signalExpr, By: by, Unit: unit}, issues
-}
-
-func applyAnomalyDetectDraft(draft anomalyRuleDraft, category anomaly.Category, profile *anomaly.Profile) (*anomaly.Detect, *bool, []string) {
-	var issues []string
-	// Support both nested anomaly.Rule.Detect and flat top-level for/ratio/absolute_min fields.
-	var (
-		forStr            string
-		ratioPtr          *float64
-		absMinPtr         *float64
-		newNormalAfterStr string
-	)
-	if draft.Detect != nil {
-		forStr = strings.TrimSpace(draft.Detect.For)
-		ratioPtr = draft.Detect.Ratio
-		absMinPtr = draft.Detect.AbsoluteMin
-		newNormalAfterStr = strings.TrimSpace(draft.Detect.NewNormalAfter)
+	if draft.Source != nil {
+		rule.Source = &anomaly.Source{Kind: strings.TrimSpace(draft.Source.Kind), Name: strings.TrimSpace(draft.Source.Name)}
 	}
-	if s := strings.TrimSpace(draft.For); s != "" {
-		forStr = s
+	if draft.Volume != nil {
+		rule.Volume = &anomaly.Volume{Expr: strings.TrimSpace(draft.Volume.Expr), Min: draft.Volume.Min}
+	}
+
+	// Zero means "inherit" to the catalog. An explicit zero for a required
+	// positive override must not turn into an apparently successful no-op.
+	var issues []string
+	duration := func(field, raw string) model.Duration {
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			return 0
+		}
+		d, err := model.ParseDuration(text)
+		if err != nil || (d == 0 && field != "detect.new_normal_after") {
+			issues = append(issues, fmt.Sprintf("%s 时长无效：%s", field, text))
+		}
+		return d
+	}
+	var detect anomalyDetectDraft
+	if draft.Detect != nil {
+		detect = *draft.Detect
+	}
+	if strings.TrimSpace(draft.For) != "" {
+		detect.For = draft.For
 	}
 	if draft.Ratio != nil {
-		ratioPtr = draft.Ratio
+		detect.Ratio = draft.Ratio
 	}
 	if draft.AbsoluteMin != nil {
-		absMinPtr = draft.AbsoluteMin
+		detect.AbsoluteMin = draft.AbsoluteMin
 	}
-
-	var detectOverride anomaly.Detect
-	hasDetectOverride := false
-	if ratioPtr != nil {
-		if !(*ratioPtr > 1) || math.IsInf(*ratioPtr, 0) {
-			issues = append(issues, "ratio 必须大于 1")
-		} else {
-			profile.Detect.Ratio = *ratioPtr
-			detectOverride.Ratio = *ratioPtr
-			hasDetectOverride = true
+	d := anomaly.Detect{For: duration("detect.for", detect.For), AbsoluteMin: detect.AbsoluteMin,
+		NewNormalAfter: duration("detect.new_normal_after", detect.NewNormalAfter)}
+	if detect.Ratio != nil {
+		d.Ratio = *detect.Ratio
+		if d.Ratio == 0 {
+			issues = append(issues, "detect.ratio 不能为 0")
 		}
 	}
-	if absMinPtr != nil {
-		if !(*absMinPtr > 0) || math.IsInf(*absMinPtr, 0) {
-			issues = append(issues, "absolute_min 必须大于 0")
-		} else {
-			v := *absMinPtr
-			profile.Detect.AbsoluteMin = &v
-			detectOverride.AbsoluteMin = &v
-			hasDetectOverride = true
+	if d != (anomaly.Detect{}) {
+		rule.Detect = &d
+	}
+	if g := draft.Growth; g != nil {
+		growth := anomaly.GrowthParams{
+			Window: duration("growth.window", g.Window), StartWindow: duration("growth.start_window", g.StartWindow),
+			DayWindow: duration("growth.day_window", g.DayWindow), MaxGap: duration("growth.max_gap", g.MaxGap),
+			CheckpointLookback: duration("growth.checkpoint_lookback", g.CheckpointLookback),
 		}
-	}
-	if profile.Detect.AbsoluteMin == nil {
-		issues = append(issues, "absolute_min 必须大于 0（请为该信号指定合理的绝对下限）")
-	}
-	if forStr != "" {
-		d, err := model.ParseDuration(forStr)
-		if err != nil || time.Duration(d) < time.Minute || time.Duration(d) > time.Hour || time.Duration(d)%anomaly.EvalInterval != 0 {
-			issues = append(issues, "for 必须在 1m 到 1h 之间且为 1m 的整数倍")
-		} else {
-			profile.Detect.For = d
-			detectOverride.For = d
-			hasDetectOverride = true
-		}
-	}
-	if strings.TrimSpace(draft.BaselineWindow) != "" {
-		d, err := model.ParseDuration(strings.TrimSpace(draft.BaselineWindow))
-		if err != nil || time.Duration(d) < time.Hour || time.Duration(d) > 7*24*time.Hour {
-			issues = append(issues, "baseline_window 必须在 1h 到 7d 之间")
-		} else {
-			profile.Baseline.Window = d
-			if profile.Baseline.ExcludeRecent >= d {
-				profile.Baseline.ExcludeRecent = profile.Detect.For
+		if g.MinRiseRatio != nil {
+			growth.MinRiseRatio = *g.MinRiseRatio
+			if growth.MinRiseRatio == 0 {
+				issues = append(issues, "growth.min_rise_ratio 不能为 0")
 			}
 		}
+		rule.Growth = &growth
 	}
-	if newNormalAfterStr != "" {
-		d, err := model.ParseDuration(newNormalAfterStr)
-		if err != nil {
-			issues = append(issues, "detect.new_normal_after 时长格式无效")
-		} else if category == anomaly.CategoryGrowth {
-			if d != 0 {
-				issues = append(issues, "growth 类别的 detect.new_normal_after 必须为 0")
-			}
-		} else if d != 0 && (d < 4*profile.Detect.For || d >= profile.Baseline.Window) {
-			issues = append(issues, "detect.new_normal_after 必须为 0，或至少为 for 的四倍且短于基线窗口")
-		} else if d != 0 {
-			profile.Detect.NewNormalAfter = d
-			detectOverride.NewNormalAfter = d
-			hasDetectOverride = true
-		}
+	window := duration("baseline_window", draft.BaselineWindow)
+	if len(issues) > 0 {
+		return anomaly.Resolved{}, issues
 	}
-	var weeklyOverride *bool
-	if draft.Weekly != nil {
-		if category == anomaly.CategoryGrowth {
-			if *draft.Weekly {
-				issues = append(issues, "growth 类别的上周同期比较 weekly 必须关闭")
-			}
-		} else {
-			v := *draft.Weekly
-			profile.Seasonal.Weekly = v
-			weeklyOverride = &v
-		}
+	resolved, err := anomaly.Active().ResolveRule(rule)
+	if err != nil {
+		return anomaly.Resolved{}, []string{err.Error()}
 	}
-	var detectPtr *anomaly.Detect
-	if hasDetectOverride {
-		detectPtr = &detectOverride
+	// Older drafts echoed the category's baseline window. It cannot be set
+	// on anomaly.Rule; never simulate a value that normalization would erase.
+	if window != 0 && window != resolved.Profile.Baseline.Window {
+		issues = append(issues, fmt.Sprintf("baseline_window 由类别配置决定（当前 %s），单条规则不能覆盖", resolved.Profile.Baseline.Window))
 	}
-	return detectPtr, weeklyOverride, issues
-}
-
-func applyAnomalyVolumeAndGrowth(draft anomalyRuleDraft, category anomaly.Category, profile *anomaly.Profile) (*anomaly.Volume, *anomaly.GrowthParams, []string) {
-	var issues []string
-	var vol *anomaly.Volume
-	if draft.Volume != nil && strings.TrimSpace(draft.Volume.Expr) != "" {
-		if parsed, err := parser.ParseExpr(draft.Volume.Expr); err != nil {
-			issues = append(issues, "volume.expr PromQL 语法错误："+err.Error())
-		} else if parsed.Type() != parser.ValueTypeVector {
-			issues = append(issues, "volume.expr 必须返回瞬时向量")
-		}
-		if !(draft.Volume.Min > 0) || math.IsInf(draft.Volume.Min, 0) {
-			issues = append(issues, "volume.min 必须大于 0")
-		}
-		vol = &anomaly.Volume{Expr: strings.TrimSpace(draft.Volume.Expr), Min: draft.Volume.Min}
+	if strings.TrimSpace(detect.NewNormalAfter) != "" && d.NewNormalAfter != resolved.Profile.Detect.NewNormalAfter {
+		issues = append(issues, "detect.new_normal_after 不能用 0 覆盖类别配置")
 	}
-
-	var growthOverride *anomaly.GrowthParams
-	if category == anomaly.CategoryGrowth && profile.Growth != nil {
-		g := *profile.Growth
-		if draft.Growth != nil {
-			var ov anomaly.GrowthParams
-			hasGrowthOv := false
-			if s := strings.TrimSpace(draft.Growth.Window); s != "" {
-				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < time.Hour || time.Duration(d) > 24*time.Hour {
-					issues = append(issues, "growth.window 必须在 1h 到 24h 之间")
-				} else {
-					g.Window = d
-					ov.Window = d
-					hasGrowthOv = true
-					if profile.Baseline.ExcludeRecent < g.Window {
-						profile.Baseline.ExcludeRecent = g.Window
-					}
-				}
-			}
-			if s := strings.TrimSpace(draft.Growth.StartWindow); s != "" {
-				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < 5*time.Minute || d > g.Window/4 {
-					issues = append(issues, "growth.start_window 必须 >= 5m 且 <= growth.window/4")
-				} else {
-					g.StartWindow = d
-					ov.StartWindow = d
-					hasGrowthOv = true
-				}
-			}
-			if s := strings.TrimSpace(draft.Growth.DayWindow); s != "" {
-				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < 10*time.Minute || time.Duration(d) > 6*time.Hour {
-					issues = append(issues, "growth.day_window 必须在 10m 到 6h 之间")
-				} else {
-					g.DayWindow = d
-					ov.DayWindow = d
-					hasGrowthOv = true
-				}
-			}
-			if s := strings.TrimSpace(draft.Growth.MaxGap); s != "" {
-				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < anomaly.EvalInterval {
-					issues = append(issues, "growth.max_gap 必须 >= 1m")
-				} else {
-					g.MaxGap = d
-					ov.MaxGap = d
-					hasGrowthOv = true
-				}
-			}
-			if s := strings.TrimSpace(draft.Growth.CheckpointLookback); s != "" {
-				if d, err := model.ParseDuration(s); err != nil || time.Duration(d) < anomaly.EvalInterval {
-					issues = append(issues, "growth.checkpoint_lookback 必须 >= 1m")
-				} else {
-					g.CheckpointLookback = d
-					ov.CheckpointLookback = d
-					hasGrowthOv = true
-				}
-			}
-			if draft.Growth.MinRiseRatio != nil {
-				if !(*draft.Growth.MinRiseRatio > 0) || math.IsInf(*draft.Growth.MinRiseRatio, 0) {
-					issues = append(issues, "growth.min_rise_ratio 必须大于 0")
-				} else {
-					g.MinRiseRatio = *draft.Growth.MinRiseRatio
-					ov.MinRiseRatio = *draft.Growth.MinRiseRatio
-					hasGrowthOv = true
-				}
-			}
-			if hasGrowthOv {
-				growthOverride = &ov
-			}
-		}
-		profile.Growth = &g
-	} else if draft.Growth != nil && category != anomaly.CategoryGrowth {
-		issues = append(issues, "只有 growth 类别可以配置 growth 参数")
-	}
-	return vol, growthOverride, issues
+	return resolved, issues
 }
 
 type anomalyCatalogSource struct {
@@ -676,104 +417,186 @@ func normalizeAnomalyRulePayload(raw json.RawMessage) (string, json.RawMessage, 
 	return r.Name, encoded, nil
 }
 
-func simulateAnomalyWindows(series []promSeries, resolved anomaly.Resolved, step time.Duration) []BacktestFiringWindow {
-	forDur := time.Duration(resolved.Profile.Detect.For)
-	floor := 0.0
-	if resolved.Profile.Detect.AbsoluteMin != nil {
-		floor = *resolved.Profile.Detect.AbsoluteMin
+func anomalyLookback(p anomaly.Profile) time.Duration {
+	lookback := time.Duration(p.Baseline.Window + p.Baseline.ExcludeRecent)
+	if p.Seasonal.Weekly {
+		lookback = max(lookback, 7*24*time.Hour+time.Duration(p.Seasonal.Window)/2)
 	}
-	ratio := resolved.Profile.Detect.Ratio
-	if ratio <= 0 {
-		ratio = 1.5
+	if g := p.Growth; g != nil {
+		lookback = max(lookback, time.Duration(g.Window+g.StartWindow), 24*time.Hour+time.Duration(g.DayWindow)/2)
 	}
-	quantile := resolved.Profile.Baseline.Quantile
-	if quantile <= 0 || quantile >= 1 {
-		quantile = 0.95
-	}
+	lookback += time.Duration(p.Detect.NewNormalAfter)
+	// Keep query_range aligned with the group if an offset has a fractional minute.
+	return (lookback + anomaly.EvalInterval - 1) / anomaly.EvalInterval * anomaly.EvalInterval
+}
 
-	var windows []BacktestFiringWindow
-	for _, ps := range series {
-		if len(ps.samples) < 3 {
-			continue
-		}
-		var breaching []promSample
-		if resolved.Rule.Category == anomaly.CategoryGrowth && resolved.Profile.Growth != nil {
-			breaching = detectGrowthBreaches(ps.samples, floor, ratio, resolved.Profile.Growth.MinRiseRatio, time.Duration(resolved.Profile.Growth.Window))
+// sampleWindow tracks a PromQL range selector (t-offset-width, t-offset].
+// Both indices only move forward. Maintain order statistics only for quantiles
+// and sums only for the mean/derivative, never rescan the prefix for a slope.
+type sampleWindow struct {
+	left, right       int
+	ordered           []float64
+	sumX, sumY, sumXY float64
+}
+
+func (w *sampleWindow) move(samples []promSample, end time.Time, width time.Duration) {
+	cutoff := end.Add(-width)
+	for w.left < w.right && !samples[w.left].ts.After(cutoff) {
+		w.update(samples[w.left], samples[0].ts, -1)
+		w.left++
+	}
+	// Skip data preceding the first requested window or a long gap.
+	for w.right < len(samples) && !samples[w.right].ts.After(cutoff) {
+		w.right++
+		w.left = w.right
+	}
+	for w.right < len(samples) && !samples[w.right].ts.After(end) {
+		w.update(samples[w.right], samples[0].ts, 1)
+		w.right++
+	}
+}
+
+func (w *sampleWindow) update(sample promSample, origin time.Time, sign float64) {
+	if w.ordered != nil {
+		i, _ := slices.BinarySearch(w.ordered, sample.val)
+		if sign > 0 {
+			w.ordered = slices.Insert(w.ordered, i, sample.val)
 		} else {
-			breaching = detectBaselineBreaches(ps.samples, quantile, ratio, floor)
+			w.ordered = slices.Delete(w.ordered, i, i+1)
 		}
-		if len(breaching) > 0 {
-			windows = append(windows, extractCustomFiringWindows([]promSeries{{labels: ps.labels, samples: breaching}}, forDur, step)...)
-		}
+		return
 	}
-	sort.Slice(windows, func(i, j int) bool { return windows[i].Start.After(windows[j].Start) })
-	if len(windows) > 50 {
-		windows = windows[:50]
-	}
-	return windows
+	x := sample.ts.Sub(origin).Seconds()
+	w.sumX += sign * x
+	w.sumY += sign * sample.val
+	w.sumXY += sign * x * sample.val
 }
 
-func detectBaselineBreaches(samples []promSample, q, ratio, floor float64) []promSample {
-	vals := make([]float64, len(samples))
-	for i, s := range samples {
-		vals[i] = s.val
-	}
-	sort.Float64s(vals)
-	idx := int(math.Floor(q * float64(len(vals)-1)))
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(vals) {
-		idx = len(vals) - 1
-	}
-	baseline := vals[idx]
-	if len(samples) >= 6 {
-		half := make([]float64, len(samples)/2)
-		for i := range half {
-			half[i] = samples[i].val
-		}
-		sort.Float64s(half)
-		hIdx := int(math.Floor(q * float64(len(half)-1)))
-		if half[hIdx] < baseline {
-			baseline = half[hIdx]
-		}
-	}
-	upper := baseline * ratio
-	var out []promSample
-	for _, s := range samples {
-		if s.val > upper && s.val > floor {
-			out = append(out, s)
-		}
-	}
-	return out
+func (w sampleWindow) count() int { return w.right - w.left }
+
+func (w sampleWindow) covered(width model.Duration, share float64) bool {
+	return float64(w.count())*anomaly.EvalInterval.Seconds()/time.Duration(width).Seconds() >= share
 }
 
-func detectGrowthBreaches(samples []promSample, floor, ratio, minRiseRatio float64, growthWin time.Duration) []promSample {
-	if len(samples) < 3 {
-		return nil
-	}
-	startVal := samples[0].val
-	if len(samples) >= 4 {
-		startVal = (samples[0].val + samples[1].val) / 2
-	}
-	var out []promSample
-	for i := 2; i < len(samples); i++ {
-		cur := samples[i]
-		refIdx := 0
-		cutoff := cur.ts.Add(-growthWin)
-		for refIdx < i-1 && samples[refIdx].ts.Before(cutoff) {
-			refIdx++
-		}
-		refVal := samples[refIdx].val
-		if refVal <= 0 {
-			refVal = startVal
-		}
-		rise := cur.val - refVal
-		if rise > floor && rise > refVal*minRiseRatio && cur.val > refVal*math.Min(ratio, 1+minRiseRatio) {
-			if cur.val > samples[i-1].val*0.98 {
-				out = append(out, cur)
+// Prometheus interpolates linearly between the two adjacent ranks.
+func (w sampleWindow) quantile(q float64) float64 {
+	rank := q * float64(len(w.ordered)-1)
+	lo := int(rank)
+	weight := rank - float64(lo)
+	return w.ordered[lo]*(1-weight) + w.ordered[min(lo+1, len(w.ordered)-1)]*weight
+}
+
+type anomalyDetector struct {
+	profile                                anomaly.Profile
+	samples                                []promSample
+	volume                                 *anomaly.Volume
+	guards                                 []promSample
+	daily, weekly, start, slope, yesterday sampleWindow
+	aboveSince, previous                   time.Time
+	recovery                               float64
+	warming                                bool
+}
+
+func newAnomalyDetector(r anomaly.Resolved, samples, guards []promSample, span evaluationRange) *anomalyDetector {
+	d := &anomalyDetector{profile: r.Profile, samples: samples, volume: r.Rule.Volume, guards: guards}
+	d.daily.ordered = []float64{}
+	d.weekly.ordered = []float64{}
+	if after := time.Duration(r.Profile.Detect.NewNormalAfter); after > 0 {
+		// The new-normal cutoff depends on earlier raw breaches, even outside the report.
+		for _, sample := range samples {
+			if !sample.ts.Before(span.start) {
+				break
+			}
+			if !sample.ts.Before(span.start.Add(-after)) {
+				d.baselineBreach(sample)
 			}
 		}
 	}
-	return out
+	return d
+}
+
+func (d *anomalyDetector) evaluate(sample promSample, first, firing bool) (match, known bool) {
+	d.warming = false
+	if d.profile.Growth != nil && firing {
+		// The recovery reference is frozen when the pending period began.
+		return sample.val > d.recovery, true
+	}
+	if d.profile.Growth != nil {
+		match = d.growthBreach(sample, first)
+	} else {
+		match = d.baselineBreach(sample)
+	}
+	if d.warming {
+		return false, false
+	}
+	if d.volume != nil {
+		for len(d.guards) > 0 && d.guards[0].ts.Before(sample.ts) {
+			d.guards = d.guards[1:]
+		}
+		if len(d.guards) == 0 || !d.guards[0].ts.Equal(sample.ts) {
+			return false, false
+		}
+		match = match && d.guards[0].val >= d.volume.Min
+	}
+	return match, true
+}
+
+func (d *anomalyDetector) moveDaily(at time.Time) {
+	b := d.profile.Baseline
+	d.daily.move(d.samples, at.Add(-time.Duration(b.ExcludeRecent)), time.Duration(b.Window))
+	d.warming = !d.daily.covered(b.Window, b.MinCoverage)
+}
+
+func (d *anomalyDetector) baselineBreach(s promSample) bool {
+	p := d.profile
+	d.moveDaily(s.ts)
+	if s.ts.Sub(d.previous) != anomaly.EvalInterval {
+		d.aboveSince = time.Time{}
+	}
+	d.previous = s.ts
+	if d.daily.count() == 0 {
+		d.aboveSince = time.Time{}
+		return false
+	}
+	base := d.daily.quantile(p.Baseline.Quantile)
+	if p.Seasonal.Weekly {
+		width := time.Duration(p.Seasonal.Window)
+		d.weekly.move(d.samples, s.ts.Add(-7*24*time.Hour+width/2), width)
+		if d.weekly.covered(p.Seasonal.Window, p.Baseline.MinCoverage) {
+			base = max(base, d.weekly.quantile(p.Baseline.Quantile))
+		}
+	}
+	if s.val <= base*p.Detect.Ratio {
+		d.aboveSince = time.Time{}
+		return false
+	}
+	if d.aboveSince.IsZero() {
+		d.aboveSince = s.ts
+	}
+	return s.val > *p.Detect.AbsoluteMin && (p.Detect.NewNormalAfter == 0 || s.ts.Sub(d.aboveSince) < time.Duration(p.Detect.NewNormalAfter))
+}
+
+func (d *anomalyDetector) growthBreach(s promSample, first bool) bool {
+	p := d.profile
+	g := p.Growth
+	d.moveDaily(s.ts)
+	d.start.move(d.samples, s.ts.Add(-time.Duration(g.Window)), time.Duration(g.StartWindow))
+	d.slope.move(d.samples, s.ts, time.Duration(g.Window))
+	d.yesterday.move(d.samples, s.ts.Add(-24*time.Hour+time.Duration(g.DayWindow)/2), time.Duration(g.DayWindow))
+	if d.warming || d.start.count() == 0 || d.slope.count() < 2 || !d.yesterday.covered(g.DayWindow, p.Baseline.MinCoverage) {
+		d.warming = true
+		return false
+	}
+	// For distinct timestamps the regression denominator is strictly positive.
+	upward := float64(d.slope.count())*d.slope.sumXY > d.slope.sumX*d.slope.sumY
+	start := d.start.sumY / float64(d.start.count())
+	rise := s.val - start
+	yesterday := d.yesterday.sumY / float64(d.yesterday.count())
+	if !upward || rise <= *p.Detect.AbsoluteMin || rise <= start*g.MinRiseRatio || s.val <= yesterday*p.Detect.Ratio {
+		return false
+	}
+	if first {
+		d.recovery = d.daily.quantile(p.Baseline.Quantile)
+	}
+	return true
 }

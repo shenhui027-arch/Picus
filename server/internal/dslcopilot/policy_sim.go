@@ -31,6 +31,7 @@ type SyntheticAlert struct {
 	Instance  string            `json:"instance,omitempty"`
 	Labels    map[string]string `json:"labels,omitempty"`
 	FiredAt   string            `json:"fired_at,omitempty"`
+	EndsAt    string            `json:"ends_at,omitempty"`
 }
 
 // SimulatePolicyRequest describes a dry-run simulation for policy, inhibit, silence, or interval.
@@ -43,6 +44,9 @@ type SimulatePolicyRequest struct {
 
 // PolicySimSample captures the before/after effect of a candidate rule on one replayed alert.
 type PolicySimSample struct {
+	FiredAt      time.Time         `json:"fired_at"`
+	EndsAt       *time.Time        `json:"ends_at,omitempty"`
+	Unknown      bool              `json:"unknown,omitempty"`
 	Alertname    string            `json:"alertname"`
 	Severity     string            `json:"severity"`
 	Service      string            `json:"service"`
@@ -66,6 +70,7 @@ type SimulatePolicyResponse struct {
 	NewlySilencedCount  int               `json:"newly_silenced_count"`
 	NewlyInhibitedCount int               `json:"newly_inhibited_count"`
 	P1AffectedCount     int               `json:"p1_affected_count"`
+	UnknownCount        int               `json:"unknown_count"`
 	RiskLevel           string            `json:"risk_level"` // "low" | "medium" | "high"
 	RiskWarnings        []string          `json:"risk_warnings"`
 	Samples             []PolicySimSample `json:"samples"`
@@ -96,7 +101,12 @@ type replayedAlert struct {
 	Service   string
 	Labels    map[string]string
 	FiredAt   time.Time
-	Synthetic bool
+	EndsAt    *time.Time
+	// A still-firing generation is known active through the database snapshot.
+	// A superseded/reconciled one only supplies an upper bound on its end.
+	activeThrough time.Time
+	inactiveBy    *time.Time
+	Synthetic     bool
 }
 
 type evalOutcome struct {
@@ -107,13 +117,14 @@ type evalOutcome struct {
 	inhibited   bool
 	dropped     bool
 	muted       bool
+	unknown     bool
 }
 
 type compiledCandidate struct {
 	afterPolicies          *alertpolicy.Policies
 	afterInhibits          []alertpolicy.InhibitRule
 	afterIntervals         *alertpolicy.Intervals
-	candidateSilence       amlabels.Matchers
+	candidateSilence       *replaySilence
 	candidateIntervalName  string
 	candidateInhibitTarget amlabels.Matchers
 	candidateInhibitName   string
@@ -140,23 +151,11 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 		return res, nil
 	}
 
-	realAlerts, err := s.loadRecentAlerts(ctx, lookback)
-	if err != nil {
-		return SimulatePolicyResponse{}, fmt.Errorf("load recent alerts: %w", err)
-	}
 	syntheticAlerts, synIssues := s.normalizeSyntheticAlerts(req.SyntheticAlerts)
 	if len(synIssues) > 0 {
 		res.Issues = append(res.Issues, synIssues...)
 		return res, nil
 	}
-
-	all := make([]replayedAlert, 0, len(realAlerts)+len(syntheticAlerts))
-	all = append(all, realAlerts...)
-	all = append(all, syntheticAlerts...)
-	res.RealAlertCount = len(realAlerts)
-	res.SyntheticCount = len(syntheticAlerts)
-	res.TotalReplayed = len(all)
-
 	basePolicies := currentPoliciesSnapshot()
 	baseInhibits := currentInhibitsSnapshot()
 	baseIntervals := currentIntervalsSnapshot()
@@ -169,10 +168,28 @@ func (s *Service) SimulatePolicy(ctx context.Context, req SimulatePolicyRequest)
 	res.Valid = true
 	res.RiskWarnings = append(res.RiskWarnings, cand.warnings...)
 
-	before := evaluateBatch(all, basePolicies, baseInhibits, baseIntervals, nil, "")
-	after := evaluateBatch(all, cand.afterPolicies, cand.afterInhibits, cand.afterIntervals, cand.candidateSilence, cand.candidateIntervalName)
+	beforeRules := indexInhibits(baseInhibits)
+	afterRules := beforeRules
+	indices := beforeRules
+	if kind == "inhibit" {
+		afterRules = indexInhibits(cand.afterInhibits)
+		indices = append(beforeRules, afterRules...)
+	}
+	realAlerts, err := s.loadReplayHistory(ctx, lookback, indices)
+	if err != nil {
+		return SimulatePolicyResponse{}, fmt.Errorf("load recent alerts: %w", err)
+	}
+	for _, a := range syntheticAlerts {
+		indices.add(a)
+	}
+	targets := append(realAlerts, syntheticAlerts...)
+	res.RealAlertCount = len(realAlerts)
+	res.SyntheticCount = len(syntheticAlerts)
+	res.TotalReplayed = len(targets)
+	before := evaluateBatch(targets, basePolicies, beforeRules, baseIntervals, nil, "")
+	after := evaluateBatch(targets, cand.afterPolicies, afterRules, cand.afterIntervals, cand.candidateSilence, cand.candidateIntervalName)
 
-	p1Suppressed, p1TargetRisk := tallyReplayDiff(&res, kind, all, before, after, cand.candidateInhibitTarget)
+	p1Suppressed, p1TargetRisk := tallyReplayDiff(&res, kind, targets, before, after, cand.candidateInhibitTarget)
 	assessPolicyRisk(&res, kind, p1Suppressed, p1TargetRisk, cand.candidateInhibitName)
 	return res, nil
 }
@@ -205,11 +222,13 @@ func tallyReplayDiff(
 	candidateInhibitTarget amlabels.Matchers,
 ) (p1Suppressed, p1TargetRisk int) {
 	changedSamples := make([]PolicySimSample, 0)
+	unknownSamples := make([]PolicySimSample, 0)
 	unchangedSamples := make([]PolicySimSample, 0)
 
 	for i, a := range all {
 		b, af := before[i], after[i]
-		changed := b.action != af.action || b.matchedRule != af.matchedRule || b.inhibitedBy != af.inhibitedBy
+		unknown := b.unknown || af.unknown
+		changed := !unknown && (b.action != af.action || b.matchedRule != af.matchedRule || b.inhibitedBy != af.inhibitedBy)
 		p1 := isP1OrCritical(a.Severity, a.Labels)
 
 		if changed {
@@ -234,6 +253,9 @@ func tallyReplayDiff(
 		}
 
 		sample := PolicySimSample{
+			FiredAt:      a.FiredAt,
+			EndsAt:       a.EndsAt,
+			Unknown:      unknown,
 			Alertname:    a.Alertname,
 			Severity:     a.Severity,
 			Service:      a.Service,
@@ -246,27 +268,25 @@ func tallyReplayDiff(
 		}
 		if changed {
 			changedSamples = append(changedSamples, sample)
+		} else if unknown {
+			res.UnknownCount++
+			unknownSamples = append(unknownSamples, sample)
 		} else {
 			unchangedSamples = append(unchangedSamples, sample)
 		}
 	}
 
-	for _, sample := range changedSamples {
-		if len(res.Samples) >= maxSampleOutput {
-			break
-		}
-		res.Samples = append(res.Samples, sample)
-	}
-	for _, sample := range unchangedSamples {
-		if len(res.Samples) >= maxSampleOutput {
-			break
-		}
-		res.Samples = append(res.Samples, sample)
+	for _, samples := range [][]PolicySimSample{changedSamples, unknownSamples, unchangedSamples} {
+		res.Samples = append(res.Samples, samples[:min(len(samples), maxSampleOutput-len(res.Samples))]...)
 	}
 	return p1Suppressed, p1TargetRisk
 }
 
 func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1TargetRisk int, candidateInhibitName string) {
+	if res.UnknownCount > 0 {
+		res.RiskLevel = "medium"
+		res.RiskWarnings = append(res.RiskWarnings, fmt.Sprintf("有 %d 条告警的抑制源或活动时间覆盖不完整，影响未知，未计入变更统计", res.UnknownCount))
+	}
 	if p1Suppressed > 0 {
 		res.RiskLevel = "high"
 		res.RiskWarnings = append(res.RiskWarnings,
@@ -279,10 +299,11 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 	}
 
 	totalChanged := res.ReroutedCount + res.NewlySilencedCount + res.NewlyInhibitedCount
-	if res.TotalReplayed >= 5 && res.NewlySilencedCount*2 > res.TotalReplayed {
+	known := res.TotalReplayed - res.UnknownCount
+	if known >= 5 && res.NewlySilencedCount*2 > known {
 		res.RiskLevel = "high"
 		res.RiskWarnings = append(res.RiskWarnings,
-			fmt.Sprintf("高危：超过一半的历史告警（%d/%d）将被新增静默或屏蔽，请收窄匹配条件", res.NewlySilencedCount, res.TotalReplayed))
+			fmt.Sprintf("高危：超过一半的可判定告警（%d/%d）将被新增静默或屏蔽，请收窄匹配条件", res.NewlySilencedCount, known))
 	}
 
 	if res.RiskLevel != "high" {
@@ -291,10 +312,10 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 			res.RiskLevel = "medium"
 			res.RiskWarnings = append(res.RiskWarnings,
 				fmt.Sprintf("注意：%d 条 P1/critical 告警的通知路由将发生变化，请核对目标通知通道", res.P1AffectedCount))
-		case res.TotalReplayed > 0 && totalChanged*5 > res.TotalReplayed:
+		case known > 0 && totalChanged*5 > known:
 			res.RiskLevel = "medium"
 			res.RiskWarnings = append(res.RiskWarnings,
-				fmt.Sprintf("注意：有 %d/%d 条回放告警受影响，建议核对受影响样例", totalChanged, res.TotalReplayed))
+				fmt.Sprintf("注意：有 %d/%d 条可判定告警受影响，建议核对受影响样例", totalChanged, known))
 		case res.NewlySilencedCount >= 5 || res.NewlyInhibitedCount >= 5:
 			res.RiskLevel = "medium"
 			res.RiskWarnings = append(res.RiskWarnings,
@@ -304,8 +325,19 @@ func assessPolicyRisk(res *SimulatePolicyResponse, kind string, p1Suppressed, p1
 }
 
 func (s *Service) loadRecentAlerts(ctx context.Context, lookbackDays int) ([]replayedAlert, error) {
+	return s.loadReplayHistory(ctx, lookbackDays, nil)
+}
+
+func (s *Service) loadReplayHistory(ctx context.Context, lookbackDays int, indices inhibitIndex) ([]replayedAlert, error) {
 	if s.alertLoader != nil {
-		return s.alertLoader(ctx, lookbackDays)
+		recent, err := s.alertLoader(ctx, lookbackDays)
+		recent = slices.Clone(recent)
+		slices.SortStableFunc(recent, func(a, b replayedAlert) int { return a.FiredAt.Compare(b.FiredAt) })
+		for _, a := range recent {
+			indices.add(a)
+		}
+		slices.Reverse(recent)
+		return recent[:min(len(recent), maxReplayedReal)], err
 	}
 	if s.deps.Pool == nil {
 		return nil, nil
@@ -313,36 +345,65 @@ func (s *Service) loadRecentAlerts(ctx context.Context, lookbackDays int) ([]rep
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	rows, err := s.deps.Pool.Query(queryCtx, `
-		SELECT COALESCE(NULLIF(a.labels->>'alertname', ''), NULLIF(i.rule, ''), i.title),
-		       i.severity,
-		       COALESCE(NULLIF(a.labels->>'service', ''), i.service),
-		       COALESCE(a.labels, i.labels),
-		       COALESCE(a.starts_at, i.started_at)
+		WITH history AS (
+		SELECT i.id, a.fingerprint,
+		       CASE WHEN a.incident_id IS NULL THEN i.severity ELSE COALESCE(a.labels->>'severity','') END AS severity,
+		       COALESCE(NULLIF(a.labels->>'alertname', ''), NULLIF(i.rule, ''), i.title) AS alertname,
+		       COALESCE(NULLIF(a.labels->>'service', ''), i.service) AS service,
+		       COALESCE(a.labels, i.labels) AS labels,
+		       COALESCE(g.starts_at, a.starts_at, i.started_at) AS fired_at,
+		       CASE WHEN a.incident_id IS NULL THEN i.resolved_at
+		            WHEN g.ends_at IS DISTINCT FROM g.reconciled_at AND g.ends_at IS DISTINCT FROM g.resolved_received_at
+		            THEN g.ends_at END AS ends_at,
+		       COALESCE(g.superseded_at, g.reconciled_at,
+		                CASE WHEN g.ends_at = g.resolved_received_at THEN g.ends_at
+		                     WHEN g.starts_at IS NULL THEN a.reconciled_at END) AS inactive_by,
+		       CASE WHEN (a.status = 'firing' AND COALESCE(g.starts_at, a.starts_at) = a.starts_at)
+		                  OR (a.incident_id IS NULL AND i.status IN ('firing', 'acknowledged'))
+		            THEN now() END AS active_through,
+		       now() - make_interval(days => $1) AS cutoff
 		  FROM incidents i
 		  LEFT JOIN incident_alerts a ON a.incident_id = i.id
-		 WHERE COALESCE(a.starts_at, i.started_at) >= now() - make_interval(days => $1)
-		 ORDER BY COALESCE(a.starts_at, i.started_at) DESC, i.id DESC
-		 LIMIT $2`, lookbackDays, maxReplayedReal)
+		  LEFT JOIN incident_alert_generations g ON g.incident_id = a.incident_id AND g.fingerprint = a.fingerprint
+		), ranked AS (
+		    SELECT *, row_number() OVER (ORDER BY fired_at DESC, id DESC, fingerprint) AS rn
+		      FROM history
+		     WHERE fired_at <= now() AND (fired_at >= cutoff OR ($3 AND COALESCE(ends_at, inactive_by, active_through) > cutoff))
+		)
+		SELECT alertname, severity, service, labels, fired_at, ends_at, inactive_by, active_through,
+		       fired_at >= cutoff AND rn <= $2 AS is_target
+		  FROM ranked WHERE $3 OR rn <= $2 ORDER BY rn DESC`, lookbackDays, maxReplayedReal, len(indices) > 0)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := make([]replayedAlert, 0)
+	var recent []replayedAlert
 	for rows.Next() {
 		var (
-			alertname string
-			severity  string
-			service   string
-			labels    map[string]string
-			firedAt   time.Time
+			alertname                         string
+			severity                          string
+			service                           string
+			labels                            map[string]string
+			firedAt                           time.Time
+			endsAt, inactiveBy, activeThrough *time.Time
+			isTarget                          bool
 		)
-		if err := rows.Scan(&alertname, &severity, &service, &labels, &firedAt); err != nil {
+		if err := rows.Scan(&alertname, &severity, &service, &labels, &firedAt, &endsAt, &inactiveBy, &activeThrough, &isTarget); err != nil {
 			return nil, err
 		}
-		out = append(out, normalizeAlert(alertname, severity, service, "", labels, firedAt, false))
+		alert := normalizeAlert(alertname, severity, service, "", labels, firedAt, false)
+		alert.EndsAt, alert.inactiveBy = endsAt, inactiveBy
+		if activeThrough != nil {
+			alert.activeThrough = *activeThrough
+		}
+		indices.add(alert)
+		if isTarget {
+			recent = append(recent, alert)
+		}
 	}
-	return out, rows.Err()
+	slices.Reverse(recent)
+	return recent, rows.Err()
 }
 
 func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedAlert, []string) {
@@ -359,7 +420,16 @@ func (s *Service) normalizeSyntheticAlerts(inputs []SyntheticAlert) ([]replayedA
 			}
 			firedAt = parsed
 		}
-		out = append(out, normalizeAlert(in.Alertname, in.Severity, in.Service, in.Instance, in.Labels, firedAt, true))
+		alert := normalizeAlert(in.Alertname, in.Severity, in.Service, in.Instance, in.Labels, firedAt, true)
+		if end := strings.TrimSpace(in.EndsAt); end != "" {
+			parsed, err := time.Parse(time.RFC3339, end)
+			if err != nil || !parsed.After(firedAt) {
+				issues = append(issues, fmt.Sprintf("synthetic_alerts[%d].ends_at 必须为晚于 fired_at 的 RFC3339 时间", i))
+				continue
+			}
+			alert.EndsAt = &parsed
+		}
+		out = append(out, alert)
 	}
 	return out, issues
 }

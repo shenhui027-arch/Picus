@@ -6,6 +6,31 @@
 
 ## [0.1.5]
 
+### v0.1.5 历史下载核对
+
+同一版 v0.1.5 曾提供过两组不同文件。安装前请用完整 SHA-256 辨别手头的文件。先核对安装包，再核对同一列的校验文件。不要混用两组的包或校验文件。
+
+- 首批构建来自 `7f2ef16cc4122492e5cab4b278051100780e3e46`。
+- 后续构建的目标提交为 `8eda6bc7dd7b506f9c38125c3b2f82c9b7b32be3`，附件摘要核对日期为 2026-12-26。
+
+<details>
+<summary>两批附件的 SHA-256 对照</summary>
+
+| 文件 | 首批构建 | 后续构建 |
+|---|---|---|
+| `picus-0.1.5-linux-amd64.tar.gz` | `1e473faf12f4546ad73de98d34ca35d72d661725440459066ab61ace64f6b49c` | `05cab76dc4ece793bca60e76fcad2567b8c54895d8b89258aba7a82c5aac3786` |
+| `picus-0.1.5-linux-amd64.tar.gz.sha256` | `049f501909cc20b9d2b51b54da5786389bad4c63b14996841b30cbb35a206a7c` | `bac06e07c3dfad942c18c120ffff8639672ad7c661e1fb8b5a616789cf8560c4` |
+| `picus-0.1.5-native-linux-amd64.tar.gz` | `adf013feea71fa08759fdda97225d418ea2b728ad764fb18d3ffab581033cac5` | `db659d206c30411cd25ea22480fbef92fe94e022db45fa7bb8dd8cacae2e8bc5` |
+| `picus-0.1.5-native-linux-amd64.tar.gz.sha256` | `53651429ccb21d411d35f4d2887e9423adad06a3c05cef943f2de68771265d4b` | `2c4488deb2d3a2b59fd074a5690fa407c8820118557a0c1ce2f4deeb876c442d` |
+| `picus-0.1.5-NOTICES.zip` | `1f025bcffe255a6605d6097d7da06d8cb08e5d262c992aa4e564b9c886330051` | `8b5a256e05e902e27ab3276720926be52f64257f260f0ab8807c5272bc412931` |
+| `picus-0.1.5-NOTICES.zip.sha256` | `197e4dbc4e33e390c7da2efc57735bc9a2e71416b37f94abf36f5014158b9e3a` | `6e8d17ceaf9dddca9d141e7c7878ae0f7b9720cdf032111ac993e43683ba099e` |
+| `picus-edge-0.1.5-oci.tar` | `b08f42252fe1c0aa935e3caf7c9bd930632301b0de154bbcb0c5de1e8a2ab61e` | `b3ddc78760a3af7429a6d46e02232e78818ad6735b803e5d6760f9e40aaaf324` |
+| `picus-edge-0.1.5-oci.tar.sha256` | `b33e2b3328ae76d56cd57ed110f2c5a044854ea8260e9412f43c560ed31c818b` | `7047c466684719fdd6d6308896ea2c7e30720cdfe1057cc06c000ed04ee4257a` |
+
+</details>
+
+在 Linux 上用 `sha256sum <文件名>`，在 PowerShell 中用 `Get-FileHash -Algorithm SHA256 <文件名>`。已经部署的站点还可核对安装目录中保留的 `BUILD_COMMIT`。两组均应按原构建分别留存回滚包与升级前快照，升级时使用新版本号和独立目录，遵循[部署文档](docs/部署.md)的升级与回滚步骤。如果两列都无法匹配，先确认来源，暂停覆盖安装。
+
 [下载平台、原生包和 Edge](https://github.com/shenhui027-arch/Picus/releases/tag/v0.1.5)。第三方数据库和观测栈镜像由部署方自行打包，见[离线安装](docs/部署.md#4-离线安装)。
 
 ### 助手与智能交互界面（Intelligent UI）
