@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink, FileText } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
@@ -228,11 +228,16 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
         <EvidenceReader key={view} text={logText || result}
           title={t(logText ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
       ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}
-      <LogRecordDrawer
-        recordRef={inspectingRecord}
-        onClose={() => setInspectingRecord(null)}
-        onSelectRecord={setInspectingRecord}
-      />
+      {recordRefs.length > 0 && (
+        // Loading the telemetry locale must not suspend the parent dialog and detach its focus scope.
+        <Suspense fallback={null}>
+          <LogRecordDrawer
+            recordRef={inspectingRecord}
+            onClose={() => setInspectingRecord(null)}
+            onSelectRecord={setInspectingRecord}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
