@@ -28,6 +28,44 @@ func hasFrozenFigures(panels []uiPanel) bool {
 	return false
 }
 
+func reportFigureLimit() pages.Issue {
+	return pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "报告区块超出上限，请选择包含较少图表的回复"}
+}
+
+// Bind only one-to-one native figures. Ambiguous panels are still appended
+// in display order without guessing a slot or copying any external values.
+func bindStudioFigures(t pages.PageTemplate, bindings map[string]pages.TemplateBinding, figures []pages.Block) {
+	uses := map[string]int{}
+	slots := map[string][]string{}
+	refs := map[string][]string{}
+	for _, b := range t.Blocks {
+		switch b.Type {
+		case "visual_canvas", "compare_card", "what_if":
+			if len(b.Slots) != 1 {
+				continue
+			}
+			key := b.Slots[0]
+			uses[key]++
+			if _, bound := bindings[key]; bound {
+				continue
+			}
+			if slices.ContainsFunc(t.Slots, func(s pages.TemplateSlot) bool {
+				return s.Key == key && slices.Contains(s.Sources, pages.SlotSource{Kind: showUITool, Pick: "frozen"})
+			}) {
+				slots[b.Type] = append(slots[b.Type], key)
+			}
+		}
+	}
+	for _, b := range figures {
+		refs[b.Type] = append(refs[b.Type], b.Ref)
+	}
+	for kind, keys := range slots {
+		if len(keys) == 1 && uses[keys[0]] == 1 && len(refs[kind]) == 1 {
+			bindings[keys[0]] = pages.TemplateBinding{Ref: refs[kind][0], Pick: "frozen"}
+		}
+	}
+}
+
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
 	return p.appendFiguresWithOptions(doc, sources, "zh-CN", nil)
 }
@@ -57,10 +95,11 @@ func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[stri
 					return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史图表缺少有效查询快照，请重新生成回复后再转换"}
 				}
 			}
-			if len(doc.Blocks) >= 12 {
-				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "报告区块超出上限，请选择包含较少图表的回复"}
+			if len(doc.Blocks) >= pages.MaxPageBlocks {
+				issue := reportFigureLimit()
+				return &issue
 			}
-			key := fmt.Sprintf("ui-%d-%d", panel.step.ID, i)
+			key := pages.UniqueBlockKey(doc.Blocks, fmt.Sprintf("ui-%d-%d", panel.step.ID, i))
 			ref := "display:" + key
 			title, _ := c["title"].(string)
 			if title == "" {

@@ -420,8 +420,19 @@ func inferPageBindings(template pages.PageTemplate, refs []historyPageRef, allow
 				if (compatible.Kind != "*" && ref.Tool != compatible.Kind) || (compatible.Pick != "" && !slices.Contains(ref.Picks, compatible.Pick)) {
 					continue
 				}
-				if previous, exists := bindings[slot.Key]; exists && (previous.Ref != ref.Ref || previous.Pick != compatible.Pick) {
-					ambiguous[slot.Key] = true
+				if previous, exists := bindings[slot.Key]; exists {
+					if previous.Ref != ref.Ref {
+						ambiguous[slot.Key] = true
+					} else if previous.Pick != compatible.Pick {
+						if !pages.IsCustomTemplate(template.Key) {
+							ambiguous[slot.Key] = true
+						} else {
+							// Studio can offer multiple views of one result. Let the
+							// publisher choose from the actual data, not this tool list.
+							bindings[slot.Key] = pages.TemplateBinding{Ref: ref.Ref}
+						}
+					}
+					continue
 				}
 				bindings[slot.Key] = pages.TemplateBinding{Ref: ref.Ref, Pick: compatible.Pick}
 				uses[ref.Ref]++

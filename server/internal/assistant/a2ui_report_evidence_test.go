@@ -154,3 +154,49 @@ func TestReportIgnoresModelEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestReportPublicationBudget(t *testing.T) {
+	panel := uiPanel{step: agent.Step{ID: 7}, args: uiRecord{Components: []map[string]any{
+		{"id": "root", "component": "Sparkline", "values": []any{0.0, 3.0}},
+	}}}
+	panel.prepareReport()
+	if len(panel.args.Components) != 1 {
+		t.Fatal("missing fixture figure")
+	}
+	p := pageRefs{user: auth.User{Role: "viewer"}, panels: []uiPanel{panel}}
+	doc := pages.Document{Blocks: make([]pages.Block, 14)}
+	doc.Blocks[0].Key = "ui-7-0"
+	sources := map[string]pages.Source{}
+	if issue := p.appendFigures(&doc, sources); issue != nil || len(doc.Blocks) != 15 || doc.Blocks[14].Key == doc.Blocks[0].Key {
+		t.Fatalf("could not keep the last figure with its own key: %v", issue)
+	}
+	if issue := p.appendFigures(&doc, sources); issue == nil || len(doc.Blocks) != 15 || len(sources) != 1 {
+		t.Fatal("overflow must not discard a selected figure or add a dangling source")
+	}
+	doc.Blocks = doc.Blocks[:13]
+	doc.Blocks[0] = pages.Block{Type: "text", Key: "excerpt-1"}
+	sources = map[string]pages.Source{}
+	p.appendExcerpts(&doc, sources, []Message{{ID: 1, Content: "one"}, {ID: 2, Content: "two"}})
+	if len(doc.Blocks) != 14 || doc.Blocks[13].Body != "one" || doc.Blocks[13].Key == "excerpt-1" || len(sources) != 1 {
+		t.Fatal("excerpts must respect template text blocks, keys and source count")
+	}
+}
+
+func TestInferPageBindingsDefersSameRefChoicesForStudio(t *testing.T) {
+	template := pages.PageTemplate{Key: "custom:9", Slots: []pages.TemplateSlot{{Key: "logs", Sources: []pages.SlotSource{
+		{Kind: "log_stats", Pick: "services"}, {Kind: "log_stats", Pick: "categories"},
+	}}}}
+	first := historyPageRef{Ref: "E1", Tool: "log_stats", Picks: []string{"services", "categories"}}
+	second := first
+	second.Ref = "E2"
+	if got := inferPageBindings(template, []historyPageRef{first}, true)["logs"]; got != (pages.TemplateBinding{Ref: "E1"}) {
+		t.Fatalf("same result must reach the publisher for selection: %+v", got)
+	}
+	if got := inferPageBindings(template, []historyPageRef{first, second}, true); len(got) != 0 {
+		t.Fatalf("ambiguous sources: %+v", got)
+	}
+	template.Key = "personal:9"
+	if got := inferPageBindings(template, []historyPageRef{first}, true); len(got) != 0 {
+		t.Fatalf("legacy locked mapping should not be guessed: %+v", got)
+	}
+}

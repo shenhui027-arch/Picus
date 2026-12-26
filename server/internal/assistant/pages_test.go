@@ -604,10 +604,11 @@ func TestConvertPageCustomTemplateWhatIfOverridesAndBlankStudio(t *testing.T) {
 		LayoutPreset: "standard",
 		Slots: []pages.TemplateSlot{
 			{Key: "top_pods", Label: "Top Pods", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "vector.topk"}}},
+			{Key: "scenario", Label: "Scenario", Sources: []pages.SlotSource{{Kind: "show_ui", Pick: "frozen"}}},
 		},
 		Blocks: []pages.TemplateBlock{
 			{Key: "pod_rank", Type: "ranking", Title: "Pod 排行", Width: "full", Slots: []string{"top_pods"}},
-			{Key: "sim", Type: "what_if", Title: "扩容推演", Width: "full"},
+			{Key: "sim", Type: "what_if", Title: "扩容推演", Width: "half", Slots: []string{"scenario"}},
 		},
 		Cover: []string{"pod_rank"},
 	})
@@ -709,6 +710,9 @@ func TestConvertPageCustomTemplateWhatIfOverridesAndBlankStudio(t *testing.T) {
 		case "visual_canvas":
 			foundCanvas = true
 		case "what_if":
+			if foundWhatIf || b.Key != "sim" || b.Width != "half" {
+				t.Fatalf("expected one frozen scenario in its Studio slot, got %q, width %q", b.Key, b.Width)
+			}
 			foundWhatIf = true
 			data, _ := b.Data.(map[string]any)
 			if data["assumption_source"] != whatIfAssumptionAdjusted {

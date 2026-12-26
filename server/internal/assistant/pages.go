@@ -142,6 +142,20 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
+	// Only figures read from the selected, authorized turn can fill a Studio
+	// slot. Client-supplied references have already gone through lookup above.
+	var figures pages.Document
+	if len(p.panels) > 0 {
+		if issue := p.appendFiguresWithOptions(&figures, sources, language, whatIfOverrides); issue != nil {
+			return out, []pages.Issue{*issue}, nil
+		}
+		if pages.IsCustomTemplate(template.Key) {
+			if d.Bindings == nil {
+				d.Bindings = make(map[string]pages.TemplateBinding)
+			}
+			bindStudioFigures(template, d.Bindings, figures.Blocks)
+		}
+	}
 	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandTemplateDraft(template, d, sources, runID == nil)
 	if len(issues) > 0 {
 		return out, issues, nil
@@ -152,24 +166,17 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if templateKey != template.Key {
 		template, _ = pages.Template(templateKey)
 	}
-	if len(p.panels) > 0 {
-		if issue := p.appendFiguresWithOptions(&doc, sources, language, whatIfOverrides); issue != nil {
-			return out, []pages.Issue{*issue}, nil
+	for _, figure := range figures.Blocks {
+		if slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool { return b.Ref == figure.Ref }) {
+			continue // already placed by the template
 		}
+		if len(doc.Blocks) >= pages.MaxPageBlocks {
+			return out, []pages.Issue{reportFigureLimit()}, nil
+		}
+		figure.Key = pages.UniqueBlockKey(doc.Blocks, figure.Key)
+		doc.Blocks = append(doc.Blocks, figure)
 	}
-	for _, msg := range excerpts {
-		if len(doc.Blocks) >= 12 {
-			break
-		}
-		body := literalPageText(msg.Content, 200)
-		if body == "" {
-			continue
-		}
-		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
-		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
-			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
-		doc.Blocks = append(doc.Blocks, pages.Block{Key: fmt.Sprintf("excerpt-%d", msg.ID), Type: "text", Body: body, Refs: []string{ref}})
-	}
+	p.appendExcerpts(&doc, sources, excerpts)
 	if len(doc.Blocks) == 0 {
 		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
 	}
@@ -193,6 +200,32 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	})
 	out.Dropped = dropped
 	return publicationError(out, err)
+}
+
+// Excerpts are optional. They must share the document's text budget with
+// template content and must never displace a user-selected figure.
+func (p pageRefs) appendExcerpts(doc *pages.Document, sources map[string]pages.Source, excerpts []Message) {
+	remaining := pages.MaxPageTextBlocks
+	for _, b := range doc.Blocks {
+		if b.Type == "text" {
+			remaining--
+		}
+	}
+	for _, msg := range excerpts {
+		if remaining <= 0 || len(doc.Blocks) >= pages.MaxPageBlocks {
+			break
+		}
+		body := literalPageText(msg.Content, 200)
+		if body == "" {
+			continue
+		}
+		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
+		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
+			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
+		remaining--
+		key := pages.UniqueBlockKey(doc.Blocks, fmt.Sprintf("excerpt-%d", msg.ID))
+		doc.Blocks = append(doc.Blocks, pages.Block{Key: key, Type: "text", Body: body, Refs: []string{ref}})
+	}
 }
 
 func pagePublicationKey(turn, template string, bindings map[string]pages.TemplateBinding, refs []string) string {
