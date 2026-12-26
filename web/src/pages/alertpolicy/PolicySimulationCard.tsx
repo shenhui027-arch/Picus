@@ -6,6 +6,7 @@ import { Badge, Table, TBody, Td, Th, THead, ToggleChips, Tr, type Tone } from '
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
 import { cx } from '../../ui/cx';
+import type { Matcher as SilenceMatcher } from '../silences/api';
 import {
   rootPolicy,
   type InhibitEntry,
@@ -117,33 +118,31 @@ export function normalizeIntervalCandidate(raw: Record<string, unknown>, fallbac
 }
 
 export interface SilenceDraftPayload {
-  matchers: { name: string; value: string; is_equal: boolean; is_regex: boolean }[];
+  matchers: SilenceMatcher[];
   duration?: string;
+  starts_at?: string;
   ends_at?: string;
   comment?: string;
 }
 
-/** Normalizes a candidate JSON object into SilenceDialog's editable draft payload. */
+/** ParseMatchers already rejected conflicting aliases and regexes in the successful replay. */
 export function normalizeSilenceCandidate(raw: Record<string, unknown>): SilenceDraftPayload {
   const rawMatchers = Array.isArray(raw.matchers) ? (raw.matchers as SilenceMatcherSpec[]) : [];
   const matchers: SilenceDraftPayload['matchers'] = [];
   for (const m of rawMatchers) {
     if (!m || typeof m !== 'object') continue;
-    const name = (typeof m.name === 'string' ? m.name : typeof m.label === 'string' ? m.label : '').trim();
+    const name = m.name?.trim() || m.label?.trim();
     const value = typeof m.value === 'string' ? m.value : '';
     if (!name) continue;
     const op = typeof m.op === 'string' ? m.op.trim() : '';
-    let is_equal = m.is_equal !== false;
-    let is_regex = m.is_regex === true;
-    if (op === '=') { is_equal = true; is_regex = false; }
-    else if (op === '!=') { is_equal = false; is_regex = false; }
-    else if (op === '=~') { is_equal = true; is_regex = true; }
-    else if (op === '!~') { is_equal = false; is_regex = true; }
+    const is_equal = m.is_equal ?? m.isEqual ?? (op !== '!=' && op !== '!~');
+    const is_regex = m.is_regex === true || m.isRegex === true || op === '=~' || op === '!~';
     matchers.push({ name, value, is_equal, is_regex });
   }
   return {
     matchers,
     ...(typeof raw.duration === 'string' && raw.duration.trim() ? { duration: raw.duration.trim() } : {}),
+    ...(typeof raw.starts_at === 'string' && raw.starts_at.trim() ? { starts_at: raw.starts_at.trim() } : {}),
     ...(typeof raw.ends_at === 'string' && raw.ends_at.trim() ? { ends_at: raw.ends_at.trim() } : {}),
     ...(typeof raw.comment === 'string' && raw.comment.trim() ? { comment: raw.comment.trim() } : {}),
   };

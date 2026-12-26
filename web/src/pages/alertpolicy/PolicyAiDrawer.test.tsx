@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstance } from 'i18next';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,10 +20,21 @@ import {
 } from './PolicySimulationCard';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
+const createSilence = vi.fn();
+let submitSilence: () => void;
+vi.mock('../silences/api', async importOriginal => ({
+  ...await importOriginal<typeof import('../silences/api')>(),
+  useCreateSilence: () => ({ mutate: createSilence }),
+  useSilencePreview: () => ({ status: 'success', fetchStatus: 'idle', data: { total: 0, alerts: [] } }),
+}));
 vi.mock('../../ui', async importOriginal => {
   const ui = await importOriginal<typeof import('../../ui')>();
   return {
     ...ui,
+    Button: (props: ComponentProps<typeof ui.Button>) => {
+      if (props.variant === 'primary') submitSilence = props.onClick as () => void;
+      return <ui.Button {...props} />;
+    },
     Drawer: ({ open, title, meta, footer, children }: {
       open: boolean;
       title: ReactNode;
@@ -289,6 +300,58 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     expect(dialogHtml).toContain('critical');
   });
 
+  it('submits the replayed silence window even when one bound is derived from a duration', async () => {
+    const starts_at = '2099-12-20T10:15:38.123456+08:00';
+    const ends_at = '2099-12-20T12:15:38.123456+08:00';
+    for (const timing of [{ starts_at, ends_at }, { starts_at, duration: '2h' }, { ends_at, duration: '2h' }, { starts_at, ends_at, duration: '2h' }, { ends_at }]) {
+      const draft = normalizeSilenceCandidate({ ...timing, comment: 'maintenance', matchers: [{ name: 'env', value: 'test' }] });
+      createSilence.mockClear();
+      await renderMarkup(<SilenceDialog open onOpenChange={vi.fn()} draft={draft} />, 'en');
+      expect(createSilence).not.toHaveBeenCalled();
+      submitSilence();
+      expect(createSilence).toHaveBeenCalledOnce();
+      const body = createSilence.mock.calls[0][0];
+      expect(body.starts_at).toBe(timing.starts_at ?? (timing.duration ? '2099-12-20T02:15:38.123456Z' : undefined));
+      expect(body.ends_at).toBe(timing.ends_at ?? '2099-12-20T04:15:38.123456Z');
+    }
+    const expired = normalizeSilenceCandidate({ ends_at: '2020-01-01T12:00:00Z', duration: '2h', comment: 'expired', matchers: [{ name: 'env', value: 'test' }] });
+    createSilence.mockClear();
+    await renderMarkup(<SilenceDialog open onOpenChange={vi.fn()} draft={expired} />, 'en');
+    submitSilence();
+    expect(createSilence).not.toHaveBeenCalled();
+  });
+
+  it('keeps exact label values and negative Alertmanager matchers in the create request', async () => {
+    const draft = normalizeSilenceCandidate({
+      comment: 'maintenance', duration: '1h30m',
+      matchers: [
+        { name: 'env', value: 'test' },
+        { name: 'severity', value: ' critical ', isEqual: false, isRegex: false },
+        { name: ' ', label: 'node', value: 'web-01', is_equal: false },
+        { label: 'zone', op: '!=', value: 'west' },
+      ],
+    });
+    createSilence.mockClear();
+    await renderMarkup(<SilenceDialog open onOpenChange={vi.fn()} draft={draft} />, 'en');
+    const submittedAt = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(submittedAt);
+    try {
+      submitSilence();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(createSilence).toHaveBeenCalledOnce();
+    const body = createSilence.mock.calls[0][0];
+    expect(body.starts_at).toBeUndefined();
+    expect(Date.parse(body.ends_at)).toBe(submittedAt + 90 * 60_000);
+    expect(body.matchers).toEqual([
+      { name: 'env', value: 'test', is_equal: true, is_regex: false },
+      { name: 'severity', value: ' critical ', is_equal: false, is_regex: false },
+      { name: 'node', value: 'web-01', is_equal: false, is_regex: false },
+      { name: 'zone', value: 'west', is_equal: false, is_regex: false },
+    ]);
+  });
+
   it('keeps resultKind consistent on re-simulate and blocks onApply when resultKind mismatches target form kind', async () => {
     expect(resolveSimulateKind('auto', 'silence')).toBe('silence');
     expect(resolveSimulateKind('policy', 'silence')).toBe('silence');
@@ -339,6 +402,7 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
     ).toBe(true);
 
     const replay = { kind: 'silence', resultKind: 'silence', candidate: silenceCandidate, canApply: true, lookbackDays: 14 } as const;
+    expect(isPolicyCandidateApplicable({ ...replay, simulation: null })).toBe(false);
     expect(isPolicyCandidateApplicable({ ...replay, candidate: null, simulation: validSim })).toBe(false);
     expect(isPolicyCandidateApplicable({ ...replay, simulation: validSim })).toBe(false);
     expect(isPolicyCandidateApplicable({ ...replay, simulation: { ...validSim, lookback_days: 14 } })).toBe(true);

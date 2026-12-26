@@ -92,6 +92,8 @@ export function isPolicyCandidateApplicable({
 }): boolean {
   if (!candidate || !canApply) return false;
   if (kind !== 'auto' && resultKind !== kind) return false;
+  // Only the server can validate all silence matcher aliases and time bounds together.
+  if (resultKind === 'silence' && !simulation) return false;
   return !simulation || (simulation.valid && (lookbackDays === undefined || simulation.lookback_days === lookbackDays));
 }
 
