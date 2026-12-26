@@ -6,9 +6,12 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { Button, Drawer, TooltipProvider } from '../../ui';
+import { compatibleSlotPicks } from '../workflows/model';
 import { TemplateLibrary } from './TemplateLibrary';
+import { customTemplateToPageTemplate } from './templatePreview';
 import { TemplateStudioDrawer } from './TemplateStudioDrawer';
 import {
+  appendStudioBlock,
   appendStudioSection,
   buildLayoutSpecFromDraft,
   createBlankStudioDraft,
@@ -17,7 +20,10 @@ import {
   draftFromCustomTemplate,
   draftToPreviewTemplate,
   generateUniqueBlockKey,
+  MAX_STUDIO_SLOTS,
+  removeStudioBlock,
   STUDIO_PALETTE,
+  updateStudioBlock,
   validateStudioDraft,
 } from './templateStudioPalette';
 import type { CustomTemplate, PageTemplate } from './types';
@@ -195,13 +201,69 @@ describe('Report Template Studio & Library', () => {
     expect(preview.theme).toBe('technical');
     expect(preview.blocks).toHaveLength(4);
     expect(spec.slots).toBeDefined();
-    expect(spec.slots!.map(s => s.key)).toEqual(['summary', 'kpi', 'trend']);
+    expect(spec.slots!.map(s => s.key)).toEqual(['summary', 'kpi', 'kpi_2', 'trend']);
     const trendSlot = spec.slots!.find(s => s.key === 'trend');
     expect(trendSlot?.required).toBe(true);
     expect(trendSlot?.sources).toContainEqual({ kind: 'query_promql', pick: 'series' });
     expect(spec.blocks[0].slots).toEqual(['summary']);
-    expect(spec.blocks[1].slots).toEqual(['kpi']);
+    expect(spec.blocks[1].slots).toEqual(['kpi', 'kpi_2']);
     expect(spec.blocks[2].slots).toEqual(['trend']);
+  });
+
+  it('keeps each Studio KPI pair independently bindable through workflow selection, reopen and removal', () => {
+    const blank = createBlankStudioDraft({ callout: 'Summary', stats: 'Traffic', trend: 'Trend' });
+    const stats = STUDIO_PALETTE.find(item => item.type === 'stats')!;
+    const added = appendStudioBlock(blank, stats, 'Metrics');
+    const block = added.blocks.at(-1)!;
+    const renamed = updateStudioBlock(added, block.key, { title: 'Errors' });
+    const [first, second] = block.slots!;
+    const bindings = {
+      [first]: { kind: 'query_promql', pick: 'value' },
+      [second]: { kind: 'query_logql', pick: 'count' },
+    };
+    const saved = { ...personalCustom, layout_spec: buildLayoutSpecFromDraft(renamed), bindings };
+    for (const key of [first, second]) {
+      expect(saved.layout_spec.slots!.find(slot => slot.key === key)?.sources).toContainEqual(bindings[key]);
+    }
+    const workflow = customTemplateToPageTemplate(saved, [])!;
+    const metrics = workflow.slots.filter(slot => block.slots!.includes(slot.key));
+    expect(metrics.map(slot => slot.label)).toEqual(['Errors 1', 'Errors 2']);
+    const query = { name: 'Query', type: 'query' as const, position: { x: 0, y: 0 } };
+    expect(compatibleSlotPicks(metrics[0], {
+      ...query, id: 'requests', config: { tool: 'query_promql', args: { instant: true } },
+    })).toEqual(['value']);
+    expect(compatibleSlotPicks(metrics[1], {
+      ...query, id: 'errors', config: { tool: 'query_logql', args: {} },
+    })).toEqual(['count']);
+
+    const reopened = draftFromCustomTemplate(saved, [], () => '');
+    expect(reopened.bindings).toEqual(bindings);
+    expect(buildLayoutSpecFromDraft(reopened)).toEqual(saved.layout_spec);
+    const removed = removeStudioBlock(reopened, block.key);
+    expect(removed.bindings).toEqual({});
+    expect(removed.slots).toEqual(blank.slots);
+
+    const legacy = buildLayoutSpecFromDraft(blank);
+    legacy.blocks[1].slots = ['kpi'];
+    legacy.slots = legacy.slots!.filter(slot => slot.key !== 'kpi_2');
+    legacy.slots[1].label = 'Traffic';
+    const original = { kpi: bindings[first] };
+    const repaired = draftFromCustomTemplate({ ...saved, layout_spec: legacy, bindings: original }, [], () => '');
+    expect(repaired.slots).toEqual(blank.slots);
+    expect(repaired.bindings).toEqual(original);
+    expect(legacy.blocks[1].slots).toEqual(['kpi']);
+
+    while (legacy.slots.length < MAX_STUDIO_SLOTS) {
+      legacy.slots.push({ ...blank.slots[0], key: `extra_${legacy.slots.length}` });
+    }
+    const full = draftFromCustomTemplate({ ...saved, layout_spec: legacy, bindings: original }, [], () => '');
+    expect(validateStudioDraft(full)).toBe('studio.validation.slotsLimit');
+    const freed = removeStudioBlock(full, 'summary');
+    expect(validateStudioDraft(freed)).toBeNull();
+    expect(freed.blocks[0].slots).toEqual(['kpi', 'kpi_2']);
+    const almostFull = removeStudioBlock(freed, 'trend');
+    expect(almostFull.slots).toHaveLength(MAX_STUDIO_SLOTS - 1);
+    expect(appendStudioBlock(almostFull, stats, 'Errors')).toBe(almostFull);
   });
 
   it('attaches bindable default slots to every palette item and adapts chart kind sources', () => {

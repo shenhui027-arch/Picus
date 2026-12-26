@@ -1895,6 +1895,7 @@
       "descriptionTooLong": "Description cannot exceed 400 characters",
       "invalidChars": "Name and description cannot contain angle brackets",
       "blocksRange": "Template must include between 1 and 24 blocks",
+      "slotsLimit": "Not enough data slots. Remove a block to free up space.",
       "blockTitleInvalid": "Block title must be at most 48 characters without angle brackets",
       "coverLimit": "Cover highlights support at most 12 blocks"
     },
