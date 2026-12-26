@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"picus/internal/agent"
+	"picus/internal/logpattern"
 	"picus/internal/rca"
 	"picus/internal/telemetry"
 )
@@ -204,6 +205,89 @@ func logLines(levels ...string) string {
 		items[i] = fmt.Sprintf(`{"time":%d,"line":%q,"level":%q,"service":"checkout","labels":{}}`, (testNow.Unix()-int64(i))*1000, line, level)
 	}
 	return `{"items":[` + strings.Join(items, ",") + `]}`
+}
+
+func TestPartialLogSearchEvidence(t *testing.T) {
+	const (
+		query    = `{"query":"{service_name=\"checkout\"}"}`
+		scope    = `{"service":"checkout"}`
+		shards   = `"source_kind":"elasticsearch","status":"partial_shards_failed","coverage":{"status":"partial_shards_failed","complete":false,"shards_total":3,"shards_successful":2,"shards_failed":1,"shard_errors":[{"reason":"backend-detail"}]}`
+		timeout  = `"source_kind":"opensearch","status":"timeout","coverage":{"status":"timeout","complete":false,"timed_out":true,"error":"backend-detail"}`
+		complete = `"source_kind":"elasticsearch","status":"complete","coverage":{"status":"complete","complete":true,"shards_total":2,"shards_successful":2}`
+	)
+	quiet := logLines("info", "info", "info", "info", "info", "info")
+	for _, tc := range []struct {
+		name, tool, route, args, body, status, countKey string
+		count                                           int
+	}{
+		{"quiet lines", "query_logql", lokiQuery, query, `{` + shards + `,` + quiet[1:], "partial_shards_failed", "returned", 6},
+		{"empty lines", "query_logql", lokiQuery, query, `{` + timeout + `,"items":[]}`, "timeout", "returned", 0},
+		{"status only", "query_logql", lokiQuery, query, `{"status":"timeout",` + quiet[1:], "timeout", "returned", 6},
+		{"coverage only", "query_logql", lokiQuery, query, `{"coverage":{"complete":false},"items":[]}`, "partial", "returned", 0},
+		{"quiet stats", "log_stats", logStatsAPI, scope, `{` + timeout + `,"total":6,"levels":[{"level":"info","count":6}],"points":[{"counts":{"info":6}}]}`, "timeout", "total", 6},
+		{"empty stats", "log_stats", logStatsAPI, scope, `{` + shards + `,"total":0}`, "partial_shards_failed", "total", 0},
+		{"trace logs", "query_apm", "GET /api/v1/telemetry/traces/{id}/logs", `{"view":"trace-logs","trace_id":"0af7651916cd43dd8448eb211c80319c"}`, `{` + shards + `,"total":0,"items":[],"partial":true}`, "partial_shards_failed", "total", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, verdicts := range []Verdicts{DefaultVerdicts(), {Off: true}} {
+				res, err := runWith(t, newFake(map[string]reply{tc.route: ok(tc.body)}), verdicts, tc.tool, tc.args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := content(t, res)
+				cov := asMap(t, out["coverage"])
+				if res.Observation != agent.ObservationPartialScan || res.Conclusion != "" || out["verdict"] != nil || out["note"] == noLogsNote {
+					t.Fatalf("incomplete search treated as conclusive: %+v", res)
+				}
+				if cov["complete"] != false || cov["status"] != tc.status || out["status"] != tc.status || out[tc.countKey] != float64(tc.count) || strings.Contains(res.Content, "backend-detail") {
+					t.Fatalf("unsafe or missing evidence: %s", res.Content)
+				}
+				if tc.tool == "query_logql" && (len(asList(t, out["lines"])) != tc.count || res.Span == nil || tc.count > 0 && len(res.Targets) == 0) {
+					t.Fatalf("lost log evidence: %+v", res)
+				}
+			}
+		})
+	}
+	t.Run("observed errors remain evidence", func(t *testing.T) {
+		res, out := mustRun(t, newFake(map[string]reply{lokiQuery: ok(`{` + timeout + `,` + logLines("error")[1:])}), "query_logql", query)
+		if res.Observation != "" || res.Conclusion != "" || out["verdict"] != nil || asMap(t, out["coverage"])["complete"] != false ||
+			asMap(t, out["level_counts"])["error"] != float64(1) || len(res.Targets) == 0 {
+			t.Fatalf("lost error evidence or gap: %+v", res)
+		}
+	})
+	t.Run("complete search can still conclude", func(t *testing.T) {
+		res, out := mustRun(t, newFake(map[string]reply{lokiQuery: ok(`{` + complete + `,"source":"ES",` + quiet[1:])}), "query_logql", query)
+		if res.Conclusion == "" || out["verdict"] != "no_anomaly" || asMap(t, out["coverage"])["complete"] != true {
+			t.Fatalf("complete search lost its verdict: %+v", res)
+		}
+	})
+	t.Run("peak retains gaps in other windows", func(t *testing.T) {
+		const ref = "S0123456789abcdef:T-0a1b2c"
+		ts := testToolset()
+		ts.templates = newTemplateCache()
+		ts.templates.put(templateKey{userID: viewer.ID, ref: ref}, templateEntry{
+			query: `{service_name="checkout"}`, text: "<_>", inserted: testNow,
+			baseline: []logpattern.Span{
+				{Start: testNow.Add(-3 * time.Hour), End: testNow.Add(-2 * time.Hour)},
+				{Start: testNow.Add(-2 * time.Hour), End: testNow.Add(-time.Hour)},
+			},
+		})
+		calls := 0
+		ts.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls == 1 {
+				fmt.Fprint(w, `{`+shards+`,"items":[]}`)
+				return
+			}
+			fmt.Fprint(w, `{`+complete+`,"matched":1,"items":[{"line":"sample"}]}`)
+		})
+		res, _ := callScopeTool(t, ts.logSamples(), json.RawMessage(`{"ref":"`+ref+`","order":"peak","window":"baseline"}`))
+		out := content(t, res)
+		cov := asMap(t, out["coverage"])
+		if res.Observation != agent.ObservationPartialScan || cov["shards_total"] != float64(5) || cov["shards_failed"] != float64(1) || out["returned"] != float64(1) || strings.Contains(res.Content, "backend-detail") {
+			t.Fatalf("partial window lost or unsafe: %+v", res)
+		}
+	})
 }
 
 func TestLogQLConcludesOnlyQuietPlainLooks(t *testing.T) {
