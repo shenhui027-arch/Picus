@@ -80,6 +80,10 @@ export function parseSampleLines(raw: string): string[] {
     .filter(line => line.length > 0);
 }
 
+function sameSamples(samples: string[], results: { input: string }[]) {
+  return samples.length === results.length && samples.every((text, index) => text === results[index].input);
+}
+
 /** Builds self-check samples ({ input, expect }) from verified positive & negative test results. */
 export function buildPatternSamples(result: TestRedactionResponse | null): { input: string; expect: string }[] {
   if (!result) return [];
@@ -303,7 +307,7 @@ export function RedactionAiDrawer({
   const [pattern, setPattern] = useState(initialState?.pattern ?? '');
   const [includeBuiltin, setIncludeBuiltin] = useState(true);
   const [explanation, setExplanation] = useState(initialState?.explanation ?? '');
-  const [testResult, setTestResult] = useState<TestRedactionResponse | null>(initialState?.testResult ?? null);
+  const [lastResult, setTestResult] = useState<TestRedactionResponse | null>(initialState?.testResult ?? null);
   const [issues, setIssues] = useState<string[]>(initialState?.issues ?? []);
   const [localError, setLocalError] = useState('');
 
@@ -321,13 +325,29 @@ export function RedactionAiDrawer({
 
   const positives = parseSampleLines(positiveText);
   const negatives = parseSampleLines(negativeText);
+  // Completed tests echo the inputs. A restored draft can contain edits made
+  // after that test. Invalid regex responses contain no rows and still need their error shown.
+  const testResult = lastResult?.valid && (
+    !sameSamples(positives, lastResult.positive_results) || !sameSamples(negatives, lastResult.negative_results)
+  ) ? null : lastResult;
   const busy = draftMutation.isPending || testMutation.isPending;
+
+  // A result also supplies the samples handed to the rule editor. A changed
+  // pattern, sample set or builtin mode must never inherit its previous proof.
+  const invalidateTest = () => {
+    setTestResult(null);
+    setExplanation('');
+    setIssues([]);
+    setLocalError('');
+    if (testMutation.isError) testMutation.reset();
+    if (draftMutation.isError) draftMutation.reset();
+  };
 
   const applyPreset = (key: (typeof PRESET_KEYS)[number]) => {
     setPrompt(t(`ai.presets.${key}.prompt`));
     setPositiveText(t(`ai.presets.${key}.positives`));
     setNegativeText(t(`ai.presets.${key}.negatives`));
-    setLocalError('');
+    invalidateTest();
   };
 
   const runDraft = (event?: FormEvent) => {
@@ -341,8 +361,7 @@ export function RedactionAiDrawer({
       setLocalError(t('ai.errors.positivesRequired'));
       return;
     }
-    setLocalError('');
-    testMutation.reset();
+    invalidateTest();
     draftMutation.mutate(
       {
         prompt: prompt.trim(),
@@ -354,6 +373,7 @@ export function RedactionAiDrawer({
         onSuccess: res => {
           setName(res.name || name);
           setPattern(res.pattern || '');
+          setIncludeBuiltin(false);
           setExplanation(res.explanation || '');
           setTestResult(res.test_result ?? null);
           setIssues(res.issues ?? []);
@@ -369,6 +389,8 @@ export function RedactionAiDrawer({
       return;
     }
     setLocalError('');
+    setTestResult(null);
+    setIssues([]);
     draftMutation.reset();
     testMutation.mutate(
       {
@@ -488,7 +510,7 @@ export function RedactionAiDrawer({
                 value={positiveText}
                 disabled={busy}
                 placeholder={t('ai.positivePlaceholder')}
-                onChange={e => { setPositiveText(e.target.value); if (localError) setLocalError(''); }}
+                onChange={e => { setPositiveText(e.target.value); invalidateTest(); }}
                 className="font-mono text-xs leading-5"
               />
             </div>
@@ -507,7 +529,7 @@ export function RedactionAiDrawer({
                 value={negativeText}
                 disabled={busy}
                 placeholder={t('ai.negativePlaceholder')}
-                onChange={e => setNegativeText(e.target.value)}
+                onChange={e => { setNegativeText(e.target.value); invalidateTest(); }}
                 className="font-mono text-xs leading-5"
               />
             </div>
@@ -535,7 +557,7 @@ export function RedactionAiDrawer({
                   disabled={busy}
                   spellCheck={false}
                   placeholder="CORP-(?P<s>[0-9]{6})"
-                  onChange={e => { setPattern(e.target.value); if (localError) setLocalError(''); }}
+                  onChange={e => { setPattern(e.target.value); invalidateTest(); }}
                   className="font-mono text-xs"
                 />
               )}
@@ -547,7 +569,7 @@ export function RedactionAiDrawer({
               <Switch
                 checked={includeBuiltin}
                 disabled={busy}
-                onCheckedChange={setIncludeBuiltin}
+                onCheckedChange={next => { setIncludeBuiltin(next); invalidateTest(); }}
                 aria-label={t('ai.includeBuiltin')}
               />
               <span>{t('ai.includeBuiltin')}</span>

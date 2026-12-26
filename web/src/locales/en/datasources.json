@@ -73,7 +73,7 @@
     "fields": {
       "title": "Field mapping (ECS)",
       "custom": "Customized",
-      "hint": "Map timestamp, service, level, trace ID, and message fields. Defaults follow ECS.",
+      "hint": "Fields default to ECS. Leave the environment field blank to match both service.environment and deployment.environment, or specify a single field to use.",
       "timestamp": "Timestamp field",
       "service": "Service field",
       "level": "Log level field",

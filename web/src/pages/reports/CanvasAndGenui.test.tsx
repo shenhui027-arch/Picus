@@ -24,6 +24,7 @@ import { projectExportBlock, exportPlan } from './exportPlan';
 import { blockSheet } from './pptxContent';
 import { buildReportDoc, createReportTranslator, visibleSnapshot } from './reportDoc';
 import { ReportDetailPage } from './ReportDetailPage';
+import { canvasRevisionPage } from './useCanvasEditSession';
 import { ReportDocumentView } from './ReportDocumentView';
 import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
 import { formatTableBlockForWord } from './wordBlocks';
@@ -373,33 +374,46 @@ describe('WYSIWYG Canvas Edit Mode & 3-Mode View Switcher', () => {
     expect(html).toContain('Desc');
   });
 
-  it('renders 3-mode switcher and Edit Canvas trigger in ReportDetailPage, plus inline Document & Deck views', () => {
-    const page: PageDetail = {
-      id: 42,
-      kind: 'conversation',
-      source_type: 'conversation',
-      source_id: 99,
-      owner_id: 7,
-      visibility: 'private',
-      language: 'en',
-      title: 'Deploy Investigation',
-      summary: 'Summary',
-      object: 'checkout',
-      status: 'done',
-      current_version: 2,
-      version: 2,
-      path: '/reports/42',
-      open_path: '/assistant/99',
-      version_path: '/reports/42/v/2',
-      published_at: '2026-12-25T10:00:00Z',
-      updated_at: '2026-12-25T10:00:00Z',
-      cover: null,
-      partial: false,
-      can_manage_visibility: true,
-      can_delete: true,
-      snapshot: { theme: 'executive', header: { title: 'Deploy Investigation' }, blocks: [compareCardBlock, whatIfAdjustedBlock], sources: [] },
-    };
+  const page: PageDetail = {
+    id: 42,
+    kind: 'conversation',
+    source_type: 'conversation',
+    source_id: 99,
+    owner_id: 7,
+    visibility: 'private',
+    language: 'en',
+    title: 'Deploy Investigation',
+    summary: 'Summary',
+    object: 'checkout',
+    status: 'done',
+    current_version: 2,
+    version: 2,
+    path: '/reports/42',
+    open_path: '/assistant/99',
+    version_path: '/reports/42/v/2',
+    published_at: '2026-12-25T10:00:00Z',
+    updated_at: '2026-12-25T10:00:00Z',
+    cover: null,
+    partial: false,
+    can_manage_visibility: true,
+    can_delete: true,
+    snapshot: { theme: 'executive', header: { title: 'Deploy Investigation' }, blocks: [compareCardBlock, whatIfAdjustedBlock], sources: [] },
+  };
 
+  it('keeps the edited version and snapshot together through refetches and respects loss of access', () => {
+    const updated = { ...page, version: 3, current_version: 3, version_path: '/reports/42/v/3',
+      snapshot: { ...page.snapshot, blocks: [] }, can_delete: false };
+    const edited = canvasRevisionPage(updated, page);
+    expect(edited?.version).toBe(2);
+    expect(edited?.snapshot).toBe(page.snapshot);
+    expect(edited?.version_path).toBe(page.version_path);
+    expect(edited?.current_version).toBe(3);
+    expect(edited?.can_delete).toBe(false);
+    expect(canvasRevisionPage(undefined, page)).toBeUndefined();
+    expect(canvasRevisionPage({ ...updated, id: 43 }, page)?.version).toBe(3);
+  });
+
+  it('renders 3-mode switcher and Edit Canvas trigger in ReportDetailPage, plus inline Document & Deck views', () => {
     const client = new QueryClient();
     client.setQueryData(['me'], { id: 7, username: 'alice', display_name: 'Alice', role: 'operator' });
 

@@ -152,7 +152,8 @@ export function useEditorShortcuts(handlers: {
   ref.current = handlers;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return;
       const key = event.key.toLowerCase();
       const s = ref.current;
       if (key === 's') {
@@ -183,8 +184,9 @@ export function useEditorShortcuts(handlers: {
         s.onDuplicate();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // The canvas owns Ctrl+K while editing. Let the global palette see it only if unhandled.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 }
 

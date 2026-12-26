@@ -64,9 +64,7 @@ function parseStructuredFilter(params: URLSearchParams, source: StructuredLogSou
     .split(',')
     .map(item => item.trim())
     .filter(Boolean);
-  const rawQ = params.get('q') ?? params.get('keyword') ?? '';
-  // Do not carry a LogQL stream selector `{service_name=...}` as a literal ES keyword phrase.
-  const keyword = !params.has('source') && rawQ.trim().startsWith('{') ? '' : rawQ;
+  const keyword = params.get('q') ?? params.get('keyword') ?? '';
   const order = params.get('order') === 'asc' ? 'asc' : 'desc';
   return {
     source,
@@ -98,11 +96,12 @@ export function LogsPage() {
     if (explicit) return explicit;
     if (initialRecordRef) return initialRecordRef.source;
     const rawQ = params.get('q') ?? '';
-    if (rawQ.trim().startsWith('{') && logSources.some(s => s.kind === 'loki')) return 'loki';
+    // Legacy LogQL links must stay scoped to Loki, even if only a structured source is configured.
+    if (rawQ.trim().startsWith('{')) return 'loki';
     const def = config.data?.default_log_source;
     if (def === 'loki' || def === 'elasticsearch' || def === 'opensearch') return def;
     return 'loki';
-  }, [params, initialRecordRef, logSources, config.data?.default_log_source]);
+  }, [params, initialRecordRef, config.data?.default_log_source]);
 
   const isStructured = activeSourceKind === 'elasticsearch' || activeSourceKind === 'opensearch';
   const activeLogSource = logSources.find(item => item.kind === activeSourceKind);
@@ -375,6 +374,7 @@ export function LogsPage() {
             <QueryTranslateBar
               dialect="logql"
               currentQuery={draft.trim() || applied}
+              onInsert={setDraft}
               onApply={query => {
                 setDraft(query);
                 runLoki(query);

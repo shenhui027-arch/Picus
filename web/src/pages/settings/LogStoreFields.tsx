@@ -5,6 +5,7 @@ import { Badge, Button, Field, Input, TagInput } from '../../ui';
 import {
   ecsDefaultFields,
   isValidLogIndexPattern,
+  logFieldDefaults,
   type Draft,
   type LogFieldMapping,
   type TestSourceResult,
@@ -37,8 +38,8 @@ export function LogStoreFields({
   useEffect(() => {
     if (expandFieldsSignal > 0) setFieldsOpen(true);
   }, [expandFieldsSignal]);
-  const fields: LogFieldMapping = { ...ecsDefaultFields, ...(draft.fields ?? {}) };
-  const isEcsDefault = fieldKeys.every(key => fields[key] === ecsDefaultFields[key]);
+  const fields = draft.fields ?? logFieldDefaults;
+  const isEcsDefault = fieldKeys.every(key => fields[key] === logFieldDefaults[key]);
 
   const updateField = (key: keyof LogFieldMapping, value: string) => {
     change({ fields: { ...fields, [key]: value } });
@@ -97,7 +98,7 @@ export function LogStoreFields({
             size="sm"
             variant="ghost"
             disabled={isEcsDefault}
-            onClick={() => change({ fields: { ...ecsDefaultFields } })}
+            onClick={() => change({ fields: { ...logFieldDefaults } })}
           >
             <RotateCcw size={13} aria-hidden />
             {t('form.resetEcs')}

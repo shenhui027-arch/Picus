@@ -59,8 +59,11 @@ it('offers one configuration action for missing Loki, keeping a local aggregatio
 
   const source = 'opensearch';
   client.setQueryData(['telemetry', 'config'], {
-    log_sources: [{ kind: source, name: 'OpenSearch', fields: { service: 'svc', level: 'severity' } }], explore: {},
+    default_log_source: source, log_sources: [{ kind: source, name: 'OpenSearch', fields: { service: 'svc', level: 'severity' } }], explore: {},
   });
+  const legacy = await renderLogs(client, '&q=' + encodeURIComponent('{service_name="checkout"}'));
+  expect(legacy).toContain(telemetryZh.errors.loki_not_configured);
+  expect(legacy).not.toContain(`aria-label="${telemetryZh.logs.volume.label}"`);
   const query = { source, service: '', environment: 'prod', level: '', trace_id: '', host: '', indices: [], keyword: '', order: 'desc' };
   client.setQueryData(['telemetry', 'logs', 'structured', source, query, 100, 400, 0, 200, ''], {
     items: [{ time: 130000, line: 'visible in prod', service: 'shop', level: 'error', labels: {} }],

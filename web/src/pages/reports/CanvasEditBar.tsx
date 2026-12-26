@@ -1,4 +1,3 @@
-import { useCallback, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -25,11 +24,9 @@ import {
   IconButton,
   Spinner,
   Tooltip,
-  toast,
 } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../../lib/session';
-import { describeError, usePreviewPageRevision, useRevisePageBlocks } from './api';
 import { BlockDiffCard } from './BlockDiffCard';
 import type {
   BlockEdit,
@@ -106,6 +103,7 @@ export function validateCanvasDraft(
 }
 
 export interface CanvasEditController {
+  saving?: boolean;
   draft: CanvasDraftState;
   validation?: CanvasDraftValidation;
   draggingKey: string | null;
@@ -672,157 +670,4 @@ export function CanvasEditBar({
       </Dialog>
     </>
   );
-}
-
-export function useCanvasEditSession({
-  pageId,
-  version,
-  blocks,
-  onCommitted,
-}: {
-  pageId: number;
-  version: number;
-  blocks: ResolvedBlock[];
-  onCommitted: (newVersion: number) => void;
-}) {
-  const { t } = useTranslation('reports');
-  const [editing, setEditing] = useState(false);
-  const [history, setHistory] = useState<CanvasDraftState[]>([]);
-  const [draft, setDraft] = useState<CanvasDraftState>(() => initCanvasDraft(blocks));
-  const [draggingKey, setDraggingKey] = useState<string | null>(null);
-  const [previewDiff, setPreviewDiff] = useState<VersionDiff | null>(null);
-  const revise = useRevisePageBlocks(pageId);
-  const preview = usePreviewPageRevision(pageId);
-
-  const enter = useCallback(() => {
-    setDraft(initCanvasDraft(blocks));
-    setHistory([]);
-    setPreviewDiff(null);
-    setDraggingKey(null);
-    setEditing(true);
-  }, [blocks]);
-
-  const exit = useCallback(() => {
-    setEditing(false);
-    setHistory([]);
-    setPreviewDiff(null);
-    setDraggingKey(null);
-  }, []);
-
-  const commitDraft = useCallback((updater: (prev: CanvasDraftState) => CanvasDraftState) => {
-    setDraft(prev => {
-      const next = updater(prev);
-      if (next === prev) return prev;
-      setHistory(h => [...h.slice(-29), prev]);
-      return next;
-    });
-  }, []);
-
-  const updateBlock = useCallback(
-    (key: string, patch: Partial<CanvasBlockDraft>) => {
-      commitDraft(prev => {
-        const cur = prev.byKey[key];
-        if (!cur) return prev;
-        return {
-          ...prev,
-          byKey: { ...prev.byKey, [key]: { ...cur, ...patch } },
-        };
-      });
-    },
-    [commitDraft],
-  );
-
-  const moveBlock = useCallback(
-    (key: string, direction: 'up' | 'down') => {
-      commitDraft(prev => {
-        const idx = prev.order.indexOf(key);
-        const nextIdx = direction === 'up' ? idx - 1 : idx + 1;
-        if (idx < 0 || nextIdx < 0 || nextIdx >= prev.order.length) return prev;
-        const order = [...prev.order];
-        [order[idx], order[nextIdx]] = [order[nextIdx], order[idx]];
-        return { ...prev, order };
-      });
-    },
-    [commitDraft],
-  );
-
-  const reorderBlocks = useCallback(
-    (sourceKey: string, targetKey: string) => {
-      if (!sourceKey || !targetKey || sourceKey === targetKey) return;
-      commitDraft(prev => {
-        const from = prev.order.indexOf(sourceKey);
-        const to = prev.order.indexOf(targetKey);
-        if (from < 0 || to < 0 || from === to) return prev;
-        const order = [...prev.order];
-        const [moved] = order.splice(from, 1);
-        order.splice(to, 0, moved);
-        return { ...prev, order };
-      });
-    },
-    [commitDraft],
-  );
-
-  const undo = useCallback(() => {
-    setHistory(h => {
-      if (h.length === 0) return h;
-      const last = h[h.length - 1];
-      setDraft(last);
-      return h.slice(0, -1);
-    });
-  }, []);
-
-  const reset = useCallback(() => {
-    setHistory(h => [...h.slice(-29), draft]);
-    setDraft(initCanvasDraft(blocks));
-  }, [blocks, draft]);
-
-  const { payload, changeCount } = useMemo(
-    () => buildRevisionPayload(version, blocks, draft),
-    [version, blocks, draft],
-  );
-  const validation = useMemo(() => validateCanvasDraft(blocks, draft), [blocks, draft]);
-  const validationError = validation.hasErrors ? t('canvasEdit.forbiddenCharsHint') : null;
-
-  const runPreview = useCallback(() => {
-    if (changeCount === 0 || validation.hasErrors || preview.isPending) return;
-    preview.mutate(payload, {
-      onSuccess: diff => setPreviewDiff(diff),
-      onError: err => toast({ title: describeError(err, t('canvasEdit.previewFailed')), tone: 'bad' }),
-    });
-  }, [changeCount, payload, preview, t, validation.hasErrors]);
-
-  const save = useCallback(() => {
-    if (changeCount === 0 || validation.hasErrors || revise.isPending) return;
-    revise.mutate(payload, {
-      onSuccess: res => {
-        toast({ title: t('canvasEdit.savedToast', { version: res.version }), tone: 'ok' });
-        exit();
-        onCommitted(res.version);
-      },
-      onError: err => toast({ title: describeError(err, t('canvasEdit.saveFailed')), tone: 'bad' }),
-    });
-  }, [changeCount, exit, onCommitted, payload, revise, t, validation.hasErrors]);
-
-  const controller: CanvasEditController = useMemo(
-    () => ({ draft, validation, draggingKey, setDraggingKey, updateBlock, moveBlock, reorderBlocks }),
-    [draft, validation, draggingKey, updateBlock, moveBlock, reorderBlocks],
-  );
-
-  return {
-    editing,
-    enter,
-    exit,
-    controller,
-    changeCount,
-    validationError,
-    canUndo: history.length > 0,
-    undo,
-    reset,
-    previewDiff,
-    clearPreview: () => setPreviewDiff(null),
-    runPreview,
-    previewing: preview.isPending,
-    save,
-    saving: revise.isPending,
-  };
 }

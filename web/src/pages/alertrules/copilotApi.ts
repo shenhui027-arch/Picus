@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
-import { catalogKeys, type CatalogEntry } from '../../lib/catalog';
+import { api, ApiError } from '../../lib/api';
 import { anomalyRulesDir, type RuleInput } from './api';
 
 export type DraftPreferredKind = 'auto' | 'custom' | 'anomaly';
@@ -311,31 +310,28 @@ export function buildAnomalyCatalogPayload(
   return payload;
 }
 
-/** Saves a drafted anomaly rule directly via the catalog API (explicit human confirmation). */
+/** A new draft has no reviewed base version. Never overwrite a namesake, including file defaults at version zero. */
+export async function createAnomalyDraft({ draft, mode, note }: { draft: Record<string, unknown>; mode: 'shadow' | 'active'; note?: string }) {
+  const key = extractAnomalyKey(draft);
+  if (!key) throw new ApiError(400, 'Missing anomaly rule name', 'alertrules.name_required');
+  const path = `/catalog/${anomalyRulesDir}/entries/${encodeURIComponent(key)}`;
+  try {
+    await api(path);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404 && error.code === 'catalog.entry_not_found')) throw error;
+    const value = buildAnomalyCatalogPayload(draft, mode);
+    return api<unknown>(path, {
+      method: 'PUT',
+      body: { value, base_version: 0, note: note ?? `AI copilot (${mode})` },
+    });
+  }
+  throw new ApiError(409, 'Rule name already exists', 'alertrules.name_taken');
+}
+
 export function useSaveAnomalyDraft() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ draft, mode, note }: { draft: Record<string, unknown>; mode: 'shadow' | 'active'; note?: string }) => {
-      const key = extractAnomalyKey(draft);
-      if (!key) throw new Error('missing anomaly rule name');
-      const path = `/catalog/${anomalyRulesDir}/entries/${encodeURIComponent(key)}`;
-      let baseVersion = 0;
-      try {
-        const existing = await client.fetchQuery({
-          queryKey: catalogKeys.entry(anomalyRulesDir, key),
-          queryFn: () => api<CatalogEntry<Record<string, unknown>>>(path),
-          staleTime: 0,
-        });
-        baseVersion = existing.version ?? 0;
-      } catch {
-        baseVersion = 0;
-      }
-      const value = buildAnomalyCatalogPayload(draft, mode);
-      return api<unknown>(path, {
-        method: 'PUT',
-        body: { value, base_version: baseVersion, note: note ?? `AI copilot (${mode})` },
-      });
-    },
+    mutationFn: createAnomalyDraft,
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['alert-rules'] });
       void client.invalidateQueries({ queryKey: ['catalog', anomalyRulesDir] });

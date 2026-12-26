@@ -12,7 +12,7 @@ const { AlertAiDraftPreview } = await import('./AlertAiDraftDrawer');
 const { BacktestCard } = await import('./BacktestCard');
 const { NoiseDiagnoseList } = await import('./NoiseDiagnoseDrawer');
 const { ProposalItemCard, requiresAdminForProposal } = await import('./ConfigProposalsDrawer');
-const { buildAnomalyCatalogPayload, customDraftToRuleInput } = await import('./copilotApi');
+const { buildAnomalyCatalogPayload, createAnomalyDraft, customDraftToRuleInput } = await import('./copilotApi');
 
 async function makeI18n() {
   const i18n = createInstance();
@@ -32,6 +32,26 @@ function wrap(i18n: Awaited<ReturnType<typeof makeI18n>>, node: React.ReactNode)
 }
 
 describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', () => {
+  it('creates a reviewed draft only on a confirmed missing key and never adopts a newer version', async () => {
+    const client = await import('../../lib/api');
+    const request = vi.spyOn(client, 'api');
+    const input = { draft: { name: 'slow_checkout' }, mode: 'shadow' as const };
+    try {
+      request.mockResolvedValueOnce({ version: 0 });
+      await expect(createAnomalyDraft(input)).rejects.toMatchObject({ code: 'alertrules.name_taken' });
+      request.mockRejectedValueOnce(new client.ApiError(503, 'offline'));
+      await expect(createAnomalyDraft(input)).rejects.toMatchObject({ status: 503 });
+      expect(request).toHaveBeenCalledTimes(2);
+      request.mockRejectedValueOnce(new client.ApiError(404, 'missing', 'catalog.entry_not_found')).mockResolvedValueOnce({});
+      await createAnomalyDraft(input);
+      expect(request).toHaveBeenLastCalledWith(expect.stringContaining('/entries/slow_checkout'), expect.objectContaining({
+        method: 'PUT', body: expect.objectContaining({ base_version: 0 }),
+      }));
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it('normalizes flat growth anomaly AI draft to catalog payload with shadow mode', () => {
     const payload = buildAnomalyCatalogPayload(
       {

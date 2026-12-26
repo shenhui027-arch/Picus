@@ -54,15 +54,20 @@ export function redoHistory<T>(state: HistoryState<T>): HistoryState<T> {
  */
 export function useHistoryStack<T>(initial: T, limit = DEFAULT_LIMIT) {
   const [state, setState] = useState<HistoryState<T>>(() => createHistory(initial));
+  // Canvas callbacks can arrive in one React batch. Move the cursor immediately so
+  // callers can restore the returned snapshot without waiting for a render.
+  const cursor = useRef(state);
   const lastCoalesceKey = useRef<string | null>(null);
+  const commit = useCallback((next: HistoryState<T>) => {
+    cursor.current = next;
+    setState(next);
+  }, []);
 
   const record = useCallback((next: T, coalesceKey?: string) => {
-    setState(current => {
-      const shouldCoalesce = Boolean(coalesceKey && lastCoalesceKey.current === coalesceKey);
-      lastCoalesceKey.current = coalesceKey ?? null;
-      return pushHistory(current, next, { limit, coalesce: shouldCoalesce });
-    });
-  }, [limit]);
+    const coalesce = Boolean(coalesceKey && lastCoalesceKey.current === coalesceKey);
+    lastCoalesceKey.current = coalesceKey ?? null;
+    commit(pushHistory(cursor.current, next, { limit, coalesce }));
+  }, [commit, limit]);
 
   const breakCoalesce = useCallback(() => {
     lastCoalesceKey.current = null;
@@ -70,32 +75,24 @@ export function useHistoryStack<T>(initial: T, limit = DEFAULT_LIMIT) {
 
   const undo = useCallback((): T | null => {
     lastCoalesceKey.current = null;
-    let restored: T | null = null;
-    setState(current => {
-      if (current.past.length === 0) return current;
-      const next = undoHistory(current);
-      restored = next.present;
-      return next;
-    });
-    return restored;
-  }, []);
+    const next = undoHistory(cursor.current);
+    if (next === cursor.current) return null;
+    commit(next);
+    return next.present;
+  }, [commit]);
 
   const redo = useCallback((): T | null => {
     lastCoalesceKey.current = null;
-    let restored: T | null = null;
-    setState(current => {
-      if (current.future.length === 0) return current;
-      const next = redoHistory(current);
-      restored = next.present;
-      return next;
-    });
-    return restored;
-  }, []);
+    const next = redoHistory(cursor.current);
+    if (next === cursor.current) return null;
+    commit(next);
+    return next.present;
+  }, [commit]);
 
   const reset = useCallback((next: T) => {
     lastCoalesceKey.current = null;
-    setState(createHistory(next));
-  }, []);
+    commit(createHistory(next));
+  }, [commit]);
 
   return {
     present: state.present,

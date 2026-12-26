@@ -9,6 +9,7 @@ import { Button, Drawer, TooltipProvider } from '../../ui';
 import { TemplateLibrary } from './TemplateLibrary';
 import { TemplateStudioDrawer } from './TemplateStudioDrawer';
 import {
+  appendStudioSection,
   buildLayoutSpecFromDraft,
   createBlankStudioDraft,
   createDefaultSlotForPaletteItem,
@@ -217,6 +218,22 @@ describe('Report Template Studio & Library', () => {
     expect(defaultSourcesForChartKind('gauge')).toContainEqual({ kind: 'query_promql', pick: 'value' });
   });
 
+  it('keeps sections distinct after a deletion and preserves translated title keys on save', () => {
+    const remaining = draftFromCustomTemplate({
+      ...personalCustom,
+      layout_spec: {
+        ...personalCustom.layout_spec!,
+        sections: [{ number: '2', title_key: 'overview', block_keys: ['kpi'] }],
+      },
+    }, [samplePreset], () => 'Overview');
+    const draft = appendStudioSection(remaining, 'Comparison');
+    draft.blocks[1].sectionId = draft.sections[1].id;
+    expect(buildLayoutSpecFromDraft(draft).sections).toEqual([
+      { number: '1', title_key: 'overview', block_keys: ['kpi'] },
+      { number: '2', title: 'Comparison', block_keys: ['cmp'] },
+    ]);
+  });
+
   it('guards edited metadata, block order and unfinished sections, but allows closing a clean draft', () => {
     const draft = draftFromCustomTemplate(personalCustom, [samplePreset], () => '');
     const reordered = { ...draft, blocks: [...draft.blocks].reverse() };
@@ -273,7 +290,7 @@ describe('Report Template Studio & Library', () => {
       expect(request).toHaveBeenCalledOnce();
       expect(request.mock.calls[0][0]).toBe('/api/v1/pages/templates/custom/11');
       expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
-        expected_updated_at: original.updated_at, description: original.description,
+        expected_updated_at: original.updated_at, description: original.description, bindings: {},
       });
       expect(close).not.toHaveBeenCalled();
       expect(saved).not.toHaveBeenCalled();

@@ -140,16 +140,13 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
-    if ('url' in patch || 'auth_type' in patch || 'username' in patch || 'secret' in patch || 'grafana_uid' in patch || 'indices' in patch) {
-      inspect.reset();
-    }
+    inspect.reset();
     save.reset();
     preview.reset();
   };
   const applyInferredFields = (inferred: Partial<LogFieldMapping>) => {
-    setDraft(current => ({ ...current, fields: mergeInferredFields(current.fields, inferred) }));
+    change({ fields: mergeInferredFields(draft.fields, inferred) });
     setExpandFieldsSignal(count => count + 1);
-    save.reset();
     toast({ title: t('inspect.fieldsApplied'), tone: 'ok' });
   };
   // Saving an empty direct address disables monitoring and clears credentials.

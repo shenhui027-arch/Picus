@@ -184,13 +184,14 @@ describe('QueryTranslateBar & QueryTranslateResultPanel', () => {
 
     // Verify clicking the "填入并查询" button in QueryTranslateResultPanel invokes onApply with the exact query.
     let capturedApplyClick: (() => void) | undefined;
-    function CaptureApply() {
+    function CaptureApply({ valid = true, onInsert }: { valid?: boolean; onInsert?: (query: string) => void }) {
       const tree = QueryTranslateResultPanel({
-        result: generated,
+        result: { ...generated, valid },
         collapsed: false,
         onToggleCollapse: () => {},
         onClose: () => {},
         onApply,
+        onInsert,
       });
       const buttons = findElements(tree, el => el.type === Button);
       const applyButton = buttons.find(btn => typeof (btn.props as { onClick?: unknown }).onClick === 'function');
@@ -208,6 +209,20 @@ describe('QueryTranslateBar & QueryTranslateResultPanel', () => {
     capturedApplyClick!();
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(onApply).toHaveBeenCalledWith(generated.query);
+
+    // Invalid syntax may be inserted into an editor, never sent to a live data source.
+    const onInsert = vi.fn();
+    const renderInvalid = (insert?: (query: string) => void) => renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider><CaptureApply valid={false} onInsert={insert} /></TooltipProvider>
+      </I18nextProvider>,
+    );
+    renderInvalid(onInsert);
+    capturedApplyClick!();
+    expect(onInsert).toHaveBeenCalledWith(generated.query);
+    expect(onApply).toHaveBeenCalledTimes(1);
+    renderInvalid();
+    expect(capturedApplyClick).toBeUndefined();
   });
 
   it('renders query_to_nl clause breakdown, cardinality risk warnings, and invalid syntax errors', async () => {

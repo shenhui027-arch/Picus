@@ -781,3 +781,27 @@ export function diffDefinitions(before: Definition, after: Definition): Definiti
     edges: edgeKey(before) !== edgeKey(after),
   };
 }
+
+/** A dry run consumes its ancestors' outputs. Edits and re-tests only retire the affected branch. */
+export function retainedStepTests<T>(cache: Record<string, T>, before: Definition, after: Definition, rerun?: string): Record<string, T> {
+  if (!Object.keys(cache).length) return cache;
+  const dirty = new Set<string>();
+  if (rerun) dirty.add(rerun);
+  if (before !== after) {
+    const diff = diffDefinitions(before, after);
+    if (diff.trigger) return {};
+    for (const id of diff.changed) dirty.add(id);
+    for (const step of diff.removed) dirty.add(step.id);
+    if (diff.edges) {
+      const old = new Set(before.edges.map(edgeId));
+      const next = new Set(after.edges.map(edgeId));
+      for (const edge of before.edges) if (!next.has(edgeId(edge))) dirty.add(edge.to);
+      for (const edge of after.edges) if (!old.has(edgeId(edge))) dirty.add(edge.to);
+    }
+  }
+  if (!dirty.size) return cache;
+  const children = outgoing(after.edges);
+  // Set iteration visits newly added descendants once, including in an incomplete cyclic draft.
+  for (const id of dirty) for (const child of children.get(id) ?? []) dirty.add(child);
+  return Object.fromEntries(Object.entries(cache).filter(([id]) => !dirty.has(id)));
+}

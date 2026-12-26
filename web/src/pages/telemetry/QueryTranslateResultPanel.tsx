@@ -20,6 +20,7 @@ export interface QueryTranslateResultPanelProps {
   onToggleCollapse: () => void;
   onClose: () => void;
   onApply?: (query: string) => void;
+  onInsert?: (query: string) => void;
   applied?: boolean;
 }
 
@@ -34,11 +35,13 @@ export function QueryTranslateResultPanel({
   onToggleCollapse,
   onClose,
   onApply,
+  onInsert,
   applied = false,
 }: QueryTranslateResultPanelProps) {
   const { t } = useTranslation('telemetry');
   const dialectLabel = DIALECT_LABELS[result.dialect] ?? result.dialect.toUpperCase();
   const isGenerate = result.direction === 'nl_to_query';
+  const submit = result.valid ? onApply : onInsert;
   const riskCount = result.risk_warnings.length;
   const clauses = result.clauses ?? [];
   const metrics = result.metrics_used ?? [];
@@ -94,13 +97,13 @@ export function QueryTranslateResultPanel({
               </pre>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <CopyButton text={result.query} label={t('translator.copyQuery')} size="sm" showText={false} />
-                {isGenerate && onApply && (
+                {isGenerate && submit && (
                   <Button
                     type="button"
                     size="sm"
                     variant={result.valid ? 'primary' : 'secondary'}
                     disabled={!result.query.trim()}
-                    onClick={() => onApply(result.query)}
+                    onClick={() => submit(result.query)}
                   >
                     <CornerDownLeft size={13} aria-hidden />
                     <span>{t(result.valid ? 'translator.applyAndRun' : 'translator.applyAnyway')}</span>

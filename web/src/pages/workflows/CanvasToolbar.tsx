@@ -112,7 +112,7 @@ export function CanvasToolbar({
           </Tooltip>
           <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-line" />
           <Tooltip content={t('canvas.autoLayoutTip')}>
-            <Button size="sm" variant="ghost" onClick={onAutoLayout} className="!h-7 shrink-0 gap-1.5 px-2 text-xs">
+            <Button size="sm" variant="ghost" aria-label={t('canvas.autoLayout')} onClick={onAutoLayout} className="!h-7 shrink-0 gap-1.5 px-2 text-xs">
               <LayoutGrid size={13} aria-hidden />
               <span className="max-sm:hidden">{t('canvas.autoLayout')}</span>
             </Button>
@@ -141,7 +141,7 @@ export function CanvasToolbar({
         </Tooltip>
         <PopoverContent
           align="center"
-          className="w-[320px] p-0"
+          className="w-[min(320px,calc(100vw-2rem))] p-0"
           onOpenAutoFocus={event => {
             event.preventDefault();
             requestAnimationFrame(() => inputBoxRef.current?.querySelector('input')?.focus());
@@ -204,6 +204,7 @@ export function CanvasToolbar({
           <Button
             size="sm"
             variant="ghost"
+            aria-label={t('copilot.toolbarButton')}
             onClick={onOpenCopilot}
             className="!h-7 shrink-0 gap-1.5 px-2 text-xs text-accent-text hover:bg-accent-soft"
           >

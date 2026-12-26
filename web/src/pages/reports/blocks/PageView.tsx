@@ -1113,7 +1113,7 @@ export function PageView({
         )}
 
         {canvasEdit ? (
-          <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12" data-canvas-edit-grid="">
+          <div className="report-dash-grid grid grid-cols-1 items-start gap-4 @[720px]/dash:grid-cols-12" data-canvas-edit-grid="" inert={canvasEdit.saving}>
             {blocks.map((block, idx) => (
               <PageBlockCard
                 key={block.key}

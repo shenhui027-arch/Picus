@@ -81,17 +81,18 @@ export function isPolicyCandidateApplicable({
   candidate,
   canApply,
   simulation,
+  lookbackDays,
 }: {
   kind: PolicyKind | 'auto';
   resultKind: PolicyKind;
   candidate: Record<string, unknown> | null;
   canApply: boolean;
   simulation: SimulatePolicyResponse | null;
+  lookbackDays?: number;
 }): boolean {
   if (!candidate || !canApply) return false;
   if (kind !== 'auto' && resultKind !== kind) return false;
-  if (simulation && !simulation.valid) return false;
-  return true;
+  return !simulation || (simulation.valid && (lookbackDays === undefined || simulation.lookback_days === lookbackDays));
 }
 
 /**
@@ -119,7 +120,7 @@ export function PolicyAiDrawer({
 
   const [mode, setMode] = useState<'ai' | 'simulate'>(initialMode);
   const [prompt, setPrompt] = useState('');
-  const [lookbackDays, setLookbackDays] = useState<number>(7);
+  const [lookbackDays, setLookbackDays] = useState(initialResult?.simulation?.lookback_days ?? 7);
   const [candidateText, setCandidateText] = useState(() =>
     JSON.stringify(initialResult?.candidate ?? initialCandidate ?? SAMPLE_CANDIDATES[initialResolvedKind], null, 2),
   );
@@ -132,20 +133,21 @@ export function PolicyAiDrawer({
   const [simulation, setSimulation] = useState<SimulatePolicyResponse | null>(initialResult?.simulation ?? null);
   const [issues, setIssues] = useState<string[]>(initialResult?.issues ?? []);
 
-  const prevOpenRef = useRef(open);
+  const prevOpenRef = useRef(false);
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       const nextKind = initialResult?.kind ?? fallbackKind;
       setMode(initialMode);
       setResultKind(nextKind);
-      if (initialCandidate) {
-        setCandidate(initialCandidate);
-        setCandidateText(JSON.stringify(initialCandidate, null, 2));
-        setJsonError('');
-      } else if (!candidate) {
-        setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[nextKind], null, 2));
-      }
-      if (initialMode === 'simulate' && initialCandidate) {
+      const next = initialResult?.candidate ?? initialCandidate ?? null;
+      setCandidate(next);
+      setCandidateText(JSON.stringify(next ?? SAMPLE_CANDIDATES[nextKind], null, 2));
+      setJsonError('');
+      setPrompt('');
+      setExplanation(initialResult?.explanation ?? '');
+      setIssues(initialResult?.issues ?? []);
+      setSimulation(initialResult?.simulation ?? null);
+      if (initialMode === 'simulate' && initialCandidate && !initialResult) {
         simMutation.mutate(
           { kind: nextKind, candidate: initialCandidate, lookback_days: lookbackDays },
           { onSuccess: res => setSimulation(res) },
@@ -159,12 +161,23 @@ export function PolicyAiDrawer({
   const displayKind: PolicyKind = kind === 'auto' ? resultKind : kind;
   const presets = PRESETS_BY_KIND[displayKind];
 
+  // Editing the JSON invalidates the parsed candidate and its replay together.
+  const editCandidate = (text: string) => {
+    setCandidateText(text);
+    setCandidate(null);
+    setSimulation(null);
+    setIssues([]);
+    setExplanation('');
+    setJsonError('');
+    if (draftMutation.isError) draftMutation.reset();
+    if (simMutation.isError) simMutation.reset();
+  };
+
   const runDraft = (event?: FormEvent) => {
     event?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || busy || !canDraft) return;
-    setJsonError('');
-    simMutation.reset();
+    editCandidate('');
     draftMutation.mutate(
       { prompt: trimmed, kind, lookback_days: lookbackDays, language: i18n.language },
       {
@@ -202,6 +215,8 @@ export function PolicyAiDrawer({
     setJsonError('');
     draftMutation.reset();
     setCandidate(parsed);
+    setSimulation(null);
+    setIssues([]);
     simMutation.mutate(
       { kind: simKind, candidate: parsed, lookback_days: lookbackDays },
       {
@@ -220,7 +235,7 @@ export function PolicyAiDrawer({
   };
 
   const kindMismatch = kind !== 'auto' && resultKind !== kind;
-  const canApplyNow = isPolicyCandidateApplicable({ kind, resultKind, candidate, canApply, simulation });
+  const canApplyNow = !busy && !simMutation.isError && isPolicyCandidateApplicable({ kind, resultKind, candidate, canApply, simulation, lookbackDays });
 
   const handleApply = () => {
     if (!candidate || !canApplyNow) return;
@@ -262,7 +277,7 @@ export function PolicyAiDrawer({
             <Button variant="ghost" onClick={handleClose}>{t('cancel')}</Button>
             <Tooltip content={applyDisabledTooltip} disabled={!applyDisabledTooltip}>
               <span tabIndex={applyDisabledTooltip ? 0 : undefined} className="inline-flex">
-                <Button variant="primary" disabled={!canApplyNow || busy} onClick={handleApply}>
+                <Button variant="primary" disabled={!canApplyNow} onClick={handleApply}>
                   <CheckCircle2 size={14} aria-hidden />
                   <span>{t('ai.applyToForm')}</span>
                 </Button>
@@ -290,7 +305,14 @@ export function PolicyAiDrawer({
               aria-label={t('ai.lookback')}
               value={[String(lookbackDays)]}
               disabled={busy}
-              onChange={([v]) => setLookbackDays(Number(v))}
+              onChange={([v]) => {
+                if (!v || Number(v) === lookbackDays) return;
+                setLookbackDays(Number(v));
+                setSimulation(null);
+                setIssues([]);
+                setExplanation('');
+                simMutation.reset();
+              }}
               options={LOOKBACK_OPTIONS.map(days => ({
                 value: String(days),
                 label: t('ai.lookbackDays', { days }),
@@ -367,9 +389,8 @@ export function PolicyAiDrawer({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setCandidateText(JSON.stringify(SAMPLE_CANDIDATES[fallbackKind], null, 2));
-                  setResultKind(fallbackKind);
-                  setJsonError('');
+                  editCandidate(JSON.stringify(SAMPLE_CANDIDATES[displayKind], null, 2));
+                  setResultKind(displayKind);
                 }}
                 className="motion-fast text-xs text-muted transition-colors hover:text-fg disabled:opacity-50"
               >
@@ -385,10 +406,7 @@ export function PolicyAiDrawer({
               aria-invalid={jsonError ? true : undefined}
               value={candidateText}
               disabled={busy}
-              onChange={e => {
-                setCandidateText(e.target.value);
-                if (jsonError) setJsonError('');
-              }}
+              onChange={e => editCandidate(e.target.value)}
               className="font-mono text-xs leading-5"
             />
             {jsonError && <p role="alert" className="m-0 text-xs text-bad">{jsonError}</p>}

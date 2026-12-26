@@ -44,7 +44,8 @@ import {
   useRestorePage,
 } from './api';
 import { PageView } from './blocks/PageView';
-import { CanvasEditBar, useCanvasEditSession } from './CanvasEditBar';
+import { CanvasEditBar } from './CanvasEditBar';
+import { useCanvasEditSession } from './useCanvasEditSession';
 import { ReportDetailToolbar, type ReportViewMode } from './ReportDetailToolbar';
 import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
 import './investigationSheet.css';
@@ -104,6 +105,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
   const fillCharts = useFillReportCharts();
 
   const [viewMode, setViewMode] = useState<ReportViewMode>('canvas');
+  const [discardTo, setDiscardTo] = useState<ReportViewMode | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -132,24 +134,32 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     return () => observer.disconnect();
   }, [pageId, versionNum, detail.isPending]);
 
-  const page = detail.isSuccess ? detail.data : undefined;
   const editSession = useCanvasEditSession({
-    pageId: page?.id ?? 0,
-    version: page?.version ?? 1,
-    blocks: page?.snapshot.blocks ?? [],
+    page: detail.isSuccess ? detail.data : undefined,
     onCommitted: newVer => {
-      if (!page) return;
+      if (!pageId) return;
       if (versionNum !== null) {
-        navigate(`/reports/${page.id}/v/${newVer}`, { state });
+        navigate(`/reports/${pageId}/v/${newVer}`, { state });
       } else {
         void detail.refetch();
       }
     },
   });
+  const page = editSession.page;
   useEffect(() => {
     setViewMode('canvas');
+    setDiscardTo(null);
     editSession.exit();
-  }, [pageId, versionNum]);
+  }, [pageId, versionNum, reading]);
+  const exitCanvas = (next: ReportViewMode) => {
+    if (editSession.saving) return;
+    if (editSession.editing && editSession.changeCount > 0) {
+      setDiscardTo(next);
+      return;
+    }
+    if (editSession.editing) editSession.exit();
+    setViewMode(next);
+  };
   const [record, setRecord] = useState<{ snapshot: NonNullable<typeof page>; item: EvidenceItem } | null>(null);
   const readEvidence = useCallback((source: SnapshotSource, row: EvidenceRowData) => {
     if (!page || !source.source_id || !source.step_id || page.source_id !== source.source_id) return;
@@ -397,12 +407,11 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
         versionNum={versionNum}
         viewMode={viewMode}
         onViewModeChange={next => {
-          if (editSession.editing) editSession.exit();
-          setViewMode(next);
+          if (next !== viewMode) exitCanvas(next);
         }}
         canEditCanvas={canEditCanvas}
         editingCanvas={editSession.editing}
-        onToggleEditCanvas={() => (editSession.editing ? editSession.exit() : editSession.enter())}
+        onToggleEditCanvas={() => (editSession.editing ? exitCanvas('canvas') : editSession.enter())}
         showOrigin={showOrigin}
         hasOrigin={hasOrigin}
         originLabel={originLabel}
@@ -630,7 +639,7 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
                   onReset={editSession.reset}
                   onPreviewDiff={editSession.runPreview}
                   onSave={editSession.save}
-                  onCancel={editSession.exit}
+                  onCancel={() => exitCanvas('canvas')}
                 />
               )}
             </>
@@ -652,6 +661,21 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           <SaveTemplateDialog page={page} open onOpenChange={setSaveTplOpen} />
         </ReportDialog>
       )}
+
+      <ConfirmDialog
+        open={discardTo !== null}
+        onOpenChange={open => { if (!open) setDiscardTo(null); }}
+        title={t('studio.discardTitle')}
+        confirm={t('studio.discard')}
+        tone="danger"
+        onConfirm={() => {
+          editSession.exit();
+          if (discardTo) setViewMode(discardTo);
+          setDiscardTo(null);
+        }}
+      >
+        {t('studio.discardHint')}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={!reading && deleteOpen}
