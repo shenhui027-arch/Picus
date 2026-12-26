@@ -45,6 +45,9 @@ export function LogRecordDrawer({
   const recordQuery = useQuery({
     queryKey: ['telemetry', 'logs', 'record', recordKey],
     queryFn: () => fetchLogRecord(recordRef!),
+    // Cache the document intact. Rebuilding an arbitrary source as a plain
+    // object on refetch can lose its own keys or its exact numeric values.
+    structuralSharing: false,
     enabled: canVerify,
     staleTime: 60_000,
     retry: false,

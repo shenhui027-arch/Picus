@@ -12,7 +12,7 @@ const { logServiceSelector } = await import('./links');
 it('keeps exact numeric tokens in the indexed document shown and copied from the drawer', async () => {
   const ref = { source: 'opensearch' as const, index: 'events', doc_id: 'alpha', revision: 'v1.a' };
   const raw = '{"id":9007199254740993,"span":[1.230000000000000001,1e+400],"label":"23","__proto__":99}';
-  const body = `{"available":true,"record_ref":${JSON.stringify(ref)},"document":${raw},"item":{"time":1700000001000}}`;
+  const body = `{"available":true,"record_ref":${JSON.stringify(ref)},"document":${raw},"item":{"time":1700000001000.0}}`;
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)));
   try {
     const result = await fetchLogRecord(ref);
