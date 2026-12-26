@@ -259,11 +259,15 @@ func (s *Service) saveVersion(ctx context.Context, tx pgx.Tx, id int64, version 
 	}
 	versionOfTemplate := in.TemplateVersion
 	if in.TemplateKey != "" {
-		t, ok := templateVersion(in.TemplateKey, versionOfTemplate)
-		if !ok {
-			return fmt.Errorf("unknown page template %q", in.TemplateKey)
+		if IsCustomTemplate(in.TemplateKey) {
+			versionOfTemplate = max(1, versionOfTemplate)
+		} else {
+			t, ok := templateVersion(in.TemplateKey, versionOfTemplate)
+			if !ok {
+				return fmt.Errorf("unknown page template %q", in.TemplateKey)
+			}
+			versionOfTemplate = t.Version
 		}
-		versionOfTemplate = t.Version
 	}
 	var layoutBindings any
 	if in.LayoutBindings != nil {

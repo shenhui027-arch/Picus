@@ -148,6 +148,10 @@
     "pages_restore": "恢复页面",
     "pages_revision": "修订报告",
     "pages_subscribe": "订阅页面",
+    "pages_template_create": "创建报告模板",
+    "pages_template_update": "更新报告模板",
+    "pages_template_delete": "删除报告模板",
+    "pages_template_fork": "派生报告模板",
     "pages_template_save": "保存个人模板",
     "pages_unsubscribe": "取消订阅页面",
     "pages_visibility": "修改页面可见范围",
@@ -269,7 +273,11 @@
     "change_run_step": "技能运行步骤变化",
     "investigation_steer": "向调查发送线索",
     "assistant_steer": "向对话发送补充",
-    "telemetry_capabilities_refresh": "刷新可观测能力"
+    "telemetry_capabilities_refresh": "刷新可观测能力",
+    "config_proposal_create": "提交配置提案",
+    "config_proposal_approve": "批准配置提案",
+    "config_proposal_execute": "执行配置提案",
+    "config_proposal_reject": "驳回配置提案"
   },
   "errors": {
     "invalid_time": "时间范围不合法"
@@ -290,6 +298,8 @@
     "approval": "审批",
     "user": "用户",
     "mcp_server": "MCP 服务",
+    "mcp_token": "MCP 令牌",
+    "mcp_tool": "MCP 工具",
     "notify_channel": "通知渠道",
     "silence": "静默",
     "postmortem": "事件复盘",
@@ -298,7 +308,8 @@
     "llm_provider": "模型提供方",
     "llm_model": "模型",
     "skill": "技能",
-    "skills": "技能"
+    "skills": "技能",
+    "config_proposal": "配置提案"
   },
   "summary": {
     "title": "操作分布与趋势",

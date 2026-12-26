@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evidenceRecord } from '../investigate/reportEvidence';
-import { recordedTraces, sourceLinkFor, supportingLines } from './sourceLink';
+import { extractRecordRefs, recordRefExploreHref, recordedLogs, recordedTraces, sourceLinkFor, supportingLines } from './sourceLink';
 
 const AT = '2026-11-25T10:00:00Z';
 
@@ -258,6 +258,151 @@ describe('sourceLinkFor', () => {
     expect(sourceLinkFor({ tool: 'query_devices', args: { name: 'web-01' }, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'query_promql', args: null, at: AT })).toBeNull();
     expect(sourceLinkFor({ tool: 'query_promql', args: undefined, at: AT })).toBeNull();
+  });
+
+  it('maps ES/OpenSearch record_ref and structured log queries directly to Explore logs view', () => {
+    const recordLink = sourceLinkFor({
+      tool: 'get_log_record',
+      args: {
+        record_ref: {
+          source: 'elasticsearch',
+          index: 'logs-prod-2026.12.25',
+          doc_id: 'abc-123',
+          environment: 'prod',
+          timestamp: '2026-12-25T10:00:00.123456789Z',
+        },
+      },
+      at: AT,
+    });
+    expect(recordLink?.labelKey).toBe('logs');
+    const url = new URL(recordLink!.href, 'http://localhost');
+    expect(url.pathname).toBe('/explore');
+    expect(url.searchParams.get('tab')).toBe('logs');
+    expect(url.searchParams.get('source')).toBe('elasticsearch');
+    expect(url.searchParams.get('record_source')).toBe('elasticsearch');
+    expect(url.searchParams.get('record_index')).toBe('logs-prod-2026.12.25');
+    expect(url.searchParams.get('record_doc_id')).toBe('abc-123');
+    expect(url.searchParams.get('environment')).toBe('prod');
+
+    const searchLink = sourceLinkFor({
+      tool: 'query_logs',
+      args: {
+        source: 'opensearch',
+        service: 'billing',
+        level: 'error',
+        environment: 'staging',
+        keyword: 'deadlock',
+        indices: ['logs-billing-*'],
+      },
+      at: AT,
+    });
+    expect(searchLink?.labelKey).toBe('logs');
+    const searchUrl = new URL(searchLink!.href, 'http://localhost');
+    expect(searchUrl.searchParams.get('source')).toBe('opensearch');
+    expect(searchUrl.searchParams.get('service')).toBe('billing');
+    expect(searchUrl.searchParams.get('level')).toBe('error');
+    expect(searchUrl.searchParams.get('q')).toBe('deadlock');
+    expect(searchUrl.searchParams.get('indices')).toBe('logs-billing-*');
+  });
+
+  it('replays the archived engine, escaped exact filters, original indices and actual window together', () => {
+    const service = 'pay, "east"|a\\b';
+    const query = `{service_name=${JSON.stringify(service)}, env="prod", host_name="node-a"} | detected_level="warn" | trace_id="0123456789abcdef"`;
+    const window = { start: '2026-11-24T16:30:00Z', end: '2026-11-24T16:35:00Z' };
+    const logs = recordedLogs('query_logql', JSON.stringify({
+      source: 'Production logs', source_kind: 'elasticsearch', query, window, lines: [{ line: 'timeout' }],
+    }), { query, indices: ['api-*', 'billing-*'], lookback_minutes: 60 });
+    expect(logs?.text).toBe('timeout');
+    const link = sourceLinkFor({ tool: 'query_logql', args: logs?.args, at: AT });
+    expect(link?.approximate).toBe(false);
+    expect(Object.fromEntries(new URL(link!.href, 'http://localhost').searchParams)).toEqual({
+      tab: 'logs', source: 'elasticsearch', service, environment: 'prod', host: 'node-a', level: 'warn',
+      trace_id: '0123456789abcdef', indices: 'api-*,billing-*',
+      from: String(Date.parse(window.start) / 1000), to: String(Date.parse(window.end) / 1000),
+    });
+
+    const overview = recordedLogs('log_overview', JSON.stringify({
+      source_kind: 'opensearch', scope: { selector: '{app="api"}' }, fault_window: window, baseline_windows: [window],
+    }), { service: 'api' });
+    const fault = sourceLinkFor({ tool: 'log_overview', args: overview?.args, at: AT });
+    expect(fault).toMatchObject({ approximate: true, dropped: ['baseline_windows'] });
+    expect(Object.fromEntries(new URL(fault!.href, 'http://localhost').searchParams)).toMatchObject({
+      source: 'opensearch', service: 'api', from: String(Date.parse(window.start) / 1000), to: String(Date.parse(window.end) / 1000),
+    });
+  });
+
+  it('keeps plain phrases and Loki filters distinct and never replays part of a structured query', () => {
+    const replay = (args: object) => sourceLinkFor({ tool: 'query_logql', args: { source: 'opensearch', ...args }, at: AT });
+    for (const query of [
+      '{app="api"} |= "error"', '{app="api"} != "debug"', '{app="api"} | level="error" |= "timeout"',
+      '{app="api",unknown="x"}', '{app="api",job="other"}', '{app=~".+"}', '{app="api"} | json',
+      '{app="a\\x2fb"}', '{app="api"} trailing', '{app="api",level="error,fatal"}', '{app="[REDACTED]"}',
+    ]) {
+      expect(replay({ query, host: 'host-a' }), query).toBeNull();
+    }
+    expect(replay({ logql: '{app="api"} != "debug"' })).toBeNull();
+    expect(replay({ selector: '{app="api"}', service: 'other' })).toBeNull();
+    const phrase = replay({ query: 'connection refused' });
+    expect(new URL(phrase!.href, 'http://localhost').searchParams.get('q')).toBe('connection refused');
+
+    const query = '{app="api"} |= "timeout"';
+    const window = { start: '2026-11-25T09:00:00Z', end: AT };
+    const archived = { query, window, lines: [{ line: 'timeout' }] };
+    const loki = recordedLogs('query_logql', JSON.stringify(archived));
+    const link = sourceLinkFor({ tool: 'query_logql', args: loki?.args, at: AT });
+    expect(new URL(link!.href, 'http://localhost').searchParams.get('q')).toBe(query);
+    const structured = { ...archived, source_kind: 'opensearch', query: '{app="api"}' };
+    const raw = JSON.stringify(structured);
+    expect(recordedLogs('query_logql', raw, { source: 'elasticsearch' })?.args).toBeNull();
+    expect(recordedLogs('query_logql', raw, { query })?.args).toBeNull();
+    expect(recordedLogs('query_logql', JSON.stringify({ ...structured, window: null }))?.args).toBeNull();
+    expect(sourceLinkFor({ tool: 'query_logql', args: { source_kind: 'unknown', query }, at: AT })).toBeNull();
+    expect(sourceLinkFor({ tool: 'log_samples', args: recordedLogs('log_samples', raw)?.args, at: AT })).toBeNull();
+    const samples = recordedLogs('log_samples', JSON.stringify({
+      ...archived, source_kind: 'opensearch', windows: [window, window],
+    }), { ref: 'S0123456789abcdef:T-000001' });
+    expect(samples?.args).toBeNull();
+    expect(samples?.text).toBe('timeout');
+  });
+
+  it('keeps partial raw logs and safe records available when a structured query cannot be replayed', () => {
+    const ref = { source: 'opensearch', index: 'logs-prod', doc_id: 'doc/1', environment: 'prod' };
+    const query = '{app="shop"} |= "timeout"';
+    const archive = JSON.stringify({
+      source_kind: ref.source, query, coverage: { complete: false },
+      window: { start: '2026-11-25T09:00:00Z', end: AT },
+      lines: [
+        { line: 'timeout', record_ref: ref },
+        { line: '[REDACTED]', record_ref: { ...ref, doc_id: '[REDACTED]' } },
+      ],
+    });
+    const logs = recordedLogs('query_logql', archive, { query });
+    expect(logs).toMatchObject({ partial: true, text: 'timeout\n[REDACTED]' });
+    expect(sourceLinkFor({ tool: 'query_logql', args: logs?.args, at: AT })).toBeNull();
+    expect(extractRecordRefs({}, archive)).toEqual([ref]);
+    for (const conditions of [
+      { indices: [null] }, { indices: ['api-*'], index: 'other-*' }, { services: 'shop' },
+      { q: 'timeout', keyword: 'denied' }, { host: ['machine'] },
+    ]) {
+      expect(sourceLinkFor({ tool: 'query_logs', args: { source: ref.source, ...conditions }, at: AT })).toBeNull();
+    }
+  });
+
+  it('extracts deduplicated ES/OpenSearch record_ref entries from evidence results', () => {
+    const refs = extractRecordRefs(
+      { source: 'elasticsearch', service: 'checkout' },
+      JSON.stringify({
+        items: [
+          { line: 'err 1', record_ref: { source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' } },
+          { line: 'err 1 dup', record_ref: { source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' } },
+          { line: 'err 2', record_ref: { source: 'opensearch', index: 'logs-b', doc_id: '2' } },
+        ],
+      }),
+    );
+    expect(refs).toHaveLength(2);
+    expect(refs[0]).toEqual({ source: 'elasticsearch', index: 'logs-a', doc_id: '1', environment: 'prod' });
+    expect(refs[1]).toEqual({ source: 'opensearch', index: 'logs-b', doc_id: '2' });
+    expect(recordRefExploreHref(refs[0])).toContain('record_doc_id=1');
   });
 });
 

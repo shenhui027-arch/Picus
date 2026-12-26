@@ -6,6 +6,8 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -15,17 +17,85 @@ import (
 
 // Edit changes the UI layer: write Value, remove it with Restore, or restore its state at RollbackTo.
 type Edit struct {
-	Key         string
-	Value       any
-	Restore     bool
-	RollbackTo  int
-	BaseVersion *int
+	Key                 string
+	Value               any
+	Restore             bool
+	RollbackTo          int
+	BaseVersion         *int
+	ProposalExecutionID string
+	Dependency          *EntryDependency
+}
+
+// EntryDependency binds one effective catalog entry used during verification.
+type EntryDependency struct {
+	Dir    string `json:"dir"`
+	Key    string `json:"key"`
+	SHA256 string `json:"sha256"`
+	// Reconstructed from the verified payload at execution time.
+	CandidateYAML string `json:"-"`
 }
 
 type Applied struct {
 	Key     string
 	Version int
 	Op      string
+}
+
+// ConfirmEntry reconciles an interrupted approval without publishing again.
+// External publication precedes its ledger row. For local domains activation
+// follows commit, so a receipt alone cannot prove the process has switched.
+func (s *Service) ConfirmEntry(ctx context.Context, executionID, dir, key string, version int, actor string) (bool, error) {
+	d, err := editableDomain(dir)
+	if err != nil {
+		return false, err
+	}
+	unlock := catalog.Lock(dir)
+	defer unlock()
+	tx, err := s.begin(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	defer rollbackTx(ctx, tx)
+	found, err := proposalRecorded(ctx, tx, executionID, dir, key, version, actor)
+	if err != nil || !found || d.Publish != nil {
+		return found, err
+	}
+	latest, err := EntryVersion(ctx, tx, dir, key)
+	if err != nil || latest.Version != version {
+		return false, err
+	}
+	// Build from a private snapshot. Never activate a different, unrecorded
+	// edit in the same directory while attempting to confirm this proposal.
+	saved, err := fingerprints(ctx, tx, dir)
+	if err != nil || saved[uiPath(key)].hash == "" {
+		return false, err
+	}
+	tmp, err := copyCategory(s.root, dir)
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(tmp)
+	files, err := catalog.SiteFiles(tmp, dir)
+	if err != nil || len(files) != len(saved) {
+		return false, err
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(tmp, dir, file.Path))
+		if err != nil || sha(data) != saved[file.Path].hash {
+			return false, err
+		}
+	}
+	activate, buildErr := d.Build(tmp)
+	problems, warnings := catalog.SplitIssues(buildErr)
+	if activate == nil || len(problems) != 0 {
+		return false, problems.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	activate()
+	catalog.ActivatedBy(dir, actor, activate, warnings)
+	return true, nil
 }
 
 // Apply commits edits through the same validation, versioning and publication path as the editor.
@@ -43,7 +113,10 @@ func (s *Service) Apply(ctx context.Context, dir string, edits []Edit, actor, no
 	}
 	requests := make([]editRequest, 0, len(edits))
 	for _, edit := range edits {
-		request := editRequest{key: edit.Key, baseVersion: edit.BaseVersion}
+		if len(edits) > 1 && (edit.ProposalExecutionID != "" || edit.Dependency != nil) {
+			return nil, refusal(http.StatusBadRequest, "invalid_input", "审批执行仅允许一条目录变更", nil)
+		}
+		request := editRequest{key: edit.Key, baseVersion: edit.BaseVersion, proposalExecutionID: edit.ProposalExecutionID, dependency: edit.Dependency}
 		switch {
 		case edit.Value != nil && !edit.Restore && edit.RollbackTo == 0:
 			value, err := json.Marshal(edit.Value)

@@ -269,6 +269,24 @@ function checkIdentifiers(node: ExprNode, allowedVars: ReadonlySet<string>): boo
   }
 }
 
+// Match Go's multiplication order at round() boundaries. Avoid bitwise
+// operators here because they would truncate a large exponent to 32 bits.
+function whatIfPow(base: number, exponent: number): number {
+  if (!Number.isInteger(exponent)) return Math.pow(base, exponent);
+  if (exponent < 0) {
+    base = 1 / base;
+    exponent = -exponent;
+  }
+  let result = 1;
+  while (exponent > 0) {
+    const half = Math.trunc(exponent / 2);
+    if (exponent !== 2 * half) result *= base;
+    exponent = half;
+    if (exponent > 0) base *= base;
+  }
+  return result;
+}
+
 function evalNode(node: ExprNode, vars: Readonly<Record<string, number>>): number | null {
   switch (node.kind) {
     case 'number':
@@ -335,7 +353,7 @@ function evalNode(node: ExprNode, vars: Readonly<Record<string, number>>): numbe
           } else {
             const digits = Math.trunc(values[1]);
             if (digits < -10 || digits > 10) return null;
-            const factor = Math.pow(10, digits);
+            const factor = Number(`1e${digits}`);
             out = Math.round(values[0] * factor) / factor;
           }
           break;
@@ -347,7 +365,7 @@ function evalNode(node: ExprNode, vars: Readonly<Record<string, number>>): numbe
           out = Math.ceil(values[0]);
           break;
         case 'pow':
-          out = Math.pow(values[0], values[1]);
+          out = whatIfPow(values[0], values[1]);
           break;
         default:
           return null;
@@ -368,5 +386,6 @@ export function validateSafeExpr(expr: string, allowedVars: ReadonlySet<string>)
 export function evaluateSafeExpr(expr: string, vars: Readonly<Record<string, number>>): number | null {
   const ast = parseSafeExpr(expr);
   if (!ast) return null;
-  return evalNode(ast, vars);
+  const value = evalNode(ast, vars);
+  return value === 0 ? 0 : value;
 }

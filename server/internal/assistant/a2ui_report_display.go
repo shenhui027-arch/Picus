@@ -39,7 +39,7 @@ func (p uiPanel) reportFigures() []map[string]any {
 		return nil
 	}
 	var figures []map[string]any
-	_, problems := inspectUI(raw, func(id string, node uiNode, base any) {
+	_, problems := inspectUI(raw, true, func(id string, node uiNode, base any) {
 		if !freezeFigure(node.name, node.props) {
 			return
 		}

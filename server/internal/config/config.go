@@ -132,11 +132,13 @@ type Security struct {
 // Datasources are the defaults for the observability sources; what an administrator saves in the
 // console takes their place.
 type Datasources struct {
-	Prometheus   Source        `yaml:"prometheus"`
-	Loki         LokiSource    `yaml:"loki"`
-	Tempo        Source        `yaml:"tempo"`
-	Alertmanager Source        `yaml:"alertmanager"`
-	Grafana      GrafanaSource `yaml:"grafana"`
+	Prometheus    Source         `yaml:"prometheus"`
+	Loki          LokiSource     `yaml:"loki"`
+	Tempo         Source         `yaml:"tempo"`
+	Alertmanager  Source         `yaml:"alertmanager"`
+	Grafana       GrafanaSource  `yaml:"grafana"`
+	Elasticsearch LogStoreSource `yaml:"elasticsearch"`
+	OpenSearch    LogStoreSource `yaml:"opensearch"`
 }
 
 type Source struct {
@@ -504,6 +506,8 @@ type Component struct {
 	Label string
 	// Explore is how Grafana Explore opens this source; nil when the configured Grafana cannot show it.
 	Explore *ExploreRef
+	// LogSource holds Elasticsearch/OpenSearch read-only log source metadata; nil for other kinds.
+	LogSource *LogSourceConfig
 }
 
 // ExploreRef identifies a data source inside Grafana, for Explore links.

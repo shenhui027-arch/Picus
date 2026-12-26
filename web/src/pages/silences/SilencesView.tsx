@@ -1,4 +1,4 @@
-import { AlertTriangle, BellOff, Plus, Settings2 } from 'lucide-react';
+import { AlertTriangle, BellOff, Plus, Settings2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -7,6 +7,8 @@ import { useCanOperate, useIsAdmin, useTimezone } from '../../lib/session';
 import { Button, buttonClass, ConfirmDialog, EmptyState, SkeletonRows, StaleStrip, StatusPill, Table, TBody, Td, Th, THead, ToggleChips, Tooltip, Tr, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { MatcherChip as PolicyMatcherChip } from '../alertpolicy/parts';
+import { PolicyAiDrawer } from '../alertpolicy/PolicyAiDrawer';
+import { normalizeSilenceCandidate, type SilenceDraftPayload } from '../alertpolicy/PolicySimulationCard';
 import { isLive, useExpireSilence, useSilences, type Matcher, type Silence } from './api';
 import { SilenceDialog } from './SilenceDialog';
 
@@ -27,6 +29,8 @@ export function SilencesView() {
   const expire = useExpireSilence();
   const [show, setShow] = useState<'live' | 'expired'>('live');
   const [creating, setCreating] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiDraft, setAiDraft] = useState<SilenceDraftPayload | null>(null);
   const [ending, setEnding] = useState<Silence | null>(null);
   const canOperate = useCanOperate();
   const isAdmin = useIsAdmin();
@@ -61,9 +65,12 @@ export function SilencesView() {
           ]}
         />
         <span className="flex-1" />
+        <Button size="sm" variant="secondary" onClick={() => setAiOpen(true)}>
+          <Sparkles size={14} aria-hidden className="text-accent-fg" />{t('list.aiHelper')}
+        </Button>
         <Tooltip content={forbidden ?? t('list.createHint')}>
           <span tabIndex={forbidden ? 0 : -1} className="inline-flex rounded-lg [&>button:disabled]:pointer-events-none">
-            <Button variant="primary" disabled={!!forbidden} onClick={() => setCreating(true)}><Plus size={14} aria-hidden />{t('list.create')}</Button>
+            <Button variant="primary" disabled={!!forbidden} onClick={() => { setAiDraft(null); setCreating(true); }}><Plus size={14} aria-hidden />{t('list.create')}</Button>
           </span>
         </Tooltip>
       </div>
@@ -124,7 +131,25 @@ export function SilencesView() {
         </Table>
       )}
 
-      <SilenceDialog open={creating} onOpenChange={setCreating} />
+      <SilenceDialog
+        open={creating}
+        draft={aiDraft}
+        onOpenChange={next => {
+          setCreating(next);
+          if (!next) setAiDraft(null);
+        }}
+      />
+      <PolicyAiDrawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        kind="silence"
+        canDraft={canOperate}
+        canApply={canOperate}
+        onApply={candidate => {
+          setAiDraft(normalizeSilenceCandidate(candidate));
+          setCreating(true);
+        }}
+      />
       <ConfirmDialog
         open={ending !== null} onOpenChange={open => { if (!open) { setEnding(null); expire.reset(); } }}
         title={t('end.title')} confirm={t('end.confirm')} pending={expire.isPending}

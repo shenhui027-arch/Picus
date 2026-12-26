@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
 
@@ -79,7 +78,8 @@ func statsLevelName(level string) string {
 	return strings.ToLower(level)
 }
 
-func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) stats(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
@@ -176,20 +176,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	for _, service := range services {
 		body.Services = append(body.Services, *service)
 	}
-	sort.Slice(body.Services, func(i, j int) bool {
-		a, b := body.Services[i], body.Services[j]
-		if a.Count != b.Count {
-			return a.Count > b.Count
-		}
-		return a.Service < b.Service
-	})
-	if len(body.Services) > maxStatsServices {
-		body.OtherServices = &statsOther{Services: len(body.Services) - maxStatsServices}
-		for _, service := range body.Services[maxStatsServices:] {
-			body.OtherServices.Count += service.Count
-		}
-		body.Services = body.Services[:maxStatsServices]
-	}
+	body.limitServices()
 	points := make(map[int64]map[string]int64)
 	for _, s := range matrix {
 		for _, value := range s.Values {
@@ -211,4 +198,22 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	sort.Slice(body.Points, func(i, j int) bool { return body.Points[i].Time < body.Points[j].Time })
 	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+// Keep the public service limit and the omitted totals identical across log adapters.
+func (body *logStatsBody) limitServices() {
+	sort.Slice(body.Services, func(i, j int) bool {
+		a, b := body.Services[i], body.Services[j]
+		if a.Count != b.Count {
+			return a.Count > b.Count
+		}
+		return a.Service < b.Service
+	})
+	if len(body.Services) > maxStatsServices {
+		body.OtherServices = &statsOther{Services: len(body.Services) - maxStatsServices}
+		for _, service := range body.Services[maxStatsServices:] {
+			body.OtherServices.Count += service.Count
+		}
+		body.Services = body.Services[:maxStatsServices]
+	}
 }

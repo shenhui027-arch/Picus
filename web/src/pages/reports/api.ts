@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../../lib/api';
 import type {
+  CustomTemplate,
+  CustomTemplateLayoutSpec,
   GalleryResult,
   PageDetail,
   PageSubscription,
@@ -8,6 +10,11 @@ import type {
   PageTemplate,
   PageVisibility,
   PersonalTemplate,
+  RevisePageBlocksInput,
+  SlotSource,
+  TemplateCategory,
+  TemplateScope,
+  TemplateTheme,
   VersionDiff,
   VersionExport,
 } from './types';
@@ -117,7 +124,152 @@ export function useSavePersonalTemplate(pageId: number) {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
     },
+  });
+}
+
+export interface CustomTemplatesQueryParams {
+  entrypoint?: 'assistant';
+  scope?: TemplateScope;
+  category?: TemplateCategory;
+}
+
+export interface CreateCustomTemplateInput {
+  name: string;
+  description?: string;
+  category?: TemplateCategory;
+  scope?: TemplateScope;
+  theme?: TemplateTheme;
+  base_template_key?: string;
+  layout_spec?: CustomTemplateLayoutSpec;
+  bindings?: Record<string, SlotSource>;
+}
+
+export interface UpdateCustomTemplateInput {
+  id: number;
+  /** Use the original timestamp verbatim. Date would drop the server's microseconds. */
+  expected_updated_at: string;
+  name?: string;
+  description?: string;
+  category?: TemplateCategory;
+  scope?: TemplateScope;
+  theme?: TemplateTheme;
+  layout_spec?: CustomTemplateLayoutSpec;
+  bindings?: Record<string, SlotSource>;
+}
+
+export interface ForkTemplateInput {
+  id: string | number;
+  name?: string;
+  description?: string;
+  theme?: TemplateTheme;
+}
+
+export function useCustomTemplates(params?: CustomTemplatesQueryParams, enabled = true) {
+  const qs = new URLSearchParams();
+  if (params?.entrypoint) qs.set('entrypoint', params.entrypoint);
+  if (params?.scope) qs.set('scope', params.scope);
+  if (params?.category) qs.set('category', params.category);
+  const suffix = qs.toString();
+
+  return useQuery({
+    queryKey: ['pages', 'custom-templates', params ?? {}],
+    queryFn: () =>
+      api<{ items: CustomTemplate[]; total: number }>(`/pages/templates/custom${suffix ? `?${suffix}` : ''}`),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useCreateCustomTemplate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateCustomTemplateInput) =>
+      api<CustomTemplate>('/pages/templates/custom', {
+        method: 'POST',
+        body: input,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+    },
+  });
+}
+
+export function useUpdateCustomTemplate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: UpdateCustomTemplateInput) =>
+      api<CustomTemplate>(`/pages/templates/custom/${id}`, {
+        method: 'PUT',
+        body,
+      }),
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'pages.template_conflict') {
+        void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      }
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+    },
+  });
+}
+
+export function useDeleteCustomTemplate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      api<void>(`/pages/templates/custom/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+    },
+  });
+}
+
+export function useForkTemplate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: ForkTemplateInput) =>
+      api<CustomTemplate>(`/pages/templates/custom/${encodeURIComponent(String(id))}/fork`, {
+        method: 'POST',
+        body,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'custom-templates'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'personal-templates'] });
+    },
+  });
+}
+
+export function useRevisePageBlocks(pageId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: RevisePageBlocksInput) =>
+      api<{ version: number }>(`/pages/${pageId}/revisions`, {
+        method: 'POST',
+        body: input,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['pages', 'detail', pageId] });
+      void client.invalidateQueries({ queryKey: ['pages', 'gallery'] });
+      void client.invalidateQueries({ queryKey: ['pages', 'export', pageId] });
+    },
+  });
+}
+
+export function usePreviewPageRevision(pageId: number) {
+  return useMutation({
+    mutationFn: (input: RevisePageBlocksInput) =>
+      api<VersionDiff>(`/pages/${pageId}/revisions/preview`, {
+        method: 'POST',
+        body: input,
+      }),
   });
 }
 

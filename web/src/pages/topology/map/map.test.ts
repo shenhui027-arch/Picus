@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapComponent, MapLink } from './api';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredOptions } from './layoutLayered';
+import { placeRow } from './placeRow';
 import { indexFlowLinks, pathCrumbs, pickDefaultIncidentFocus, pickPrimaryEntry, selectPath } from './pathMode';
 import {
   badgeShape,
@@ -63,6 +64,14 @@ const mkLink = (
 });
 
 describe('layoutLayered', () => {
+  it('preserves unconstrained starts and pools only colliding cards across ranks', () => {
+    expect(placeRow([], [], 12)).toEqual([]);
+    expect(placeRow([-13.5], [44], 12)).toEqual([-13.5]);
+    const widths = [136, measureCardWidth('checkout-service-with-a-long-instance-name-01'), 168, 44];
+    expect(placeRow([100, 100, 101, 800], widths, 12)).toEqual([-77, 71, 307, 800]);
+    expect(placeRow([80, 80], [44, 34], 12)).toEqual([52, 108]);
+  });
+
   it('routes long calls through free space in both directions after spreading the ports', () => {
     const nodes = [0, 1, 2, 2, 2, 3, 3].map((rank, i) => ({ key: String(i), w: 156, h: 46, rank }));
     const links = [[0, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [2, 5], [3, 5], [3, 6], [6, 0]]
@@ -96,7 +105,7 @@ describe('layoutLayered', () => {
       { key: 'u1', w: 88, h: 34, rank: -1, group: 'lane:0:shop' },
       { key: 'proxy', w: 184, h: 44, rank: 0, group: 'lane:0:shop' },
       { key: 'fe', w: 168, h: 44, rank: 1, group: 'lane:0:shop' },
-      { key: 'checkout', w: 168, h: 44, rank: 2, group: 'lane:0:shop' },
+      { key: 'checkout', w: measureCardWidth('checkout-service-with-a-long-instance-name-01'), h: 44, rank: 2, group: 'lane:0:shop' },
       { key: 'cart', w: 168, h: 44, rank: 2, group: 'lane:0:shop' },
       { key: 'kafka', w: 168, h: 44, rank: 3, group: 'lane:0:shop' },
       { key: 'accounting', w: 168, h: 44, rank: 4, group: 'lane:0:shop' },

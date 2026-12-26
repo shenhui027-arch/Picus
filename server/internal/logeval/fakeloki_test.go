@@ -7,7 +7,49 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 )
+
+func TestLokiIndexedQueries(t *testing.T) {
+	const sec = int64(time.Second)
+	loki := NewLoki([]Line{
+		{NS: 3 * sec, Service: "cart", Level: "warn", Text: "keep end"},
+		{NS: 0, Service: "cart", Level: "warn", Text: "keep start"},
+		{NS: sec, Service: "cart", Level: "warn", Text: "keep first"},
+		{NS: sec, Service: "cart", Level: "warn", Text: "keep second"},
+		{NS: sec, Service: "cart", Level: "warn", Text: "drop"},
+		{NS: sec, Service: "cart", Level: "info", Text: "keep info"},
+		{NS: sec, Service: "cart", Level: "warn", Text: "keep staging", Labels: map[string]string{"env": "staging"}},
+		{NS: 2 * sec, Service: "cart", Text: "keep third", Labels: map[string]string{"severity_text": "WARN"}},
+		{NS: 2 * sec, Service: "other", Level: "warn", Text: "keep other"},
+	}, map[string]string{"env": "prod", "detected_level": "error"})
+	const filter = `{env="prod",service_name="cart"} |= "keep" | detected_level="warn" or (detected_level="unknown" and severity_text="WARN")`
+	q, err := parseQuery(filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Logs are [start,end). The global limit takes the latest line from another stream,
+	// then the two tied lines in ingestion order.
+	streams := loki.logs(q, 0, 3*sec, 3, false)
+	if len(streams) != 2 || !slices.Equal(streams[0].Values, [][2]string{{"2000000000", "keep third"}}) ||
+		!slices.Equal(streams[1].Values, [][2]string{{"1000000000", "keep first"}, {"1000000000", "keep second"}}) {
+		t.Fatalf("backward logs: %+v", streams)
+	}
+	// Counts are (start,end]. Both matched levels must fold into one service.
+	q, err = parseQuery("sum by (service_name) (count_over_time(" + filter + "[2s]))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matrix := loki.metric(q, 2*sec, 3*sec, sec, false)
+	if len(matrix) != 1 || matrix[0].Metric["service_name"] != "cart" ||
+		!slices.Equal(matrix[0].Values, [][2]any{{float64(2), "3"}, {float64(3), "2"}}) {
+		t.Fatalf("range counts: %+v", matrix)
+	}
+	vector := loki.metric(q, 3*sec, 3*sec, 1, true)
+	if len(vector) != 1 || vector[0].Value == nil || *vector[0].Value != matrix[0].Values[1] {
+		t.Fatalf("instant count disagrees with last range sample: %+v", vector)
+	}
+}
 
 func TestLokiLabelValues(t *testing.T) {
 	const env = "deployment_environment"

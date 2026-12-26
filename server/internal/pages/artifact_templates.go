@@ -97,6 +97,29 @@ func artifactTemplates() []PageTemplate {
 
 func draftPick(t PageTemplate, slot TemplateSlot, s Source, r *resolver, explicit *string) (string, bool) {
 	pick, ok := templatePick(slot, s, promMode(r, s, s.Ref), explicit)
+	if !ok && explicit == nil && s.Kind == "log_stats" && IsCustomTemplate(t.Key) &&
+		slices.Contains(slot.Sources, SlotSource{"log_stats", "services"}) &&
+		slices.Contains(slot.Sources, SlotSource{"log_stats", "categories"}) {
+		// Studio offers both service rankings and time buckets from the same query.
+		// Prefer level buckets for stacks and service totals for the other charts.
+		for _, tb := range t.Blocks {
+			if tb.Type != "chart" || !oneOf(tb.Kind, "bar", "stacked_bar", "pie", "donut") || !slices.Contains(tb.Slots, slot.Key) {
+				continue
+			}
+			first, second := "services", "categories"
+			if tb.Kind == "stacked_bar" {
+				first, second = second, first
+			}
+			data, _ := r.object(s)
+			for _, candidate := range []string{first, second} {
+				values, _, err := chartValues(Block{Type: tb.Type, Kind: tb.Kind, Pick: candidate}, s, data)
+				if err == nil && len(values) > 0 {
+					return candidate, true
+				}
+			}
+			return first, true // a valid empty query yields a missing workflow panel
+		}
+	}
 	if !ok {
 		return pick, ok
 	}
@@ -173,11 +196,20 @@ func bindArtifactRefs(t PageTemplate, refs []string, bindings map[string]Templat
 	}
 }
 
+func workflowObservationDraft(t PageTemplate, resolved map[string]TemplateBinding, sources map[string]Source) Draft {
+	d := Draft{Bindings: resolved}
+	if IsCustomTemplate(t.Key) && len(t.Slots) == 0 && len(resolved) == 0 && len(sources) > 0 {
+		d.Refs = slices.Sorted(maps.Keys(sources))
+	}
+	return d
+}
+
 func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding, r *resolver, header *Header) ([]Block, []string) {
 	var blocks []Block
 	dropped := []string{}
 	var evidence []EvidenceRow
-	if t.Key == GeneralAnalysisKey && slices.ContainsFunc(draftRefs(d), func(ref string) bool { return artifactUsable(r, ref) }) {
+	isBlankCustom := IsCustomTemplate(t.Key) && len(t.Slots) == 0
+	if (t.Key == GeneralAnalysisKey || isBlankCustom) && slices.ContainsFunc(draftRefs(d), func(ref string) bool { return artifactUsable(r, ref) }) {
 		for _, ref := range draftRefs(d) {
 			if len(evidence) == 20 {
 				break
@@ -188,8 +220,8 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		}
 	}
 	for _, tb := range t.Blocks {
-		b := Block{Key: tb.Key, Type: tb.Type, TitleKey: tb.TitleKey, Width: tb.Width, Kind: tb.Kind,
-			Palette: tb.Palette, Orientation: tb.Orientation, Cover: slices.Contains(t.Cover, tb.Key)}
+		b := tb.baseBlock()
+		b.Cover = slices.Contains(t.Cover, tb.Key)
 		var populated bool
 		switch b.Type {
 		case "callout":
@@ -201,6 +233,27 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 			}
 			b.Points, b.Tone = []string{header.Summary}, header.Tone
 			populated = len(b.Refs) > 0
+		case "text":
+			if isBlankCustom && len(evidence) > 0 {
+				var body string
+				var refs []string
+				if present(header.Summary) && !IsProtocolText(header.Summary) {
+					body, refs = header.Summary, draftRefs(d)
+				} else {
+					for _, row := range evidence {
+						if s, err := r.source(row.Ref); err == nil && present(s.Summary) && !IsProtocolText(s.Summary) {
+							body, refs = s.Summary, []string{row.Ref}
+							break
+						}
+					}
+				}
+				if body != "" {
+					literal := strings.NewReplacer("{{", "｛｛", "}}", "｝｝")
+					b.Refs = refs
+					b.Body = SafeText(truncate(strings.TrimSpace(literal.Replace(body)), 200))
+					populated = present(b.Body)
+				}
+			}
 		case "evidence":
 			b.EvidenceRows = evidence
 			if t.Key == "before-after" {
@@ -249,9 +302,10 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		}
 	}
 	if !oneOf(t.Key, GeneralAnalysisKey, "before-after") {
-		if rows := chartEvidence(blocks); len(rows) > 0 {
-			blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: rows})
-		}
+		blocks = appendChartEvidence(blocks, "evidence")
+	}
+	if isBlankCustom && len(blocks) == 0 && len(evidence) > 0 {
+		blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
 	}
 	if t.Key == "capacity-waterline" && len(blocks) == 2 {
 		blocks[0].Width = "full"

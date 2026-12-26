@@ -110,17 +110,20 @@ func compareVersions(before, after pageDetail) versionDiff {
 func projectVisibleTables(blocks []ResolvedBlock, detail *pageDetail) {
 	for i := range blocks {
 		b := &blocks[i]
-		if b.Type != "table" {
-			continue
-		}
-		b.Interpolations = visibleTableInterpolations(b.Interpolations)
-		view := visibleTableData(b.Data)
-		if detail != nil && view != nil {
-			if binding := detail.tableBinding(*b, len(list(view["rows"]))); binding != nil {
-				view["binding"] = binding
+		switch b.Type {
+		case "table":
+			b.Interpolations = visibleTableInterpolations(b.Interpolations)
+			view := visibleTableData(b.Data)
+			if detail != nil && view != nil {
+				if binding := detail.tableBinding(*b, len(list(view["rows"]))); binding != nil {
+					view["binding"] = binding
+				}
 			}
+			b.Data = view
+		case "visual_canvas", "compare_card", "what_if":
+			b.Interpolations = visibleTableInterpolations(b.Interpolations)
+			b.Data = visibleNativeBlockData(b.Type, b.Data)
 		}
-		b.Data = view
 	}
 }
 

@@ -281,6 +281,16 @@ var a2uiCatalog = map[string]uiFields{
 // Inspect checks a complete panel and visits template rows in rendering order.
 // Use the projection only after success. The input may include untrusted user data.
 func Inspect(raw json.RawMessage, figure func(id, name string, props map[string]any, base any)) ([]map[string]any, []string) {
+	return inspectPanel(raw, figure, false)
+}
+
+// InspectStored accepts old WhatIf defaults between ticks and unevaluable
+// formulas for replay only. A stored expression is never an executable action.
+func InspectStored(raw json.RawMessage, figure func(id, name string, props map[string]any, base any)) ([]map[string]any, []string) {
+	return inspectPanel(raw, figure, true)
+}
+
+func inspectPanel(raw json.RawMessage, figure func(id, name string, props map[string]any, base any), stored bool) ([]map[string]any, []string) {
 	if len(raw) > MaxBytes {
 		return nil, []string{fmt.Sprintf("参数有 %d 字节，超过上限 %d；请精简组件或拆成两次调用", len(raw), MaxBytes)}
 	}
@@ -354,7 +364,7 @@ func Inspect(raw json.RawMessage, figure func(id, name string, props map[string]
 			continue
 		}
 		node := uiNode{path: path, name: name, props: c}
-		if err := node.check(); err != nil {
+		if err := node.check(stored); err != nil {
 			problems = append(problems, err.Error())
 			continue
 		}

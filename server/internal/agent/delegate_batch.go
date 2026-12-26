@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"picus/internal/llm"
@@ -35,6 +36,7 @@ type batchItem struct {
 	readSaved  bool
 	specialist *specialist
 	subLoop    *loop
+	subRun     *run
 	parentID   int64
 }
 
@@ -43,6 +45,7 @@ type batchShared struct {
 	seq     int
 	refs    int
 	eventMu sync.Mutex
+	input   atomic.Int64
 }
 
 func (b *batchShared) next(needRef bool) (seq int, ref string) {
@@ -54,16 +57,6 @@ func (b *batchShared) next(needRef bool) (seq int, ref string) {
 		ref = fmt.Sprintf("E%d", b.refs)
 	}
 	return b.seq, ref
-}
-
-var activeSubRuns sync.Map // *run -> *batchShared
-
-func batchState(r *run) *batchShared {
-	v, ok := activeSubRuns.Load(r)
-	if !ok {
-		return nil
-	}
-	return v.(*batchShared)
 }
 
 // delegateReadOnly reports whether a delegate_task call only uses read-only tools.
@@ -163,25 +156,16 @@ func (r *run) finishReadResult(l *loop, item *batchItem, content, summary string
 	return reply, done, stop
 }
 
-func (r *run) newSubRun(baseSteps []Step, baseFull map[string]string, baseHashes map[string]queryResult, baseInput, baseTurns int, shared *batchShared, origOnEvent func(Event)) *run {
-	reqCopy := r.req
-	if origOnEvent != nil {
-		reqCopy.OnEvent = func(ev Event) {
-			shared.eventMu.Lock()
-			defer shared.eventMu.Unlock()
-			origOnEvent(ev)
-		}
-	}
+func (r *run) newSubRun(remaining int, shared *batchShared) *run {
 	sub := &run{
-		e: r.e, req: reqCopy, limits: r.limits, id: r.id,
+		e: r.e, req: r.req, limits: r.limits, id: r.id,
 		callerCtx: r.callerCtx, ctx: r.ctx,
 		tools: r.tools, specialistTools: r.specialistTools,
-		full: maps.Clone(baseFull), queryHashes: maps.Clone(baseHashes),
-		steps: slices.Clone(baseSteps), refs: shared.refs,
-		turns: baseTurns, started: r.started,
+		full: maps.Clone(r.full), queryHashes: maps.Clone(r.queryHashes),
+		steps: slices.Clone(r.steps), refs: r.refs,
+		attempts: r.attempts, remaining: remaining, started: r.started,
 		closing: r.closing, steerDeadline: r.steerDeadline, closingTurn: r.closingTurn,
-		usage:    usageTotal{Usage: llm.Usage{InputTokens: baseInput}},
-		notified: maps.Clone(r.notified),
+		batch: shared, notified: maps.Clone(r.notified),
 	}
 	if sub.full == nil {
 		sub.full = map[string]string{}
@@ -195,7 +179,7 @@ func (r *run) newSubRun(baseSteps []Step, baseFull map[string]string, baseHashes
 	return sub
 }
 
-func (r *run) mergeSubRuns(subs []*run, baseStepsLen, baseInput, baseTurns int, shared *batchShared) {
+func (r *run) mergeSubRuns(subs []*run, baseStepsLen int, shared *batchShared) {
 	var extraSteps []Step
 	for _, sub := range subs {
 		if len(sub.steps) > baseStepsLen {
@@ -217,20 +201,10 @@ func (r *run) mergeSubRuns(subs []*run, baseStepsLen, baseInput, baseTurns int, 
 				r.queryHashes[k] = v
 			}
 		}
-		r.turns += sub.turns - baseTurns
+		r.remaining += sub.remaining
 		r.toolCalls += sub.toolCalls
-		delta := sub.usage.Usage
-		delta.InputTokens -= baseInput
-		if delta.InputTokens > 0 || delta.OutputTokens > 0 || delta.CacheRead != nil || delta.CacheWrite != nil || delta.Thinking != nil {
-			addUsage(&r.usage, delta)
-		}
+		addUsage(&r.usage, sub.usage.Usage)
 		r.usage.cacheReadIncomplete = r.usage.cacheReadIncomplete || sub.usage.cacheReadIncomplete
-		if sub.closing {
-			r.closing = true
-		}
-		if sub.closingTurn > 0 && (r.closingTurn == 0 || sub.closingTurn < r.closingTurn) {
-			r.closingTurn = sub.closingTurn
-		}
 		for k, v := range sub.notified {
 			if v {
 				r.notified[k] = true
@@ -242,14 +216,14 @@ func (r *run) mergeSubRuns(subs []*run, baseStepsLen, baseInput, baseTurns int, 
 	r.refs = shared.refs
 }
 
-func (r *run) prepareBatch(l *loop, calls []llm.ToolCall) (ready []*batchItem, replies []llm.Message, hasDelegates bool, stop *outcome) {
+func (r *run) prepareBatch(l *loop, calls []llm.ToolCall) (ready []*batchItem, replies []llm.Message, delegates int, stop *outcome) {
 	replies = make([]llm.Message, len(calls))
-	abort := func(s *outcome) ([]*batchItem, []llm.Message, bool, *outcome) {
+	abort := func(s *outcome) ([]*batchItem, []llm.Message, int, *outcome) {
 		for _, item := range ready {
 			r.steps[item.idx].Status, r.steps[item.idx].Error = StepError, msgStoreFailed
 			_ = r.end(item.idx, true)
 		}
-		return nil, nil, false, s
+		return nil, nil, 0, s
 	}
 	for i, call := range calls {
 		switch {
@@ -274,7 +248,7 @@ func (r *run) prepareBatch(l *loop, calls []llm.ToolCall) (ready []*batchItem, r
 				continue
 			}
 			item.order = i
-			hasDelegates = true
+			delegates++
 			ready = append(ready, item)
 		default:
 			p, reply, s := r.prepare(l, call)
@@ -289,14 +263,14 @@ func (r *run) prepareBatch(l *loop, calls []llm.ToolCall) (ready []*batchItem, r
 			ready = append(ready, &batchItem{kind: batchTool, order: i, idx: p.idx, call: call, pending: p})
 		}
 	}
-	return ready, replies, hasDelegates, nil
+	return ready, replies, delegates, nil
 }
 
 // callBatch carries out the read-only calls of one turn at the same time, Engine.concurrency at
 // most. Regular read-only tools, read_result calls, and read-only delegate_task sub-loops can
 // share a batch while preserving deterministic result ordering matching calls.
 func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, dones []*result, stop *outcome) {
-	ready, replies, hasDelegates, stop := r.prepareBatch(l, calls)
+	ready, replies, delegates, stop := r.prepareBatch(l, calls)
 	if stop != nil {
 		return nil, nil, stop
 	}
@@ -326,30 +300,36 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 		}()
 	}
 
-	var (
-		shared      *batchShared
-		baseSteps   []Step
-		baseFull    map[string]string
-		baseHashes  map[string]queryResult
-		baseInput   int
-		baseTurns   int
-		origOnEvent func(Event)
-	)
-	if hasDelegates {
+	var shared *batchShared
+	baseSteps := len(r.steps)
+	var subs []*run
+	if delegates > 0 {
 		shared = &batchShared{seq: len(r.steps), refs: r.refs}
-		baseSteps = slices.Clone(r.steps)
-		baseFull = maps.Clone(r.full)
-		baseHashes = maps.Clone(r.queryHashes)
-		baseInput = r.usage.InputTokens
-		baseTurns = r.turns
-		origOnEvent = r.req.OnEvent
-		if origOnEvent != nil {
+		shared.input.Store(int64(r.usage.InputTokens))
+		if origOnEvent := r.req.OnEvent; origOnEvent != nil {
 			r.req.OnEvent = func(ev Event) {
 				shared.eventMu.Lock()
 				defer shared.eventMu.Unlock()
 				origOnEvent(ev)
 			}
 			defer func() { r.req.OnEvent = origOnEvent }()
+		}
+		// Reserve before launching any workers. Split evenly in call order,
+		// giving earlier delegates the remainder. Unspent turns return at join.
+		left := r.evidenceLeft()
+		for _, item := range ready {
+			if item.kind != batchDelegate {
+				continue
+			}
+			share := left / delegates
+			if left%delegates != 0 {
+				share++
+			}
+			item.subRun = r.newSubRun(share, shared)
+			subs = append(subs, item.subRun)
+			r.remaining -= share
+			left -= share
+			delegates--
 		}
 	}
 
@@ -362,7 +342,6 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 		readContent     string
 		readSummary     string
 		delegateOut     outcome
-		subRun          *run
 		took            time.Duration
 	}
 	finished := make(chan ran, len(ready))
@@ -388,11 +367,9 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 				}
 				finished <- ran{item: item, readContent: content, readSummary: summary, took: time.Since(started)}
 			case batchDelegate:
-				sub := r.newSubRun(baseSteps, baseFull, baseHashes, baseInput, baseTurns, shared, origOnEvent)
-				activeSubRuns.Store(sub, shared)
+				sub := item.subRun
 				out := sub.loop(item.subLoop)
-				activeSubRuns.Delete(sub)
-				finished <- ran{item: item, delegateOut: out, subRun: sub, took: time.Since(started)}
+				finished <- ran{item: item, delegateOut: out, took: time.Since(started)}
 			default:
 				res, err, timedOut, approvalUnknown := r.execute(item.pending.tool, item.pending.args)
 				finished <- ran{item: item, res: res, err: err, timedOut: timedOut, approvalUnknown: approvalUnknown, took: time.Since(started)}
@@ -401,21 +378,19 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	}
 
 	stops := make([]*outcome, len(calls))
-	var completedSubs []*run
 	for range ready {
 		f := <-finished
 		switch f.item.kind {
 		case batchReadResult:
 			replies[f.item.order], dones[f.item.order], stops[f.item.order] = r.finishReadResult(l, f.item, f.readContent, f.readSummary, f.took)
 		case batchDelegate:
-			replies[f.item.order], stops[f.item.order] = r.finishDelegate(f.item, f.delegateOut, f.took, f.subRun)
-			completedSubs = append(completedSubs, f.subRun)
+			replies[f.item.order], stops[f.item.order] = r.finishDelegate(f.item, f.delegateOut, f.took, f.item.subRun)
 		default:
 			replies[f.item.order], dones[f.item.order], stops[f.item.order] = r.finish(l, f.item.pending, f.res, f.err, f.timedOut, f.approvalUnknown, f.took)
 		}
 	}
-	if hasDelegates {
-		r.mergeSubRuns(completedSubs, len(baseSteps), baseInput, baseTurns, shared)
+	if shared != nil {
+		r.mergeSubRuns(subs, baseSteps, shared)
 	}
 	for _, s := range stops {
 		if s != nil {

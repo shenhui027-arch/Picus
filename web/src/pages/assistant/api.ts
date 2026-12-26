@@ -4,6 +4,7 @@ import { api, ApiError, apiError } from '../../lib/api';
 import { assistantDock } from '../../lib/assistantDock';
 import { sortSteps } from './live';
 import { conversationAccessLost } from './stream';
+import type { SlotSource, TemplateBlock, TemplateSection, TemplateSlot } from '../reports/types';
 import type { Conversation, Message, PageReceipt, PageReceiptWarning, Reasoning, Step, Usage } from './types';
 
 import { conversationsKey } from './conversationsQuery';
@@ -183,10 +184,64 @@ export function useAssistantTools(enabled: boolean, useKnowledge = true) {
   });
 }
 
+export type CustomTemplateScope = 'personal' | 'platform';
+export type CustomTemplateTheme = 'auto' | 'editorial' | 'executive' | 'compact' | 'technical';
+
+export interface CustomTemplateLayoutSpec {
+  layout_preset?: string;
+  blocks: TemplateBlock[];
+  sections?: TemplateSection[];
+  cover?: string[];
+  slots?: TemplateSlot[];
+}
+
+export interface AssistantCustomTemplate {
+  id: number;
+  key: string;
+  name: string;
+  description: string;
+  category: string;
+  scope: CustomTemplateScope;
+  theme: CustomTemplateTheme;
+  base_template_key?: string;
+  template_key: string;
+  template_version: number;
+  layout_spec?: CustomTemplateLayoutSpec;
+  bindings: Record<string, SlotSource>;
+  owner_id: number;
+  assistant_eligible: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fetches assistant-eligible custom templates (personal & platform) without touching reports/api.ts. */
+export function useAssistantCustomTemplates(enabled = true) {
+  return useQuery({
+    queryKey: ['pages', 'custom-templates', 'assistant'],
+    queryFn: () =>
+      api<{ items: AssistantCustomTemplate[]; total: number }>('/pages/templates/custom?entrypoint=assistant'),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export type WhatIfConvertMode = 'original' | 'adjusted';
+
+export interface WhatIfOverridePayload {
+  step_id: number;
+  component_id: string;
+  values: Record<string, number>;
+}
+
 export interface ConvertReportRequest {
   template_key: string;
   message_id?: number;
   language?: string;
+  what_if_mode?: WhatIfConvertMode;
+  what_if_overrides?: WhatIfOverridePayload[];
 }
 
 export class ConvertReportError extends Error {

@@ -415,3 +415,59 @@ func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User
 		"tools": tools, "actions": actionsList, "mcp_write_tools": mcpWriteTools, "channels": channels, "skill_gaps": skillGaps,
 	})
 }
+
+func (m *Module) cronPreviewHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	var body struct {
+		Cron     string `json:"cron"`
+		Timezone string `json:"timezone"`
+		Count    int    `json:"count"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	count := body.Count
+	if count <= 0 {
+		count = 5
+	}
+	if count > 10 {
+		count = 10
+	}
+	loc, tzName, err := resolveLocation(body.Timezone, m.deps.Timezone)
+	if err != nil {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+			"valid":     false,
+			"next_runs": []string{},
+			"error":     err.Error(),
+		})
+		return
+	}
+	sched, err := ParseCron(body.Cron)
+	if err != nil {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+			"valid":     false,
+			"timezone":  tzName,
+			"next_runs": []string{},
+			"error":     err.Error(),
+		})
+		return
+	}
+	runs, err := sched.NextN(time.Now(), loc, count)
+	if err != nil {
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+			"valid":     false,
+			"timezone":  tzName,
+			"next_runs": []string{},
+			"error":     err.Error(),
+		})
+		return
+	}
+	formatted := make([]string, len(runs))
+	for i, t := range runs {
+		formatted[i] = t.Format(time.RFC3339)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"valid":     true,
+		"timezone":  tzName,
+		"next_runs": formatted,
+	})
+}

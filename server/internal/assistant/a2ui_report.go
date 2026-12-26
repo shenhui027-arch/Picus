@@ -28,7 +28,49 @@ func hasFrozenFigures(panels []uiPanel) bool {
 	return false
 }
 
+func reportFigureLimit() pages.Issue {
+	return pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "报告区块超出上限，请选择包含较少图表的回复"}
+}
+
+// Bind only one-to-one native figures. Ambiguous panels are still appended
+// in display order without guessing a slot or copying any external values.
+func bindStudioFigures(t pages.PageTemplate, bindings map[string]pages.TemplateBinding, figures []pages.Block) {
+	uses := map[string]int{}
+	slots := map[string][]string{}
+	refs := map[string][]string{}
+	for _, b := range t.Blocks {
+		switch b.Type {
+		case "visual_canvas", "compare_card", "what_if":
+			if len(b.Slots) != 1 {
+				continue
+			}
+			key := b.Slots[0]
+			uses[key]++
+			if _, bound := bindings[key]; bound {
+				continue
+			}
+			if slices.ContainsFunc(t.Slots, func(s pages.TemplateSlot) bool {
+				return s.Key == key && slices.Contains(s.Sources, pages.SlotSource{Kind: showUITool, Pick: "frozen"})
+			}) {
+				slots[b.Type] = append(slots[b.Type], key)
+			}
+		}
+	}
+	for _, b := range figures {
+		refs[b.Type] = append(refs[b.Type], b.Ref)
+	}
+	for kind, keys := range slots {
+		if len(keys) == 1 && uses[keys[0]] == 1 && len(refs[kind]) == 1 {
+			bindings[keys[0]] = pages.TemplateBinding{Ref: refs[kind][0], Pick: "frozen"}
+		}
+	}
+}
+
 func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.Source) *pages.Issue {
+	return p.appendFiguresWithOptions(doc, sources, "zh-CN", nil)
+}
+
+func (p pageRefs) appendFiguresWithOptions(doc *pages.Document, sources map[string]pages.Source, language string, whatIfOverrides map[whatIfTarget]map[string]float64) *pages.Issue {
 	for _, panel := range p.panels {
 		if len(panel.evidence.Failures) > 0 {
 			return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "部分图表缺少有效指标，请重新查询后再转换"}
@@ -53,10 +95,11 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 					return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "历史图表缺少有效查询快照，请重新生成回复后再转换"}
 				}
 			}
-			if len(doc.Blocks) >= 12 {
-				return &pages.Issue{At: "message_id", Code: "template_data_missing", Hint: "报告区块超出上限，请选择包含较少图表的回复"}
+			if len(doc.Blocks) >= pages.MaxPageBlocks {
+				issue := reportFigureLimit()
+				return &issue
 			}
-			key := fmt.Sprintf("ui-%d-%d", panel.step.ID, i)
+			key := pages.UniqueBlockKey(doc.Blocks, fmt.Sprintf("ui-%d-%d", panel.step.ID, i))
 			ref := "display:" + key
 			title, _ := c["title"].(string)
 			if title == "" {
@@ -72,6 +115,7 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 			meta := &pages.SourceMeta{Kind: showUITool, Title: title, Query: snap.Query, Datasource: snap.Source, CapturedAt: panel.step.StartedAt.UTC().Format(time.RFC3339)}
 			block := pages.Block{Key: key, Title: title, Ref: ref, Pick: "frozen"}
 			var data, figure, link map[string]any
+			nativeBlock := false
 			switch name {
 			case "Chart", "Sparkline", "BarList":
 				data = frozenChart(c, snap, ref)
@@ -79,6 +123,35 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 					block.Type = "chart"
 					block.Kind, _ = data["kind"].(string)
 				}
+			case "VisualCanvas":
+				block.Type = "visual_canvas"
+				nativeBlock = true
+				var canvasBinding map[string]any
+				if b, ok := panel.evidence.Bindings[id]; ok {
+					canvasBinding = map[string]any{
+						"ref": b.Ref, "tool": b.Tool, "metric": b.Metric,
+						"captured_at": meta.CapturedAt,
+					}
+					if b.Start > 0 && b.End >= b.Start {
+						canvasBinding["window_start"], canvasBinding["window_end"] = stamp(b.Start), stamp(b.End)
+					}
+				}
+				var samples int
+				data, samples = frozenVisualCanvasBlock(c, canvasBinding)
+				meta.Samples = samples
+			case "CompareCard":
+				block.Type = "compare_card"
+				nativeBlock = true
+				var samples int
+				data, samples = frozenCompareCardBlock(c)
+				meta.Samples = samples
+			case "WhatIf":
+				block.Type = "what_if"
+				nativeBlock = true
+				override := whatIfOverrides[whatIfTarget{stepID: panel.step.ID, componentID: id}]
+				var samples int
+				data, samples = frozenWhatIfBlock(panel.step.ID, c, override, language)
+				meta.Samples = samples
 			default:
 				block.Type = "table"
 				block.Title = literalPageText(title, 16)
@@ -131,7 +204,9 @@ func (p pageRefs) appendFigures(doc *pages.Document, sources map[string]pages.So
 				return &pages.Issue{At: "message_id", Code: "source_invalid", Hint: "图表数据无效"}
 			}
 			source := pages.Source{Ref: ref, Kind: showUITool, MinRole: p.user.Role, OwnerID: &p.user.ID, SourceType: "conversation", SourceID: p.conversation, StepID: panel.step.ID, Meta: meta, Result: raw}
-			if rows, ok := data["rows"].([]map[string]any); ok {
+			if nativeBlock {
+				source.SetFrozenNativeFigure(block.Type, data)
+			} else if rows, ok := data["rows"].([]map[string]any); ok {
 				source.SetFrozenTableFigure(block.Columns, len(rows), figure, link)
 			}
 			sources[ref] = source

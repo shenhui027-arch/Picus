@@ -94,5 +94,68 @@
     "loading": "Loading redaction rules",
     "failed": "Could not load the redaction rules",
     "retry": "Retry"
+  },
+  "ai": {
+    "trigger": "AI Regex & Sample Tester",
+    "title": "AI Regex & Sample Tester",
+    "subtitle": "Generate Go RE2 patterns and verify positive hits + zero false positives on negative samples (read-only)",
+    "safetyNote": "Fills the new rule form for human review — never auto-saves",
+    "applyToForm": "Fill into new rule form",
+    "presetsLabel": "Presets:",
+    "presets": {
+      "employeeId": {
+        "label": "Employee / customer ID",
+        "prompt": "Redact 6-digit employee IDs starting with CORP- while preserving context and never matching trace_id, UUID, or version strings.",
+        "positives": "user=CORP-204518 opened incident #912\noperator_id: CORP-908123 approved change",
+        "negatives": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=00f067aa0ba902b7\nrequest_id=550e8400-e29b-41d4-a716-446655440000\nservice=checkout version=v1.24.3-rc1"
+      },
+      "apiToken": {
+        "label": "Custom API token",
+        "prompt": "Redact internal API tokens prefixed with sk_live_ or pat_ while keeping key names and never matching request IDs or commits.",
+        "positives": "x-api-token=sk_live_9f8e7d6c5b4a39281706\nheader pat_a1b2c3d4e5f60718293a",
+        "negatives": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736\ncommit=9f8e7d6c5b4a39281706 version=v2.1.0"
+      },
+      "cnPhone": {
+        "label": "Phone number (safe on order IDs)",
+        "prompt": "Redact 11-digit phone numbers after phone= or mobile= without false positives on order IDs, timestamps, or UUIDs.",
+        "positives": "notify phone=13812345678 status=sent\ncontact mobile=18698765432 verified",
+        "negatives": "order_id=2026122513812345678\ntimestamp=1766678400123\nrequest_id=550e8400-e29b-41d4-a716-446655440000"
+      }
+    },
+    "promptLabel": "Natural language redaction intent",
+    "promptPlaceholder": "Describe the secret format and what prefix to preserve (Go RE2 syntax; no lookarounds)…",
+    "positiveLabel": "Positive samples (MUST redact, one per line)",
+    "positivePlaceholder": "employee_id=CORP-204518 logged in\nsecret_token=sk_live_9f8e7d6c5b4a39281706",
+    "negativeLabel": "Negative samples (MUST NOT match: trace_id / UUID / version)",
+    "negativePlaceholder": "trace_id=4bf92f3577b34da6a3ce929d0e0e4736\nrequest_id=550e8400-e29b-41d4-a716-446655440000\nversion=v1.24.3-rc1",
+    "lineCount_one": "{{count}} sample",
+    "lineCount_other": "{{count}} samples",
+    "patternLabel": "Candidate regex (Go RE2, editable for direct testing)",
+    "includeBuiltin": "Also apply built-in rules during test",
+    "testing": "Testing…",
+    "testRegex": "Test regex directly",
+    "generating": "Drafting & verifying…",
+    "generateAndVerify": "AI Generate & Verify",
+    "explanationLabel": "AI summary:",
+    "resultsTitle": "Positive & negative regression results",
+    "badge": {
+      "positive": "Positive {{passed}}/{{total}} matched",
+      "negative": "Negative {{passed}}/{{total}} clean",
+      "ready": "Ready to save",
+      "notReady": "Checks not passing"
+    },
+    "positiveResultsTitle": "Positive samples (matched spans highlighted)",
+    "negativeResultsTitle": "Negative samples (false positives flagged)",
+    "sample": {
+      "matched": "{{hits}} hit(s)",
+      "missed": "Missed (needs refinement)",
+      "clean": "Zero false positives",
+      "falsePositive": "False positive ({{hits}})"
+    },
+    "errors": {
+      "promptRequired": "Describe what the rule should redact first",
+      "positivesRequired": "Add at least one positive sample that must be redacted",
+      "patternRequired": "Enter or generate a candidate regex pattern first"
+    }
   }
 }

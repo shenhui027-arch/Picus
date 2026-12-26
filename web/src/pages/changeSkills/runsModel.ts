@@ -15,7 +15,6 @@ import type {
 
 export const runPhases: StepPhase[] = ['precheck', 'version_check', 'change', 'verify', 'observe'];
 
-export const activeRunStatuses = new Set<RunStatus>(['prechecking', 'running', 'rolling_back']);
 export const terminalRunStatuses = new Set<RunStatus>(['succeeded', 'cancelled', 'expired', 'rolled_back']);
 export const frozenRunStatuses = new Set<RunStatus>(['failed', 'unknown', 'rollback_failed', 'manual']);
 

@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
 )
@@ -56,14 +55,18 @@ const (
 )
 
 type logOverview struct {
-	Selector  string             `json:"selector"`
-	Fault     overviewSpan       `json:"fault"`
-	Baseline  []overviewSpan     `json:"baseline"`
-	Lines     overviewLines      `json:"lines"`
-	Templates []overviewTemplate `json:"templates"`
-	Rest      overviewRest       `json:"rest"`
-	Unmerged  []overviewUnmerged `json:"unmerged"`
-	Scan      overviewScan       `json:"scan"`
+	Selector       string             `json:"selector"`
+	Fault          overviewSpan       `json:"fault"`
+	Baseline       []overviewSpan     `json:"baseline"`
+	Lines          overviewLines      `json:"lines"`
+	Templates      []overviewTemplate `json:"templates"`
+	Rest           overviewRest       `json:"rest"`
+	Unmerged       []overviewUnmerged `json:"unmerged"`
+	Scan           overviewScan       `json:"scan"`
+	SourceKind     string             `json:"source_kind,omitempty"`
+	SourceSnapshot string             `json:"source_snapshot,omitempty"`
+	Status         string             `json:"status,omitempty"`
+	Coverage       *LogCoverage       `json:"coverage,omitempty"`
 }
 
 type overviewSpan struct {
@@ -95,13 +98,15 @@ type overviewTemplate struct {
 	FirstNS           string           `json:"first_ns"`
 	LastNS            string           `json:"last_ns"`
 	Query             string           `json:"query"`
+	Anchor            string           `json:"anchor,omitempty"`
 	Samples           []overviewSample `json:"samples"`
 }
 
 type overviewSample struct {
-	NS       string `json:"ns"`
-	Line     string `json:"line"`
-	Baseline *int64 `json:"baseline,omitempty"` // tails only: same full shape in the baseline; nil when unchecked
+	NS        string        `json:"ns"`
+	Line      string        `json:"line"`
+	Baseline  *int64        `json:"baseline,omitempty"` // tails only: same full shape in the baseline; nil when unchecked
+	RecordRef *LogRecordRef `json:"record_ref,omitempty"`
 }
 
 type overviewRest struct {
@@ -165,7 +170,8 @@ type overviewFailed struct {
 	Error string `json:"error"`
 }
 
-func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) overview(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	selector, err := overviewSelector(r.URL.Query().Get("query"))
 	var fault timeRange
 	var baseline []timeRange

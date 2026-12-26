@@ -3,45 +3,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  BookmarkPlus,
-  BookOpen,
-  ChevronDown,
-  Download,
   ExternalLink,
-  FileCode,
   FileText,
-  GitCompare,
   Globe,
   History,
-  LineChart,
   Lock,
-  MoreHorizontal,
-  Presentation,
-  Printer,
   RotateCcw,
-  Share2,
-  Trash2,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { useIsAdmin, useTimezone } from '../../lib/session';
+import { useIsAdmin, useMe, useTimezone } from '../../lib/session';
 import {
   Badge,
   Button,
   buttonClass,
   ConfirmDialog,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   EmptyState,
-  IconButton,
   Page,
   PageHeader,
-  Spinner,
-  Tooltip,
   toast,
   type Tone,
 } from '../../ui';
@@ -51,7 +31,6 @@ import { EvidenceDialog, type EvidenceItem } from '../evidence/EvidenceDrawer';
 import { reportCitation } from '../investigate/reportEvidence';
 import type { EvidenceRowData, SnapshotSource } from './types';
 import { dateParts } from './format';
-import { ReportVersionSelect } from './ReportVersionSelect';
 import { ReportLanguageBadge } from './ReportLanguageBadge';
 import {
   describeError,
@@ -65,10 +44,14 @@ import {
   useRestorePage,
 } from './api';
 import { PageView } from './blocks/PageView';
+import { CanvasEditBar } from './CanvasEditBar';
+import { useCanvasEditSession } from './useCanvasEditSession';
+import { ReportDetailToolbar, type ReportViewMode } from './ReportDetailToolbar';
+import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
 import './investigationSheet.css';
 import { useEvidenceToolLabel, usePageLabels } from './labels';
 import { ReportDialog, SaveTemplateDialog, ShareDialog } from './ReportDialog';
-import { SubscriptionControl, SubscriptionTargetBadge } from './SubscriptionControl';
+import { SubscriptionTargetBadge } from './SubscriptionControl';
 
 function DetailSkeleton({ label }: { label: string }) {
   return (
@@ -115,11 +98,14 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
       : gallery;
   const backLabel = hasDiff ? t('diff.backToDiff') : hasCase ? t('detail.backToCase') : t('detail.backToGallery');
   const queryClient = useQueryClient();
+  const me = useMe().data;
   const isAdmin = useIsAdmin();
   const deletePage = useDeletePage();
   const restorePage = useRestorePage();
   const fillCharts = useFillReportCharts();
 
+  const [viewMode, setViewMode] = useState<ReportViewMode>('canvas');
+  const [discardTo, setDiscardTo] = useState<ReportViewMode | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -148,7 +134,32 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     return () => observer.disconnect();
   }, [pageId, versionNum, detail.isPending]);
 
-  const page = detail.isSuccess ? detail.data : undefined;
+  const editSession = useCanvasEditSession({
+    page: detail.isSuccess ? detail.data : undefined,
+    onCommitted: newVer => {
+      if (!pageId) return;
+      if (versionNum !== null) {
+        navigate(`/reports/${pageId}/v/${newVer}`, { state });
+      } else {
+        void detail.refetch();
+      }
+    },
+  });
+  const page = editSession.page;
+  useEffect(() => {
+    setViewMode('canvas');
+    setDiscardTo(null);
+    editSession.exit();
+  }, [pageId, versionNum, reading]);
+  const exitCanvas = (next: ReportViewMode) => {
+    if (editSession.saving) return;
+    if (editSession.editing && editSession.changeCount > 0) {
+      setDiscardTo(next);
+      return;
+    }
+    if (editSession.editing) editSession.exit();
+    setViewMode(next);
+  };
   const [record, setRecord] = useState<{ snapshot: NonNullable<typeof page>; item: EvidenceItem } | null>(null);
   const readEvidence = useCallback((source: SnapshotSource, row: EvidenceRowData) => {
     if (!page || !source.source_id || !source.step_id || page.source_id !== source.source_id) return;
@@ -335,6 +346,20 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
     ? t('detail.openInvestigation', { id: page.source_id })
     : t('detail.openIncident');
   const isHistorical = Boolean(page && versionNum !== null && page.version < page.current_version);
+  const canEditCanvas = Boolean(
+    !reading &&
+      page &&
+      !isHistorical &&
+      !page.partial &&
+      page.kind === 'conversation' &&
+      page.visibility === 'private' &&
+      me &&
+      page.owner_id === me.id &&
+      page.status !== 'confirmed' &&
+      page.snapshot.header.review !== 'confirmed' &&
+      !page.snapshot.header.confirmed_at &&
+      (page.snapshot.blocks?.length ?? 0) > 0,
+  );
   const comparisonState = { ...state, returnDiff: undefined, reportVersion: page?.version ?? versionNum };
   const canCompare = Boolean(page && page.current_version >= 2);
   const compareFrom = page ? (page.version > 1 ? page.version - 1 : 1) : 1;
@@ -369,213 +394,44 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
 
   return (
     <Page className={cx('gap-3 print:block print:px-0', reading && 'mx-auto w-full max-w-[920px]')}>
-      <div ref={toolbarRef}
-        className={cx(
-          '@container/toolbar sticky top-0 z-20 -mx-(--page-gutter) -mt-(--page-inset) flex flex-wrap items-center justify-between gap-2 px-(--page-gutter) transition-colors motion-fast print:hidden',
-          scrolled
-            ? 'border-b border-line bg-bg py-2'
-            : 'border-b border-transparent bg-bg pt-3',
-        )}
-      >
-        <div className={cx('flex min-w-0 flex-1 items-center gap-2', reading ? 'basis-28' : '@max-[560px]/toolbar:basis-full')}>
-          <Link
-            to={back} state={{ ...state, returnDiff: undefined }}
-            aria-label={backLabel}
-            className="motion-fast inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-fg"
-          >
-            <ArrowLeft size={13} aria-hidden />
-            <span>{backLabel}</span>
-          </Link>
-          {scrolled && page && (
-            <>
-              <span aria-hidden className="h-3.5 w-px shrink-0 bg-line" />
-              <span className="min-w-0 truncate text-[13px] font-semibold text-fg" title={pageTitle}>
-                {pageTitle}
-              </span>
-            </>
-          )}
-        </div>
-
-        {reading && page && (
-          <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-            <span className="tabular-nums">{t('share.reading', { version: page.version })}</span>
-            <Link to={versionNum ? page.version_path : page.path} state={state} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-              {t('share.openReport')}
-            </Link>
-          </div>
-        )}
-        {!reading && <div className="flex max-w-full flex-wrap items-center gap-1.5 @max-[560px]/toolbar:w-full">
-          {page && page.current_version > 0 && (
-            <div className="min-w-0 @max-[560px]/toolbar:flex-1">
-              <ReportVersionSelect
-                latest={page.current_version}
-                value={page.version}
-                label={t('detail.versionLabel')}
-                onChange={v => navigate(v === page.current_version ? page.path : `/reports/${page.id}/v/${v}`, { state })}
-                className={cx(
-                  'w-auto whitespace-nowrap text-xs tabular-nums @max-[560px]/toolbar:max-w-full @max-[560px]/toolbar:px-2 @[560px]/toolbar:min-w-[7.5rem]',
-                  scrolled ? 'h-7' : 'h-8',
-                )}
-              />
-            </div>
-          )}
-
-          {page && showOrigin && (
-            <Link
-              to={page.open_path}
-              aria-label={originLabel} title={originLabel}
-              className={cx(buttonClass({ variant: 'primary', size: scrolled ? 'sm' : 'md' }), '@max-[560px]/toolbar:px-2!')}
-            >
-              <ExternalLink size={13} aria-hidden />
-              <span className="hidden @[720px]/toolbar:inline">{originLabel}</span>
-            </Link>
-          )}
-
-          {page && <SubscriptionControl pageId={page.id} briefSeries={page.brief_series} />}
-
-          {page && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size={scrolled ? 'sm' : 'md'}
-                  variant="secondary"
-                  disabled={exportingHtml || exportingWord}
-                  aria-label={t('export.button')}
-                  className="@max-[560px]/toolbar:px-2!"
-                >
-                  {exportingHtml || exportingWord ? <Spinner size={12} /> : <Download size={13} aria-hidden />}
-                  <span className="hidden @[720px]/toolbar:inline">{t('export.button')}</span>
-                  <ChevronDown size={12} aria-hidden className="hidden @[720px]/toolbar:block" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-72">
-                <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                  <Link state={state} to={`/reports/${page.id}/v/${page.version}?print=1&layout=document`}>
-                    <Printer size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span className="font-medium">{t('export.pdfDoc')}</span>
-                      <span className="text-[11px] text-dim">{t('export.pdfDocHint')}</span>
-                    </div>
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="items-start gap-2.5 py-2"
-                  disabled={exportingWord}
-                  onSelect={() => void handleDownloadWord()}
-                >
-                  <FileText size={15} aria-hidden className="mt-0.5 shrink-0 text-accent-fg" />
-                  <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                    <span className="font-medium">{t('export.word')}</span>
-                    <span className="text-[11px] text-dim">{t('export.wordHint')}</span>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild className="items-start gap-2.5 py-2">
-                  <Link state={state} to={`/reports/${page.id}/v/${page.version}?print=1&layout=slides`}>
-                    <Presentation size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
-                    <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                      <span>{t('export.pdfSlides')}</span>
-                      <span className="text-[11px] text-dim">{t('export.pdfSlidesHint')}</span>
-                    </div>
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="items-start gap-2.5 py-2"
-                  disabled={exportingHtml}
-                  onSelect={() => void handleDownloadHtml()}
-                >
-                  <FileCode size={15} aria-hidden className="mt-0.5 shrink-0 text-muted" />
-                  <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                    <span>{t('export.html')}</span>
-                    <span className="text-[11px] text-dim">{t('export.htmlLightHint')}</span>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <p className="m-0 px-2.5 py-1.5 text-[11px] leading-4 text-dim">
-                  {t('export.panelTip')}
-                </p>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {page && (
-            <Button size={scrolled ? 'sm' : 'md'} variant={showOrigin ? 'secondary' : 'primary'} className="@max-[560px]/toolbar:px-2!" aria-label={t('gallery.share')} onClick={() => setShareOpen(true)}>
-              <Share2 size={13} aria-hidden />
-              <span className="hidden @[360px]/toolbar:inline">{t('gallery.share')}</span>
-            </Button>
-          )}
-
-          {page && (
-            <DropdownMenu>
-              <Tooltip content={t('detail.moreActions')}>
-                <DropdownMenuTrigger asChild>
-                  <IconButton ref={moreActions} label={t('detail.moreActions')} tooltip={false}>
-                    <MoreHorizontal size={14} aria-hidden />
-                  </IconButton>
-                </DropdownMenuTrigger>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem asChild>
-                  <Link to={`${page.version_path}?read=1`} state={state}>
-                    <BookOpen size={14} aria-hidden className="text-muted" />
-                    {t('detail.readVersion', { version: page.version })}
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={!canCompare}
-                  onSelect={() => {
-                    if (canCompare) navigate(`/reports/${page.id}/diff?from=${compareFrom}&to=${compareTo}`, { state: comparisonState });
-                  }}
-                >
-                  <GitCompare size={14} aria-hidden className="text-muted" />
-                  <span>{t('diff.compareButton')}</span>
-                </DropdownMenuItem>
-                {page.brief_series && (
-                  <DropdownMenuItem onSelect={() => navigate(`/reports/${page.id}/diff?previous=1`, { state: comparisonState })}>
-                    <GitCompare size={14} aria-hidden className="text-muted" />
-                    <span>{t('diff.comparePreviousIssue')}</span>
-                  </DropdownMenuItem>
-                )}
-                {hasOrigin && (
-                  <DropdownMenuItem onSelect={() => navigate(page.open_path)}>
-                    <ExternalLink size={14} aria-hidden className="text-muted" />
-                    <span>{page.kind === 'investigation' ? originLabel : t('share.openSource')}</span>
-                  </DropdownMenuItem>
-                )}
-                <Tooltip content={saveTemplateDisabledTip} disabled={canSaveTemplate || !saveTemplateDisabledTip}>
-                  <DropdownMenuItem
-                    disabled={!canSaveTemplate}
-                    onSelect={() => {
-                      if (canSaveTemplate) setSaveTplOpen(true);
-                    }}
-                  >
-                    <BookmarkPlus size={14} aria-hidden className="text-muted" />
-                    <span>{t('personalTemplates.saveButton')}</span>
-                  </DropdownMenuItem>
-                </Tooltip>
-                {isAdmin && page.kind === 'investigation' && page.source_type === 'report' && (
-                  <DropdownMenuItem disabled={fillCharts.isPending} onSelect={handleFillCharts}>
-                    {fillCharts.isPending ? <Spinner size={12} /> : <LineChart size={14} aria-hidden className="text-muted" />}
-                    <span>{t('fillCharts.button')}</span>
-                  </DropdownMenuItem>
-                )}
-                {page.can_delete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-bad-text focus:text-bad-text"
-                      onSelect={() => setDeleteOpen(true)}
-                    >
-                      <Trash2 size={14} aria-hidden />
-                      <span>{t('gallery.delete')}</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>}
-      </div>
+      <ReportDetailToolbar
+        toolbarRef={toolbarRef}
+        moreActionsRef={moreActions}
+        scrolled={scrolled}
+        reading={reading}
+        back={back}
+        backLabel={backLabel}
+        state={state}
+        page={page}
+        pageTitle={pageTitle}
+        versionNum={versionNum}
+        viewMode={viewMode}
+        onViewModeChange={next => {
+          if (next !== viewMode) exitCanvas(next);
+        }}
+        canEditCanvas={canEditCanvas}
+        editingCanvas={editSession.editing}
+        onToggleEditCanvas={() => (editSession.editing ? exitCanvas('canvas') : editSession.enter())}
+        showOrigin={showOrigin}
+        hasOrigin={hasOrigin}
+        originLabel={originLabel}
+        exportingHtml={exportingHtml}
+        exportingWord={exportingWord}
+        onDownloadWord={() => void handleDownloadWord()}
+        onDownloadHtml={() => void handleDownloadHtml()}
+        onOpenShare={() => setShareOpen(true)}
+        canCompare={canCompare}
+        compareFrom={compareFrom}
+        compareTo={compareTo}
+        comparisonState={comparisonState}
+        canSaveTemplate={canSaveTemplate}
+        saveTemplateDisabledTip={saveTemplateDisabledTip}
+        onOpenSaveTemplate={() => setSaveTplOpen(true)}
+        isAdmin={isAdmin}
+        fillChartsPending={fillCharts.isPending}
+        onFillCharts={handleFillCharts}
+        onOpenDelete={() => setDeleteOpen(true)}
+      />
 
       <header ref={titleRef} className="min-w-0">
         <h1
@@ -740,29 +596,54 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
             </div>
           )}
 
-          <PageView
-            key={`${page.id}:${page.version}`}
-            snapshot={page.snapshot}
-            investigation={investigation}
-            reading={reading}
-            onReadEvidence={investigation && !reading && page.source_type === 'report' ? readEvidence : undefined}
-            reportSourceId={page.source_id}
-            initialBlock={versionNum ? params.get('block') : null}
-            initialEvidence={versionNum ? params.get('evidence') : null}
-            status={page.status}
-            partial={page.partial}
-            showHeader
-            hideTitle={hideSnapshotTitle}
-            exportMeta={{
-              reportId: page.id,
-              reportTitle: pageTitle,
-              object: page.object,
-              version: page.version,
-              timezone,
-              sourceSummary,
-            }}
-            className="print:mt-4"
-          />
+          {viewMode === 'document' && !reading ? (
+            <ReportInlineDocumentView snapshot={page.snapshot} page={page} />
+          ) : viewMode === 'deck' && !reading ? (
+            <ReportInlineDeckView snapshot={page.snapshot} page={page} />
+          ) : (
+            <>
+              <PageView
+                key={`${page.id}:${page.version}`}
+                snapshot={page.snapshot}
+                investigation={investigation}
+                reading={reading}
+                canvasEdit={editSession.editing ? editSession.controller : undefined}
+                onReadEvidence={investigation && !reading && page.source_type === 'report' ? readEvidence : undefined}
+                reportSourceId={page.source_id}
+                initialBlock={versionNum ? params.get('block') : null}
+                initialEvidence={versionNum ? params.get('evidence') : null}
+                status={page.status}
+                partial={page.partial}
+                showHeader
+                hideTitle={hideSnapshotTitle}
+                exportMeta={{
+                  reportId: page.id,
+                  reportTitle: pageTitle,
+                  object: page.object,
+                  version: page.version,
+                  timezone,
+                  sourceSummary,
+                }}
+                className="print:mt-4"
+              />
+              {editSession.editing && (
+                <CanvasEditBar
+                  changeCount={editSession.changeCount}
+                  validationError={editSession.validationError}
+                  canUndo={editSession.canUndo}
+                  saving={editSession.saving}
+                  previewing={editSession.previewing}
+                  previewDiff={editSession.previewDiff}
+                  onClearPreview={editSession.clearPreview}
+                  onUndo={editSession.undo}
+                  onReset={editSession.reset}
+                  onPreviewDiff={editSession.runPreview}
+                  onSave={editSession.save}
+                  onCancel={() => exitCanvas('canvas')}
+                />
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -780,6 +661,21 @@ export function ReportDetailPage({ pageId, versionNum, detail, reading }: {
           <SaveTemplateDialog page={page} open onOpenChange={setSaveTplOpen} />
         </ReportDialog>
       )}
+
+      <ConfirmDialog
+        open={discardTo !== null}
+        onOpenChange={open => { if (!open) setDiscardTo(null); }}
+        title={t('studio.discardTitle')}
+        confirm={t('studio.discard')}
+        tone="danger"
+        onConfirm={() => {
+          editSession.exit();
+          if (discardTo) setViewMode(discardTo);
+          setDiscardTo(null);
+        }}
+      >
+        {t('studio.discardHint')}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={!reading && deleteOpen}

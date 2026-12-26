@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type {
+  CustomTemplate,
   PageSnapshot,
   PageTemplate,
   PersonalTemplate,
@@ -363,6 +364,69 @@ export function sampleDataForBlock(
           { index: 2, at: tsAt(11), level: 'WARN', line: tr('templates.samples.items.logRetry', '退避重试 200 ms（第 2 次）') },
         ],
       };
+    case 'visual_canvas':
+      return {
+        kind: 'visual_canvas',
+        title: blk.title || tr('blocks.defaultTitle.visual_canvas', 'AI 示意画布'),
+        subtitle: tr('studio.samples.visualCanvasSubtitle', '核心链路架构与关键指标标注'),
+        caption: tr('studio.samples.visualCanvasCaption', '冻结自对话画布 · 交互渲染支持自适应高度'),
+        height: 180,
+        html: `<div class="canvas-card c-blue" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+  <div><div style="font-weight:600;">Gateway → Order → Ledger DB</div><div style="opacity:.8;font-size:12px;margin-top:2px;">P99 185 ms · 99.96%</div></div>
+  <span class="canvas-pill c-emerald">Healthy</span>
+</div>`,
+        summary_notes: [
+          { field: tr('templates.samples.objects.gwSvc', '网关服务'), value: 'P99 42 ms' },
+          { field: tr('templates.samples.objects.orderCore', '下单服务'), value: 'P99 185 ms' },
+        ],
+      };
+    case 'compare_card':
+      return {
+        kind: 'compare_card',
+        title: blk.title || tr('blocks.defaultTitle.compare_card', '双侧对比卡'),
+        left_label: tr('doc.table.before', '变更前'),
+        right_label: tr('doc.table.after', '变更后'),
+        summary: tr('studio.samples.compareSummary', '发布后错误率与尾部延迟显著回落。'),
+        items: [
+          {
+            label: tr('templates.samples.metrics.errorRate', '错误率'),
+            left: 2.45,
+            right: 0.35,
+            left_display: '2.45%',
+            right_display: '0.35%',
+            delta: '-2.10 pp',
+            unit: '%',
+            tone: 'ok',
+          },
+          {
+            label: tr('templates.samples.metrics.p99Latency', 'P99 延迟'),
+            left: 352,
+            right: 152,
+            left_display: '352 ms',
+            right_display: '152 ms',
+            delta: '-56.8%',
+            unit: 'ms',
+            tone: 'ok',
+          },
+        ],
+      };
+    case 'what_if':
+      return {
+        kind: 'what_if',
+        title: blk.title || tr('blocks.defaultTitle.what_if', 'What-If 假设推演'),
+        assumption_source: 'original_reply',
+        assumption_note: tr('frozenGenui.whatIf.originalReplyBadge', '原回答的假设 · 未保存本次调整'),
+        baseline: {
+          controls: [
+            { key: 'replicas', label: tr('studio.samples.whatIfReplicas', '副本数'), value: 6, display: '6', unit: '' },
+            { key: 'qps', label: tr('studio.samples.whatIfTraffic', '目标流量'), value: 4800, display: '4,800 req/s', unit: 'req/s' },
+          ],
+          metrics: [
+            { label: tr('studio.samples.whatIfCpu', '预计 CPU 水位'), value: 64, display: '64%', unit: '%', warn_at: 75, bad_at: 90 },
+            { label: tr('studio.samples.whatIfHeadroom', '剩余冗余容量'), value: 36, display: '36%', unit: '%', invert_tone: true, warn_at: 25, bad_at: 10 },
+          ],
+        },
+      };
     default:
       return null;
   }
@@ -420,6 +484,8 @@ export function buildTemplateSnapshot(
 
   return {
     timezone: effectiveTz,
+    theme: tpl.theme,
+    layout_preset: tpl.layout_preset,
     header: {
       title,
       summary,
@@ -427,6 +493,57 @@ export function buildTemplateSnapshot(
     },
     blocks,
     sources: [],
+  };
+}
+
+/** Projects a CustomTemplate (either layout_spec-driven or base-preset-bound) onto a PageTemplate for rendering. */
+export function customTemplateToPageTemplate(
+  custom: CustomTemplate,
+  presets: PageTemplate[],
+): PageTemplate | null {
+  const spec = custom.layout_spec;
+  if (spec && spec.blocks && spec.blocks.length > 0) {
+    const bindings = custom.bindings ?? {};
+    const slots: TemplateSlot[] = (spec.slots ?? []).map(slot => {
+      const bound = bindings[slot.key];
+      return bound ? { ...slot, sources: [bound] } : slot;
+    });
+    return {
+      key: custom.key,
+      version: Math.max(1, custom.template_version || 1),
+      title: custom.name,
+      purpose: custom.description || undefined,
+      category: custom.category,
+      theme: custom.theme,
+      layout_preset: spec.layout_preset,
+      entrypoints: ['assistant', 'manual_workflow'],
+      skills: [],
+      slots,
+      blocks: spec.blocks,
+      sections: spec.sections,
+      cover: spec.cover ?? [],
+      example: true,
+      assistant_eligible: custom.assistant_eligible,
+    };
+  }
+  const canonicalKey = canonicalTemplateKey(custom.base_template_key || custom.template_key);
+  const base =
+    presets.find(item => item.key === custom.template_key) ??
+    presets.find(item => item.key === canonicalKey);
+  if (!base) return null;
+  const bindings = custom.bindings ?? {};
+  return {
+    ...base,
+    key: custom.key,
+    title: custom.name || base.title,
+    purpose: custom.description || base.purpose,
+    category: custom.category || base.category,
+    theme: custom.theme || base.theme,
+    assistant_eligible: custom.assistant_eligible,
+    slots: (base.slots ?? []).map(slot => {
+      const bound = bindings[slot.key];
+      return bound ? { ...slot, sources: [bound] } : slot;
+    }),
   };
 }
 
@@ -451,6 +568,7 @@ export function resolvePersonalTemplate(
   });
   return {
     ...base,
+    key: personal.key,
     title: personal.name || base.title,
     slots: nextSlots,
   };

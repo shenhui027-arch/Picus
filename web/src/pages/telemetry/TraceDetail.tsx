@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GitCompareArrows, ListTree, Route, ScrollText, Search, ShieldCheck, Table as TableIcon, BarChart3, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, FileText, GitCompareArrows, ListTree, Route, ScrollText, Search, ShieldCheck, Table as TableIcon, BarChart3, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExploreLink } from './exploreNavigation';
@@ -8,6 +8,10 @@ import { useTimezone } from '../../lib/session';
 import { Badge, BlockError, Button, CopyButton, Drawer, EmptyState, IconButton, Panel, SearchBox, Segmented, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { hasEbpfInstrumentation } from './apmApi';
 import { errorMessage, formatDuration, formatTime, GrafanaLink, logLevelTone, Skeleton, SourceErrorState, type TimeRange } from './common';
+import { classifyLogState, LogCoverageBanner } from './LogCoverageBanner';
+import { LogRecordDrawer } from './LogRecordDrawer';
+import type { LogRecordRef } from './logsApi';
+import { traceLogsHref } from './logExplore';
 import { fetchTrace, fetchTraceLogs, type Span, type TraceDetail } from './tracesApi';
 import { TraceFlameGraph } from './TraceFlameGraph';
 import { computeCriticalPath, computeSelfTimes, seriesBackgrounds, TraceWaterfall, waterfallRows } from './TraceWaterfall';
@@ -97,6 +101,7 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
   const timeZone = useTimezone();
   const [view, setView] = useState<DetailTab>('tree');
   const [selectedSpan, setSelectedSpan] = useState<Span | null>(null);
+  const [selectedRecordRef, setSelectedRecordRef] = useState<LogRecordRef | null>(null);
   const [highlightedService, setHighlightedService] = useState<string | null>(null);
   const [showCriticalPath, setShowCriticalPath] = useState(false);
   const [sortKey, setSortKey] = useState<SpanSortKey>('duration');
@@ -189,13 +194,6 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
     }),
     [trace.start, trace.duration_ms],
   );
-  const logsParams = new URLSearchParams({
-    trace_id: trace.trace_id,
-    ...(highlightedService ? { service: highlightedService } : {}),
-    from: String(traceRange.start),
-    to: String(traceRange.end),
-  });
-
   const toggleSort = (col: SpanSortKey) => {
     if (sortKey === col) setSortDesc(d => !d);
     else {
@@ -517,11 +515,28 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
         {view === 'logs' && (
           <div className="flex flex-col gap-2 p-4">
             <ExploreLink
-              to={`/explore?tab=logs&${logsParams.toString()}`}
+              to={traceLogsHref(trace, traceRange, highlightedService, traceLogsQuery.data)}
               className="self-end text-xs font-medium text-accent-fg motion-fast transition-colors hover:underline"
             >
               {t('traces.detail.viewLogs')}
             </ExploreLink>
+            {traceLogsQuery.data?.coverage && (
+              <LogCoverageBanner
+                compact
+                coverage={traceLogsQuery.data.coverage}
+                state={classifyLogState(
+                  {
+                    items: traceLogsQuery.data.items,
+                    total: traceLogsQuery.data.total,
+                    limit: 200,
+                    status: traceLogsQuery.data.status,
+                    coverage: traceLogsQuery.data.coverage,
+                  },
+                  traceLogsQuery.isError ? traceLogsQuery.error : null,
+                )}
+                onRetry={() => void traceLogsQuery.refetch()}
+              />
+            )}
             {traceLogsQuery.isPending ? (
               <Skeleton height={160} />
             ) : traceLogsQuery.isError ? (
@@ -540,6 +555,16 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
                       {line.level && <StatusPill tone={logLevelTone(line.level)}>{line.level}</StatusPill>}
                       <span className="shrink-0 text-muted">{line.service}</span>
                       <span className="min-w-0 flex-1 break-all text-fg">{line.line}</span>
+                      {line.record_ref && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecordRef(line.record_ref!)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 font-sans text-[11px] text-muted transition-colors hover:border-accent/50 hover:text-fg"
+                        >
+                          <FileText size={11} aria-hidden />
+                          {t('logs.record.inspect')}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -548,6 +573,12 @@ function TraceBody({ trace, onCompare, onClose }: { trace: TraceDetail; onCompar
           </div>
         )}
       </section>
+
+      <LogRecordDrawer
+        recordRef={selectedRecordRef}
+        onClose={() => setSelectedRecordRef(null)}
+        onSelectRecord={setSelectedRecordRef}
+      />
 
       {/* Span inspection Drawer */}
       <Drawer

@@ -1,10 +1,139 @@
 package alertrules
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
+	"time"
+
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
 
 	"picus/internal/anomaly"
 )
+
+func TestNoiseCoverageRequiresRepeatedFiringsAndCountsBeforeLimit(t *testing.T) {
+	first, last := time.Now().Add(-20*24*time.Hour), time.Now().Add(-time.Hour)
+	sample := func(recent, total int) noiseSample {
+		return noiseSample{AnomalyNoise: AnomalyNoise{Firings7d: recent, Firings30d: total}, first: &first, last: &last}
+	}
+	for _, tc := range []struct {
+		status                               string
+		history                              map[string]noiseSample
+		gaps                                 []string
+		firings, observed, assessed, matched int
+	}{
+		{"no_data", nil, nil, 0, 0, 0, 0},
+		{"not_configured", nil, []string{"rules_unconfigured"}, 0, 0, 0, 0},
+		{"insufficient", map[string]noiseSample{"one": sample(2, 2), "two": sample(1, 1)}, nil, 3, 2, 0, 0},
+		{"quiet", map[string]noiseSample{"one": sample(0, 3)}, nil, 3, 1, 1, 0},
+		{"noisy", map[string]noiseSample{"one": sample(3, 3), "two": sample(6, 8)}, nil, 11, 2, 2, 2},
+		{"partial", map[string]noiseSample{"one": sample(0, 3)}, []string{"shadow"}, 3, 1, 1, 0},
+		{"partial", map[string]noiseSample{"one": sample(3, 3)}, []string{"rules"}, 3, 1, 1, 1},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			res := NoiseDiagnoseResponse{Coverage: NoiseCoverage{MinimumFirings: minNoiseFirings, Gaps: tc.gaps}}
+			res.rankNoise(tc.history, nil, nil, 1)
+			c := res.Coverage
+			if c.Status != tc.status || c.Firings != tc.firings || c.ObservedRules != tc.observed || c.AssessedRules != tc.assessed ||
+				res.Total != tc.matched || len(res.Items) != min(1, tc.matched) || res.Summary != "" {
+				t.Fatalf("unexpected diagnosis: %+v", res)
+			}
+			if tc.firings == 0 && (c.FirstFiring != nil || c.LastFiring != nil) ||
+				tc.firings > 0 && (c.FirstFiring == nil || c.LastFiring == nil || !c.FirstFiring.Equal(first) || !c.LastFiring.Equal(last)) {
+				t.Fatalf("wrong time coverage: %+v", c)
+			}
+		})
+	}
+}
+
+func TestNoiseCandidatesPreserveRuleSettings(t *testing.T) {
+	avg := 2.0
+	stats := AnomalyNoise{Firings7d: 6, Firings30d: 6, AvgMinutes30d: &avg}
+	cr := customRule{ruleSpec: ruleSpec{
+		Name: "SlowQuery", Expr: "up == 0", Severity: "warning", For: "2m",
+		Labels: map[string]string{"team": "ops"}, Summary: "summary", Description: "detail", Enabled: false,
+	}}
+	item, ok := diagnoseStandardRule(cr.Name, cr, true, v1.AlertingRule{}, false, stats)
+	if !ok || len(item.Recommendations) == 0 || item.Recommendations[0].Action != "increase_for" {
+		t.Fatalf("missing hold suggestion: %+v", item)
+	}
+	var patch alertRuleCatalogPayload
+	if err := json.Unmarshal(item.Recommendations[0].CandidatePatch, &patch); err != nil || patch.For != "10m" ||
+		patch.Enabled || patch.Labels["team"] != "ops" || patch.Summary != cr.Summary || patch.Description != cr.Description {
+		t.Fatalf("lost custom settings: %+v, err=%v", patch, err)
+	}
+	cr.For = "30m"
+	for _, custom := range []bool{true, false} {
+		item, ok := diagnoseStandardRule(cr.Name, cr, custom, v1.AlertingRule{}, false, stats)
+		if !ok || item.Recommendations == nil || len(item.Recommendations) != 0 {
+			t.Fatalf("must not shorten a hold or recommend an absent rule: %+v", item)
+		}
+	}
+
+	svc := newTestAlertService(t, "")
+	disabled := false
+	rule := anomaly.Rule{
+		Name: "test_noise_latency", Title: "Latency", Category: anomaly.CategoryLatency, Form: anomaly.FormService,
+		Source: &anomaly.Source{Kind: "spanmetrics"}, Enabled: &disabled, Weekly: &disabled,
+		Signal: anomaly.Signal{Expr: "sum by (service) (request_latency_seconds)", By: []string{"service"}, Unit: "seconds"},
+		Detect: &anomaly.Detect{For: model.Duration(5 * time.Minute), NewNormalAfter: model.Duration(24 * time.Minute)},
+		Volume: &anomaly.Volume{Expr: "sum by (service) (request_rate)", Min: 8}, Summary: "keep summary",
+	}
+	for _, volume := range []*anomaly.Volume{rule.Volume, nil} {
+		rule.Volume = volume
+		resolved, err := anomaly.Active().ResolveRule(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, ok := diagnoseAnomalyRule(resolved, stats)
+		if !ok || len(item.Recommendations) != 2 {
+			t.Fatalf("expected hold and threshold candidates only: %+v", item)
+		}
+		for _, rec := range item.Recommendations {
+			bt := svc.Backtest(t.Context(), BacktestRequest{Kind: rec.BacktestKind, Rule: rec.CandidatePatch})
+			if !bt.Valid || bt.GeneratedPromQL == "" || len(bt.RecordingRules) == 0 {
+				t.Fatalf("disabled rule was not compiled for replay: %+v", bt)
+			}
+			var draft anomalyRuleDraft
+			if err := json.Unmarshal(rec.CandidatePatch, &draft); err != nil {
+				t.Fatal(err)
+			}
+			got, issues := buildAndValidateAnomalyDraft(draft)
+			r := got.Rule
+			if len(issues) != 0 || r.Mode != anomaly.ModeActive || r.Enabled == nil || *r.Enabled ||
+				r.Weekly == nil || *r.Weekly || r.Source == nil || *r.Source != *rule.Source || r.Summary != rule.Summary ||
+				(r.Volume == nil) != (volume == nil) || volume != nil && *r.Volume != *volume ||
+				r.Detect == nil || r.Detect.NewNormalAfter != rule.Detect.NewNormalAfter ||
+				rec.Action == "increase_for" && draft.For != "6m" {
+				t.Fatalf("changed unrelated settings or invalid hold: %s, issues=%v", rec.CandidatePatch, issues)
+			}
+		}
+	}
+}
+
+func TestNoiseDiagnoseMissingAndUnreadableHistory(t *testing.T) {
+	svc := newTestAlertService(t, "")
+	client := &fakeLLMClient{responses: []string{`{"summary":"unused"}`}}
+	svc.UseModels(fakeModels{client: client})
+	svc.pool = nil
+	req := NoiseDiagnoseRequest{UseAI: true, ModelID: 1}
+	res, err := svc.DiagnoseNoise(t.Context(), req)
+	if err != nil || res.Coverage.Status != "not_configured" || len(res.Coverage.Gaps) == 0 || client.calls.Load() != 0 {
+		t.Fatalf("missing history: %+v, err=%v", res, err)
+	}
+	if testPool == nil {
+		return
+	}
+	svc.pool = testPool
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	res, err = svc.DiagnoseNoise(ctx, req)
+	if err != nil || res.Coverage.Status != "unavailable" || len(res.Coverage.Gaps) == 0 ||
+		res.Summary != "" || res.LLMEnriched || client.calls.Load() != 0 {
+		t.Fatalf("unreadable history: %+v, err=%v", res, err)
+	}
+}
 
 func TestAnomalyNoiseCombinesModesAndCountsLatestFinishedReports(t *testing.T) {
 	if testPool == nil {

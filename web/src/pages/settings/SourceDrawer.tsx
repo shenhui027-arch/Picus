@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Radar, RotateCcw, XCircle } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -8,9 +8,11 @@ import {
   Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Segmented, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
 } from '../../ui';
 import {
-  authTypes, savedDraft, useGrafanaCatalog, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type Source, type SourceKind, type UnboundSource,
+  authTypes, isLogStoreKind, logStoreAuthTypes, mergeInferredFields, savedDraft, useGrafanaCatalog, useInspectSource, usePreviewReset, usePreviewSource, useResetSource, useSaveSource, useTestSource, viaGrafanaKinds, type AuthType, type Draft, type LogFieldMapping, type Source, type SourceKind, type UnboundSource,
 } from './api';
+import { LogStoreFields, LogStoreProbeCard } from './LogStoreFields';
 import { FormError, probeText, useOpenCount } from './parts';
+import { SourceInspectCard } from './SourceInspectCard';
 
 /** Editing one data source in a side drawer; `source` null closes it. */
 export function SourceDrawer({ source, rebind, onClose, onUnbound }: {
@@ -106,6 +108,11 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.grafana_not_configured': 'grafana_uid',
   'datasources.grafana_auth': 'grafana_uid',
   'datasources.grafana_unreachable': 'grafana_uid',
+  'datasources.invalid_environment': 'environment',
+  'datasources.invalid_index': 'indices',
+  'datasources.indices_required': 'indices',
+  'datasources.too_many_indices': 'indices',
+  'datasources.invalid_field': 'fields',
 };
 
 function SourceForm({ source, rebind, onDone, onUnbound }: {
@@ -117,7 +124,9 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
   const [confirmation, setConfirmation] = useState<{ draft: Draft; items: UnboundSource[] } | null>(null);
   const busy = save.isPending || preview.isPending;
   const test = useTestSource();
+  const inspect = useInspectSource();
   const [draft, setDraft] = useState<Draft>(savedDraft(source));
+  const [expandFieldsSignal, setExpandFieldsSignal] = useState(0);
   const canUseGrafana = viaGrafanaKinds.includes(source.kind);
   const [via, setVia] = useState<'direct' | 'grafana'>(source.grafana_uid || rebind ? 'grafana' : 'direct');
   const viaGrafana = canUseGrafana && via === 'grafana';
@@ -131,8 +140,14 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
     test.reset();
+    inspect.reset();
     save.reset();
     preview.reset();
+  };
+  const applyInferredFields = (inferred: Partial<LogFieldMapping>) => {
+    change({ fields: mergeInferredFields(draft.fields, inferred) });
+    setExpandFieldsSignal(count => count + 1);
+    toast({ title: t('inspect.fieldsApplied'), tone: 'ok' });
   };
   // Saving an empty direct address disables monitoring and clears credentials.
   const sent = (): Draft => (viaGrafana
@@ -171,7 +186,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
     else persist(draft);
   };
 
-  const error = save.error ?? preview.error ?? test.error;
+  const error = save.error ?? preview.error ?? test.error ?? inspect.error;
   // The server checks the address before the browser address, so with a well-formed address the browser address is the bad one.
   const errorField = error instanceof ApiError && error.code
     ? (error.code === 'datasources.invalid_url' && source.kind === 'grafana' && wellFormed(draft.url) ? 'public_url' : fieldOf[error.code])
@@ -185,7 +200,7 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
           <div>
             <Segmented<'direct' | 'grafana'>
               value={via}
-              onChange={value => { setVia(value); test.reset(); save.reset(); }}
+              onChange={value => { setVia(value); test.reset(); inspect.reset(); save.reset(); }}
               label={t('via.label')}
               options={[{ value: 'direct', label: t('via.direct') }, { value: 'grafana', label: t('via.grafana') }]}
             />
@@ -193,21 +208,40 @@ function SourceForm({ source, rebind, onDone, onUnbound }: {
         )}
         {viaGrafana
           ? <GrafanaPicker key="grafana" kind={source.kind} catalog={catalog} value={draft.grafana_uid} onChange={uid => change({ grafana_uid: uid })} error={fieldError('grafana_uid')} />
-          : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} />}
-        <div className="min-h-5" role="status">
+          : <DirectFields key="direct" source={source} draft={draft} change={change} keepsSecret={keepsSecret} fieldError={fieldError} expandFieldsSignal={expandFieldsSignal} />}
+        <div className="flex min-h-5 flex-col gap-3" role="status">
           {test.data && (
-            <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
-              {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
-              <span className="break-words">{probeText(t, test.data)}</span>
-            </p>
+            isLogStoreKind(source.kind) ? (
+              <LogStoreProbeCard key={test.submittedAt} result={test.data} />
+            ) : (
+              <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
+                {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
+                <span className="break-words">{probeText(t, test.data)}</span>
+              </p>
+            )
+          )}
+          {inspect.data && (
+            <SourceInspectCard
+              key={inspect.submittedAt}
+              result={inspect.data}
+              onApplyFields={isLogStoreKind(source.kind) ? applyInferredFields : undefined}
+            />
           )}
         </div>
         <FormError message={errorField ? undefined : error?.message} />
       </fieldset>
-      <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
+      <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
         <Button disabled={test.isPending || (viaGrafana ? !picked : !draft.url.trim())} onClick={() => test.mutate({ kind: source.kind, ...sent() })}>
           {test.isPending && <Spinner />}
           {test.isPending ? t('test.running') : t('test.draft')}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={inspect.isPending || (viaGrafana ? !picked : !draft.url.trim())}
+          onClick={() => inspect.mutate({ kind: source.kind, ...sent() })}
+        >
+          {inspect.isPending ? <Spinner /> : <Radar size={14} aria-hidden />}
+          {inspect.isPending ? t('inspect.running') : t('inspect.run')}
         </Button>
         <span className="flex-1" />
         <Button onClick={onDone}>{t('form.cancel')}</Button>
@@ -292,10 +326,12 @@ function GrafanaPicker({ kind, catalog, value, onChange, error }: {
   );
 }
 
-function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
-  source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined;
+function DirectFields({ source, draft, change, keepsSecret, fieldError, expandFieldsSignal }: {
+  source: Source; draft: Draft; change: (patch: Partial<Draft>) => void; keepsSecret: boolean; fieldError: (field: keyof Draft) => string | undefined; expandFieldsSignal: number;
 }) {
   const { t } = useTranslation('datasources');
+  const logStore = isLogStoreKind(source.kind);
+  const availableAuthTypes = logStore ? logStoreAuthTypes : authTypes;
   return (
     <div className="ui-reveal flex flex-col gap-4">
         <Field label={t('form.url')} error={fieldError('url')}>
@@ -313,7 +349,7 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
           {control => (
             <Select value={draft.auth_type} onValueChange={value => change({ auth_type: value as AuthType, secret: '' })}>
               <SelectTrigger {...control}><SelectValue /></SelectTrigger>
-              <SelectContent>{authTypes.map(type => <SelectItem key={type} value={type}>{t(`auth.${type}`)}</SelectItem>)}</SelectContent>
+              <SelectContent>{availableAuthTypes.map(type => <SelectItem key={type} value={type}>{t(`auth.${type}`)}</SelectItem>)}</SelectContent>
             </Select>
           )}
         </Field>
@@ -324,7 +360,11 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
                 {control => <Input {...control} value={draft.username} onChange={e => change({ username: e.target.value })} autoComplete="off" spellCheck={false} />}
               </Field>
             )}
-            <Field label={draft.auth_type === 'basic' ? t('form.password') : t('form.token')} error={fieldError('secret')}>
+            <Field
+              label={draft.auth_type === 'basic' ? t('form.password') : draft.auth_type === 'api_key' ? t('form.apiKey') : t('form.token')}
+              hint={draft.auth_type === 'api_key' ? t('form.apiKeyHint') : undefined}
+              error={fieldError('secret')}
+            >
               {control => (
                 <Input
                   {...control} type="password" autoComplete="new-password" value={draft.secret} onChange={e => change({ secret: e.target.value })}
@@ -333,6 +373,9 @@ function DirectFields({ source, draft, change, keepsSecret, fieldError }: {
               )}
             </Field>
           </div>
+        )}
+        {logStore && draft.url.trim() !== '' && (
+          <LogStoreFields draft={draft} change={change} fieldError={fieldError} expandFieldsSignal={expandFieldsSignal} />
         )}
     </div>
   );
@@ -353,4 +396,25 @@ function wellFormed(address: string): boolean {
 }
 
 const unset: Draft = { url: '', public_url: '', auth_type: 'none', username: '', secret: '', grafana_uid: '' };
-const trimmed = (draft: Draft): Draft => ({ ...draft, url: draft.url.trim(), public_url: draft.public_url.trim(), username: draft.username.trim() });
+const trimmed = (draft: Draft): Draft => ({
+  ...draft,
+  url: draft.url.trim(),
+  public_url: draft.public_url.trim(),
+  username: draft.username.trim(),
+  ...(draft.engine !== undefined ? { engine: draft.engine.trim() } : {}),
+  ...(draft.environment !== undefined ? { environment: draft.environment.trim() } : {}),
+  ...(draft.indices !== undefined ? { indices: draft.indices.map(item => item.trim()).filter(Boolean) } : {}),
+  ...(draft.fields !== undefined
+    ? {
+        fields: {
+          timestamp: draft.fields.timestamp.trim(),
+          service: draft.fields.service.trim(),
+          level: draft.fields.level.trim(),
+          trace_id: draft.fields.trace_id.trim(),
+          message: draft.fields.message.trim(),
+          host: draft.fields.host.trim(),
+          environment: draft.fields.environment.trim(),
+        },
+      }
+    : {}),
+});

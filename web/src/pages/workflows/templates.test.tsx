@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import en from '../../locales/en/workflows.json';
 import zhCN from '../../locales/zh-CN/workflows.json';
-import { Button, toast } from '../../ui';
+import { Button, toast, TooltipProvider } from '../../ui';
 import type { Template, Workflow } from './api';
 import { PresetBriefCards } from './templates';
 
@@ -34,21 +34,24 @@ const disabledPreset: Workflow = {
   created_by: 'admin', updated_by: 'admin', created_at: '', updated_at: '', preset_key: preset.key,
 };
 
-async function renderCards(workflows: Workflow[], lang: 'en' | 'zh-CN' = 'en') {
+async function renderCards(workflows: Workflow[], lang: 'en' | 'zh-CN' = 'en', overridePreset?: Template) {
   const i18n = createInstance();
   await i18n.init({ lng: lang, fallbackLng: false, resources: { en: { workflows: en }, 'zh-CN': { workflows: zhCN } } });
   const client = new QueryClient();
-  const template = lang === 'zh-CN' ? { ...preset, name: '每日健康简报' } : preset;
-  client.setQueryData(['me'], { role: 'admin' });
+  const baseTemplate = overridePreset ?? preset;
+  const template = lang === 'zh-CN' && !overridePreset ? { ...baseTemplate, name: '每日健康简报' } : baseTemplate;
+  client.setQueryData(['me'], { role: 'admin', timezone: 'Asia/Shanghai' });
   client.setQueryData(['workflows', 'templates', lang], { items: [template], total: 1 });
   const onEnableExisting = vi.fn();
   vi.mocked(Button).mockClear();
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <PresetBriefCards existingWorkflows={workflows} onEnableExisting={onEnableExisting} />
-        </MemoryRouter>
+        <TooltipProvider>
+          <MemoryRouter>
+            <PresetBriefCards existingWorkflows={workflows} onEnableExisting={onEnableExisting} />
+          </MemoryRouter>
+        </TooltipProvider>
       </QueryClientProvider>
     </I18nextProvider>,
   );
@@ -106,4 +109,22 @@ it.each([
   else expect(navigate).not.toHaveBeenCalled();
   if (success) expect(toast).toHaveBeenCalledExactlyOnceWith({ title: 'Created and enabled “Renamed workflow”', tone: 'ok' });
   else expect(toast).not.toHaveBeenCalled();
+});
+
+it('displays a Cron schedule badge on preset brief cards when trigger.cron is set', async () => {
+  const cronPreset: Template = {
+    ...preset,
+    definition: {
+      trigger: { type: 'schedule', cron: '30 8 * * *', timezone: 'Asia/Shanghai', position: { x: 0, y: 0 } },
+      steps: [],
+      edges: [],
+    },
+  };
+  const zhCard = await renderCards([], 'zh-CN', cronPreset);
+  expect(zhCard.html).toContain('Cron · 30 8 * * *');
+  expect(zhCard.html).not.toContain('每天一次');
+
+  const enCard = await renderCards([], 'en', cronPreset);
+  expect(enCard.html).toContain('Cron · 30 8 * * *');
+  expect(enCard.html).not.toContain('>Daily<');
 });

@@ -3,6 +3,7 @@ import type { Snapshot } from './evidence';
 import { validDiagramLinks } from './diagramData';
 import { isObject, isValidActionIntent, mediaAllowed, type Json, type UiArgs } from './format';
 import { validateSafeExpr } from './safeExpr';
+import { alignedWhatIfValue, whatIfGrid } from './whatIfGrid';
 import { isSafeCanvasSpec } from './VisualCanvasView';
 
 import capabilities from './components.json';
@@ -62,7 +63,7 @@ function safeBindings(value: unknown, depth = 0): boolean {
   return Object.values(value).every(item => safeBindings(item, depth + 1));
 }
 
-function validProps(name: string, props: Json, catalog: typeof assistantCatalog) {
+function validProps(name: string, props: Json, catalog: typeof assistantCatalog, replay = false) {
   const schema = catalog.components.get(name)?.schema;
   if (!schema || !safeBindings(props)) return false;
   // Layout weight is shared by every node, including Picus catalog components.
@@ -125,17 +126,19 @@ function validProps(name: string, props: Json, catalog: typeof assistantCatalog)
     if (!Array.isArray(props.metrics) || props.metrics.length < 1 || props.metrics.length > 6) return false;
     const keys = new Set<string>();
     for (const c of props.controls) {
-      if (!isObject(c) || typeof c.key !== 'string' || !whatIfKeyPattern.test(c.key) || keys.has(c.key)) return false;
+      if (!isObject(c) || typeof c.key !== 'string' || !whatIfKeyPattern.test(c.key) || unsafePath(c.key) || keys.has(c.key)) return false;
       if (typeof c.label !== 'string' || !c.label.trim()) return false;
       if (typeof c.min !== 'number' || typeof c.max !== 'number' || typeof c.value !== 'number') return false;
       if (!Number.isFinite(c.min) || !Number.isFinite(c.max) || !Number.isFinite(c.value)) return false;
       if (c.max <= c.min || c.value < c.min || c.value > c.max) return false;
       if (c.step !== undefined && (typeof c.step !== 'number' || !Number.isFinite(c.step) || c.step <= 0)) return false;
+      const grid = whatIfGrid({ min: c.min, max: c.max, step: c.step });
+      if (!grid || (!replay && (grid.last === grid.min || !alignedWhatIfValue(grid, c.value)))) return false;
       keys.add(c.key);
     }
     return props.metrics.every(m =>
       isObject(m) && typeof m.label === 'string' && !!m.label.trim() &&
-      typeof m.expr === 'string' && validateSafeExpr(m.expr, keys),
+      typeof m.expr === 'string' && !!m.expr.trim() && (replay || validateSafeExpr(m.expr, keys)),
     );
   }
   if (name === 'VisualCanvas') {
@@ -266,7 +269,7 @@ export function rendererSurface(args: UiArgs, evidence?: ReadonlyMap<string, Sna
 }
 
 /** Validate reachable definitions only. Repeated references cannot expand a DAG into a tree of copies. */
-export function prepareSurface(args: UiArgs, catalog: typeof assistantCatalog): { args: UiArgs; partial: boolean } | null {
+export function prepareSurface(args: UiArgs, catalog: typeof assistantCatalog, replay = false): { args: UiArgs; partial: boolean } | null {
   const byId = new Map<string, Json>();
   const duplicates = new Set<string>();
   for (const c of args.components) {
@@ -323,7 +326,7 @@ export function prepareSurface(args: UiArgs, catalog: typeof assistantCatalog): 
     } else if (component === 'Modal') {
       valid = typeof props.trigger === 'string' && byId.get(props.trigger)?.component === 'Button' && child(props.trigger) && child(props.content);
     }
-    if (valid && validProps(component, props, catalog)) {
+    if (valid && validProps(component, props, catalog, replay)) {
       accepted.set(id, { id, component, ...props });
       return true;
     }

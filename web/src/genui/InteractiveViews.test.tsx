@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
@@ -10,6 +13,7 @@ import { isValidActionIntent, parseAction, resolveActionIntentPath, uiText } fro
 import {
   ActionBarView,
   buildActionBarMessage,
+  buildWhatIfOverrideSnapshot,
   CompareCardView,
   computeWhatIfTone,
   defaultControlStep,
@@ -20,7 +24,11 @@ import {
   ViewSwitchView,
   WhatIfView,
 } from './InteractiveViews';
+import { projectPanels } from './panels';
+import { evaluateSafeExpr, validateSafeExpr } from './safeExpr';
 import { SourceContext } from './source';
+import { buildWhatIfValues } from './whatIfContext';
+import { alignedWhatIfValue, whatIfGrid } from './whatIfGrid';
 import { prepareSurface, rendererSurface } from './surface';
 
 function makeTestI18n() {
@@ -386,6 +394,105 @@ describe('WhatIf', () => {
   };
   const props = { componentId: 'sim', ...spec };
 
+  const fixture = resolve(dirname(fileURLToPath(import.meta.url)), '../../../server/internal/genui/testdata/whatif_v1.json');
+  const cases = JSON.parse(readFileSync(fixture, 'utf8')) as {
+    version: number;
+    expressions: { expr: string; valid: boolean; value: number | null; display: string }[];
+    controls: ({
+      control: { min: number; max: number; step?: number; value: number; unit?: string };
+      valid: boolean;
+      aligned?: boolean;
+      last: number;
+      display?: string;
+    } & ({ outOfRange: true } | { outOfRange?: false; snap: number }))[];
+  };
+
+  it('matches v1 validation, rounding, missing values and display for each server fixture', () => {
+    expect(cases.version).toBe(1);
+    for (const { expr, valid, value, display } of cases.expressions) {
+      expect(validateSafeExpr(expr, new Set(['count'])), expr).toBe(valid);
+      const result = evaluateSafeExpr(expr, { count: 3 });
+      expect(result, expr).toBe(value);
+      expect(formatWhatIfNumber(result), expr).toBe(display);
+      const args = { components: [{
+        id: 'root', component: 'WhatIf', title: 'Scenario',
+        controls: [{ key: 'count', label: 'Count', min: 0, max: 10, value: 3 }],
+        metrics: [{ label: 'Result', expr }],
+      }] };
+      expect(!!prepareSurface(args, fullCatalog), expr).toBe(valid);
+      expect(uiText(args), expr).toBe(`Scenario\n- Result: ${display}`);
+    }
+  });
+
+  it('validates the same decimal grids as the server and replays the nearest reachable value', () => {
+    const metrics = [{ label: 'Next', expr: 'count + 1' }];
+    for (const sample of cases.controls) {
+      const { control, valid, last, display, aligned = valid } = sample;
+      const slider = { key: 'count', label: 'Count', ...control };
+      const grid = whatIfGrid(slider)!;
+      const args = { components: [{ id: 'root', component: 'WhatIf', title: 'Scenario', controls: [slider], metrics }] };
+      expect(!!prepareSurface(args, fullCatalog), JSON.stringify(control)).toBe(valid);
+      expect(grid.max).toBe(control.max);
+      expect(grid.last).toBe(last);
+      expect(alignedWhatIfValue(grid, control.value)).toBe(aligned);
+      const [panel] = projectPanels([{ id: 17, seq: 1, arguments: args }], fullCatalog);
+      expect(panel.invalid).toBe(!!sample.outOfRange);
+      if (sample.outOfRange) {
+        expect(uiText(args)).toBe('Scenario\n- Next: —');
+        continue;
+      }
+      const { snap } = sample;
+      const defaults = buildWhatIfValues([{ ...slider, ...grid }]);
+      expect(defaults.count).toBe(snap);
+      expect(uiText(args)).toBe(`Scenario\n- Next: ${formatWhatIfNumber(snap + 1)}`);
+      const values = buildWhatIfValues([{ ...slider, ...grid }], { count: grid.min });
+      const snapshot = buildWhatIfOverrideSnapshot({ stepId: 17, componentId: 'root', controls: [slider], metrics, defaults, values });
+      expect(snapshot.changed).toBe(snap !== grid.min);
+      expect(snapshot.values.count).toBe(grid.min);
+      if (display) expect(snapshot.summaryPairs[0].baselineDisplay).toBe(display);
+      if (last === grid.min || (aligned && control.value > last)) {
+        const html = renderToStaticMarkup(
+          <I18nextProvider i18n={makeTestI18n()}>
+            <WhatIfView componentId="root" title="Scenario" controls={[slider]} metrics={metrics} />
+          </I18nextProvider>,
+        );
+        expect(/<input[^>]* disabled=""/.test(html)).toBe(last === grid.min);
+        expect(html.includes('历史初值')).toBe(!aligned);
+      }
+    }
+  });
+
+  it('keeps old controls operable, marks only invalid formulas and recovers from division by zero', () => {
+    const controls = [{ key: 'count', label: 'Count', min: 1, max: 12, step: 2, value: 4 }];
+    const metrics = [
+      { label: 'Invalid', expr: 'count +' },
+      { label: 'Temporary', expr: '10 / (count - 5)' },
+      { label: 'Delta', expr: 'round(-count / 2)', unit: 'pct' },
+    ];
+    const args = { components: [{ id: 'root', component: 'WhatIf', title: 'Scenario', controls, metrics }] };
+    const [panel] = projectPanels([{ id: 17, seq: 1, arguments: args }], fullCatalog);
+    expect(panel.invalid).toBe(false);
+    const render = (count: number) => renderToStaticMarkup(
+      <I18nextProvider i18n={makeTestI18n()}>
+        <PanelViewContext.Provider value={new Map([['root', new Map<string, unknown>([['values', { count }]])]])}>
+          <WhatIfView componentId="root" title="Scenario" controls={controls} metrics={metrics} />
+        </PanelViewContext.Provider>
+      </I18nextProvider>,
+    );
+    const base = render(4);
+    expect(base).toContain('max="11"');
+    expect(base).toContain('step="2"');
+    expect(base).toContain('value="5"');
+    expect(base).toContain('历史初值 4 已对齐到 5');
+    expect(base).toContain('>-2%</output>');
+    expect(base.match(/>—<\/output>/g)).toHaveLength(2);
+    expect(base.split(assistantZh.a2ui.interactive.invalidFormula)).toHaveLength(2);
+    const adjusted = render(7);
+    expect(adjusted).toContain('>5</output>');
+    expect(adjusted).toContain('>-3%</output>');
+    expect(controls[0].value).toBe(4);
+  });
+
   it('computes tones, steps, formatting, and live reactive outputs from slider state', () => {
     expect(computeWhatIfTone(50, 70, 85, false)).toBe('ok');
     expect(computeWhatIfTone(75, 70, 85, false)).toBe('warn');
@@ -424,6 +531,56 @@ describe('WhatIf', () => {
     expect(updated).toContain('10%');
     expect(updated.match(/data-whatif-tone="bad"/g)).toHaveLength(2);
     expect(updated).not.toMatch(/disabled=""[^>]*>.*重置/);
+  });
+
+  it('tracks live WhatIf slider overrides with control & metric diff pairs and clears cleanly on reset', () => {
+    const defaults = { qps: 800, replicas: 4 };
+    const baselineSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { qps: 800, replicas: 4 },
+      defaults,
+    });
+    expect(baselineSnap.changed).toBe(false);
+    expect(baselineSnap.summaryPairs).toEqual([]);
+
+    // User drags replicas 4 -> 8: CPU drops 50% -> 25%, headroom rises 50% -> 75%
+    const adjustedSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { qps: 800, replicas: 8 },
+      defaults,
+    });
+    expect(adjustedSnap.changed).toBe(true);
+    expect(adjustedSnap.values).toEqual({ qps: 800, replicas: 8 });
+    expect(adjustedSnap.defaults).toEqual(defaults);
+    expect(adjustedSnap.summaryPairs).toEqual([
+      { kind: 'control', label: '副本数', baselineDisplay: '4', currentDisplay: '8' },
+      { kind: 'metric', label: '单副本 CPU', baselineDisplay: '50%', currentDisplay: '25%' },
+      { kind: 'metric', label: '可用余量', baselineDisplay: '50%', currentDisplay: '75%' },
+    ]);
+
+    // Reset back to defaults clears changed & summaryPairs
+    const resetSnap = buildWhatIfOverrideSnapshot({
+      messageId: 10,
+      stepId: 42,
+      componentId: 'sim',
+      title: spec.title,
+      controls: spec.controls,
+      metrics: spec.metrics,
+      values: { ...defaults },
+      defaults,
+    });
+    expect(resetSnap.changed).toBe(false);
+    expect(resetSnap.summaryPairs).toEqual([]);
   });
 
   it('validates control bounds and safe expressions in surface.ts', () => {
@@ -511,6 +668,6 @@ describe('WhatIf', () => {
     expect(text).toContain('版本对比（旧版 → 新版）');
     expect(text).toContain('- 错误率: 1.00% → 0.20% (-0.8pp)');
     expect(text).toContain('- 排查日志：按 traceId');
-    expect(text).toContain('- 单副本 CPU: 50.00%');
+    expect(text).toContain('- 单副本 CPU: 50%');
   });
 });

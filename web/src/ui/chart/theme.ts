@@ -27,7 +27,6 @@ export interface ChartTheme {
 }
 
 export const SERIES_VAR_COUNT = 6;
-export const SEQUENTIAL_VAR_COUNT = 5;
 
 const FALLBACK_SERIES = PRESENTATION_DARK_THEME.series;
 const FALLBACK_SEQUENTIAL = PRESENTATION_DARK_THEME.sequential;

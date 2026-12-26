@@ -418,3 +418,352 @@ func TestPageReferenceErrorsBeforePayloadRead(t *testing.T) {
 		t.Fatalf("original result was not resolved: %+v, %v", source, err)
 	}
 }
+
+func TestInferPageBindingsWildcardRequiresUniqueSource(t *testing.T) {
+	template := pages.PageTemplate{Slots: []pages.TemplateSlot{{Key: "summary", Sources: []pages.SlotSource{{Kind: "*"}}}}}
+	refs := []historyPageRef{{Ref: "E1", Tool: "query_promql"}, {Ref: "E2", Tool: "query_logql"}}
+	if bindings := inferPageBindings(template, refs[:1], true); bindings["summary"].Ref != "E1" {
+		t.Fatalf("missing unique wildcard binding: %+v", bindings)
+	}
+	if bindings := inferPageBindings(template, refs, true); len(bindings) != 0 {
+		t.Fatalf("ambiguous wildcard should stay unbound: %+v", bindings)
+	}
+}
+
+func TestConvertPageWithCustomTemplate(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := agent.New(testPool, log)
+	tool := agent.Tool{
+		Name: "query_promql", MinRole: "operator", Source: "builtin", Resident: chatting, ReadOnly: true,
+		Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(_ context.Context, _ auth.User, _ json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{
+				Content: `{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`,
+				Summary: "1 item",
+			}, nil
+		},
+	}
+	service := pages.New(testPool, log, 180, 20)
+	module := New(testPool, testModels, engine, agent.Toolbox{agent.Static{tool}}, log)
+	module.UsePages(service)
+	handler := httpapi.New(auth.NewService(testPool), config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, module, service)
+	previousServer := testServer
+	testServer = httptest.NewServer(handler)
+	t.Cleanup(func() { testServer.Close(); testServer = previousServer })
+
+	var oliviaID, bobID int64
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'olivia'`).Scan(&oliviaID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'bob'`).Scan(&bobID); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := pages.CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots: []pages.TemplateSlot{
+			{Key: "top_pods", Label: "Top Pods", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "vector.topk"}}},
+		},
+		Blocks: []pages.TemplateBlock{
+			{Key: "pod_rank", Type: "ranking", Title: "Pod 排行", Width: "full", Slots: []string{"top_pods"}},
+		},
+		Cover: []string{"pod_rank"},
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var oliviaTplID, bobPrivateTplID, platformTplID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Olivia Custom', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		oliviaID, specJSON).Scan(&oliviaTplID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Bob Private Custom', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		bobID, specJSON).Scan(&bobPrivateTplID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Platform Custom', 'analysis', 'platform', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		bobID, specJSON).Scan(&platformTplID); err != nil {
+		t.Fatal(err)
+	}
+
+	conv := newConversation(t, "olivia")
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
+	testModels.set(llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", tool.Name, `{"instant":true}`)),
+		llmtest.Text("这是助手回复的正文，不应作为 excerpt 附着到自定义模板中。"),
+	))
+	first := donePayload(t, chat(t, "olivia", conv.ID, "查询 Pod", nil))
+
+	// Converting with olivia's custom:<id> infers bindings automatically and omits extra excerpts.
+	oliviaKey := fmt.Sprintf("custom:%d", oliviaTplID)
+	status, raw := api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": oliviaKey,
+		"message_id":   first.ID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("convert with personal custom template: %d %s", status, raw)
+	}
+	receipt := decode[pages.Receipt](t, raw)
+	status, body := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", receipt.PageID, receipt.Version), nil)
+	if status != http.StatusOK {
+		t.Fatalf("fetch converted custom page: %d %s", status, body)
+	}
+	detail := decode[struct {
+		TemplateKey string         `json:"template_key"`
+		Snapshot    pages.Snapshot `json:"snapshot"`
+	}](t, body)
+	if detail.TemplateKey != oliviaKey || len(detail.Snapshot.Blocks) != 1 || detail.Snapshot.Blocks[0].Key != "pod_rank" {
+		t.Fatalf("expected only custom template block pod_rank without excerpts, got template=%q blocks=%+v", detail.TemplateKey, detail.Snapshot.Blocks)
+	}
+
+	// Studio edits do not change the preset version. Only the edited layout gets a new receipt.
+	if _, err := testPool.Exec(ctx, `UPDATE page_templates SET theme = 'compact', updated_at = clock_timestamp() WHERE id = $1`, oliviaTplID); err != nil {
+		t.Fatal(err)
+	}
+	var edited pages.Receipt
+	for attempt := 0; attempt < 2; attempt++ {
+		status, raw := api(t, "olivia", "POST", path+"/report", map[string]any{"template_key": oliviaKey, "message_id": first.ID})
+		if status != http.StatusCreated {
+			t.Fatalf("convert after Studio edit: %d %s", status, raw)
+		}
+		got := decode[pages.Receipt](t, raw)
+		if got.PageID == receipt.PageID || attempt > 0 && (edited.PageID != got.PageID || edited.Version != got.Version) {
+			t.Fatalf("incorrect deduplication after edit: old=%+v edited=%+v got=%+v", receipt, edited, got)
+		}
+		edited = got
+	}
+	for _, check := range []struct {
+		page pages.Receipt
+		want string
+	}{{receipt, "auto"}, {edited, "compact"}} {
+		status, raw := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", check.page.PageID, check.page.Version), nil)
+		if status != http.StatusOK || decode[struct{ Snapshot pages.Snapshot }](t, raw).Snapshot.Theme != check.want {
+			t.Fatalf("expected frozen theme %q, got %d %s", check.want, status, raw)
+		}
+	}
+
+	// Private custom:<id> owned by bob must be rejected for olivia.
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": fmt.Sprintf("custom:%d", bobPrivateTplID),
+		"message_id":   first.ID,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "template_not_found") {
+		t.Fatalf("expected 400 template_not_found for foreign private custom template: %d %s", status, raw)
+	}
+
+	// Platform custom:<id> owned by bob is usable by olivia.
+	platformKey := fmt.Sprintf("custom:%d", platformTplID)
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": platformKey,
+		"message_id":   first.ID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("convert with platform custom template: %d %s", status, raw)
+	}
+}
+
+func TestConvertPageCustomTemplateWhatIfOverridesAndBlankStudio(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := agent.New(testPool, log)
+	promTool := agent.Tool{
+		Name: "query_promql", MinRole: "operator", Source: "builtin", Resident: chatting, ReadOnly: true,
+		Schema: json.RawMessage(`{"type":"object"}`),
+		Run: func(_ context.Context, _ auth.User, _ json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{
+				Content: `{"mode":"instant","items":[{"labels":{"pod":"api"},"value":7}]}`,
+				Summary: "1 item",
+			}, nil
+		},
+	}
+	service := pages.New(testPool, log, 180, 20)
+	module := New(testPool, testModels, engine, agent.Toolbox{agent.Static{promTool}}, log)
+	module.UsePages(service)
+	handler := httpapi.New(auth.NewService(testPool), config.Config{Server: config.Server{Timezone: "Asia/Shanghai"}}, "test", fstest.MapFS{}, log, testPool.Ping, module, service)
+	previousServer := testServer
+	testServer = httptest.NewServer(handler)
+	t.Cleanup(func() { testServer.Close(); testServer = previousServer })
+
+	var oliviaID int64
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'olivia'`).Scan(&oliviaID); err != nil {
+		t.Fatal(err)
+	}
+
+	slottedSpec, err := json.Marshal(pages.CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots: []pages.TemplateSlot{
+			{Key: "top_pods", Label: "Top Pods", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "vector.topk"}}},
+			{Key: "scenario", Label: "Scenario", Sources: []pages.SlotSource{{Kind: "show_ui", Pick: "frozen"}}},
+		},
+		Blocks: []pages.TemplateBlock{
+			{Key: "pod_rank", Type: "ranking", Title: "Pod 排行", Width: "full", Slots: []string{"top_pods"}},
+			{Key: "sim", Type: "what_if", Title: "扩容推演", Width: "half", Slots: []string{"scenario"}},
+		},
+		Cover: []string{"pod_rank"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blankSpec, err := json.Marshal(pages.CustomTemplateLayout{
+		LayoutPreset: "two-column",
+		Blocks: []pages.TemplateBlock{
+			{Key: "summary", Type: "callout", Title: "结论摘要", Width: "full"},
+			{Key: "notes", Type: "text", Title: "说明", Width: "half"},
+			{Key: "sim", Type: "what_if", Title: "推演", Width: "half"},
+		},
+		Cover: []string{"summary"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var slottedID, blankID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Slotted WhatIf Custom', 'analysis', 'personal', 'editorial', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		oliviaID, slottedSpec).Scan(&slottedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Blank Studio Custom', 'analysis', 'personal', 'executive', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		oliviaID, blankSpec).Scan(&blankID); err != nil {
+		t.Fatal(err)
+	}
+	slottedKey := fmt.Sprintf("custom:%d", slottedID)
+	blankKey := fmt.Sprintf("custom:%d", blankID)
+
+	conv := newConversation(t, "olivia")
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
+	const showUIArgs = `{"components":[
+		{"id":"root","component":"Column","children":["sim","cmp","canvas"]},
+		{"id":"sim","component":"WhatIf","title":"扩容推演","controls":[
+			{"key":"qps","label":"峰值 QPS","min":100,"max":5000,"step":100,"value":1200,"unit":"req/s"},
+			{"key":"replicas","label":"副本数","min":1,"max":16,"step":1,"value":4}
+		],"metrics":[
+			{"label":"单副本负载","expr":"qps / replicas","unit":"req/s"}
+		]},
+		{"id":"cmp","component":"CompareCard","title":"变更对比","leftLabel":"前","rightLabel":"后","items":[{"label":"P99","left":100,"right":80,"unit":"ms"}]},
+		{"id":"canvas","component":"VisualCanvas","title":"扩容链路图","html":"<svg viewBox=\"0 0 120 40\"><rect x=\"4\" y=\"4\" width=\"112\" height=\"32\"/></svg>","caption":"只读示意图"}
+	]}`
+	testModels.set(llmtest.NewScripted(
+		llmtest.Tools(
+			llmtest.Call("", promTool.Name, `{"instant":true}`),
+			llmtest.Call("", showUITool, showUIArgs),
+		),
+		llmtest.Text("扩容至 8 副本可将单副本负载降至 150 req/s。"),
+	))
+	msgWithUI := donePayload(t, chat(t, "olivia", conv.ID, "评估扩容方案", nil))
+	if msgWithUI.RunID == nil {
+		t.Fatal("missing run id")
+	}
+	var uiStepID int64
+	if err := testPool.QueryRow(ctx, `SELECT id FROM agent_steps WHERE run_id = $1 AND name = $2 ORDER BY id DESC LIMIT 1`,
+		*msgWithUI.RunID, showUITool).Scan(&uiStepID); err != nil {
+		t.Fatalf("find show_ui step: %v", err)
+	}
+
+	// (a) custom:<id> + what_if_mode: "adjusted" + what_if_overrides succeeds (201) and preserves user_adjusted assumption.
+	status, raw := api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": slottedKey,
+		"message_id":   msgWithUI.ID,
+		"what_if_mode": "adjusted",
+		"what_if_overrides": []WhatIfOverride{{
+			StepID:      uiStepID,
+			ComponentID: "sim",
+			Values:      map[string]float64{"replicas": 8},
+		}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("custom:<id> with what_if_overrides failed: %d %s", status, raw)
+	}
+	receipt := decode[pages.Receipt](t, raw)
+	status, body := api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", receipt.PageID, receipt.Version), nil)
+	if status != http.StatusOK {
+		t.Fatalf("fetch custom what_if page: %d %s", status, body)
+	}
+	detail := decode[struct {
+		TemplateKey string         `json:"template_key"`
+		Snapshot    pages.Snapshot `json:"snapshot"`
+	}](t, body)
+	if detail.TemplateKey != slottedKey {
+		t.Fatalf("template_key = %q, want %q", detail.TemplateKey, slottedKey)
+	}
+	var foundWhatIf, foundCompare, foundCanvas, foundRank bool
+	for _, b := range detail.Snapshot.Blocks {
+		switch b.Type {
+		case "ranking":
+			foundRank = true
+		case "compare_card":
+			foundCompare = true
+		case "visual_canvas":
+			foundCanvas = true
+		case "what_if":
+			if foundWhatIf || b.Key != "sim" || b.Width != "half" {
+				t.Fatalf("expected one frozen scenario in its Studio slot, got %q, width %q", b.Key, b.Width)
+			}
+			foundWhatIf = true
+			data, _ := b.Data.(map[string]any)
+			if data["assumption_source"] != whatIfAssumptionAdjusted {
+				t.Fatalf("expected user_adjusted assumption_source, got %+v", data["assumption_source"])
+			}
+			adj, _ := data["adjusted"].(map[string]any)
+			metrics, _ := adj["metrics"].([]any)
+			if len(metrics) == 0 || metrics[0].(map[string]any)["value"] != 150.0 {
+				t.Fatalf("expected adjusted metric 150 req/s, got %+v", adj)
+			}
+		}
+	}
+	if !foundRank || !foundWhatIf || !foundCompare || !foundCanvas {
+		t.Fatalf("expected ranking + what_if + compare_card + visual_canvas blocks on custom template, got %+v", detail.Snapshot.Blocks)
+	}
+
+	// (b1) Blank Studio template (slots: []) converts tool+UI conversation cleanly without 422.
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": blankKey,
+		"message_id":   msgWithUI.ID,
+		"what_if_mode": "adjusted",
+		"what_if_overrides": []WhatIfOverride{{
+			StepID:      uiStepID,
+			ComponentID: "sim",
+			Values:      map[string]float64{"replicas": 8},
+		}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("blank Studio template conversion with UI failed: %d %s", status, raw)
+	}
+
+	// (b2) Blank Studio template (slots: []) also converts a plain prose-only conversation without 422.
+	testModels.set(llmtest.NewScripted(llmtest.Text("服务当前运行正常，暂无异常告警。")))
+	proseMsg := donePayload(t, chat(t, "olivia", conv.ID, "总结一下当前状态", nil))
+	status, raw = api(t, "olivia", "POST", path+"/report", map[string]any{
+		"template_key": blankKey,
+		"message_id":   proseMsg.ID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("blank Studio template conversion of prose-only reply failed: %d %s", status, raw)
+	}
+	proseReceipt := decode[pages.Receipt](t, raw)
+	status, body = api(t, "olivia", "GET", fmt.Sprintf("/api/v1/pages/%d/versions/%d", proseReceipt.PageID, proseReceipt.Version), nil)
+	if status != http.StatusOK {
+		t.Fatalf("fetch blank Studio prose page: %d %s", status, body)
+	}
+	proseDetail := decode[struct {
+		TemplateKey string         `json:"template_key"`
+		Snapshot    pages.Snapshot `json:"snapshot"`
+	}](t, body)
+	if proseDetail.TemplateKey != blankKey || len(proseDetail.Snapshot.Blocks) == 0 {
+		t.Fatalf("expected blocks on blank Studio prose report, got template=%q blocks=%+v", proseDetail.TemplateKey, proseDetail.Snapshot.Blocks)
+	}
+}

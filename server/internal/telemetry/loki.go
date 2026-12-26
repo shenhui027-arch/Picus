@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,6 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 	"golang.org/x/sync/errgroup"
 
-	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
@@ -139,16 +139,62 @@ func (e *logEntry) UnmarshalJSON(data []byte) error {
 }
 
 type logItem struct {
-	Time    float64           `json:"time"`
-	Line    string            `json:"line"`
-	Level   string            `json:"level"`
-	Service string            `json:"service"`
-	Labels  map[string]string `json:"labels"`
-	TraceID string            `json:"trace_id,omitempty"`
-	ns      int64
+	Time        float64           `json:"time"`
+	Timestamp   string            `json:"timestamp,omitempty"`
+	NS          string            `json:"ns,omitempty"`
+	Line        string            `json:"line"`
+	Level       string            `json:"level"`
+	Service     string            `json:"service"`
+	Host        string            `json:"host,omitempty"`
+	Environment string            `json:"environment,omitempty"`
+	Labels      map[string]string `json:"labels"`
+	TraceID     string            `json:"trace_id,omitempty"`
+	RecordRef   *LogRecordRef     `json:"record_ref,omitempty"`
+	ns          int64
 }
 
-func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) search(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
+	q := r.URL.Query()
+	if q.Get("dsl") != "" || q.Get("raw_query") != "" || q.Get("raw_dsl") != "" {
+		m.fail(w, r, lokiSource, badRequest("telemetry.raw_dsl_forbidden", "只支持结构化筛选条件，不接受原始查询 DSL"))
+		return
+	}
+	if strings.TrimSpace(q.Get("query")) != "" {
+		l.query(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	serviceLabel := m.lokiServiceLabel(ctx)
+	var matchers []string
+	if svc := strings.TrimSpace(q.Get("service")); svc != "" {
+		matchers = append(matchers, serviceLabel+"="+strconv.Quote(svc))
+	} else {
+		matchers = append(matchers, serviceLabel+`=~".+"`)
+	}
+	if env := strings.TrimSpace(q.Get("environment")); env != "" {
+		matchers = append(matchers, `deployment_environment=`+strconv.Quote(env))
+	}
+	logql := "{" + strings.Join(matchers, ",") + "}"
+	if lvl := strings.TrimSpace(q.Get("level")); lvl != "" {
+		logql += ` | detected_level=` + strconv.Quote(strings.ToLower(lvl))
+	}
+	if tid := strings.TrimSpace(q.Get("trace_id")); tid != "" {
+		logql += ` | trace_id=` + strconv.Quote(tid)
+	}
+	if kw := strings.TrimSpace(cmp.Or(q.Get("q"), q.Get("keyword"))); kw != "" {
+		logql += ` |= ` + strconv.Quote(kw)
+	}
+	cloned := r.Clone(r.Context())
+	nq := cloned.URL.Query()
+	nq.Set("query", logql)
+	cloned.URL.RawQuery = nq.Encode()
+	l.query(w, cloned)
+}
+
+func (l lokiLogs) query(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	query, err := requireQuery(r)
 	var tr timeRange
 	var limit int
@@ -341,7 +387,8 @@ type volumeItem struct {
 	Points []point `json:"points"`
 }
 
-func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) volume(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
@@ -441,7 +488,8 @@ type facet struct {
 	Values []facetValue `json:"values"`
 }
 
-func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) facets(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	query, err := requireQuery(r)
 	var tr timeRange
 	if err == nil {
@@ -581,7 +629,8 @@ func validateLogLabelQuery(query string) error {
 	return badRequest("telemetry.selector_required", "这里需要一个流选择器，不能带管道")
 }
 
-func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (l lokiLogs) labels(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	tr, err := m.parseRange(r)
 	if err != nil {
 		m.fail(w, r, lokiSource, err)

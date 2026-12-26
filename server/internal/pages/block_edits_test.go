@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 )
 
 // Exercise the two decoding modes of detail (float64) and publication (UseNumber).
@@ -215,6 +216,106 @@ func TestBlockEditsPreserveEquivalentSelections(t *testing.T) {
 		got := record(s.Blocks[0].Data)
 		if s.Blocks[0].Takeaway != "" || got["coverage"] != nil || got["annotations"] != nil || got["highlight"] != nil || !s.Blocks[0].Truncated {
 			t.Errorf("narrower window retained whole-window facts: %+v", s.Blocks[0])
+		}
+	}
+}
+
+func TestBlockEditsHiddenSectionAfterAndOrder(t *testing.T) {
+	base := Snapshot{
+		Blocks: []ResolvedBlock{
+			{Key: "summary", Type: "callout", Width: "full", State: "ok", Refs: []string{"E1"}, Data: map[string]any{"points": []string{"ok"}}},
+			{Key: "latency", Type: "chart", Width: "half", State: "ok", Refs: []string{"E2"}, Data: map[string]any{"kind": "line"}},
+			{Key: "notes", Type: "text", Width: "half", State: "ok", Refs: []string{"E3"}, Data: map[string]any{"body": "auxiliary note"}},
+		},
+	}
+
+	// Hide auxiliary block without losing evidence or altering State, then verify VersionDiff and export exclusion.
+	hiddenTrue := true
+	sec := "核心指标"
+	half := "half"
+	afterSummary := "summary"
+	s1 := Snapshot{Blocks: append([]ResolvedBlock(nil), base.Blocks...)}
+	if err := ApplyBlockEdits(&s1, []BlockEdit{
+		{Key: "notes", Hidden: &hiddenTrue, Section: &sec, After: &afterSummary},
+		{Key: "summary", Width: &half},
+	}, "zh-CN"); err != nil {
+		t.Fatalf("apply hidden/section/after failed: %v", err)
+	}
+	if s1.Blocks[1].Key != "notes" || !s1.Blocks[1].Hidden || s1.Blocks[1].State != "ok" || s1.Blocks[1].Section != "核心指标" || len(s1.Blocks[1].Refs) != 1 {
+		t.Fatalf("unexpected hidden/section/after result: %+v", s1.Blocks)
+	}
+	diff := compareVersions(pageDetail{Version: 1, Snapshot: base}, pageDetail{Version: 2, Snapshot: s1})
+	if len(diff.Blocks) < 2 {
+		t.Fatalf("expected version diff entries for edited/moved blocks, got %+v", diff.Blocks)
+	}
+	exported := makeVersionExport(pageDetail{Snapshot: s1}, time.Now(), "UTC")
+	if len(exported.Snapshot.Blocks) != 2 {
+		t.Fatalf("export should omit user-hidden blocks, got %d blocks", len(exported.Snapshot.Blocks))
+	}
+	cover := makeCover(s1.Blocks, "")
+	for _, cb := range cover {
+		if cb.Key == "notes" {
+			t.Fatalf("cover should skip hidden block: %+v", cover)
+		}
+	}
+
+	// Reversibly unhide and clear section + batch Order drag-and-drop in one commit.
+	hiddenFalse := false
+	emptySec := ""
+	s2 := Snapshot{Blocks: append([]ResolvedBlock(nil), s1.Blocks...)}
+	if err := ApplyBlockEditsWithOrder(&s2, []BlockEdit{
+		{Key: "notes", Hidden: &hiddenFalse, Section: &emptySec},
+	}, []string{"latency", "summary", "notes"}, "zh-CN"); err != nil {
+		t.Fatalf("unhide + order failed: %v", err)
+	}
+	if s2.Blocks[0].Key != "latency" || s2.Blocks[1].Key != "summary" || s2.Blocks[2].Key != "notes" ||
+		s2.Blocks[2].Hidden || s2.Blocks[2].Section != "" {
+		t.Fatalf("unexpected unhide/order state: %+v", s2.Blocks)
+	}
+	orderDiff := compareVersions(pageDetail{Version: 2, Snapshot: s1}, pageDetail{Version: 3, Snapshot: s2})
+	moved := false
+	for _, bc := range orderDiff.Blocks {
+		for _, ch := range bc.Changes {
+			if ch == "moved" {
+				moved = true
+			}
+		}
+	}
+	if !moved {
+		t.Fatalf("expected moved diff after batch Order, got %+v", orderDiff.Blocks)
+	}
+
+	// Standalone order-only revision works without edits.
+	s3 := Snapshot{Blocks: append([]ResolvedBlock(nil), base.Blocks...)}
+	if err := ApplyBlockEditsWithOrder(&s3, nil, []string{"notes", "latency", "summary"}, "zh-CN"); err != nil {
+		t.Fatalf("order-only revision failed: %v", err)
+	}
+	if s3.Blocks[0].Key != "notes" || s3.Blocks[2].Key != "summary" {
+		t.Fatalf("unexpected order-only result: %+v", s3.Blocks)
+	}
+
+	// Reject invalid combinations and malformed inputs atomically.
+	beforeSummary := "summary"
+	badHTML := "<script>x</script>"
+	for _, tc := range []struct {
+		name  string
+		edits []BlockEdit
+		order []string
+		want  error
+	}{
+		{"noop order", nil, []string{"summary", "latency", "notes"}, errRevisionConflict},
+		{"short order", nil, []string{"summary", "latency"}, errInvalidEdit},
+		{"duplicate order", nil, []string{"summary", "summary", "notes"}, errInvalidEdit},
+		{"unknown key in order", nil, []string{"summary", "latency", "missing"}, errNotFound},
+		{"order plus before", []BlockEdit{{Key: "notes", Before: &beforeSummary}}, []string{"notes", "summary", "latency"}, errInvalidEdit},
+		{"before plus after", []BlockEdit{{Key: "notes", Before: &beforeSummary, After: &afterSummary}}, nil, errInvalidEdit},
+		{"after self", []BlockEdit{{Key: "summary", After: &afterSummary}}, nil, errInvalidEdit},
+		{"html in section", []BlockEdit{{Key: "notes", Section: &badHTML}}, nil, errInvalidEdit},
+		{"empty edits and order", nil, nil, errInvalidEdit},
+	} {
+		snap := Snapshot{Blocks: append([]ResolvedBlock(nil), base.Blocks...)}
+		if err := ApplyBlockEditsWithOrder(&snap, tc.edits, tc.order, "zh-CN"); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
 		}
 	}
 }

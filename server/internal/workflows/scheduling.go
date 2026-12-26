@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,9 +65,38 @@ func (m *Module) tick(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+// nextScheduleTime returns the next UTC trigger instant for a schedule trigger, supporting both
+// standard 5-field Cron (evaluated in trigger.Timezone or site timezone / UTC) and IntervalMinutes.
+func (m *Module) nextScheduleTime(t Trigger, now time.Time) (*time.Time, error) {
+	if t.Type != TriggerSchedule {
+		return nil, nil
+	}
+	if expr := strings.TrimSpace(t.Cron); expr != "" {
+		loc, _, err := resolveLocation(t.Timezone, m.deps.Timezone)
+		if err != nil {
+			return nil, fmt.Errorf("resolve schedule timezone: %w", err)
+		}
+		sched, err := ParseCron(expr)
+		if err != nil {
+			return nil, fmt.Errorf("parse schedule cron: %w", err)
+		}
+		next, err := sched.Next(now, loc)
+		if err != nil {
+			return nil, fmt.Errorf("compute next cron run: %w", err)
+		}
+		utc := next.UTC()
+		return &utc, nil
+	}
+	if t.IntervalMinutes <= 0 {
+		return nil, fmt.Errorf("schedule trigger requires cron or positive interval_minutes")
+	}
+	next := now.UTC().Add(time.Duration(t.IntervalMinutes) * time.Minute)
+	return &next, nil
+}
+
 // fireSchedules starts a run for every enabled schedule workflow that is due (next_run_at <= now,
 // FOR UPDATE SKIP LOCKED, at most maxDueWorkflows), with dedupe key "schedule:<next_run_at in
-// RFC 3339>", and moves next_run_at to now + interval — also when the run was skipped or deduplicated.
+// RFC 3339>", and advances next_run_at using cron or interval — also when skipped or deduplicated.
 func (m *Module) fireSchedules(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id FROM workflows WHERE enabled AND trigger_type = 'schedule' AND next_run_at <= now()
@@ -99,12 +129,18 @@ func (m *Module) fireSchedules(ctx context.Context) error {
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, `UPDATE workflows SET next_run_at = now() + make_interval(mins => $2) WHERE id = $1`,
-				id, w.Trigger.IntervalMinutes); err != nil {
+			nextAt, err := m.nextScheduleTime(w.Trigger, time.Now())
+			if err != nil {
+				return fmt.Errorf("compute next workflow run: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE workflows SET next_run_at = $2 WHERE id = $1`, id, nextAt); err != nil {
 				return fmt.Errorf("schedule next workflow run: %w", err)
 			}
-			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.schedule", workflowTarget(id),
-				map[string]any{"interval_minutes": w.Trigger.IntervalMinutes}); err != nil {
+			detail := map[string]any{"interval_minutes": w.Trigger.IntervalMinutes}
+			if strings.TrimSpace(w.Trigger.Cron) != "" {
+				detail = map[string]any{"cron": w.Trigger.Cron, "timezone": w.Trigger.Timezone}
+			}
+			if err := auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.schedule", workflowTarget(id), detail); err != nil {
 				return err
 			}
 		}
@@ -129,9 +165,17 @@ type settleSnapshot struct {
 
 var errSettleReload = errors.New("reload workflow wait snapshot")
 
-// settleWaiting looks at every parked run. External approval and delivery states are loaded
-// before each transaction so no second pool connection is acquired while holding FOR UPDATE locks.
+// Active drivers check their own waits so settlement cannot race a decision to park.
+// External approval and delivery states are always loaded before taking row locks.
 func (m *Module) settleWaiting(ctx context.Context) error {
+	m.mu.Lock()
+	for _, driver := range m.drivers {
+		select {
+		case driver.tick <- struct{}{}:
+		default:
+		}
+	}
+	m.mu.Unlock()
 	rows, err := m.pool.Query(ctx, `SELECT id FROM workflow_runs WHERE status IN ('waiting', 'queued') ORDER BY id`)
 	if err != nil {
 		return fmt.Errorf("list waiting workflow runs: %w", err)
@@ -142,7 +186,7 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 	}
 	var problems []error
 	for _, id := range ids {
-		if err := m.settleRun(ctx, id); err != nil {
+		if err := m.settleRun(ctx, id, false); err != nil {
 			m.log.Error("settle workflow run", "run", id, "error", err)
 			problems = append(problems, fmt.Errorf("settle workflow run %d: %w", id, err))
 		}
@@ -183,7 +227,12 @@ func (m *Module) preloadSettle(ctx context.Context, runID int64) (settleSnapshot
 	return snap, nil
 }
 
-func (m *Module) settleRun(ctx context.Context, id int64) error {
+func (m *Module) settleRun(ctx context.Context, id int64, driving bool) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("workflow wait check panicked (%T)", v)
+		}
+	}()
 	for attempt := range 2 {
 		snap, err := m.preloadSettle(ctx, id)
 		if err != nil {
@@ -198,7 +247,7 @@ func (m *Module) settleRun(ctx context.Context, id int64) error {
 			if err != nil {
 				return fmt.Errorf("lock waiting workflow run: %w", err)
 			}
-			if status != RunWaiting && status != RunQueued {
+			if (driving && status != RunRunning) || (!driving && status != RunWaiting && status != RunQueued) {
 				return nil
 			}
 			steps, err := runSteps(ctx, tx, id)
@@ -216,7 +265,9 @@ func (m *Module) settleRun(ctx context.Context, id int64) error {
 				}
 				changed = changed || settled
 			}
-			if !changed {
+			// Active drivers recheck the graph themselves. If a different wait
+			// already queued this run, settle without enqueuing a second job.
+			if driving || !changed || status == RunQueued {
 				return nil
 			}
 			after, err := runSteps(ctx, tx, id)
@@ -374,7 +425,7 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 	cut = mergeCutPaths(cut, o.cut)
 	cutChanged := !slices.EqualFunc(cut, s.cut, func(a, b []string) bool { return slices.Equal(a, b) })
 	if changed || string(raw) != string(s.Output) || cutChanged || o.reasonCode != s.ReasonCode {
-		if err := saveStep(ctx, tx, runID, s.StepID, o, nil, 0); err != nil {
+		if err := saveLockedStep(ctx, tx, runID, s.StepID, o, nil, 0); err != nil {
 			return false, err
 		}
 	}
@@ -438,7 +489,7 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 	m.mu.Unlock()
 	var problems []error
 	for _, id := range ids {
-		if err := m.interruptRun(ctx, m.pool, id); err != nil {
+		if err := m.interruptRun(ctx, m.pool, id, true); err != nil {
 			problems = append(problems, fmt.Errorf("interrupt workflow run %d: %w", id, err))
 		}
 	}
@@ -449,10 +500,11 @@ func (m *Module) interruptOrphans(ctx context.Context) error {
 // waiting_approval become unknown when their type is notify or propose and failed otherwise, both
 // with reason interrupted; pending steps are skipped with reason run_ended; the run gets status
 // interrupted, reason interrupted, finished_at now. Pending requests filed by the run are
-// withdrawn in that transaction. It does nothing to a run that is not "running".
+// withdrawn in that transaction. The orphan sweep must recheck ownership after locking.
+// A driver interrupting its own run is still registered until this transaction ends.
 func (m *Module) interruptRun(ctx context.Context, db interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
-}, runID int64) error {
+}, runID int64, orphanOnly bool) error {
 	m.proposalMu.Lock()
 	defer m.proposalMu.Unlock()
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -464,7 +516,7 @@ func (m *Module) interruptRun(ctx context.Context, db interface {
 		if err != nil {
 			return fmt.Errorf("lock interrupted workflow run: %w", err)
 		}
-		if status != RunRunning || m.hasDriver(runID) {
+		if status != RunRunning || (orphanOnly && m.hasDriver(runID)) {
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workflow_run_steps SET

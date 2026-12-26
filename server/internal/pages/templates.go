@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 // PageTemplate declares the data and layout shared by the template library and publishers.
@@ -23,6 +24,9 @@ type PageTemplate struct {
 	ObservationLayout bool            `json:"-"`
 	// Category groups the library: TemplateCategory* (docs/设计/报告体系重设计.md §5.0).
 	Category string `json:"category"`
+	// Theme and LayoutPreset align visual rendering and Deck/Word/HTML export styling.
+	Theme        string `json:"theme,omitempty"`
+	LayoutPreset string `json:"layout_preset,omitempty"`
 	// Sections maps block keys to numbered document sections; the front end builds the document from it.
 	Sections []TemplateSection `json:"sections,omitempty"`
 	// Hidden templates stay resolvable for saved pages but are not listed (data not wired yet).
@@ -39,9 +43,10 @@ const (
 
 // TemplateSection is one numbered section of the document version (§4.1, §5).
 type TemplateSection struct {
-	Number    string   `json:"number"`     // "1", "2"
-	TitleKey  string   `json:"title_key"`  // i18n key of the fallback (noun) title
-	BlockKeys []string `json:"block_keys"` // blocks in this section, in order
+	Number    string   `json:"number"`              // "1", "2"
+	TitleKey  string   `json:"title_key,omitempty"` // i18n key of the fallback (noun) title
+	Title     string   `json:"title,omitempty"`     // custom section title for Studio templates
+	BlockKeys []string `json:"block_keys"`          // blocks in this section, in order
 }
 
 // mergedTemplateKeys maps keys merged away in §5.0 to the template that absorbed them. Saved
@@ -71,6 +76,17 @@ type TemplateSlot struct {
 }
 
 func (t PageTemplate) titleKey() string { return "templates.titles." + t.Key }
+
+func (t PageTemplate) defaultHeader() Header {
+	if IsSavedTemplate(t.Key) {
+		title := strings.Join(strings.Fields(t.Title), " ")
+		if present(title) && short(title, headerTitleLimit) && !IsProtocolText(title) && safeMarkdown(title) {
+			return Header{Title: title}
+		}
+		return Header{TitleKey: "templates.titles." + GeneralAnalysisKey}
+	}
+	return Header{TitleKey: t.titleKey()}
+}
 
 // A slot's source must match both Kind and Pick. An empty Pick binds the reference itself.
 type SlotSource struct {
@@ -230,7 +246,39 @@ func cloneTemplate(t PageTemplate) PageTemplate {
 		t.Sections[i].BlockKeys = slices.Clone(t.Sections[i].BlockKeys)
 	}
 	t.Example = true
+	if t.Theme == "" {
+		t.Theme = defaultTemplateTheme(t.Category)
+	}
+	if t.LayoutPreset == "" {
+		t.LayoutPreset = defaultLayoutPreset(t.Category)
+	}
 	return t
+}
+
+func defaultTemplateTheme(category string) string {
+	switch category {
+	case TemplateCategoryIncident:
+		return "editorial"
+	case TemplateCategoryPeriodic:
+		return "executive"
+	case TemplateCategoryChart:
+		return "compact"
+	default:
+		return "auto"
+	}
+}
+
+func defaultLayoutPreset(category string) string {
+	switch category {
+	case TemplateCategoryIncident:
+		return "editorial"
+	case TemplateCategoryPeriodic:
+		return "executive"
+	case TemplateCategoryChart:
+		return "compact"
+	default:
+		return "standard"
+	}
 }
 
 func required(key, label string, sources ...SlotSource) TemplateSlot {

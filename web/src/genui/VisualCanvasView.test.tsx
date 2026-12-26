@@ -199,6 +199,26 @@ describe('VisualCanvas rendering, CSP, sandbox, and surface contract', () => {
     );
     expect(blockedHtml).toContain('role="alert"');
     expect(blockedHtml).not.toContain('<iframe');
+
+    const embeddedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <VisualCanvasView
+          componentId="vc-emb"
+          title="连接池阻塞机理"
+          subtitle="嵌入式画布副标题"
+          height={240}
+          html='<div class="canvas-card c-blue">Pool</div>'
+          caption="底部图注"
+          embedded
+        />
+      </I18nextProvider>,
+    );
+    expect(embeddedHtml).toContain('data-canvas-embedded="true"');
+    expect(embeddedHtml).not.toContain('picus-a2ui-card');
+    expect(embeddedHtml).not.toContain('<figcaption');
+    expect(embeddedHtml).toContain('嵌入式画布副标题');
+    expect(embeddedHtml).toContain('底部图注');
+    expect(embeddedHtml).toContain('sandbox="allow-scripts"');
   });
 
   it('enforces VisualCanvas bounds and security rules in surface.ts and extracts clean uiText', () => {

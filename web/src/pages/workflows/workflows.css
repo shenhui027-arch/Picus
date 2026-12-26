@@ -183,13 +183,107 @@
   stroke: var(--color-accent-fg);
   stroke-width: 2;
 }
+.wf-run .wf-edge-path.wf-edge-running {
+  stroke: var(--color-accent-fg);
+  stroke-width: 2.25;
+  stroke-dasharray: 6 6;
+  animation: wf-edge-flow 0.9s linear infinite;
+}
 .picus-wf .react-flow__connection-path {
   stroke-dasharray: 5 4;
+}
+
+/* Edge midpoint insert button stays quiet until the edge or control is hovered/selected. */
+.wf-edge-actions .wf-edge-insert {
+  opacity: 0;
+  transform: scale(0.85);
+}
+.wf-edge-actions:hover .wf-edge-insert,
+.wf-edge-actions:focus-within .wf-edge-insert,
+.wf-edge-actions[data-selected] .wf-edge-insert,
+.wf-edge-actions[data-open] .wf-edge-insert {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ——— Group Notes (behind nodes & edges) ——— */
+
+.picus-wf .react-flow__viewport-portal {
+  z-index: -1;
+}
+.wf-note {
+  background: color-mix(in srgb, var(--color-panel) 84%, transparent);
+  border-color: var(--color-line-strong);
+  box-shadow: 0 4px 14px -10px color-mix(in srgb, var(--color-code-bg) 75%, transparent);
+  transition: border-color var(--motion-fast) var(--ease-smooth), background-color var(--motion-fast) var(--ease-smooth);
+}
+.wf-note-header {
+  border-color: var(--color-line);
+  background: color-mix(in srgb, var(--color-panel-2) 60%, transparent);
+}
+.wf-note[data-note-color='accent'] {
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-accent-fg) 40%, var(--color-line));
+}
+.wf-note[data-note-color='accent'] .wf-note-header {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent-fg) 24%, var(--color-line));
+}
+.wf-note[data-note-color='ok'] {
+  background: color-mix(in srgb, var(--color-ok) 8%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-ok) 38%, var(--color-line));
+}
+.wf-note[data-note-color='ok'] .wf-note-header {
+  background: color-mix(in srgb, var(--color-ok) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-ok) 22%, var(--color-line));
+}
+.wf-note[data-note-color='warn'] {
+  background: color-mix(in srgb, var(--color-warn) 9%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-warn) 40%, var(--color-line));
+}
+.wf-note[data-note-color='warn'] .wf-note-header {
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-warn) 24%, var(--color-line));
+}
+.wf-note[data-note-color='bad'] {
+  background: color-mix(in srgb, var(--color-bad) 8%, var(--color-panel));
+  border-color: color-mix(in srgb, var(--color-bad) 38%, var(--color-line));
+}
+.wf-note[data-note-color='bad'] .wf-note-header {
+  background: color-mix(in srgb, var(--color-bad) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-bad) 22%, var(--color-line));
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .wf-edge-delete,
   .wf-edge-label { animation: chat-pop var(--motion-base) var(--ease-smooth) both; }
+}
+
+/* ——— Floating canvas toolbar ——— */
+
+.wf-toolbar {
+  --wf-panel-cover: 0px;
+  left: 50%;
+  top: 12px;
+  max-width: calc(100% - 2rem);
+  transform: translateX(-50%);
+  transition:
+    left var(--motion-slow) var(--ease-smooth),
+    max-width var(--motion-slow) var(--ease-smooth);
+}
+/* On narrow screens (< 768px), dock below the top-left "+ Add step" button when editing so neither "+ Add step" nor bottom zoom / IssuesBar overlap. */
+@media (width < 48rem) {
+  .wf-toolbar[data-can-edit='true'] {
+    top: 56px;
+  }
+}
+/* On desktop (>= 768px), center inside the visible left canvas area when the right Inspector drawer is open (PANEL_COVER = 404px). */
+@media (width >= 48rem) {
+  .wf-toolbar[data-panel-open='true'] {
+    --wf-panel-cover: 404px;
+    left: calc((100% - var(--wf-panel-cover)) / 2);
+    max-width: calc(100% - var(--wf-panel-cover) - 32px);
+  }
 }
 
 /* ——— Side panel ——— */
@@ -233,11 +327,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wf-panel, .wf-rise { transition: none; }
+  .wf-panel, .wf-rise, .wf-toolbar { transition: none; }
   .wf-run .wf-node[data-status='running']::before,
+  .wf-run .wf-edge-path.wf-edge-running,
   .picus-wf .react-flow__selection, .picus-wf .react-flow__edge { animation: none; }
 }
 
 @keyframes wf-node-in { from { opacity: 0; transform: scale(0.94); } }
 @keyframes wf-fade-in { from { opacity: 0; } }
 @keyframes wf-breathe { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes wf-edge-flow { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }

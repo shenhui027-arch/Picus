@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { ArrowRight, BarChart3, ChevronDown, ChevronUp, Sparkles, Trash2 } from 'lucide-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ import {
 } from '../../ui';
 import {
   listKey,
+  useCatalog,
   useDeleteWorkflow,
   useSetEnabled,
   useWorkflows,
@@ -40,6 +41,7 @@ import {
   type WorkflowRecentRunBrief,
 } from './api';
 import { EnableDialog } from './confirm';
+import { CopilotDialog } from './CopilotDialog';
 import { sameRevision } from './model';
 import { RefreshWarning, RunStatusBadge, TypeMark, useTriggerSummary } from './parts';
 import { BriefPresetHeader, NewWorkflowMenu, PresetBriefCards, TemplateCards } from './templates';
@@ -295,6 +297,8 @@ export function ListPage() {
   const remove = useDeleteWorkflow();
   const leaving = useLeaving();
   const [deleting, setDeleting] = useState<Workflow | null>(null);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const catalog = useCatalog();
   const [days, setDays] = useState<14 | 30>(14);
   const [statsOpen, setStatsOpen] = useState(false);
   const stats = useWorkflowStats(days);
@@ -406,6 +410,12 @@ export function ListPage() {
                     <BarChart3 size={14} aria-hidden />
                     <span>{t(days === 14 ? 'charts.trend14d' : 'charts.trend30d')}</span>
                     {statsOpen ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+                  </Button>
+                )}
+                {canOperate && (
+                  <Button size="sm" variant="secondary" onClick={() => setCopilotOpen(true)}>
+                    <Sparkles size={14} aria-hidden className="text-accent-fg" />
+                    <span>{t('copilot.listButton')}</span>
                   </Button>
                 )}
                 {canOperate && <NewWorkflowMenu />}
@@ -547,6 +557,14 @@ export function ListPage() {
       )}
 
       {enabling && <EnableDialog workflowID={enabling.id} open={enabling.open} onClose={() => setEnabling({ ...enabling, open: false })} />}
+      {canOperate && (
+        <CopilotDialog
+          open={copilotOpen}
+          catalog={catalog.data}
+          onApply={draft => void navigate('/workflows/new', { state: { copilotDraft: draft } })}
+          onClose={() => setCopilotOpen(false)}
+        />
+      )}
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={open => {

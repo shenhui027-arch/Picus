@@ -1,4 +1,6 @@
+import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import { NodeMarks, nodeMark, RestartMark } from '../../restarts/RestartMark';
 import type { MapComponent } from './api';
 import { ComponentBadge } from './ComponentBadge';
 import {
@@ -46,6 +48,7 @@ export function ComponentCard({
   onClick,
 }: ComponentCardProps) {
   const { t } = useTranslation('topology');
+  const restart = nodeMark(useContext(NodeMarks), component.node_ids);
 
   const isEntry = component.role === 'entry';
   const textBudget = Math.max(
@@ -110,7 +113,7 @@ export function ComponentCard({
       <button
         type="button"
         onClick={onClick}
-        title={component.fullName ?? component.name}
+        title={restart ? undefined : component.fullName ?? component.name}
         aria-pressed={selected}
         className={`flow-card ${statusCls} ${focusCls}`}
       >
@@ -134,34 +137,29 @@ export function ComponentCard({
               </span>
             )}
           </span>
-          <span className={`flow-card-sub block truncate whitespace-nowrap text-[11px] leading-[14px] tabular-nums ${secondaryTone}`}>
-            {secondary}
+          <span className="flow-card-sub flex min-w-0 items-center gap-1">
+            <span className={`min-w-0 truncate text-[11px] leading-[14px] tabular-nums ${secondaryTone}`}>{secondary}</span>
+            {restart && <RestartMark mark={restart} variant="inline" />}
+            {showDeployDots && deployTotal > 0 && hosts.length > 0 && (
+              <span aria-hidden className="flow-host-dots ml-auto flex min-w-0 items-center gap-[2px] overflow-hidden">
+                {hosts.length <= 8 ? (
+                  hosts.map(h => (
+                    <span
+                      key={h.id}
+                      className={`size-[4px] min-w-px rounded-[1px] ${hostIdSet.has(h.id) ? 'bg-fg/80' : 'bg-line-strong/55'}`}
+                    />
+                  ))
+                ) : (
+                  <span className="truncate font-mono text-[11px] leading-none text-topo-sub tabular-nums">
+                    {t('map.hostCount', { count: deployTotal })}
+                  </span>
+                )}
+              </span>
+            )}
           </span>
         </span>
         <span aria-hidden data-status-shape={statusDotShape(component.status)} className={`shrink-0 ${dotCls}`} />
       </button>
-
-      {showDeployDots && deployTotal > 0 && hosts.length > 0 && (
-        <span
-          aria-hidden
-          className="flow-host-dots pointer-events-none absolute bottom-1 right-2.5 flex items-center gap-[2px]"
-        >
-          {hosts.length <= 8 ? (
-            hosts.map(h => (
-              <span
-                key={h.id}
-                className={`size-[4px] rounded-[1px] ${
-                  hostIdSet.has(h.id) ? 'bg-fg/80' : 'bg-line-strong/55'
-                }`}
-              />
-            ))
-          ) : (
-            <span className="font-mono text-[11px] leading-none text-topo-sub tabular-nums">
-              {t('map.hostCount', { count: deployTotal })}
-            </span>
-          )}
-        </span>
-      )}
     </div>
   );
 }

@@ -111,14 +111,3 @@ export function useNavSearch(query: string, open: boolean, limit = 5) {
     staleTime: 10_000,
   });
 }
-
-/** Numeric count for sidebar display. Returns undefined for absent, error, or 0 (never shows 0). */
-export function countTotalOf(key: string, entry?: NavCountEntry): number | undefined {
-  if (!entry || entry.state !== 'ok' || !entry.counts) return undefined;
-  if (key === 'knowledge') {
-    const sum = (entry.counts.documents ?? 0) + (entry.counts.repositories ?? 0);
-    return sum > 0 ? sum : undefined;
-  }
-  const total = entry.counts.total ?? 0;
-  return total > 0 ? total : undefined;
-}

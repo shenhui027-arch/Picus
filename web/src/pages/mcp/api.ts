@@ -61,14 +61,24 @@ interface ServerInput {
   enabled: boolean;
 }
 
-interface Endpoint {
+export type TokenScope = 'read_only' | 'propose_rules';
+
+export interface EndpointTool {
+  name: string;
+  description: string;
+  scope?: TokenScope | string;
+}
+
+export interface Endpoint {
   url: string;
-  tools: { name: string; description: string }[];
+  tools: EndpointTool[];
+  proposal_tools?: EndpointTool[];
 }
 
 export interface AccessToken {
   id: number;
   name: string;
+  scopes?: TokenScope[];
   created_by_name?: string;
   created_by?: string;
   created_at: string;
@@ -78,6 +88,16 @@ export interface AccessToken {
 export interface NewAccessToken extends AccessToken {
   /** The plaintext, returned once at creation. */
   token: string;
+}
+
+export interface CreateTokenInput {
+  name: string;
+  scopes?: TokenScope[];
+}
+
+/** Normalizes token creation scopes: always includes read_only, adds propose_rules only when opted in. */
+export function buildTokenScopes(allowProposeRules: boolean): TokenScope[] {
+  return allowProposeRules ? ['read_only', 'propose_rules'] : ['read_only'];
 }
 
 /** The server list; admins only (the API answers 403 to anyone else), so others pass `false` and nothing is requested. */
@@ -187,5 +207,10 @@ export const useConnectServer = () => useMcpMutation((id: number) => api<McpServ
 export const useUpdateTool = (serverID: number, toolID: number) =>
   // seen_kind and seen_reconfirm are what the page showed: the server refuses the change if either has moved on since.
   useMcpMutation((input: { enabled: boolean; kind: ToolKind; seen_kind: ToolKind; seen_reconfirm: McpTool['reconfirm'] }) => api<McpTool>(`/mcp/servers/${serverID}/tools/${toolID}`, { method: 'PUT', body: input }));
-export const useCreateToken = () => useMcpMutation((name: string) => api<NewAccessToken>('/mcp/tokens', { method: 'POST', body: { name } }));
+export const useCreateToken = () =>
+  useMcpMutation((input: CreateTokenInput) =>
+    api<NewAccessToken>('/mcp/tokens', {
+      method: 'POST',
+      body: { name: input.name, scopes: input.scopes ?? ['read_only'] },
+    }));
 export const useDeleteToken = (id: number) => useMcpMutation(() => api<void>(`/mcp/tokens/${id}`, { method: 'DELETE' }));

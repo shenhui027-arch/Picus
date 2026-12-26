@@ -2,11 +2,13 @@ package agenttools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/logeval"
+	"picus/internal/logpattern"
 	"picus/internal/telemetry"
 )
 
@@ -151,6 +154,73 @@ func logScopeServicesFixture(lokiURL string) http.Handler {
 		}
 		routes.ServeHTTP(w, r)
 	})
+}
+
+func TestLogSamplesKeepOverviewSource(t *testing.T) {
+	const selector = `{service_name=~".+",env="prod",instance="node1"}`
+	const lokiQuery = `{service_name="api",env="prod",instance="node1"} |= "timeout"`
+	ts := testToolset()
+	ts.templates = newTemplateCache()
+	fault := window{testNow.Add(-time.Hour), testNow}
+	baseline := []logpattern.Span{{Start: testNow.Add(-2 * time.Hour), End: fault.start}}
+	type origin struct{ source, snapshot, query string }
+	var current origin
+	var legacyRef string
+	ts.api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/api/v1/telemetry/logs/overview":
+			if current.source == "" {
+				// A recorded Loki reference is keyed by the original canonical selector and windows.
+				q.Set("query", `{env="prod",instance="node1",service_name=~".+"}`)
+				sum := sha256.Sum256([]byte(q.Encode() + ":T-0a1b2c"))
+				legacyRef = fmt.Sprintf("S%x:T-0a1b2c", sum[:8])
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"source_kind": current.source, "source_snapshot": current.snapshot,
+				"templates": []map[string]string{{"id": "T-0a1b2c", "template": "timeout", "service": "api", "level": "warn", "anchor": "{timeout}", "query": current.query}},
+			})
+		case "/api/v1/telemetry/logs/samples":
+			if q.Get("query") != current.query || q.Get("template") != "timeout" || q.Get("source_snapshot") != current.snapshot {
+				t.Fatalf("sample lost its original query or snapshot: %v", q)
+			}
+			if current.source == "" {
+				want := url.Values{"query": {lokiQuery}, "template": {"timeout"}, "order": {"first"}, "limit": {"5"}}
+				(window{baseline[0].Start, baseline[0].End}).values(want)
+				if !reflect.DeepEqual(q, want) {
+					t.Fatalf("Loki sample request = %v, want %v", q, want)
+				}
+			} else if q.Get("source") != current.source || q.Get("template_service") != "api" || q.Get("template_level") != "warn" || q.Get("anchor") != "{timeout}" {
+				t.Fatalf("sample left the selected stream: %v", q)
+			}
+			_, _ = io.WriteString(w, `{"items":[{"service":"api","line":"timeout"}]}`)
+		default:
+			t.Fatalf("unexpected route %s", r.URL.Path)
+		}
+	})
+	refs := make(map[string]origin)
+	for _, source := range []origin{{"elasticsearch", "old", selector}, {"elasticsearch", "new", selector}, {"opensearch", "os", selector}, {"", "", lokiQuery}} {
+		current = source
+		overview, err := ts.readLogOverview(t.Context(), viewer, fault, logScope{Selector: selector}, baseline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := overview.Templates[0].SampleRef
+		if current.source == "" && ref != legacyRef {
+			t.Fatalf("Loki sample reference changed: got %s, want %s", ref, legacyRef)
+		}
+		if _, duplicate := refs[ref]; duplicate {
+			t.Fatalf("reused a reference across sources or snapshots: %v", source)
+		}
+		refs[ref] = source
+	}
+	for ref, source := range refs {
+		current = source
+		_, out := callScopeTool(t, ts.logSamples(), json.RawMessage(fmt.Sprintf(`{"ref":%q,"window":"baseline"}`, ref)))
+		if string(out["returned"]) != "1" {
+			t.Fatalf("sample missing: %s", out["lines"])
+		}
+	}
 }
 
 func TestLogSamplesHosts(t *testing.T) {

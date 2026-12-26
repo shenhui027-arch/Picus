@@ -1,6 +1,7 @@
 import { PRESENTATION_DARK_THEME } from '../../ui/chart/exportTheme';
 import { DECK_LAYOUT, REPORT_PALETTE } from './layoutTokens';
 import type { ReportMeta } from './reportDoc';
+import type { TemplateTheme } from './types';
 import { box, type Box } from './pptxLayout';
 import { BAD, BRAND, INK_100, INK_50, INK_70, LINE_WEAK, OK, SURFACE_SUB, WARN } from './wordStyles';
 
@@ -151,6 +152,22 @@ export function selectTemplate(key?: ReportMeta['purpose'], choice?: TemplateCho
   if (key === 'investigation') return collection.signal;
   if (key === 'review') return collection.review;
   return collection.atlas;
+}
+
+/** Maps a report/custom-template visual theme to its matching 16:9 deck preset. */
+export function themeToDeckChoice(theme?: TemplateTheme | string): TemplateChoice {
+  switch (theme) {
+    case 'editorial':
+      return 'folio';
+    case 'executive':
+      return 'review';
+    case 'compact':
+      return 'atlas';
+    case 'technical':
+      return 'pulse';
+    default:
+      return 'auto';
+  }
 }
 
 // Positive, non-overlapping design slots on a 16:9 artboard. Slots shared

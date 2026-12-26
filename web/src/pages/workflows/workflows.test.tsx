@@ -11,6 +11,7 @@ import { Button, StaleStrip, TooltipProvider } from '../../ui';
 import type { Definition, Workflow } from './api';
 import { sameRevision } from './model';
 import { EditorPage } from './Editor';
+import { useHistoryStack } from './history';
 import { RunPage } from './RunView';
 import { RunDialog } from './runs';
 
@@ -84,6 +85,24 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('restores the graph synchronously when a delete removes both edges and nodes in one batch', () => {
+  let history!: ReturnType<typeof useHistoryStack<number>>;
+  function Probe() {
+    history = useHistoryStack(0);
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  history.record(1);
+  history.record(2, 'delete');
+  history.record(3, 'delete');
+  history.breakCoalesce();
+  history.record(4, 'delete');
+  expect(history.undo()).toBe(3);
+  expect(history.undo()).toBe(1);
+  expect(history.redo()).toBe(3);
+  expect(history.redo()).toBe(4);
+});
 
 it('offers no run on v2 history and pins the request to v3 in the current editor', async () => {
   const historical = await render('/workflows/5?version=2');

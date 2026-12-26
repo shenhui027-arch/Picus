@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -107,6 +109,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	r := &run{
 		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx,
+		attempts: new(atomic.Int64), remaining: cmp.Or(limits.MaxTurns, math.MaxInt),
 		full: map[string]string{}, notified: map[string]bool{}, started: started,
 	}
 	coordinator := r.coordinator()
@@ -182,7 +185,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		Final:             out.final,
 		Error:             out.err,
 		ErrorReason:       out.errReason,
-		Steps:             r.turns,
+		Steps:             r.turnCount(),
 		ToolCalls:         r.toolCalls,
 		Duration:          ended.Sub(started),
 		Usage:             r.usage.Usage,
@@ -212,10 +215,12 @@ type run struct {
 	full            map[string]string      // results whose heads were given to the model, keyed by ref
 	queryHashes     map[string]queryResult // original read-only results, keyed by ref for reuse
 
+	batch     *batchShared // concurrent specialists share evidence IDs and input accounting
 	steps     []Step
 	refs      int
-	turns     int // model turns of the whole run, the specialists' included
-	toolCalls int // calls of the coordinator and the specialists, refused ones and delegation included
+	attempts  *atomic.Int64 // shared by every loop in this run
+	remaining int           // model attempts left in this branch's reservation
+	toolCalls int           // calls of the coordinator and the specialists, refused ones and delegation included
 	usage     usageTotal
 	notified  map[string]bool
 
@@ -239,6 +244,7 @@ type run struct {
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
 type loop struct {
+	turn        int    // global number of this loop's last model attempt
 	parent      *int64 // the delegate step a specialist runs under; nil for the coordinator
 	label       string
 	system      string
@@ -382,7 +388,7 @@ func (r *run) specs(l *loop) []llm.ToolSpec {
 // and still submit, including when this response just crossed a closing threshold.
 func (r *run) evidenceHint(l *loop, submission json.RawMessage) string {
 	if r.req.EvidenceHint == nil || r.req.Kind != KindInvestigation || l.final == nil || l.textOnly ||
-		r.closing || r.closingTurn != 0 || r.tokenClosingDue() || r.turnClosingDue() {
+		r.closing || r.closingTurn != 0 || r.tokenClosingDue() || r.evidenceLeft() == 0 {
 		return ""
 	}
 	hint := strings.TrimSpace(r.req.EvidenceHint(slices.Clone(r.steps), slices.Clone(submission)))
@@ -434,7 +440,7 @@ func (r *run) loop(l *loop) outcome {
 		}
 		// The calls of a turn are done: notes added meanwhile go in before the model is asked again.
 		if n := len(l.messages); n > 0 && l.messages[n-1].Role == llm.RoleTool &&
-			(r.closingTurn == 0 || r.turns < r.closingTurn) {
+			(r.closingTurn == 0 || r.turnCount() < r.closingTurn) {
 			if stop := r.steer(l); stop != nil {
 				stop.text = lastText
 				return *stop
@@ -511,7 +517,7 @@ func (r *run) loop(l *loop) outcome {
 				r.reasoning = resp.Reasoning
 			}
 		}
-		calls := withIDs(resp.ToolCalls, r.turns)
+		calls := withIDs(resp.ToolCalls, l.turn)
 		blank := cutOff(resp) && len(calls) == 0 && strings.TrimSpace(resp.Text) == ""
 		if blank {
 			l.blankCuts++
@@ -705,78 +711,16 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	if err != nil {
 		return llm.Response{}, r.storeFailed(err), false
 	}
-	r.turns++
 	started := time.Now()
-	var (
-		resp            llm.Response
-		spent           usageTotal
-		partial         strings.Builder
-		retries         int
-		unanswered      int // retries sent because the model came back with nothing
-		overflowRetried bool
-		tooLong         time.Duration // the wait the service asked for, when it was more than we wait
-	)
-	for {
-		partial.Reset()
-		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
-			OnToolInput: r.displayInput(l),
-			OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
-			func(delta string) {
-				partial.WriteString(delta)
-				r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
-			})
-		addUsage(&spent, resp.Usage)
-		addUsage(&r.usage, resp.Usage)
-		empty := err == nil && emptyAnswer(resp, partial.Len())
-		if err == nil && !empty {
-			break
-		}
-		if r.ctx.Err() != nil {
-			// Stopped or out of time, after an empty answer too: the turn ends that way, not as done.
-			err = cmp.Or(err, r.ctx.Err())
-			break
-		}
-		if llm.Classify(err).Kind == llm.FailureOverflow {
-			if !overflowRetried && r.compress(l, &parts, func() bool { return false }) {
-				overflowRetried = true
-				r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "请求超过模型的上下文窗口，已压缩较早的工具结果并重试",
-					Retry: &Retry{Attempt: 1, Max: 1, Discard: true, Kind: "context_tools"}})
-				continue
-			}
-			break
-		}
-		wait, again, asked := retryWait(err, retries)
-		if !again {
-			tooLong = asked
-			break
-		}
-		retries++
-		why := "模型暂时不可用"
-		if empty {
-			unanswered++
-			why = "模型没有给出回答"
-		}
-		r.emit(Event{Type: EventRetry, ParentStepID: l.parent,
-			Message: fmt.Sprintf("%s，%s后第 %d 次重试（最多 %d 次）", why, humanDuration(wait.Round(time.Second)), retries, maxRetries),
-			Retry:   &Retry{Attempt: retries, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0, Empty: empty}})
-		partial.Reset() // void, whatever comes next
-		if !r.e.wait(r.ctx, wait) {
-			err = cmp.Or(err, r.ctx.Err())
-			break
-		}
-	}
-
-	if err == nil && emptyAnswer(resp, partial.Len()) {
-		err = ErrEmptyAnswer // empty every time it was asked
-	}
+	resp, calls, err := r.chatWithRetries(l, specs, &parts)
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
-	step.Usage, step.Reasoning = modelUsage(resp, spent.Usage, err), StorableReasoning(resp.Reasoning)
-	step.Usage.cacheReadComplete = spent.cacheReadComplete()
+	step.Usage, step.Reasoning = modelUsage(resp, calls.spent.Usage, err), StorableReasoning(resp.Reasoning)
+	step.Usage.cacheReadComplete = calls.spent.cacheReadComplete()
 	step.Usage.ContextParts = &parts
-	step.Retries = retries
+	step.Retries = calls.retries
 	if err != nil {
-		step.Text = partial.String()
+		step.Text = calls.streamed
 		step.Status = StepError
 		var out outcome
 		switch {
@@ -789,17 +733,23 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			step.ErrorCode = "max_duration"
 			r.notice(l, StopMaxDuration)
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
+		case calls.stop != nil:
+			step.Error, step.ErrorCode = "已到轮数上限，未重试", StopMaxTurns
+			if calls.stop.stop == StopBudget || (calls.stop.closed && r.tokenClosingDue()) {
+				step.Error, step.ErrorCode = "已到 token 预算，未重试", StopBudget
+			}
+			out = *calls.stop
 		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.parent != nil:
 			step.Error = r.e.redact(err.Error(), &step.Redacted)
 			step.ErrorCode = structuredModelErrorCode(err)
 			out = outcome{status: StatusCompleted, closed: true, text: step.Text}
-		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.final != nil && r.turns > 1:
+		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.final != nil && r.turnCount() > 1:
 			step.Error = r.e.redact(err.Error(), &step.Redacted)
 			step.ErrorCode = structuredModelErrorCode(err)
 			r.notice(l, StopBudget)
 			out = outcome{status: StatusLimit, stop: StopBudget, text: step.Text}
 		default:
-			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", r.e.redact(err.Error(), new(int)))
+			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", calls.retries, "err", r.e.redact(err.Error(), new(int)))
 			var reason llm.Reason
 			var text string
 			if errors.Is(err, ErrEmptyAnswer) {
@@ -816,13 +766,13 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			}
 			// The screen words a failure from its code and params: what the retries came to goes in both.
 			switch {
-			case tooLong > 0:
-				text += fmt.Sprintf("（服务端要求等待 %s后再试，超过了最多等待的 %s，没有再试）", humanDuration(tooLong.Round(time.Second)), humanDuration(retryCap))
+			case calls.tooLong > 0:
+				text += fmt.Sprintf("（服务端要求等待 %s后再试，超过了最多等待的 %s，没有再试）", humanDuration(calls.tooLong.Round(time.Second)), humanDuration(retryCap))
 				reason.Params = withParams(reason.Params, map[string]any{
-					ParamRetryAfter: int64(tooLong.Round(time.Second) / time.Second), ParamRetryCap: int64(retryCap / time.Second)})
-			case retries > 0:
-				text += fmt.Sprintf("（已重试 %d 次）", retries)
-				reason.Params = withParams(reason.Params, map[string]any{ParamRetries: retries})
+					ParamRetryAfter: int64(calls.tooLong.Round(time.Second) / time.Second), ParamRetryCap: int64(retryCap / time.Second)})
+			case calls.retries > 0:
+				text += fmt.Sprintf("（已重试 %d 次）", calls.retries)
+				reason.Params = withParams(reason.Params, map[string]any{ParamRetries: calls.retries})
 			}
 			step.Error = text
 			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error, errReason: reason}
@@ -836,7 +786,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	}
 	step.Text = resp.Text
 	if step.Text == "" {
-		step.Text = partial.String()
+		step.Text = calls.streamed
 		resp.Text = step.Text
 	}
 	step.Status = StepOK
@@ -846,12 +796,12 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	if resp.StopReason == llm.StopMaxTokens {
 		step.Summary = joinSummary(step.Summary, "回答达到长度上限被截断")
 	}
-	if retries > 0 {
+	if calls.retries > 0 {
 		why := "模型暂时不可用"
-		if unanswered == retries {
+		if calls.unanswered == calls.retries {
 			why = "模型没有给出回答"
 		}
-		step.Summary = joinSummary(step.Summary, fmt.Sprintf("%s，重试了 %d 次", why, retries))
+		step.Summary = joinSummary(step.Summary, fmt.Sprintf("%s，重试了 %d 次", why, calls.retries))
 	}
 	if err := r.end(idx, false); err != nil {
 		return resp, r.storeFailed(err), false

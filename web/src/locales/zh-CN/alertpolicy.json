@@ -374,5 +374,144 @@
     "not_pending": "这条记录已经处理完了",
     "revert_incomplete": "仍有条目或渠道没能撤回",
     "am_restore_reload_failed": "已恢复上一份配置文件，但 Alertmanager 没能重新加载，它运行的可能仍是刚下发的配置"
+  },
+  "ai": {
+    "trigger": "AI 策略仿真助手",
+    "title": "AI 策略仿真助手",
+    "kind": {
+      "policy": "通知策略",
+      "inhibit": "抑制规则",
+      "silence": "静默规则",
+      "interval": "静默时段"
+    },
+    "subtitle": {
+      "policy": "用自然语言生成路由策略草稿，并基于历史真实告警回放校验分流与 P1 安全影响",
+      "inhibit": "用自然语言生成告警抑制规则，并回放历史告警核查误抑制与 P1 漏报风险",
+      "silence": "用自然语言生成维护静默规则，并基于历史告警预演静默范围与 P1 影响",
+      "interval": "用自然语言生成静默时间窗，并基于历史告警回放验证时段命中与 P1 安全"
+    },
+    "modeLabel": "工作模式",
+    "mode": {
+      "ai": "AI 自然语言生成",
+      "simulate": "仿真当前草稿"
+    },
+    "lookback": "回放窗口",
+    "lookbackDays": "{{days}} 天",
+    "presetsLabel": "常见场景：",
+    "presets": {
+      "nightP3Digest": {
+        "label": "夜间非核心 P3 仅汇总发群",
+        "prompt": "夜间将非核心业务的 P3/info 级别告警路由到汇总群渠道，按 alertname 和 service 分组，重复间隔 6 小时，严禁影响 P1/critical 告警。"
+      },
+      "dbP1OnCall": {
+        "label": "核心数据库 P1 直达值班群",
+        "prompt": "将数据库与支付服务的 P1/critical 告警单独路由到值班渠道，首次等待 15 秒、每 30 分钟重复提醒。"
+      },
+      "stagingMute": {
+        "label": "测试环境告警不通知值班",
+        "prompt": "匹配 env=staging 或 env=test 的非严重告警不发送通知渠道，避免干扰生产值班。"
+      },
+      "dbDownInhibit500": {
+        "label": "数据库宕机时抑制上游 500 告警",
+        "prompt": "当 DatabaseDown 告警触发时，在同一 cluster 和 namespace 下抑制上游服务的 HTTP500 告警，不抑制 P1/critical 告警。"
+      },
+      "nodeDownInhibitAll": {
+        "label": "节点失联抑制同主机次级告警",
+        "prompt": "当 HostDown 或 NodeDown 触发时，抑制同一 instance 上的 warning 和 info 级别告警。"
+      },
+      "netPartitionInhibitLatency": {
+        "label": "网络抖动抑制延迟告警",
+        "prompt": "当 ClusterNetworkDegraded 触发时，抑制同一 cluster 下的 HighLatency 警告级告警。"
+      },
+      "maintSilenceStaging": {
+        "label": "维护窗口静默测试环境",
+        "prompt": "维护窗口期间静默 env=staging 测试环境告警 2 小时，原因填写例行环境维护，避免影响生产 P1 告警。"
+      },
+      "upgradeSilenceCheckout": {
+        "label": "发布期间静默 checkout 服务",
+        "prompt": "灰度升级期间静默 service=checkout 且 severity=warning 的告警 4 小时，保留 P1 严重告警通知。"
+      },
+      "nodeRebuildNonP1": {
+        "label": "节点重建静默非 P1 告警",
+        "prompt": "节点重建维护期间静默 host=node-03 且 severity!=critical 的告警 2 小时。"
+      },
+      "nightNonCoreWindow": {
+        "label": "工作日夜间 22:00–08:00 静音",
+        "prompt": "创建 Asia/Shanghai 时区的工作日夜间静音时段，覆盖周一至周五 22:00 到 24:00 以及 00:00 到 08:00。"
+      },
+      "weekendMuteWindow": {
+        "label": "周末全天非核心静音",
+        "prompt": "创建 Asia/Shanghai 时区的周末全天静音时间窗，覆盖周六和周日全天。"
+      },
+      "sundayReleaseWindow": {
+        "label": "周日凌晨 02:00–04:00 发布窗",
+        "prompt": "创建 Asia/Shanghai 时区的每周日凌晨 02:00 到 04:00 发布维护静默时段。"
+      }
+    },
+    "promptLabel": "自然语言策略需求",
+    "promptPlaceholder": {
+      "policy": "例如：夜间非核心 P3 仅汇总发群，按服务分组且不影响 P1 告警…",
+      "inhibit": "例如：当数据库宕机触发时，在同一集群下抑制上游 500 warning 告警…",
+      "silence": "例如：维护窗口期间静默测试环境 env=staging 2 小时…",
+      "interval": "例如：工作日夜间 22:00–08:00 与周末全天作为非核心静音时段…"
+    },
+    "promptHint": "Ctrl / Cmd + Enter 快速生成，只读回放不会修改线上配置",
+    "resimulate": "按当前窗口重跑仿真",
+    "generating": "AI 生成并回放中…",
+    "generateAndSimulate": "AI 生成并仿真",
+    "candidateJson": "候选规则 JSON",
+    "fillTemplate": "填入示例模板",
+    "simulateHint": "直接对编辑后的候选 JSON 执行历史告警回放（只读）",
+    "simulating": "回放仿真中…",
+    "simulateDraft": "仿真当前草稿",
+    "jsonMustBeObject": "候选配置必须是一个 JSON 对象（{ ... }）",
+    "jsonInvalid": "JSON 语法错误：{{message}}",
+    "explanationLabel": "AI 说明：",
+    "candidatePreview": "候选配置预览",
+    "editAndResimulate": "编辑 JSON 重新仿真",
+    "safetyNote": "只读仿真草稿，点击「填入表单确认保存」后仍需人工审阅保存",
+    "applyToForm": "填入表单确认保存",
+    "kindMismatch": "AI 生成的候选类型为「{{actual}}」，与当前「{{expected}}」表单不匹配，无法直接填入此表单。",
+    "impactTitle": "近 {{days}} 天真实告警回放影响",
+    "replayBreakdown": "真实 {{real}} 条 · 合成 {{synthetic}} 条",
+    "risk": {
+      "low": "低风险",
+      "medium": "中风险",
+      "high": "高危风险",
+      "incomplete": "证据不足"
+    },
+    "validationFailed": "候选规则校验未通过",
+    "p1BannerTitle": "高危安全预警：将影响 {{count}} 条 P1 / 严重告警",
+    "highRiskBannerTitle": "高危安全预警：候选规则影响面过大",
+    "p1BannerFallback": "请仔细核对下方受影响样例，确认不会导致核心 P1 告警漏报。",
+    "p1SafeHint": "P1 安全校验通过：回放期间未发现 P1/critical 告警被误静默、误抑制或丢弃。",
+    "metrics": {
+      "totalReplayed": "回放总告警数",
+      "rerouted": "分流变更数",
+      "newlySilenced": "新增静默数",
+      "newlyInhibited": "新增抑制数",
+      "p1Affected": "受影响 P1 告警"
+    },
+    "diffTitle": "回放样例前后对比（变更 {{changed}} / 共 {{total}} 条）",
+    "diffFilter": "样例筛选",
+    "filterAll": "全部 ({{count}})",
+    "filterChanged": "仅变更 ({{count}})",
+    "noSamples": "近回放窗口内暂无历史告警样本，可切换到「仿真当前草稿」查看校验状态。",
+    "noChangedSamples": "当前筛选下没有发生行为变更的告警样本。",
+    "columns": {
+      "alert": "告警名称",
+      "severity": "级别",
+      "service": "服务",
+      "transition": "生效前 → 生效后",
+      "rule": "命中 / 抑制 / 静默"
+    },
+    "changedBadge": "变更",
+    "sample": {
+      "inhibitedBy": "抑制：{{rule}}",
+      "silencedBy": "静默：{{rule}}",
+      "mutedBy": "时段静音：{{rule}}",
+      "unknown": "状态未知"
+    },
+    "unknownSamples": "有 {{count}} 条记录的历史状态无法确认，未计入变更或受影响的告警。"
   }
 }

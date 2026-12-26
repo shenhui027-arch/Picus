@@ -30,11 +30,17 @@ const (
 	englishBodyLimit   = 120
 	reportActionLimit  = 200
 	reportFindingLimit = 300
+
+	// Publishers must leave room for the template before appending figures or excerpts.
+	MaxPageBlocks     = pageBlockLimit
+	MaxPageTextBlocks = textBlockLimit
 )
 
 type Document struct {
-	Header Header  `json:"header"`
-	Blocks []Block `json:"blocks"`
+	Header       Header  `json:"header"`
+	Blocks       []Block `json:"blocks"`
+	Theme        string  `json:"theme,omitempty"`
+	LayoutPreset string  `json:"layout_preset,omitempty"`
 	// Language is used for resolved notices and is supplied at validation time.
 	language string
 	// A report supplies the site's location and uses the incident period as its chart highlight.
@@ -253,23 +259,26 @@ func (d *Document) UnmarshalJSON(raw []byte) error {
 }
 
 var blockFields = map[string]string{
-	"stats":       "items",
-	"ranking":     "ref pick limit verdicts",
-	"timeline":    "sources marks",
-	"sparkline":   "ref series unit threshold_ref highlight chart_stats",
-	"topology":    "ref center depth highlight",
-	"evidence":    "rows",
-	"checklist":   "items",
-	"kv":          "pairs",
-	"table":       "ref pick columns sort limit",
-	"text":        "body refs",
-	"callout":     "points refs tone",
-	"scorecard":   "ref pick",
-	"comparison":  "items",
-	"action_list": "items",
-	"waterfall":   "ref pick highlight",
-	"log_excerpt": "ref pick rows highlight",
-	"chart":       "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
+	"stats":         "items",
+	"ranking":       "ref pick limit verdicts",
+	"timeline":      "sources marks",
+	"sparkline":     "ref series unit threshold_ref highlight chart_stats",
+	"topology":      "ref center depth highlight",
+	"evidence":      "rows",
+	"checklist":     "items",
+	"kv":            "pairs",
+	"table":         "ref pick columns sort limit",
+	"text":          "body refs",
+	"callout":       "points refs tone",
+	"scorecard":     "ref pick",
+	"comparison":    "items",
+	"action_list":   "items",
+	"waterfall":     "ref pick highlight",
+	"log_excerpt":   "ref pick rows highlight",
+	"chart":         "kind ref pick series unit limit orientation palette highlight threshold_ref secondary_ref stack chart_stats",
+	"visual_canvas": "ref pick",
+	"compare_card":  "ref pick",
+	"what_if":       "ref pick",
 }
 
 var itemFields = map[string]string{
@@ -397,8 +406,8 @@ func blockTitleLimit(kind, language string) int {
 	if kind == "callout" {
 		return 30
 	}
-	// A chart is named by what it plots, and metric names run longer than prose titles.
-	if kind == "chart" {
+	// A chart or frozen GenUI figure is named by what it plots, and names run longer than prose titles.
+	if oneOf(kind, "chart", "visual_canvas", "compare_card", "what_if") {
 		return chartTitleLimit
 	}
 	if language == "en" {
@@ -631,8 +640,26 @@ func validateBlock(b Block, language string, report bool) error {
 			return bad("series", "use a single {by: label} on line, area, bar, pie or donut charts")
 		}
 	}
-	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart") && (b.Ref == "" || !present(b.Pick)) {
+	if oneOf(b.Type, "ranking", "table", "scorecard", "waterfall", "log_excerpt", "chart", "visual_canvas", "compare_card", "what_if") && (b.Ref == "" || !present(b.Pick)) {
 		return bad("ref", "block requires a registered ref and pick")
+	}
+	return nil
+}
+
+// Older Studio layouts may declare more panels than fit. Only the panels with
+// actual bindings count when publishing such a layout.
+func (doc Document) blockLimitIssue() *Issue {
+	if !within(len(doc.Blocks), 1, pageBlockLimit) {
+		return &Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page requires one to %d blocks", pageBlockLimit)}
+	}
+	texts := 0
+	for _, b := range doc.Blocks {
+		if b.Type == "text" {
+			texts++
+		}
+	}
+	if texts > textBlockLimit {
+		return &Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page supports at most %d text blocks", textBlockLimit)}
 	}
 	return nil
 }
@@ -670,8 +697,8 @@ func Validate(doc Document, language string) (Document, error) {
 	if len(header.Badges) > headerBadgeLimit {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
-	if !within(len(checked.Blocks), 1, pageBlockLimit) {
-		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page requires one to %d blocks", pageBlockLimit)}
+	if issue := checked.blockLimitIssue(); issue != nil {
+		return Document{}, *issue
 	}
 	report := slices.ContainsFunc(header.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") })
 	keys, types := map[string]bool{}, map[string]int{}
@@ -683,8 +710,8 @@ func Validate(doc Document, language string) (Document, error) {
 		if b.Key == "" {
 			b.Key = defaultBlockKey(b.Type, types[b.Type])
 		}
-		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > textBlockLimit {
-			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
+		if !keyPattern.MatchString(b.Key) || keys[b.Key] {
+			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid or duplicate block key"}
 		}
 		keys[b.Key] = true
 		if err := validateBlock(*b, language, report); err != nil {

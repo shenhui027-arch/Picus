@@ -25,6 +25,45 @@ func TestLokiServiceLabelConfiguration(t *testing.T) {
 	}
 }
 
+func TestLogStoreConfigurationValidation(t *testing.T) {
+	cfg, err := Parse([]byte(`
+datasources:
+  elasticsearch:
+    url: https://es.prod.internal:9200/
+    environment: prod
+    indices: [logs-prod-*, app-orders-2026.*]
+    fields:
+      timestamp: "@timestamp"
+      service: service.name
+      level: log.level
+  opensearch:
+    url: https://os.staging.internal:9200
+    environment: staging
+    indices: [logs-staging-*]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := cfg.Component("Elasticsearch")
+	if es.URL != "https://es.prod.internal:9200" || es.LogSource == nil || es.LogSource.Environment != "prod" || len(es.LogSource.Indices) != 2 {
+		t.Fatalf("es component = %+v", es)
+	}
+	osComp := cfg.Component("OpenSearch")
+	if osComp.URL != "https://os.staging.internal:9200" || osComp.LogSource == nil || osComp.LogSource.Engine != "opensearch" {
+		t.Fatalf("os component = %+v", osComp)
+	}
+	for _, badYAML := range []string{
+		"datasources:\n  elasticsearch:\n    indices: ['*']\n",
+		"datasources:\n  elasticsearch:\n    indices: [_all]\n",
+		"datasources:\n  elasticsearch:\n    environment: 'bad env'\n",
+		"datasources:\n  opensearch:\n    fields:\n      message: '../bad'\n",
+	} {
+		if _, err := Parse([]byte(badYAML)); err == nil {
+			t.Errorf("expected error for invalid log store config: %s", badYAML)
+		}
+	}
+}
+
 func TestEmptyFileGivesDefaults(t *testing.T) {
 	cfg, err := Parse(nil)
 	if err != nil {

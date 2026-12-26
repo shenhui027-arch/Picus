@@ -6,8 +6,9 @@ import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { navCountsKey, recordHostSnapshot, recordMiddlewareSnapshot, useNavCounts, type NavCountEntry } from '../../app/navApi';
 import * as Pages from '../../app/pages';
+import { canAnimateRouteChange, usePreloadHandlers } from '../../app/routeNavigation';
 import devices from '../../locales/en/devices.json';
-import { canAnimateRouteChange, ResourcesHeader } from './ResourcesHeader';
+import { ResourcesHeader } from './ResourcesHeader';
 
 vi.mock('../../i18n', () => ({ default: { language: 'en' } }));
 
@@ -98,5 +99,44 @@ it('guards View Transitions on reduced motion, active path, browser support, and
   } finally {
     preloaded.mockRestore();
     Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument });
+  }
+});
+
+it('cancels a passing hover and fetches immediately on keyboard or pointer intent', () => {
+  const client = new QueryClient();
+  let handlers!: ReturnType<typeof usePreloadHandlers>;
+  function LinkProbe() {
+    handlers = usePreloadHandlers('/devices');
+    return null;
+  }
+  renderToStaticMarkup(<QueryClientProvider client={client}><LinkProbe /></QueryClientProvider>);
+  const load = vi.spyOn(Pages, 'preloadRoute').mockImplementation(() => {});
+  const prefetch = vi.spyOn(Pages, 'prefetchRouteData').mockImplementation(() => {});
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  try {
+    handlers.onMouseEnter();
+    expect(load).toHaveBeenCalledWith('/devices');
+    vi.advanceTimersByTime(79);
+    handlers.onMouseLeave();
+    vi.advanceTimersByTime(1);
+    expect(prefetch).not.toHaveBeenCalled();
+
+    handlers.onMouseEnter();
+    vi.advanceTimersByTime(80);
+    expect(prefetch).toHaveBeenCalledExactlyOnceWith(client, '/devices');
+    for (const activate of [handlers.onFocus, handlers.onPointerDown]) {
+      prefetch.mockClear();
+      handlers.onMouseEnter();
+      activate();
+      expect(prefetch).toHaveBeenCalledExactlyOnceWith(client, '/devices');
+      vi.advanceTimersByTime(80);
+      expect(prefetch).toHaveBeenCalledOnce();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    prefetch.mockRestore();
+    load.mockRestore();
   }
 });

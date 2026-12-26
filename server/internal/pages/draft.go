@@ -87,7 +87,7 @@ func DecodeDraft(raw json.RawMessage) (Draft, []Issue) {
 	if input.PageID != nil && (json.Unmarshal(input.PageID, &d.PageID) != nil || d.PageID <= 0) {
 		return d, []Issue{{At: "page_id", Code: "schema_invalid", Hint: "use a positive page ID or omit it for a new page"}}
 	}
-	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsPersonalTemplate(d.TemplateKey) {
+	if t, ok := Template(d.TemplateKey); !(ok && t.AssistantEligible) && !IsSavedTemplate(d.TemplateKey) {
 		return d, []Issue{{At: "template_key", Code: "template_not_found", Hint: "choose a conversation template in the tool description or use general-analysis"}}
 	}
 	if !validDraftText(d.Impact, draftImpactLimit) || len(d.Recommendations) > 8 || len(d.Takeaways) > 12 {
@@ -171,7 +171,8 @@ func draftHeader(d Draft, t PageTemplate) (Header, []Issue, []Issue) {
 		h.Points[i] = separateEvidenceRefs(point)
 	}
 	if h.Title == "" {
-		h.TitleKey = t.titleKey()
+		def := t.defaultHeader()
+		h.Title, h.TitleKey = def.Title, def.TitleKey
 	}
 	if len(d.Bindings) > 0 {
 		normalize := func(text string) string {
@@ -264,7 +265,7 @@ func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, con
 		}
 	}
 	doc, bindings, dropped, warnings, issues := expandDraft(t, d, r, conversion)
-	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsPersonalTemplate(d.TemplateKey) {
+	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion && t.Key != GeneralAnalysisKey && !IsSavedTemplate(d.TemplateKey) {
 		original := t.Key
 		t, _ = Template(GeneralAnalysisKey)
 		d.Refs = draftRefs(d)
@@ -274,6 +275,11 @@ func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, con
 	}
 	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion {
 		issues = []Issue{{At: "refs", Code: "template_data_missing", Hint: "no usable observations; answer in text and explain what data is missing"}}
+	}
+	if len(doc.Blocks) > 0 && IsCustomTemplate(t.Key) {
+		if issue := doc.blockLimitIssue(); issue != nil {
+			issues = []Issue{*issue}
+		}
 	}
 	return t.Key, doc, bindings, dropped, warnings, issues
 }
@@ -321,16 +327,16 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	if len(issues) > 0 {
 		return Document{}, nil, nil, issues
 	}
-	doc := Document{Header: Header{TitleKey: t.titleKey()}}
+	doc := Document{Header: t.defaultHeader(), Theme: t.Theme, LayoutPreset: t.LayoutPreset}
 	var dropped []string
 	if t.ObservationLayout {
-		doc.Blocks, dropped = artifactBlocks(t, Draft{Bindings: resolved}, resolved, r, &doc.Header)
+		doc.Blocks, dropped = artifactBlocks(t, workflowObservationDraft(t, resolved, sources), resolved, r, &doc.Header)
 	} else {
 		for _, tb := range layout.Blocks {
 			if tb.Type == "callout" {
 				continue // a workflow publication has no authored conclusion
 			}
-			block := templateBlock(tb, resolved, r, t.Slots, "")
+			block := templateBlock(tb, resolved, r, t, "")
 			if block.Type == "" || block.Type == "evidence" && len(block.EvidenceRows) == 0 {
 				continue
 			}
@@ -346,6 +352,9 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	}
 	if len(doc.Blocks) == 0 {
 		return Document{}, nil, dropped, []Issue{{At: "bindings", Code: "template_data_missing", Hint: "provide observations for at least one template panel"}}
+	}
+	if issue := doc.blockLimitIssue(); issue != nil {
+		return Document{}, nil, dropped, []Issue{*issue}
 	}
 	return doc, resolved, dropped, nil
 }
@@ -383,7 +392,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 	if len(issues) > 0 {
 		return Document{}, nil, nil, nil, issues
 	}
-	doc := Document{Header: header}
+	doc := Document{Header: header, Theme: t.Theme, LayoutPreset: t.LayoutPreset}
 	var dropped []string
 	if t.ObservationLayout {
 		doc.Blocks, dropped = artifactBlocks(t, d, bindings, r, &doc.Header)
@@ -402,7 +411,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		}
 		i := slices.IndexFunc(layout.Blocks, func(b TemplateBlock) bool { return tb.Key == b.Key })
 		if i >= 0 {
-			b := templateBlock(layout.Blocks[i], bindings, r, t.Slots, header.Summary)
+			b := templateBlock(layout.Blocks[i], bindings, r, t, header.Summary)
 			if t.Key == "service-health" && b.Key == "error_rate" && slices.ContainsFunc(doc.Blocks, func(chart Block) bool {
 				return chart.Key == "signals" && slices.Contains(blockRefs(chart), b.Ref)
 			}) {
@@ -412,7 +421,8 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 				slot, _ := templateSlot(t, "before")
 				b.EvidenceRows = comparisonEvidence(t, slot, draftRefs(d), r)
 			}
-			if b.Type != "" && (conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
+			if b.Type != "" && (b.Type != "evidence" || len(b.EvidenceRows) > 0) &&
+				(conversion || slices.ContainsFunc(blockRefs(b), func(ref string) bool { return artifactUsable(r, ref) })) {
 				if b.Type == "callout" {
 					b.Tone = header.Tone
 					b.Refs = draftRefs(d)
@@ -431,13 +441,11 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		}
 		dropped = append(dropped, tb.Key)
 	}
-	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 && len(doc.Blocks) < pageBlockLimit {
-		key := "chart-evidence"
-		if oneOf(t.Key, "service-health", "capacity-forecast") {
-			key = "evidence"
-		}
-		doc.Blocks = append(doc.Blocks, Block{Key: key, Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
+	key := "chart-evidence"
+	if oneOf(t.Key, "service-health", "capacity-forecast") {
+		key = "evidence"
 	}
+	doc.Blocks = appendChartEvidence(doc.Blocks, key)
 	// The optional header conclusion is checked against the observations used on the page.
 	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 || d.Impact != "" || len(d.Recommendations) > 0 {
 		doc.Header.Refs = draftRefs(d)
@@ -615,8 +623,7 @@ func promMode(r *resolver, source Source, ref string) string {
 }
 
 func templatePick(slot TemplateSlot, source Source, mode string, explicit *string) (string, bool) {
-	var match string
-	found := false
+	var match SlotSource
 	for _, choice := range slot.Sources {
 		if choice.Kind != source.Kind && choice.Kind != "*" || explicit != nil && choice.Pick != *explicit {
 			continue
@@ -627,21 +634,35 @@ func templatePick(slot TemplateSlot, source Source, mode string, explicit *strin
 				continue
 			}
 		}
-		if found {
+		// Older Studio evidence slots list a catch-all alongside typed picks.
+		if choice.Kind == "*" && match.Kind == source.Kind {
+			continue
+		}
+		if match.Kind == choice.Kind {
 			return "", false
 		}
-		match, found = choice.Pick, true
+		match = choice
 	}
-	return match, found
+	return match.Pick, match.Kind != ""
 }
 
-func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, slots []TemplateSlot, summary string) Block {
-	sources := r.sources
-	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width, Fold: t.Fold,
-		Title: t.Title, TitleKey: t.TitleKey, Unit: t.Unit, Orientation: t.Orientation, Palette: t.Palette}
-	if b.Title == "" && b.TitleKey == "" {
+func (t TemplateBlock) baseBlock() Block {
+	b := Block{Type: t.Type, Key: t.Key, Kind: t.Kind, Width: t.Width,
+		Title: t.Title, TitleKey: t.TitleKey, Orientation: t.Orientation, Palette: t.Palette}
+	if b.Title != "" {
+		b.TitleKey = ""
+		b.Title = truncate(b.Title, blockTitleLimit(b.Type, "zh-CN"))
+	} else if b.TitleKey == "" {
 		b.TitleKey = "blocks.defaultTitle." + b.Type
 	}
+	return b
+}
+
+func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, tpl PageTemplate, summary string) Block {
+	slots := tpl.Slots
+	sources := r.sources
+	b := t.baseBlock()
+	b.Fold, b.Unit = t.Fold, t.Unit
 	var refs []string
 	for _, key := range append(slices.Clone(t.Slots), t.OptionalSlots...) {
 		refs = appendRef(refs, bindings[key].Ref)
@@ -661,8 +682,11 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 		if len(refs) == 0 {
 			return Block{}
 		}
-		b.Refs, b.TitleKey, b.Points = refs, "blocks.defaultTitle.callout", []string{summary}
+		b.Refs, b.Points = refs, []string{summary}
 	case "text":
+		if len(t.Slots) == 0 {
+			return Block{}
+		}
 		body := cmp.Or(summary, s.Summary)
 		if IsProtocolText(body) {
 			body = ""
@@ -676,7 +700,30 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 		for _, ref := range refs {
 			b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
 		}
+	case "checklist":
+		for _, ref := range refs {
+			source := sources[ref]
+			// A successful query alone says nothing about the check's outcome.
+			result := "unknown"
+			switch source.State {
+			case "normal":
+				result = "pass"
+			case "abnormal":
+				result = "fail"
+			}
+			text := strings.TrimSpace(source.Summary)
+			if text == "" || IsProtocolText(text) {
+				text = cmp.Or(b.Title, source.Kind)
+			}
+			b.Items = append(b.Items, Item{Text: prepareReportCopy(literalReportTitle(text), 60), Result: result, Refs: []string{ref}})
+		}
+		if len(b.Items) == 0 {
+			return Block{}
+		}
 	case "comparison":
+		if len(t.Slots) < 2 {
+			return Block{}
+		}
 		before, after := bindings[t.Slots[0]], bindings[t.Slots[1]]
 		field, ok := comparableFields(r, before, after)
 		if !ok {
@@ -708,14 +755,20 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 					}
 				}
 			}
-			labelKey := "pages.slots." + key
+			label, labelKey := "", "pages.slots."+key
 			if i := slices.IndexFunc(slots, func(s TemplateSlot) bool { return s.Key == key }); i >= 0 {
-				labelKey = cmp.Or(slots[i].LabelKey, labelKey)
+				slot := slots[i]
+				if slot.LabelKey != "" {
+					labelKey = slot.LabelKey
+				} else if IsCustomTemplate(tpl.Key) && slot.Label != "" {
+					// Studio slot IDs are user-defined and have no translation catalog.
+					label, labelKey = truncate(slot.Label, 32), ""
+				}
 			}
 			if b.Type == "kv" {
-				b.Pairs = append(b.Pairs, Pair{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
+				b.Pairs = append(b.Pairs, Pair{Key: label, LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			} else if len(b.Items) < 4 {
-				item := Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
+				item := Item{Label: label, LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
 				if source.Kind == "brief_activity" || source.Kind == "brief_security" {
 					item.Unit = "count"
 				}
@@ -796,6 +849,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			b.Center = cmp.Or(s.Object, str(data["center"]), str(data["object"]))
 			b.Depth = 1
 			if b.Center == "" {
+				return Block{}
+			}
+		case "visual_canvas", "compare_card", "what_if":
+			if s.nativeFigure == nil || s.nativeFigure.blockType != b.Type {
 				return Block{}
 			}
 		case "scorecard", "waterfall", "log_excerpt":

@@ -28,6 +28,12 @@ if ! printf '%s\n' "$V" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][
   exit 2
 fi
 
+# A published version is immutable, even for a forced local rebuild.
+existing_tag=$(git tag --list "v$V")
+if [ -n "$existing_tag" ]; then
+  echo "标签 v$V 已存在。请换用新的版本号或预发布版本。" >&2
+  exit 1
+fi
 BUILD_COMMIT=$(git rev-parse HEAD)
 COMMIT_TIME=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$BUILD_COMMIT")
 if [ -n "$ALLOW_DIRTY" ]; then

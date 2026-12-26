@@ -13,7 +13,7 @@ import type { PageReceipt } from '../assistant/types';
 import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep, type SkillGap } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
-import { RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
+import { RefreshWarning, RunStatusBadge, SkillGaps, StepStatusBadge, TypeMark, typeText, useElapsed, useFormatDurationMs, useReason } from './parts';
 import { RunsDrawer, TriggerTag } from './runs';
 
 /** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
@@ -85,6 +85,7 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
   const timezone = useTimezone();
   const reason = useReason();
   const elapsed = useElapsed();
+  const formatMs = useFormatDurationMs();
   const isTrigger = node.type === 'trigger';
   const type = isTrigger ? 'trigger' : node.data.step.type;
   const name = isTrigger ? t(`trigger.type.${node.data.trigger.type}`) : step?.name || node.data.step.name;
@@ -128,7 +129,12 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
             <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
               <Fact label={t('detail.started')}>{clock(step?.started_at)}</Fact>
               <Fact label={t('detail.finished')}>{clock(step?.finished_at)}</Fact>
-              <Fact label={t('detail.duration')}>{elapsed(step?.started_at ?? null, step?.finished_at ?? snapshotAt)}</Fact>
+              <Fact label={t('detail.duration')}>
+                {typeof step?.duration_ms === 'number' ? formatMs(step.duration_ms) : elapsed(step?.started_at ?? null, step?.finished_at ?? snapshotAt)}
+              </Fact>
+              {typeof step?.attempt === 'number' && step.attempt > 1 && (
+                <Fact label={t('detail.attempt')}>{t('detail.attemptValue', { count: step.attempt })}</Fact>
+              )}
             </dl>
             {step?.reason_code && (
               <div className={cx(
@@ -187,19 +193,23 @@ function StepDetail({ node, step, run, snapshotAt, onClose }: { node: WfNode; st
   );
 }
 
-/** Which edges the run went along: from a step that succeeded (or the trigger) to one that started, on the branch the condition took. */
-function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): Set<string> {
+/** Which edges the run went along: from a step that succeeded (or failed with continue) or the trigger, to one that started, on the branch the condition took. */
+function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): { walked: Set<string>; running: Set<string> } {
   const walked = new Set<string>();
+  const running = new Set<string>();
   for (const edge of edges) {
     const from = steps.get(edge.source);
     const to = steps.get(edge.target);
-    const fromOk = edge.source === TRIGGER || from?.status === 'succeeded';
+    const fromDone = edge.source === TRIGGER || from?.status === 'succeeded' || from?.status === 'failed';
     const reached = !!to && to.status !== 'pending' && to.status !== 'skipped';
     const branch = edge.data?.branch;
     const onBranch = !branch || String((from?.output as { result?: unknown } | null)?.result) === branch;
-    if (fromOk && reached && onBranch) walked.add(edge.id);
+    if (fromDone && reached && onBranch) {
+      walked.add(edge.id);
+      if (to.status === 'running') running.add(edge.id);
+    }
   }
-  return walked;
+  return { walked, running };
 }
 
 const waterfallTone: Record<RunStep['status'], Tone> = {
@@ -238,7 +248,7 @@ function RunCanvas({
   });
   const [nodes, setNodes] = useState<WfNode[]>(graph.nodes);
   const onNodesChange = useCallback((changes: NodeChange<WfNode>[]) => setNodes(current => applyNodeChanges(changes, current)), []);
-  const walked = useMemo(() => walkedEdges(graph.edges, steps), [graph.edges, steps]);
+  const { walked, running: runningEdges } = useMemo(() => walkedEdges(graph.edges, steps), [graph.edges, steps]);
   const selected = nodes.filter(node => node.selected);
   const open = selected.length === 1 ? selected[0] : null;
   const kept = useKept(open);
@@ -288,7 +298,7 @@ function RunCanvas({
         </section>
       )}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+        <Canvas mode="run" nodes={nodes} edges={graph.edges} notes={definition.notes} catalog={catalog.data} runSteps={steps} runSkipped={run.status === 'skipped'} walked={walked} runningEdges={runningEdges} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
           {notice}
         </Canvas>
         <aside

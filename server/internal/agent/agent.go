@@ -12,8 +12,8 @@
 //     size of each tool result; a result cut short says so to the model;
 //   - a model turn that fails for a passing reason is sent again, a few times, within that time.
 //
-// There is no cap on the number of turns or calls: a run ends when the model stops calling tools,
-// when it calls the final tool and passes its check, or when the time is up.
+// A run ends when the model stops calling tools, when its final tool passes its check,
+// or when it reaches a limit.
 package agent
 
 import (
@@ -200,7 +200,8 @@ type Limits struct {
 	MaxDuration    time.Duration // wall-clock time of the whole run, the specialists' work included
 	MaxResultBytes int           // size of one tool result as given to the model
 	ToolTimeout    time.Duration // one tool call
-	// MaxTurns includes the closing turn and specialist turns. Zero defaults to no cap outside investigations.
+	// MaxTurns includes every model attempt, including retries, specialists and the closing turn.
+	// Zero defaults to no cap outside investigations.
 	MaxTurns int
 	// MaxTurnsPerSteer allows this many more evidence turns after a system note, then a closing turn.
 	// A subsequent system note resets this allowance within MaxTurns.
@@ -349,7 +350,7 @@ type Result struct {
 	Final       json.RawMessage // the arguments of the final tool, when it was called and passed Check
 	Error       string          // for people, when Status is failed
 	ErrorReason llm.Reason      // the code of Error, when the platform knows one
-	Steps       int             // model turns taken, those of the specialists included
+	Steps       int             // model attempts, including retries and specialists
 	ToolCalls   int             // calls of the coordinator and its specialists, refused ones and delegation included; not the final tool
 	Duration    time.Duration
 	Usage       llm.Usage

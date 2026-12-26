@@ -25,6 +25,26 @@ import (
 
 var testPool *pgxpool.Pool
 
+func TestLogSourceViewPreservesEnvironmentMapping(t *testing.T) {
+	for _, mapping := range []string{"", "service.environment", "custom.env"} {
+		cfg := config.LogSourceConfig{
+			Engine: "elasticsearch", Environment: "prod", Indices: []string{"logs-*"},
+			Fields: config.LogFieldConfig{Environment: mapping},
+		}
+		s := &Service{cfg: config.Config{Components: []config.Component{{Name: "Elasticsearch", LogSource: &cfg}}}}
+		extra, err := marshalLogSourceExtra(cfg.Engine, &cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range []map[string]saved{nil, {cfg.Engine: {Extra: extra}}} {
+			src := s.view(cfg.Engine, rows)
+			if src.Fields == nil || src.Fields.Environment != mapping || src.Fields.Service != "service.name" || src.Environment != "prod" {
+				t.Fatalf("mapping %q, origin %s: fields=%+v binding=%q", mapping, src.Origin, src.Fields, src.Environment)
+			}
+		}
+	}
+}
+
 func TestPrometheusExploreMatchesAndCaches(t *testing.T) {
 	for _, tc := range []struct {
 		name, auth, publicURL, entries string
@@ -523,4 +543,319 @@ func TestSourceThroughGrafanaUsesTheProxyAndItsToken(t *testing.T) {
 	if got := s.Source("Prometheus"); got.URL != "http://default-prom:9090" || got.AuthHeader != "" || got.Explore != nil {
 		t.Fatalf("source still bound after grafana moved: %+v", got)
 	}
+}
+
+func TestLogStoreDraftValidationAndAuthHeader(t *testing.T) {
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, tc := range []struct {
+		kind, body, code string
+		handler          func(http.ResponseWriter, *http.Request, auth.User)
+	}{
+		{"elasticsearch", `{"url":"http://es:9200"}`, "datasources.indices_required", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["*"]}`, "datasources.invalid_index", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["_all"]}`, "datasources.invalid_index", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["logs-*"],"environment":"bad env!"}`, "datasources.invalid_environment", s.put},
+		{"elasticsearch", `{"url":"http://es:9200","indices":["logs-*"],"fields":{"timestamp":"../bad"}}`, "datasources.invalid_field", s.put},
+		{"opensearch", `{"url":"http://os:9200","indices":["logs-*"],"engine":"loki"}`, "datasources.invalid_engine", s.put},
+		{"prometheus", `{"url":"http://prom:9090","auth_type":"api_key","secret":"x"}`, "datasources.invalid_auth", s.test},
+	} {
+		rec := send(tc.handler, http.MethodPut, tc.kind, tc.body)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != tc.code {
+			t.Errorf("%s %s: %d %s, want 400 %s", tc.kind, tc.body, rec.Code, rec.Body.String(), tc.code)
+		}
+	}
+
+	if got := authHeader("api_key", "", []byte("id1:key1")); got != "ApiKey "+base64.StdEncoding.EncodeToString([]byte("id1:key1")) {
+		t.Fatalf("api_key raw id:key = %q", got)
+	}
+	if got := authHeader("api_key", "", []byte("alreadyEncodedToken")); got != "ApiKey alreadyEncodedToken" {
+		t.Fatalf("api_key pre-encoded = %q", got)
+	}
+}
+
+func TestLogStoreReadOnlyProbeDetectsEngineVersionAndPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, version, dist, tagline string
+		rootStatus, idxStatus              int
+		wantStatus, wantEngine             string
+	}{
+		{"ES 7.17 ok", "elasticsearch", "7.17.24", "elasticsearch", "You Know, for Search", 200, 200, "ok", "elasticsearch"},
+		{"ES 8.19 ok", "elasticsearch", "8.19.0", "", "You Know, for Search", 200, 200, "ok", "elasticsearch"},
+		{"OpenSearch 2.19 ok", "opensearch", "2.19.0", "opensearch", "The OpenSearch Project: https://opensearch.org/", 200, 200, "ok", "opensearch"},
+		{"Root forbidden", "elasticsearch", "8.19.0", "", "", 403, 200, "forbidden", ""},
+		{"Index forbidden", "elasticsearch", "8.19.0", "", "You Know, for Search", 200, 403, "forbidden", "elasticsearch"},
+		{"Index missing", "opensearch", "2.19.0", "opensearch", "The OpenSearch Project", 200, 404, "unreachable", "opensearch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var methods []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				methods = append(methods, r.Method)
+				if r.URL.Path == "/" {
+					w.WriteHeader(tc.rootStatus)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"cluster_name": "prod-logs",
+						"tagline":      tc.tagline,
+						"version":      map[string]any{"number": tc.version, "distribution": tc.dist},
+					})
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/_search") {
+					w.WriteHeader(tc.idxStatus)
+					_, _ = io.WriteString(w, `{"hits":{"hits":[]}}`)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			body := `{"url":"` + srv.URL + `","auth_type":"api_key","secret":"id:tok","environment":"prod","indices":["logs-prod-*"]}`
+			rec := send(s.test, http.MethodPost, tc.kind, body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			var res LogStoreProbeResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != tc.wantStatus || res.DetectedEngine != tc.wantEngine {
+				t.Fatalf("probe = %+v, want status=%s engine=%s", res, tc.wantStatus, tc.wantEngine)
+			}
+			if tc.wantStatus == "ok" && (res.Version != tc.version || len(res.IndicesAccessible) != 1) {
+				t.Fatalf("ok probe metadata missing: %+v", res)
+			}
+			for _, m := range methods {
+				if m != http.MethodGet {
+					t.Fatalf("probe used non-GET method: %v", methods)
+				}
+			}
+		})
+	}
+}
+
+func TestLogStoreIncompleteReadIsNotAnEmptyIndex(t *testing.T) {
+	for _, reply := range []string{"<html>login</html>", `{}`, `{"timed_out":true,"hits":{"hits":[]}}`, `{"_shards":{"failed":1},"hits":{"hits":[]}}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				_, _ = io.WriteString(w, `{"version":{"number":"8.19.0"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, reply)
+		}))
+		s := &Service{probeClient: srv.Client()}
+		comp := config.Component{URL: srv.URL}
+		cfg := config.LogSourceConfig{Engine: "elasticsearch", Indices: []string{"logs-*"}}
+		probe := probeLogStore(t.Context(), s.probeClient, comp, cfg)
+		inspect := s.inspectLogStore(t.Context(), cfg.Engine, comp, cfg.Indices)
+		srv.Close()
+		if probe.Status != "unreachable" || inspect.Status != "unreachable" || inspect.Capabilities["read_only_search"] {
+			t.Fatalf("reply %q: probe=%+v inspect=%+v", reply, probe, inspect)
+		}
+	}
+}
+
+func TestInferESFieldsOnCustomNonECSDocs(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/" {
+			_, _ = io.WriteString(w, `{"cluster_name":"logs","version":{"number":"8.15.0"}}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/_search") {
+			_, _ = io.WriteString(w, `{"hits":{"hits":[
+				{"_source":{"ts":"2026-12-25T10:00:00Z","app_name":"checkout-api","lvl":"ERROR","x_trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","msg":"failed to charge order 1024 timeout","hostname":"prod-node-01","env":"prod"}},
+				{"_source":{"ts":"2026-12-25T10:00:02Z","app_name":"payment-svc","lvl":"WARN","x_trace_id":"7af92f3577b34da6a3ce929d0e0e1111","msg":"retrying gateway call after 502 error","hostname":"prod-node-02","env":"prod"}}
+			]}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.probeClient = srv.Client()
+
+	body := `{"url":"` + srv.URL + `","auth_type":"none","indices":["app-logs-*"]}`
+	rec := send(s.inferFields, http.MethodPost, "elasticsearch", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("infer-fields status %d: %s", rec.Code, rec.Body.String())
+	}
+	var res InspectResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "ok" || res.SampledCount != 2 || res.Fields == nil {
+		t.Fatalf("unexpected infer result: %+v", res)
+	}
+	f := res.Fields
+	if f.Timestamp != "ts" || f.Service != "app_name" || f.Level != "lvl" || f.TraceID != "x_trace_id" ||
+		f.Message != "msg" || f.Host != "hostname" || f.Environment != "env" {
+		t.Fatalf("inferred fields mismatch: got %+v (confidence=%+v)", f, res.Confidence)
+	}
+	for _, key := range []string{"timestamp", "service", "level", "trace_id", "message", "host", "environment"} {
+		if res.Confidence[key] != "high" {
+			t.Fatalf("expected high confidence for %s, got %q", key, res.Confidence[key])
+		}
+	}
+	if len(res.PreviewRows) != 2 || len(res.DetectedServices) != 2 {
+		t.Fatalf("expected 2 preview rows and 2 services: %+v", res)
+	}
+	for _, m := range methods {
+		if m != http.MethodGet {
+			t.Fatalf("infer-fields MUST be strictly GET read-only, saw %v", methods)
+		}
+	}
+}
+
+func TestInspectGrafanaUIDGuard(t *testing.T) {
+	s := New(nil, nil, config.Config{
+		Components: []config.Component{
+			{Name: "Grafana", URL: "http://grafana:3000", AuthHeader: "Bearer test"},
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	for _, kind := range []string{"elasticsearch", "opensearch", "alertmanager", "grafana"} {
+		rec := send(s.inspect, http.MethodPost, kind, `{"grafana_uid":"some-uid"}`)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != "datasources.grafana_kind" {
+			t.Errorf("inspect %s with grafana_uid: got %d %s, want 400 datasources.grafana_kind", kind, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Oversized grafana_uid on allowed kind returns datasources.invalid_grafana_uid.
+	longUID := strings.Repeat("a", maxGrafanaUID+1)
+	rec := send(s.inspect, http.MethodPost, "prometheus", `{"grafana_uid":"`+longUID+`"}`)
+	var got struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusBadRequest || got.Code != "datasources.invalid_grafana_uid" {
+		t.Fatalf("inspect prometheus with long grafana_uid: got %d %s, want 400 datasources.invalid_grafana_uid", rec.Code, rec.Body.String())
+	}
+}
+
+func TestInspectAllExternalDatasources(t *testing.T) {
+	t.Run("loki", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Errorf("non-GET method %s", r.Method)
+			}
+			switch r.URL.Path {
+			case "/loki/api/v1/labels":
+				_, _ = io.WriteString(w, `{"status":"success","data":["service_name","level","env","host"]}`)
+			case "/loki/api/v1/label/service_name/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["checkout","orders"]}`)
+			case "/loki/api/v1/query_range":
+				_, _ = io.WriteString(w, `{"status":"success","data":{"result":[{"stream":{"service_name":"checkout","level":"error"},"values":[["1700000000000000000","{\"msg\":\"boom\"}"]]}]}}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "loki", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Fields == nil || res.Fields.Service != "service_name" || !res.Capabilities["json_logs"] || len(res.DetectedServices) != 2 {
+			t.Fatalf("loki inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("tempo", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/search/tags":
+				_, _ = io.WriteString(w, `{"scopes":[{"name":"resource","tags":["service.name"]},{"name":"span","tags":["http.status_code"]}]}`)
+			case "/api/v2/search/tag/resource.service.name/values":
+				_, _ = io.WriteString(w, `{"tagValues":[{"value":"frontend"},{"value":"checkout"}]}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "tempo", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			!res.Capabilities["traceql"] || len(res.DetectedServices) != 2 {
+			t.Fatalf("tempo inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("prometheus", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/status/buildinfo":
+				_, _ = io.WriteString(w, `{"status":"success","data":{"version":"2.53.0"}}`)
+			case "/api/v1/label/__name__/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["node_memory_MemAvailable_bytes","traces_spanmetrics_calls_total","container_memory_working_set_bytes"]}`)
+			case "/api/v1/labels":
+				_, _ = io.WriteString(w, `{"status":"success","data":["instance","job","service"]}`)
+			case "/api/v1/label/service/values":
+				_, _ = io.WriteString(w, `{"status":"success","data":["checkout","payment"]}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "prometheus", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Version != "2.53.0" || !res.Capabilities["spanmetrics"] || !res.Capabilities["node_exporter"] || len(res.Recommendations) == 0 {
+			t.Fatalf("prometheus inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("alertmanager", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/status":
+				_, _ = io.WriteString(w, `{"versionInfo":{"version":"0.27.0"},"config":{"original":"receivers:\n- name: picus\n  webhook_configs:\n  - url: http://picus:8080/api/v1/alerts/webhook\n- name: slack\n"}}`)
+			case "/api/v2/alerts":
+				_, _ = io.WriteString(w, `[{"labels":{"alertname":"HighCPU"}}]`)
+			case "/api/v2/silences":
+				_, _ = io.WriteString(w, `[{"status":{"state":"active"}}]`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "alertmanager", `{"url":"`+srv.URL+`"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			res.Version != "0.27.0" || !res.Capabilities["picus_webhook"] || len(res.DetectedReceivers) != 2 {
+			t.Fatalf("alertmanager inspect failed: %d %+v", rec.Code, res)
+		}
+	})
+
+	t.Run("grafana", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/datasources" {
+				_, _ = io.WriteString(w, `[{"uid":"prom1","name":"Prod Prom","type":"prometheus","orgId":1},{"uid":"loki1","name":"Prod Loki","type":"loki","orgId":1}]`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		s := New(nil, nil, config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.probeClient = srv.Client()
+		rec := send(s.inspect, http.MethodPost, "grafana", `{"url":"`+srv.URL+`","auth_type":"bearer","secret":"glsa_test"}`)
+		var res InspectResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != 200 || res.Status != "ok" ||
+			!res.Capabilities["has_prometheus"] || !res.Capabilities["has_loki"] || res.SampledCount != 2 {
+			t.Fatalf("grafana inspect failed: %d %+v", rec.Code, res)
+		}
+	})
 }

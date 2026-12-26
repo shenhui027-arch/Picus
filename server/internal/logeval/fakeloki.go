@@ -16,15 +16,36 @@ import (
 // Loki serves the lines of one scenario the way Loki's HTTP API would, for the handful of query
 // shapes the telemetry module sends.
 type Loki struct {
-	lines   []Line
-	labels  map[string]string
-	queries atomic.Int64
+	lines     []Line
+	streamIDs []int // parallel to lines, preserving global order even across streams at tied timestamps
+	streams   []indexedStream
+	queries   atomic.Int64
+}
+
+type indexedStream struct {
+	labels map[string]string
+	key    string
 }
 
 func NewLoki(lines []Line, labels map[string]string) *Loki {
-	l := &Loki{lines: append([]Line(nil), lines...), labels: copyLabels(labels)}
-	// Own the slice and public labels while retaining the immutable labels shared by lines.
+	l := &Loki{lines: append([]Line(nil), lines...), streamIDs: make([]int, len(lines))}
 	sort.SliceStable(l.lines, func(i, j int) bool { return l.lines[i].NS < l.lines[j].NS })
+	// Labels are immutable for the run. Build them once per stream, outside the route's budget.
+	ids := make(map[[3]string]int)
+	for i, line := range l.lines {
+		source := [3]string{line.Service, line.Level}
+		if len(line.Labels) > 0 {
+			source[2] = labelKey(line.Labels)
+		}
+		id, ok := ids[source]
+		if !ok {
+			id = len(l.streams)
+			ids[source] = id
+			values := lineLabels(labels, line)
+			l.streams = append(l.streams, indexedStream{labels: values, key: labelKey(values)})
+		}
+		l.streamIDs[i] = id
+	}
 	return l
 }
 
@@ -39,8 +60,8 @@ func copyLabels(labels map[string]string) map[string]string {
 	return result
 }
 
-func (l *Loki) lineLabels(line Line) map[string]string {
-	labels := copyLabels(l.labels)
+func lineLabels(extra map[string]string, line Line) map[string]string {
+	labels := copyLabels(extra)
 	for name, value := range line.Labels {
 		labels[name] = value
 	}
@@ -113,14 +134,11 @@ func (f queryFilter) matches(value string) bool {
 }
 
 type parsedQuery struct {
-	filters []queryFilter
-	metric  bool
-	by      []string
-	rangeNS int64
-}
-
-func (q parsedQuery) matches(line Line, labels map[string]string) bool {
-	return allHold(q.filters, line, labels)
+	filters     []queryFilter
+	lineFilters []queryFilter
+	metric      bool
+	by          []string
+	rangeNS     int64
 }
 
 type queryParser struct {
@@ -406,6 +424,17 @@ func parseQuery(text string) (parsedQuery, error) {
 	if p.i != len(p.s) {
 		return q, fmt.Errorf("query: unexpected text at byte %d", p.i)
 	}
+	// The supported pipeline only filters. Label expressions can run once per stream
+	// before evaluating even an expensive line regex on the remaining entries.
+	labels := q.filters[:0]
+	for _, filter := range q.filters {
+		if filter.line {
+			q.lineFilters = append(q.lineFilters, filter)
+		} else {
+			labels = append(labels, filter)
+		}
+	}
+	q.filters = labels
 	return q, nil
 }
 
@@ -534,12 +563,15 @@ func (l *Loki) labelValues(w http.ResponseWriter, r *http.Request, label string)
 	}
 	seen := map[string]bool{}
 	lo := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS >= start })
-	for _, line := range l.lines[lo:] {
-		if line.NS > end {
-			break
+	hi := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS > end })
+	visited := make([]bool, len(l.streams))
+	for _, id := range l.streamIDs[lo:hi] {
+		if visited[id] {
+			continue
 		}
-		labels := l.lineLabels(line)
-		if value, ok := labels[label]; ok && allHold(filters, line, labels) {
+		visited[id] = true
+		labels := l.streams[id].labels
+		if value, ok := labels[label]; ok && allHold(filters, Line{}, labels) {
 			seen[value] = true
 		}
 	}
@@ -566,6 +598,10 @@ func labelKey(labels map[string]string) string {
 func (l *Loki) logs(q parsedQuery, start, end int64, limit int, forward bool) []logStream {
 	lo := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS >= start })
 	hi := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS >= end })
+	selectedStreams := make([]bool, len(l.streams))
+	for i, stream := range l.streams {
+		selectedStreams[i] = allHold(q.filters, Line{}, stream.labels)
+	}
 	streams := make(map[string]*logStream)
 	selected := 0
 	// Reverse timestamp groups, not individual lines, to retain ingestion order at ties.
@@ -589,20 +625,19 @@ func (l *Loki) logs(q parsedQuery, start, end int64, limit int, forward bool) []
 			}
 			groupStart = i
 		}
-		line := l.lines[i]
+		line, id := l.lines[i], l.streamIDs[i]
 		i++
 		if !forward && i == groupEnd {
 			i, groupEnd = groupStart, groupStart
 		}
-		labels := l.lineLabels(line)
-		if !q.matches(line, labels) {
+		if !selectedStreams[id] || !allHold(q.lineFilters, line, nil) {
 			continue
 		}
-		key := labelKey(labels)
-		stream := streams[key]
+		indexed := l.streams[id]
+		stream := streams[indexed.key]
 		if stream == nil {
-			stream = &logStream{Stream: labels}
-			streams[key] = stream
+			stream = &logStream{Stream: indexed.labels}
+			streams[indexed.key] = stream
 		}
 		stream.Values = append(stream.Values, [2]string{strconv.FormatInt(line.NS, 10), line.Text})
 		selected++
@@ -647,15 +682,15 @@ func (l *Loki) metric(q parsedQuery, start, end, step int64, instant bool) []met
 	hi := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS > end })
 	indices := make(map[string]int)
 	var groups []metricSeries
-	var events []metricEvent
-	for _, line := range l.lines[lo:hi] {
-		labels := l.lineLabels(line)
-		if !q.matches(line, labels) {
+	groupFor := make([]int, len(l.streams))
+	for i, stream := range l.streams {
+		if !allHold(q.filters, Line{}, stream.labels) {
+			groupFor[i] = -1
 			continue
 		}
 		metric := make(map[string]string)
 		for _, label := range q.by {
-			if value := labels[label]; value != "" {
+			if value := stream.labels[label]; value != "" {
 				metric[label] = value
 			}
 		}
@@ -666,12 +701,24 @@ func (l *Loki) metric(q parsedQuery, start, end, step int64, instant bool) []met
 			indices[key] = index
 			groups = append(groups, metricSeries{Metric: metric})
 		}
-		events = append(events, metricEvent{ns: line.NS, group: index})
-	}
-	if len(events) == 0 {
-		return []metricSeries{}
+		groupFor[i] = index
 	}
 	counts := make([]int, len(groups))
+	var events []metricEvent
+	for i, id := range l.streamIDs[lo:hi] {
+		group := groupFor[id]
+		if group < 0 || !allHold(q.lineFilters, l.lines[lo+i], nil) {
+			continue
+		}
+		if instant {
+			counts[group]++
+		} else {
+			events = append(events, metricEvent{ns: l.lines[lo+i].NS, group: group})
+		}
+	}
+	if !instant && len(events) == 0 {
+		return []metricSeries{}
+	}
 	left, right := 0, 0
 	// Match each line once; the moving endpoints implement the open-left, closed-right window.
 	for t := start; ; {

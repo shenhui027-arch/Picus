@@ -20,10 +20,16 @@ import (
 type PersonalTemplate struct {
 	Key             string                `json:"key"`
 	Name            string                `json:"name"`
+	Description     string                `json:"description,omitempty"`
+	Category        string                `json:"category,omitempty"`
+	Scope           string                `json:"scope,omitempty"`
+	Theme           string                `json:"theme,omitempty"`
 	TemplateKey     string                `json:"template_key"`
 	TemplateVersion int                   `json:"template_version"`
 	Bindings        map[string]SlotSource `json:"bindings"`
 	CreatedAt       time.Time             `json:"created_at"`
+	UpdatedAt       *time.Time            `json:"updated_at,omitempty"`
+	layout          *CustomTemplateLayout
 }
 
 func IsPersonalTemplate(key string) bool {
@@ -33,6 +39,9 @@ func IsPersonalTemplate(key string) bool {
 }
 
 func (p PersonalTemplate) AssistantEligible() bool {
+	if p.layout != nil {
+		return customLayoutAssistantEligible(p.layout.Slots, p.Bindings)
+	}
 	p.migrateTemplate()
 	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
 	return ok && t.AssistantEligible && !slices.ContainsFunc(t.Slots, func(s TemplateSlot) bool {
@@ -49,40 +58,49 @@ func (p *PersonalTemplate) migrateTemplate() {
 	p.TemplateKey = MigrateTemplateKey(p.TemplateKey)
 }
 
-// LoadTemplate resolves a library key in the owner's scope. The returned template keeps the
-// base key for the page snapshot and does not depend on the page it was saved from.
+// LoadTemplate resolves a library, custom, or personal template key in the caller's scope.
+// Custom templates with layout_spec materialize their studio layout directly; legacy personal
+// templates fall back cleanly to their base preset and locked slot bindings.
 func LoadTemplate(ctx context.Context, db interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, ownerID int64, key string) (PageTemplate, bool, error) {
-	if !IsPersonalTemplate(key) {
+	id, isCustom, isPersonal := parseTemplateRef(key)
+	if !isCustom && !isPersonal {
 		t, ok := Template(key)
 		return t, ok, nil
 	}
-	if ownerID <= 0 {
+	if isPersonal && ownerID <= 0 {
 		return PageTemplate{}, false, nil
 	}
-	id, _ := positiveID(strings.TrimPrefix(key, "personal:"))
+	var name, category, theme string
 	var p PersonalTemplate
-	err := db.QueryRow(ctx, `SELECT template_key, template_version, bindings FROM page_templates
-		WHERE owner_id = $1 AND id = $2`, ownerID, id).Scan(&p.TemplateKey, &p.TemplateVersion, &p.Bindings)
+	var rawSpec []byte
+	var err error
+	if ownerID <= 0 {
+		err = db.QueryRow(ctx, `SELECT template_key, template_version, bindings, name, category, theme, layout_spec
+			FROM page_templates WHERE id = $1 AND scope = 'platform'`, id).
+			Scan(&p.TemplateKey, &p.TemplateVersion, &p.Bindings, &name, &category, &theme, &rawSpec)
+	} else {
+		err = db.QueryRow(ctx, `SELECT template_key, template_version, bindings, name, category, theme, layout_spec
+			FROM page_templates WHERE (owner_id = $1 OR scope = 'platform') AND id = $2`, ownerID, id).
+			Scan(&p.TemplateKey, &p.TemplateVersion, &p.Bindings, &name, &category, &theme, &rawSpec)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PageTemplate{}, false, nil
 	}
 	if err != nil {
 		return PageTemplate{}, false, err
 	}
-	p.migrateTemplate()
-	t, ok := templateVersion(p.TemplateKey, p.TemplateVersion)
-	if !ok {
-		return PageTemplate{}, false, nil
-	}
-	for i, slot := range t.Slots {
-		if binding, ok := p.Bindings[slot.Key]; ok {
-			t.Slots[i].Sources = []SlotSource{binding}
+	var spec *CustomTemplateLayout
+	if len(rawSpec) > 0 && string(rawSpec) != "null" {
+		var parsed CustomTemplateLayout
+		if err := json.Unmarshal(rawSpec, &parsed); err != nil {
+			return PageTemplate{}, false, err
 		}
+		spec = &parsed
 	}
-	t.AssistantEligible = p.AssistantEligible()
-	return t, true, nil
+	t, ok := customTemplateToPageTemplate(id, name, category, theme, p.TemplateKey, p.TemplateVersion, p.Bindings, spec)
+	return t, ok, nil
 }
 
 // LayoutBindings retains only registered source types and selectors. References, tool arguments,
@@ -115,8 +133,10 @@ func (s *Service) listPersonalTemplates(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) PersonalTemplates(ctx context.Context, ownerID int64) ([]PersonalTemplate, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, template_key, template_version, bindings, created_at FROM page_templates
-		WHERE owner_id = $1 ORDER BY id DESC`, ownerID)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, description, category, scope, theme, template_key, template_version, bindings, created_at, updated_at, layout_spec
+		FROM page_templates
+		WHERE owner_id = $1 OR scope = 'platform'
+		ORDER BY updated_at DESC, id DESC`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,10 +145,12 @@ func (s *Service) PersonalTemplates(ctx context.Context, ownerID int64) ([]Perso
 	for rows.Next() {
 		var p PersonalTemplate
 		var id int64
-		if err := rows.Scan(&id, &p.Name, &p.TemplateKey, &p.TemplateVersion, &p.Bindings, &p.CreatedAt); err != nil {
+		var updatedAt time.Time
+		if err := rows.Scan(&id, &p.Name, &p.Description, &p.Category, &p.Scope, &p.Theme, &p.TemplateKey, &p.TemplateVersion, &p.Bindings, &p.CreatedAt, &updatedAt, &p.layout); err != nil {
 			return nil, err
 		}
 		p.Key = "personal:" + strconv.FormatInt(id, 10)
+		p.UpdatedAt = &updatedAt
 		p.migrateTemplate()
 		items = append(items, p)
 	}

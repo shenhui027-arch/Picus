@@ -1,15 +1,18 @@
-import { ChevronRight, ExternalLink } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileText } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatClock } from '../../lib/format';
 import { useTimezone } from '../../lib/session';
-import { Badge, BlockError, Dialog, DialogContent, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
+import { Badge, BlockError, Button, Dialog, DialogContent, Segmented, SkeletonRows, Table, TableScroll, TBody, Td, Th, THead, Tr, useKept, type Tone } from '../../ui';
 import { useToolDisplayName } from '../assistant/toolDisplay';
 import { formatSpan } from '../investigate/format';
 import { formatDuration, useTelemetryConfig } from '../telemetry/common';
+import { LogRecordDrawer } from '../telemetry/LogRecordDrawer';
+import { sourceDisplayName } from '../telemetry/logExplore';
+import { logRecordKey } from './logReplay';
 import { EvidenceReader } from './EvidenceReader';
-import { extractPrimaryQuery, extractResultFacts, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader } from './sourceLink';
+import { extractPrimaryQuery, extractRecordRefs, extractResultFacts, recordRefExploreHref, recordedLogs, recordedTraces, sourceLinkFor, stripStepHeader, type LogRecordRef } from './sourceLink';
 import { EvidenceFigure } from '../../genui/OperationFigure';
 import { ChartWorkspace } from '../../ui/chart/ChartWorkspace';
 import './evidenceDialog.css';
@@ -115,20 +118,22 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
   const config = useTelemetryConfig();
   const serviceLabel = config.data?.loki_service_label ?? (config.isPending ? null : undefined);
   const result = useMemo(() => stripStepHeader(item.result ?? ''), [item.result]);
-  const logs = useMemo(() => recordedLogs(item.tool, result), [item.tool, result]);
+  const logs = useMemo(() => recordedLogs(item.tool, result, item.args), [item.tool, result, item.args]);
   const traces = useMemo(() => recordedTraces(item.tool, result), [item.tool, result]);
+  const recordRefs = useMemo(() => extractRecordRefs(item.args, result), [item.args, result]);
+  const [inspectingRecord, setInspectingRecord] = useState<LogRecordRef | null>(null);
   const [view, setView] = useState<'results' | 'record'>('results');
-  const showLogs = !!logs?.text && view === 'results';
+  const logText = view === 'results' ? logs?.text : undefined;
   const facts = useMemo(() => {
     const entries = new Map(item.facts?.map(fact => [fact.label, fact.value]));
-    for (const fact of logs ? [] : extractResultFacts(item.tool, result)) {
+    for (const fact of logs?.text !== undefined ? [] : extractResultFacts(item.tool, result)) {
       const label = t(`drawer.factLabels.${fact.key}`);
       if (!entries.has(label)) entries.set(label, fact.value);
     }
     return [...entries];
   }, [item.facts, item.tool, result, logs, t]);
   const source = !compact ? item.source : undefined;
-  const link = item.source ? null : sourceLinkFor(logs?.args ? { ...item, args: logs.args } : item, serviceLabel);
+  const link = item.source ? null : sourceLinkFor(logs ? { ...item, args: logs.args } : item, serviceLabel);
   const at = item.at && Number.isFinite(Date.parse(item.at)) ? formatClock(item.at, timezone, true) : '';
   return (
     <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
@@ -165,7 +170,46 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
         </div>
       )}
       {item.operation != null && <EvidenceFigure value={item.operation} timezone={timezone} />}
-      <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.args?.query : undefined} />
+      {recordRefs.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-bg/60 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-fg">
+              {t('drawer.originalRecords', { count: recordRefs.length })}
+            </span>
+            <span className="text-[11px] text-dim">{t('drawer.originalRecordsHint')}</span>
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {recordRefs.slice(0, 10).map(ref => (
+              <li
+                key={logRecordKey(ref)}
+                className="flex flex-wrap items-center gap-2 rounded-md border border-panel-2 bg-panel px-2.5 py-1.5 text-xs"
+              >
+                <Badge tone="accent">{sourceDisplayName(ref.source)}</Badge>
+                <span className="min-w-0 truncate font-mono text-fg" title={`${ref.index} / ${ref.doc_id}`}>
+                  {ref.index} / {ref.doc_id}
+                </span>
+                {ref.environment && <Badge tone="neutral">{ref.environment}</Badge>}
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => setInspectingRecord(ref)}>
+                    <FileText size={12} aria-hidden />
+                    {t('drawer.inspectOriginal')}
+                  </Button>
+                  <Link
+                    to={recordRefExploreHref(ref)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-7 items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                  >
+                    {t('drawer.openInLogs')}
+                    <ExternalLink size={12} aria-hidden />
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <Invocation item={item} serviceLabel={serviceLabel} logQuery={item.tool === 'log_samples' ? logs?.query ?? undefined : undefined} />
       {children}
       {item.conclusion && <EvidenceReader compact text={stripStepHeader(item.conclusion)} title={t('drawer.conclusion')} />}
       {(logs?.text || traces) && (
@@ -178,9 +222,14 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
         </div>
       )}
       {traces && view === 'results' ? <TraceResults traces={traces} /> : result ? (
-        <EvidenceReader key={view} text={showLogs ? logs.text : result}
-          title={t(showLogs ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
+        <EvidenceReader key={view} text={logText || result}
+          title={t(logText ? 'drawer.logs' : 'drawer.rawResult')} citedText={item.citedText} compact={compact} />
       ) : <p className="m-0 text-[13px] text-muted">{t(item.summaryOnly ? 'drawer.summaryOnly' : 'drawer.emptyResult')}</p>}
+      <LogRecordDrawer
+        recordRef={inspectingRecord}
+        onClose={() => setInspectingRecord(null)}
+        onSelectRecord={setInspectingRecord}
+      />
     </div>
   );
 }

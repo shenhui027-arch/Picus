@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -22,21 +24,25 @@ const (
 
 // Source is a data source as the settings page shows it. It never carries the secret.
 type Source struct {
-	Kind             string          `json:"kind"`
-	Name             string          `json:"name"`
-	URL              string          `json:"url"`
-	PublicURL        string          `json:"public_url"`
-	AuthType         string          `json:"auth_type"`
-	Username         string          `json:"username"`
-	HasSecret        bool            `json:"has_secret"`
-	SecretUnreadable bool            `json:"secret_unreadable"`
-	GrafanaUID       string          `json:"grafana_uid"`
-	GrafanaName      string          `json:"grafana_name"`
-	GrafanaType      string          `json:"grafana_type"`
-	Origin           string          `json:"origin"` // "default" (configuration file) or "saved"
-	UpdatedAt        *time.Time      `json:"updated_at"`
-	UpdatedBy        string          `json:"updated_by"`
-	Unbound          []unboundSource `json:"unbound,omitempty"`
+	Kind             string                 `json:"kind"`
+	Name             string                 `json:"name"`
+	URL              string                 `json:"url"`
+	PublicURL        string                 `json:"public_url"`
+	AuthType         string                 `json:"auth_type"`
+	Username         string                 `json:"username"`
+	HasSecret        bool                   `json:"has_secret"`
+	SecretUnreadable bool                   `json:"secret_unreadable"`
+	GrafanaUID       string                 `json:"grafana_uid"`
+	GrafanaName      string                 `json:"grafana_name"`
+	GrafanaType      string                 `json:"grafana_type"`
+	Engine           string                 `json:"engine,omitempty"`
+	Environment      string                 `json:"environment,omitempty"`
+	Indices          []string               `json:"indices,omitempty"`
+	Fields           *config.LogFieldConfig `json:"fields,omitempty"`
+	Origin           string                 `json:"origin"` // "default" (configuration file) or "saved"
+	UpdatedAt        *time.Time             `json:"updated_at"`
+	UpdatedBy        string                 `json:"updated_by"`
+	Unbound          []unboundSource        `json:"unbound,omitempty"`
 }
 
 func (s *Service) Register(r *httpapi.Router) {
@@ -45,6 +51,19 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/datasources/{kind}", "admin", s.put)
 	r.Handle("DELETE /api/v1/datasources/{kind}", "admin", s.deleteSaved)
 	r.Handle("POST /api/v1/datasources/{kind}/test", "admin", s.test)
+	r.Handle("POST /api/v1/datasources/{kind}/inspect", "admin", s.inspect)
+	r.Handle("POST /api/v1/datasources/{kind}/infer-fields", "admin", s.inferFields)
+}
+
+func (src *Source) setLogConfig(extra config.LogSourceConfig) {
+	fields := extra.EffectiveFields()
+	// Omitting the mapping permits both ECS and OTel. Saving the displayed ECS
+	// default as an explicit mapping would silently discard OTel-only records.
+	fields.Environment = extra.Fields.Environment
+	src.Engine = extra.Engine
+	src.Environment = extra.Environment
+	src.Indices = slices.Clone(extra.Indices)
+	src.Fields = &fields
 }
 
 // view describes one source from its saved row, or from the configuration-file default when there is none.
@@ -57,13 +76,21 @@ func (s *Service) view(kind string, rows map[string]saved) Source {
 			_, err := s.box.Open("datasources/"+kind, r.Secret)
 			secretUnreadable = err != nil
 		}
-		return Source{Kind: kind, Name: name, URL: r.URL, PublicURL: r.PublicURL, AuthType: r.AuthType, Username: r.Username,
+		src := Source{Kind: kind, Name: name, URL: r.URL, PublicURL: r.PublicURL, AuthType: r.AuthType, Username: r.Username,
 			HasSecret: r.Secret != nil, SecretUnreadable: secretUnreadable,
 			GrafanaUID: r.GrafanaUID, GrafanaName: r.GrafanaName, GrafanaType: r.GrafanaType,
 			Origin: "saved", UpdatedAt: &at, UpdatedBy: r.UpdatedBy}
+		if isLogStoreKind(kind) {
+			src.setLogConfig(parseLogSourceExtra(kind, r.Extra))
+		}
+		return src
 	}
 	def := s.cfg.Component(name)
-	return Source{Kind: kind, Name: name, URL: redactURL(def.URL), PublicURL: redactURL(def.PublicURL), AuthType: "none", Origin: "default"}
+	src := Source{Kind: kind, Name: name, URL: redactURL(def.URL), PublicURL: redactURL(def.PublicURL), AuthType: "none", Origin: "default"}
+	if isLogStoreKind(kind) {
+		src.setLogConfig(*cloneLogSource(def.LogSource, kind))
+	}
+	return src
 }
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -163,11 +190,82 @@ func draftOf(w http.ResponseWriter, r *http.Request, kind string, needURL bool) 
 		}
 	case "bearer":
 		d.Username = ""
+	case "api_key":
+		if !isLogStoreKind(kind) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "认证方式必须是 none、basic 或 bearer")
+			return d, false
+		}
+		d.Username = ""
 	default:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "认证方式必须是 none、basic 或 bearer")
+		if isLogStoreKind(kind) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "认证方式必须是 none、basic、bearer 或 api_key")
+		} else {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "认证方式必须是 none、basic 或 bearer")
+		}
 		return d, false
 	}
+	if isLogStoreKind(kind) {
+		if !validateLogStoreDraft(w, kind, &d, !needURL) {
+			return d, false
+		}
+	} else {
+		d.Engine, d.Environment, d.Indices, d.Fields = "", "", nil, nil
+	}
 	return d, true
+}
+
+func validateLogStoreDraft(w http.ResponseWriter, kind string, d *Draft, requireIndices bool) bool {
+	d.Engine = strings.TrimSpace(strings.ToLower(d.Engine))
+	if d.Engine == "" {
+		d.Engine = kind
+	}
+	if d.Engine != "elasticsearch" && d.Engine != "opensearch" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_engine", "日志引擎必须是 elasticsearch 或 opensearch")
+		return false
+	}
+	d.Environment = strings.TrimSpace(d.Environment)
+	if !config.ValidLogEnvironment(d.Environment) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_environment", "环境名称格式不正确")
+		return false
+	}
+	cleaned := make([]string, 0, len(d.Indices))
+	seen := make(map[string]bool, len(d.Indices))
+	for _, raw := range d.Indices {
+		idx := strings.TrimSpace(raw)
+		if idx == "" {
+			continue
+		}
+		if !config.ValidLogIndexPattern(idx) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_index", "索引模式不合法（禁止裸通配符 * 或 _all）")
+			return false
+		}
+		if !seen[idx] {
+			seen[idx] = true
+			cleaned = append(cleaned, idx)
+		}
+	}
+	if len(cleaned) > maxESIndices {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.too_many_indices", "允许的索引模式数量不能超过 32 个")
+		return false
+	}
+	if requireIndices && len(cleaned) == 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.indices_required", "请至少配置一个允许查询的索引模式或数据流")
+		return false
+	}
+	d.Indices = cleaned
+	if d.Fields != nil {
+		for _, ptr := range []*string{
+			&d.Fields.Timestamp, &d.Fields.Service, &d.Fields.Level,
+			&d.Fields.TraceID, &d.Fields.Message, &d.Fields.Host, &d.Fields.Environment,
+		} {
+			*ptr = strings.TrimSpace(*ptr)
+			if *ptr != "" && !config.ValidLogFieldName(*ptr) {
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_field", "字段映射名称不合法")
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // cleanURL accepts an empty address (not configured) or a plain http(s) address, and drops a trailing slash.
@@ -308,5 +406,13 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
+	if isLogStoreKind(kind) {
+		cfg := config.LogSourceConfig{Engine: d.Engine, Environment: d.Environment, Indices: d.Indices}
+		if d.Fields != nil {
+			cfg.Fields = *d.Fields
+		}
+		httpapi.WriteJSON(w, http.StatusOK, probeLogStore(ctx, s.probeClient, component, cfg))
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, httpapi.Probe(ctx, s.probeClient, component))
 }

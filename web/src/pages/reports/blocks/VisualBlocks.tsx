@@ -1,11 +1,11 @@
-import { ChevronRight, ExternalLink, LineChart, Search } from 'lucide-react';
+import { ChevronRight, ExternalLink, LineChart } from 'lucide-react';
 import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { lazyRetry as lazy } from '../../../app/ErrorBoundary';
 import { dayKey, formatClock, formatDateTime } from '../../../lib/format';
 import { useTimezone } from '../../../lib/session';
-import { Badge, CopyButton, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
+import { Badge, Expand, Table, TableScroll, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import { useChartPick } from '../../../ui/chart/useChartPick';
 import { bindRangeGesture } from '../../../ui/rangeGesture';
@@ -1305,14 +1305,5 @@ export function ChartBlock({
         hideToolbar={hideToolbar}
       />
     </Suspense>
-  );
-}
-
-export function CopyQueryInline({ query, label }: { query: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-dim">
-      <Search size={12} aria-hidden />
-      <CopyButton text={query} label={label} showText={false} />
-    </span>
   );
 }

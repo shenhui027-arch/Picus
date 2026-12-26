@@ -10,6 +10,7 @@ import { useIsAdmin } from '../../lib/session';
 import { Button, buttonClass, EmptyState, IconButton, SkeletonRows, Tooltip, toast } from '../../ui';
 import { usePageTemplates } from '../reports/api';
 import type { PageTemplate } from '../reports/types';
+import { WhatIfOverridesContext } from '../../genui/InteractiveViews';
 import { exceedsSelectionBudget, maxFollowups, type SelectionRef } from '../../genui/selection';
 import { editSelections, type FollowupRef, type FollowupSelection } from '../../genui/followup';
 import { Composer, type ComposerSettings } from './Composer';
@@ -19,7 +20,9 @@ import { changeSources, mergeTrends, restoreDraft, trendRefs, type ComposerDraft
 import { MessageList, type ShownMessage } from './MessageList';
 import { PageAnalysis, usePageAnalysis } from './PageAnalysis';
 import { unusedSteers } from './activity';
-import { conversationKey, conversationQuery, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useChatModels, useCompactConversation, useConversation } from './api';
+import { conversationKey, conversationQuery, conversationsKey, createConversation, discardConversation, fetchEarlier, fetchStep, steerReply, stopReply, useAssistantCustomTemplates, useChatModels, useCompactConversation, useConversation } from './api';
+import { mergeAssistantTemplates, resolveInitialTemplate } from './templates';
+import { collectTurnWhatIfState, resolveConvertTargetMessage, useWhatIfOverrides } from './whatIfOverrides';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, stopLocally, type Live } from './live';
 import type { Answering } from './QuestionCard';
@@ -165,7 +168,12 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     });
 
   const templatesQuery = usePageTemplates(true, 'assistant');
-  const templateItems = templatesQuery.data?.items ?? [];
+  const customTemplatesQuery = useAssistantCustomTemplates(true);
+  const templateItems = useMemo(
+    () => mergeAssistantTemplates(templatesQuery.data?.items ?? [], customTemplatesQuery.data?.items ?? []),
+    [templatesQuery.data?.items, customTemplatesQuery.data?.items],
+  );
+  const { registry: whatIfRegistry, overrides: whatIfOverrides } = useWhatIfOverrides(id);
 
   // Keep unsent text and its source together, scoped to this chat and conversation.
   const [drafts, setDrafts] = useState(() => new Map<string | undefined, ComposerDraft>());
@@ -448,11 +456,11 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
   onTemplateConsumedRef.current = onTemplateConsumed;
 
   useEffect(() => {
-    if (!initialTemplateKey || templateItems.length === 0) return;
-    const match = templateItems.find(item => item.key === initialTemplateKey);
+    const { status, match } = resolveInitialTemplate({ initialTemplateKey, templateItems, builtinPending: templatesQuery.isPending, customPending: customTemplatesQuery.isPending });
+    if (status === 'wait') return;
     if (match) setSelectedTemplate(match);
     onTemplateConsumedRef.current?.();
-  }, [initialTemplateKey, templateItems]);
+  }, [initialTemplateKey, templateItems, customTemplatesQuery.isPending, templatesQuery.isPending]);
 
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
   async function reply(text: string | null, answer?: Answering, uiAction = false) {
@@ -657,6 +665,15 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
     && messages.some(({ message }) => message.role === 'assistant' && message.id > 0 && message.model_name !== '');
   const onSelect = canReceive && id ? selectSource : undefined;
   const onConvertMessage = canConvert ? (messageId: number) => setConvertState({ open: true, messageId }) : undefined;
+  const convertMessages = useMemo(() => messages.map(entry => entry.message), [messages]);
+  const convertTargetMessage = useMemo(
+    () => resolveConvertTargetMessage(convertMessages, convertState.messageId),
+    [convertMessages, convertState.messageId],
+  );
+  const convertWhatIfState = useMemo(
+    () => collectTurnWhatIfState(convertTargetMessage, whatIfOverrides),
+    [convertTargetMessage, whatIfOverrides],
+  );
   // The page's blank conversation: the welcome and the input sit together in the middle, until the first message.
   // Not while a send is under way: between the conversation being created and the view moving to it there
   // can be a render with nothing to show, and the input must not bounce back to the middle for it.
@@ -769,6 +786,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
         {analysis.toolbar}
         {centered && <div aria-hidden className="assistant-spacer" />}
         <div className="assistant-reading">
+          <WhatIfOverridesContext.Provider value={whatIfRegistry}>
           {analysis.current ? (
             <PageAnalysis key={analysis.current.reply.id} turn={analysis.current}
               historical={analysis.current.reply.id !== messages.at(-1)?.message.id}
@@ -795,6 +813,7 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
             </button>
           </Tooltip>
           </>}
+          </WhatIfOverridesContext.Provider>
         </div>
         {/* The same gutters as the messages' scroll area, so the input lines up with the text above it. */}
         {!unavailable && !(missing && messages.length === 0) && (
@@ -875,6 +894,9 @@ export function Chat({ id, onOpen, variant, narrow, header, subject = null, onDi
             messageId={convertState.messageId}
             defaultTemplateKey={selectedTemplate?.key}
             language={i18n.resolvedLanguage ?? 'zh-CN'}
+            messages={convertMessages}
+            targetMessage={convertTargetMessage}
+            whatIfState={convertWhatIfState}
           />
         )}
       </div>

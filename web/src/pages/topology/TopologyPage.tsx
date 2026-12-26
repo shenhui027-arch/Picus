@@ -11,6 +11,7 @@ import { openComponents, useComponentsRequest, useProfilesRequest } from './rule
 import { InstanceNames, instanceNames } from './map/instanceNames';
 import { useSaveOverride, useTopologyMap, type MapView } from './map/api';
 import { lazyRetry } from '../../app/ErrorBoundary';
+import { RestartMarks } from '../restarts/RestartMark';
 import { FlowView } from './map/FlowView';
 import { pickIncidentHit } from './map/pathMode';
 import './topology.css';
@@ -340,6 +341,10 @@ function positiveInt(value: string | null): number | undefined {
  * (?view=deploy; legacy ?view=infra redirects here). Selection (?node=) carries across views.
  */
 export function TopologyPage() {
+  return <RestartMarks><TopologyContent /></RestartMarks>;
+}
+
+function TopologyContent() {
   // Start data reads while the locale chunks load, instead of suspending the page before queries mount.
   const { t, ready } = useTranslation(namespaces, { useSuspense: false });
   const actionsId = useId();

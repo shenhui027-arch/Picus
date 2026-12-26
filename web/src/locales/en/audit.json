@@ -148,6 +148,10 @@
     "pages_restore": "Restored page",
     "pages_revision": "Revised report",
     "pages_subscribe": "Subscribed to page",
+    "pages_template_create": "Create report template",
+    "pages_template_update": "Update report template",
+    "pages_template_delete": "Delete report template",
+    "pages_template_fork": "Fork report template",
     "pages_template_save": "Saved personal template",
     "pages_unsubscribe": "Unsubscribed from page",
     "pages_visibility": "Changed page visibility",
@@ -269,7 +273,11 @@
     "change_run_step": "Skill-run step changed",
     "investigation_steer": "Sent clue to investigation",
     "assistant_steer": "Sent steering note",
-    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities"
+    "telemetry_capabilities_refresh": "Refreshed telemetry capabilities",
+    "config_proposal_create": "Create config proposal",
+    "config_proposal_approve": "Approve config proposal",
+    "config_proposal_execute": "Execute config proposal",
+    "config_proposal_reject": "Reject config proposal"
   },
   "errors": {
     "invalid_time": "Invalid time range"
@@ -290,6 +298,8 @@
     "approval": "Approval",
     "user": "User",
     "mcp_server": "MCP server",
+    "mcp_token": "MCP token",
+    "mcp_tool": "MCP tool",
     "notify_channel": "Notification channel",
     "silence": "Silence",
     "postmortem": "Postmortem",
@@ -298,7 +308,8 @@
     "llm_provider": "Model provider",
     "llm_model": "Model",
     "skill": "Skill",
-    "skills": "Skill"
+    "skills": "Skill",
+    "config_proposal": "Config proposal"
   },
   "summary": {
     "title": "Activity & distribution",

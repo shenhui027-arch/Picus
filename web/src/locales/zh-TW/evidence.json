@@ -62,6 +62,10 @@
     "wrap": "自動換行",
     "logs": "日誌原文",
     "view": "檢視格式",
-    "partialLogs": "僅顯示已返回的日誌片段"
+    "partialLogs": "僅顯示已返回的日誌片段",
+    "originalRecords_other": "關聯原始日誌記錄（{{count}}）",
+    "originalRecordsHint": "直接按索引與文件 ID 讀取原件，不受查詢快照過期影響",
+    "inspectOriginal": "檢視原件",
+    "openInLogs": "在日誌中開啟"
   }
 }

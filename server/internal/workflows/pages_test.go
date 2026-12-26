@@ -234,11 +234,129 @@ func TestWorkflowAIPageSchema(t *testing.T) {
 	for _, tc := range []struct{ input, code string }{
 		{`{"template_key":"trend-comparison","bindings":{},"blocks":[]}`, "schema_invalid"},
 		{`{"template_key":"general-analysis","bindings":{}}`, "template_not_found"},
+		{`{"template_key":"custom:42","bindings":{}}`, "template_not_found"},
 		{`{"template_key":"trend-comparison","bindings":{"series":"m99:E1"}}`, "ref_not_found"},
 	} {
 		result, err := tool.RunWithSteps(context.Background(), workflowUser, json.RawMessage(tc.input), nil)
 		if err != nil || !result.Rejected || !strings.Contains(result.Content, tc.code) || receipt.Load() != nil {
 			t.Fatalf("%s: %+v, %v", tc.input, result, err)
+		}
+	}
+
+	// Unpinned AI publish_page must block both personal:<id> and custom:<id>.
+	unpinned := m.workflowPageTool(context.Background(), Run{}, "ai", AIPageConfig{}, nil, &receipt)
+	for _, key := range []string{"personal:42", "custom:42"} {
+		input := fmt.Sprintf(`{"template_key":%q,"bindings":{}}`, key)
+		result, err := unpinned.RunWithSteps(context.Background(), workflowUser, json.RawMessage(input), nil)
+		if err != nil || !result.Rejected || !strings.Contains(result.Content, "template_not_found") || receipt.Load() != nil {
+			t.Fatalf("unpinned %s: %+v, %v", key, result, err)
+		}
+	}
+}
+
+func TestWorkflowValidationLoadsCustomTemplates(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	var ownerID, otherID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO users(username, password_hash, role)
+		VALUES ('wf-ctpl-owner', 'unused', 'operator') RETURNING id`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO users(username, password_hash, role)
+		VALUES ('wf-ctpl-other', 'unused', 'operator') RETURNING id`).Scan(&otherID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM page_templates WHERE owner_id IN ($1, $2)`, ownerID, otherID)
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM users WHERE id IN ($1, $2)`, ownerID, otherID)
+	})
+
+	spec := pages.CustomTemplateLayout{
+		LayoutPreset: "standard",
+		Slots: []pages.TemplateSlot{
+			{Key: "qps", Label: "QPS", Required: true, Sources: []pages.SlotSource{{Kind: "query_promql", Pick: "series"}}},
+		},
+		Blocks: []pages.TemplateBlock{
+			{Key: "qps_chart", Type: "chart", Kind: "line", Title: "QPS", Width: "full", Slots: []string{"qps"}},
+		},
+		Cover: []string{"qps_chart"},
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var personalID, platformID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Personal Custom', 'analysis', 'personal', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		ownerID, specJSON).Scan(&personalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(ctx, `INSERT INTO page_templates
+		(owner_id, name, category, scope, theme, template_key, template_version, bindings, layout_spec)
+		VALUES ($1, 'Platform Custom', 'analysis', 'platform', 'auto', 'general-analysis', 1, '{}', $2) RETURNING id`,
+		ownerID, specJSON).Scan(&platformID); err != nil {
+		t.Fatal(err)
+	}
+	personalKey := fmt.Sprintf("custom:%d", personalID)
+	platformKey := fmt.Sprintf("custom:%d", platformID)
+
+	m := &Module{
+		pool: testPool,
+		deps: Deps{
+			Tools: []agent.Tool{{Name: "query_promql", MinRole: "viewer", ReadOnly: true}},
+		},
+	}
+	makeDef := func(tplKey string) Definition {
+		return Definition{
+			Trigger: Trigger{Type: TriggerManual},
+			Steps: []Step{
+				{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "query_promql", Args: map[string]any{"query": "up"}})},
+				{ID: "pg", Type: StepPage, Config: cfg(PageConfig{
+					TemplateKey: tplKey,
+					Bindings:    map[string]pages.TemplateBinding{"qps": {Ref: "workflow_step:q", Pick: "series"}},
+				})},
+				{ID: "ai", Type: StepAI, Config: cfg(AIConfig{
+					Prompt: "summarize",
+					Page:   &AIPageConfig{TemplateKey: tplKey},
+				})},
+			},
+			Edges: []Edge{{From: TriggerNode, To: "q"}, {From: "q", To: "pg"}, {From: "q", To: "ai"}},
+		}
+	}
+
+	// Owner can validate a workflow using their personal custom:<id>.
+	cat := m.definitionCatalog()
+	personalDef := makeDef(personalKey)
+	if err := m.loadPersonalTemplates(ctx, testPool, &cat, personalDef, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if issues := Validate(personalDef, cat); len(issues) != 0 {
+		t.Fatalf("owner personal custom template validation failed: %+v", issues)
+	}
+
+	// Another user must NOT see the owner's private personal custom:<id>.
+	cat = m.definitionCatalog()
+	if err := m.loadPersonalTemplates(ctx, testPool, &cat, personalDef, otherID); err != nil {
+		t.Fatal(err)
+	}
+	issues := Validate(personalDef, cat)
+	if len(issues) != 2 || issues[0].Code != "template_not_found" || issues[1].Code != "template_not_found" {
+		t.Fatalf("other user should get template_not_found for page and ai steps, got: %+v", issues)
+	}
+
+	// Platform custom:<id> is visible to other users AND to platform-level ownerID=0.
+	platformDef := makeDef(platformKey)
+	for _, uid := range []int64{otherID, 0} {
+		cat = m.definitionCatalog()
+		if err := m.loadPersonalTemplates(ctx, testPool, &cat, platformDef, uid); err != nil {
+			t.Fatal(err)
+		}
+		if issues := Validate(platformDef, cat); len(issues) != 0 {
+			t.Fatalf("uid=%d platform custom template validation failed: %+v", uid, issues)
 		}
 	}
 }

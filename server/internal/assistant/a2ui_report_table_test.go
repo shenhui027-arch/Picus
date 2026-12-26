@@ -2,12 +2,14 @@ package assistant
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/genui"
 	"picus/internal/pages"
 )
 
@@ -115,9 +117,9 @@ func TestFrozenCompareCardInViewSwitch(t *testing.T) {
 
 	first := snap.Blocks[0].Data.(map[string]any)
 	firstCols := first["columns"].([]pages.Column)
-	if snap.Blocks[0].Title != "发布前后对比" || len(firstCols) != 4 ||
+	if snap.Blocks[0].Type != "compare_card" || snap.Blocks[0].Title != "发布前后对比" || len(firstCols) != 4 ||
 		firstCols[0].Label != "metric" || firstCols[1].Label != "发布前" || firstCols[2].Label != "发布后" || firstCols[3].Label != "delta" {
-		t.Fatalf("unexpected CompareCard columns: title=%q cols=%+v", snap.Blocks[0].Title, firstCols)
+		t.Fatalf("unexpected CompareCard block: type=%q title=%q cols=%+v", snap.Blocks[0].Type, snap.Blocks[0].Title, firstCols)
 	}
 	firstRows := first["rows"].([]map[string]any)
 	if len(firstRows) != 3 ||
@@ -204,9 +206,13 @@ func TestEvalWhatIfExpr(t *testing.T) {
 		{"clamp(round(qps * latency_ms / (replicas * 1000) * 10, 1), 0, 100)", 75},
 	}
 	for _, tc := range cases {
-		got, ok := evalWhatIfExpr(tc.expr, vars)
+		formula, err := genui.ParseWhatIfExpr(tc.expr, vars)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := formula.Eval(vars)
 		if !ok || got != tc.want {
-			t.Errorf("evalWhatIfExpr(%q) = (%v, %v), want (%v, true)", tc.expr, got, ok, tc.want)
+			t.Errorf("WhatIf(%q) = (%v, %v), want (%v, true)", tc.expr, got, ok, tc.want)
 		}
 	}
 	invalid := []string{
@@ -234,8 +240,9 @@ func TestEvalWhatIfExpr(t *testing.T) {
 		strings.Repeat("qps + ", 60) + "1",
 	}
 	for _, expr := range invalid {
-		if got, ok := evalWhatIfExpr(expr, vars); ok {
-			t.Errorf("evalWhatIfExpr(%q) = (%v, true), want false", expr, got)
+		formula, _ := genui.ParseWhatIfExpr(expr, vars)
+		if got, ok := formula.Eval(vars); ok {
+			t.Errorf("WhatIf(%q) = (%v, true), want false", expr, got)
 		}
 	}
 }
@@ -288,30 +295,183 @@ func TestFrozenWhatIfInViewSwitch(t *testing.T) {
 
 	first := snap.Blocks[0].Data.(map[string]any)
 	firstCols := first["columns"].([]pages.Column)
-	if snap.Blocks[0].Title != "订单服务容量推演" || len(firstCols) != 4 ||
+	if snap.Blocks[0].Type != "what_if" || snap.Blocks[0].Title != "订单服务容量推演" || len(firstCols) != 4 ||
 		firstCols[0].Label != "item" || firstCols[1].Label != "kind" || firstCols[2].Label != "value" || firstCols[3].Label != "detail" {
-		t.Fatalf("unexpected WhatIf columns: title=%q cols=%+v", snap.Blocks[0].Title, firstCols)
+		t.Fatalf("unexpected WhatIf columns: type=%q title=%q cols=%+v", snap.Blocks[0].Type, snap.Blocks[0].Title, firstCols)
+	}
+	if first["assumption_source"] != "original_reply" || first["assumption_note"] != "原回答的假设 · 未保存本次调整" {
+		t.Fatalf("missing default original_reply assumption stamp: %+v", first)
 	}
 	firstRows := first["rows"].([]map[string]any)
-	if len(firstRows) != 5 ||
+	if len(firstRows) != 6 ||
 		firstRows[0]["c1"] != "峰值 QPS" || firstRows[0]["c2"] != "input" || firstRows[0]["c3"] != "1200 req/s" || !strings.Contains(firstRows[0]["c4"].(string), "range=100 req/s–5000 req/s") ||
 		firstRows[1]["c1"] != "副本数" || firstRows[1]["c2"] != "input" || firstRows[1]["c3"] != 4.0 ||
 		firstRows[2]["c1"] != "单副本负载" || firstRows[2]["c2"] != "metric" || firstRows[2]["c3"] != "300 req/s" || !strings.Contains(firstRows[2]["c4"].(string), "warnAt=400 req/s") ||
 		firstRows[3]["c1"] != "预估 CPU" || firstRows[3]["c2"] != "metric" || firstRows[3]["c3"] != "60%" || !strings.Contains(firstRows[3]["c4"].(string), "badAt=85%") ||
-		firstRows[4]["c1"] != "算力倍增" || firstRows[4]["c2"] != "metric" || firstRows[4]["c3"] != 16.0 {
+		firstRows[4]["c1"] != "算力倍增" || firstRows[4]["c2"] != "metric" || firstRows[4]["c3"] != 16.0 ||
+		firstRows[5]["c1"] != "assumption" || firstRows[5]["c2"] != "note" || firstRows[5]["c3"] != "原回答的假设 · 未保存本次调整" {
 		t.Fatalf("unexpected WhatIf rows: %+v", firstRows)
 	}
-	if fig, _ := first["figure"].(map[string]any); fig["component"] != "WhatIf" {
+	if fig, _ := first["figure"].(map[string]any); fig["component"] != "WhatIf" || fig["assumption_source"] != "original_reply" {
 		t.Fatalf("missing WhatIf figure metadata: %+v", first["figure"])
 	}
 
 	second := snap.Blocks[1].Data.(map[string]any)
 	secondRows := second["rows"].([]map[string]any)
-	if len(secondRows) != 3 ||
+	if len(secondRows) != 4 ||
 		secondRows[0]["c1"] != "副本数" || secondRows[0]["c3"] != 0.0 ||
 		secondRows[1]["c1"] != "每副本流量" || secondRows[1]["c2"] != "metric" || secondRows[1]["c3"] != nil ||
-		secondRows[2]["c1"] != "可用余量" || secondRows[2]["c3"] != "10%" {
+		secondRows[2]["c1"] != "可用余量" || secondRows[2]["c3"] != "10%" ||
+		secondRows[3]["c1"] != "assumption" {
 		t.Fatalf("expected div-by-zero fallback to nil, got: %+v", secondRows)
+	}
+}
+
+func TestIssue836WhatIfOriginalAdjustedResetAndValidation(t *testing.T) {
+	const raw = `{"components":[
+ {"id":"root","component":"Column","children":["sim","cmp"]},
+ {"id":"sim","component":"WhatIf","title":"扩容容量推演","subtitle":"基于 QPS 估算",
+  "controls":[
+   {"key":"qps","label":"峰值 QPS","min":100,"max":5000,"step":100,"value":1200,"unit":"req/s"},
+   {"key":"replicas","label":"副本数","min":1,"max":16,"step":1,"value":4}
+  ],
+  "metrics":[
+   {"label":"单副本负载","expr":"qps / replicas","unit":"req/s","warnAt":400,"badAt":600},
+   {"label":"空值保护","expr":"qps / (replicas - 8)","unit":"req/s"}
+  ],
+  "note":"模型估算，非实测值"
+ },
+ {"id":"cmp","component":"CompareCard","title":"基线对比","leftLabel":"前","rightLabel":"后","items":[{"label":"P99","left":100,"right":120,"unit":"ms"}]}
+]}`
+	origArgs := json.RawMessage(raw)
+	step := agent.Step{ID: 836, Kind: agent.StepTool, Status: agent.StepOK, Name: showUITool, StartedAt: time.Unix(1700000000, 0), Arguments: origArgs}
+	makePanels := func() []uiPanel {
+		ps := finalUIPanels([]agent.Step{step})
+		ps[0].prepareReport()
+		return ps
+	}
+
+	// 1. Default save (original mode): 4 replicas -> 300 req/s, stamped original_reply.
+	panels := makePanels()
+	overrides, issue := validateWhatIfOverrides(panels, "", nil)
+	if issue != nil || overrides != nil {
+		t.Fatalf("default original mode rejected: %+v", issue)
+	}
+	var docOrig pages.Document
+	docOrig.Header.Title = "Original Save"
+	srcOrig := map[string]pages.Source{}
+	p := pageRefs{user: auth.User{ID: 9, Role: "viewer"}, conversation: 71, panels: panels}
+	if iss := p.appendFiguresWithOptions(&docOrig, srcOrig, "zh-CN", overrides); iss != nil {
+		t.Fatal(iss)
+	}
+	snapOrig, err := pages.Resolve(docOrig, "zh-CN", srcOrig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origData := snapOrig.Blocks[0].Data.(map[string]any)
+	if snapOrig.Blocks[0].Type != "what_if" || origData["assumption_source"] != "original_reply" ||
+		origData["assumption_note"] != "原回答的假设 · 未保存本次调整" || origData["adjusted"] != nil {
+		t.Fatalf("original save metadata invalid: %+v", origData)
+	}
+	origBaseMetrics := origData["baseline"].(map[string]any)["metrics"].([]map[string]any)
+	if origBaseMetrics[0]["value"] != 300.0 || origBaseMetrics[0]["unit"] != "req/s" || origBaseMetrics[0]["display"] != "300 req/s" {
+		t.Fatalf("original save expected 300 req/s, got %+v", origBaseMetrics[0])
+	}
+
+	// 2. Adjusted save (replicas=8 -> 150 req/s; div-by-zero stays nil, NEVER 0).
+	adjOverrides, issue := validateWhatIfOverrides(panels, "adjusted", []WhatIfOverride{{
+		StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 8},
+	}})
+	if issue != nil || len(adjOverrides) != 1 {
+		t.Fatalf("adjusted mode rejected: %+v", issue)
+	}
+	var docAdj pages.Document
+	docAdj.Header.Title = "Adjusted Save"
+	srcAdj := map[string]pages.Source{}
+	if iss := p.appendFiguresWithOptions(&docAdj, srcAdj, "zh-CN", adjOverrides); iss != nil {
+		t.Fatal(iss)
+	}
+	snapAdj, err := pages.Resolve(docAdj, "zh-CN", srcAdj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjData := snapAdj.Blocks[0].Data.(map[string]any)
+	if adjData["assumption_source"] != "user_adjusted" || adjData["assumption_note"] != "用户调整的假设 · 非观测指标" {
+		t.Fatalf("adjusted save assumption stamp wrong: %+v", adjData)
+	}
+	adjBaseMetrics := adjData["baseline"].(map[string]any)["metrics"].([]map[string]any)
+	adjNewMetrics := adjData["adjusted"].(map[string]any)["metrics"].([]map[string]any)
+	adjNewCtrls := adjData["adjusted"].(map[string]any)["controls"].([]map[string]any)
+	if adjBaseMetrics[0]["value"] != 300.0 || adjNewMetrics[0]["value"] != 150.0 || adjNewMetrics[0]["display"] != "150 req/s" ||
+		adjNewMetrics[0]["baseline_value"] != 300.0 || adjNewMetrics[0]["unit"] != "req/s" ||
+		adjNewCtrls[1]["value"] != 8.0 || adjNewCtrls[1]["changed"] != true || adjNewCtrls[1]["baseline_value"] != 4.0 {
+		t.Fatalf("adjusted baseline/override mismatch: base=%+v adj=%+v ctrls=%+v", adjBaseMetrics, adjNewMetrics, adjNewCtrls)
+	}
+	// Null / div-by-zero MUST remain nil, never coerced to 0!
+	if adjNewMetrics[1]["value"] != nil || adjNewMetrics[1]["display"] != nil || adjNewMetrics[1]["unit"] != "req/s" {
+		t.Fatalf("div-by-zero coerced to non-nil or lost unit: %+v", adjNewMetrics[1])
+	}
+	// WhatIf is never added to observed evidence blocks.
+	for _, b := range snapAdj.Blocks {
+		if b.Type == "evidence" {
+			t.Fatalf("what_if unexpectedly added an evidence block: %+v", b)
+		}
+	}
+
+	// 3. Reset save back to original (4 / 300 req/s) without mutating earlier adjusted snapshot or original step.
+	var docReset pages.Document
+	docReset.Header.Title = "Reset Save"
+	srcReset := map[string]pages.Source{}
+	pReset := pageRefs{user: auth.User{ID: 9, Role: "viewer"}, conversation: 71, panels: makePanels()}
+	if iss := pReset.appendFiguresWithOptions(&docReset, srcReset, "zh-CN", nil); iss != nil {
+		t.Fatal(iss)
+	}
+	snapReset, err := pages.Resolve(docReset, "zh-CN", srcReset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetMetrics := snapReset.Blocks[0].Data.(map[string]any)["baseline"].(map[string]any)["metrics"].([]map[string]any)
+	if resetMetrics[0]["value"] != 300.0 || snapReset.Blocks[0].Data.(map[string]any)["assumption_source"] != "original_reply" {
+		t.Fatalf("reset save did not return original 4/300: %+v", snapReset.Blocks[0].Data)
+	}
+	// Earlier adjusted snapshot remains 8/150 and original step JSON untouched.
+	if snapAdj.Blocks[0].Data.(map[string]any)["adjusted"].(map[string]any)["metrics"].([]map[string]any)[0]["value"] != 150.0 {
+		t.Fatal("reset mutated earlier adjusted snapshot")
+	}
+	if string(step.Arguments) != raw {
+		t.Fatal("conversation step arguments were mutated")
+	}
+
+	// 4. Strict validation rejections (all must return code whatif_override_invalid).
+	invalidCases := []struct {
+		name      string
+		mode      string
+		overrides []WhatIfOverride
+	}{
+		{"unknown mode", "custom", nil},
+		{"original mode with overrides", "original", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 8}}}},
+		{"default empty mode with overrides", "", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 8}}}},
+		{"adjusted mode empty overrides", "adjusted", nil},
+		{"out of range high", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 17}}}},
+		{"out of range low", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 0}}}},
+		{"nan value", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": math.NaN()}}}},
+		{"inf value", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": math.Inf(1)}}}},
+		{"unknown control", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{"ghost": 2}}}},
+		{"stale step_id", "adjusted", []WhatIfOverride{{StepID: 999, ComponentID: "sim", Values: map[string]float64{"replicas": 8}}}},
+		{"missing component_id", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "missing", Values: map[string]float64{"replicas": 8}}}},
+		{"non-whatif component", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "cmp", Values: map[string]float64{"replicas": 8}}}},
+		{"empty values", "adjusted", []WhatIfOverride{{StepID: 836, ComponentID: "sim", Values: map[string]float64{}}}},
+		{"duplicate target", "adjusted", []WhatIfOverride{
+			{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 6}},
+			{StepID: 836, ComponentID: "sim", Values: map[string]float64{"replicas": 8}},
+		}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, iss := validateWhatIfOverrides(panels, tc.mode, tc.overrides); iss == nil || iss.Code != "whatif_override_invalid" {
+				t.Errorf("%s: got issue %+v, want whatif_override_invalid", tc.name, iss)
+			}
+		})
 	}
 }
 
@@ -344,8 +504,11 @@ func TestFrozenVisualCanvasOnlyReply(t *testing.T) {
 	block := snap.Blocks[0]
 	data := block.Data.(map[string]any)
 	cols := data["columns"].([]pages.Column)
-	if block.Title != "熔断状态机" || len(cols) != 2 || cols[0].Label != "field" || cols[1].Label != "value" {
-		t.Fatalf("unexpected VisualCanvas columns: title=%q cols=%+v", block.Title, cols)
+	if block.Type != "visual_canvas" || block.Title != "熔断状态机" || len(cols) != 2 || cols[0].Label != "field" || cols[1].Label != "value" {
+		t.Fatalf("unexpected VisualCanvas block: type=%q title=%q cols=%+v", block.Type, block.Title, cols)
+	}
+	if data["svg"] == nil || data["aspect_ratio"] != "auto" {
+		t.Fatalf("missing svg or aspect_ratio on visual_canvas: %+v", data)
 	}
 	rows := data["rows"].([]map[string]any)
 	if len(rows) != 3 ||

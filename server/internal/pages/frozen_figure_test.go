@@ -205,3 +205,173 @@ func TestFrozenVisualCanvasWhatIfCompareCardThroughExportAndSelection(t *testing
 		t.Fatalf("lookup leaked raw canvas markup or lost summary: %s", replyWire)
 	}
 }
+
+func TestNativeFrozenBlocksThroughProjectionExportAndLookup(t *testing.T) {
+	// The unversioned report predates browser-compatible rounding. Both reading
+	// and exporting it must retain the published -2, even though v1 yields -1.
+	legacy := map[string]any{"kind": "what_if", "baseline": map[string]any{
+		"metrics": []any{map[string]any{"label": "Delta", "expr": "round(-1.5)", "value": -2.0, "display": "-2"}},
+	}}
+	for _, interactive := range []bool{true, false} {
+		projection := newExportProjection(nil)
+		projected := projection.projectWhatIf(legacy, interactive)
+		metric := record(list(record(projected["baseline"])["metrics"])[0])
+		if projected["formula_version"] != nil || metric["value"] != -2.0 || metric["display"] != "-2" {
+			t.Fatalf("old snapshot was recomputed: %+v", projected)
+		}
+	}
+
+	const canvasRef, cmpRef, whatIfRef = "display:ui-50-0", "display:ui-50-1", "display:ui-50-2"
+	canvasData := map[string]any{
+		"kind": "visual_canvas", "title": "链路架构", "subtitle": "核心依赖", "caption": "只读示意图",
+		"html":         `<svg viewBox="0 0 120 40"><rect class="box" width="120" height="40"/></svg>`,
+		"svg":          `<svg viewBox="0 0 120 40"><rect class="box" width="120" height="40"/></svg>`,
+		"css":          `.box { fill: #2563eb; }`,
+		"script":       `document.querySelector('rect')?.setAttribute('data-ready','1');`,
+		"height":       280,
+		"aspect_ratio": "16:9",
+		"data_binding": map[string]any{"ref": "E4", "tool": "get_topology", "captured_at": "2026-12-25T10:00:00Z"},
+		"summary_notes": []map[string]any{
+			{"field": "title", "value": "链路架构"},
+			{"field": "subtitle", "value": "核心依赖"},
+			{"field": "caption", "value": "只读示意图"},
+		},
+		"columns": []Column{{Key: "c1", Label: "field"}, {Key: "c2", Label: "value"}},
+		"rows": []map[string]any{
+			{"c1": "title", "c2": "链路架构"},
+			{"c1": "subtitle", "c2": "核心依赖"},
+			{"c1": "caption", "c2": "只读示意图"},
+		},
+		"total":  3,
+		"figure": map[string]any{"component": "VisualCanvas"},
+	}
+	compareData := map[string]any{
+		"kind": "compare_card", "title": "灰度对比", "left_label": "基线", "right_label": "灰度",
+		"items": []map[string]any{
+			{"label": "P99", "left": 120.0, "right": 180.0, "left_display": "120 ms", "right_display": "180 ms", "unit": "ms", "delta": "+50%", "tone": "bad"},
+			{"label": "丢包", "left": nil, "right": 0.0, "left_display": nil, "right_display": "0%", "unit": "%"},
+		},
+		"columns": []Column{{Key: "c1", Label: "metric"}, {Key: "c2", Label: "基线"}, {Key: "c3", Label: "灰度"}, {Key: "c4", Label: "delta"}},
+		"rows": []map[string]any{
+			{"c1": "P99", "c2": "120 ms", "c3": "180 ms", "c4": "+50%"},
+			{"c1": "丢包", "c2": nil, "c3": "0%", "c4": nil},
+		},
+		"total":  2,
+		"figure": map[string]any{"component": "CompareCard"},
+	}
+	whatIfData := map[string]any{
+		"kind": "what_if", "formula_version": 1, "step_id": int64(50), "component_id": "sim-1", "title": "扩容推演",
+		"assumption_source":   "user_adjusted",
+		"assumption_note":     "用户调整的假设 · 非观测指标",
+		"assumption_note_key": "pages.whatIf.userAdjusted",
+		"baseline": map[string]any{
+			"controls": []map[string]any{{"key": "replicas", "label": "副本数", "value": 4.0, "min": 1.0, "max": 16.0}},
+			"metrics":  []map[string]any{{"label": "单副本负载", "expr": "1200 / replicas", "value": 300.0, "display": "300 req/s", "unit": "req/s"}},
+		},
+		"adjusted": map[string]any{
+			"controls": []map[string]any{{"key": "replicas", "label": "副本数", "value": 8.0, "min": 1.0, "max": 16.0, "changed": true, "baseline_value": 4.0}},
+			"metrics":  []map[string]any{{"label": "单副本负载", "expr": "1200 / replicas", "value": 150.0, "display": "150 req/s", "unit": "req/s", "baseline_value": 300.0}, {"label": "除零测试", "expr": "1 / 0", "value": nil, "unit": "req/s"}},
+		},
+		"columns": []Column{{Key: "c1", Label: "item"}, {Key: "c2", Label: "kind"}, {Key: "c3", Label: "value"}, {Key: "c4", Label: "detail"}},
+		"rows": []map[string]any{
+			{"c1": "副本数", "c2": "input", "c3": 8.0, "c4": "key=replicas · baseline=4"},
+			{"c1": "单副本负载", "c2": "metric", "c3": "150 req/s", "c4": "expr=1200 / replicas · baseline=300 req/s"},
+			{"c1": "assumption", "c2": "note", "c3": "用户调整的假设 · 非观测指标", "c4": "source=user_adjusted"},
+		},
+		"total":  3,
+		"figure": map[string]any{"component": "WhatIf", "assumption_source": "user_adjusted", "assumption_note": "用户调整的假设 · 非观测指标"},
+	}
+
+	// Unsealed Source.Result must never resolve into a native frozen block.
+	unsealed := Source{Ref: canvasRef, Kind: "show_ui", MinRole: "viewer", Result: []byte(`{"kind":"visual_canvas","title":"forged","html":"<div>x</div>"}`)}
+	doc := Document{
+		Header: Header{Title: "Native Frozen"},
+		Blocks: []Block{{Type: "visual_canvas", Key: "c", Title: "链路架构", Ref: canvasRef, Pick: "frozen"}},
+	}
+	if _, err := Resolve(doc, "zh-CN", map[string]Source{canvasRef: unsealed}); err == nil {
+		t.Fatal("unsealed native visual_canvas source should be rejected")
+	}
+
+	// Sealed sources resolve cleanly.
+	rawCanvas, _ := json.Marshal(canvasData)
+	rawCompare, _ := json.Marshal(compareData)
+	rawWhatIf, _ := json.Marshal(whatIfData)
+	sCanvas := Source{Ref: canvasRef, Kind: "show_ui", MinRole: "viewer", Result: rawCanvas}
+	sCanvas.SetFrozenNativeFigure("visual_canvas", canvasData)
+	sCompare := Source{Ref: cmpRef, Kind: "show_ui", MinRole: "viewer", Result: rawCompare}
+	sCompare.SetFrozenNativeFigure("compare_card", compareData)
+	sWhatIf := Source{Ref: whatIfRef, Kind: "show_ui", MinRole: "viewer", Result: rawWhatIf}
+	sWhatIf.SetFrozenNativeFigure("what_if", whatIfData)
+	fullDoc := Document{
+		Header: Header{Title: "GenUI Report"},
+		Theme:  "editorial", LayoutPreset: "two-column",
+		Blocks: []Block{
+			{Type: "visual_canvas", Key: "ui-50-0", Title: "链路架构", Ref: canvasRef, Pick: "frozen"},
+			{Type: "compare_card", Key: "ui-50-1", Title: "灰度对比", Ref: cmpRef, Pick: "frozen"},
+			{Type: "what_if", Key: "ui-50-2", Title: "扩容推演", Ref: whatIfRef, Pick: "frozen"},
+		},
+	}
+	sources := map[string]Source{canvasRef: sCanvas, cmpRef: sCompare, whatIfRef: sWhatIf}
+	spec := &CustomTemplateLayout{}
+	bindings := map[string]TemplateBinding{}
+	for _, b := range fullDoc.Blocks {
+		spec.Slots = append(spec.Slots, optional(b.Key, b.Title, SlotSource{"show_ui", "frozen"}))
+		spec.Blocks = append(spec.Blocks, TemplateBlock{Key: b.Key, Type: b.Type, Title: b.Title, Slots: []string{b.Key}})
+		bindings[b.Key] = TemplateBinding{Ref: b.Ref, Pick: b.Pick}
+	}
+	tpl, _ := customTemplateToPageTemplate(19, fullDoc.Header.Title, "analysis", fullDoc.Theme, GeneralAnalysisKey, 1, nil, spec)
+	tpl.LayoutPreset = fullDoc.LayoutPreset
+	_, expanded, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, true)
+	if len(issues) != 0 || len(dropped) != 0 || len(expanded.Blocks) != len(fullDoc.Blocks) {
+		t.Fatalf("Studio lost sealed figures: %+v dropped=%v issues=%v", expanded.Blocks, dropped, issues)
+	}
+	snap, err := Resolve(expanded, "zh-CN", sources)
+	if err != nil || len(snap.Blocks) != 3 || snap.Theme != "editorial" || snap.LayoutPreset != "two-column" {
+		t.Fatalf("resolve native blocks failed: %v %+v", err, snap)
+	}
+
+	// Interactive projection preserves safe VisualCanvas HTML/SVG/CSS/binding, rejects tampered script.
+	ivCanvas := visibleNativeBlockData("visual_canvas", snap.Blocks[0].Data)
+	if ivCanvas["html"] == nil || ivCanvas["svg"] == nil || ivCanvas["aspect_ratio"] != "16:9" || record(ivCanvas["data_binding"])["ref"] != "E4" {
+		t.Fatalf("interactive visual_canvas projection lost fields: %+v", ivCanvas)
+	}
+	tampered := map[string]any{"kind": "visual_canvas", "title": "bad", "html": "<div>x</div>", "script": "fetch('/steal')"}
+	if visibleNativeBlockData("visual_canvas", tampered)["html"] != nil {
+		t.Fatalf("tampered visual_canvas html/script was not stripped")
+	}
+
+	// Downloadable export strips raw HTML/CSS/SVG/script from visual_canvas, preserves compare_card null!=0 and what_if assumptions.
+	var page pageDetail
+	page.filterVersion(snap, []string{canvasRef, cmpRef, whatIfRef})
+	exported := makeVersionExport(page, time.Now(), "UTC")
+	if exported.Snapshot.Theme != "editorial" || exported.Snapshot.LayoutPreset != "two-column" {
+		t.Fatalf("export lost theme/layout_preset: %+v", exported.Snapshot)
+	}
+	expCanvas := record(exported.Snapshot.Blocks[0].Data)
+	expCanvasWire := exportWire(t, expCanvas)
+	if expCanvas["html"] != nil || expCanvas["css"] != nil || expCanvas["svg"] != nil || expCanvas["script"] != nil ||
+		strings.Contains(expCanvasWire, "<svg") || !strings.Contains(expCanvasWire, "只读示意图") {
+		t.Fatalf("visual_canvas static export leaked markup or lost summary: %s", expCanvasWire)
+	}
+	expCmpWire := exportWire(t, exported.Snapshot.Blocks[1].Data)
+	if !strings.Contains(expCmpWire, `"left":null`) || !strings.Contains(expCmpWire, `"right":0`) {
+		t.Fatalf("compare_card export lost null vs 0 distinction: %s", expCmpWire)
+	}
+	expWhatIf := record(exported.Snapshot.Blocks[2].Data)
+	expWhatIfWire := exportWire(t, expWhatIf)
+	if expWhatIf["formula_version"] != 1.0 || expWhatIf["assumption_source"] != "user_adjusted" || expWhatIf["assumption_note"] != "用户调整的假设 · 非观测指标" ||
+		!strings.Contains(expWhatIfWire, `"baseline"`) || !strings.Contains(expWhatIfWire, `"adjusted"`) ||
+		!strings.Contains(expWhatIfWire, `"value":null`) {
+		t.Fatalf("what_if export lost assumptions or null preservation: %s", expWhatIfWire)
+	}
+
+	// Follow-up block lookup strips raw canvas markup.
+	reply, ok := page.lookupBlock("ui-50-0", BlockSlice{})
+	if !ok {
+		t.Fatal("visual_canvas lookup failed")
+	}
+	replyWire := exportWire(t, reply)
+	if strings.Contains(replyWire, "<svg") || strings.Contains(replyWire, "data-ready") || !strings.Contains(replyWire, "链路架构") {
+		t.Fatalf("visual_canvas lookup leaked raw markup: %s", replyWire)
+	}
+}

@@ -1,33 +1,48 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, ArrowUpRight, Blocks, Layers, Sparkles } from 'lucide-react';
-import { Link } from 'react-router';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  GitFork,
+  Globe,
+  Layers,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime } from '../../lib/format';
-import { useTimezone } from '../../lib/session';
-import { Ago, Badge, Button, buttonClass, Drawer, EmptyState, SearchBox, Segmented, ToggleChips, Tooltip } from '../../ui';
-import { cx } from '../../ui/cx';
-import { usePageTemplates, usePersonalTemplates } from './api';
-import { PageView } from './blocks/PageView';
+import { useCanOperate, useTimezone } from '../../lib/session';
+import {
+  Ago,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  SearchBox,
+  Segmented,
+  ToggleChips,
+  Tooltip,
+  toast,
+} from '../../ui';
+import {
+  describeError,
+  useCustomTemplates,
+  useDeleteCustomTemplate,
+  useForkTemplate,
+  usePageTemplates,
+  usePersonalTemplates,
+} from './api';
 import { CoverPreview, reportCardClass } from './blocks/Thumbnails';
-import { usePageLabels } from './labels';
 import {
   buildTemplateSnapshot,
-  canonicalTemplateKey,
+  customTemplateToPageTemplate,
   resolvePersonalTemplate,
   templateDisplayTitle,
 } from './templatePreview';
-import type {
-  BlockWidth,
-  PageTemplate,
-  PersonalTemplate,
-  TemplateCategory,
-} from './types';
+import { TemplatePreviewDrawer, type SelectedTemplateEntry } from './TemplatePreviewDrawer';
+import { TemplateStudioDrawer } from './TemplateStudioDrawer';
+import type { CustomTemplate, PageTemplate, PersonalTemplate, TemplateCategory } from './types';
 
-type SourceFilter = 'all' | 'personal' | 'preset';
-
-type SelectedTemplateEntry =
-  | { kind: 'preset'; template: PageTemplate; sampleKey: string }
-  | { kind: 'personal'; personal: PersonalTemplate; template: PageTemplate; sampleKey: string; baseTitle: string };
+type SourceFilter = 'all' | 'personal' | 'platform' | 'preset';
 
 const CATEGORY_ORDER: readonly TemplateCategory[] = ['incident', 'analysis', 'periodic', 'chart'];
 
@@ -38,23 +53,39 @@ function resolveTemplateCategory(tpl: PageTemplate): TemplateCategory {
   return 'analysis';
 }
 
-const widthColSpan: Record<BlockWidth, string> = {
-  full: 'col-span-12',
-  'two-thirds': 'col-span-8',
-  half: 'col-span-6',
-  'one-third': 'col-span-4',
-};
+function TemplateCardFooter({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-4 text-[12px] leading-[16px] text-dim">
+      <span className="min-w-0 truncate">{children}</span>
+      {actions ? (
+        <div className="flex shrink-0 items-center gap-1">{actions}</div>
+      ) : (
+        <ArrowUpRight
+          size={14}
+          aria-hidden
+          className="shrink-0 -translate-x-1 opacity-0 transition-[opacity,transform] motion-base group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100"
+        />
+      )}
+    </div>
+  );
+}
 
-function TemplateCard({
+function PresetTemplateCard({
   tpl,
   showExample,
   timezone,
+  canOperate,
+  forking,
   onSelect,
+  onFork,
 }: {
   tpl: PageTemplate;
   showExample: boolean;
   timezone: string | undefined;
+  canOperate: boolean;
+  forking: boolean;
   onSelect: () => void;
+  onFork: () => void;
 }) {
   const { t } = useTranslation('reports');
   const snapshot = useMemo(
@@ -65,7 +96,6 @@ function TemplateCard({
   const facts = [
     t('templates.blocksCount', { count: tpl.blocks.length }),
     ...(tpl.entrypoints ?? []).slice(0, 2).map(ep => t(`templates.entrypoints.${ep}`, { defaultValue: ep })),
-    ...(tpl.skills && tpl.skills.length > 0 ? [t('templates.skillsCount', { count: tpl.skills.length })] : []),
   ];
 
   return (
@@ -78,25 +108,31 @@ function TemplateCard({
           summary={t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose || title })}
         />
       </button>
-      <TemplateCardFooter>{facts.join(' · ')}</TemplateCardFooter>
+      <TemplateCardFooter
+        actions={
+          canOperate ? (
+            <button
+              type="button"
+              disabled={forking}
+              onClick={e => {
+                e.stopPropagation();
+                onFork();
+              }}
+              className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:border-accent/60 hover:text-accent-text disabled:opacity-50"
+            >
+              <GitFork size={11} aria-hidden />
+              <span>{t('studio.forkAction')}</span>
+            </button>
+          ) : undefined
+        }
+      >
+        {facts.join(' · ')}
+      </TemplateCardFooter>
     </article>
   );
 }
 
-function TemplateCardFooter({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 px-4 text-[12px] leading-[16px] text-dim">
-      <span className="min-w-0 truncate">{children}</span>
-      <ArrowUpRight
-        size={14}
-        aria-hidden
-        className="shrink-0 -translate-x-1 opacity-0 transition-[opacity,transform] motion-base group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100"
-      />
-    </div>
-  );
-}
-
-function PersonalTemplateCard({
+function LegacyPersonalTemplateCard({
   personal,
   resolved,
   baseTitle,
@@ -153,6 +189,134 @@ function PersonalTemplateCard({
   );
 }
 
+function CustomTemplateCard({
+  custom,
+  resolved,
+  baseTitle,
+  showExample,
+  timezone,
+  canOperate,
+  forking,
+  onSelect,
+  onEdit,
+  onFork,
+  onDelete,
+}: {
+  custom: CustomTemplate;
+  resolved: PageTemplate | null;
+  baseTitle: string;
+  showExample: boolean;
+  timezone: string | undefined;
+  canOperate: boolean;
+  forking: boolean;
+  onSelect: () => void;
+  onEdit: () => void;
+  onFork: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useTranslation('reports');
+  const snapshot = useMemo(
+    () =>
+      resolved
+        ? buildTemplateSnapshot(resolved, showExample, t, {
+            title: custom.name,
+            summary: custom.description || baseTitle,
+            sampleKey: custom.base_template_key || custom.template_key,
+            timezone,
+          })
+        : undefined,
+    [resolved, showExample, t, custom, baseTitle, timezone],
+  );
+  const scopeLabel =
+    custom.scope === 'platform' ? t('studio.scopes.platform') : t('personalTemplates.badge');
+  const blockCount = custom.layout_spec?.blocks?.length ?? resolved?.blocks.length ?? 0;
+
+  return (
+    <article className={reportCardClass} data-custom-template={custom.key}>
+      <button
+        type="button"
+        onClick={onSelect}
+        disabled={!resolved}
+        className="report-card-hit w-full text-left focus-visible:outline-none disabled:cursor-default"
+      >
+        <CoverPreview
+          snapshot={snapshot}
+          template={resolved ?? undefined}
+          title={custom.name}
+          summary={custom.description || baseTitle}
+          templateLabel={scopeLabel}
+        />
+      </button>
+      <TemplateCardFooter
+        actions={
+          <>
+            {custom.can_edit && (
+              <Tooltip content={t('studio.editAction')}>
+                <button
+                  type="button"
+                  aria-label={`${t('studio.editAction')} · ${custom.name}`}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onEdit();
+                  }}
+                  className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 text-[11px] font-medium text-fg transition-colors hover:border-accent/60 hover:text-accent-text"
+                >
+                  <Pencil size={11} aria-hidden />
+                  <span>{t('studio.editAction')}</span>
+                </button>
+              </Tooltip>
+            )}
+            {canOperate && (
+              <Tooltip content={t('studio.forkAction')}>
+                <button
+                  type="button"
+                  disabled={forking}
+                  aria-label={`${t('studio.forkAction')} · ${custom.name}`}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onFork();
+                  }}
+                  className="motion-fast inline-flex items-center gap-1 rounded-md border border-line bg-panel px-1.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-accent/60 hover:text-accent-text disabled:opacity-50"
+                >
+                  <GitFork size={11} aria-hidden />
+                </button>
+              </Tooltip>
+            )}
+            {custom.can_delete && (
+              <Tooltip content={t('gallery.delete')}>
+                <button
+                  type="button"
+                  aria-label={`${t('gallery.delete')} · ${custom.name}`}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onDelete();
+                  }}
+                  className="motion-fast inline-flex items-center rounded-md border border-line bg-panel px-1.5 py-1 text-[11px] text-dim transition-colors hover:border-bad-line hover:text-bad-text"
+                >
+                  <Trash2 size={11} aria-hidden />
+                </button>
+              </Tooltip>
+            )}
+          </>
+        }
+      >
+        <span className="inline-flex items-center gap-1.5">
+          {custom.scope === 'platform' && <Globe size={11} aria-hidden className="text-accent-fg" />}
+          <span className="tabular-nums">{t('templates.blocksCount', { count: blockCount })}</span>
+          {custom.theme && custom.theme !== 'auto' && (
+            <>
+              <span aria-hidden>·</span>
+              <span>{t(`studio.themes.${custom.theme}`, { defaultValue: custom.theme })}</span>
+            </>
+          )}
+          <span aria-hidden>·</span>
+          <Ago at={custom.updated_at || custom.created_at} timezone={timezone} />
+        </span>
+      </TemplateCardFooter>
+    </article>
+  );
+}
+
 function GroupHeading({ title, count, hint }: { title: string; count: number; hint?: string }) {
   return (
     <div className="flex items-baseline gap-2">
@@ -165,178 +329,153 @@ function GroupHeading({ title, count, hint }: { title: string; count: number; hi
 
 export function TemplateLibrary() {
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
   const timezone = useTimezone();
+  const canOperate = useCanOperate();
   const { data, isPending, isError, refetch } = usePageTemplates();
-  const personals = usePersonalTemplates();
+  const customQuery = useCustomTemplates();
+  const personalQuery = usePersonalTemplates();
+  const forkTemplate = useForkTemplate();
+  const deleteTemplate = useDeleteCustomTemplate();
+
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [showExample, setShowExample] = useState(true);
   const [selected, setSelected] = useState<SelectedTemplateEntry | null>(null);
-  const [drawerView, setDrawerView] = useState<'preview' | 'structure'>('preview');
-  const [hoveredBlockKey, setHoveredBlockKey] = useState<string | null>(null);
-  const [hoveredSlotKey, setHoveredSlotKey] = useState<string | null>(null);
+  const [studio, setStudio] = useState<{ template: CustomTemplate | null; forked?: boolean } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CustomTemplate | null>(null);
 
-  const openTemplate = (entry: SelectedTemplateEntry) => {
-    setHoveredBlockKey(null);
-    setHoveredSlotKey(null);
-    setSelected(entry);
+  const openBlankStudio = () => setStudio({ template: null });
+
+  const openEditStudio = (ct: CustomTemplate) => {
+    setSelected(null);
+    setStudio({ template: ct });
   };
 
-  const allItems = data?.items ?? [];
-  const items = useMemo(() => allItems.filter(tpl => !tpl.hidden), [allItems]);
-  const personalItems = personals.data?.items ?? [];
+  const handleFork = (sourceId: string | number) => {
+    if (forkTemplate.isPending) return;
+    forkTemplate.mutate(
+      { id: sourceId },
+      {
+        onSuccess: forked => {
+          setSelected(null);
+          // A delayed fork must not replace another draft opened in the meantime.
+          setStudio(current => current ?? { template: forked, forked: true });
+        },
+        onError: err => {
+          toast({ title: describeError(err, t('studio.forkFailed')), tone: 'bad' });
+        },
+      },
+    );
+  };
 
-  const resolvedPersonals = useMemo(
+  const handleConfirmDelete = () => {
+    if (!deleteTarget || deleteTemplate.isPending) return;
+    deleteTemplate.mutate(deleteTarget.id, {
+      onSuccess: () => {
+        toast({ title: t('studio.deletedToast', { name: deleteTarget.name }), tone: 'ok' });
+        if (selected?.kind === 'custom' && selected.custom.id === deleteTarget.id) {
+          setSelected(null);
+        }
+        setDeleteTarget(null);
+      },
+      onError: err => {
+        toast({ title: describeError(err, t('studio.deleteFailed')), tone: 'bad' });
+      },
+    });
+  };
+
+  const allPresets = data?.items ?? [];
+  const presets = useMemo(() => allPresets.filter(tpl => !tpl.hidden), [allPresets]);
+  const customItems = customQuery.data?.items ?? [];
+  const legacyPersonalItems = useMemo(() => {
+    const customIds = new Set(customItems.map(c => String(c.id)));
+    return (personalQuery.data?.items ?? []).filter(p => {
+      const m = /^(?:personal:|personal-)(\d+)$/.exec(p.key);
+      return !m || !customIds.has(m[1]);
+    });
+  }, [customItems, personalQuery.data?.items]);
+
+  const resolvedCustoms = useMemo(
     () =>
-      personalItems.map(personal => {
-        const resolved = resolvePersonalTemplate(personal, allItems);
-        const baseTitle = templateDisplayTitle(personal.template_key, allItems, [], t);
-        return { personal, resolved, baseTitle };
-      }),
-    [personalItems, allItems, t],
+      customItems.map(custom => ({
+        custom,
+        resolved: customTemplateToPageTemplate(custom, allPresets),
+        baseTitle: templateDisplayTitle(custom.base_template_key || custom.template_key, allPresets, [], t),
+      })),
+    [customItems, allPresets, t],
+  );
+
+  const resolvedLegacyPersonals = useMemo(
+    () =>
+      legacyPersonalItems.map(personal => ({
+        personal,
+        resolved: resolvePersonalTemplate(personal, allPresets),
+        baseTitle: templateDisplayTitle(personal.template_key, allPresets, [], t),
+      })),
+    [legacyPersonalItems, allPresets, t],
+  );
+
+  const personalCount = useMemo(
+    () => customItems.filter(c => c.scope === 'personal').length + legacyPersonalItems.length,
+    [customItems, legacyPersonalItems.length],
+  );
+  const platformCount = useMemo(
+    () => customItems.filter(c => c.scope === 'platform').length,
+    [customItems],
   );
 
   const filteredPresets = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return items.filter(tpl => {
+    return presets.filter(tpl => {
       if (!needle) return true;
       const localizedTitle = t(`templates.titles.${tpl.key}`, { defaultValue: tpl.title });
       const localizedSummary = t(`templates.summaries.${tpl.key}`, { defaultValue: tpl.purpose ?? '' });
-      const categoryLabel = t(`templates.categories.${resolveTemplateCategory(tpl)}`, { defaultValue: '' });
       return (
         localizedTitle.toLowerCase().includes(needle) ||
         localizedSummary.toLowerCase().includes(needle) ||
-        categoryLabel.toLowerCase().includes(needle) ||
         tpl.title.toLowerCase().includes(needle) ||
-        (tpl.purpose ?? '').toLowerCase().includes(needle) ||
-        (tpl.entrypoints ?? []).some(ep =>
-          t(`templates.entrypoints.${ep}`, { defaultValue: ep }).toLowerCase().includes(needle),
-        ) ||
         (tpl.skills ?? []).some(s => s.toLowerCase().includes(needle))
       );
     });
-  }, [items, query, t]);
+  }, [presets, query, t]);
 
   const groupedPresets = useMemo(() => {
     const buckets = new Map<TemplateCategory, PageTemplate[]>();
     for (const cat of CATEGORY_ORDER) buckets.set(cat, []);
-    for (const tpl of filteredPresets) {
-      const cat = resolveTemplateCategory(tpl);
-      buckets.get(cat)?.push(tpl);
-    }
+    for (const tpl of filteredPresets) buckets.get(resolveTemplateCategory(tpl))?.push(tpl);
     return CATEGORY_ORDER
       .map(category => ({ category, templates: buckets.get(category) ?? [] }))
       .filter(group => group.templates.length > 0);
   }, [filteredPresets]);
 
-  const filteredPersonals = useMemo(() => {
+  const filteredCustoms = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return resolvedPersonals.filter(({ personal, resolved }) => {
+    return resolvedCustoms.filter(({ custom, baseTitle }) => {
+      if (sourceFilter === 'personal' && custom.scope !== 'personal') return false;
+      if (sourceFilter === 'platform' && custom.scope !== 'platform') return false;
       if (!needle) return true;
       return (
-        personal.name.toLowerCase().includes(needle) ||
-        (resolved?.skills ?? []).some(s => s.toLowerCase().includes(needle))
+        custom.name.toLowerCase().includes(needle) ||
+        (custom.description ?? '').toLowerCase().includes(needle) ||
+        baseTitle.toLowerCase().includes(needle)
       );
     });
-  }, [resolvedPersonals, query]);
+  }, [resolvedCustoms, sourceFilter, query]);
 
-  const selectedSnapshot = useMemo(
-    () =>
-      selected
-        ? buildTemplateSnapshot(selected.template, showExample, t, {
-            title: selected.kind === 'personal' ? selected.personal.name : undefined,
-            summary: selected.kind === 'personal' ? selected.baseTitle : undefined,
-            sampleKey: selected.sampleKey,
-            timezone,
-          })
-        : undefined,
-    [selected, showExample, t, timezone],
-  );
-  const selectedTitle = selected
-    ? selected.kind === 'personal'
-      ? selected.personal.name
-      : t(`templates.titles.${selected.template.key}`, { defaultValue: selected.template.title })
-    : '';
-  const selectedCanonicalKey = selected ? canonicalTemplateKey(selected.sampleKey) : '';
-  const selectedSummary = selected
-    ? selected.kind === 'personal'
-      ? selected.baseTitle
-      : t(`templates.summaries.${selected.sampleKey}`, {
-          defaultValue: t(`templates.summaries.${selectedCanonicalKey}`, {
-            defaultValue: selected.template.purpose || selectedTitle,
-          }),
-        })
-    : '';
-  const isSingleChartTemplate = Boolean(
-    selected &&
-      (selected.template.category === 'chart' ||
-        (selected.template.blocks.length === 1 && selected.template.blocks[0].type === 'chart')),
-  );
-
-  // Single-chart templates show the template name in the drawer header, so give the lone card its metric subtitle.
-  const drawerPreviewSnapshot = useMemo(() => {
-    if (!selectedSnapshot) return undefined;
-    if (!isSingleChartTemplate || selectedSnapshot.blocks.length !== 1) return selectedSnapshot;
-    const chartTitle = showExample
-      ? t(`templates.samples.chartTitles.${selectedCanonicalKey}`, { defaultValue: selectedSummary })
-      : selectedSummary;
-    const [only] = selectedSnapshot.blocks;
-    return {
-      ...selectedSnapshot,
-      blocks: [{ ...only, title: chartTitle, title_key: undefined }],
-    };
-  }, [selectedSnapshot, isSingleChartTemplate, showExample, t, selectedCanonicalKey, selectedSummary]);
-
-  const sampleWindowLabel = useMemo(() => {
-    const period = selectedSnapshot?.header.period;
-    if (!showExample || !period) return '';
-    const tz = selectedSnapshot?.timezone || timezone;
-    const startMs = Date.parse(period.start);
-    const endMs = Date.parse(period.end);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return '';
-    const sameDay =
-      formatDateTime(startMs, tz, { year: 'numeric', month: '2-digit', day: '2-digit' }) ===
-      formatDateTime(endMs, tz, { year: 'numeric', month: '2-digit', day: '2-digit' });
-    const fullOpts: Intl.DateTimeFormatOptions = {
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    };
-    const endOpts: Intl.DateTimeFormatOptions = sameDay
-      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
-      : fullOpts;
-    return `${formatDateTime(startMs, tz, fullOpts)}–${formatDateTime(endMs, tz, endOpts)}`;
-  }, [selectedSnapshot, showExample, timezone]);
-
-  const hoveredBlock = useMemo(
-    () => (selected && hoveredBlockKey ? selected.template.blocks.find(b => b.key === hoveredBlockKey) : undefined),
-    [selected, hoveredBlockKey],
-  );
-  const hoveredBlockRequiredSlots = useMemo(() => new Set(hoveredBlock?.slots ?? []), [hoveredBlock]);
-  const hoveredBlockOptionalSlots = useMemo(() => new Set(hoveredBlock?.optional_slots ?? []), [hoveredBlock]);
-
-  const selectedSlotLabelMap = useMemo(() => {
-    const map = new Map<string, string>();
-    if (!selected) return map;
-    for (const slot of selected.template.slots ?? []) {
-      const label = resolveLabel(slot.label_key, slot.label ?? '');
-      if (label) map.set(slot.key, label);
-    }
-    return map;
-  }, [selected, resolveLabel]);
+  const filteredLegacyPersonals = useMemo(() => {
+    if (sourceFilter === 'platform' || sourceFilter === 'preset') return [];
+    const needle = query.trim().toLowerCase();
+    return resolvedLegacyPersonals.filter(({ personal, baseTitle }) => {
+      if (!needle) return true;
+      return personal.name.toLowerCase().includes(needle) || baseTitle.toLowerCase().includes(needle);
+    });
+  }, [resolvedLegacyPersonals, sourceFilter, query]);
 
   if (isPending) {
     return (
       <div role="status" aria-label={t('common:loading')} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
         {Array.from({ length: 6 }).map((_, idx) => (
-          <div
-            key={idx}
-            aria-hidden
-            className="overflow-hidden rounded-[12px] border border-line bg-panel"
-          >
+          <div key={idx} aria-hidden className="overflow-hidden rounded-[12px] border border-line bg-panel">
             <div className="flex flex-col gap-2.5 p-3.5">
               <div className="ui-skeleton h-[132px] w-full rounded-lg" />
               <div className="ui-skeleton mt-0.5 h-4 w-2/5 rounded" />
@@ -368,11 +507,14 @@ export function TemplateLibrary() {
     );
   }
 
-  const showPersonalsSection = sourceFilter !== 'preset' && (filteredPersonals.length > 0 || sourceFilter === 'personal');
-  const showPresetsSection = sourceFilter !== 'personal';
+  const totalCustomShown = filteredCustoms.length + filteredLegacyPersonals.length;
+  const showCustomsSection =
+    sourceFilter !== 'preset' &&
+    (totalCustomShown > 0 || sourceFilter === 'personal' || sourceFilter === 'platform');
+  const showPresetsSection = sourceFilter === 'all' || sourceFilter === 'preset';
   const hasFilters = Boolean(query);
   const nothingMatched =
-    (sourceFilter === 'all' && filteredPersonals.length === 0 && filteredPresets.length === 0) ||
+    (sourceFilter === 'all' && totalCustomShown === 0 && filteredPresets.length === 0) ||
     (sourceFilter === 'preset' && filteredPresets.length === 0);
 
   return (
@@ -398,7 +540,7 @@ export function TemplateLibrary() {
                   <>
                     <span>{t('personalTemplates.filterAll')}</span>
                     <span className="text-[11px] tabular-nums lining-nums opacity-75">
-                      {items.length + personalItems.length}
+                      {presets.length + customItems.length + legacyPersonalItems.length}
                     </span>
                   </>
                 ),
@@ -408,9 +550,16 @@ export function TemplateLibrary() {
                 label: (
                   <>
                     <span>{t('personalTemplates.filterPersonal')}</span>
-                    <span className="text-[11px] tabular-nums lining-nums opacity-75">
-                      {personalItems.length}
-                    </span>
+                    <span className="text-[11px] tabular-nums lining-nums opacity-75">{personalCount}</span>
+                  </>
+                ),
+              },
+              {
+                value: 'platform',
+                label: (
+                  <>
+                    <span>{t('studio.filterPlatform')}</span>
+                    <span className="text-[11px] tabular-nums lining-nums opacity-75">{platformCount}</span>
                   </>
                 ),
               },
@@ -419,9 +568,7 @@ export function TemplateLibrary() {
                 label: (
                   <>
                     <span>{t('personalTemplates.filterPreset')}</span>
-                    <span className="text-[11px] tabular-nums lining-nums opacity-75">
-                      {items.length}
-                    </span>
+                    <span className="text-[11px] tabular-nums lining-nums opacity-75">{presets.length}</span>
                   </>
                 ),
               },
@@ -429,23 +576,31 @@ export function TemplateLibrary() {
           />
         </div>
 
-        <Segmented
-          label={t('templates.previewMode')}
-          value={showExample ? 'example' : 'empty'}
-          onChange={val => setShowExample(val === 'example')}
-          options={[
-            {
-              value: 'example',
-              label: (
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles size={12} aria-hidden />
-                  {t('templates.modeExample')}
-                </span>
-              ),
-            },
-            { value: 'empty', label: t('templates.modeEmpty') },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            label={t('templates.previewMode')}
+            value={showExample ? 'example' : 'empty'}
+            onChange={val => setShowExample(val === 'example')}
+            options={[
+              {
+                value: 'example',
+                label: (
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles size={12} aria-hidden />
+                    {t('templates.modeExample')}
+                  </span>
+                ),
+              },
+              { value: 'empty', label: t('templates.modeEmpty') },
+            ]}
+          />
+          {canOperate && (
+            <Button size="sm" variant="primary" onClick={openBlankStudio}>
+              <Plus size={13} aria-hidden />
+              <span>{t('studio.newBlankButton')}</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {nothingMatched ? (
@@ -455,10 +610,7 @@ export function TemplateLibrary() {
             title={t('templates.emptyTitle')}
             action={
               hasFilters ? (
-                <Button
-                  size="sm"
-                  onClick={() => setQuery('')}
-                >
+                <Button size="sm" onClick={() => setQuery('')}>
                   {t('gallery.resetFilters')}
                 </Button>
               ) : undefined
@@ -469,20 +621,31 @@ export function TemplateLibrary() {
         </div>
       ) : (
         <>
-          {showPersonalsSection && (
+          {showCustomsSection && (
             <section className="space-y-3">
-              <GroupHeading title={t('personalTemplates.sectionTitle')} count={filteredPersonals.length} />
-              {filteredPersonals.length === 0 ? (
+              <GroupHeading
+                title={
+                  sourceFilter === 'platform'
+                    ? t('studio.platformSectionTitle')
+                    : sourceFilter === 'personal'
+                      ? t('personalTemplates.sectionTitle')
+                      : t('studio.customSectionTitle')
+                }
+                count={totalCustomShown}
+              />
+              {totalCustomShown === 0 ? (
                 <div className="rounded-[12px] border border-line bg-panel">
                   <EmptyState
                     title={hasFilters ? t('templates.emptyTitle') : t('personalTemplates.emptyTitle')}
                     action={
                       hasFilters ? (
-                        <Button
-                          size="sm"
-                          onClick={() => setQuery('')}
-                        >
+                        <Button size="sm" onClick={() => setQuery('')}>
                           {t('gallery.resetFilters')}
+                        </Button>
+                      ) : canOperate ? (
+                        <Button size="sm" variant="primary" onClick={openBlankStudio}>
+                          <Plus size={13} aria-hidden />
+                          <span>{t('studio.newBlankButton')}</span>
                         </Button>
                       ) : undefined
                     }
@@ -492,8 +655,34 @@ export function TemplateLibrary() {
                 </div>
               ) : (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
-                  {filteredPersonals.map(({ personal, resolved, baseTitle }) => (
-                    <PersonalTemplateCard
+                  {filteredCustoms.map(({ custom, resolved, baseTitle }) => (
+                    <CustomTemplateCard
+                      key={custom.key}
+                      custom={custom}
+                      resolved={resolved}
+                      baseTitle={baseTitle}
+                      showExample={showExample}
+                      timezone={timezone}
+                      canOperate={canOperate}
+                      forking={forkTemplate.isPending}
+                      onSelect={() => {
+                        if (resolved) {
+                          setSelected({
+                            kind: 'custom',
+                            custom,
+                            template: resolved,
+                            sampleKey: custom.base_template_key || custom.template_key,
+                            baseTitle,
+                          });
+                        }
+                      }}
+                      onEdit={() => openEditStudio(custom)}
+                      onFork={() => handleFork(custom.id)}
+                      onDelete={() => setDeleteTarget(custom)}
+                    />
+                  ))}
+                  {filteredLegacyPersonals.map(({ personal, resolved, baseTitle }) => (
+                    <LegacyPersonalTemplateCard
                       key={personal.key}
                       personal={personal}
                       resolved={resolved}
@@ -502,7 +691,7 @@ export function TemplateLibrary() {
                       timezone={timezone}
                       onSelect={() => {
                         if (resolved) {
-                          openTemplate({
+                          setSelected({
                             kind: 'personal',
                             personal,
                             template: resolved,
@@ -529,12 +718,15 @@ export function TemplateLibrary() {
                   />
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,310px),1fr))] gap-4">
                     {group.templates.map(tpl => (
-                      <TemplateCard
+                      <PresetTemplateCard
                         key={tpl.key}
                         tpl={tpl}
                         showExample={showExample}
                         timezone={timezone}
-                        onSelect={() => openTemplate({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
+                        canOperate={canOperate}
+                        forking={forkTemplate.isPending}
+                        onSelect={() => setSelected({ kind: 'preset', template: tpl, sampleKey: tpl.key })}
+                        onFork={() => handleFork(tpl.key)}
                       />
                     ))}
                   </div>
@@ -545,288 +737,37 @@ export function TemplateLibrary() {
         </>
       )}
 
-      <Drawer
-        open={selected !== null}
-        onClose={() => {
-          setSelected(null);
-          setHoveredBlockKey(null);
-          setHoveredSlotKey(null);
-        }}
-        title={selectedTitle}
-        width="w-[min(1120px,100vw)]"
-        actions={
-          selected && (
-            <Segmented
-              value={drawerView}
-              onChange={setDrawerView}
-              label={t('templates.drawerView')}
-              options={[
-                { value: 'preview', label: t('templates.drawerViews.preview') },
-                { value: 'structure', label: t('templates.drawerViews.structure') },
-              ]}
-            />
-          )
-        }
-        footer={
-          selected && (selected.template.assistant_eligible || (selected.template.entrypoints ?? []).includes('inspection')) ? (
-        <div className="flex w-full flex-wrap items-center justify-end gap-2">
-          {(selected.template.entrypoints ?? []).includes('inspection') && (
-            <Link
-              to="/inspections"
-              className={buttonClass({ variant: 'secondary', size: 'sm' })}
-            >
-              {t('templates.openInspections')}
-              <ArrowUpRight size={13} aria-hidden />
-            </Link>
-          )}
-          {selected.template.assistant_eligible && (
-            <Link
-              to={`/assistant?template=${encodeURIComponent(selected.template.key)}`}
-              className={buttonClass({ variant: 'primary', size: 'sm' })}
-            >
-              {t('templates.useInAssistant')}
-              <ArrowUpRight size={13} aria-hidden />
-            </Link>
-          )}
-        </div>
-          ) : undefined
-        }
+      <TemplatePreviewDrawer
+        selected={selected}
+        showExample={showExample}
+        onShowExampleChange={setShowExample}
+        canOperate={canOperate}
+        forking={forkTemplate.isPending}
+        onClose={() => setSelected(null)}
+        onEditCustom={openEditStudio}
+        onFork={handleFork}
+        onDeleteCustom={setDeleteTarget}
+      />
+
+      <TemplateStudioDrawer
+        open={studio !== null}
+        template={studio?.template ?? null}
+        forked={studio?.forked}
+        presets={allPresets}
+        onClose={() => setStudio(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={open => { if (!open) setDeleteTarget(null); }}
+        title={t('studio.confirmDeleteTitle')}
+        confirm={t('gallery.delete')}
+        tone="danger"
+        pending={deleteTemplate.isPending}
+        onConfirm={handleConfirmDelete}
       >
-        {selected && drawerView === 'preview' && drawerPreviewSnapshot && (
-          <div className="bg-bg">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/60 px-6 py-2.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px]">
-                <Badge tone="neutral">
-                  {selected.kind === 'personal'
-                    ? t('personalTemplates.badge')
-                    : t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
-                        defaultValue: t('personalTemplates.presetBadge'),
-                      })}
-                </Badge>
-                <span className="tabular-nums text-dim">
-                  {t('templates.blocksCount', { count: selected.template.blocks.length })}
-                </span>
-                {sampleWindowLabel && (
-                  <span className="truncate font-mono text-[11px] text-dim">
-                    {t('templates.sampleWindow', { window: sampleWindowLabel })}
-                  </span>
-                )}
-              </div>
-              <Segmented
-                label={t('templates.previewMode')}
-                value={showExample ? 'example' : 'empty'}
-                onChange={val => setShowExample(val === 'example')}
-                options={[
-                  {
-                    value: 'example',
-                    label: (
-                      <span className="inline-flex items-center gap-1">
-                        <Sparkles size={12} aria-hidden />
-                        {t('templates.modeExample')}
-                      </span>
-                    ),
-                  },
-                  { value: 'empty', label: t('templates.modeEmpty') },
-                ]}
-              />
-            </div>
-            <div className="px-6 py-5">
-              <PageView snapshot={drawerPreviewSnapshot} showHeader={!isSingleChartTemplate} hideTitle />
-            </div>
-          </div>
-        )}
-        {selected && drawerView === 'structure' && (
-          <div className="space-y-5 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
-              <p className="m-0 min-w-0 flex-1 text-[13px] leading-5 text-muted">{selectedSummary}</p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {selected.kind === 'personal' ? (
-                  <>
-                    <Badge tone="accent">{t('personalTemplates.badge')}</Badge>
-                    <Badge tone="neutral">{t('personalTemplates.baseTemplate', { name: selected.baseTitle })}</Badge>
-                    <span className="text-[12px] text-dim">
-                      <Ago at={selected.personal.created_at} timezone={timezone} />
-                    </span>
-                  </>
-                ) : (
-                  <Badge tone="neutral">
-                    {t(`templates.categories.${resolveTemplateCategory(selected.template)}`, {
-                      defaultValue: t('personalTemplates.presetBadge'),
-                    })}
-                  </Badge>
-                )}
-                {(selected.template.entrypoints ?? []).map(ep => (
-                  <Badge key={ep} tone="neutral">
-                    {t(`templates.entrypoints.${ep}`, { defaultValue: ep })}
-                  </Badge>
-                ))}
-                {(selected.template.skills ?? []).map(sk => (
-                  <Badge key={sk} tone="accent">
-                    {sk}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-
-            <section className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
-                <Layers size={13} aria-hidden />
-                {t('templates.layoutTitle', { count: selected.template.blocks.length })}
-              </h3>
-              <div className="grid grid-cols-12 gap-2">
-                {selected.template.blocks.map(blk => {
-                  const blkTitle = blk.title_key
-                    ? resolveLabel(blk.title_key, blk.title)
-                    : (blk.title || t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }));
-                  const typeLabel = blk.kind
-                    ? t(`chart.kinds.${blk.kind}`, {
-                        defaultValue: t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type }),
-                      })
-                    : t(`blocks.defaultTitle.${blk.type}`, { defaultValue: blk.type });
-                  const blockSlotKeys = [...(blk.slots ?? []), ...(blk.optional_slots ?? [])];
-                  const isSelfHovered = hoveredBlockKey === blk.key;
-                  const isLinkedFromSlot = hoveredSlotKey !== null && blockSlotKeys.includes(hoveredSlotKey);
-                  const isActive = isSelfHovered || isLinkedFromSlot;
-                  const isDimmed = (hoveredBlockKey !== null || hoveredSlotKey !== null) && !isActive;
-                  return (
-                    <div
-                      key={blk.key}
-                      tabIndex={0}
-                      onMouseEnter={() => setHoveredBlockKey(blk.key)}
-                      onMouseLeave={() => setHoveredBlockKey(cur => (cur === blk.key ? null : cur))}
-                      onFocus={() => setHoveredBlockKey(blk.key)}
-                      onBlur={() => setHoveredBlockKey(cur => (cur === blk.key ? null : cur))}
-                      className={cx(
-                        'motion-fast cursor-default rounded-md border p-2.5 transition-[border-color,background-color,opacity,box-shadow] focus-visible:outline-none',
-                        blk.fold && 'border-dashed',
-                        isActive
-                          ? 'border-accent-fg bg-accent-soft/60 shadow-[inset_0_0_0_1px_var(--color-accent-fg)]'
-                          : 'border-line bg-bg/70 hover:border-line-strong',
-                        isDimmed && 'opacity-45',
-                        widthColSpan[blk.width] ?? 'col-span-12',
-                      )}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-[12px] font-medium text-fg">{blkTitle}</span>
-                        <div className="flex items-center gap-1">
-                          {typeLabel !== blkTitle && <Badge tone="neutral">{typeLabel}</Badge>}
-                          {blk.fold && <Badge tone="warn">{t('templates.foldedBadge')}</Badge>}
-                        </div>
-                      </div>
-                      {blockSlotKeys.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {blockSlotKeys.map(sKey => {
-                            const label = selectedSlotLabelMap.get(sKey);
-                            if (!label) return null;
-                            const slotMatched = hoveredSlotKey === sKey;
-                            return (
-                              <span
-                                key={sKey}
-                                className={cx(
-                                  'rounded px-1.5 py-px text-[10px] leading-4',
-                                  slotMatched
-                                    ? 'bg-accent text-on-accent font-medium'
-                                    : 'bg-panel-2/80 text-dim',
-                                )}
-                              >
-                                {label}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="space-y-2">
-              <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
-                <Blocks size={13} aria-hidden />
-                {t('templates.slotsTitle', { count: selected.template.slots.length })}
-              </h3>
-              <div className="overflow-hidden border-y border-line-strong">
-                <table className="w-full text-left text-[12px]">
-                  <thead className="border-b border-line-strong text-[11px] text-dim">
-                    <tr>
-                      <th className="py-1.5 pl-2 pr-3 font-medium">{t('templates.slotLabel')}</th>
-                      <th className="py-1.5 pr-2 font-medium">{t('templates.slotSources')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {selected.template.slots.map(slot => {
-                      const lockedBinding =
-                        selected.kind === 'personal' ? selected.personal.bindings?.[slot.key] : undefined;
-                      const slotLabel = resolveLabel(slot.label_key, slot.label ?? '');
-                      const isSelfHovered = hoveredSlotKey === slot.key;
-                      const isRequiredByHoveredBlock = hoveredBlockRequiredSlots.has(slot.key);
-                      const isOptionalByHoveredBlock = hoveredBlockOptionalSlots.has(slot.key);
-                      const isHighlighted = isSelfHovered || isRequiredByHoveredBlock || isOptionalByHoveredBlock;
-                      const isDimmed = (hoveredBlockKey !== null || hoveredSlotKey !== null) && !isHighlighted;
-                      return (
-                        <tr
-                          key={slot.key}
-                          tabIndex={0}
-                          onMouseEnter={() => setHoveredSlotKey(slot.key)}
-                          onMouseLeave={() => setHoveredSlotKey(cur => (cur === slot.key ? null : cur))}
-                          onFocus={() => setHoveredSlotKey(slot.key)}
-                          onBlur={() => setHoveredSlotKey(cur => (cur === slot.key ? null : cur))}
-                          className={cx(
-                            'motion-fast transition-[background-color,opacity] focus-visible:outline-none',
-                            isHighlighted
-                              ? 'bg-accent-soft/55 shadow-[inset_2px_0_0_var(--color-accent-fg)]'
-                              : 'hover:bg-panel-2/40',
-                            isDimmed && 'opacity-45',
-                          )}
-                        >
-                          <td className="py-1.5 pl-2 pr-3 text-fg">
-                            <span>{slotLabel}</span>
-                            {slot.required && (
-                              <Tooltip content={t('templates.required')}>
-                                <span tabIndex={0} className="ml-1 text-bad">
-                                  *
-                                </span>
-                              </Tooltip>
-                            )}
-                            {isOptionalByHoveredBlock && !isRequiredByHoveredBlock && (
-                              <span className="ml-1.5 rounded bg-panel-2 px-1 py-px text-[10px] text-dim">
-                                {t('templates.optionalSlot')}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-1.5 pr-2 text-[12px] text-dim">
-                            {lockedBinding ? (
-                              <span className="inline-flex items-center gap-1.5 text-accent-fg">
-                                <span>
-                                  {t(`evidence.tools.${lockedBinding.kind}`, { defaultValue: lockedBinding.kind })}
-                                </span>
-                                <Badge tone="accent">{t('personalTemplates.lockedSource')}</Badge>
-                              </span>
-                            ) : (
-                              // One label per source kind: several picks from the same tool read as one source.
-                              [
-                                ...new Set(
-                                  slot.sources.map(s =>
-                                    s.kind === '*'
-                                      ? t('templates.anyReadSource')
-                                      : t(`evidence.tools.${s.kind}`, { defaultValue: s.kind }),
-                                  ),
-                                ),
-                              ].join(' · ')
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-          </div>
-        )}
-      </Drawer>
+        {t('studio.confirmDeleteHint', { name: deleteTarget?.name ?? '' })}
+      </ConfirmDialog>
     </div>
   );
 }

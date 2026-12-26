@@ -1,6 +1,7 @@
 package agenttools
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/logpattern"
+	"picus/internal/telemetry"
 )
 
 func (t *toolset) logOverview() agent.Tool {
@@ -23,8 +25,8 @@ func (t *toolset) logOverview() agent.Tool {
 		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
 		"先对比故障窗和基线的日志模板，再读原文。service、services、selector 或 all:true 选一项，上游只包含直接调用者。"+
 			"模板变量用 <*>，含两窗行数、级别、服务、首次出现时间和样例。new 新出现，surge 突增，gone 消失，steady 无明显变化。unseen 基线未读全，是否新增未知。unread 故障窗未读全，是否消失未知，count=0 也未确认。"+
-			"estimated、baseline_estimated 分别标记故障窗、基线的估算行数，其余为精确计数。优先展示新增或突增的 warn 及以上模板。排序按行数对数加权，低频模板也可能是根因线索。blind_spots 和 scan 说明覆盖范围及盲区。unmerged.singles 是故障窗只出现一次、未能归并的原文，值得逐条看。"+
-			"用 id 归并对比，拿 sample_ref 调 log_samples 取原文。按关键字或 trace_id 查原文用 query_logql。",
+			"estimated、baseline_estimated 分别标记故障窗、基线的估算行数。优先展示新增或突增的 warn 及以上模板。排序按行数对数加权，低频模板也可能是根因线索。blind_spots 和 scan 说明覆盖范围及盲区。unmerged.singles 是故障窗只出现一次、未能归并的原文，值得逐条看。"+
+			"用 id 归并对比，拿 sample_ref 调 log_samples 取原文。按关键字或 trace_id 查原文用 query_logql，行过滤取决于数据源支持。",
 		logOverviewSchema, t.runLogOverview)
 	out.Digest = digestOf(t.verdicts, func(v *logOverviewOutput) (any, string) {
 		if len(v.Templates) == 0 {
@@ -70,10 +72,12 @@ type logRouteTemplate struct {
 	FirstNS           string           `json:"first_ns"`
 	LastNS            string           `json:"last_ns"`
 	Query             string           `json:"query"`
+	Anchor            string           `json:"anchor"`
 	Samples           []logRouteSample `json:"samples"`
 }
 
 type logRouteOverview struct {
+	telemetry.LogSampleOrigin
 	Lines struct {
 		Fault    logClassCounts `json:"fault"`
 		Baseline logClassCounts `json:"baseline"`
@@ -195,6 +199,7 @@ type logUnmerged struct {
 }
 
 type logOverviewOutput struct {
+	SourceKind      string      `json:"source_kind,omitempty"`
 	Scope           logScope    `json:"scope"`
 	FaultWindow     windowOut   `json:"fault_window"`
 	BaselineWindows []windowOut `json:"baseline_windows"`
@@ -354,6 +359,7 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		selector = "{" + strings.Join(slices.Compact(parts), ",") + "}"
 	}
 	q.Set("query", selector)
+	resp.LogSampleOrigin.Bind(q)
 	queryKey := q.Encode()
 	stamp := t.now()
 	for i := range resp.Templates {
@@ -361,8 +367,10 @@ func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault win
 		sum := sha256.Sum256([]byte(queryKey + ":" + item.ID))
 		item.SampleRef = fmt.Sprintf("S%x:%s", sum[:8], item.ID)
 		key.ref = item.SampleRef
-		t.templates.put(key,
-			templateEntry{query: item.Query, text: item.Template, service: item.Service, fault: fault, baseline: baseline, inserted: stamp})
+		t.templates.put(key, templateEntry{
+			query: item.Query, text: item.Template, service: item.Service, level: item.Level, anchor: item.Anchor,
+			origin: resp.LogSampleOrigin, fault: fault, baseline: baseline, inserted: stamp,
+		})
 	}
 	return resp, nil
 }
@@ -461,10 +469,14 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		return agent.ToolResult{}, err
 	}
 	out := logOverviewOutput{
-		Scope: scope, FaultWindow: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+		SourceKind: resp.SourceKind,
+		Scope:      scope, FaultWindow: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
 		BaselineWindows: t.logSpansOut(baseline), BaselineSkipped: t.logSpansOut(skipped),
 		Templates: []logOverviewTemplate{}, BlindSpots: blind,
-		Next: "用模板的 sample_ref 调 log_samples 取原文；按关键字或 trace_id 精确查找用 query_logql",
+		Next: "用模板的 sample_ref 调 log_samples 取原文，按标签或 trace_id 查找用 query_logql",
+	}
+	if resp.SupportsLineFilters() {
+		out.Next = "用模板的 sample_ref 调 log_samples 取原文；按关键字或 trace_id 精确查找用 query_logql"
 	}
 	out.Lines.Fault = logWindowCounts{resp.Lines.Fault.Severe, resp.Lines.Fault.Other}
 	out.Lines.Baseline = logWindowCounts{resp.Lines.Baseline.Severe, resp.Lines.Baseline.Other}
@@ -573,7 +585,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			}
 		}
 		if len(resp.Scan.Failed) > 0 {
-			reasons = append(reasons, fmt.Sprintf("有 %d 次 Loki 查询失败", len(resp.Scan.Failed)))
+			reasons = append(reasons, fmt.Sprintf("有 %d 次 %s 查询失败", len(resp.Scan.Failed), cmp.Or(resp.SourceKind, "Loki")))
 		}
 		if len(reasons) == 0 {
 			reasons = append(reasons, "路由未提供原因")
@@ -591,7 +603,11 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	baselineRareMissed := resp.Scan.BaselineOtherSampled && !resp.Scan.BaselineOtherRareComplete
 	switch {
 	case faultRareMissed:
-		out.BlindSpots = append(out.BlindSpots, "故障窗里 info 及以下级别只抽样，少见的行可能没有采到：概览里没有某行不能说明故障窗里没有它，要确认就用 query_logql 按关键字精确查。")
+		followUp := "可用 query_logql 缩小时间窗并按标签补查。"
+		if resp.SupportsLineFilters() {
+			followUp = "要确认就用 query_logql 按关键字精确查。"
+		}
+		out.BlindSpots = append(out.BlindSpots, "故障窗里 info 及以下级别只抽样，少见的行可能没有采到：概览里没有某行不能说明故障窗里没有它，"+followUp)
 	case baselineRareMissed:
 		out.BlindSpots = append(out.BlindSpots, "基线里 info 及以下级别只抽样，行数少的模板可能没有采到；这类模板标成 unseen 而不是 new。")
 	case resp.Scan.OtherSampled || resp.Scan.BaselineOtherSampled:
@@ -738,9 +754,10 @@ func (t *toolset) overviewVerdict(out logOverviewOutput, resp logRouteOverview, 
 			subject = fmt.Sprintf("%d 个服务（%s 等）", len(out.Scope.Services), strings.Join(out.Scope.Services[:8], "、"))
 		}
 	}
-	source := "Loki，无基线"
+	store := cmp.Or(resp.SourceKind, "Loki")
+	source := store + "，无基线"
 	if n := len(out.BaselineWindows); n > 0 {
-		source = fmt.Sprintf("Loki，对照基线 %s 至 %s", out.BaselineWindows[0].Start, out.BaselineWindows[n-1].End)
+		source = fmt.Sprintf("%s，对照基线 %s 至 %s", store, out.BaselineWindows[0].Start, out.BaselineWindows[n-1].End)
 	}
 	lines := resp.Lines.Fault.Severe + resp.Lines.Fault.Other
 	if lines == 0 {

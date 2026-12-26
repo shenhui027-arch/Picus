@@ -2,6 +2,7 @@ import { ArrowRight, ArrowUpRight, RotateCcw, SlidersHorizontal, Sparkles } from
 import {
   useCallback,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -18,10 +19,35 @@ import { useCrossHighlight } from './crossHighlight';
 import { drawRecord } from './drawing';
 import { EvidenceContext } from './evidence';
 import { useFigureRows } from './figureTarget';
-import { actionMessage, isObject, reportUnit, resolveActionIntentPath, statReading, type ActionIntent, type UiAction } from './format';
+import { actionMessage, formatWhatIfNumber, isObject, reportUnit, resolveActionIntentPath, statReading, type ActionIntent, type UiAction } from './format';
 import { IconView, icons } from './icons';
-import { evaluateSafeExpr } from './safeExpr';
+import { evaluateSafeExpr, validateSafeExpr } from './safeExpr';
+import { alignedWhatIfValue, snapWhatIfValue, whatIfGrid } from './whatIfGrid';
 import { SourceContext, useSource } from './source';
+import {
+  buildWhatIfValues,
+  buildWhatIfOverrideSnapshot,
+  computeWhatIfTone,
+  WhatIfOverridesContext,
+  type WhatIfControl,
+  type WhatIfMetric,
+  type WhatIfOverrideSnapshot,
+  type WhatIfTone,
+} from './whatIfContext';
+
+export { formatWhatIfNumber } from './format';
+export { defaultControlStep } from './whatIfGrid';
+export {
+  buildWhatIfOverrideSnapshot,
+  computeWhatIfTone,
+  WhatIfOverridesContext,
+  type WhatIfControl,
+  type WhatIfMetric,
+  type WhatIfOverrideSnapshot,
+  type WhatIfOverridesRegistry,
+  type WhatIfSummaryPair,
+  type WhatIfTone,
+} from './whatIfContext';
 
 type Tone = 'good' | 'warn' | 'bad' | 'neutral';
 type CellValue = string | number | boolean | null;
@@ -490,26 +516,6 @@ export function ActionBarView({ componentId, title, items }: ActionBarProps) {
 /*  4. WhatIf (Safe Declarative Formula Simulator)                            */
 /* -------------------------------------------------------------------------- */
 
-export interface WhatIfControl {
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-  step?: number;
-  value: number;
-  unit?: string;
-}
-
-export interface WhatIfMetric {
-  label: string;
-  expr: string;
-  unit?: string;
-  max?: number;
-  warnAt?: number;
-  badAt?: number;
-  invertTone?: boolean;
-}
-
 export interface WhatIfProps {
   componentId: string;
   title: string;
@@ -517,48 +523,7 @@ export interface WhatIfProps {
   controls: WhatIfControl[];
   metrics: WhatIfMetric[];
   note?: string;
-}
-
-export type WhatIfTone = 'ok' | 'warn' | 'bad' | 'neutral';
-
-export function computeWhatIfTone(
-  value: number | null,
-  warnAt?: number,
-  badAt?: number,
-  invertTone = false,
-): WhatIfTone {
-  if (value === null || !Number.isFinite(value)) return 'neutral';
-  if (warnAt === undefined && badAt === undefined) return 'neutral';
-  if (invertTone) {
-    if (badAt !== undefined && value <= badAt) return 'bad';
-    if (warnAt !== undefined && value <= warnAt) return 'warn';
-    return 'ok';
-  }
-  if (badAt !== undefined && value >= badAt) return 'bad';
-  if (warnAt !== undefined && value >= warnAt) return 'warn';
-  return 'ok';
-}
-
-export function defaultControlStep(min: number, max: number, step?: number): number {
-  if (typeof step === 'number' && Number.isFinite(step) && step > 0) return step;
-  const span = max - min;
-  if (span >= 10 && Number.isInteger(min) && Number.isInteger(max)) return 1;
-  const auto = Number((span / 100).toPrecision(2));
-  return auto > 0 ? auto : 0.01;
-}
-
-export function formatWhatIfNumber(value: number | null, unit?: string): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  const normalized = Object.is(value, -0) ? 0 : value;
-  const abs = Math.abs(normalized);
-  const formatted = Number.isInteger(normalized)
-    ? String(normalized)
-    : abs >= 100
-      ? normalized.toFixed(1).replace(/\.0$/, '')
-      : normalized.toFixed(2).replace(/\.?0+$/, '');
-  const suffix = reportUnit(unit, false) ?? '';
-  if (!suffix) return formatted;
-  return suffix === '%' ? `${formatted}%` : `${formatted} ${suffix}`;
+  onValuesChange?: (snapshot: WhatIfOverrideSnapshot) => void;
 }
 
 const whatIfToneStyles: Record<WhatIfTone, { badge: string; bar: string; dot: string; label: string }> = {
@@ -568,47 +533,79 @@ const whatIfToneStyles: Record<WhatIfTone, { badge: string; bar: string; dot: st
   neutral: { badge: 'bg-panel-2 text-muted border-line', bar: 'bg-info', dot: 'bg-line-strong', label: '参考' },
 };
 
-function buildDefaults(controls: WhatIfControl[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  for (const c of controls) {
-    map[c.key] = Math.max(c.min, Math.min(c.max, c.value));
-  }
-  return map;
-}
-
-export function WhatIfView({ componentId, title, subtitle, controls, metrics, note }: WhatIfProps) {
+export function WhatIfView({ componentId, title, subtitle, controls, metrics, note, onValuesChange }: WhatIfProps) {
   const { t } = useTranslation('assistant');
-  const defaults = useMemo(() => buildDefaults(controls), [controls]);
+  const { messageId, viewId } = useA2uiReply();
+  const source = useSource(componentId);
+  const overridesCtx = useContext(WhatIfOverridesContext);
+  const resolvedMessageId = messageId ?? viewId;
+  const resolvedStepId = source?.step_id ?? 0;
+  const resolvedComponentId = source?.component_id ?? componentId;
+  const sliders = useMemo(() => controls.map(c => ({ ...c, ...whatIfGrid(c)! })), [controls]);
+  const defaults = useMemo(() => buildWhatIfValues(sliders), [sliders]);
   const [stored, setStored] = usePanelState<Record<string, number>>(componentId, 'values', defaults);
 
-  const values = useMemo(() => {
-    const merged: Record<string, number> = {};
-    for (const c of controls) {
-      const candidate = stored && Object.hasOwn(stored, c.key) ? stored[c.key] : c.value;
-      const numeric = typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : c.value;
-      merged[c.key] = Math.max(c.min, Math.min(c.max, numeric));
-    }
-    return merged;
-  }, [controls, stored]);
+  const values = useMemo(() => buildWhatIfValues(sliders, stored), [sliders, stored]);
 
-  const modified = useMemo(
-    () => controls.some(c => Math.abs((values[c.key] ?? c.value) - c.value) > 1e-9),
-    [controls, values],
+  const snapshot = useMemo(
+    () =>
+      buildWhatIfOverrideSnapshot({
+        messageId: resolvedMessageId,
+        stepId: resolvedStepId,
+        componentId: resolvedComponentId,
+        title,
+        controls,
+        metrics,
+        values,
+        defaults,
+      }),
+    [resolvedMessageId, resolvedStepId, resolvedComponentId, title, controls, metrics, values, defaults],
   );
+  const modified = snapshot.changed;
+
+  useEffect(() => {
+    if (snapshot.changed) overridesCtx?.report(snapshot);
+  }, [overridesCtx, snapshot]);
 
   function updateControl(key: string, nextValue: number) {
     if (!Number.isFinite(nextValue)) return;
-    setStored({ ...values, [key]: nextValue });
+    const nextValues = { ...values, [key]: nextValue };
+    setStored(nextValues);
+    const nextSnapshot = buildWhatIfOverrideSnapshot({
+      messageId: resolvedMessageId,
+      stepId: resolvedStepId,
+      componentId: resolvedComponentId,
+      title,
+      controls,
+      metrics,
+      values: nextValues,
+      defaults,
+    });
+    onValuesChange?.(nextSnapshot);
+    overridesCtx?.report(nextSnapshot);
   }
 
   function resetAll() {
     setStored(defaults);
+    const nextSnapshot = buildWhatIfOverrideSnapshot({
+      messageId: resolvedMessageId,
+      stepId: resolvedStepId,
+      componentId: resolvedComponentId,
+      title,
+      controls,
+      metrics,
+      values: defaults,
+      defaults,
+    });
+    onValuesChange?.(nextSnapshot);
+    overridesCtx?.report(nextSnapshot);
   }
 
   const evaluated = useMemo(
     () =>
       metrics.map(metric => {
         const value = evaluateSafeExpr(metric.expr, values);
+        const invalid = value === null && !validateSafeExpr(metric.expr, new Set(Object.keys(values)));
         const tone = computeWhatIfTone(value, metric.warnAt, metric.badAt, metric.invertTone);
         const unitNorm = reportUnit(metric.unit, false);
         const barMax = metric.max ?? (unitNorm === '%' ? 100 : undefined);
@@ -616,7 +613,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
           value !== null && barMax !== undefined && barMax > 0
             ? Math.max(0, Math.min(100, (value / barMax) * 100))
             : null;
-        return { metric, value, tone, barMax, ratio };
+        return { metric, value, tone, barMax, ratio, invalid };
       }),
     [metrics, values],
   );
@@ -647,45 +644,50 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
 
       <div className="grid grid-cols-1 gap-4 p-3.5 @[34rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
-          {controls.map(control => {
-            const current = values[control.key] ?? control.value;
-            const step = defaultControlStep(control.min, control.max, control.step);
+          {sliders.map(control => {
+            const current = values[control.key];
             const pct =
-              control.max > control.min
-                ? Math.max(0, Math.min(100, ((current - control.min) / (control.max - control.min)) * 100))
+              control.last > control.min
+                ? Math.max(0, Math.min(100, ((current - control.min) / (control.last - control.min)) * 100))
                 : 0;
             return (
               <label key={control.key} className="flex min-w-0 flex-col gap-1.5">
                 <span className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="min-w-0 font-medium text-fg [overflow-wrap:anywhere]">{control.label}</span>
                   <span className="shrink-0 font-semibold tabular-nums text-accent-fg">
-                    {formatWhatIfNumber(current, control.unit)}
+                    {formatWhatIfNumber(current, control.unit, true)}
                   </span>
                 </span>
                 <input
                   type="range"
                   aria-label={control.label}
                   min={control.min}
-                  max={control.max}
-                  step={step}
+                  max={control.last}
+                  disabled={control.last === control.min}
+                  step={control.step}
                   value={current}
-                  onChange={event => updateControl(control.key, Number(event.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-[var(--color-accent-fg)]"
+                  onChange={event => updateControl(control.key, snapWhatIfValue(control, Number(event.target.value)))}
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-[var(--color-accent-fg)] disabled:cursor-default"
                   style={{
                     background: `linear-gradient(to right, var(--color-accent-fg) 0%, var(--color-accent-fg) ${pct}%, var(--color-panel-2) ${pct}%, var(--color-panel-2) 100%)`,
                   }}
                 />
                 <span className="flex justify-between text-[10px] tabular-nums text-dim">
-                  <span>{formatWhatIfNumber(control.min, control.unit)}</span>
-                  <span>{formatWhatIfNumber(control.max, control.unit)}</span>
+                  <span>{formatWhatIfNumber(control.min, control.unit, true)}</span>
+                  <span>{formatWhatIfNumber(control.last, control.unit, true)}</span>
                 </span>
+                {!alignedWhatIfValue(control, control.value) && (
+                  <span className="text-xs text-muted">
+                    {t('a2ui.interactive.alignedValue', { from: control.value, to: defaults[control.key] })}
+                  </span>
+                )}
               </label>
             );
           })}
         </div>
 
         <div className="grid min-w-0 grid-cols-1 content-start gap-2.5 @[20rem]:grid-cols-2 @[34rem]:grid-cols-1 @[44rem]:grid-cols-2">
-          {evaluated.map(({ metric, value, tone, barMax, ratio }, index) => {
+          {evaluated.map(({ metric, value, tone, barMax, ratio, invalid }, index) => {
             const style = whatIfToneStyles[tone];
             const warnPct =
               barMax && metric.warnAt !== undefined && metric.warnAt >= 0 && metric.warnAt <= barMax
@@ -715,6 +717,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
                 <output className="text-lg font-semibold leading-6 tracking-tight tabular-nums text-fg">
                   {formatWhatIfNumber(value, metric.unit)}
                 </output>
+                {invalid && <span className="text-xs text-warn">{t('a2ui.interactive.invalidFormula')}</span>}
                 {ratio !== null && (
                   <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
                     <div

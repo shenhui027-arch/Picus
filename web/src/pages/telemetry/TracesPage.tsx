@@ -13,6 +13,7 @@ import { TraceListEmpty } from './TraceListEmpty';
 import { TraceDetailPanel } from './TraceDetail';
 import { TraceOverview } from './TraceOverview';
 import { TraceListHeader, TraceListRows, TraceListSkeleton } from './TraceList';
+import { QueryTranslateBar } from './QueryTranslateBar';
 import { fetchTraceServices, fetchTraceTags, fetchTraceTagValues, searchTraces, traceSearchLimit, traceSearchSizes, type TraceSummary } from './tracesApi';
 
 type TraceSort = 'priority' | 'slowest' | 'newest';
@@ -41,6 +42,7 @@ export function TracesPage() {
   const maxDuration = params.get('max') ?? '';
   const durationScope = params.get('scope') === 'span' ? 'span' : 'trace';
   const tags = params.getAll('tag');
+  const traceql = params.get('traceql') ?? '';
   const traceParam = params.get('trace') ?? '';
 
   const [endpointDraft, setEndpointDraft] = useState(endpoint);
@@ -71,10 +73,25 @@ export function TracesPage() {
         next.delete('service_scope');
         next.delete('instance');
       }
+      if (key !== 'traceql') next.delete('traceql');
       next.delete('trace');
       return next;
     }, { replace: true });
     refresh();
+  }
+
+  function applyTraceQL(query: string) {
+    const clean = query.trim();
+    if (!clean) return;
+    setEndpointDraft('');
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const key of ['service', 'namespace', 'environment', 'service_scope', 'instance', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
+      next.set('traceql', clean);
+      return next;
+    }, { replace: true });
+    refresh();
+    setSearchCount(count => count + 1);
   }
 
   function addTag(expr: string) {
@@ -84,6 +101,7 @@ export function TracesPage() {
       const next = new URLSearchParams(prev);
       const existing = next.getAll('tag');
       if (!existing.includes(clean)) next.append('tag', clean);
+      next.delete('traceql');
       next.delete('trace');
       return next;
     }, { replace: true });
@@ -150,13 +168,13 @@ export function TracesPage() {
     }, { replace: true });
   }, [setParams]);
 
-  const filtered = !!(service || requestedNamespace || requestedEnvironment || instance || endpoint || status || minDuration || maxDuration || tags.length);
+  const filtered = !!(traceql || service || requestedNamespace || requestedEnvironment || instance || endpoint || status || minDuration || maxDuration || tags.length);
 
   function clearFilters() {
     setEndpointDraft('');
     setParams(prev => {
       const next = new URLSearchParams(prev);
-      for (const key of ['service', 'namespace', 'environment', 'service_scope', 'host', 'instance', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
+      for (const key of ['traceql', 'service', 'namespace', 'environment', 'service_scope', 'host', 'instance', 'endpoint', 'status', 'min', 'max', 'scope', 'tag', 'trace']) next.delete(key);
       return next;
     }, { replace: true });
     refresh();
@@ -190,7 +208,7 @@ export function TracesPage() {
   const [pageSize, setPageSize] = useState(traceSearchLimit);
   // A new search, window or page size starts from the newest page again.
   const pages = useCursorPages(
-    JSON.stringify([range.start, range.end, service, namespace, environment, instance, endpoint, status, minDuration, maxDuration, durationScope, tags, searchCount, pageSize]),
+    JSON.stringify([range.start, range.end, traceql, service, namespace, environment, instance, endpoint, status, minDuration, maxDuration, durationScope, tags, searchCount, pageSize]),
   );
   const search = useQuery({
     queryKey: [
@@ -198,6 +216,7 @@ export function TracesPage() {
       'trace-search',
       range.start,
       range.end,
+      traceql,
       service,
       namespace,
       environment,
@@ -214,6 +233,7 @@ export function TracesPage() {
     ],
     queryFn: () =>
       searchTraces(range, {
+        query: traceql || undefined,
         service,
         namespace: namespace || undefined,
         environment: environment || undefined,
@@ -447,14 +467,26 @@ export function TracesPage() {
             </Button>
           }
         >
+          <QueryTranslateBar
+            dialect="traceql"
+            currentQuery={traceql || search.data?.query || ''}
+            onApply={applyTraceQL}
+          />
           {services.isError && (
             <StaleStrip message={t('common.traceServicesFailed')} onRetry={() => void services.refetch()} />
           )}
           {partialScope && <p role="status" className="ui-reveal m-0 text-xs text-warn [overflow-wrap:anywhere]">
             {t('scope.partial', { scope: [service, namespace, environment].filter(Boolean).join(' / ') })}
           </p>}
-          {(host || namespace || environment || instance || tags.length > 0 || minDuration || maxDuration) && (
+          {(traceql || host || namespace || environment || instance || tags.length > 0 || minDuration || maxDuration) && (
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {traceql && (
+                <FilterChip
+                  label={`TraceQL · ${traceql}`}
+                  removeLabel={t('traces.filters.removeTag', { tag: 'TraceQL' })}
+                  onRemove={() => updateFilter('traceql', '')}
+                />
+              )}
               {!(inspectScope && tagsQuery.isLoading) && (['namespace', 'environment'] as const).map(key => {
                 const value = key === 'namespace' ? namespace : environment;
                 if (!value) return null;

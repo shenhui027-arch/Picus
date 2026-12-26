@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatPercent } from '../../../lib/format';
 import { Tooltip } from '../../../ui';
+import { NodeRestartMark } from '../../restarts/RestartMark';
 import type { MapTier } from './api';
 import { dualEdgeRuntimes, type DeployCard, type DeployChip, type DeployHostInfo } from './deployModel';
 import { middleEllipsisToWidth, statusDotClass, statusDotShape, tierTokens, tierTone } from './visual';
@@ -205,7 +206,7 @@ export function DeployHostCard({
             <HostRackIcon />
             <span className="min-w-0 truncate text-[13px] font-semibold leading-5 text-fg">{host.name}</span>
             {host.address && host.address !== host.name && (
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-topo-sub">{host.address}</span>
+              <span className="max-w-1/2 truncate font-mono text-[11px] tabular-nums text-topo-sub">{host.address}</span>
             )}
             {!host.online && (
               <span className="shrink-0 rounded border border-line-strong bg-panel-2 px-1.5 py-px text-[11px] leading-[14px] text-muted">
@@ -215,6 +216,7 @@ export function DeployHostCard({
           </button>
         </Tooltip>
 
+        <NodeRestartMark ids={[host.id]} />
         {dualRuntimeText && (
           <Tooltip content={t('devices:edgeAgents.oneDevice', { runtimes: dualRuntimeText })}>
             <span
@@ -293,7 +295,7 @@ export function DeployHostCard({
                         : '';
 
                   return (
-                    <Tooltip key={`${chip.key}-${chip.member?.index ?? 0}`} content={chip.fullName}>
+                    <Tooltip key={`${chip.key}-${chip.member?.index ?? 0}`} content={chip.fullName} disabled={isSelfHovered}>
                       <button
                         type="button"
                         data-deploy-chip={chip.key}
@@ -306,7 +308,7 @@ export function DeployHostCard({
                         className={`deploy-chip ${chipStateCls} ${chipFocusCls} ${chipDimCls}`}
                       >
                         <ChipTierBadge tier={chip.tier} abbr={chip.abbr} />
-                        <span className="max-w-[180px] truncate text-[11.5px] font-medium text-fg">
+                        <span className="min-w-0 max-w-[180px] truncate text-[11.5px] font-medium text-fg">
                           {middleEllipsisToWidth(chip.label, 170, 11.5, 500)}
                         </span>
                         {roleText && (
@@ -322,6 +324,7 @@ export function DeployHostCard({
                             ×{chip.count}
                           </span>
                         )}
+                        <NodeRestartMark ids={chip.nodeIds} variant="inline" />
                         {(chip.status === 'bad' || chip.status === 'warn') && (
                           <span
                             aria-hidden

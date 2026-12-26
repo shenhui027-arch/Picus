@@ -20,8 +20,15 @@
   "auth": {
     "none": "None",
     "basic": "Basic",
-    "bearer": "Bearer token"
+    "bearer": "Bearer token",
+    "api_key": "API Key"
   },
+  "roles": {
+    "elasticsearch": "Read-only log evidence source (7.17 / 8.19)",
+    "opensearch": "Read-only log evidence source (2.19)"
+  },
+  "indicesCount_one": "{{count}} allowed index",
+  "indicesCount_other": "{{count}} allowed indices",
   "status": {
     "connected": "Connected",
     "error": "Connection error",
@@ -53,9 +60,59 @@
     "username": "Username",
     "password": "Password",
     "token": "Token",
+    "apiKey": "API Key",
+    "apiKeyHint": "Encoded ApiKey credential (used strictly for read-only queries)",
     "secretKept": "Saved; leave empty to keep",
+    "environment": "Environment binding",
+    "environmentPlaceholder": "e.g. prod, staging (optional)",
+    "environmentHint": "Restricts queries on this source to the bound environment to prevent cross-environment leakage.",
+    "indices": "Allowed index patterns / data streams",
+    "indicesPlaceholder": "e.g. logs-app-*, filebeat-* (press Enter to add)",
+    "indicesHint": "Required, up to 32 entries. Bare wildcards (*) and _all are forbidden.",
+    "resetEcs": "Reset to ECS Defaults",
+    "fields": {
+      "title": "Field mapping (ECS)",
+      "custom": "Customized",
+      "hint": "Fields default to ECS. Leave the environment field blank to match both service.environment and deployment.environment, or specify a single field to use.",
+      "timestamp": "Timestamp field",
+      "service": "Service field",
+      "level": "Log level field",
+      "trace_id": "Trace ID field",
+      "message": "Message field",
+      "host": "Host field",
+      "environment": "Environment field"
+    },
     "cancel": "Cancel",
     "save": "Save"
+  },
+  "probe": {
+    "status": {
+      "ok": "Read-only connection check passed",
+      "forbidden": "Authentication failed or permission denied",
+      "unreachable": "Cluster or index unreachable",
+      "down": "Connection error",
+      "not_configured": "Not configured"
+    },
+    "cluster": "Cluster {{name}}",
+    "indicesSummary": "Per-index read check ({{accessible}}/{{total}} readable)",
+    "indexStatus": {
+      "ok": "OK",
+      "forbidden": "Forbidden",
+      "index_not_found": "Not found",
+      "unreachable": "Unreachable",
+      "failed": "Error ({{code}})"
+    },
+    "code": {
+      "ready": "Direct read-only probe succeeded in {{value}} ms",
+      "auth_failed": "Authentication failed or missing read permission (HTTP {{value}})",
+      "index_forbidden": "Read permission denied on some allowed indices ({{accessible}}/{{total}} readable)",
+      "index_unavailable": "Some allowed indices are unavailable ({{accessible}}/{{total}} readable)",
+      "timeout": "Connection timed out",
+      "no_response": "Could not connect to the cluster URL",
+      "bad_status": "Cluster returned unexpected HTTP {{value}}",
+      "bad_response": "Response is not valid Elasticsearch or OpenSearch cluster metadata",
+      "not_configured": "Cluster URL is not configured"
+    }
   },
   "saved": "{{name}} saved and in effect",
   "reset": {
@@ -82,7 +139,13 @@
     "grafana_kind": "Only Prometheus, Loki and Tempo can go through Grafana",
     "grafana_unknown_source": "Grafana has no such data source, or it's of another kind",
     "invalid_grafana_uid": "That Grafana data source id is too long",
-    "unbind_changed": "The sources to unbind changed; confirm again"
+    "unbind_changed": "The sources to unbind changed; confirm again",
+    "invalid_engine": "Log engine must be elasticsearch or opensearch",
+    "invalid_environment": "Environment name format is invalid",
+    "invalid_index": "Index pattern is invalid (bare * and _all are forbidden)",
+    "too_many_indices": "At most 32 allowed index patterns may be configured",
+    "indices_required": "Configure at least one allowed index pattern or data stream",
+    "invalid_field": "Field mapping name is invalid"
   },
   "secretUnreadable": "Credentials unreadable",
   "secretUnreadableTip": "The saved password or token can't be decrypted (the master key changed); edit the source and enter it again",
@@ -137,5 +200,55 @@
     "done_other": "{{count}} data sources unbound",
     "rebind": "Rebind {{name}}",
     "dismiss": "Dismiss"
+  },
+  "inspect": {
+    "run": "Auto-inspect",
+    "running": "Inspecting…",
+    "title": "Read-only inspection",
+    "version": "v{{version}}",
+    "sampled": "Sampled {{count}}",
+    "status": {
+      "ok": "Inspected",
+      "empty": "No samples",
+      "forbidden": "Forbidden",
+      "unreachable": "Unreachable"
+    },
+    "applyFields": "Fill inferred 7 ECS mappings",
+    "fieldsApplied": "Filled inferred 7 field mappings — review and save",
+    "inferredFields": "Inferred field mappings",
+    "confidence": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "services": "Detected services ({{count}})",
+    "labels": "Detected labels / fields ({{count}})",
+    "metrics": "Detected metrics ({{count}})",
+    "receivers": "Detected receivers ({{count}})",
+    "capabilities": "Capabilities",
+    "recommendations": "Recommendations",
+    "preview": "Sample preview ({{count}})",
+    "capNames": {
+      "read_only_search": "Read-only search",
+      "labels_api": "Labels API",
+      "query_range": "Query Range",
+      "json_logs": "JSON logs",
+      "logfmt_logs": "logfmt logs",
+      "v2_search": "Tempo v2 Search",
+      "traceql": "TraceQL",
+      "service_tags": "Service tags",
+      "buildinfo": "Build Info",
+      "mimir_ruler": "Mimir Ruler",
+      "node_exporter": "node_exporter",
+      "cadvisor": "cAdvisor",
+      "spanmetrics": "spanmetrics",
+      "kube_state_metrics": "kube-state-metrics",
+      "status_api": "Status API",
+      "picus_webhook": "Picus Webhook",
+      "catalog_api": "Datasource catalog",
+      "has_prometheus": "Has Prometheus",
+      "has_loki": "Has Loki",
+      "has_tempo": "Has Tempo"
+    }
   }
 }

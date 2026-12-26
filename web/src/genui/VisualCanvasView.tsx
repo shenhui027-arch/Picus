@@ -423,6 +423,8 @@ export interface VisualCanvasProps {
   css?: string;
   script?: string;
   caption?: string;
+  /** When true (e.g. inside a report PageBlockCard), omit outer card border & duplicate figcaption title. */
+  embedded?: boolean;
 }
 
 export function VisualCanvasView({
@@ -434,6 +436,7 @@ export function VisualCanvasView({
   css,
   script,
   caption,
+  embedded = false,
 }: VisualCanvasProps) {
   const { t } = useTranslation('assistant');
   const { onAction, historical } = useA2uiReply();
@@ -617,11 +620,14 @@ export function VisualCanvasView({
 
   if (!safe) {
     return (
-      <figure className="m-0 overflow-hidden picus-a2ui-card">
-        <div role="alert" className="flex items-start gap-2.5 px-3.5 py-3 text-xs text-warn">
+      <figure
+        data-canvas-embedded={embedded ? 'true' : undefined}
+        className={embedded ? 'm-0 overflow-hidden' : 'm-0 overflow-hidden picus-a2ui-card'}
+      >
+        <div role="alert" className={embedded ? 'flex items-start gap-2.5 py-2 text-xs text-warn' : 'flex items-start gap-2.5 px-3.5 py-3 text-xs text-warn'}>
           <ShieldAlert size={15} aria-hidden className="mt-0.5 shrink-0" />
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="font-medium text-fg">{title}</span>
+            {!embedded && <span className="font-medium text-fg">{title}</span>}
             <span className="text-muted">{t('a2ui.interactive.canvasBlocked', { defaultValue: '该示意画布包含受限指令或外链，已被沙箱安全策略拦截。' })}</span>
           </div>
         </div>
@@ -630,18 +636,27 @@ export function VisualCanvasView({
   }
 
   return (
-    <figure className="m-0 min-w-0 overflow-hidden picus-a2ui-card picus-a2ui-card--elevated">
-      <figcaption className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-[13px] font-semibold leading-5 text-fg [overflow-wrap:anywhere]">{title}</span>
-          {subtitle && <span className="text-xs leading-4 text-muted [overflow-wrap:anywhere]">{subtitle}</span>}
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-2/75 px-2 py-0.5 text-[11px] font-medium text-muted">
-          <Sparkles size={11} aria-hidden className="text-accent-fg" />
-          {t('a2ui.interactive.canvasBadge', { defaultValue: 'AI 示意画布' })}
-        </span>
-      </figcaption>
-      <div className="relative bg-panel/40">
+    <figure
+      data-canvas-embedded={embedded ? 'true' : undefined}
+      className={embedded ? 'm-0 min-w-0 overflow-hidden' : 'm-0 min-w-0 overflow-hidden picus-a2ui-card picus-a2ui-card--elevated'}
+    >
+      {embedded ? (
+        subtitle && (
+          <p className="m-0 pb-2 text-xs leading-4 text-muted [overflow-wrap:anywhere]">{subtitle}</p>
+        )
+      ) : (
+        <figcaption className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[13px] font-semibold leading-5 text-fg [overflow-wrap:anywhere]">{title}</span>
+            {subtitle && <span className="text-xs leading-4 text-muted [overflow-wrap:anywhere]">{subtitle}</span>}
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-2/75 px-2 py-0.5 text-[11px] font-medium text-muted">
+            <Sparkles size={11} aria-hidden className="text-accent-fg" />
+            {t('a2ui.interactive.canvasBadge', { defaultValue: 'AI 示意画布' })}
+          </span>
+        </figcaption>
+      )}
+      <div className={embedded ? 'relative overflow-hidden rounded-md bg-panel/40' : 'relative bg-panel/40'}>
         <iframe
           ref={iframeRef}
           sandbox="allow-scripts"
@@ -658,7 +673,13 @@ export function VisualCanvasView({
         <CanvasAskConfirmBar prompt={pendingAsk} onConfirm={confirmPendingAsk} onDismiss={dismissPendingAsk} />
       )}
       {caption && (
-        <div className="border-t border-line bg-panel-2/35 px-3.5 py-2 text-xs leading-5 text-muted [overflow-wrap:anywhere]">
+        <div
+          className={
+            embedded
+              ? 'pt-2 text-xs leading-5 text-muted [overflow-wrap:anywhere]'
+              : 'border-t border-line bg-panel-2/35 px-3.5 py-2 text-xs leading-5 text-muted [overflow-wrap:anywhere]'
+          }
+        >
           {caption}
         </div>
       )}

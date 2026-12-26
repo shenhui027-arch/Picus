@@ -37,6 +37,35 @@ func stepTimeout(step Step) int {
 	return seconds
 }
 
+// referencedSteps collects explicit data dependencies once per driver. The saved
+// definition only permits references to ancestors, including through an Any join.
+func referencedSteps(step Step) []string {
+	var ids []string
+	if step.Type == StepPage {
+		var cfg PageConfig
+		if decodeConfig(step.Config, &cfg) == nil {
+			for _, binding := range cfg.Bindings {
+				if id, ok := strings.CutPrefix(binding.Ref, workflowStepRef); ok {
+					ids = append(ids, id)
+				}
+			}
+		}
+		return ids
+	}
+	var cfg any
+	if decodeJSON(step.Config, &cfg) == nil {
+		walkStrings(cfg, nil, func(_ []string, text string) {
+			refs, _ := parseRefs(text)
+			for _, ref := range refs {
+				if len(ref.Path) >= 3 && ref.Path[0] == "steps" {
+					ids = append(ids, ref.Path[1])
+				}
+			}
+		})
+	}
+	return ids
+}
+
 // resolveConfig caps each expanded string and applies reference-only escaping to notification
 // title/text and data wrappers to an AI prompt (with its smaller budget). A unary condition may
 // ask whether a missing single reference is empty, but a missing path under a cut is always an error.

@@ -14,6 +14,7 @@ import { hostMatcher, serviceCallsQuery, withSelector } from './links';
 import { coverageQuery, fetchHosts, panelsQuery, rangeQuery, refreshCapabilities, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 import { DialectsView } from './dialects/DialectsView';
+import { QueryTranslateBar } from './QueryTranslateBar';
 
 const refreshOptions = [
   { seconds: 0, key: 'off' },
@@ -227,6 +228,24 @@ export function MetricsPage() {
       return next;
     }, { replace: true });
   };
+  const applyPromQL = (query: string) => {
+    const clean = query.trim();
+    if (!clean) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set('query', clean);
+      next.delete('upper');
+      next.delete('unit');
+      next.delete('title');
+      next.delete('service');
+      next.delete('namespace');
+      next.delete('environment');
+      next.delete('service_scope');
+      return next;
+    }, { replace: true });
+    refresh();
+    setRefreshSeq(n => n + 1);
+  };
   const changeRange = (value: number) => {
     setSeconds(value);
     setParams(previous => {
@@ -364,6 +383,9 @@ export function MetricsPage() {
             </Button>
           }
         >
+          {view === 'panels' && (
+            <QueryTranslateBar dialect="promql" currentQuery={adhoc} onApply={applyPromQL} />
+          )}
           {view === 'panels' && service && !config.isPending && !adhoc && (
             <div role="status" className="flex min-w-0 items-center gap-1 text-xs text-muted">
               <span className="[overflow-wrap:anywhere]">{t('metrics.noServiceCalls', { service: identity })}</span>

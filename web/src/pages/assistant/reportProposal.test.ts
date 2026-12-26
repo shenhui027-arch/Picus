@@ -39,4 +39,24 @@ describe('review a proposal anchored to the selected report version', () => {
     expect(revisionTitleLimit('table', 'en')).toBe(32);
     expect(revisionTitleLimit('table', 'zh-TW')).toBe(16);
   });
+  it('supports hidden, section, and after fields while enforcing safety checks', () => {
+    const valid = {
+      id: 7,
+      version: 3,
+      edits: [
+        { key: 'trend', hidden: true, section: '核心指标' },
+        { key: 'slow', after: 'trend', section: '' },
+      ],
+    };
+    expect(parseReportProposal(fence(valid), scope)).toEqual({ mode: 'proposal', edits: valid.edits });
+
+    for (const bad of [
+      { id: 7, version: 3, edits: [{ key: 'trend', before: 'slow', after: 'slow' }] },
+      { id: 7, version: 3, edits: [{ key: 'trend', after: 'other' }] },
+      { id: 7, version: 3, edits: [{ key: 'trend', section: '<script>x</script>' }] },
+      { id: 7, version: 3, edits: [{ key: 'trend', section: 'bad {brace}' }] },
+    ]) {
+      expect(parseReportProposal(fence(bad), scope).mode).toBe('invalid');
+    }
+  });
 });

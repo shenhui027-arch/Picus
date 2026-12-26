@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +81,105 @@ func retryWait(err error, retries int) (wait time.Duration, again bool, asked ti
 		return failure.RetryAfter, true, 0
 	}
 	return backoff(retries), true, 0
+}
+
+// modelAttempts records what the model step needs across all attempts.
+type modelAttempts struct {
+	spent      usageTotal
+	streamed   string
+	retries    int
+	unanswered int           // retries sent because the model came back with nothing
+	stop       *outcome      // the turn budget prevented another attempt
+	tooLong    time.Duration // the service asked to wait longer than retryCap
+}
+
+// chatWithRetries charges each request just before sending it. The loop checked
+// the first turn's budget. A retry may use the coordinator's closing turn, in
+// which case the prompt and its size change together.
+func (r *run) chatWithRetries(l *loop, specs []llm.ToolSpec, parts *ContextParts) (resp llm.Response, calls modelAttempts, err error) {
+	var partial strings.Builder
+	var overflowRetried bool
+	for {
+		if err = r.ctx.Err(); err != nil {
+			break
+		}
+		r.remaining--
+		l.turn = int(r.attempts.Add(1))
+		partial.Reset()
+		resp, err = r.req.Model.Chat(r.ctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning, InputTokens: l.estimate(parts.total()),
+			OnToolInput: r.displayInput(l),
+			OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
+			func(delta string) {
+				partial.WriteString(delta)
+				r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
+			})
+		addUsage(&calls.spent, resp.Usage)
+		addUsage(&r.usage, resp.Usage)
+		if r.batch != nil {
+			r.batch.input.Add(int64(resp.Usage.InputTokens))
+		}
+		if r.ctx.Err() != nil {
+			// A caller can cancel just before a client returns a successful response.
+			err = cmp.Or(err, r.ctx.Err())
+			break
+		}
+		empty := err == nil && emptyAnswer(resp, partial.Len())
+		if err == nil && !empty {
+			break
+		}
+		overflow := llm.Classify(err).Kind == llm.FailureOverflow
+		wait, again, asked := retryWait(err, calls.retries)
+		if overflow {
+			again = !overflowRetried && r.compress(l, parts, func() bool { return false })
+		}
+		if !again {
+			calls.tooLong = asked
+			break
+		}
+		before := len(l.messages)
+		if out, stopped := r.budget(l); stopped {
+			calls.stop = &out
+			break
+		}
+		if out, stopped := r.turnBudget(l); stopped {
+			calls.stop = &out
+			break
+		}
+		if len(l.messages) != before {
+			*parts = r.fit(l, l.system, specs) // the retry is now the coordinator's closing turn
+		}
+		if overflow {
+			overflowRetried = true
+			r.emit(Event{Type: EventRetry, ParentStepID: l.parent, Message: "请求超过模型的上下文窗口，已压缩较早的工具结果并重试",
+				Retry: &Retry{Attempt: 1, Max: 1, Discard: true, Kind: "context_tools"}})
+			continue
+		}
+		why := "模型暂时不可用"
+		if empty {
+			calls.unanswered++
+			why = "模型没有给出回答"
+		}
+		r.emit(Event{Type: EventRetry, ParentStepID: l.parent,
+			Message: fmt.Sprintf("%s，%s后第 %d 次重试（最多 %d 次）", why, humanDuration(wait.Round(time.Second)), calls.retries+1, maxRetries),
+			Retry:   &Retry{Attempt: calls.retries + 1, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0, Empty: empty}})
+		partial.Reset() // void, whatever comes next
+		if !r.e.wait(r.ctx, wait) {
+			err = cmp.Or(err, r.ctx.Err())
+			break
+		}
+		// A sibling may have spent the remaining token budget during backoff.
+		if l.parent != nil && r.tokenClosingDue() {
+			calls.stop = &outcome{status: StatusCompleted, closed: true}
+			break
+		}
+		calls.retries++
+	}
+
+	if err == nil && emptyAnswer(resp, partial.Len()) {
+		err = ErrEmptyAnswer // empty every time it was asked
+	}
+	calls.streamed = partial.String()
+	return resp, calls, err
 }
 
 // pause is how Chat waits; tests replace it.

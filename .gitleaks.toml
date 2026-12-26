@@ -59,6 +59,30 @@ condition = "AND"
 paths = ['''^server/internal/workflows/pages\.go$''']
 regexes = ['''^monthly-ops-review$''']
 
+[[rules.allowlists]]
+description = "Expected anomaly rule key name in alert copilot proposal tests"
+condition = "AND"
+paths = ['''^server/internal/alertrules/copilot_proposals_test\.go$''']
+regexes = ['''^orders_p99_latency$''']
+
+[[rules.allowlists]]
+description = "Synthetic redaction sample fixture in DSL copilot MCP tool tests"
+condition = "AND"
+paths = ['''^server/internal/dslcopilot/mcp_tools_test\.go$''']
+regexes = ['''^acme_sec_ABCDEF12345678$''']
+
+[[rules.allowlists]]
+description = "Synthetic token and W3C example trace ID fixtures in DSL copilot redaction tests"
+condition = "AND"
+paths = ['''^server/internal/dslcopilot/redaction_ai_test\.go$''']
+regexes = ['''^(?:mycorp_key_99887766554433221100|4bf92f3577b34da6a3ce929d0e0e4736)$''']
+
+[[rules.allowlists]]
+description = "Synthetic API token examples in console redaction locale files"
+condition = "AND"
+paths = ['''^web/src/locales/(?:en|zh-CN|zh-TW)/redaction\.json$''']
+regexes = ['''^sk_live_9f8e7d6c5b4a39281706$''']
+
 [[rules]]
 id = "jwt"
 
@@ -73,6 +97,21 @@ description = "Example JWT shown on the console redaction page"
 condition = "AND"
 paths = ['''^web/src/pages/redaction/RedactionSection\.tsx$''']
 regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJhZG1pbiJ9\.c2lnbmF0dXJlX3h5eg$''']
+
+[[rules.allowlists]]
+description = "Synthetic JWT fixture in DSL copilot redaction tests"
+condition = "AND"
+paths = ['''^server/internal/dslcopilot/redaction_ai_test\.go$''']
+regexes = ['''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.abcdefgh123456$''']
+
+[[rules]]
+id = "stripe-access-token"
+
+[[rules.allowlists]]
+description = "Synthetic API token examples in console redaction locale files"
+condition = "AND"
+paths = ['''^web/src/locales/(?:en|zh-CN|zh-TW)/redaction\.json$''']
+regexes = ['''^sk_live_9f8e7d6c5b4a39281706$''']
 
 [[rules]]
 id = "aws-access-token"

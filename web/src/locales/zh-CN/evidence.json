@@ -62,6 +62,10 @@
     "wrap": "自动换行",
     "logs": "日志原文",
     "view": "查看格式",
-    "partialLogs": "仅显示已返回的日志片段"
+    "partialLogs": "仅显示已返回的日志片段",
+    "originalRecords_other": "关联原始日志记录（{{count}}）",
+    "originalRecordsHint": "直接按索引与文档 ID 读取原件，不受查询快照过期影响",
+    "inspectOriginal": "查看原件",
+    "openInLogs": "在日志中打开"
   }
 }

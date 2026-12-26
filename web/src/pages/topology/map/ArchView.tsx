@@ -21,11 +21,13 @@ import {
   Switch,
   useKept,
 } from '../../../ui';
-import { reasonText } from '../format';
+import { RestartMark } from '../../restarts/RestartMark';
+import { ComponentTooltip } from './ComponentTooltip';
 import type { MapView } from './api';
 import { buildArchModel, type ArchChipItem } from './archModel';
 import { layoutArch } from './archLayout';
 import { ArchSvg } from './ArchSvg';
+import { useArchRestartMarks } from './useArchRestartMarks';
 import {
   ARCH_MIN_FIT_ZOOM,
   ArchLabelsContext,
@@ -160,6 +162,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
     () => new Map(arch.model.bands.find(b => b.row === 'infra')?.items.map(item => [item.key, item])),
     [arch.model.bands],
   );
+  const restartMarks = useArchRestartMarks(map.components, hostByKey, showStatus);
 
   const labels = useMemo(
     () => ({
@@ -637,6 +640,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
             >
               <ArchSvg
                 arch={arch}
+                restartMarks={restartMarks}
                 edgeSelection={edgeSelection}
                 theme="screen"
                 showStatus={showStatus}
@@ -653,6 +657,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
 
           {/* Hover / Focus Tooltip */}
           {tooltipInfo && (() => {
+            const restart = activeKey && restartMarks.get(activeKey);
             const overflowPreview = tooltipInfo.kind === 'overflow'
               ? sliceOverflowPreview(tooltipInfo.members)
               : null;
@@ -660,7 +665,9 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
               if (tooltipInfo.kind !== 'overflow') {
                 return {
                   left: Math.min(pointerPos.x + 14, Math.max(8, (viewport.w || 900) - 336)),
-                  top: pointerPos.y + 14,
+                  ...(pointerPos.y > viewport.h / 2 && viewport.h > 0
+                    ? { bottom: viewport.h - pointerPos.y + 14 }
+                    : { top: pointerPos.y + 14 }),
                 };
               }
               const r = tooltipInfo.rect;
@@ -678,7 +685,7 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
               <div
                 id={tooltipInfo.kind === 'overflow' ? overflowTooltipId : undefined}
                 role="tooltip"
-                className="pointer-events-none absolute z-40 w-max max-w-[320px] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
+                className="pointer-events-none absolute z-40 w-max max-w-[min(320px,calc(100%-1rem))] rounded-lg border border-line-strong bg-panel px-3 py-2 shadow-float [overflow-wrap:anywhere]"
                 style={tooltipStyle}
               >
                 {tooltipInfo.kind === 'overflow' && overflowPreview ? (
@@ -745,28 +752,13 @@ export function ArchView({ map, onSelectNode, selectedId }: { map: MapView; sele
                     <p className="text-[11px] text-dim">{t('arch.expandHint')}</p>
                   </div>
                 ) : tooltipInfo.kind === 'comp' ? (
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="min-w-0 font-mono text-xs font-semibold text-fg">{tooltipInfo.comp.fullName ?? tooltipInfo.comp.name}</span>
-                      <span className="shrink-0 text-[11px] text-muted">{t(`status.${tooltipInfo.comp.status}`)}</span>
-                    </div>
-                    {tooltipInfo.comp.reason && (
-                      <p className="text-[11px] text-muted">
-                        {reasonText(tooltipInfo.comp.reason)}
-                      </p>
-                    )}
-                    {tooltipInfo.relatedLinks.length > 0 && (
-                      <p className="text-[11px] text-dim">
-                        {t('arch.hoverChipRelations', {
-                          targets: tooltipInfo.relatedLinks
-                            .map(l => blockByKey.get(l.to)?.label ?? l.to)
-                            .slice(0, 5)
-                            .join(', '),
-                        })}
-                      </p>
-                    )}
-                  </div>
+                  <ComponentTooltip
+                    view="arch"
+                    component={tooltipInfo.comp}
+                    targets={tooltipInfo.relatedLinks.slice(0, 5).map(link => blockByKey.get(link.to)?.label ?? link.to)}
+                  />
                 ) : null}
+                {restart && <RestartMark mark={restart} variant="details" />}
               </div>
             );
           })()}

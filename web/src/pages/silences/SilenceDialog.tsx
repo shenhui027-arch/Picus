@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, IconButton, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, StatusPill, Textarea, ToggleChips, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
 import { formatDateTime } from '../../lib/format';
+import { durationSeconds } from '../alertpolicy/parts';
+import type { SilenceDraftPayload } from '../alertpolicy/PolicySimulationCard';
 import { silencePreviewState, useCreateSilence, useSilenceLabels, useSilencePreview, type Matcher, type PreviewConfirmation } from './api';
 
 /** What a silence starts from: the labels of the object it is opened on, and which of them are ticked. */
@@ -17,6 +19,7 @@ interface Condition {
   name: string;
   value: string;
   is_equal: boolean;
+  is_regex?: boolean;
   on: boolean;
   /** Seeded from the object: its name and value stay; added ones can be edited. */
   fixed: boolean;
@@ -29,6 +32,56 @@ const labelName = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 /** Labels that identify one alert rather than a kind of them; a silence on them would outlive nothing useful. */
 const hidden = new Set(['picus_key', 'picus_incident']);
 
+function draftConditions(draft: SilenceDraftPayload): Condition[] {
+  return draft.matchers.map((m, i) => ({
+    key: `draft:${i}:${m.name}`,
+    name: m.name,
+    value: m.value,
+    is_equal: m.is_equal,
+    is_regex: m.is_regex,
+    on: true,
+    fixed: false,
+  }));
+}
+
+interface Timing {
+  duration: Duration;
+  startsAt?: string;
+  /** A fixed RFC3339 instant or a relative duration in milliseconds. */
+  customEnd: string | number;
+}
+
+/** Durations are whole milliseconds. Keep any finer RFC3339 precision on the anchor. */
+function shiftInstant(anchor: string, ms: number): string {
+  const shifted = new Date(Date.parse(anchor) + ms);
+  if (Number.isNaN(shifted.getTime())) return '';
+  const remainder = anchor.match(/\.\d{3}(\d+)/)?.[1] ?? '';
+  return shifted.toISOString().replace('Z', `${remainder}Z`);
+}
+
+function draftTiming(draft?: SilenceDraftPayload | null): Timing {
+  if (!draft) {
+    const end = new Date(Date.now() + 2 * 3600_000);
+    end.setSeconds(0, 0);
+    return { duration: '2h', customEnd: end.toISOString() };
+  }
+  const { starts_at, ends_at, duration } = draft;
+  const span = Math.round((durationSeconds(duration ?? '') ?? 0) * 1000);
+  // Mirror silences.ParseWindow. An anchored duration never moves with the review time.
+  if (starts_at || ends_at) {
+    const startsAt = starts_at ?? (ends_at && span ? shiftInstant(ends_at, -span) : undefined);
+    return { duration: 'custom', startsAt, customEnd: ends_at ?? (span || '') };
+  }
+  const preset = durations.find(value => value === duration);
+  return { duration: preset ?? 'custom', customEnd: span || '' };
+}
+
+function resolveEnd({ duration, startsAt, customEnd }: Timing, now: number): string {
+  const end = duration === 'custom' ? customEnd : hours[duration] * 3600_000;
+  if (typeof end === 'string') return end;
+  return startsAt == null ? new Date(now + end).toISOString() : shiftInstant(startsAt, end);
+}
+
 function seedConditions(seed: SilenceSeed | undefined): Condition[] {
   if (!seed) return [];
   return Object.entries(seed.labels)
@@ -39,8 +92,8 @@ function seedConditions(seed: SilenceSeed | undefined): Condition[] {
 
 /** A value for an `<input type="datetime-local">`, in the browser's zone. */
 function localInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (Number.isNaN(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, -1).replace(/(:00)?\.000$/, '');
 }
 
 /** The preview waits for typing to settle. */
@@ -57,47 +110,49 @@ function useSettled<T>(value: T, ms = 350): T {
  * Silences alerts in Alertmanager: conditions picked from the object's labels (never a matcher typed
  * by hand), how long, and why; the current alerts it would hit are shown as the conditions change.
  */
-export function SilenceDialog({ open, onOpenChange, seed, subject }: {
+export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   seed?: SilenceSeed;
+  /** Structured candidate handed over from AI Policy Simulation Drawer for human review. */
+  draft?: SilenceDraftPayload | null;
   /** What it was opened on, for the title ("web-01"). */
   subject?: string;
 }) {
   const { t } = useTranslation('silences');
-  const [conditions, setConditions] = useState<Condition[]>(() => seedConditions(seed));
-  const [duration, setDuration] = useState<Duration>('2h');
-  const [customEnd, setCustomEnd] = useState(() => localInput(new Date(Date.now() + 2 * 3600_000)));
-  const [comment, setComment] = useState('');
+  const [conditions, setConditions] = useState<Condition[]>(() => (draft ? draftConditions(draft) : seedConditions(seed)));
+  const [timing, setTiming] = useState(() => draftTiming(draft));
+  const [comment, setComment] = useState(() => draft?.comment ?? '');
   const [tried, setTried] = useState(false);
   const [confirmation, setConfirmation] = useState<PreviewConfirmation | null>(null);
   const create = useCreateSilence();
   const labels = useSilenceLabels(open);
   const listId = useId();
 
-  // Opening again starts from the object afresh.
+  // Opening again starts from the object or AI draft afresh.
   useEffect(() => {
     if (!open) return;
-    setConditions(seedConditions(seed));
-    setDuration('2h');
-    setCustomEnd(localInput(new Date(Date.now() + 2 * 3600_000)));
-    setComment('');
+    setConditions(draft ? draftConditions(draft) : seedConditions(seed));
+    setTiming(draftTiming(draft));
+    setComment(draft?.comment ?? '');
     setTried(false);
     setConfirmation(null);
     create.reset();
-  }, [open]);
+  }, [open, draft]);
 
   const matchers = useMemo<Matcher[]>(() => conditions
     .filter(c => (c.on || !c.fixed) && labelName.test(c.name) && c.value.trim() !== '')
-    .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: false })), [conditions]);
+    .map(c => ({ name: c.name, value: c.value, is_equal: c.is_equal, is_regex: Boolean(c.is_regex) })), [conditions]);
   const settled = useSettled(matchers);
   const result = useSilencePreview(settled, open && settled === matchers);
   const preview = silencePreviewState(matchers, settled, result, confirmation);
   const noPositive = matchers.length > 0 && !matchers.some(m => m.is_equal);
   const badRow = conditions.some(c => !c.fixed && (!labelName.test(c.name) || c.value.trim() === ''));
 
-  const endsAt = duration === 'custom' ? new Date(customEnd) : new Date(Date.now() + hours[duration] * 3600_000);
-  const endInvalid = Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= Date.now();
+  const { duration, startsAt } = timing;
+  const now = Date.now();
+  const endsAt = new Date(resolveEnd(timing, now));
+  const endInvalid = !(endsAt.getTime() > (startsAt == null ? now : Math.max(now, Date.parse(startsAt))));
   const commentMissing = comment.trim() === '';
   const blocked = matchers.length === 0 || noPositive || badRow || endInvalid || commentMissing;
 
@@ -116,7 +171,10 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
   const submit = () => {
     setTried(true);
     if (blocked || !preview.canSubmit || create.isPending) return;
-    create.mutate({ matchers, ends_at: endsAt.toISOString(), comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
+    const submittedAt = Date.now();
+    const ends_at = resolveEnd(timing, submittedAt);
+    if (Date.parse(ends_at) <= submittedAt) return;
+    create.mutate({ matchers, ...(startsAt && { starts_at: startsAt }), ends_at, comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
   };
 
   const conditionError = matchers.length === 0 ? t('dialog.error.noCondition') : noPositive ? t('dialog.error.allNegative') : badRow ? t('dialog.error.badRow') : null;
@@ -153,6 +211,9 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
                   options={[{ value: 'eq', label: t('dialog.is') }, { value: 'ne', label: t('dialog.isNot') }]}
                   className="shrink-0 [&>button]:px-2 [&>button]:text-xs"
                 />
+                {c.is_regex && (
+                  <span className="rounded bg-panel-2 px-1.5 py-0.5 font-mono text-[10.5px] text-dim">regex</span>
+                )}
                 {c.fixed ? (
                   <Tooltip content={c.value}>
                     <span className="min-w-[100px] flex-1 truncate font-mono text-[12.5px]">{c.value}</span>
@@ -203,15 +264,24 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
         )}
 
         <div className="flex flex-col gap-1.5">
+          {startsAt && (
+            <time dateTime={startsAt} className="text-[13px] font-medium tabular-nums">
+              {t('list.startsIn', { at: formatDateTime(startsAt, undefined) })}
+            </time>
+          )}
           <span className="text-[13px] font-medium" id={`${listId}-dur`}>{t('dialog.duration')}</span>
-          <ToggleChips single aria-labelledby={`${listId}-dur`} value={[duration]} onChange={([value]) => setDuration(value)}
+          <ToggleChips single aria-labelledby={`${listId}-dur`} value={[duration]} onChange={([value]) => setTiming({ ...timing, duration: value })}
             options={durations.map(value => ({ value, label: t(`dialog.durations.${value}`) }))} />
           {duration === 'custom' && (
-            <Input type="datetime-local" value={customEnd} onChange={event => setCustomEnd(event.target.value)} aria-label={t('dialog.endsAt')}
-              aria-invalid={endInvalid ? true : undefined} className="ui-reveal w-[220px]" />
+            <Input type="datetime-local" step="any" value={localInput(endsAt)} aria-label={t('dialog.endsAt')}
+              onChange={event => {
+                const value = event.target.value;
+                setTiming({ ...timing, customEnd: value ? new Date(value).toISOString() : '' });
+              }}
+              aria-invalid={endInvalid ? true : undefined} className="ui-reveal w-full max-w-[300px]" />
           )}
           <p className={cx('text-xs', endInvalid ? 'text-bad' : 'text-dim')}>
-            {endInvalid ? t('dialog.error.end') : t('dialog.until', { time: formatDateTime(endsAt, undefined, { dateStyle: 'medium', timeStyle: 'short' }) })}
+            {endInvalid ? t(startsAt ? 'errors.time_invalid' : 'dialog.error.end') : t('dialog.until', { time: formatDateTime(endsAt, undefined, { dateStyle: 'medium', timeStyle: startsAt ? 'medium' : 'short' }) })}
           </p>
         </div>
 
@@ -222,7 +292,7 @@ export function SilenceDialog({ open, onOpenChange, seed, subject }: {
         {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
-          <Button variant="primary" disabled={create.isPending || !preview.canSubmit || (tried && blocked)} onClick={submit}>
+          <Button variant="primary" disabled={create.isPending || !preview.canSubmit || endInvalid || (tried && blocked)} onClick={submit}>
             {create.isPending && <Spinner />}{t('dialog.create')}
           </Button>
         </DialogFooter>
@@ -238,7 +308,7 @@ function Preview({ state, onConfirm }: { state: ReturnType<typeof silencePreview
   const { t } = useTranslation('silences');
   const data = state.status === 'success' ? state.data : undefined;
   return (
-    <section aria-live="polite" className="flex flex-col overflow-hidden rounded-lg border border-line bg-bg/40">
+    <section aria-live="polite" className="shrink-0 overflow-hidden rounded-lg border border-line bg-bg/40 [overflow-wrap:anywhere]">
       <header className="flex items-center gap-2 border-b border-panel-2 px-3 py-2 text-[13px]">
         {state.status === 'loading' && <Spinner />}
         {state.status === 'error' ? <span className="text-bad">{t('dialog.preview.unknown')}</span>

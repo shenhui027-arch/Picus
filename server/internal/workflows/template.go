@@ -24,7 +24,7 @@ func templateOwner(id *int64) int64 {
 }
 
 func catalogTemplate(cat Catalog, key string) (pages.PageTemplate, bool) {
-	if pages.IsPersonalTemplate(key) {
+	if pages.IsSavedTemplate(key) {
 		t, ok := cat.PersonalTemplates[key]
 		return t, ok
 	}
@@ -95,7 +95,7 @@ func (m *Module) loadPersonalTemplates(ctx context.Context, db querier, cat *Cat
 				key = cfg.Page.TemplateKey
 			}
 		}
-		if !pages.IsPersonalTemplate(key) {
+		if !pages.IsSavedTemplate(key) {
 			continue
 		}
 		t, ok, err := pages.LoadTemplate(ctx, db, ownerID, key)

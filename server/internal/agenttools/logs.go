@@ -17,13 +17,15 @@ import (
 	"picus/internal/auth"
 	"picus/internal/logpattern"
 	"picus/internal/redact"
+	"picus/internal/telemetry"
 )
 
 const (
 	defaultLogLimit = 50
 	maxLogLineRunes = 500
-	noLogsNote      = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
-	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志还没有进入 Loki。"
+	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志尚未采集。"
+	noLogsNote      = "这段时间内该查询没有匹配的日志。" + noLogsCaveat
+	partialLogsNote = "日志没有读全，已返回的内容只代表读到的部分，无法排除遗漏。"
 	// A few lines can be shorter than a verdict, and an info line about a config reload or flag
 	// change can be the answer, so give the model the lines themselves.
 	fewLogLines = 5
@@ -42,8 +44,18 @@ const logqlSchema = `{
   "required": ["query"]
 }`
 
+// Only a partial scan with no signal is inconclusive. An error we did see
+// remains evidence even if part of the search is missing.
+func partialLogSummary(summary string, signal bool) string {
+	if signal {
+		return summary + "（" + summaryPartial + "）"
+	}
+	return summaryPartial + "，" + summary
+}
+
 // logqlOut is the result of query_logql as the tool writes it.
 type logqlOut struct {
+	telemetry.LogEvidence
 	Source        string            `json:"source"`
 	Query         string            `json:"query"`
 	Window        windowOut         `json:"window"`
@@ -153,10 +165,10 @@ func digestLogQL(v *logqlOut) (any, string) {
 
 func (t *toolset) queryLogQL() agent.Tool {
 	out := tool("query_logql", "日志", []string{"日志检索", "logging", "Loki", "LogQL"},
-		brief("要按关键字、trace_id 或具体条件精确查日志原文时用：执行 LogQL，返回最新的匹配行。"),
-		"按关键字、trace_id 等条件精查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
+		brief("要按关键字、trace_id 或具体条件查日志原文时用：执行 LogQL，返回最新的匹配行。"),
+		"按关键字、trace_id 等条件查日志原文。看故障前后模板变化用 log_overview，再用 log_samples 取模板原文。行数分布用 log_stats。"+
 			"匹配行按时间从新到旧，含时间、级别、服务、trace_id（如有）和正文。超过 500 字符的正文会截断，lines_clipped 记截断行数。共用标签在 common_labels。"+
-			"按级别用管道 | detected_level=\"error\"（结构化元数据），|= \"error\" 只匹配正文。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
+			"按级别用管道 | detected_level=\"error\"（结构化元数据），|= \"error\" 只匹配正文。行过滤取决于数据源支持，不支持时会报错。has_more=true 表示还有匹配行，缩短时间窗或加过滤条件。",
 		logqlSchema, t.runLogQL)
 	out.Digest = digestOf(t.verdicts, digestLogQL)
 	return out
@@ -195,6 +207,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit + 1)}}
 	win.values(q)
 	var resp struct {
+		telemetry.LogEvidence
 		Source string `json:"source"`
 		Items  []struct {
 			Time    float64           `json:"time"`
@@ -217,16 +230,24 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		LevelCountsOf: "返回的这些行",
 		Lines:         []logqlLine{},
 	}
+	out.Include(resp.LogEvidence)
+	source := cmp.Or(singleLine(resp.Source), resp.SourceKind, "Loki")
+	if out.Partial() {
+		out.Note = partialLogsNote
+	}
 	if len(resp.Items) > limit {
 		resp.Items = resp.Items[:limit]
 	}
 	out.Returned = len(resp.Items)
 	if len(resp.Items) == 0 {
+		if out.Partial() {
+			return win.withSpan(result(out, summaryPartial))
+		}
 		out.Note = noLogsNote
 		if t.verdicts.Off {
 			return win.withSpan(result(out, summaryNoLogs))
 		}
-		return win.withSpan(concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"),
+		return win.withSpan(concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), source,
 			"没有匹配的日志", noLogsCaveat)))
 	}
 	out.CommonLabels = map[string]string{}
@@ -297,12 +318,16 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	// answer in the lines; only a plain look at a stream is judged, and only when the lines returned
 	// are all there were: a sample of the newest lines says nothing of the older ones. A few lines
 	// are given as they are (fewLogLines).
-	if !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines {
+	judge := !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines
+	if out.Partial() || judge {
 		var suspect int64
 		for _, item := range resp.Items {
 			if suspectLine(item.Level, item.Line) {
 				suspect++
 			}
+		}
+		if out.Partial() {
+			return finish(result(out, partialLogSummary("已读 "+summary, suspect > 0)))
 		}
 		if suspect <= t.verdicts.LogWarnLines {
 			found := fmt.Sprintf("匹配的全部 %d 行里没有 warn 及以上级别、也没有读起来像报错的日志", len(resp.Items))
@@ -310,7 +335,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
 			out.Verdict = "no_anomaly"
-			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found)))
+			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), source, found)))
 		}
 	}
 	return finish(result(out, summary))

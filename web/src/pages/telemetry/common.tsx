@@ -25,10 +25,13 @@ const unconfiguredCodes = new Set([
   'telemetry.loki_not_configured',
   'telemetry.tempo_not_configured',
   'telemetry.prometheus_url_invalid',
+  'telemetry.elasticsearch_not_configured',
+  'telemetry.opensearch_not_configured',
+  'telemetry.log_source_not_configured',
 ]);
 
 /** Failure state for a telemetry query: adds a direct settings link for admins when a data source is unconfigured. */
-export function SourceErrorState({ error, code, title, onRetry }: { error?: unknown; code?: string; title?: string; onRetry: () => void }) {
+export function SourceErrorState({ error, code, title, onRetry, preferSettings }: { error?: unknown; code?: string; title?: string; onRetry: () => void; preferSettings?: boolean }) {
   const { t } = useTranslation('telemetry');
   const isAdmin = useIsAdmin();
   const errorCode = code ?? (error instanceof ApiError ? error.code : undefined);
@@ -44,7 +47,7 @@ export function SourceErrorState({ error, code, title, onRetry }: { error?: unkn
               {t('common.configureSource')}
             </Link>
           )}
-          <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+          {!(preferSettings && needsConfig && isAdmin) && <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>}
         </span>
       }
     >
@@ -303,7 +306,7 @@ export { useTimezone as useSiteTimezone } from '../../lib/session';
 
 export const isErrorLevel = (level: string) => {
   const l = level.toLowerCase();
-  return l === 'error' || l === 'fatal' || l === 'critical';
+  return l === 'error' || l === 'err' || l === 'fatal' || l === 'critical';
 };
 export const isWarnLevel = (level: string) => {
   const l = level.toLowerCase();
@@ -398,11 +401,25 @@ export interface TraceMetricNames {
   duration_unit?: 'ms' | 's';
 }
 
+export type LogSourceKind = 'loki' | 'elasticsearch' | 'opensearch';
+
+export interface TelemetryLogSource {
+  kind: LogSourceKind;
+  name: string;
+  label?: string;
+  engine: string;
+  environment?: string;
+  indices?: string[];
+  fields?: Record<string, string>;
+}
+
 export interface TelemetryConfig {
   trace_metrics?: TraceMetricNames | null;
   grafana_url: string;
   profiling?: '' | 'pyroscope' | 'parca';
   loki_service_label?: string;
+  log_sources?: TelemetryLogSource[];
+  default_log_source?: LogSourceKind | '';
   /** null for a source the configured Grafana cannot show. */
   explore: Record<GrafanaSource, ExploreRef | null>;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { exploreTabParams } from './ExploreTabs';
+import { exploreTabParams, logSourceParams } from './ExploreTabs';
 import { exploreLogQuery } from './links';
+import { resolveLogExplore, structuredExploreParams, traceLogsHref } from './logExplore';
 
 it('builds and carries the detected Loki service label', () => {
   const query = exploreLogQuery(new URLSearchParams({ service: 'checkout', host: 'node-a' }), 'app');
@@ -12,6 +13,29 @@ it('builds and carries the detected Loki service label', () => {
 
 describe('Explore log scope', () => {
   const scoped = '{service_name="checkout"} | host_name="node-a"';
+
+  it('switches log sources with exact scope and time, without reusing raw queries, stale records or index names', () => {
+    const loki = new URLSearchParams({
+      tab: 'logs', source: 'loki', from: '100', to: '400', service: 'old', environment: 'dev',
+      q: '{app="api",deployment_environment="prod",host_name="node-a"} |= "timeout"',
+    });
+    const es = logSourceParams(loki, 'loki', 'elasticsearch', 'app');
+    expect(Object.fromEntries(es)).toEqual({
+      tab: 'logs', source: 'elasticsearch', from: '100', to: '400', service: 'api', environment: 'prod', host: 'node-a',
+    });
+    es.set('indices', 'logs-prod-*');
+    es.set('record_doc_id', 'doc1');
+    es.set('q', 'timeout');
+    const os = logSourceParams(es, 'elasticsearch', 'opensearch', 'app');
+    expect(os.get('q')).toBe('timeout');
+    expect(os.has('record_doc_id') || os.has('indices')).toBe(false);
+    expect(exploreTabParams(os, 'logs', 'traces', 'app').get('service')).toBe('api');
+    const back = logSourceParams(os, 'opensearch', 'loki', 'app');
+    expect(exploreLogQuery(back, 'app')).toBe('{app="api",deployment_environment_name="prod"} | host_name="node-a"');
+    back.delete('service');
+    expect(exploreLogQuery(back, 'app')).toContain('deployment_environment_name="prod"');
+    expect(logSourceParams(back, 'loki', 'elasticsearch', 'app', 'qa').get('environment')).toBe('qa');
+  });
 
   it('keeps both applied facets and the absolute window through Metrics', () => {
     const start = new URLSearchParams({ tab: 'logs', host: 'stale-node', q: scoped, from: '1700000000', to: '1700000900' });
@@ -44,4 +68,36 @@ describe('Explore log scope', () => {
     const explicit = '{service_name="other"} |= "error"';
     expect(exploreLogQuery(new URLSearchParams({ service: 'checkout', host: 'node-a', q: explicit }))).toBe(explicit);
   });
+});
+
+it('preserves legacy q links and keeps structured phrases, logical labels and record identity scoped to their source', () => {
+  const config = { default_log_source: 'opensearch' as const, loki_service_label: 'job' };
+  const params = new URLSearchParams({ q: 'timeout & retry', from: '100', to: '400' });
+  expect(resolveLogExplore(params, config)).toMatchObject({ kind: 'loki', filter: null, serviceLabel: 'job' });
+  expect(exploreLogQuery(params, 'job')).toBe('timeout & retry');
+  for (const source of ['elasticsearch', 'opensearch'] as const) {
+    const filter = {
+      source, keyword: '{literal} & retry', service: 'shop', indices: ['api-*', 'billing-*'],
+      trace_id: '0123456789abcdef', level: 'warn', order: 'asc' as const,
+    };
+    const next = structuredExploreParams(params, filter, 'prod');
+    const resolved = resolveLogExplore(next, config);
+    expect(resolved).toMatchObject({ kind: source, serviceLabel: 'service_name', levelLabel: 'detected_level',
+      filter: { ...filter, environment: 'prod' } });
+    expect([next.get('from'), next.get('to')]).toEqual(['100', '400']);
+    next.set('record_source', 'loki');
+    next.set('record_index', 'logs-1');
+    next.set('record_doc_id', 'opaque');
+    expect(resolveLogExplore(next, config).record).toBeNull();
+  }
+});
+
+it('keeps the actual source, environment and absolute span window when navigating from a trace', () => {
+  const trace = { trace_id: '0123456789abcdef', environment: 'fallback' };
+  for (const source of ['loki', 'elasticsearch', 'opensearch']) {
+    const link = traceLogsHref(trace, { start: 100, end: 400 }, 'a & b', { source_kind: source, environment: 'prod' });
+    expect(Object.fromEntries(new URL(link, 'http://localhost').searchParams)).toEqual({
+      tab: 'logs', source, service: 'a & b', trace_id: trace.trace_id, environment: 'prod', from: '100', to: '400',
+    });
+  }
 });

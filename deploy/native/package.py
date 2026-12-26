@@ -12,10 +12,14 @@ import tempfile
 
 
 def digest(file):
-    sha = hashlib.sha256()
     with file.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            sha.update(chunk)
+        return stream_digest(f)
+
+
+def stream_digest(stream):
+    sha = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        sha.update(chunk)
     return sha.hexdigest()
 
 

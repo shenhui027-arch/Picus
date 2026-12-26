@@ -17,6 +17,7 @@ import type {
   TimelineBlockData,
   TopologyBlockData,
   ValueRankingItem,
+  VisualCanvasBlockData,
 } from '../types';
 import { reportSvgTheme } from '../../../ui/chart/reportChartTheme';
 
@@ -60,6 +61,7 @@ const VISUAL_PRIORITY: ReadonlyArray<string> = [
   'ranking',
   'stats',
   'timeline',
+  'visual_canvas',
   'table',
   'checklist',
   'kv',
@@ -135,6 +137,14 @@ function coverWeight(block: AnyBlock): 0 | 1 | 2 {
     }
     case 'timeline':
       return ((data as TimelineBlockData).events?.length ?? 0) > 0 ? 2 : 0;
+    case 'visual_canvas': {
+      const vc = data as VisualCanvasBlockData;
+      return (vc.summary_notes?.length ?? 0) > 0 ||
+        (vc.rows?.length ?? 0) > 0 ||
+        Boolean(vc.subtitle?.trim() || vc.caption?.trim() || vc.title?.trim())
+        ? 2
+        : 0;
+    }
     case 'table': {
       const tb = data as TableBlockData;
       return (tb.columns?.length ?? 0) > 0 && (tb.rows?.length ?? 0) > 0 ? 2 : 0;

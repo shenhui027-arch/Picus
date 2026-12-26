@@ -7,10 +7,10 @@ import { useTimezone } from '../../lib/session';
 import { Badge, StaleStrip, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
 import { useIntervalLabel } from '../inspections/parts';
-import { usePageTemplates, usePersonalTemplates } from '../reports/api';
+import { useCustomTemplates, usePageTemplates, usePersonalTemplates } from '../reports/api';
 import { usePageLabels } from '../reports/labels';
-import { resolvePersonalTemplate } from '../reports/templatePreview';
-import type { PageTemplate, PersonalTemplate } from '../reports/types';
+import { customTemplateToPageTemplate, resolvePersonalTemplate } from '../reports/templatePreview';
+import type { CustomTemplate, PageTemplate, PersonalTemplate, TemplateScope } from '../reports/types';
 import type { Catalog, Issue, RunStatus, SkillGap, Step, StepStatus, StepType, Trigger, TriggerType } from './api';
 import { plainRefs, unary } from './model';
 
@@ -72,23 +72,28 @@ export interface ResolvedTemplateEntry {
   template: PageTemplate;
   sampleKey: string;
   isPersonal: boolean;
+  isCustom?: boolean;
+  scope?: TemplateScope;
   title: string;
   summary: string;
 }
 
-/** Shared catalog of preset + personal report templates for workflow configuration and validation. */
+/** Shared catalog of preset + custom + legacy personal report templates for workflow configuration and validation. */
 export function useWorkflowReportTemplates() {
   const { t: tReports } = useTranslation('reports');
   const presetsQuery = usePageTemplates();
+  const customQuery = useCustomTemplates();
   const personalsQuery = usePersonalTemplates();
   const presets = presetsQuery.data?.items ?? [];
+  const rawCustoms = customQuery.data?.items ?? [];
   const rawPersonals = personalsQuery.data?.items ?? [];
-  const isPending = presetsQuery.isPending || personalsQuery.isPending;
-  const isError = presetsQuery.isError || personalsQuery.isError;
+  const isPending = presetsQuery.isPending || customQuery.isPending || personalsQuery.isPending;
+  const isError = presetsQuery.isError || customQuery.isError || personalsQuery.isError;
 
   return useMemo(() => {
     const byKey = new Map<string, ResolvedTemplateEntry>();
     const templatesMap = new Map<string, PageTemplate>();
+    const customs: { custom: CustomTemplate; resolved: PageTemplate; baseTitle: string }[] = [];
     const personals: { personal: PersonalTemplate; resolved: PageTemplate; baseTitle: string }[] = [];
 
     for (const tpl of presets) {
@@ -98,7 +103,31 @@ export function useWorkflowReportTemplates() {
       templatesMap.set(tpl.key, tpl);
     }
 
+    const customIds = new Set<string>();
+    for (const custom of rawCustoms) {
+      customIds.add(String(custom.id));
+      const resolved = customTemplateToPageTemplate(custom, presets);
+      if (!resolved) continue;
+      const baseKey = custom.base_template_key || custom.template_key;
+      const baseTitle = baseKey ? (byKey.get(baseKey)?.title ?? baseKey) : '';
+      const sampleKey = baseKey || custom.key;
+      const summary = custom.description?.trim() || baseTitle || custom.name;
+      customs.push({ custom, resolved, baseTitle });
+      byKey.set(custom.key, {
+        template: resolved,
+        sampleKey,
+        isPersonal: custom.scope === 'personal',
+        isCustom: true,
+        scope: custom.scope,
+        title: custom.name,
+        summary,
+      });
+      templatesMap.set(custom.key, resolved);
+    }
+
     for (const personal of rawPersonals) {
+      const match = /^(?:personal:|personal-)(\d+)$/.exec(personal.key);
+      if (match && customIds.has(match[1])) continue;
       const resolved = resolvePersonalTemplate(personal, presets);
       if (!resolved) continue;
       const baseTitle = byKey.get(personal.template_key)?.title ?? personal.template_key;
@@ -115,13 +144,14 @@ export function useWorkflowReportTemplates() {
 
     return {
       presets,
+      customs,
       personals,
       byKey,
       templatesMap: isPending || isError ? undefined : templatesMap,
       isPending,
       isError,
     };
-  }, [presets, rawPersonals, isPending, isError, tReports]);
+  }, [presets, rawCustoms, rawPersonals, isPending, isError, tReports]);
 }
 
 const stepTones: Record<StepStatus, Tone> = { pending: 'neutral', running: 'info', succeeded: 'ok', failed: 'bad', skipped: 'neutral', waiting_approval: 'warn', unknown: 'warn' };
@@ -195,7 +225,14 @@ export function useTriggerSummary(): (trigger: Trigger) => string {
       const inputs = trigger.inputs ?? [];
       return inputs.length ? t('trigger.summary.manualInputs', { names: inputs.join(', ') }) : t('trigger.summary.manual');
     }
-    if (trigger.type === 'schedule') return t('trigger.summary.schedule', { interval: interval(trigger.interval_minutes ?? 60) });
+    if (trigger.type === 'schedule') {
+      if (trigger.cron?.trim()) {
+        return trigger.timezone?.trim()
+          ? t('trigger.summary.cronTz', { cron: trigger.cron.trim(), timezone: trigger.timezone.trim() })
+          : t('trigger.summary.cron', { cron: trigger.cron.trim() });
+      }
+      return t('trigger.summary.schedule', { interval: interval(trigger.interval_minutes ?? 60) });
+    }
     const parts = [(trigger.events ?? []).map(event => t(`trigger.event.${event}`)).join(t('list.separator')) || t('trigger.summary.noEvents')];
     if (trigger.severities?.length) parts.push(trigger.severities.join('/'));
     if (trigger.services?.length) parts.push(trigger.services.join(', '));
@@ -253,17 +290,27 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
   };
 }
 
+/** Formats a duration in milliseconds: "320 ms", "4.2 s", "3 min 05 s". */
+export function useFormatDurationMs(): (ms: number | null | undefined) => string {
+  const { t } = useTranslation('workflows');
+  return ms => {
+    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+    const clamped = Math.max(0, Math.round(ms));
+    if (clamped < 1000) return t('unit.ms', { value: formatNumber(clamped) });
+    if (clamped < 60_000) return t('unit.s', { value: formatNumber(clamped / 1000, { maximumFractionDigits: 1 }) });
+    const minutes = Math.floor(clamped / 60_000);
+    if (minutes < 60) return t('unit.ms2', { minutes, seconds: String(Math.floor((clamped % 60_000) / 1000)).padStart(2, '0') });
+    return t('unit.hm', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
+  };
+}
+
 /** How long a run or a step took: "320 ms", "4.2 s", "3 min 05 s". */
 export function useElapsed(): (from: string | null, to: string | null) => string {
-  const { t } = useTranslation('workflows');
+  const formatMs = useFormatDurationMs();
   return (from, to) => {
     if (!from) return '—';
     const ms = Math.max(0, new Date(to ?? Date.now()).getTime() - new Date(from).getTime());
-    if (ms < 1000) return t('unit.ms', { value: formatNumber(ms) });
-    if (ms < 60_000) return t('unit.s', { value: formatNumber(ms / 1000, { maximumFractionDigits: 1 }) });
-    const minutes = Math.floor(ms / 60_000);
-    if (minutes < 60) return t('unit.ms2', { minutes, seconds: String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0') });
-    return t('unit.hm', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') });
+    return formatMs(ms);
   };
 }
 

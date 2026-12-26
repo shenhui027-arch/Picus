@@ -41,7 +41,9 @@ export function projectPanels(steps: Pick<Step, 'id' | 'seq' | 'arguments'>[], c
     if (seen.has(step.id)) continue;
     seen.add(step.id);
     const input = uiArgs(step.arguments);
-    const prepared = input && prepareSurface(input, catalog);
+    // A saved WhatIf may predate strict formula and step validation. Replay
+    // keeps its other metrics readable and marks the unavailable one in place.
+    const prepared = input && prepareSurface(input, catalog, true);
     const args = prepared?.args ?? input ?? { components: [] };
     const evidence = new Map<string, Snapshot>();
     if (prepared) {

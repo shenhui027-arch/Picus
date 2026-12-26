@@ -65,7 +65,14 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 		}
 		runID, _ := agent.RunID(ctx)
 		p := pageRefs{db: tx, user: user, conversation: t.conversation.ID, before: t.assistant.ID, tools: readers, current: citableSteps(steps)}
-		out, issues, err := m.publishPage(ctx, tx, p, d, language, key, &runID, nil)
+		template, ok, err := pages.LoadTemplate(ctx, tx, user.ID, d.TemplateKey)
+		if err != nil {
+			return pages.Receipt{}, nil, err
+		}
+		if !ok || !template.AssistantEligible {
+			return pages.Receipt{}, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
+		}
+		out, issues, err := m.publishPage(ctx, tx, p, d, template, language, key, &runID, nil, nil)
 		if err != nil || len(issues) > 0 {
 			return out, issues, err
 		}
@@ -92,15 +99,8 @@ func (m *Module) pageTool(t turn, tools []agent.Tool, language, templateKey stri
 	})
 }
 
-func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, language, key string, runID *int64, excerpts []Message) (pages.Receipt, []pages.Issue, error) {
+func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages.Draft, template pages.PageTemplate, language, key string, runID *int64, excerpts []Message, whatIfOverrides map[whatIfTarget]map[string]float64) (pages.Receipt, []pages.Issue, error) {
 	var out pages.Receipt
-	template, ok, err := pages.LoadTemplate(ctx, tx, p.user.ID, d.TemplateKey)
-	if err != nil {
-		return out, nil, err
-	}
-	if !ok || !template.AssistantEligible {
-		return out, []pages.Issue{{At: "template_key", Code: "template_not_found", Hint: "请选择可访问的报告模板"}}, nil
-	}
 	var issues []pages.Issue
 	refs := make([]string, 0, len(d.Refs)+len(d.Bindings))
 	locations := map[string]string{}
@@ -142,6 +142,20 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if len(issues) > 0 {
 		return out, issues, nil
 	}
+	// Only figures read from the selected, authorized turn can fill a Studio
+	// slot. Client-supplied references have already gone through lookup above.
+	var figures pages.Document
+	if len(p.panels) > 0 {
+		if issue := p.appendFiguresWithOptions(&figures, sources, language, whatIfOverrides); issue != nil {
+			return out, []pages.Issue{*issue}, nil
+		}
+		if pages.IsCustomTemplate(template.Key) {
+			if d.Bindings == nil {
+				d.Bindings = make(map[string]pages.TemplateBinding)
+			}
+			bindStudioFigures(template, d.Bindings, figures.Blocks)
+		}
+	}
 	templateKey, doc, bindings, dropped, warnings, issues := pages.ExpandTemplateDraft(template, d, sources, runID == nil)
 	if len(issues) > 0 {
 		return out, issues, nil
@@ -152,28 +166,21 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	if templateKey != template.Key {
 		template, _ = pages.Template(templateKey)
 	}
-	if len(p.panels) > 0 {
-		if issue := p.appendFigures(&doc, sources); issue != nil {
-			return out, []pages.Issue{*issue}, nil
+	for _, figure := range figures.Blocks {
+		if slices.ContainsFunc(doc.Blocks, func(b pages.Block) bool { return b.Ref == figure.Ref }) {
+			continue // already placed by the template
 		}
+		if len(doc.Blocks) >= pages.MaxPageBlocks {
+			return out, []pages.Issue{reportFigureLimit()}, nil
+		}
+		figure.Key = pages.UniqueBlockKey(doc.Blocks, figure.Key)
+		doc.Blocks = append(doc.Blocks, figure)
 	}
-	for _, msg := range excerpts {
-		if len(doc.Blocks) >= 12 {
-			break
-		}
-		body := literalPageText(msg.Content, 200)
-		if body == "" {
-			continue
-		}
-		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
-		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
-			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
-		doc.Blocks = append(doc.Blocks, pages.Block{Key: fmt.Sprintf("excerpt-%d", msg.ID), Type: "text", Body: body, Refs: []string{ref}})
-	}
+	p.appendExcerpts(&doc, sources, excerpts)
 	if len(doc.Blocks) == 0 {
 		return out, []pages.Issue{{At: "refs", Code: "template_data_missing", Hint: "这条回复没有可写入报告的正文或数据，请补充取数后重试"}}, nil
 	}
-	doc, err = pages.Validate(doc, language)
+	doc, err := pages.Validate(doc, language)
 	if err != nil {
 		return publicationError(out, err)
 	}
@@ -193,6 +200,32 @@ func (m *Module) publishPage(ctx context.Context, tx pgx.Tx, p pageRefs, d pages
 	})
 	out.Dropped = dropped
 	return publicationError(out, err)
+}
+
+// Excerpts are optional. They must share the document's text budget with
+// template content and must never displace a user-selected figure.
+func (p pageRefs) appendExcerpts(doc *pages.Document, sources map[string]pages.Source, excerpts []Message) {
+	remaining := pages.MaxPageTextBlocks
+	for _, b := range doc.Blocks {
+		if b.Type == "text" {
+			remaining--
+		}
+	}
+	for _, msg := range excerpts {
+		if remaining <= 0 || len(doc.Blocks) >= pages.MaxPageBlocks {
+			break
+		}
+		body := literalPageText(msg.Content, 200)
+		if body == "" {
+			continue
+		}
+		ref := fmt.Sprintf("conversation_message:%d", msg.ID)
+		sources[ref] = pages.Source{Ref: ref, Kind: "conversation_message", MinRole: p.user.Role,
+			SourceType: "conversation", SourceID: p.conversation, OwnerID: &p.user.ID}
+		remaining--
+		key := pages.UniqueBlockKey(doc.Blocks, fmt.Sprintf("excerpt-%d", msg.ID))
+		doc.Blocks = append(doc.Blocks, pages.Block{Key: key, Type: "text", Body: body, Refs: []string{ref}})
+	}
 }
 
 func pagePublicationKey(turn, template string, bindings map[string]pages.TemplateBinding, refs []string) string {
@@ -234,10 +267,12 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	var req struct {
-		MessageID   int64                            `json:"message_id"`
-		TemplateKey string                           `json:"template_key"`
-		Language    string                           `json:"language"`
-		Bindings    map[string]pages.TemplateBinding `json:"bindings"`
+		MessageID       int64                            `json:"message_id"`
+		TemplateKey     string                           `json:"template_key"`
+		Language        string                           `json:"language"`
+		Bindings        map[string]pages.TemplateBinding `json:"bindings"`
+		WhatIfMode      string                           `json:"what_if_mode,omitempty"`
+		WhatIfOverrides []WhatIfOverride                 `json:"what_if_overrides,omitempty"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
@@ -245,7 +280,7 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	if req.Language == "" {
 		req.Language = m.language
 	}
-	if req.MessageID < 0 || len(req.Bindings) > 24 || !agent.KnownLanguage(req.Language) {
+	if req.MessageID < 0 || len(req.Bindings) > 24 || len(req.WhatIfOverrides) > 12 || !agent.KnownLanguage(req.Language) {
 		writePageIssues(w, http.StatusBadRequest, []pages.Issue{{At: "$", Code: "schema_invalid", Hint: "请检查语言、消息 ID 和模板绑定"}})
 		return
 	}
@@ -295,39 +330,57 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 	p := pageRefs{db: tx, user: user, conversation: id, onlyMessage: req.MessageID, tools: pageReadTools(tools)}
 	title := clipReportTitle(literalPageText(c.Title, maxTitleLength))
 	d := pages.Draft{TemplateKey: req.TemplateKey, Title: title, Bindings: req.Bindings}
-	// Only automatic conversion consumes the final answer. Explicit bindings and
-	// personal templates remain authoritative and never acquire extra blocks.
-	if req.Bindings == nil && !pages.IsPersonalTemplate(req.TemplateKey) {
+	isPersonalTemplate := pages.IsPersonalTemplate(req.TemplateKey)
+	isCustomTemplate := pages.IsCustomTemplate(req.TemplateKey)
+	isSavedTemplate := isPersonalTemplate || isCustomTemplate
+	// Legacy locked personal:<id> templates and explicit bindings remain authoritative
+	// and never acquire extra UI panels. Studio custom:<id> templates still read UI panels
+	// so #836 what_if_overrides and native VisualCanvas/CompareCard/WhatIf figures freeze cleanly.
+	if req.Bindings == nil && !isPersonalTemplate {
 		p.panels, err = readUIPanels(ctx, tx, id, newest)
 		if m.failed(w, r, err) {
 			return
 		}
+	}
+	validatedOverrides, overrideIssue := validateWhatIfOverrides(p.panels, req.WhatIfMode, req.WhatIfOverrides)
+	if overrideIssue != nil {
+		writeWhatIfOverrideIssue(w, *overrideIssue)
+		return
 	}
 	if req.Bindings == nil && !(template.Key == pages.GeneralAnalysisKey && hasFrozenFigures(p.panels)) {
 		refs, err := p.history(ctx, req.MessageID)
 		if m.failed(w, r, err) {
 			return
 		}
-		if !pages.IsPersonalTemplate(req.TemplateKey) || template.ObservationLayout {
+		if !isSavedTemplate || template.ObservationLayout || len(template.Slots) == 0 {
 			for _, ref := range refs {
 				d.Refs = append(d.Refs, ref.Ref)
 			}
 		} else {
-			req.Bindings = inferPageBindings(template, refs, pages.IsPersonalTemplate(req.TemplateKey))
+			req.Bindings = inferPageBindings(template, refs, isSavedTemplate)
 			d.Bindings = req.Bindings
 		}
 	}
 	excerpts := slices.DeleteFunc(replies, func(msg Message) bool { return strings.TrimSpace(msg.Content) == "" })
 	slices.Reverse(excerpts)
-	if pages.IsPersonalTemplate(req.TemplateKey) {
+	if isPersonalTemplate || (isCustomTemplate && len(template.Slots) > 0) {
 		excerpts = nil
 	}
-	wire, err := json.Marshal(req)
+	// Studio edits keep the base preset version. Use the same resolved layout for
+	// binding, deduplication and publication, while retaining legacy preset keys.
+	var identity any = req
+	if pages.IsCustomTemplate(template.Key) {
+		identity = struct {
+			Request  any
+			Template pages.PageTemplate
+		}{req, template}
+	}
+	wire, err := json.Marshal(identity)
 	if m.failed(w, r, err) {
 		return
 	}
 	key := fmt.Sprintf("convert_page:%d:%d:%x", newest, template.Version, sha256.Sum256(wire))
-	out, issues, err := m.publishPage(ctx, tx, p, d, req.Language, key, nil, excerpts)
+	out, issues, err := m.publishPage(ctx, tx, p, d, template, req.Language, key, nil, excerpts, validatedOverrides)
 	if m.failed(w, r, err) {
 		return
 	}
@@ -343,6 +396,15 @@ func (m *Module) convertPage(w http.ResponseWriter, r *http.Request, user auth.U
 
 func writePageIssues(w http.ResponseWriter, status int, issues []pages.Issue) {
 	httpapi.WriteJSON(w, status, map[string]any{"ok": false, "errors": issues})
+}
+
+func writeWhatIfOverrideIssue(w http.ResponseWriter, issue pages.Issue) {
+	httpapi.WriteJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"ok":     false,
+		"code":   "pages." + issue.Code,
+		"error":  issue.Hint,
+		"errors": []pages.Issue{issue},
+	})
 }
 
 func pageReceipt(step agent.Step) (pages.Receipt, bool) {

@@ -126,15 +126,17 @@ export function exploreLogQuery(params: URLSearchParams, serviceLabel = 'service
   const service = params.get('service');
   const host = params.get('host');
   const trace = params.get('trace_id');
+  const keyword = params.get('source') === 'loki' ? params.get('keyword') : null;
   let query = defaultLogQuery(serviceLabel);
-  if (service) {
-    const matchers = [exactly(serviceLabel, service)];
-    if (scope.namespace) matchers.push(exactly('service_namespace', scope.namespace));
+  if (service || scope.environment) {
+    const matchers = [hostMatcher(serviceLabel, service ?? '')];
+    if (service && scope.namespace) matchers.push(exactly('service_namespace', scope.namespace));
     if (scope.environment && scope.environmentLabel) matchers.push(exactly(scope.environmentLabel, scope.environment));
     query = `{${matchers.join(',')}}`;
   }
   if (host) query += ` | ${exactly('host_name', host)}`;
   if (trace) query += ` | ${exactly('trace_id', trace)}`;
+  if (keyword) query += ' |= ' + quoted(keyword);
   return query;
 }
 

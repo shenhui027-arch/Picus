@@ -157,8 +157,12 @@ func reconcileRestoredDB(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			return err
 		}
+		proposalCount, err := alertrules.QuarantineRestored(ctx, tx)
+		if err != nil {
+			return err
+		}
 		return auth.AuditDetailIn(ctx, tx, "system", "database.restore_reconciled", "database",
-			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount})
+			map[string]any{"action_requests": actionCount, "change_runs": runCount, "managed_deliveries": deliveryCount, "config_proposals": proposalCount})
 	})
 	if err != nil {
 		return fmt.Errorf("处理数据库恢复标记: %w", err)
@@ -500,6 +504,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, p.auth, secretBox, log)
+	dslCopilot, copilotReadTools := p.wireDSLCopilotAndAlerts(llmService, mcpModule)
 	for _, purpose := range []string{llm.PurposeChat, llm.PurposeInvestigation} {
 		enabled, err := llmService.HasDefault(ctx, pool, purpose)
 		if err != nil {
@@ -524,7 +529,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 	// Credentials in tool results, action output and page context are masked by the process default,
 	// which catalog.Activate built from catalog.d/redaction/ above.
 	agentEngine.SetToolConcurrency(cfg.Agent.ToolConcurrency)
-	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), skillsModule, mcpModule}
+	assistantTools := agent.Toolbox{agent.Static(builtinTools), agent.Static(workflows.BriefReadTools(pool, siteZone.String())), agent.Static(copilotReadTools), skillsModule, mcpModule}
 	assistantModule := assistant.New(pool, llmService, agentEngine, assistantTools, log)
 	siteNotesModule := sitenotes.New(pool, log)
 	p.auth.OnPasswordReset(p.terminal.VoidWindowsOf)
@@ -660,6 +665,7 @@ func (p *platform) start(ctx context.Context, stop context.CancelFunc, secretBox
 		homeModule,
 		assets.New(p.topology, p.incidents, homeModule, log),
 		p.alertRules,
+		dslCopilot,
 		p.catalog,
 		p.restarts,
 		p.hostsec,
@@ -693,6 +699,7 @@ func (p *platform) serve(ctx context.Context, stop context.CancelFunc, skillsMod
 		}()
 	}
 	bgGo(func() { p.telemetry.StartCapabilityProbe(ctx) })
+	bgGo(func() { p.alertRules.RunProposalRecovery(ctx) })
 	bgGo(func() { skillsModule.Watch(ctx, cfg.Skills.RescanInterval) })
 	bgGo(func() {
 		p.alertRules.WatchShadowIsolation(ctx, time.Minute, func() {

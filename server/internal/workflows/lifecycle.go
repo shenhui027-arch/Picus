@@ -40,8 +40,7 @@ func DisableEnabledBy(ctx context.Context, tx pgx.Tx, actor, username string) er
 }
 
 // lockRunning serializes a step write or notification with cancellation and deletion.
-// Waiting is accepted only when settling an already started step.
-func lockRunning(ctx context.Context, tx pgx.Tx, runID int64, allowWaiting bool) error {
+func lockRunning(ctx context.Context, tx pgx.Tx, runID int64) error {
 	var status string
 	err := tx.QueryRow(ctx, `SELECT status FROM workflow_runs WHERE id = $1 FOR UPDATE`, runID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -50,7 +49,7 @@ func lockRunning(ctx context.Context, tx pgx.Tx, runID int64, allowWaiting bool)
 	if err != nil {
 		return fmt.Errorf("lock workflow run: %w", err)
 	}
-	if status != RunRunning && !(allowWaiting && status == RunWaiting) {
+	if status != RunRunning {
 		return errRunNotFound
 	}
 	return nil

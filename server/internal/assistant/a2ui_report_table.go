@@ -210,6 +210,144 @@ func visualCanvasTable(c, figure map[string]any) ([]string, [][]any) {
 	return []string{"field", "value"}, rows
 }
 
+func frozenCompareCardBlock(c map[string]any) (map[string]any, int) {
+	labels, rawRows := compareCardTable(c)
+	if len(labels) == 0 || len(rawRows) == 0 {
+		return nil, 0
+	}
+	cols := make([]pages.Column, len(labels))
+	for i, label := range labels {
+		clean := literalPageText(label, 32)
+		if clean == "" {
+			return nil, 0
+		}
+		cols[i] = pages.Column{Key: fmt.Sprintf("c%d", i+1), Label: clean}
+	}
+	tableRows := make([]map[string]any, 0, len(rawRows))
+	for _, r := range rawRows {
+		row := make(map[string]any, len(cols))
+		for j, v := range r {
+			row[cols[j].Key] = v
+		}
+		tableRows = append(tableRows, row)
+	}
+	rawItems, _ := c["items"].([]any)
+	items := make([]map[string]any, 0, len(rawItems))
+	for _, v := range rawItems {
+		m, _ := v.(map[string]any)
+		if m == nil {
+			continue
+		}
+		unit := strings.TrimSpace(stringField(m["unit"]))
+		item := map[string]any{
+			"label":         stringField(m["label"]),
+			"left":          m["left"],
+			"right":         m["right"],
+			"left_display":  compareCardCell(m["left"], unit),
+			"right_display": compareCardCell(m["right"], unit),
+		}
+		if unit != "" {
+			item["unit"] = unit
+		}
+		if d := strings.TrimSpace(stringField(m["delta"])); d != "" {
+			item["delta"] = d
+		}
+		if tone := strings.TrimSpace(stringField(m["tone"])); tone != "" {
+			item["tone"] = tone
+		}
+		items = append(items, item)
+	}
+	out := map[string]any{
+		"kind":        "compare_card",
+		"left_label":  strings.TrimSpace(stringField(c["leftLabel"])),
+		"right_label": strings.TrimSpace(stringField(c["rightLabel"])),
+		"items":       items,
+		"columns":     cols,
+		"rows":        tableRows,
+		"total":       len(tableRows),
+		"figure":      map[string]any{"component": "CompareCard"},
+	}
+	if title := strings.TrimSpace(stringField(c["title"])); title != "" {
+		out["title"] = title
+	}
+	if subtitle := strings.TrimSpace(stringField(c["subtitle"])); subtitle != "" {
+		out["subtitle"] = subtitle
+	}
+	if summary := strings.TrimSpace(stringField(c["summary"])); summary != "" {
+		out["summary"] = summary
+	}
+	return out, len(tableRows)
+}
+
+func frozenVisualCanvasBlock(c map[string]any, binding map[string]any) (map[string]any, int) {
+	figure := map[string]any{"component": "VisualCanvas"}
+	labels, rawRows := visualCanvasTable(c, figure)
+	if len(labels) == 0 || len(rawRows) == 0 {
+		return nil, 0
+	}
+	comp := map[string]any{
+		"id": "root", "component": "VisualCanvas",
+		"title": figure["title"], "html": figure["html"],
+	}
+	for _, k := range []string{"subtitle", "caption", "css", "script", "height"} {
+		if v, ok := figure[k]; ok {
+			comp[k] = v
+		}
+	}
+	wire, err := json.Marshal(map[string]any{"components": []any{comp}})
+	if err != nil {
+		return nil, 0
+	}
+	if _, problems := genui.Inspect(wire, nil); len(problems) != 0 {
+		return nil, 0
+	}
+
+	cols := []pages.Column{{Key: "c1", Label: "field"}, {Key: "c2", Label: "value"}}
+	tableRows := make([]map[string]any, 0, len(rawRows))
+	notes := make([]map[string]any, 0, len(rawRows))
+	for _, r := range rawRows {
+		tableRows = append(tableRows, map[string]any{"c1": r[0], "c2": r[1]})
+		notes = append(notes, map[string]any{"field": r[0], "value": r[1]})
+	}
+	out := map[string]any{
+		"kind":          "visual_canvas",
+		"title":         figure["title"],
+		"html":          figure["html"],
+		"summary_notes": notes,
+		"columns":       cols,
+		"rows":          tableRows,
+		"total":         len(tableRows),
+		"figure":        figure,
+	}
+	for _, k := range []string{"subtitle", "caption", "css", "script", "height"} {
+		if v, ok := figure[k]; ok {
+			out[k] = v
+		}
+	}
+	trimmedHTML := strings.TrimSpace(stringField(figure["html"]))
+	if strings.HasPrefix(strings.ToLower(trimmedHTML), "<svg") && strings.HasSuffix(strings.ToLower(trimmedHTML), "</svg>") {
+		out["svg"] = trimmedHTML
+	}
+	if ar := strings.TrimSpace(stringField(c["aspect_ratio"])); ar != "" {
+		out["aspect_ratio"] = ar
+		figure["aspect_ratio"] = ar
+	} else {
+		out["aspect_ratio"] = "auto"
+	}
+	if len(binding) > 0 {
+		clean := map[string]any{}
+		for _, key := range []string{"ref", "tool", "metric", "captured_at", "window_start", "window_end"} {
+			if s := strings.TrimSpace(stringField(binding[key])); s != "" {
+				clean[key] = s
+			}
+		}
+		if len(clean) > 0 {
+			out["data_binding"] = clean
+		}
+	}
+	return out, len(tableRows)
+}
+
 func compareCardCell(value any, unit string) any {
 	if value == nil || unit == "" {
 		return value

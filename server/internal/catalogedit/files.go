@@ -100,28 +100,32 @@ func syncUIParent(dir string) {
 	}
 }
 
-// copyCategory builds a private, disposable catalog root using the same file selection as LoadSite.
-func copyCategory(root, dir string) (string, error) {
-	files, err := catalog.SiteFiles(root, dir)
-	if err != nil {
-		return "", err
-	}
+// copyCategory builds a private, disposable catalog root, including any
+// category on which the proposed value depends.
+func copyCategory(root string, dirs ...string) (string, error) {
 	tmp, err := os.MkdirTemp("", "picus-catalog-*")
 	if err != nil {
 		return "", err
 	}
-	for _, file := range files {
-		from, to := filepath.Join(root, dir, file.Path), filepath.Join(tmp, dir, file.Path)
-		data, err := os.ReadFile(from)
-		if err == nil {
-			err = os.MkdirAll(filepath.Dir(to), 0o750)
-		}
-		if err == nil {
-			err = os.WriteFile(to, data, 0o640)
-		}
+	for _, dir := range dirs {
+		files, err := catalog.SiteFiles(root, dir)
 		if err != nil {
 			_ = os.RemoveAll(tmp)
 			return "", err
+		}
+		for _, file := range files {
+			from, to := filepath.Join(root, dir, file.Path), filepath.Join(tmp, dir, file.Path)
+			data, err := os.ReadFile(from)
+			if err == nil {
+				err = os.MkdirAll(filepath.Dir(to), 0o750)
+			}
+			if err == nil {
+				err = os.WriteFile(to, data, 0o640)
+			}
+			if err != nil {
+				_ = os.RemoveAll(tmp)
+				return "", err
+			}
 		}
 	}
 	return tmp, nil

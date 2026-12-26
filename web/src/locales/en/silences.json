@@ -23,6 +23,7 @@
     "expired": "Ended",
     "create": "New silence",
     "createHint": "Pick conditions, duration and reason",
+    "aiHelper": "AI Policy & Simulation Copilot",
     "emptyLive": "No active silences",
     "emptyLiveHint": "Use \"Silence\" on an incident, host or service page; the conditions are filled in from it.",
     "emptyExpired": "No ended silences",

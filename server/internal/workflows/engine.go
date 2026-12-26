@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +20,7 @@ import (
 // A run and one row per step (pending) are written, with the advance job, in the transaction of
 // whatever triggered it (createRun). The advance job only claims the run (queued or waiting ->
 // running) and hands it to a goroutine of this process (drive): a step may take longer than one job
-// attempt. drive works the ready steps one at a time until none is ready, then either ends the run
+// attempt. drive starts ready steps as workers finish, then either ends the run
 // or, when a started step still waits for something outside (an approval, a delivery, a timer),
 // parks it as "waiting". The periodic tick settles parked steps whose wait is over and requeues
 // ready runs missing an advance job. The driver works while "running", the tick while "waiting";
@@ -31,16 +33,17 @@ import (
 // A parked run is not interrupted by a restart: nothing of it was in flight in this process.
 
 const (
-	maxDriving      = 4                // runs driven at once in this process
-	tickInterval    = 5 * time.Second  // how often parked runs, schedules and lost jobs are looked at
-	maxOutputBytes  = 64 << 10         // a step's input or output as stored; larger values are shrunk
-	maxFieldBytes   = 64 << 10         // one expanded string field
-	maxInputBytes   = 4 << 10          // one manual input value
-	maxPromptBytes  = 32 << 10         // an AI prompt after references are wrapped as data
-	saveTimeout     = 10 * time.Second // for writing an outcome, also while stopping
-	retainRuns      = 30               // days finished runs are kept
-	deleteBatch     = 200
-	maxDueWorkflows = 20
+	maxDriving         = 4                // runs driven at once in this process
+	maxStepConcurrency = 4                // concurrent steps within one run
+	tickInterval       = 5 * time.Second  // how often parked runs, schedules and lost jobs are looked at
+	maxOutputBytes     = 64 << 10         // a step's input or output as stored; larger values are shrunk
+	maxFieldBytes      = 64 << 10         // one expanded string field
+	maxInputBytes      = 4 << 10          // one manual input value
+	maxPromptBytes     = 32 << 10         // an AI prompt after references are wrapped as data
+	saveTimeout        = 10 * time.Second // for writing an outcome, also while stopping
+	retainRuns         = 30               // days finished runs are kept
+	deleteBatch        = 200
+	maxDueWorkflows    = 20
 )
 
 // workflowUser is who a run reads as: a viewer; each tool enforces its own permissions.
@@ -207,7 +210,8 @@ func (m *Module) start(ctx context.Context, runID int64) error {
 		return nil
 	}
 	runCtx, cancelRun := context.WithCancel(m.ctx)
-	m.drivers[runID] = cancelRun
+	driver := &runDriver{cancel: cancelRun, tick: make(chan struct{}, 1)}
+	m.drivers[runID] = driver
 	// Count admission too, so Stop can cancel and wait without holding a mutex over SQL.
 	m.wg.Add(1)
 	m.mu.Unlock()
@@ -242,184 +246,312 @@ func (m *Module) start(ctx context.Context, runID int64) error {
 				}
 			}
 		}()
-		m.drive(runCtx, runID)
+		m.drive(runCtx, runID, driver.tick)
 	}()
 	return nil
 }
 
-// drive works a claimed run until no step is ready.
-//
-// Each round reads the run's definition and step rows and picks the first step, in definition
-// order, that is pending and whose incoming edges all come from nodes that have ended (the trigger
-// has always ended). An incoming edge is live when its source is the trigger, or succeeded and
-// (for a condition) took the edge's branch. A step with no live incoming edge is skipped: reason
-// "branch" when some source was a condition that went the other way, "upstream" otherwise. A step
-// with a live edge is executed (execute) and its outcome saved before the next round.
-//
-// When no step is ready: if any step is still running or waiting_approval (it has a wait), the run
-// is parked as "waiting"; otherwise it ends: "succeeded" when no step failed or is unknown, else
-// "failed" with reason step_failed / step_unknown naming the first such step.
-//
-// If its context ends, interruptRun runs with a context that outlives cancellation. It changes
-// only a still-running run; cancellation or deletion already committed is left alone.
-func (m *Module) drive(ctx context.Context, runID int64) {
+// A step reports exactly once, after it has either run or unwound its own stack.
+// The driver is the only consumer and the only owner of the in-flight set.
+type stepCompletion struct {
+	id  string
+	out outcome
+}
+
+// drive advances the graph on each completion. A running worker keeps its input
+// snapshot; later completions can only affect steps that have not been dispatched.
+// The driver parks only when all local work has drained and external waits remain.
+func (m *Module) drive(ctx context.Context, runID int64, tick <-chan struct{}) {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
 	released := false
 	defer func() {
-		if recovered := recover(); recovered != nil {
+		recovered := recover()
+		cancel()
+		// Each outstanding worker has a buffered result slot, even on early exit.
+		workers.Wait()
+		if recovered != nil {
 			m.log.Error("workflow driver panicked", "run", runID, "panic_type", fmt.Sprintf("%T", recovered))
 		}
 		if !released {
-			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-			defer cancel()
-			if err := m.interruptRun(recordCtx, m.pool, runID); err != nil {
+			recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			defer stop()
+			if err := m.interruptRun(recordCtx, m.pool, runID, false); err != nil {
 				m.log.Error("interrupt workflow run", "run", runID, "error", err)
 			}
 		}
 	}()
-	for ctx.Err() == nil {
-		readCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-		run, err := getRun(readCtx, m.pool, 0, runID)
-		if errors.Is(err, errRunNotFound) || (err == nil && run.Status != RunRunning) {
-			cancel()
-			released = true
-			return
-		}
-		var version Version
-		var steps []RunStep
-		if err == nil {
-			version, err = getVersion(readCtx, m.pool, run.WorkflowID, run.Version)
-		}
-		if err == nil {
-			steps, err = runSteps(readCtx, m.pool, runID)
-		}
-		cancel()
-		if err != nil {
-			if ctx.Err() == nil {
-				m.log.Error("read workflow run", "run", runID, "error", err)
-			}
-			return
-		}
-		def := *version.Definition
-		byID := map[string]RunStep{}
-		for _, s := range steps {
-			byID[s.StepID] = s
-		}
-		var chosen *Step
-		var next outcome
-		for _, step := range def.Steps {
-			if byID[step.ID].Status != StepPending {
-				continue
-			}
-			ready, live, otherBranch, failedParent := true, false, false, false
-			for _, edge := range def.Edges {
-				if edge.To != step.ID {
-					continue
-				}
-				if edge.From == TriggerNode {
-					live = true
-					continue
-				}
-				source := byID[edge.From]
-				if !stepEnded(source.Status) {
-					ready = false
-					break
-				}
-				if source.Status != StepSucceeded {
-					failedParent = failedParent || source.Status == StepFailed || source.Status == StepUnknown
-					continue
-				}
-				if source.Type == StepCondition {
-					var output struct {
-						Result *bool `json:"result"`
-					}
-					if json.Unmarshal(source.Output, &output) != nil || output.Result == nil {
-						next = failed("output_unreadable", nil)
-						continue
-					}
-					if fmt.Sprint(*output.Result) != edge.Branch {
-						otherBranch = true
-						continue
-					}
-				}
-				live = true
-			}
-			if !ready {
-				next = outcome{}
-				continue
-			}
-			chosen = &step
-			if next.reasonCode != "" {
-				break
-			}
-			if !live && !(step.Type == StepPage && failedParent && !otherBranch) {
-				reason := "upstream"
-				if otherBranch {
-					reason = "branch"
-				}
-				next = outcome{status: StepSkipped, reasonCode: reason}
-			} else {
-				next = m.execute(ctx, run, def, step, steps)
-			}
-			break
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if chosen != nil {
-			if next.err != nil {
-				if errors.Is(next.err, errRunNotFound) {
-					released = true
-				} else {
-					m.log.Error("start workflow step", "run", runID, "step", chosen.ID, "error", next.err)
-				}
-				return
-			}
-			if next.saved {
-				continue
-			}
-			saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-			err := saveStep(saveCtx, m.pool, runID, chosen.ID, next, nil, 0)
-			cancel()
-			if err != nil {
-				if errors.Is(err, errRunNotFound) {
-					released = true
-				} else if ctx.Err() == nil {
-					m.log.Error("save workflow step", "run", runID, "step", chosen.ID, "error", err)
-				}
-				return
-			}
-			continue
-		}
-		status, reason := RunSucceeded, ""
-		var params map[string]any
-		waiting := false
-		for _, step := range steps {
-			if step.Status == StepRunning || step.Status == StepWaitingApproval {
-				if step.wait == nil {
-					m.log.Error("workflow step has no wait state", "run", runID, "step", step.StepID)
-					return
-				}
-				waiting = true
-			}
-			if reason == "" && (step.Status == StepFailed || step.Status == StepUnknown) {
-				status, reason = RunFailed, "step_failed"
-				if step.Status == StepUnknown {
-					reason = "step_unknown"
-				}
-				params = map[string]any{"step": step.StepID}
-			}
-		}
-		if waiting {
-			status, reason, params = RunWaiting, "", nil
-		}
-		saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
-		err = finishRun(saveCtx, m.pool, runID, status, reason, params)
-		cancel()
-		if err != nil {
-			m.log.Error("finish workflow run", "run", runID, "error", err)
-			return
-		}
+
+	run, version, steps, stop, err := m.loadDriveState(ctx, runID)
+	if stop {
 		released = true
 		return
 	}
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("read workflow run", "run", runID, "error", err)
+		}
+		return
+	}
+	def := *version.Definition
+	stepDefByID := make(map[string]Step, len(def.Steps))
+	inputs := make(map[string][]string, len(def.Steps))
+	for _, s := range def.Steps {
+		stepDefByID[s.ID] = s
+		inputs[s.ID] = referencedSteps(s)
+	}
+	index := make(map[string]int, len(steps))
+	for i, step := range steps {
+		index[step.StepID] = i
+	}
+
+	var saveMu sync.Mutex
+	inFlight := make(map[string]bool)
+	done := make(chan stepCompletion, maxStepConcurrency)
+	var settled chan error
+	for ctx.Err() == nil {
+		byID := make(map[string]RunStep, len(steps))
+		var waiting []string
+		for _, s := range steps {
+			byID[s.StepID] = s
+			if s.wait != nil {
+				waiting = append(waiting, s.StepID)
+			}
+		}
+		var changed []string
+		for _, step := range def.Steps {
+			if ctx.Err() != nil {
+				return
+			}
+			if inFlight[step.ID] || byID[step.ID].Status != StepPending {
+				continue
+			}
+			ready, immediate := evaluateReadyStep(def, step, stepDefByID, byID)
+			if !ready {
+				continue
+			}
+			if immediate != nil {
+				event := stepCompletion{step.ID, *immediate}
+				if !m.recordStepCompletion(ctx, &saveMu, runID, event, "save skipped workflow step") {
+					return
+				}
+				changed = append(changed, step.ID)
+				continue
+			}
+			// Any releases control early, but neither the join nor its descendants
+			// may read a still-running ancestor as missing. A skipped step is final.
+			if len(inFlight) == maxStepConcurrency || slices.ContainsFunc(inputs[step.ID], func(id string) bool {
+				return !stepEnded(byID[id].Status)
+			}) {
+				continue
+			}
+			// Reserve the ID before starting the goroutine. Its first SQL write can
+			// still be pending when another worker reports a completion.
+			inFlight[step.ID] = true
+			snapshot := steps
+			workers.Go(func() {
+				done <- stepCompletion{step.ID, m.executeGuarded(ctx, run, def, step, snapshot, &saveMu)}
+			})
+		}
+
+		if len(changed) == 0 && len(inFlight) == 0 && settled == nil {
+			status, reason, params, ok := finalizeRunStatus(steps, stepDefByID)
+			if !ok {
+				m.log.Error("workflow has unfinished steps without a wait", "run", runID)
+				return
+			}
+			saveCtx, stop := context.WithTimeout(ctx, saveTimeout)
+			err = finishRun(saveCtx, m.pool, runID, status, reason, params)
+			stop()
+			if err != nil {
+				m.log.Error("finish workflow run", "run", runID, "error", err)
+				return
+			}
+			released = true
+			return
+		}
+		if len(changed) == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick:
+				if len(waiting) > 0 && settled == nil {
+					// Polling an approval must not delay a different branch's completion.
+					result := make(chan error, 1)
+					settled = result
+					workers.Go(func() {
+						checkCtx, stop := context.WithTimeout(ctx, saveTimeout)
+						defer stop()
+						result <- m.settleRun(checkCtx, runID, true)
+					})
+				}
+				continue
+			case err := <-settled:
+				settled = nil
+				if err != nil && ctx.Err() == nil {
+					m.log.Error("settle running workflow", "run", runID, "error", err)
+				}
+				changed = waiting
+			case event := <-done:
+				delete(inFlight, event.id)
+				if ctx.Err() != nil || !m.recordStepCompletion(ctx, &saveMu, runID, event, "record workflow step") {
+					return
+				}
+				changed = append(changed, event.id)
+			}
+		}
+		steps = m.refreshDriveSteps(ctx, runID, steps, index, changed)
+		if steps == nil {
+			return
+		}
+	}
+}
+
+// Immediate outcomes and worker completions share the same serialized write.
+// Pages and notifications commit their step in the side effect transaction.
+func (m *Module) recordStepCompletion(ctx context.Context, saveMu *sync.Mutex, runID int64, event stepCompletion, failure string) bool {
+	err := event.out.err
+	if err == nil && !event.out.saved {
+		err = m.saveStepSerialized(ctx, saveMu, runID, event.id, event.out, nil, 0)
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errRunNotFound) {
+		m.log.Error(failure, "run", runID, "step", event.id, "error", err)
+	}
+	return err == nil
+}
+
+// Refresh only changed rows, including their stored truncation paths. Clone
+// before replacing rows so that workers keep the snapshot they started with.
+func (m *Module) refreshDriveSteps(ctx context.Context, runID int64, steps []RunStep, index map[string]int, changed []string) []RunStep {
+	readCtx, stop := context.WithTimeout(ctx, saveTimeout)
+	defer stop()
+	updated, err := runSteps(readCtx, m.pool, runID, changed...)
+	if err != nil || len(updated) != len(changed) {
+		if ctx.Err() == nil {
+			m.log.Error("refresh workflow steps", "run", runID, "steps", changed, "error", err)
+		}
+		return nil
+	}
+	next := slices.Clone(steps)
+	for _, step := range updated {
+		next[index[step.StepID]] = step
+	}
+	return next
+}
+
+func (m *Module) loadDriveState(ctx context.Context, runID int64) (Run, Version, []RunStep, bool, error) {
+	readCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	run, err := getRun(readCtx, m.pool, 0, runID)
+	if errors.Is(err, errRunNotFound) || (err == nil && run.Status != RunRunning) {
+		return Run{}, Version{}, nil, true, nil
+	}
+	if err != nil {
+		return Run{}, Version{}, nil, false, err
+	}
+	version, err := getVersion(readCtx, m.pool, run.WorkflowID, run.Version)
+	if err != nil {
+		return Run{}, Version{}, nil, false, err
+	}
+	steps, err := runSteps(readCtx, m.pool, runID)
+	if err != nil {
+		return Run{}, Version{}, nil, false, err
+	}
+	return run, version, steps, false, nil
+}
+
+// All waits for every incoming edge to finish and be live. Any fires on the
+// first live edge, but cannot skip a node until no unfinished edge can activate it.
+// A failed non-condition parent is live only when it explicitly continues.
+func evaluateReadyStep(def Definition, step Step, stepDefByID map[string]Step, byID map[string]RunStep) (bool, *outcome) {
+	totalIncoming, liveCount := 0, 0
+	otherBranch, failedParent := false, false
+	unfinished, unreadable := false, false
+	for _, edge := range def.Edges {
+		if edge.To != step.ID {
+			continue
+		}
+		totalIncoming++
+		if edge.From == TriggerNode {
+			liveCount++
+			continue
+		}
+		source := byID[edge.From]
+		if !stepEnded(source.Status) {
+			unfinished = true
+			continue
+		}
+		sourceDef := stepDefByID[edge.From]
+		if source.Status != StepSucceeded {
+			if source.Status == StepFailed || source.Status == StepUnknown {
+				if sourceDef.OnError == OnErrorContinue && source.Type != StepCondition {
+					liveCount++
+					continue
+				}
+				failedParent = true
+			} else if source.Status == StepSkipped && source.ReasonCode == "branch" {
+				otherBranch = true
+			}
+			continue
+		}
+		if source.Type == StepCondition {
+			var output struct {
+				Result *bool `json:"result"`
+			}
+			if json.Unmarshal(source.Output, &output) != nil || output.Result == nil {
+				unreadable = true
+				continue
+			}
+			if fmt.Sprint(*output.Result) != edge.Branch {
+				otherBranch = true
+				continue
+			}
+		}
+		liveCount++
+	}
+	if step.JoinMode == JoinModeAny && liveCount > 0 {
+		return true, nil
+	}
+	if unfinished {
+		return false, nil
+	}
+	if unreadable {
+		o := failed("output_unreadable", nil)
+		return true, &o
+	}
+	live := totalIncoming > 0 && liveCount == totalIncoming
+	if !live && !(step.Type == StepPage && failedParent && !otherBranch) {
+		reason := "upstream"
+		if otherBranch {
+			reason = "branch"
+		}
+		o := outcome{status: StepSkipped, reasonCode: reason}
+		return true, &o
+	}
+	return true, nil
+}
+
+func finalizeRunStatus(steps []RunStep, stepDefByID map[string]Step) (status, reason string, params map[string]any, ok bool) {
+	status = RunSucceeded
+	waiting, pending := false, false
+	for _, step := range steps {
+		pending = pending || step.Status == StepPending
+		if step.Status == StepRunning || step.Status == StepWaitingApproval {
+			if step.wait == nil {
+				return "", "", nil, false
+			}
+			waiting = true
+		}
+		if reason == "" && (step.Status == StepFailed || step.Status == StepUnknown) && stepDefByID[step.StepID].OnError != OnErrorContinue {
+			status, reason = RunFailed, "step_failed"
+			if step.Status == StepUnknown {
+				reason = "step_unknown"
+			}
+			params = map[string]any{"step": step.StepID}
+		}
+	}
+	if waiting {
+		return RunWaiting, "", nil, true
+	}
+	return status, reason, params, !pending && len(steps) == len(stepDefByID)
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -30,19 +31,49 @@ type outcome struct {
 	reasonCode   string
 	reasonParams map[string]any
 	wait         *waitState
-	err          error // persistence failed before an executor could be called
-	saved        bool  // the step and its dashboard were committed together
+	attempt      int
+	durationMS   *int
+	err          error // persistence failed or a side effect could not be confirmed
+	saved        bool  // the step and its side effect were committed together
 }
 
-// execute runs one step. It first marks the step running with its resolved input (the config with
-// references filled in from buildScope). An unresolved reference fails with unresolved_ref, or
-// truncated_ref if the missing path was cut. Non-unary conditions also reject incomplete values.
-// A size limit fails with bad_input naming the field.
-// No executor is called for either failure. Otherwise the executor runs under a context that
-// ends after the step's timeout and returns the outcome. A deadline that passes inside a query or
-// an AI step fails it with reason timeout. The deadline of a waiting step is stored (deadline_at)
-// for the tick.
+// retryBackoffDelay computes retry wait duration; overridden only in unit tests.
+var retryBackoffDelay = func(seconds int) time.Duration {
+	return time.Duration(seconds) * time.Second
+}
+
+// execute runs one step without an external save mutex (used directly by unit tests).
 func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step, steps []RunStep) outcome {
+	return m.executeGuarded(ctx, run, def, step, steps, nil)
+}
+
+// A filing transaction can commit without returning a receipt. Let interruptRun
+// withdraw any such pending request before the workflow becomes terminal.
+var errProposalInterrupted = errors.New("workflow proposal interrupted")
+
+// The goroutine that calls a dependency must recover its panic. Do not log the
+// panic value or feed it to the next step: dependencies can include secrets.
+func (m *Module) executeGuarded(ctx context.Context, run Run, def Definition, step Step, steps []RunStep, saveMu *sync.Mutex) (result outcome) {
+	defer func() {
+		if v := recover(); v != nil {
+			m.log.Error("workflow step panicked", "run", run.ID, "step", step.ID, "panic_type", fmt.Sprintf("%T", v))
+			if step.Type == StepPropose {
+				result = outcome{err: errProposalInterrupted}
+				return
+			}
+			result = failed("internal", map[string]any{"cause": "panic"})
+		}
+	}()
+	return m.executeWithLock(ctx, run, def, step, steps, saveMu)
+}
+
+// executeWithLock runs one step with optional retry/backoff and serialized step writes.
+// It first marks the step running with its resolved input (the config with references filled in
+// from buildScope). An unresolved reference fails with unresolved_ref, or truncated_ref if the
+// missing path was cut. Non-unary conditions also reject incomplete values. A size limit fails with
+// bad_input naming the field. No executor is called for either failure. Otherwise the executor runs
+// under a context that ends after the step's total timeout (shared across retries).
+func (m *Module) executeWithLock(ctx context.Context, run Run, def Definition, step Step, steps []RunStep, saveMu *sync.Mutex) outcome {
 	var config any
 	if err := decodeJSON(step.Config, &config); err != nil {
 		return failed("bad_input", map[string]any{"field": "config"})
@@ -55,38 +86,104 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 	}
 	resolved, err := resolveConfig(step, config, sc)
 	if err != nil {
-		if errors.Is(err, errTooLarge) {
-			field := "config"
-			var located *fieldError
-			if errors.As(err, &located) && located.field != "" {
-				field = strings.SplitN(located.field, ".", 2)[0]
-			}
-			return failed("bad_input", map[string]any{"field": field})
-		}
-		var missing *unresolvedReference
-		if errors.As(err, &missing) {
-			code := "unresolved_ref"
-			if missing.truncated {
-				code = "truncated_ref"
-			}
-			return failed(code, map[string]any{"ref": missing.path})
-		}
-		return failed("unresolved_ref", map[string]any{"ref": ""})
+		return resolveFailureOutcome(err)
 	}
-	seconds := stepTimeout(step)
-	saveCtx, cancelSave := context.WithTimeout(ctx, saveTimeout)
-	err = saveStep(saveCtx, m.pool, run.ID, step.ID, outcome{status: StepRunning}, resolved, seconds)
-	cancelSave()
-	if err != nil {
-		return outcome{err: err}
-	}
-	stepCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
-	defer cancel()
 	raw, err := json.Marshal(resolved)
 	if err != nil {
 		return failed("bad_input", map[string]any{"field": "config"})
 	}
+	seconds := stepTimeout(step)
+	maxAttempts := 1
+	backoffSeconds := 1
+	if step.Retry != nil && step.Retry.MaxAttempts > 1 && step.Type != StepPropose && step.Type != StepWait {
+		maxAttempts = min(step.Retry.MaxAttempts, maxRetryAttempts)
+		if step.Retry.BackoffSeconds > 0 {
+			backoffSeconds = min(step.Retry.BackoffSeconds, maxRetryBackoff)
+		}
+	}
+	stepCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer cancel()
+	started := time.Now()
 	var result outcome
+retryLoop:
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		inputToSave := resolved
+		deadlineSec := seconds
+		if attempt > 1 {
+			inputToSave = nil
+			deadlineSec = 0
+		}
+		if err := m.saveStepSerialized(ctx, saveMu, run.ID, step.ID, outcome{status: StepRunning, attempt: attempt}, inputToSave, deadlineSec); err != nil {
+			return outcome{err: err}
+		}
+		result = m.executeOnce(stepCtx, run, def, step, steps, resolved, raw, seconds)
+		result.attempt = attempt
+		if (step.Type == StepQuery || step.Type == StepAI || step.Type == StepPage) &&
+			!result.saved && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
+			result.err = nil
+			result.status, result.reasonCode, result.reasonParams, result.wait = StepFailed, "timeout", nil, nil
+		}
+		if result.status != StepFailed || result.err != nil || result.saved || attempt == maxAttempts {
+			break
+		}
+		if stepCtx.Err() != nil {
+			break
+		}
+		timer := time.NewTimer(retryBackoffDelay(backoffSeconds))
+		select {
+		case <-timer.C:
+		case <-stepCtx.Done():
+			timer.Stop()
+			if errors.Is(stepCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+				result = failed("timeout", nil)
+				result.attempt = attempt
+			}
+			break retryLoop
+		}
+	}
+	if stepEnded(result.status) {
+		dur := int(time.Since(started).Milliseconds())
+		result.durationMS = &dur
+	}
+	return result
+}
+
+func (m *Module) saveStepSerialized(ctx context.Context, saveMu *sync.Mutex, runID int64, stepID string, o outcome, input any, deadlineSeconds int) error {
+	if saveMu != nil {
+		saveMu.Lock()
+		defer saveMu.Unlock()
+	}
+	saveCtx, cancelSave := context.WithTimeout(ctx, saveTimeout)
+	defer cancelSave()
+	return pgx.BeginFunc(saveCtx, m.pool, func(tx pgx.Tx) error {
+		if err := lockRunning(saveCtx, tx, runID); err != nil {
+			return err
+		}
+		return saveLockedStep(saveCtx, tx, runID, stepID, o, input, deadlineSeconds)
+	})
+}
+
+func resolveFailureOutcome(err error) outcome {
+	if errors.Is(err, errTooLarge) {
+		field := "config"
+		var located *fieldError
+		if errors.As(err, &located) && located.field != "" {
+			field = strings.SplitN(located.field, ".", 2)[0]
+		}
+		return failed("bad_input", map[string]any{"field": field})
+	}
+	var missing *unresolvedReference
+	if errors.As(err, &missing) {
+		code := "unresolved_ref"
+		if missing.truncated {
+			code = "truncated_ref"
+		}
+		return failed(code, map[string]any{"ref": missing.path})
+	}
+	return failed("unresolved_ref", map[string]any{"ref": ""})
+}
+
+func (m *Module) executeOnce(stepCtx context.Context, run Run, def Definition, step Step, steps []RunStep, resolved any, raw []byte, seconds int) outcome {
 	switch step.Type {
 	case StepCondition:
 		cfg, ok := resolved.(map[string]any)
@@ -94,19 +191,19 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 			return failed("bad_input", map[string]any{"field": "config"})
 		}
 		op, _ := cfg["op"].(string)
-		result = runCondition(cfg["left"], cfg["right"], op)
+		return runCondition(cfg["left"], cfg["right"], op)
 	case StepQuery:
 		var cfg QueryConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = m.runQuery(stepCtx, cfg)
+		return m.runQuery(stepCtx, cfg)
 	case StepPage:
 		var cfg PageConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = m.runPage(stepCtx, run, step.ID, cfg, m.pageSources(run, def, step.ID, steps), true)
+		result := m.runPage(stepCtx, run, step.ID, cfg, m.pageSources(run, def, step.ID, steps), true)
 		// A page bound to the output of a step that failed cannot be made: say which step, not that a
 		// reference is missing.
 		if result.reasonCode == "page_invalid" {
@@ -114,6 +211,7 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 				result = failed("upstream_failed", map[string]any{"step": from, "binding": binding})
 			}
 		}
+		return result
 	case StepAI:
 		var cfg AIConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
@@ -124,45 +222,40 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 		if cfg.Page != nil && m.deps.Pages != nil {
 			tools = append(tools, m.workflowPageTool(stepCtx, run, step.ID, *cfg.Page, m.pageSources(run, def, step.ID, steps), &receipt))
 		}
-		result = m.runAI(stepCtx, cfg, time.Duration(seconds)*time.Second, tools...)
+		result := m.runAI(stepCtx, cfg, time.Duration(seconds)*time.Second, tools...)
 		if output, ok := result.output.(map[string]any); ok {
 			if published := receipt.Load(); published != nil {
 				output["page"] = published
 			}
 		}
+		return result
 	case StepNotify:
 		var cfg NotifyConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = m.runNotify(stepCtx, run, cfg)
+		return m.runNotify(stepCtx, run, step.ID, cfg)
 	case StepPropose:
 		var cfg ProposeConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = m.runPropose(stepCtx, run, cfg)
+		return m.runPropose(stepCtx, run, step.ID, cfg)
 	case StepWait:
 		var cfg WaitConfig
 		if err := decodeConfig(raw, &cfg); err != nil {
 			return badInput(err)
 		}
-		result = outcome{status: StepRunning, output: map[string]any{"seconds": cfg.Seconds},
+		return outcome{status: StepRunning, output: map[string]any{"seconds": cfg.Seconds},
 			wait: &waitState{Kind: "sleep", Until: time.Now().Add(time.Duration(cfg.Seconds) * time.Second)}}
 	default:
-		result = failed("internal", nil)
+		return failed("internal", nil)
 	}
-	if (step.Type == StepQuery || step.Type == StepAI || step.Type == StepPage) &&
-		!result.saved && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
-		result.err = nil
-		result.status, result.reasonCode, result.reasonParams, result.wait = StepFailed, "timeout", nil, nil
-	}
-	return result
 }
 
 // buildScope makes the data references read: trigger (the run's payload), steps (id -> {status,
-// output} of every step that has ended), run {id}, workflow {id, name}, and the cut paths used to
-// detect missing or incomplete referenced values.
+// output, error} of every step that has ended), run {id}, workflow {id, name}, and the cut paths
+// used to detect missing or incomplete referenced values.
 func buildScope(run Run, steps []RunStep) scope {
 	var trigger any
 	_ = decodeJSON(run.Trigger, &trigger)
@@ -176,11 +269,24 @@ func buildScope(run Run, steps []RunStep) scope {
 		if len(step.Output) > 0 {
 			_ = decodeJSON(step.Output, &output)
 		}
-		ended[step.StepID] = map[string]any{"status": step.Status, "output": output}
+		ended[step.StepID] = map[string]any{"status": step.Status, "output": output, "error": stepError(step)}
 		cut[step.StepID] = step.cut
 	}
 	return scope{roots: map[string]any{"trigger": trigger, "steps": ended,
 		"run": map[string]any{"id": run.ID}, "workflow": map[string]any{"id": run.WorkflowID, "name": run.WorkflowName}}, cut: cut}
+}
+
+func stepError(step RunStep) string {
+	if step.Status != StepFailed && step.Status != StepUnknown {
+		return ""
+	}
+	if msg, ok := step.ReasonParams["message"].(string); ok && msg != "" {
+		if step.ReasonCode != "" {
+			return step.ReasonCode + ": " + msg
+		}
+		return msg
+	}
+	return step.ReasonCode
 }
 
 // The executors. cfg is the step's config after references were filled in.
@@ -366,7 +472,7 @@ func (m *Module) runAI(ctx context.Context, cfg AIConfig, timeout time.Duration,
 // deliveries: status running, wait {kind: delivery}. No enabled channel to send to: no_channel.
 // The message text reserves room within the delivery's 4000-rune cap for a line naming the
 // workflow and run, linked when PublicURL is set; nothing else is added.
-func (m *Module) runNotify(ctx context.Context, run Run, cfg NotifyConfig) outcome {
+func (m *Module) runNotify(ctx context.Context, run Run, stepID string, cfg NotifyConfig) outcome {
 	if m.deps.Notifier == nil {
 		return failed("no_channel", nil)
 	}
@@ -379,27 +485,33 @@ func (m *Module) runNotify(ctx context.Context, run Run, cfg NotifyConfig) outco
 		body = body[:limit]
 	}
 	text := string(body) + "\n\n" + line
-	var ids []int64
+	var result outcome
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if err := lockRunning(ctx, tx, run.ID, false); err != nil {
+		if err := lockRunning(ctx, tx, run.ID); err != nil {
 			return err
 		}
-		var err error
-		ids, err = m.deps.Notifier.SendTo(ctx, tx, notify.Outgoing{ChannelID: cfg.ChannelID, Title: cfg.Title,
+		ids, err := m.deps.Notifier.SendTo(ctx, tx, notify.Outgoing{ChannelID: cfg.ChannelID, Title: cfg.Title,
 			Text: text, Actor: workflowUser.Username, Origin: runTarget(run.ID)})
-		return err // notify audits the deliveries it queues
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		// Commit the delivery IDs with their queue entries. Losing a commit
+		// response must never cause a retry to send the same notification.
+		result = outcome{status: StepRunning, wait: &waitState{Kind: "delivery", Deliveries: ids}}
+		return saveLockedStep(ctx, tx, run.ID, stepID, result, nil, 0)
 	})
 	if err != nil {
-		if errors.Is(err, errRunNotFound) {
+		if result.wait != nil || errors.Is(err, errRunNotFound) {
 			return outcome{err: err}
 		}
 		m.log.Error("queue workflow notification", "run", run.ID, "error", err)
 		return failed("internal", nil)
 	}
-	if len(ids) == 0 {
+	if result.wait == nil {
 		return failed("no_channel", nil)
 	}
-	return outcome{status: StepRunning, wait: &waitState{Kind: "delivery", Deliveries: ids}}
+	result.saved = true
+	return result
 }
 
 // runPropose files the request with m.deps.Actions.ProposeFromWorkflow (origin kind
@@ -408,9 +520,9 @@ func (m *Module) runNotify(ctx context.Context, run Run, cfg NotifyConfig) outco
 // wait {kind: approval}, output
 // {"request_id", "existing", "status": "pending"}. A refusal (*actions.Error) fails the step with
 // proposal_refused {code, param?, reason?}. device_id must resolve to a positive whole number (bad_input).
-func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) outcome {
+func (m *Module) runPropose(ctx context.Context, run Run, stepID string, cfg ProposeConfig) outcome {
 	if cfg.Action == actions.ActionMCPCall {
-		return m.runProposeMCP(ctx, run, cfg)
+		return m.runProposeMCP(ctx, run, stepID, cfg)
 	}
 	var value any
 	if decodeJSON(cfg.DeviceID, &value) != nil {
@@ -438,32 +550,33 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 	if run.authorID != nil {
 		origin.AuthorID = *run.authorID
 	}
-	var req actions.Request
-	var existing bool
 	// Acquire before taking a pool connection. Actions owns its transaction; the exclusive
 	// paths acquire this lock before theirs so withdrawal cannot precede an in-flight filing.
 	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
 	m.proposalMu.RLock()
 	defer m.proposalMu.RUnlock()
-	// The driver has saved this step; any other running step already has a wait state.
+	// Match this specific step_id so concurrent propose steps never collide.
 	err := m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
 		JOIN workflow_runs r ON r.id = s.run_id
-		WHERE r.id = $1 AND r.status = 'running' AND s.type = $2 AND s.status = 'running' AND s.wait IS NULL`,
-		run.ID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
+		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,
+		run.ID, stepID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return outcome{err: errRunNotFound}
 	}
-	if err == nil {
-		restricted, checkErr := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
-		if checkErr != nil {
-			err = checkErr
-		} else if restricted {
-			return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
-		} else {
-			req, existing, err = m.deps.Actions.ProposeFromWorkflow(callCtx, p, origin)
-		}
+	if err != nil {
+		m.log.Error("read workflow step for proposal", "run", run.ID, "error", err)
+		return failed("internal", nil)
 	}
+	restricted, err := delegateRestricted(callCtx, m.pool, run.onBehalfOfID)
+	if err != nil {
+		m.log.Error("check workflow delegate for proposal", "run", run.ID, "error", err)
+		return failed("internal", nil)
+	}
+	if restricted {
+		return failed("on_behalf_restricted", map[string]any{"on_behalf_of": run.onBehalfOf})
+	}
+	req, existing, err := m.deps.Actions.ProposeFromWorkflow(callCtx, p, origin)
 	var refusal *actions.Error
 	if errors.As(err, &refusal) {
 		params := map[string]any{"code": refusal.Code}
@@ -475,12 +588,8 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 		}
 		return failed("proposal_refused", params)
 	}
-	if err != nil {
-		if errors.Is(err, errRunNotFound) {
-			return outcome{err: err}
-		}
-		m.log.Error("file workflow proposal", "run", run.ID, "error", err)
-		return failed("internal", nil)
+	if err != nil || req.ID <= 0 {
+		return outcome{err: errProposalInterrupted}
 	}
 	return outcome{status: StepWaitingApproval, wait: &waitState{Kind: "approval", RequestID: req.ID},
 		output: map[string]any{"request_id": req.ID, "existing": existing, "status": "pending"}}
@@ -489,7 +598,7 @@ func (m *Module) runPropose(ctx context.Context, run Run, cfg ProposeConfig) out
 // runProposeMCP files an approval-gated external MCP write call for the workflow run.
 // The MCP tool is never executed here: it only creates a pending ConsoleOnly approval request
 // whose live tool definition hash is verified again before execution.
-func (m *Module) runProposeMCP(ctx context.Context, run Run, cfg ProposeConfig) outcome {
+func (m *Module) runProposeMCP(ctx context.Context, run Run, stepID string, cfg ProposeConfig) outcome {
 	if strings.TrimSpace(cfg.MCPTool) == "" {
 		return failed("bad_input", map[string]any{"field": "mcp_tool"})
 	}
@@ -524,8 +633,8 @@ func (m *Module) runProposeMCP(ctx context.Context, run Run, cfg ProposeConfig) 
 	defer m.proposalMu.RUnlock()
 	err = m.pool.QueryRow(callCtx, `SELECT s.step_id, s.deadline_at FROM workflow_run_steps s
 		JOIN workflow_runs r ON r.id = s.run_id
-		WHERE r.id = $1 AND r.status = 'running' AND s.type = $2 AND s.status = 'running' AND s.wait IS NULL`,
-		run.ID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
+		WHERE r.id = $1 AND r.status = 'running' AND s.step_id = $2 AND s.type = $3 AND s.status = 'running' AND s.wait IS NULL`,
+		run.ID, stepID, StepPropose).Scan(&origin.StepID, &origin.Deadline)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return outcome{err: errRunNotFound}
 	}
@@ -563,16 +672,14 @@ func (m *Module) runProposeMCP(ctx context.Context, run Run, cfg ProposeConfig) 
 		return failed("proposal_refused", map[string]any{"code": "mcp_refused", "reason": reason})
 	}
 	if err != nil {
-		m.log.Error("file workflow mcp proposal", "run", run.ID, "tool", cfg.MCPTool, "error", err)
-		return failed("internal", nil)
+		return outcome{err: errProposalInterrupted}
 	}
 	var filed struct {
 		RequestID int64 `json:"request_id"`
 		Existing  bool  `json:"existing"`
 	}
 	if err := json.Unmarshal([]byte(res.Content), &filed); err != nil || filed.RequestID <= 0 {
-		m.log.Error("decode workflow mcp proposal result", "run", run.ID, "tool", cfg.MCPTool, "error", err)
-		return failed("internal", nil)
+		return outcome{err: errProposalInterrupted}
 	}
 	return outcome{status: StepWaitingApproval, wait: &waitState{Kind: "approval", RequestID: filed.RequestID},
 		output: map[string]any{"request_id": filed.RequestID, "existing": filed.Existing, "status": "pending", "mcp_tool": cfg.MCPTool}}
