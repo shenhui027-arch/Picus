@@ -365,10 +365,20 @@ func customTemplateToPageTemplate(id int64, name, category, theme, baseKey strin
 		ObservationLayout: len(spec.Slots) == 0,
 		Example:           true,
 	}
+	base, _ := templateVersion(baseKey, baseVersion)
 	for i := range t.Slots {
-		t.Slots[i].Sources = slices.Clone(t.Slots[i].Sources)
-		if binding, exists := bindings[t.Slots[i].Key]; exists {
-			t.Slots[i].Sources = []SlotSource{binding}
+		slot := &t.Slots[i]
+		slot.Sources = slices.Clone(slot.Sources)
+		// Preserve the catalog label when Studio copies a built-in slot unchanged.
+		if slot.LabelKey == "" && slot.Label != "" {
+			if j := slices.IndexFunc(base.Slots, func(s TemplateSlot) bool {
+				return s.Key == slot.Key && s.Label == slot.Label
+			}); j >= 0 {
+				slot.LabelKey = cmp.Or(base.Slots[j].LabelKey, "pages.slots."+slot.Key)
+			}
+		}
+		if binding, exists := bindings[slot.Key]; exists {
+			slot.Sources = []SlotSource{binding}
 		}
 	}
 	for i := range t.Blocks {

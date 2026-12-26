@@ -405,6 +405,52 @@ func TestCustomTemplateCRUDAndForkLifecycle(t *testing.T) {
 	}
 }
 
+func TestStudioMetricLabelsSurvivePublication(t *testing.T) {
+	spec := &CustomTemplateLayout{
+		Slots: []TemplateSlot{
+			required("kpi", "请求数", prom("value")),
+			required("kpi_2", "超时数", prom("value")),
+		},
+		Blocks: []TemplateBlock{{Key: "kpi", Type: "stats", Title: "请求概览", Width: "half", Slots: []string{"kpi", "kpi_2"}}},
+	}
+	if err := normalizeAndValidateLayout(spec); err != nil {
+		t.Fatal(err)
+	}
+	tpl, _ := customTemplateToPageTemplate(11, "运营指标", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+	sources := map[string]Source{
+		"E1": {Ref: "E1", Kind: "query_promql", State: "ok", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":81}]}`)},
+		"E2": {Ref: "E2", Kind: "query_promql", State: "ok", MinRole: "viewer", Result: json.RawMessage(`{"mode":"instant","items":[{"value":0}]}`)},
+	}
+	bindings := map[string]TemplateBinding{"kpi": {Ref: "E1", Pick: "value"}, "kpi_2": {Ref: "E2", Pick: "value"}}
+	check := func(doc Document, dropped []string, issues []Issue) {
+		t.Helper()
+		if len(issues) != 0 || len(dropped) != 0 || len(doc.Blocks) != 1 || len(doc.Blocks[0].Items) != 2 {
+			t.Fatalf("invalid KPI layout: %+v, dropped=%v issues=%v", doc.Blocks, dropped, issues)
+		}
+		for i, item := range doc.Blocks[0].Items {
+			slot := spec.Slots[i]
+			if item.Label != slot.Label || item.LabelKey != "" || item.Ref != bindings[slot.Key].Ref {
+				t.Fatalf("metric lost its name or changed source: %+v", item)
+			}
+		}
+		if _, err := Validate(doc, "zh-CN"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, doc, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, false)
+	check(doc, dropped, issues)
+	doc, _, dropped, issues = ExpandWorkflowTemplate(tpl, bindings, sources)
+	check(doc, dropped, issues)
+
+	base, _ := Template("service-health")
+	spec = layoutFromPageTemplate(base)
+	saved, ok := customTemplateToPageTemplate(12, "副本", base.Category, base.Theme, base.Key, base.Version, nil, spec)
+	slot, found := templateSlot(saved, "p95")
+	if !ok || !found || slot.LabelKey != "pages.slots.p95" {
+		t.Fatalf("preset lost its translated metric label: %+v", slot)
+	}
+}
+
 func TestMixedStudioLayoutDropsIncompleteBlocks(t *testing.T) {
 	spec := &CustomTemplateLayout{
 		Slots: []TemplateSlot{required("metric", "CPU", SlotSource{Kind: "*"})},

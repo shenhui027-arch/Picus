@@ -331,7 +331,7 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 			if tb.Type == "callout" {
 				continue // a workflow publication has no authored conclusion
 			}
-			block := templateBlock(tb, resolved, r, t.Slots, "")
+			block := templateBlock(tb, resolved, r, t, "")
 			if block.Type == "" || block.Type == "evidence" && len(block.EvidenceRows) == 0 {
 				continue
 			}
@@ -403,7 +403,7 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		}
 		i := slices.IndexFunc(layout.Blocks, func(b TemplateBlock) bool { return tb.Key == b.Key })
 		if i >= 0 {
-			b := templateBlock(layout.Blocks[i], bindings, r, t.Slots, header.Summary)
+			b := templateBlock(layout.Blocks[i], bindings, r, t, header.Summary)
 			if t.Key == "service-health" && b.Key == "error_rate" && slices.ContainsFunc(doc.Blocks, func(chart Block) bool {
 				return chart.Key == "signals" && slices.Contains(blockRefs(chart), b.Ref)
 			}) {
@@ -649,7 +649,8 @@ func (t TemplateBlock) baseBlock() Block {
 	return b
 }
 
-func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, slots []TemplateSlot, summary string) Block {
+func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *resolver, tpl PageTemplate, summary string) Block {
+	slots := tpl.Slots
 	sources := r.sources
 	b := t.baseBlock()
 	b.Fold, b.Unit = t.Fold, t.Unit
@@ -725,14 +726,20 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 					}
 				}
 			}
-			labelKey := "pages.slots." + key
+			label, labelKey := "", "pages.slots."+key
 			if i := slices.IndexFunc(slots, func(s TemplateSlot) bool { return s.Key == key }); i >= 0 {
-				labelKey = cmp.Or(slots[i].LabelKey, labelKey)
+				slot := slots[i]
+				if slot.LabelKey != "" {
+					labelKey = slot.LabelKey
+				} else if IsCustomTemplate(tpl.Key) && slot.Label != "" {
+					// Studio slot IDs are user-defined and have no translation catalog.
+					label, labelKey = truncate(slot.Label, 32), ""
+				}
 			}
 			if b.Type == "kv" {
-				b.Pairs = append(b.Pairs, Pair{LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
+				b.Pairs = append(b.Pairs, Pair{Key: label, LabelKey: labelKey, Ref: binding.Ref, Pick: pick})
 			} else if len(b.Items) < 4 {
-				item := Item{LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
+				item := Item{Label: label, LabelKey: labelKey, Ref: binding.Ref, Pick: pick}
 				if source.Kind == "brief_activity" || source.Kind == "brief_security" {
 					item.Unit = "count"
 				}
