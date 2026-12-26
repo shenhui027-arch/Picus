@@ -195,6 +195,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	q := url.Values{"query": {selector}}
 	w.values(q)
 	var resp struct {
+		logSearchMeta
 		ServiceLabel  string            `json:"service_label"`
 		Total         int64             `json:"total"`
 		Levels        []logStatsLevel   `json:"levels"`
@@ -214,6 +215,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		Counts map[string]int64 `json:"counts"`
 	}
 	out := struct {
+		logSearchMeta
 		Selector      string            `json:"selector"`
 		Window        windowOut         `json:"window"`
 		Total         int64             `json:"total"`
@@ -231,14 +233,23 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	for _, p := range resp.Points {
 		out.Timeline.Points = append(out.Timeline.Points, point{t.formatTime(time.UnixMilli(p.Time)), p.Counts})
 	}
-	if resp.Total == 0 {
+	out.include(resp.logSearchMeta)
+	if out.partial() {
+		out.Note = partialLogsNote
+	} else if resp.Total == 0 {
 		out.Note = noLogsNote
 	}
 	k := len(resp.Services) + resp.OtherServices.Services
-	var errors int64
+	var errors, warnPlus, unknown int64
 	for _, level := range resp.Levels {
 		if level.Level == "error" {
 			errors += level.Count
+		}
+		switch {
+		case logWarnPlus(level.Level):
+			warnPlus += level.Count
+		case level.Level == "" || strings.EqualFold(level.Level, "unknown"):
+			unknown += level.Count
 		}
 	}
 	for {
@@ -271,20 +282,16 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 		}
 	}
 	finish := w.withTargets(targets)
+	if out.partial() {
+		read := fmt.Sprintf("已统计 %d 行，其中 error %d 行", resp.Total, errors)
+		return finish(result(out, partialLogSummary(read, warnPlus > 0)))
+	}
 	if t.verdicts.Off {
 		return finish(result(out, summary))
 	}
+	source := cmp.Or(out.SourceKind, "Loki")
 	if resp.Total == 0 {
-		return w.withSpan(concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), "Loki", "没有日志", noLogsCaveat)))
-	}
-	var warnPlus, unknown int64
-	for _, level := range resp.Levels {
-		switch {
-		case logWarnPlus(level.Level):
-			warnPlus += level.Count
-		case level.Level == "" || strings.EqualFold(level.Level, "unknown"):
-			unknown += level.Count
-		}
+		return w.withSpan(concluded(out, summary, noDataConclusion("log_stats", quoted(selector), t.span(w), source, "没有日志", noLogsCaveat)))
 	}
 	gaps := 0
 	for _, p := range resp.Points {
@@ -315,7 +322,7 @@ func (t *toolset) runLogStats(ctx context.Context, user auth.User, raw json.RawM
 	} else {
 		blind = append(blind, "只检查了该服务全部实例合计的日志有没有中断，没有逐个实例检查；服务有多个实例时某个实例停止输出日志会被合计掩盖")
 	}
-	return finish(concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), "Loki", found, blind...)))
+	return finish(concluded(out, summary, normalConclusion("log_stats", quoted(selector), t.span(w), source, found, blind...)))
 }
 
 func logJSONSize(v any) (int, error) {

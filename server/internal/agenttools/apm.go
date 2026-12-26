@@ -146,6 +146,25 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		return agent.ToolResult{}, err
 	}
 	if a.View == "trace-logs" {
+		var rawMeta, meta logSearchMeta
+		if raw := out["status"]; raw != nil {
+			if err := json.Unmarshal(raw, &rawMeta.Status); err != nil {
+				return agent.ToolResult{}, err
+			}
+		}
+		if raw := out["coverage"]; raw != nil {
+			if err := json.Unmarshal(raw, &rawMeta.Coverage); err != nil {
+				return agent.ToolResult{}, err
+			}
+		}
+		meta.include(rawMeta)
+		if meta.Coverage != nil {
+			out["status"], _ = json.Marshal(meta.Status)
+			out["coverage"], _ = json.Marshal(meta.Coverage)
+			if meta.partial() {
+				out["partial"] = json.RawMessage("true")
+			}
+		}
 		var logs []struct {
 			Time    float64 `json:"time"`
 			Line    string  `json:"line"`

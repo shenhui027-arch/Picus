@@ -16,9 +16,11 @@ func (t *toolset) logEnvironment(ctx context.Context, user auth.User, w window, 
 	q := url.Values{}
 	w.values(q)
 	var lookupErr error
+	var searches logSearchMeta
 	for _, name := range labels {
 		q.Set("label", name)
 		var resp struct {
+			logSearchMeta
 			Items []struct {
 				Values []string `json:"values"`
 			} `json:"items"`
@@ -27,11 +29,15 @@ func (t *toolset) logEnvironment(ctx context.Context, user auth.User, w window, 
 			lookupErr = err
 			continue
 		}
+		searches.include(resp.logSearchMeta)
 		for _, item := range resp.Items {
 			if slices.Contains(item.Values, env) {
 				return name, ""
 			}
 		}
+	}
+	if searches.partial() {
+		return "", fmt.Sprintf("日志标签没有读全，无法确认环境 %s，日志没有按环境过滤", env)
 	}
 	if lookupErr != nil {
 		return "", fmt.Sprintf("Loki 没能确认环境 %s 的 %s 标签，日志没有按环境过滤（%s）", env, strings.Join(labels, "、"), lookupErr)

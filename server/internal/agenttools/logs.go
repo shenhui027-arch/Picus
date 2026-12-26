@@ -17,13 +17,15 @@ import (
 	"picus/internal/auth"
 	"picus/internal/logpattern"
 	"picus/internal/redact"
+	"picus/internal/telemetry"
 )
 
 const (
 	defaultLogLimit = 50
 	maxLogLineRunes = 500
-	noLogsNote      = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
-	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志还没有进入 Loki。"
+	noLogsCaveat    = "可能是选择器的标签或关键字不对、这段时间确实没有日志，或日志尚未采集。"
+	noLogsNote      = "这段时间内该查询没有匹配的日志。" + noLogsCaveat
+	partialLogsNote = "日志没有读全，已返回的内容只代表读到的部分，无法排除遗漏。"
 	// A few lines can be shorter than a verdict, and an info line about a config reload or flag
 	// change can be the answer, so give the model the lines themselves.
 	fewLogLines = 5
@@ -42,8 +44,54 @@ const logqlSchema = `{
   "required": ["query"]
 }`
 
+// Loki omits coverage. ES and OpenSearch can return incomplete results with HTTP 200.
+type logSearchMeta struct {
+	SourceKind string                 `json:"source_kind,omitempty"`
+	Status     string                 `json:"status,omitempty"`
+	Coverage   *telemetry.LogCoverage `json:"coverage,omitempty"`
+}
+
+// Keep only coverage facts, never backend errors or shard details. Samples can
+// span several searches, including windows that did not win a peak comparison.
+func (m *logSearchMeta) include(part logSearchMeta) {
+	m.SourceKind = part.SourceKind
+	if part.Coverage == nil && part.Status == "" {
+		return
+	}
+	c := telemetry.LogCoverage{Complete: part.Status == "complete"}
+	if part.Coverage != nil {
+		c = *part.Coverage
+		c.ShardErrors, c.ErrorCode, c.Error = nil, "", ""
+	}
+	if part.Status != "" && part.Status != "complete" {
+		c.Status = part.Status
+	}
+	if m.Coverage == nil {
+		m.Coverage = &telemetry.LogCoverage{Complete: true}
+	}
+	c = telemetry.MergeLogCoverage(*m.Coverage, c)
+	if !c.Complete && c.Status == "complete" {
+		c.Status = "partial"
+	}
+	m.Status, m.Coverage = c.Status, &c
+}
+
+func (m logSearchMeta) partial() bool {
+	return m.Coverage != nil && !m.Coverage.Complete
+}
+
+// Only a partial scan with no signal is inconclusive. An error we did see
+// remains evidence even if part of the search is missing.
+func partialLogSummary(summary string, signal bool) string {
+	if signal {
+		return summary + "（" + summaryPartial + "）"
+	}
+	return summaryPartial + "，" + summary
+}
+
 // logqlOut is the result of query_logql as the tool writes it.
 type logqlOut struct {
+	logSearchMeta
 	Source        string            `json:"source"`
 	Query         string            `json:"query"`
 	Window        windowOut         `json:"window"`
@@ -195,6 +243,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit + 1)}}
 	win.values(q)
 	var resp struct {
+		logSearchMeta
 		Source string `json:"source"`
 		Items  []struct {
 			Time    float64           `json:"time"`
@@ -217,16 +266,24 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		LevelCountsOf: "返回的这些行",
 		Lines:         []logqlLine{},
 	}
+	out.include(resp.logSearchMeta)
+	source := cmp.Or(singleLine(resp.Source), resp.SourceKind, "Loki")
+	if out.partial() {
+		out.Note = partialLogsNote
+	}
 	if len(resp.Items) > limit {
 		resp.Items = resp.Items[:limit]
 	}
 	out.Returned = len(resp.Items)
 	if len(resp.Items) == 0 {
+		if out.partial() {
+			return win.withSpan(result(out, summaryPartial))
+		}
 		out.Note = noLogsNote
 		if t.verdicts.Off {
 			return win.withSpan(result(out, summaryNoLogs))
 		}
-		return win.withSpan(concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"),
+		return win.withSpan(concluded(out, summaryNoLogs, noDataConclusion("query_logql", quoted(query), t.span(win), source,
 			"没有匹配的日志", noLogsCaveat)))
 	}
 	out.CommonLabels = map[string]string{}
@@ -297,12 +354,16 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	// answer in the lines; only a plain look at a stream is judged, and only when the lines returned
 	// are all there were: a sample of the newest lines says nothing of the older ones. A few lines
 	// are given as they are (fewLogLines).
-	if !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines {
+	judge := !t.verdicts.Off && !picksLines(query) && !out.HasMore && len(resp.Items) > fewLogLines
+	if out.partial() || judge {
 		var suspect int64
 		for _, item := range resp.Items {
 			if suspectLine(item.Level, item.Line) {
 				suspect++
 			}
+		}
+		if out.partial() {
+			return finish(result(out, partialLogSummary("已读 "+summary, suspect > 0)))
 		}
 		if suspect <= t.verdicts.LogWarnLines {
 			found := fmt.Sprintf("匹配的全部 %d 行里没有 warn 及以上级别、也没有读起来像报错的日志", len(resp.Items))
@@ -310,7 +371,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 				found = fmt.Sprintf("匹配的全部 %d 行里 warn 及以上或像报错的只有 %d 行，未超过阈值 %d 行", len(resp.Items), suspect, t.verdicts.LogWarnLines)
 			}
 			out.Verdict = "no_anomaly"
-			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), cmp.Or(singleLine(resp.Source), "Loki"), found)))
+			return finish(concluded(out, summary, normalConclusion("query_logql", quoted(query), t.span(win), source, found)))
 		}
 	}
 	return finish(result(out, summary))

@@ -152,6 +152,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	}
 	q := url.Values{"query": {entry.query}, "template": {entry.text}, "order": {a.Order}, "limit": {strconv.Itoa(limit)}}
 	var resp struct {
+		logSearchMeta
 		Items []struct {
 			NS      string            `json:"ns"`
 			Time    float64           `json:"time"`
@@ -170,6 +171,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		More    bool   `json:"more"`
 	}
 	merged := resp
+	var searches logSearchMeta
 	for i := range spans {
 		j := i
 		if a.Order == "latest" {
@@ -181,6 +183,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		if err := t.get(ctx, user, "/api/v1/telemetry/logs/samples", q, &part); err != nil {
 			return agent.ToolResult{}, err
 		}
+		searches.include(part.logSearchMeta)
 		if i == 0 || (a.Order == "peak" && part.Matched > merged.Matched) {
 			merged = part
 		} else if a.Order != "peak" {
@@ -195,6 +198,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	}
 	resp = merged
 	out := struct {
+		logSearchMeta
 		ID           string            `json:"id"`
 		Ref          string            `json:"ref"`
 		Template     string            `json:"template"`
@@ -212,10 +216,13 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
 		Order:  a.Order, More: resp.More, Lines: []logSampleLine{},
 	}
+	out.logSearchMeta = searches
 	if len(spans) > 1 {
 		out.Windows = t.logSpansOut(spans)
 	}
-	if len(resp.Items) == 0 {
+	if out.partial() {
+		out.Note = partialLogsNote
+	} else if len(resp.Items) == 0 {
 		out.Note = fmt.Sprintf("这个时间窗里没有取到属于这个模板的日志行（读了 %d 行，都不匹配）。可以换 window 或 order，或用 query_logql 直接按 logql 查。", resp.Read)
 	} else if resp.Dropped > 0 {
 		out.Note = fmt.Sprintf("logql 多选中了 %d 行不属于这个模板的日志，已略去。", resp.Dropped)
@@ -269,7 +276,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 				maxRunes = 400
 			}
 			for i := range out.Lines {
-				out.Lines[i].Line = clip(resp.Items[i].Line, maxRunes)
+				out.Lines[i].Line = clip(out.Lines[i].Line, maxRunes)
 			}
 			stage++
 			continue
@@ -286,7 +293,12 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		}
 		out.Note = appendLogNote(strings.TrimSpace(out.Note), fmt.Sprintf("输出大小受限，省略了 %d 行原文。", omitted))
 	}
-	res, err := result(out, fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned))
+	summary := fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned)
+	if out.partial() {
+		signal := slices.ContainsFunc(out.Lines, func(line logSampleLine) bool { return suspectLine(line.Level, line.Line) })
+		summary = partialLogSummary("已取到"+summary, signal)
+	}
+	res, err := result(out, summary)
 	if err == nil && out.Returned > 0 {
 		res.Targets = appendTarget(nil, map[string]string{"service_name": entry.service})
 	}
