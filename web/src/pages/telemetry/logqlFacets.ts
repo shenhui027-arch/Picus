@@ -43,7 +43,7 @@ function decodeValue(raw: string): string {
  * The selector's inside is split at top-level commas; a part that is not `name op value` (op one of
  * `=`, `!=`, `=~`, `!~`, the value one quoted string) makes `matchers` null, as does an unclosed `{`.
  */
-function splitQuery(query: string): Parts {
+export function splitQuery(query: string): Parts {
   let quote: '"' | '`' | null = null;
   let escaped = false;
   const stack: string[] = [];

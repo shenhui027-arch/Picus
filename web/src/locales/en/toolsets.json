@@ -133,7 +133,7 @@
     },
     "query_logql": {
       "name": "Query logs",
-      "desc": "Exact log lines by keyword, trace_id or condition"
+      "desc": "Find log lines by label or trace_id. Only Loki supports LogQL line filters."
     },
     "log_stats": {
       "name": "Log volume",
