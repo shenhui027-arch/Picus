@@ -164,7 +164,7 @@ export function ReportDetailToolbar({
                   label: (
                     <span className="inline-flex items-center gap-1">
                       <LayoutGrid size={12} aria-hidden />
-                      <span className="hidden @[640px]/toolbar:inline">{t('viewModes.canvas')}</span>
+                      <span className="sr-only @[640px]/toolbar:not-sr-only">{t('viewModes.canvas')}</span>
                     </span>
                   ),
                 },
@@ -173,7 +173,7 @@ export function ReportDetailToolbar({
                   label: (
                     <span className="inline-flex items-center gap-1">
                       <FileText size={12} aria-hidden />
-                      <span className="hidden @[640px]/toolbar:inline">{t('viewModes.document')}</span>
+                      <span className="sr-only @[640px]/toolbar:not-sr-only">{t('viewModes.document')}</span>
                     </span>
                   ),
                 },
@@ -182,7 +182,7 @@ export function ReportDetailToolbar({
                   label: (
                     <span className="inline-flex items-center gap-1">
                       <Presentation size={12} aria-hidden />
-                      <span className="hidden @[640px]/toolbar:inline">{t('viewModes.deck')}</span>
+                      <span className="sr-only @[640px]/toolbar:not-sr-only">{t('viewModes.deck')}</span>
                     </span>
                   ),
                 },
@@ -196,6 +196,7 @@ export function ReportDetailToolbar({
               variant={editingCanvas ? 'primary' : 'secondary'}
               onClick={onToggleEditCanvas}
               aria-pressed={editingCanvas}
+              aria-label={editingCanvas ? t('canvasEdit.exitButton') : t('canvasEdit.editButton')}
             >
               <SlidersHorizontal size={13} aria-hidden />
               <span className="hidden @[720px]/toolbar:inline">

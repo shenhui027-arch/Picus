@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { PageTemplate } from '../reports/types';
 import type { StepOf } from './api';
-import { emptyDefinition, localIssues, normalized, TRIGGER } from './model';
+import { emptyDefinition, localIssues, normalized, retainedStepTests, TRIGGER } from './model';
 
 it('round-trips older queries with null or omitted arguments through the editor', () => {
   const definition = emptyDefinition();
@@ -47,4 +47,23 @@ it('validates a page slot against a compatible upstream query before saving', ()
   expect(localIssues(definition, undefined, templates)).toEqual([
     { step: page.id, code: 'template_slot_mismatch', field: 'bindings.trend', hint: 'Trend' },
   ]);
+});
+
+it('only reuses upstream previews while the step and its inputs are still current', () => {
+  const source: StepOf<'query'> = {
+    id: 'src', name: 'Source', type: 'query', position: { x: 0, y: 0 },
+    config: { tool: 'brief_activity', args: {} },
+  };
+  const before = {
+    ...emptyDefinition(),
+    steps: [source, { ...source, id: 'next' }, { ...source, id: 'other' }],
+    edges: [{ from: 'src', to: 'next' }],
+  };
+  const cache = { src: 1, next: 2, other: 3 };
+  const edit = (change: Partial<typeof source>) => ({ ...before, steps: [{ ...source, ...change }, ...before.steps.slice(1)] });
+  expect(retainedStepTests(cache, before, edit({ position: { x: 5, y: 0 } }))).toEqual(cache);
+  expect(retainedStepTests(cache, before, edit({ config: { tool: 'brief_activity', args: { minutes: 15 } } }))).toEqual({ other: 3 });
+  expect(retainedStepTests(cache, before, before, 'src')).toEqual({ other: 3 });
+  const removed = { ...before, steps: before.steps.slice(1), edges: [] };
+  expect(retainedStepTests(retainedStepTests(cache, before, removed), removed, before)).toEqual({ other: 3 });
 });

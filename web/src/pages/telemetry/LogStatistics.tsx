@@ -317,7 +317,8 @@ export function FacetsAside({ query, facets, serviceLabel, levelLabel, range, ru
 
   if (folded || empty) {
     return (
-      <aside aria-label={t('logs.facets.label')} className="hidden shrink-0 flex-col items-center border-r border-panel-2 py-3 pl-3 pr-1 md:flex">
+      <aside aria-label={t('logs.facets.label')} className={`${empty ? 'hidden md:flex' : 'flex'} shrink-0 items-center justify-between border-b border-panel-2 px-4 py-1 md:flex-col md:border-b-0 md:border-r md:py-3 md:pl-3 md:pr-1`}>
+        <span className="text-xs font-medium text-muted md:hidden">{t('logs.facets.title')}</span>
         <Tooltip content={empty ? t('logs.facets.empty') : t('logs.facets.expand')}>
           <span>
             <IconButton label={t('logs.facets.expand')} disabled={empty} onClick={() => fold(false)}>
@@ -331,7 +332,7 @@ export function FacetsAside({ query, facets, serviceLabel, levelLabel, range, ru
 
   return (
     <aside aria-label={t('logs.facets.label')} className="ui-scroll ui-reveal flex max-h-[30vh] shrink-0 flex-col gap-3.5 overflow-y-auto border-b border-panel-2 px-4 py-3 text-[13px] md:max-h-none md:w-56 md:border-b-0 md:border-r md:pl-7 md:pr-3">
-      <div className="-mb-1 hidden items-center justify-between md:flex">
+      <div className="-mb-1 flex items-center justify-between">
         <span className="text-xs font-medium text-muted">{t('logs.facets.title')}</span>
         <IconButton label={t('logs.facets.collapse')} onClick={() => fold(true)} className="!size-6">
           <PanelLeftClose size={14} aria-hidden />

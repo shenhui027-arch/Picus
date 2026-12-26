@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
 import { fetchApmBaseline, fetchApmLatency, type ApmLatencyResult, type ApmRedList, type ApmRedRow } from '../telemetry/apmApi';
 import { TooltipProvider } from '../../ui';
 import { instanceChanges, InstanceHistory } from './InstanceHistory';
+import { ServiceDetail } from './ServiceDetail';
 import { HeroSummaryStrip, requestRateSeries, ServiceEndpointsTab, ServiceInstancesTab, ServiceLatencyGrid, TopEndpointsPair } from './ServiceApmPanels';
 
 const historicalSummary: ApmLatencyResult = {
@@ -89,12 +90,48 @@ vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
   const { default: devices } = await import('../../locales/en/devices.json');
   const { default: telemetry } = await import('../../locales/en/telemetry.json');
+  const { default: topology } = await import('../../locales/en/topology.json');
   const instance = createInstance();
-  await instance.init({ lng: 'en', fallbackLng: false, resources: { en: { devices, telemetry } } });
-  return { default: instance };
+  await instance.init({ lng: 'en', fallbackLng: false, resources: { en: { devices, telemetry, topology } } });
+  return { default: instance, i18n: instance };
 });
 
-it('shows the slow endpoint P95 and P99 independently', () => {
+it('keeps every service headline percentile on the same window even when the last bucket was fast', () => {
+  const client = new QueryClient();
+  client.setQueryData(['assets', 'service', 7], {
+    service: { id: 7, name: 'checkout', kind: 'service', status: 'ok' }, now: '2026-12-26T00:00:00Z',
+  });
+  const shared = {
+    ...historicalSummary, window: [100_000, 400_000],
+    baseline: [{ metric: 'p95_ms', current: 153, baseline: null, change_ratio: null, history: [], samples: 0 }],
+  };
+  client.setQueryData(['telemetry', 'apm', 'latency', 'grid', 'checkout', '', '', '', '', 100, 400], {
+    ...shared,
+    series: { ...shared.series, p50_ms: [[400_000, 7]], p95_ms: [[400_000, 30]], p99_ms: [[400_000, 32]] },
+  });
+  const render = (p99: number | null) => {
+    client.setQueryData(['telemetry', 'apm', 'latency', 'hero', 'checkout', '', '', 100, 400], {
+      ...shared, step: 300,
+      series: { ...shared.series, p50_ms: [[400_000, 25]], p95_ms: [[400_000, 153]], p99_ms: [[400_000, p99]] },
+    });
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={['/services/7?from=100&to=400&tab=instances']}>
+              <Routes><Route path="/services/:id" element={<ServiceDetail />} /></Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    return html.replace(/<[^>]+>/g, '');
+  };
+  expect(render(280)).toContain('P95 latency153 msP50 25 msP99 latency280 ms');
+  expect(render(null)).toContain('P95 latency153 msP50 25 msP99 latencyMissing');
+});
+
+it('preserves independent endpoint ranks and percentiles when the request leaderboard is truncated', () => {
   const queryClient = new QueryClient();
   const selector = { service: 'checkout' };
   const range = { start: 100, end: 200 };
@@ -104,13 +141,29 @@ it('shows the slow endpoint P95 and P99 independently', () => {
       p50_ms: null, p95_ms: null, p99_ms: 480, error_rate: null,
     }],
   });
+  queryClient.setQueryData(['telemetry', 'apm', 'endpoints', 'top-err', 'checkout', '', '', 100, 200], {
+    items: [{ labels: { span_name: 'GET /failed' }, requests: 1, rps: 0.01, error_rate: 1 }],
+  });
+  function Leaderboards() {
+    const endpoints = useQuery<ApmRedList>({
+      queryKey: ['requests'],
+      enabled: false,
+      initialData: {
+        items: [{ labels: { span_name: 'GET /popular' }, requests: 900, rps: 9, p50_ms: 5, p95_ms: 10, p99_ms: 15, error_rate: 0 }],
+        total: 1, matched: 3, truncated: true, sort: 'requests', window: [100_000, 200_000], source: 'Prometheus', warnings: [],
+      },
+    });
+    return <TopEndpointsPair selector={selector} range={range} endpointsQuery={endpoints} onSelectEndpoint={vi.fn()} onViewAll={vi.fn()} />;
+  }
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
-        <TopEndpointsPair selector={selector} range={range} onSelectEndpoint={vi.fn()} onViewAll={vi.fn()} />
+        <Leaderboards />
       </QueryClientProvider>
     </I18nextProvider>,
   );
+  expect(html).toContain('GET /failed');
+  expect(html).not.toContain('GET /popular');
   expect(html).toContain('P95 —');
   expect(html).toContain('P99 480 ms');
 });

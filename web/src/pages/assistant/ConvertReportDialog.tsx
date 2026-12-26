@@ -50,7 +50,7 @@ export function ConvertReportDialog({
         size="lg"
         title={t('convert.title')}
         description={form.messageId ? t('convert.descriptionTurn') : t('convert.descriptionConversation')}
-        className="!max-h-[min(88dvh,820px)] !overflow-hidden"
+        className="!max-h-[min(88dvh,820px)]"
       >
         <ConvertReportForm {...form} onClose={() => onOpenChange(false)} />
       </DialogContent>
@@ -151,7 +151,7 @@ export function ConvertReportForm({
   const orderedVisibleItems = useMemo(() => [...customItems, ...builtinItems], [customItems, builtinItems]);
 
   const topRecommendedKey = useMemo(() => {
-    let bestKey = '';
+    let bestKey: string | undefined;
     let bestScore = 0;
     for (const item of orderedVisibleItems) {
       const rec = recommendations.get(item.key);
@@ -312,7 +312,7 @@ export function ConvertReportForm({
       </DialogFooter>
     </div>
   ) : (
-    <div className="flex min-h-0 flex-col gap-3">
+    <div className="flex shrink-0 flex-col gap-3">
       {templates.isPending && items.length === 0 ? (
         <div className="flex items-center gap-2 py-6 text-xs text-muted">
           <Spinner size={14} />
@@ -372,7 +372,7 @@ export function ConvertReportForm({
             <div
               role="radiogroup"
               aria-label={t('convert.selectTemplate')}
-              className="flex max-h-[min(46dvh,380px)] min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5 [scrollbar-width:thin]"
+              className="flex max-h-[min(46dvh,380px)] min-h-0 flex-col gap-3 overflow-y-auto pr-0.5 [scrollbar-width:thin]"
             >
               {customItems.length > 0 && (
                 <div className="flex flex-col gap-2">

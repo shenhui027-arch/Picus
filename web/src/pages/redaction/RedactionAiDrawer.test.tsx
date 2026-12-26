@@ -132,6 +132,28 @@ describe('RedactionAiDrawer & RedactionTestResults', () => {
     expect(html).toContain('data-false-positive="true"');
   });
 
+  it('does not reuse a passing check after its input was edited or count builtin-only masking as a candidate hit', async () => {
+    const prior: TestRedactionResponse = {
+      valid: true, warnings: [], ready_to_save: true,
+      positive_passed: 1, positive_total: 1, negative_passed: 0, negative_total: 0,
+      positive_results: [{ input: 'CORP-12', output: '[REDACTED]', hits: 1, matched: true, spans: [] }],
+      negative_results: [],
+    };
+    const html = await renderMarkup(
+      <RedactionAiDrawer
+        open canEdit onApply={vi.fn()} onClose={vi.fn()}
+        initialState={{ pattern: 'CORP-[0-9]+', positiveText: 'different sample', negativeText: '', testResult: prior }}
+      />,
+    );
+    expect(html).toContain('different sample');
+    expect(html).not.toContain('data-testid="ready-to-save"');
+    expect(html).not.toContain('CORP-12');
+    expect(buildPatternSamples({
+      ...prior, ready_to_save: false, positive_passed: 0,
+      positive_results: [{ ...prior.positive_results[0], hits: 0, matched: false }],
+    })).toEqual([]);
+  });
+
   it('shows green ready_to_save badge and builds clean {name, pattern, samples} handoff payload', async () => {
     const passing: TestRedactionResponse = {
       valid: true,

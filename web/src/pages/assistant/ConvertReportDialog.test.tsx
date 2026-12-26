@@ -317,6 +317,24 @@ describe('ConvertReportDialog payload & visual rendering', () => {
     });
   });
 
+  it('keeps the first template keyboard reachable when no template is recommended', () => {
+    const client = new QueryClient();
+    client.setQueryData(['pages', 'templates', 'assistant'], { items: builtinTemplates });
+    client.setQueryData(['pages', 'custom-templates', 'assistant'], { items: [], total: 0 });
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={makeI18n()}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <TooltipProvider>
+              <ConvertReportForm conversationId="55" language="zh-CN" onClose={vi.fn()} />
+            </TooltipProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    expect(html.match(/role="radio" aria-checked="true" tabindex="0"/gi)).toHaveLength(1);
+  });
+
   it('renders custom + built-in visual template cards, recommendation badge, and Issue #836 WhatIf selector', () => {
     const client = new QueryClient();
     client.setQueryData(['pages', 'templates', 'assistant'], { items: builtinTemplates });

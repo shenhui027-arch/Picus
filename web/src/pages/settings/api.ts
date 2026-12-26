@@ -139,6 +139,10 @@ export const ecsDefaultFields: LogFieldMapping = {
   environment: 'service.environment',
 };
 
+// A blank environment mapping lets the server match either ECS or OTel.
+// An explicit service.environment is a single-field override, even though it is the hint.
+export const logFieldDefaults: LogFieldMapping = { ...ecsDefaultFields, environment: '' };
+
 const logIndexPatternRe = /^[a-zA-Z0-9_][a-zA-Z0-9_.*:@-]{0,254}$/;
 
 /** Mirrors backend config.ValidLogIndexPattern: rejects bare `*`, `_all`, path traversal, and invalid chars. */
@@ -172,7 +176,7 @@ export interface Source {
   engine?: string;
   environment?: string;
   indices?: string[];
-  fields?: LogFieldMapping;
+  fields?: Partial<LogFieldMapping>;
   /** Set by a save that replaced Grafana: the sources picked from the old one's catalog, now unbound. */
   unbound?: UnboundSource[];
 }
@@ -241,8 +245,8 @@ export function mergeInferredFields(
   current: LogFieldMapping | undefined,
   inferred: Partial<LogFieldMapping> | null | undefined,
 ): LogFieldMapping {
-  const base: LogFieldMapping = { ...ecsDefaultFields, ...(current ?? {}) };
-  if (!inferred) return base;
+  const base = current ?? logFieldDefaults;
+  if (!inferred) return { ...base };
   const pick = (key: keyof LogFieldMapping) => {
     const val = inferred[key]?.trim();
     return val ? val : base[key];
@@ -417,7 +421,7 @@ export const savedDraft = (source: Source): Draft => {
     base.engine = source.engine || source.kind;
     base.environment = source.environment ?? '';
     base.indices = source.indices ? [...source.indices] : [];
-    base.fields = { ...ecsDefaultFields, ...(source.fields ?? {}) };
+    base.fields = { ...logFieldDefaults, ...source.fields };
   }
   return base;
 };

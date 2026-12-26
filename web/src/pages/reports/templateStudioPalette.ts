@@ -297,6 +297,11 @@ export function createDefaultSlotForPaletteItem(
   };
 }
 
+export function appendStudioSection(draft: StudioDraft, title: string): StudioDraft {
+  const id = generateUniqueBlockKey(String(draft.sections.length + 1), draft.sections.map(section => section.id));
+  return { ...draft, sections: [...draft.sections, { id, title }] };
+}
+
 export function appendStudioBlock(draft: StudioDraft, item: PaletteItem, title: string): StudioDraft {
   const key = generateUniqueBlockKey(item.keyPrefix, draft.blocks.map(b => b.key));
   const defaultSlot = createDefaultSlotForPaletteItem(
@@ -549,8 +554,7 @@ export function buildLayoutSpecFromDraft(draft: StudioDraft): CustomTemplateLayo
     if (!sec.title.trim() && !sec.titleKey) return;
     sections.push({
       number: String(idx + 1),
-      ...(sec.title.trim() ? { title: sec.title.trim() } : {}),
-      ...(!sec.title.trim() && sec.titleKey ? { title_key: sec.titleKey } : {}),
+      ...(sec.titleKey ? { title_key: sec.titleKey } : { title: sec.title.trim() }),
       block_keys: assigned,
     });
   });

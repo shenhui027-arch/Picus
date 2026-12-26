@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, ChevronRight, Code2, Eye, Play, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Button, CopyButton, Drawer, Expand, Segmented, Spinner, Textarea } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -7,7 +7,7 @@ import { PageView } from '../reports/blocks/PageView';
 import type { PageSnapshot } from '../reports/types';
 import { useTestStep, type Definition, type Step, type StepStatus, type TestStepResponse, type TestUpstreamOutput, type Trigger } from './api';
 import type { CachedStepTest } from './fields';
-import { ancestorsOf } from './model';
+import { ancestorsOf, contentOf } from './model';
 import { StepStatusBadge, TypeMark, useFormatDurationMs, useReason } from './parts';
 
 export const isTestableStep = (step: Step) =>
@@ -85,12 +85,17 @@ export function TestStepDrawer({ open, step, definition, testCache, onCacheResul
   const [triggerText, setTriggerText] = useState(() => JSON.stringify(defaultMockTrigger(definition.trigger), null, 2));
   const [triggerError, setTriggerError] = useState<string | null>(null);
   const [result, setResult] = useState<TestStepResponse | null>(null);
-  const [resultStepId, setResultStepId] = useState<string | null>(null);
+  const active = useRef(0);
+  const key = step && open ? JSON.stringify([step.id, contentOf(definition)]) : null;
+  const [resultKey, setResultKey] = useState<string | null>(key);
   const [pageViewTab, setPageViewTab] = useState<'preview' | 'json'>('preview');
 
-  // Reset result when switching steps.
-  if (step && resultStepId !== step.id) {
-    setResultStepId(step.id);
+  // Do not attach an in-flight result to a later draft, even when it reuses the same ID.
+  useLayoutEffect(() => { active.current++; }, [key]);
+  if (resultKey !== key) {
+    setResultKey(key);
+  }
+  if (key !== null && resultKey !== key) {
     setResult(null);
     setPageViewTab('preview');
     setTriggerText(JSON.stringify(defaultMockTrigger(definition.trigger), null, 2));
@@ -133,6 +138,7 @@ export function TestStepDrawer({ open, step, definition, testCache, onCacheResul
         };
       }
     }
+    const request = ++active.current;
     testStep.mutate(
       {
         step,
@@ -142,6 +148,7 @@ export function TestStepDrawer({ open, step, definition, testCache, onCacheResul
       },
       {
         onSuccess: response => {
+          if (request !== active.current) return;
           setResult(response);
           onCacheResult(step.id, response);
         },
@@ -236,7 +243,7 @@ export function TestStepDrawer({ open, step, definition, testCache, onCacheResul
                   spellCheck={false}
                   aria-label={t('testStep.mockTrigger')}
                   value={triggerText}
-                  onChange={e => { setTriggerText(e.target.value); if (triggerError) setTriggerError(null); }}
+                  onChange={e => { active.current++; setResult(null); setTriggerText(e.target.value); if (triggerError) setTriggerError(null); }}
                   className="font-mono text-xs leading-5"
                 />
                 {triggerError && <p role="alert" className="m-0 text-xs text-bad-text">{triggerError}</p>}

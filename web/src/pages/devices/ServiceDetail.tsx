@@ -15,7 +15,6 @@ import { SilenceButton } from '../silences/SilenceButton';
 import {
   fetchApmCoverage,
   fetchApmEndpoints,
-  fetchApmLatency,
   fetchApmProfiles,
   hasEbpfInstrumentation,
   useApmCapabilities,
@@ -320,18 +319,10 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
     retry: false,
   });
 
-  const sharedLatencyQuery = useQuery({
-    queryKey: ['telemetry', 'apm', 'latency', 'grid', selector.service, selector.namespace ?? '', selector.environment ?? '', '', '', range.start, range.end],
-    queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: false, baseline: true }),
-    placeholderData: keepPreviousData,
-    staleTime: 20_000,
-    retry: false,
-  });
-
   const sharedEndpointsQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'endpoints', 'full', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'requests', 100),
-    placeholderData: keepPreviousData,
+    enabled: activeTab === 'overview' || activeTab === 'endpoints',
     staleTime: 20_000,
     retry: false,
   });
@@ -442,7 +433,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
 
       {stale && <StaleStrip onRetry={onRetry} />}
 
-      <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} latencyQuery={sharedLatencyQuery} />
+      <HeroSummaryStrip selector={selector} range={range} currentInstances={service.figures?.instances ?? null} />
 
       <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList className="sticky top-0 z-10 bg-bg">
@@ -459,7 +450,7 @@ function ServiceView({ service, now, crumbs, stale, onRetry }: { service: Servic
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
-          <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} latencyQuery={sharedLatencyQuery} />
+          <ServiceLatencyGrid selector={selector} range={range} onZoom={setZoomRange} />
           <TrendScope key={service.id} title={service.name} nodeId={service.id}><ResourceTrends nodeId={service.id} /></TrendScope>
 
           <TopEndpointsPair

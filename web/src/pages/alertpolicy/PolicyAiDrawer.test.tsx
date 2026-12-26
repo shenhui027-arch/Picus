@@ -338,6 +338,11 @@ describe('PolicyAiDrawer & SimulationImpactCard', () => {
       }),
     ).toBe(true);
 
+    const replay = { kind: 'silence', resultKind: 'silence', candidate: silenceCandidate, canApply: true, lookbackDays: 14 } as const;
+    expect(isPolicyCandidateApplicable({ ...replay, candidate: null, simulation: validSim })).toBe(false);
+    expect(isPolicyCandidateApplicable({ ...replay, simulation: validSim })).toBe(false);
+    expect(isPolicyCandidateApplicable({ ...replay, simulation: { ...validSim, lookback_days: 14 } })).toBe(true);
+
     const mismatchHtml = await renderMarkup(
       <PolicyAiDrawer
         open

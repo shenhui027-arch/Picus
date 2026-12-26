@@ -103,7 +103,7 @@ export function useTemplateStudioDraft(
       scope: isAdmin ? draft.scope : ('personal' as const),
       theme: draft.theme,
       layout_spec,
-      ...(Object.keys(draft.bindings).length > 0 ? { bindings: draft.bindings } : {}),
+      bindings: draft.bindings,
     };
 
     submitting.current = true;

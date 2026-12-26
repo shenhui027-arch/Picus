@@ -21,7 +21,7 @@ import { useHistoryStack } from './history';
 import { Inspector, type RunLimits } from './Inspector';
 import { autoLayoutGraph } from './layout';
 import {
-  connectNewStepFromHandle, contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
+  connectNewStepFromHandle, contentOf, duplicateSelection, emptyDefinition, fromFlow, GAP_X, GAP_Y, limits, localIssues, NODE_W, newStep, nextStepId, normalized, reaches, retainedStepTests, sameRevision, scaffoldPageQueries, spliceStepOnEdge, stepTypes, toEdge, toFlow, TRIGGER,
   type StepNode, type WfEdge, type WfNode,
 } from './model';
 import { RefreshWarning, useWorkflowReportTemplates } from './parts';
@@ -89,7 +89,6 @@ function EditorBody({
   const [searchOpen, setSearchOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [testingStepId, setTestingStepId] = useState<string | null>(null);
-  const [testCache, setTestCache] = useState<Record<string, CachedStepTest>>({});
   const [fitTrigger, setFitTrigger] = useState(0);
   const viewing = workflowID !== null && params.has('version') ? Number(params.get('version')) : null;
   const version = useVersion(workflowID ?? 0, workflowID === null ? null : viewing);
@@ -106,7 +105,11 @@ function EditorBody({
   const graphRef = useRef<GraphSnapshot>({ nodes, edges, notes, runLimits });
   graphRef.current = { nodes, edges, notes, runLimits };
 
-  const mark = useCallback((kind: keyof Edits) => setEdits(current => (current[kind] ? current : { ...current, [kind]: true })), []);
+  const editRevision = useRef(0);
+  const mark = useCallback((kind: keyof Edits) => {
+    editRevision.current++;
+    setEdits(current => (current[kind] ? current : { ...current, [kind]: true }));
+  }, []);
   const readOnly = !canOperate;
   const dirty = edits.content || edits.layout || edits.name;
   const saved = workflowID !== null;
@@ -116,6 +119,12 @@ function EditorBody({
   if (review && (!canSave || viewing !== null || !sameRevision(review.workflow, workflow))) setReview(null);
   const definition = useMemo(() => fromFlow(nodes, edges, { ...runLimits, notes }), [nodes, edges, runLimits, notes]);
   const trigger = definition.trigger;
+  const [tested, setTested] = useState<{ draft: Definition; results: Record<string, CachedStepTest> } | null>(null);
+  const testCache = tested?.results ?? {};
+  if (tested && tested.draft !== definition) {
+    const results = retainedStepTests(tested.results, tested.draft, definition);
+    setTested(Object.keys(results).length ? { draft: definition, results } : null);
+  }
 
   // Someone saved a newer version (seen on a refetch): a draft with nothing unsaved follows it; one with edits keeps them, and saving asks first.
   const newer = !!workflow && (workflow.version !== base.version || workflow.updated_at !== base.updatedAt);
@@ -179,10 +188,12 @@ function EditorBody({
 
   const explicitDelete = useRef(false);
   const onBeforeDelete = useCallback(async () => {
+    // React Flow emits separate edge and node removals for a single delete.
+    history.breakCoalesce();
     if (explicitDelete.current) { explicitDelete.current = false; return true; }
     const active = document.activeElement;
     return !active || active === document.body || !!active.closest('.react-flow');
-  }, []);
+  }, [history.breakCoalesce]);
 
   const focusIssue = (issue: Issue) => {
     if (issue.step) focusNode(issue.step);
@@ -240,10 +251,10 @@ function EditorBody({
     graphRef.current = { ...graphRef.current, nodes: nextNodes };
     setNodes(nextNodes);
     if (changes.some(change => change.type === 'remove')) {
-      history.record({ ...graphRef.current, nodes: nextNodes });
+      history.record(graphRef.current, 'delete');
       mark('content');
     } else if (changes.some(change => change.type === 'position' && change.position)) {
-      history.record({ ...graphRef.current, nodes: nextNodes }, 'node-drag');
+      history.record(graphRef.current, 'node-drag');
       mark('layout');
     }
   }, [history, mark]);
@@ -253,7 +264,7 @@ function EditorBody({
     graphRef.current = { ...graphRef.current, edges: nextEdges };
     setEdges(nextEdges);
     if (changes.some(change => change.type === 'remove')) {
-      history.record({ ...graphRef.current, edges: nextEdges });
+      history.record(graphRef.current, 'delete');
       mark('content');
       setIssues(current => current.filter(issue => issue.code !== 'cycle' && issue.code !== 'unreachable'));
     }
@@ -446,17 +457,21 @@ function EditorBody({
   }, [commitGraph, description, mark, name, saved, t]);
 
   const handleCacheTestResult = useCallback((stepId: string, response: TestStepResponse) => {
-    setTestCache(current => ({
-      ...current,
-      [stepId]: {
-        status: response.status,
-        output: response.output,
-        error: response.reason_code || undefined,
-        schema_paths: response.schema_paths ?? [],
-        duration_ms: response.duration_ms,
+    const result = {
+      status: response.status,
+      output: response.output,
+      error: response.reason_code || undefined,
+      schema_paths: response.schema_paths ?? [],
+      duration_ms: response.duration_ms,
+    };
+    setTested(current => ({
+      draft: definition,
+      results: {
+        ...retainedStepTests(current?.results ?? {}, current?.draft ?? definition, definition, stepId),
+        [stepId]: result,
       },
     }));
-  }, []);
+  }, [definition]);
 
   // ——— Saving and running ———
 
@@ -464,11 +479,15 @@ function EditorBody({
 
   const send = (input: WorkflowInput, reviewed?: Workflow) => {
     if (!canSave || viewing !== null || create.isPending || update.isPending || (reviewed && !sameRevision(reviewed, workflow))) return;
+    history.breakCoalesce();
+    const submittedRevision = editRevision.current;
     const handlers = {
       onSuccess: (result: Workflow) => {
-        setEdits(clean);
+        if (submittedRevision === editRevision.current) {
+          setEdits(clean);
+          setIssues([]);
+        }
         setBase({ version: result.version, updatedAt: result.updated_at });
-        setIssues([]);
         setReview(null);
         client.setQueryData<Workflow>(['workflows', 'one', result.id], { ...result, definition: result.definition ?? definition });
         const changed = !workflow || result.version !== workflow.version;
@@ -535,10 +554,11 @@ function EditorBody({
   const canRun = canOperate && saved && ready && viewing === null && !versionChanged && !startRun.isPending;
   const start = (input: ManualRunInput) => {
     if (!canRun || input.version !== workflow?.version) return;
+    const confirmedRevision = editRevision.current;
     startRun.mutate(input, {
       onSuccess: run => {
         setRunDialog(current => current && { ...current, open: false });
-        leave.pass();
+        if (confirmedRevision === editRevision.current) leave.pass();
         void navigate(`/workflows/${run.workflow_id || workflowID}/runs/${run.id}`);
       },
       onError: error => {

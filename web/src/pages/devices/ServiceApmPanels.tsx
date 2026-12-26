@@ -88,32 +88,27 @@ export function HeroSummaryStrip({
   selector,
   range,
   currentInstances,
-  latencyQuery: sharedLatency,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
   currentInstances: number | null;
-  latencyQuery?: UseQueryResult<ApmLatencyResult>;
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
-  const localLatencyQuery = useQuery({
+  // The last chart bucket cannot stand in for the selected window's histogram.
+  const latencyQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'latency', 'hero', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: true, baseline: true }),
-    enabled: !sharedLatency,
-    placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
-  const latencyQuery = sharedLatency ?? localLatencyQuery;
   const summary = latencyQuery.data;
   const baselineByMetric = new Map(summary?.baseline?.map(item => [item.metric, item]));
   const series = summary?.series;
   const requests = latestPoint(series?.requests);
-  const rps = (sharedLatency ? baselineByMetric.get('rps')?.current : null)
-    ?? (summary && requests !== null && summary.step > 0 ? requests / summary.step : null);
-  const errorRate = (sharedLatency ? baselineByMetric.get('error_rate')?.current : null) ?? latestPoint(series?.error_rate);
+  const rps = summary && requests !== null && summary.step > 0 ? requests / summary.step : null;
+  const errorRate = latestPoint(series?.error_rate);
   const p50 = latestPoint(series?.p50_ms);
-  const p95 = (sharedLatency ? baselineByMetric.get('p95_ms')?.current : null) ?? latestPoint(series?.p95_ms);
+  const p95 = latestPoint(series?.p95_ms);
   const p99 = latestPoint(series?.p99_ms);
   const apdex = latestPoint(series?.apdex);
   const threshold = summary?.apdex_threshold_ms;
@@ -251,19 +246,17 @@ export function ServiceLatencyGrid({
   range,
   onZoom,
   chartHeight = 165,
-  latencyQuery: sharedLatency,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
   onZoom: (next: TimeRange) => void;
   chartHeight?: number;
-  latencyQuery?: UseQueryResult<ApmLatencyResult>;
 }) {
   const { t } = useTranslation(['devices', 'telemetry']);
   const timezone = useTimezone();
   const navigate = useNavigate();
   const jump = useAssetJump();
-  const localQuery = useQuery({
+  const query = useQuery({
     queryKey: [
       'telemetry',
       'apm',
@@ -278,12 +271,9 @@ export function ServiceLatencyGrid({
       range.end,
     ],
     queryFn: () => fetchApmLatency({ kind: 'service', selector }, range, { summary: false }),
-    enabled: !sharedLatency,
-    placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
-  const query = sharedLatency ?? localQuery;
 
   const subject = [selector.service, selector.namespace, selector.environment, selector.endpoint].filter(Boolean).join(' · ');
   const syncKey = JSON.stringify(['apm-service', selector.service, selector.namespace, selector.environment, selector.endpoint, selector.instance]);
@@ -497,7 +487,7 @@ export function TopEndpointsPair({
   range,
   onSelectEndpoint,
   onViewAll,
-  endpointsQuery: sharedEndpoints,
+  endpointsQuery,
 }: {
   selector: ApmServiceSelector;
   range: TimeRange;
@@ -506,11 +496,12 @@ export function TopEndpointsPair({
   endpointsQuery?: UseQueryResult<ApmRedList>;
 }) {
   const { t } = useTranslation('devices');
+  // Request-volume leaders cannot stand in for the slowest or most error-prone endpoints.
+  const sharedEndpoints = endpointsQuery?.data?.truncated ? undefined : endpointsQuery;
   const localSlowQuery = useQuery({
     queryKey: ['telemetry', 'apm', 'endpoints', 'top-slow', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'p95', 5),
     enabled: !sharedEndpoints,
-    placeholderData: keepPreviousData,
     staleTime: 25_000,
     retry: false,
   });
@@ -518,7 +509,6 @@ export function TopEndpointsPair({
     queryKey: ['telemetry', 'apm', 'endpoints', 'top-err', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'error_rate', 5),
     enabled: !sharedEndpoints,
-    placeholderData: keepPreviousData,
     staleTime: 25_000,
     retry: false,
   });
@@ -670,7 +660,6 @@ export function ServiceEndpointsTab({
     queryKey: ['telemetry', 'apm', 'endpoints', 'full', selector.service, selector.namespace ?? '', selector.environment ?? '', range.start, range.end],
     queryFn: () => fetchApmEndpoints(selector, range, 'requests', 100),
     enabled: !sharedEndpoints,
-    placeholderData: keepPreviousData,
     staleTime: 20_000,
     retry: false,
   });
@@ -759,7 +748,7 @@ export function ServiceEndpointsTab({
         />
         {query.data && (
           <span className="text-xs text-dim tabular-nums">
-            {t('service.apm.showingCount', { shown: rows.length, total: query.data.total })}
+            {t('service.apm.showingCount', { shown: rows.length, total: query.data.matched })}
           </span>
         )}
       </div>

@@ -40,7 +40,7 @@ it('supports elasticsearch and opensearch log stores with api_key auth and index
   expect(isValidLogIndexPattern('logs..prod')).toBe(false);
   expect(isValidLogIndexPattern('   ')).toBe(false);
 
-  const draft = savedDraft({
+  const source = {
     kind: 'elasticsearch',
     name: 'Elasticsearch',
     url: 'https://es.prod.internal:9200',
@@ -57,11 +57,15 @@ it('supports elasticsearch and opensearch log stores with api_key auth and index
     engine: 'elasticsearch',
     environment: 'prod',
     indices: ['logs-app-*'],
-    fields: { ...ecsDefaultFields, service: 'kubernetes.labels.app' },
-  });
+    fields: { service: 'kubernetes.labels.app' },
+  } satisfies Parameters<typeof savedDraft>[0];
+  const draft = savedDraft(source);
   expect(draft.auth_type).toBe('api_key');
   expect(draft.environment).toBe('prod');
   expect(draft.indices).toEqual(['logs-app-*']);
   expect(draft.fields?.service).toBe('kubernetes.labels.app');
   expect(draft.fields?.timestamp).toBe('@timestamp');
+  expect(draft.fields?.environment).toBe('');
+  expect(savedDraft({ ...source, fields: ecsDefaultFields }).fields?.environment).toBe('service.environment');
+  expect(savedDraft({ ...source, kind: 'opensearch', fields: { environment: 'env' } }).fields?.environment).toBe('env');
 });

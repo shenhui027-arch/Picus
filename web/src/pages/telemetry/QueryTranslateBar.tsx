@@ -23,6 +23,8 @@ export interface QueryTranslateBarProps {
   currentQuery: string;
   /** Called when the user clicks "Apply & run" on a generated query. */
   onApply: (query: string) => void;
+  /** Editors can accept a draft that failed validation, without running it. */
+  onInsert?: (query: string) => void;
   /** Optional override for translation API calls (used in tests). */
   translator?: typeof translateObservabilityQuery;
   /** Optional initial state for controlled previews/tests. */
@@ -40,6 +42,7 @@ export function QueryTranslateBar({
   dialect,
   currentQuery,
   onApply,
+  onInsert,
   translator = translateObservabilityQuery,
   initialOpen = false,
   initialResult = null,
@@ -91,6 +94,7 @@ export function QueryTranslateBar({
     const controller = new AbortController();
     abortRef.current = controller;
     setBusyDirection(direction);
+    setResult(null);
     setErrorMsg(null);
     setApplied(false);
     setLastRequest({ direction, input });
@@ -109,7 +113,7 @@ export function QueryTranslateBar({
       setResult(response);
       setCollapsed(false);
     } catch (error) {
-      if ((error as { name?: string } | null)?.name === 'AbortError') return;
+      if (controller.signal.aborted || (error as { name?: string } | null)?.name === 'AbortError') return;
       setErrorMsg(
         resolveTranslateError(error, {
           noModel: t('translator.noModelHint'),
@@ -298,6 +302,7 @@ export function QueryTranslateBar({
             setApplied(false);
           }}
           onApply={result.direction === 'nl_to_query' ? handleApply : undefined}
+          onInsert={onInsert}
           applied={applied}
         />
       )}

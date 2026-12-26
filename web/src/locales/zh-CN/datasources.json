@@ -72,7 +72,7 @@
     "fields": {
       "title": "字段映射（ECS）",
       "custom": "已自定义",
-      "hint": "映射文档中的时间、服务、级别、Trace ID 等字段，默认采用 ECS 规范。",
+      "hint": "默认采用 ECS 规范。环境字段留空时同时识别 service.environment 和 deployment.environment，填入后只使用指定字段。",
       "timestamp": "时间字段",
       "service": "服务名字段",
       "level": "日志级别字段",

@@ -137,6 +137,16 @@ it('merges inferred ES fields without blanking undetected keys and renders inspe
   expect(esHtml).toContain(datasources.inspect.applyFields);
   expect(esHtml).toContain('app.name');
   expect(esHtml).toContain('checkout');
+
+  const emptyHtml = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <SourceInspectCard
+        result={{ kind: 'elasticsearch', status: 'empty', summary: 'No samples', fields: ecsDefaultFields }}
+        onApplyFields={() => {}}
+      />
+    </I18nextProvider>,
+  );
+  expect(emptyHtml).not.toContain(datasources.inspect.applyFields);
   expect(esHtml).toContain(datasources.inspect.confidence.high);
 
   const promHtml = renderToStaticMarkup(

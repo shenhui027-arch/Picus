@@ -13,6 +13,7 @@ import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineVi
 import { buildTemplateSnapshot } from './templatePreview';
 import {
   appendStudioBlock,
+  appendStudioSection,
   draftToPreviewTemplate,
   MAX_STUDIO_BLOCKS,
   MAX_STUDIO_COVER,
@@ -157,11 +158,7 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
   const addSection = () => {
     const clean = newSectionTitle.trim();
     if (!clean || draft.sections.length >= MAX_STUDIO_SECTIONS) return;
-    const id = String(draft.sections.length + 1);
-    setDraft(prev => ({
-      ...prev,
-      sections: [...prev.sections, { id, title: clean }],
-    }));
+    setDraft(prev => appendStudioSection(prev, clean));
     setNewSectionTitle('');
   };
 
@@ -365,7 +362,7 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
                   maxLength={64}
                   onChange={e => setNewSectionTitle(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       addSection();
                     }
@@ -373,7 +370,13 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
                   placeholder={t('studio.addSectionPlaceholder')}
                   className="h-7 flex-1 text-xs"
                 />
-                <Button size="sm" variant="secondary" disabled={!newSectionTitle.trim()} onClick={addSection}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={t('studio.addSectionPlaceholder')}
+                  disabled={!newSectionTitle.trim() || draft.sections.length >= MAX_STUDIO_SECTIONS}
+                  onClick={addSection}
+                >
                   <Plus size={12} aria-hidden />
                 </Button>
               </div>

@@ -72,7 +72,7 @@
     "fields": {
       "title": "欄位對映（ECS）",
       "custom": "已自定義",
-      "hint": "對映文件中的時間、服務、級別、Trace ID 等欄位，預設採用 ECS 規範。",
+      "hint": "預設採用 ECS 規範。環境欄位留空時同時識別 service.environment 和 deployment.environment，填入後只使用指定欄位。",
       "timestamp": "時間欄位",
       "service": "服務名欄位",
       "level": "日誌級別欄位",

@@ -30,7 +30,7 @@ function ChipList({ title, items, max = 16, mono = true }: { title: string; item
         {shown.map(item => (
           <span
             key={item}
-            className={`rounded border border-line bg-bg/70 px-1.5 py-0.5 text-[11px] text-fg ${mono ? 'font-mono' : ''}`}
+            className={`max-w-full [overflow-wrap:anywhere] rounded border border-line bg-bg/70 px-1.5 py-0.5 text-[11px] text-fg ${mono ? 'font-mono' : ''}`}
           >
             {item}
           </span>
@@ -57,12 +57,13 @@ export function SourceInspectCard({
   const logStore = isLogStoreKind(result.kind as SourceKind);
   const caps = result.capabilities ? Object.entries(result.capabilities) : [];
   const preview = result.preview_rows ?? [];
-  const hasInferredFields = !!result.fields && fieldKeys.some(k => Boolean(result.fields?.[k]));
+  const hasInferredFields = result.status === 'ok' && (result.sampled_count ?? 0) > 0 &&
+    fieldKeys.some(k => Boolean(result.fields?.[k]));
 
   return (
     <section
       aria-label={t('inspect.title')}
-      className={`ui-reveal flex flex-col gap-3 rounded-xl border p-3 text-xs ${
+      className={`ui-reveal flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere] rounded-xl border p-3 text-xs ${
         ok
           ? 'border-accent/40 bg-panel/70 text-fg'
           : warn
@@ -99,14 +100,14 @@ export function SourceInspectCard({
         </div>
       </header>
 
-      {logStore && result.fields && (
+      {logStore && hasInferredFields && (
         <div className="flex flex-col gap-2 rounded-lg border border-panel-2 bg-bg/60 p-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-fg">
               <Sparkles size={12} aria-hidden className="text-accent-fg" />
               {t('inspect.inferredFields')}
             </span>
-            {onApplyFields && hasInferredFields && (
+            {onApplyFields && (
               <Button
                 size="sm"
                 variant="primary"
@@ -124,13 +125,13 @@ export function SourceInspectCard({
               return (
                 <li
                   key={key}
-                  className="flex items-center justify-between gap-2 rounded border border-panel-2/80 bg-panel/50 px-2 py-1"
+                  className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-panel-2/80 bg-panel/50 px-2 py-1"
                 >
                   <span className="min-w-0 truncate text-[11px] text-muted">
                     {t(`form.fields.${key}`)}
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    <code className="font-mono text-[11px] text-fg">{val || '—'}</code>
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                    <code className="min-w-0 font-mono text-[11px] text-fg">{val || '—'}</code>
                     {conf && (
                       <Badge tone={confidenceTone(conf)}>
                         {t(`inspect.confidence.${conf}`, { defaultValue: conf })}

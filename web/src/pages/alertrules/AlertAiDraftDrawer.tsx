@@ -63,6 +63,7 @@ export function AlertAiDraftPreview({
 }) {
   const { t } = useTranslation('alertrules');
   const isAnomaly = draft.kind === 'anomaly';
+  const busy = savingAnomaly || submittingProposal || backtesting;
 
   return (
     <div className="ui-reveal flex flex-col gap-4 border-t border-panel-2 pt-4">
@@ -116,7 +117,7 @@ export function AlertAiDraftPreview({
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-fg">{t('aiCopilot.draftPreview')}</span>
-          <Button size="sm" disabled={backtesting || !!jsonError} onClick={onRerunBacktest}>
+          <Button size="sm" disabled={busy || !!jsonError} onClick={onRerunBacktest}>
             {backtesting ? <Spinner size={13} /> : <Play size={13} aria-hidden />}
             {backtesting ? t('aiCopilot.backtesting') : t('aiCopilot.rerunBacktest')}
           </Button>
@@ -126,6 +127,7 @@ export function AlertAiDraftPreview({
           rows={10}
           spellCheck={false}
           value={draftJson}
+          disabled={busy}
           onChange={e => onDraftJsonChange(e.target.value)}
           className="resize-y font-mono text-xs leading-5"
         />
@@ -147,14 +149,14 @@ export function AlertAiDraftPreview({
             <>
               <Button
                 variant="primary"
-                disabled={!canSaveAnomaly || savingAnomaly || !!jsonError}
+                disabled={!canSaveAnomaly || busy || !!jsonError}
                 onClick={() => onSaveAnomaly('shadow')}
               >
                 {savingAnomaly ? <Spinner size={13} /> : <EyeOff size={14} aria-hidden />}
                 {savingAnomaly ? t('aiCopilot.saving') : t('aiCopilot.saveShadow')}
               </Button>
               <Button
-                disabled={!canSaveAnomaly || savingAnomaly || !!jsonError}
+                disabled={!canSaveAnomaly || busy || !!jsonError}
                 onClick={() => onSaveAnomaly('active')}
               >
                 {t('aiCopilot.saveActive')}
@@ -163,7 +165,7 @@ export function AlertAiDraftPreview({
           ) : (
             <Button
               variant="primary"
-              disabled={!canEditCustom || !!jsonError}
+              disabled={!canEditCustom || busy || !!jsonError}
               onClick={onOpenCustomEditor}
             >
               <FileCheck2 size={14} aria-hidden />
@@ -172,7 +174,7 @@ export function AlertAiDraftPreview({
           )}
           <Button
             variant="secondary"
-            disabled={submittingProposal || !!jsonError}
+            disabled={busy || !!jsonError}
             onClick={onSubmitProposal}
           >
             {submittingProposal ? <Spinner size={13} /> : <Send size={14} aria-hidden />}
@@ -207,6 +209,8 @@ export function AlertAiDraftDrawer({
   const [preview, setPreview] = useState<{ draft: string; result: BacktestResult } | null>(null);
   const activeBacktest = preview?.draft === draftJson && preview.result.window === window ? preview.result : null;
 
+  const busy = aiDraft.isPending || backtestMut.isPending || saveAnomaly.isPending || createProposal.isPending;
+
   const parseDraftJson = (): { value: Record<string, unknown> | null; error: string | null } => {
     if (!draftJson.trim()) return { value: null, error: t('aiCopilot.invalidJson') };
     try {
@@ -225,7 +229,9 @@ export function AlertAiDraftDrawer({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || aiDraft.isPending) return;
+    if (!trimmed || busy) return;
+    setResult(null);
+    setPreview(null);
     aiDraft.mutate(
       {
         prompt: trimmed,
@@ -245,7 +251,8 @@ export function AlertAiDraftDrawer({
   };
 
   const rerunBacktest = () => {
-    if (!result || !parsed.value) return;
+    if (busy || !result || !parsed.value) return;
+    setPreview(null);
     backtestMut.mutate(
       { kind: result.kind, window, rule: parsed.value },
       {
@@ -256,7 +263,7 @@ export function AlertAiDraftDrawer({
   };
 
   const handleSaveAnomaly = (mode: 'shadow' | 'active') => {
-    if (!parsed.value) return;
+    if (!canSaveAnomaly || busy || !parsed.value) return;
     const key = extractAnomalyKey(parsed.value);
     saveAnomaly.mutate(
       { draft: parsed.value, mode },
@@ -283,7 +290,7 @@ export function AlertAiDraftDrawer({
   };
 
   const handleSubmitProposal = () => {
-    if (!result || !parsed.value) return;
+    if (busy || !result || !parsed.value) return;
     const isAnomaly = result.kind === 'anomaly';
     const key = typeof parsed.value.name === 'string' ? parsed.value.name.trim() : '';
     const title =
@@ -391,7 +398,7 @@ export function AlertAiDraftDrawer({
               />
             </div>
 
-            <Button type="submit" variant="primary" disabled={!prompt.trim() || aiDraft.isPending}>
+            <Button type="submit" variant="primary" disabled={!prompt.trim() || busy}>
               {aiDraft.isPending ? <Spinner size={14} /> : <Wand2 size={14} aria-hidden />}
               {aiDraft.isPending ? t('aiCopilot.generating') : t('aiCopilot.generate')}
             </Button>
