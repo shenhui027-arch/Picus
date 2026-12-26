@@ -96,7 +96,7 @@ export function LogRecordDrawer({
     <Drawer
       open={recordRef !== null}
       onClose={onClose}
-      width="w-[min(760px,100vw)]"
+      width="log-record-drawer w-[min(760px,100vw)]"
       title={t('logs.record.title')}
       meta={
         resolvedRef && (

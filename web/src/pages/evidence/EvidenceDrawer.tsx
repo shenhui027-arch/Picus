@@ -190,7 +190,10 @@ function EvidenceRecord({ item, compact, children }: { item: EvidenceItem; compa
                 </span>
                 {ref.environment && <Badge tone="neutral">{ref.environment}</Badge>}
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => setInspectingRecord(ref)}>
+                  <Button size="sm" variant="secondary" aria-haspopup="dialog" onClick={event => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setInspectingRecord(ref);
+                  }}>
                     <FileText size={12} aria-hidden />
                     {t('drawer.inspectOriginal')}
                   </Button>
