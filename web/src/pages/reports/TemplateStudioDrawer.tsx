@@ -104,8 +104,13 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
       setErrorMsg(t('studio.validation.blocksRange'));
       return;
     }
+    const next = appendStudioBlock(draft, item, t(item.defaultTitleKey));
+    if (next === draft) {
+      setErrorMsg(t('studio.validation.slotsLimit'));
+      return;
+    }
     setErrorMsg(null);
-    setDraft(prev => appendStudioBlock(prev, item, t(item.defaultTitleKey)));
+    setDraft(next);
   };
 
   const updateBlock = (key: string, patch: Partial<StudioBlockDraft>) => {
@@ -113,6 +118,7 @@ export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudi
   };
 
   const removeBlock = (key: string) => {
+    setErrorMsg(null);
     setDraft(prev => removeStudioBlock(prev, key));
   };
 

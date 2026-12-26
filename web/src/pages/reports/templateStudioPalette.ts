@@ -302,27 +302,64 @@ export function appendStudioSection(draft: StudioDraft, title: string): StudioDr
   return { ...draft, sections: [...draft.sections, { id, title }] };
 }
 
+function isStudioKpi(block: StudioBlockDraft, slots: TemplateSlot[]): boolean {
+  if (
+    block.type !== 'stats' || !/^kpi(?:_\d+)?$/.test(block.key) ||
+    !block.slots || block.slots[0] !== block.key || block.optional_slots?.length
+  ) return false;
+  return block.slots.every(key => {
+    const slot = slots.find(s => s.key === key);
+    return slot && !slot.label_key && slot.sources?.length === SCALAR_SOURCES.length &&
+      SCALAR_SOURCES.every(src => slot.sources.some(s => s.kind === src.kind && s.pick === src.pick));
+  });
+}
+
+function kpiLabel(title: string, number: number): string {
+  // A rendered metric label has room for 32 characters, including its ordinal.
+  return `${Array.from(title.trim()).slice(0, 30).join('').trimEnd()} ${number}`;
+}
+
+// Stats need two scalar values. Keep the original slot key and any saved binding
+// when reopening a one-slot Studio template. Preset and observation layouts use other shapes.
+function completeStudioKpis(draft: StudioDraft): StudioDraft {
+  const slots = [...draft.slots];
+  const blocks = draft.blocks.map(block => {
+    if (block.slots?.length !== 1 || slots.length >= MAX_STUDIO_SLOTS || !isStudioKpi(block, slots)) return block;
+    const index = slots.findIndex(slot => slot.key === block.key);
+    const first = slots[index];
+    const title = first.label || block.title || block.key;
+    const key = generateUniqueBlockKey(block.key, slots.map(slot => slot.key));
+    slots.splice(index, 1,
+      { ...first, label: kpiLabel(title, 1) },
+      { key, label: kpiLabel(title, 2), required: false, sources: SCALAR_SOURCES.map(s => ({ ...s })) },
+    );
+    return { ...block, slots: [first.key, key] };
+  });
+  return { ...draft, blocks, slots };
+}
+
 export function appendStudioBlock(draft: StudioDraft, item: PaletteItem, title: string): StudioDraft {
-  const key = generateUniqueBlockKey(item.keyPrefix, draft.blocks.map(b => b.key));
+  const key = generateUniqueBlockKey(item.keyPrefix, [...draft.blocks, ...draft.slots].map(entry => entry.key));
   const defaultSlot = createDefaultSlotForPaletteItem(
     key,
     item,
     title,
     draft.slots.map(s => s.key),
   );
+  if (!defaultSlot || (item.type === 'stats' && draft.slots.length + 2 > MAX_STUDIO_SLOTS)) return draft;
   const nextBlock: StudioBlockDraft = {
     key,
     type: item.type,
     ...(item.kind ? { kind: item.kind } : {}),
     title,
     width: item.defaultWidth,
-    slots: defaultSlot ? [defaultSlot.key] : [],
+    slots: [defaultSlot.key],
   };
-  return {
+  return completeStudioKpis({
     ...draft,
     blocks: [...draft.blocks, nextBlock],
-    slots: defaultSlot ? [...draft.slots, defaultSlot] : draft.slots,
-  };
+    slots: [...draft.slots, defaultSlot],
+  });
 }
 
 export function updateStudioBlock(
@@ -334,18 +371,19 @@ export function updateStudioBlock(
   let slots = draft.slots;
   const target = blocks.find(b => b.key === key);
   if (target && (patch.kind !== undefined || patch.title !== undefined)) {
-    const ownSlotKey = target.slots?.[0] === key ? key : undefined;
-    if (ownSlotKey) {
+    if (target.slots && target.slots[0] === key) {
+      const ownKeys = isStudioKpi(target, draft.slots) ? target.slots : [key];
       slots = draft.slots.map(slot => {
-        if (slot.key !== ownSlotKey) return slot;
+        const index = ownKeys.indexOf(slot.key);
+        if (index < 0) return slot;
         const nextSources =
           target.type === 'chart' && patch.kind
             ? defaultSourcesForChartKind(patch.kind as ChartKind)
             : slot.sources;
-        const nextLabel =
-          patch.title !== undefined && !slot.label_key && patch.title.trim() && !/[<>]/.test(patch.title)
-            ? sanitizeSlotLabel(patch.title, slot.key)
-            : slot.label;
+        let nextLabel = slot.label;
+        if (patch.title?.trim() && !slot.label_key && !/[<>]/.test(patch.title)) {
+          nextLabel = ownKeys.length > 1 ? kpiLabel(patch.title, index + 1) : sanitizeSlotLabel(patch.title, slot.key);
+        }
         return { ...slot, label: nextLabel, sources: nextSources };
       });
     }
@@ -365,13 +403,13 @@ export function removeStudioBlock(draft: StudioDraft, key: string): StudioDraft 
   );
   const nextBindings = { ...draft.bindings };
   for (const dk of droppedKeys) delete nextBindings[dk];
-  return {
+  return completeStudioKpis({
     ...draft,
     blocks: remaining,
     cover: draft.cover.filter(k => k !== key),
     slots: nextSlots,
     bindings: nextBindings,
-  };
+  });
 }
 
 export function createBlankStudioDraft(defaultTitles: {
@@ -399,7 +437,7 @@ export function createBlankStudioDraft(defaultTitles: {
       sources: SERIES_SOURCES.map(s => ({ ...s })),
     },
   ];
-  return {
+  return completeStudioKpis({
     editingId: null,
     name: '',
     description: '',
@@ -435,7 +473,7 @@ export function createBlankStudioDraft(defaultTitles: {
     cover: ['kpi', 'trend'],
     slots,
     bindings: {},
-  };
+  });
 }
 
 export function draftFromCustomTemplate(
@@ -470,7 +508,7 @@ export function draftFromCustomTemplate(
     ? (ct.category as TemplateCategory)
     : 'analysis';
 
-  return {
+  return completeStudioKpis({
     editingId: ct.id,
     name: ct.name,
     description: ct.description ?? '',
@@ -484,7 +522,7 @@ export function draftFromCustomTemplate(
     cover: [...(spec?.cover ?? projected?.cover ?? [])],
     slots: [...(spec?.slots ?? projected?.slots ?? [])],
     bindings: { ...(ct.bindings ?? {}) },
-  };
+  });
 }
 
 export function validateStudioDraft(draft: StudioDraft): string | null {
@@ -499,6 +537,7 @@ export function validateStudioDraft(draft: StudioDraft): string | null {
     return 'studio.validation.blocksRange';
   }
   for (const blk of draft.blocks) {
+    if (blk.slots?.length === 1 && isStudioKpi(blk, draft.slots)) return 'studio.validation.slotsLimit';
     if (blk.title && (blk.title.trim().length > 48 || /[<>]/.test(blk.title))) {
       return 'studio.validation.blockTitleInvalid';
     }

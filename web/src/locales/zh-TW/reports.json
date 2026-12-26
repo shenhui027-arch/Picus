@@ -1876,6 +1876,7 @@
       "descriptionTooLong": "模板說明不能超過 400 個字元",
       "invalidChars": "名稱或說明不能包含尖括號字元",
       "blocksRange": "模板需包含 1 至 24 個積木塊",
+      "slotsLimit": "資料槽位不足，請移除一個積木塊。",
       "blockTitleInvalid": "積木標題不能超過 48 字且不能包含尖括號",
       "coverLimit": "封面摘要最多支援標記 12 個積木塊"
     },
