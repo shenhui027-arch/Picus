@@ -839,7 +839,7 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 	}
 
 	var stats logStatsBody
-	if err := json.Unmarshal(call(m.esLogStats, target).Body.Bytes(), &stats); err != nil {
+	if err := json.Unmarshal(call(m.logStats, target).Body.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}
 	if stats.Total != 3 || len(stats.Services) != 1 || stats.Services[0].Count != 3 || len(stats.Points) != 1 ||
@@ -851,7 +851,7 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 			t.Fatalf("unexpected level counts: %v", counts)
 		}
 	}
-	volume := decode(t, call(m.esLogVolume, target))
+	volume := decode(t, call(m.logVolume, target))
 	if volume["count"] != float64(3) || len(volume["items"].([]any)) != 2 {
 		t.Fatalf("volume: %v", volume)
 	}
@@ -878,7 +878,7 @@ func TestESLogPinnedEnvironmentBeforePagingAndAggregation(t *testing.T) {
 	if page := decode(t, call(m.logSearch, target)); page["hits_total"] != float64(2) || page["total"] != float64(2) {
 		t.Fatalf("unbound search: %v", page)
 	}
-	if got := decode(t, call(m.esLogStats, target)); got["total"] != float64(2) {
+	if got := decode(t, call(m.logStats, target)); got["total"] != float64(2) {
 		t.Fatalf("unbound stats: %v", got)
 	}
 	for _, id := range []string{"missing", "conflict"} {

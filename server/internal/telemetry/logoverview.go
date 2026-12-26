@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
 )
@@ -171,11 +170,8 @@ type overviewFailed struct {
 	Error string `json:"error"`
 }
 
-func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, u auth.User) {
-	if m.shouldUseESLogs(r) {
-		m.esLogOverview(w, r, u)
-		return
-	}
+func (l lokiLogs) overview(w http.ResponseWriter, r *http.Request) {
+	m := l.Module
 	selector, err := overviewSelector(r.URL.Query().Get("query"))
 	var fault timeRange
 	var baseline []timeRange

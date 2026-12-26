@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/logpattern"
@@ -39,7 +38,8 @@ func (m *Module) esSampleSnapshot(store esStoreResolved, f esQueryFilter) string
 }
 
 // esLogOverview runs log pattern mining for GET /api/v1/telemetry/logs/overview against ES/OpenSearch.
-func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s indexedLogs) overview(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	if err != nil {
@@ -209,8 +209,9 @@ func populateESOverviewTemplates(body *logOverview, query string, entries []logp
 	}
 }
 
-// esLogSamples handles GET /api/v1/telemetry/logs/samples for ES/OpenSearch.
-func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.User) {
+// samples handles GET /api/v1/telemetry/logs/samples for ES/OpenSearch.
+func (s indexedLogs) samples(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	var limit int
@@ -340,7 +341,8 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 // A terms key may be numeric (e.g. a port). Keep json.Number precision for
 // terms and require integer milliseconds for the date histogram.
 type esAggregation struct {
-	Buckets []struct {
+	OtherCount int64 `json:"sum_other_doc_count"`
+	Buckets    []struct {
 		Key      any           `json:"key"`
 		DocCount int64         `json:"doc_count"`
 		Levels   esAggregation `json:"levels"`
@@ -402,7 +404,13 @@ func esLevelCounts(field string) map[string]any {
 	return map[string]any{"terms": map[string]any{"field": field, "size": 20, "missing": "unknown"}}
 }
 
-func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
+// The product reports both the number of omitted services and their
+// total. A truncated terms aggregation has only the latter. Bound the
+// nested level buckets and never invent a distinct service count.
+const maxIndexedStatServices = 500
+
+func (s indexedLogs) stats(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	if err != nil {
@@ -423,7 +431,7 @@ func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User)
 	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
 		"by_level": esLevelCounts(fields.Level),
 		"by_service": map[string]any{
-			"terms": map[string]any{"field": fields.Service, "size": maxStatsServices + 1},
+			"terms": map[string]any{"field": fields.Service, "size": maxIndexedStatServices, "missing": "(无 service_name)"},
 			"aggs": map[string]any{
 				"levels": esLevelCounts(fields.Level),
 			},
@@ -440,8 +448,12 @@ func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User)
 		return
 	}
 	cov := buildCoverage(resp, nil)
+	if resp.Aggregations["by_service"].OtherCount > 0 {
+		m.failES(w, r, store.source, badRequest("telemetry.too_many_series", fmt.Sprintf("日志统计涉及超过 %d 个服务，请缩小时间范围或按服务筛选", maxIndexedStatServices)))
+		return
+	}
 	body := logStatsBody{
-		ServiceLabel: fields.Service, Total: resp.Hits.Total.Value,
+		ServiceLabel: "service_name", Total: resp.Hits.Total.Value,
 		Levels: []statsLevel{}, Services: []statsService{}, Points: []statsPoint{}, Step: step,
 	}
 	for level, count := range resp.Aggregations["by_level"].levelCounts() {
@@ -457,20 +469,17 @@ func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User)
 	for _, b := range resp.Aggregations["timeline"].Buckets {
 		body.Points = append(body.Points, statsPoint{Time: b.ms, Counts: b.Levels.levelCounts()})
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"service_label": body.ServiceLabel,
-		"total":         body.Total,
-		"levels":        body.Levels,
-		"services":      body.Services,
-		"step":          body.Step,
-		"points":        body.Points,
-		"source_kind":   store.kind,
-		"status":        cov.Status,
-		"coverage":      cov,
-	})
+	body.limitServices()
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		logStatsBody
+		SourceKind string      `json:"source_kind"`
+		Status     string      `json:"status"`
+		Coverage   LogCoverage `json:"coverage"`
+	}{body, store.kind, cov.Status, cov})
 }
 
-func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s indexedLogs) volume(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	if err != nil {
@@ -521,7 +530,8 @@ func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) esLogFacets(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s indexedLogs) facets(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	if err != nil {
@@ -553,8 +563,8 @@ func (m *Module) esLogFacets(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	cov := buildCoverage(resp, nil)
 	body := list([]facet{
-		{Label: fields.Service, Title: "服务", Values: toVals(resp.Aggregations["services"])},
-		{Label: fields.Level, Title: "级别", Values: toVals(resp.Aggregations["levels"])},
+		{Label: "service_name", Title: "服务", Values: toVals(resp.Aggregations["services"])},
+		{Label: "detected_level", Title: "级别", Values: toVals(resp.Aggregations["levels"])},
 	})
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
@@ -562,7 +572,8 @@ func (m *Module) esLogFacets(w http.ResponseWriter, r *http.Request, _ auth.User
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) esLogLabels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (s indexedLogs) labels(w http.ResponseWriter, r *http.Request) {
+	m := s.Module
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
 	if err != nil {
@@ -575,24 +586,25 @@ func (m *Module) esLogLabels(w http.ResponseWriter, r *http.Request, _ auth.User
 		return
 	}
 	fields := store.cfg.EffectiveFields()
-	targetField := fields.Service
-	if label := strings.TrimSpace(q.Get("label")); label != "" {
-		switch label {
-		case "service", "service_name":
-			targetField = fields.Service
-		case "level", "detected_level":
-			targetField = fields.Level
-		case "host", "host_name":
-			targetField = fields.Host
-		case "environment", "deployment_environment":
-			targetField = fields.Environment
-		default:
-			if !config.ValidLogFieldName(label) {
-				m.failES(w, r, store.source, badRequest("telemetry.invalid_label", "label 不是合法的字段名"))
-				return
-			}
-			targetField = label
+	label := indexedLogLabel(cmp.Or(strings.TrimSpace(q.Get("label")), "service_name"))
+	var targetField string
+	switch label {
+	case "service_name":
+		targetField = fields.Service
+	case "detected_level":
+		targetField = fields.Level
+	case "host_name":
+		targetField = fields.Host
+	case "deployment_environment":
+		targetField = fields.Environment
+	case "trace_id":
+		targetField = fields.TraceID
+	default:
+		if !config.ValidLogFieldName(label) {
+			m.failES(w, r, store.source, badRequest("telemetry.invalid_label", "label 不是合法的字段名"))
+			return
 		}
+		targetField = label
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
@@ -612,7 +624,7 @@ func (m *Module) esLogLabels(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	sort.Strings(vals)
 	cov := buildCoverage(resp, nil)
-	body := list([]map[string]any{{"name": targetField, "values": vals}})
+	body := list([]map[string]any{{"name": label, "values": vals}})
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
 	body["coverage"] = cov
