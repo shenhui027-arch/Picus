@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	MaxCustomTemplateBlocks   = 24
+	MaxCustomTemplateBlocks   = pageBlockLimit
 	MaxCustomTemplateSlots    = 24
 	MaxCustomTemplateSections = 12
 	MaxCustomTemplateBytes    = 32 * 1024
@@ -199,6 +199,7 @@ func validateCustomSlots(slots []TemplateSlot) (map[string]bool, error) {
 
 func validateCustomBlocks(blocks []TemplateBlock, slotKeys map[string]bool) (map[string]bool, error) {
 	keys := make(map[string]bool, len(blocks))
+	texts := 0
 	for i := range blocks {
 		b := &blocks[i]
 		b.Key = strings.TrimSpace(b.Key)
@@ -216,6 +217,12 @@ func validateCustomBlocks(blocks []TemplateBlock, slotKeys map[string]bool) (map
 		}
 		if !validTemplateBlockType(b.Type) {
 			return nil, Issue{At: at + ".type", Code: "schema_invalid", Hint: "unsupported block type"}
+		}
+		if b.Type == "text" {
+			texts++
+			if texts > textBlockLimit {
+				return nil, Issue{At: "layout_spec.blocks", Code: "schema_invalid", Hint: fmt.Sprintf("at most %d text blocks are allowed", textBlockLimit)}
+			}
 		}
 		if !oneOf(b.Width, "full", "two-thirds", "half", "one-third") {
 			return nil, Issue{At: at + ".width", Code: "schema_invalid", Hint: "width must be full, two-thirds, half or one-third"}

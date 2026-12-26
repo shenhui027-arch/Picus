@@ -30,6 +30,10 @@ const (
 	englishBodyLimit   = 120
 	reportActionLimit  = 200
 	reportFindingLimit = 300
+
+	// Publishers must leave room for the template before appending figures or excerpts.
+	MaxPageBlocks     = pageBlockLimit
+	MaxPageTextBlocks = textBlockLimit
 )
 
 type Document struct {
@@ -642,6 +646,24 @@ func validateBlock(b Block, language string, report bool) error {
 	return nil
 }
 
+// Older Studio layouts may declare more panels than fit. Only the panels with
+// actual bindings count when publishing such a layout.
+func (doc Document) blockLimitIssue() *Issue {
+	if !within(len(doc.Blocks), 1, pageBlockLimit) {
+		return &Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page requires one to %d blocks", pageBlockLimit)}
+	}
+	texts := 0
+	for _, b := range doc.Blocks {
+		if b.Type == "text" {
+			texts++
+		}
+	}
+	if texts > textBlockLimit {
+		return &Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page supports at most %d text blocks", textBlockLimit)}
+	}
+	return nil
+}
+
 // Validate checks shape and text limits before looking up data. It assigns keys in the copy so
 // repeated publication of the same layout keeps the same default keys.
 func Validate(doc Document, language string) (Document, error) {
@@ -675,8 +697,8 @@ func Validate(doc Document, language string) (Document, error) {
 	if len(header.Badges) > headerBadgeLimit {
 		return Document{}, Issue{At: "header.badges", Code: "schema_invalid", Hint: "use at most four badges"}
 	}
-	if !within(len(checked.Blocks), 1, pageBlockLimit) {
-		return Document{}, Issue{At: "blocks", Code: "schema_invalid", Hint: fmt.Sprintf("page requires one to %d blocks", pageBlockLimit)}
+	if issue := checked.blockLimitIssue(); issue != nil {
+		return Document{}, *issue
 	}
 	report := slices.ContainsFunc(header.Refs, func(ref string) bool { return strings.HasPrefix(ref, "report:") })
 	keys, types := map[string]bool{}, map[string]int{}
@@ -688,8 +710,8 @@ func Validate(doc Document, language string) (Document, error) {
 		if b.Key == "" {
 			b.Key = defaultBlockKey(b.Type, types[b.Type])
 		}
-		if !keyPattern.MatchString(b.Key) || keys[b.Key] || types["text"] > textBlockLimit {
-			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid key, duplicate key or too many text blocks"}
+		if !keyPattern.MatchString(b.Key) || keys[b.Key] {
+			return Document{}, Issue{At: at, Code: "schema_invalid", Hint: "invalid or duplicate block key"}
 		}
 		keys[b.Key] = true
 		if err := validateBlock(*b, language, report); err != nil {

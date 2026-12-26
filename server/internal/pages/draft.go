@@ -276,6 +276,11 @@ func ExpandTemplateDraft(t PageTemplate, d Draft, sources map[string]Source, con
 	if len(issues) == 0 && len(doc.Blocks) == 0 && !conversion {
 		issues = []Issue{{At: "refs", Code: "template_data_missing", Hint: "no usable observations; answer in text and explain what data is missing"}}
 	}
+	if len(doc.Blocks) > 0 && IsCustomTemplate(t.Key) {
+		if issue := doc.blockLimitIssue(); issue != nil {
+			issues = []Issue{*issue}
+		}
+	}
 	return t.Key, doc, bindings, dropped, warnings, issues
 }
 
@@ -347,6 +352,9 @@ func ExpandWorkflowTemplate(t PageTemplate, bindings map[string]TemplateBinding,
 	}
 	if len(doc.Blocks) == 0 {
 		return Document{}, nil, dropped, []Issue{{At: "bindings", Code: "template_data_missing", Hint: "provide observations for at least one template panel"}}
+	}
+	if issue := doc.blockLimitIssue(); issue != nil {
+		return Document{}, nil, dropped, []Issue{*issue}
 	}
 	return doc, resolved, dropped, nil
 }
@@ -433,13 +441,11 @@ func expandDraft(t PageTemplate, d Draft, r *resolver, conversion bool) (Documen
 		}
 		dropped = append(dropped, tb.Key)
 	}
-	if evidence := chartEvidence(doc.Blocks); len(evidence) > 0 && len(doc.Blocks) < pageBlockLimit {
-		key := "chart-evidence"
-		if oneOf(t.Key, "service-health", "capacity-forecast") {
-			key = "evidence"
-		}
-		doc.Blocks = append(doc.Blocks, Block{Key: key, Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})
+	key := "chart-evidence"
+	if oneOf(t.Key, "service-health", "capacity-forecast") {
+		key = "evidence"
 	}
+	doc.Blocks = appendChartEvidence(doc.Blocks, key)
 	// The optional header conclusion is checked against the observations used on the page.
 	if header.Title != "" || header.Summary != "" || len(header.Points) > 0 || d.Impact != "" || len(d.Recommendations) > 0 {
 		doc.Header.Refs = draftRefs(d)
@@ -617,8 +623,7 @@ func promMode(r *resolver, source Source, ref string) string {
 }
 
 func templatePick(slot TemplateSlot, source Source, mode string, explicit *string) (string, bool) {
-	var match string
-	found := false
+	var match SlotSource
 	for _, choice := range slot.Sources {
 		if choice.Kind != source.Kind && choice.Kind != "*" || explicit != nil && choice.Pick != *explicit {
 			continue
@@ -629,12 +634,16 @@ func templatePick(slot TemplateSlot, source Source, mode string, explicit *strin
 				continue
 			}
 		}
-		if found {
+		// Older Studio evidence slots list a catch-all alongside typed picks.
+		if choice.Kind == "*" && match.Kind == source.Kind {
+			continue
+		}
+		if match.Kind == choice.Kind {
 			return "", false
 		}
-		match, found = choice.Pick, true
+		match = choice
 	}
-	return match, found
+	return match.Pick, match.Kind != ""
 }
 
 func (t TemplateBlock) baseBlock() Block {
@@ -690,6 +699,26 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 	case "evidence":
 		for _, ref := range refs {
 			b.EvidenceRows = append(b.EvidenceRows, EvidenceRow{Ref: ref})
+		}
+	case "checklist":
+		for _, ref := range refs {
+			source := sources[ref]
+			// A successful query alone says nothing about the check's outcome.
+			result := "unknown"
+			switch source.State {
+			case "normal":
+				result = "pass"
+			case "abnormal":
+				result = "fail"
+			}
+			text := strings.TrimSpace(source.Summary)
+			if text == "" || IsProtocolText(text) {
+				text = cmp.Or(b.Title, source.Kind)
+			}
+			b.Items = append(b.Items, Item{Text: prepareReportCopy(literalReportTitle(text), 60), Result: result, Refs: []string{ref}})
+		}
+		if len(b.Items) == 0 {
+			return Block{}
 		}
 	case "comparison":
 		if len(t.Slots) < 2 {
@@ -820,6 +849,10 @@ func templateBlock(t TemplateBlock, bindings map[string]TemplateBinding, r *reso
 			b.Center = cmp.Or(s.Object, str(data["center"]), str(data["object"]))
 			b.Depth = 1
 			if b.Center == "" {
+				return Block{}
+			}
+		case "visual_canvas", "compare_card", "what_if":
+			if s.nativeFigure == nil || s.nativeFigure.blockType != b.Type {
 				return Block{}
 			}
 		case "scorecard", "waterfall", "log_excerpt":
