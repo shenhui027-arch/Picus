@@ -705,6 +705,47 @@ func TestESLogCursorBindsSnapshotAndSource(t *testing.T) {
 	}
 }
 
+func TestESLogCursorRecoversRevisionAfterSettingsFailure(t *testing.T) {
+	stamp := fixedNow.Add(-time.Minute)
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", []fakeESDoc{
+		makeDoc("logs-test", "a", 1, stamp, false, "svc", "info", "", "", "", "one"),
+		makeDoc("logs-test", "b", 2, stamp, false, "svc", "info", "", "", "", "two"),
+		makeDoc("logs-test", "c", 3, stamp, false, "svc", "info", "", "", "", "three"),
+	})
+	defer cluster.Close()
+	var settings atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/logs-test/_settings/index.uuid" {
+			if settings.Add(1) == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"logs-test":{"settings":{"index":{"uuid":"original"}}}}`)
+			return
+		}
+		cluster.serve(w, r)
+	}))
+	defer server.Close()
+	m := newESTestModule(config.Component{
+		Name: "Elasticsearch", URL: server.URL,
+		LogSource: &config.LogSourceConfig{Indices: []string{"logs-test"}},
+	})
+	cursor := ""
+	for i, id := range []string{"a", "b", "c"} {
+		page := decode(t, call(m.logSearch, "/?source=elasticsearch&order=asc&limit=1&cursor="+url.QueryEscape(cursor)+rangeQuery))
+		items, _ := page["items"].([]any)
+		cursor, _ = page["next_cursor"].(string)
+		if page["status"] != "complete" || len(items) != 1 || (cursor == "") != (i == 2) {
+			t.Fatalf("page %d: %v", i+1, page)
+		}
+		ref := items[0].(map[string]any)["record_ref"].(map[string]any)
+		revision, _ := ref["revision"].(string)
+		if ref["doc_id"] != id || (revision != "") != (i != 1) {
+			t.Fatalf("page %d: unexpected record reference %v", i+1, ref)
+		}
+	}
+}
+
 func TestESLogMixedDateAndDateNanosPagination(t *testing.T) {
 	base := time.Unix(1790001000, 123000000).UTC()
 	docs := []fakeESDoc{

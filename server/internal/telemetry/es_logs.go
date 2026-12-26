@@ -454,7 +454,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 	}
 	effectiveEnv := cmp.Or(f.Environment, store.cfg.Environment)
 
-	var pitID string
+	var pitID, indexSet string
 	var position esLogPosition
 	var pitShards *esShardsMeta
 	var indexIDs esIndexIDs
@@ -474,11 +474,12 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		}
 		pitID, pitShards = cur.PITID, cur.PITShards
 		position = cur.esLogPosition
-		// A cursor predating version pinning can still page, but the current
-		// indices cannot prove the identity of documents in its older PIT.
-		if cur.IndexSet != "" {
+		// Keep the original PIT fingerprint even if this page cannot verify it.
+		// A legacy cursor without one must never adopt the current indices.
+		indexSet = cur.IndexSet
+		if indexSet != "" {
 			indexIDs = m.esIndexIdentities(ctx, store, indices)
-			if indexIDs.fingerprint() != cur.IndexSet {
+			if indexIDs.fingerprint() != indexSet {
 				indexIDs = nil
 			}
 		}
@@ -532,6 +533,9 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		} else {
 			pitShards = nil
 		}
+		if cursorToken == "" {
+			indexSet = indexIDs.fingerprint()
+		}
 		last := hits[len(hits)-1]
 		nextCursor = m.encodeESCursor(esCursorPayload{
 			esLogPosition: store.dialect.position(last, &resp.Hits.Hits[limit]),
@@ -541,7 +545,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 			Fingerprint:   m.esQueryFingerprint(store, indices, f, order),
 			PITShards:     pitShards,
 			PITID:         activePIT,
-			IndexSet:      indexIDs.fingerprint(),
+			IndexSet:      indexSet,
 			StartNs:       f.Start.UnixNano(),
 			EndNs:         f.End.UnixNano(),
 		})
