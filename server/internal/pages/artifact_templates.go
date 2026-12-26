@@ -97,6 +97,29 @@ func artifactTemplates() []PageTemplate {
 
 func draftPick(t PageTemplate, slot TemplateSlot, s Source, r *resolver, explicit *string) (string, bool) {
 	pick, ok := templatePick(slot, s, promMode(r, s, s.Ref), explicit)
+	if !ok && explicit == nil && s.Kind == "log_stats" && IsCustomTemplate(t.Key) &&
+		slices.Contains(slot.Sources, SlotSource{"log_stats", "services"}) &&
+		slices.Contains(slot.Sources, SlotSource{"log_stats", "categories"}) {
+		// Studio offers both service rankings and time buckets from the same query.
+		// Prefer level buckets for stacks and service totals for the other charts.
+		for _, tb := range t.Blocks {
+			if tb.Type != "chart" || !oneOf(tb.Kind, "bar", "stacked_bar", "pie", "donut") || !slices.Contains(tb.Slots, slot.Key) {
+				continue
+			}
+			first, second := "services", "categories"
+			if tb.Kind == "stacked_bar" {
+				first, second = second, first
+			}
+			data, _ := r.object(s)
+			for _, candidate := range []string{first, second} {
+				values, _, err := chartValues(Block{Type: tb.Type, Kind: tb.Kind, Pick: candidate}, s, data)
+				if err == nil && len(values) > 0 {
+					return candidate, true
+				}
+			}
+			return first, true // a valid empty query yields a missing workflow panel
+		}
+	}
 	if !ok {
 		return pick, ok
 	}
@@ -279,9 +302,7 @@ func artifactBlocks(t PageTemplate, d Draft, bindings map[string]TemplateBinding
 		}
 	}
 	if !oneOf(t.Key, GeneralAnalysisKey, "before-after") {
-		if rows := chartEvidence(blocks); len(rows) > 0 {
-			blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: rows})
-		}
+		blocks = appendChartEvidence(blocks, "evidence")
 	}
 	if isBlankCustom && len(blocks) == 0 && len(evidence) > 0 {
 		blocks = append(blocks, Block{Key: "evidence", Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: evidence})

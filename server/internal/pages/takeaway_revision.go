@@ -45,7 +45,7 @@ func (s *Service) reviseBlocks(preview bool) func(http.ResponseWriter, *http.Req
 func (s *Service) editReport(w http.ResponseWriter, r *http.Request, user auth.User, version int64, edits []BlockEdit, order []string, preview bool) {
 	id, valid := positiveID(r.PathValue("id"))
 	if !valid || version <= 0 || version >= (1<<31)-1 || (len(edits) == 0 && len(order) == 0) ||
-		len(edits) > MaxCustomTemplateBlocks || len(order) > MaxCustomTemplateBlocks {
+		len(edits) > maxRevisionBlocks || len(order) > maxRevisionBlocks {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.invalid_revision", "请检查报告版本和选中的区块")
 		return
 	}

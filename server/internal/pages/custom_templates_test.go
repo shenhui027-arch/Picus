@@ -42,19 +42,17 @@ func TestValidateCustomLayoutSpec(t *testing.T) {
 		t.Fatalf("valid custom layout rejected: %v", err)
 	}
 
-	// Max 24 blocks allowed; 25 rejected. Also verify cover supports up to 24 keys.
-	blocks24 := make([]TemplateBlock, MaxCustomTemplateBlocks)
-	cover24 := make([]string, MaxCustomTemplateBlocks)
-	for i := range blocks24 {
+	// Every declared block can appear on the cover, up to the published page limit.
+	blocks := make([]TemplateBlock, pageBlockLimit)
+	cover := make([]string, pageBlockLimit)
+	for i := range blocks {
 		key := "b" + strconv.Itoa(i+1)
-		blocks24[i] = TemplateBlock{Key: key, Type: "text", Width: "half"}
-		cover24[i] = key
+		blocks[i] = TemplateBlock{Key: key, Type: "evidence", Width: "half"}
+		cover[i] = key
 	}
-	if err := normalizeAndValidateLayout(&CustomTemplateLayout{Blocks: blocks24, Cover: cover24}); err != nil {
-		t.Fatalf("24 blocks with 24 cover keys should be valid: %v", err)
+	if err := normalizeAndValidateLayout(&CustomTemplateLayout{Blocks: blocks, Cover: cover}); err != nil {
+		t.Fatalf("a full page with matching cover keys should be valid: %v", err)
 	}
-	blocks25 := append(slices.Clone(blocks24), TemplateBlock{Key: "b25", Type: "text", Width: "half"})
-	cover25 := append(slices.Clone(cover24), "b1")
 
 	// All built-in presets (including service-health with 9 cover keys) must validate cleanly when cloned.
 	for _, preset := range Templates() {
@@ -69,7 +67,8 @@ func TestValidateCustomLayoutSpec(t *testing.T) {
 	}{
 		{"nil spec", nil},
 		{"empty blocks", &CustomTemplateLayout{Blocks: []TemplateBlock{}}},
-		{"too many blocks", &CustomTemplateLayout{Blocks: blocks25}},
+		{"too many blocks", &CustomTemplateLayout{Blocks: append(slices.Clone(blocks), TemplateBlock{Key: "extra", Type: "evidence"})}},
+		{"too many text blocks", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}, {Key: "b", Type: "text"}, {Key: "c", Type: "text"}}}},
 		{"duplicate block key", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}, {Key: "a", Type: "text"}}}},
 		{"unknown block type", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "script_runner"}}}},
 		{"invalid width", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text", Width: "quarter"}}}},
@@ -79,7 +78,7 @@ func TestValidateCustomLayoutSpec(t *testing.T) {
 		{"invalid chart kind", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Kind: "radar"}}}},
 		{"undeclared slot", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "chart", Slots: []string{"missing"}}}}},
 		{"unknown cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"missing"}}},
-		{"too many cover blocks", &CustomTemplateLayout{Blocks: blocks24, Cover: cover25}},
+		{"too many cover blocks", &CustomTemplateLayout{Blocks: blocks, Cover: append(slices.Clone(cover), "b1")}},
 		{"duplicate cover block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Cover: []string{"a", "a"}}},
 		{"section unknown block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"missing"}}}}},
 		{"section duplicate block", &CustomTemplateLayout{Blocks: []TemplateBlock{{Key: "a", Type: "text"}}, Sections: []TemplateSection{{Number: "1", Title: "S1", BlockKeys: []string{"a"}}, {Number: "2", Title: "S2", BlockKeys: []string{"a"}}}}},
@@ -448,6 +447,119 @@ func TestStudioMetricLabelsSurvivePublication(t *testing.T) {
 	slot, found := templateSlot(saved, "p95")
 	if !ok || !found || slot.LabelKey != "pages.slots.p95" {
 		t.Fatalf("preset lost its translated metric label: %+v", slot)
+	}
+}
+
+func TestStudioChecklistPublication(t *testing.T) {
+	spec := &CustomTemplateLayout{}
+	sources := map[string]Source{}
+	bindings := map[string]TemplateBinding{}
+	for i, state := range []string{"normal", "abnormal", "ok", ""} {
+		key, ref := "check"+strconv.Itoa(i), "E"+strconv.Itoa(i+1)
+		spec.Slots = append(spec.Slots, optional(key, "检查", SlotSource{Kind: "*"}))
+		spec.Blocks = append(spec.Blocks, TemplateBlock{Key: key, Type: "checklist", Slots: []string{key}})
+		sources[ref] = Source{Kind: "log_stats", MinRole: "viewer", State: state, Summary: "日志检查", Result: json.RawMessage(`{"total":1}`)}
+		bindings[key] = TemplateBinding{Ref: ref}
+	}
+	if err := normalizeAndValidateLayout(spec); err != nil {
+		t.Fatal(err)
+	}
+	tpl, _ := customTemplateToPageTemplate(11, "核查清单", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+	check := func(doc Document, dropped []string, issues []Issue) {
+		t.Helper()
+		if len(issues) != 0 || len(dropped) != 0 || len(doc.Blocks) != len(bindings) {
+			t.Fatalf("checklist lost: blocks=%v dropped=%v issues=%v", doc.Blocks, dropped, issues)
+		}
+		for i, result := range []string{"pass", "fail", "unknown", "unknown"} {
+			block := doc.Blocks[i]
+			if block.Type != "checklist" || len(block.Items) != 1 || block.Items[0].Text != "日志检查" ||
+				block.Items[0].Result != result || !slices.Equal(block.Items[0].Refs, []string{bindings[block.Key].Ref}) {
+				t.Fatalf("wrong observation for %s: %+v", block.Key, block.Items)
+			}
+		}
+		if _, err := Resolve(doc, "zh-CN", sources); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, doc, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, false)
+	check(doc, dropped, issues)
+	doc, _, dropped, issues = ExpandWorkflowTemplate(tpl, bindings, sources)
+	check(doc, dropped, issues)
+}
+
+func TestStudioBlockBudget(t *testing.T) {
+	spec := &CustomTemplateLayout{
+		Slots:  []TemplateSlot{optional("trend", "趋势", prom("series")), optional("more", "补充", SlotSource{Kind: "*"})},
+		Blocks: []TemplateBlock{{Key: "trend", Type: "chart", Kind: "line", Slots: []string{"trend"}}},
+	}
+	sources := map[string]Source{"E1": testSource("query_promql", `{"mode":"range","series":[{"samples":[[1763956800000,7],[1763956860000,8]]}]}`)}
+	bindings := map[string]TemplateBinding{"trend": {Ref: "E1"}}
+	for i := 1; i < pageBlockLimit; i++ {
+		key := "panel-" + strconv.Itoa(i)
+		if i == 1 {
+			key = "chart-evidence"
+		}
+		spec.Blocks = append(spec.Blocks, TemplateBlock{Key: key, Type: "evidence", Slots: []string{"trend"}})
+		if i < pageBlockLimit-2 {
+			continue
+		}
+		if err := normalizeAndValidateLayout(spec); err != nil {
+			t.Fatal(err)
+		}
+		tpl, _ := customTemplateToPageTemplate(12, "趋势", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+		_, doc, _, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, false)
+		if len(issues) != 0 || len(dropped) != 0 || len(doc.Blocks) != pageBlockLimit {
+			t.Fatalf("layout with %d panels: %+v, dropped=%v issues=%v", len(spec.Blocks), doc.Blocks, dropped, issues)
+		}
+		if snap, err := Resolve(doc, "zh-CN", sources); err != nil || len(snap.Blocks) != pageBlockLimit {
+			t.Fatalf("invalid full page: %v, blocks=%d", err, len(snap.Blocks))
+		}
+	}
+	// Keep old layouts readable. A missing optional panel still permits publication.
+	spec.Blocks = append(spec.Blocks, TemplateBlock{Key: "extra", Type: "evidence", Slots: []string{"more"}})
+	tpl, _ := customTemplateToPageTemplate(12, "趋势", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+	doc, _, dropped, issues := ExpandWorkflowTemplate(tpl, bindings, sources)
+	if len(issues) != 0 || len(doc.Blocks) != pageBlockLimit || !slices.Equal(dropped, []string{"extra"}) {
+		t.Fatalf("legacy layout was truncated or rejected: %v %v", dropped, issues)
+	}
+	bindings["more"] = TemplateBinding{Ref: "E1"}
+	_, _, _, _, _, issues = ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, false)
+	if len(issues) != 1 || issues[0].At != "blocks" {
+		t.Fatalf("expected assistant overflow error, got %v", issues)
+	}
+	if _, _, _, issues := ExpandWorkflowTemplate(tpl, bindings, sources); len(issues) != 1 || issues[0].At != "blocks" {
+		t.Fatalf("expected workflow overflow error, got %v", issues)
+	}
+}
+
+func TestStudioBindingChoices(t *testing.T) {
+	spec := &CustomTemplateLayout{
+		Slots: []TemplateSlot{
+			optional("evidence", "日志", SlotSource{Kind: "*"}, SlotSource{"query_logql", "lines"}),
+			optional("bars", "服务", SlotSource{"log_stats", "categories"}, SlotSource{"log_stats", "services"}),
+		},
+		Blocks: []TemplateBlock{
+			{Key: "evidence", Type: "evidence", Slots: []string{"evidence"}},
+			{Key: "bars", Type: "chart", Kind: "bar", Slots: []string{"bars"}},
+		},
+	}
+	tpl, _ := customTemplateToPageTemplate(18, "日志", "analysis", "auto", GeneralAnalysisKey, 1, nil, spec)
+	sources := map[string]Source{
+		"E1": testSource("query_logql", `{"lines":[{"line":"api"}]}`),
+		"E2": testSource("log_stats", `{"services":[{"service":"api","count":5}],"timeline":{"points":[{"time":"2026-11-24T08:00:00Z","counts":{"error":2,"info":3}}]}}`),
+	}
+	bindings := map[string]TemplateBinding{"evidence": {Ref: "E1"}, "bars": {Ref: "E2"}}
+	_, doc, resolved, dropped, _, issues := ExpandTemplateDraft(tpl, Draft{TemplateKey: tpl.Key, Bindings: bindings}, sources, false)
+	if len(issues) != 0 || len(dropped) != 0 || resolved["evidence"].Pick != "lines" || resolved["bars"].Pick != "services" {
+		t.Fatalf("ambiguous Studio choices: %+v dropped=%v issues=%v", resolved, dropped, issues)
+	}
+	if _, err := Resolve(doc, "zh-CN", sources); err != nil {
+		t.Fatal(err)
+	}
+	bindings["bars"] = TemplateBinding{Ref: "E2", Pick: "categories"}
+	_, resolved, _, issues = ExpandWorkflowTemplate(tpl, bindings, sources)
+	if len(issues) != 0 || resolved["bars"].Pick != "categories" {
+		t.Fatalf("explicit choice was overwritten: %+v, issues=%v", resolved, issues)
 	}
 }
 

@@ -61,6 +61,9 @@ type EditSort struct {
 	Desc  bool   `json:"desc"`
 }
 
+// Older snapshots can contain more blocks than a newly published document.
+const maxRevisionBlocks = 24
+
 var errInvalidEdit = errors.New("invalid report edit")
 
 // ApplyBlockEdits is shared by dry run and commit. Every mutation is
@@ -72,10 +75,7 @@ func ApplyBlockEdits(snapshot *Snapshot, edits []BlockEdit, language string) err
 // ApplyBlockEditsWithOrder applies atomic copy-on-write block edits and optional
 // drag-and-drop full-order rearrangement in one revision commit.
 func ApplyBlockEditsWithOrder(snapshot *Snapshot, edits []BlockEdit, order []string, language string) error {
-	maxEdits := max(pageBlockLimit, len(snapshot.Blocks))
-	if maxEdits > MaxCustomTemplateBlocks {
-		maxEdits = MaxCustomTemplateBlocks
-	}
+	maxEdits := min(maxRevisionBlocks, max(pageBlockLimit, len(snapshot.Blocks)))
 	if (len(edits) == 0 && len(order) == 0) || len(edits) > maxEdits {
 		return errInvalidEdit
 	}

@@ -26,7 +26,10 @@ type observationLabel struct {
 	params map[string]string
 }
 
-func chartEvidence(blocks []Block) []EvidenceRow {
+func appendChartEvidence(blocks []Block, key string) []Block {
+	if len(blocks) >= pageBlockLimit {
+		return blocks
+	}
 	var rows []EvidenceRow
 	for _, b := range blocks {
 		if !b.ChartStats {
@@ -38,7 +41,20 @@ func chartEvidence(blocks []Block) []EvidenceRow {
 			}
 		}
 	}
-	return rows
+	if len(rows) == 0 {
+		return blocks
+	}
+	key = UniqueBlockKey(blocks, key)
+	return append(blocks, Block{Key: key, Type: "evidence", TitleKey: "blocks.defaultTitle.evidence", Width: "full", EvidenceRows: rows})
+}
+
+// UniqueBlockKey keeps automatically added blocks distinct from template panels.
+func UniqueBlockKey(blocks []Block, base string) string {
+	key := base
+	for n := 2; slices.ContainsFunc(blocks, func(b Block) bool { return b.Key == key }); n++ {
+		key = fmt.Sprintf("%s-%d", base, n)
+	}
+	return key
 }
 
 func chartMetricBlocks(chart ResolvedBlock, groups []chartMetricGroup) []ResolvedBlock {
