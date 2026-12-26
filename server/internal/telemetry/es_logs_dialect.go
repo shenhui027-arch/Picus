@@ -13,6 +13,7 @@ type esLogDialect struct {
 	pitPath      string
 	closePITBody func(id string) any
 	docField     string
+	filterAnchor func(body map[string]any, identity []any)
 	searchPage   func(fetch esFetchHits, order string, limit int, pos esLogPosition) (esSearchResponse, error)
 	// A context anchor has no lookahead hit, so its position must work in both directions.
 	position func(hit esSearchHit, next *esSearchHit) esLogPosition
@@ -58,15 +59,27 @@ func (m *Module) closePIT(store esStoreResolved, pitID string) {
 	_, _, _ = m.esRequestJSON(ctx, store.component, http.MethodDelete, store.dialect.pitPath, store.dialect.closePITBody(pitID), nil)
 }
 
-func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, lookahead, trackTotal bool) (esSearchResponse, error) {
+type esHitOptions struct {
+	anchor     *LogRecordRef
+	lookahead  bool
+	trackTotal bool
+}
+
+func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *string, query map[string]any, order string, limit int, pos esLogPosition, opts esHitOptions) (esSearchResponse, error) {
 	body := map[string]any{
 		"query":            query,
-		"track_total_hits": trackTotal,
+		"track_total_hits": opts.trackTotal,
 		"fields":           esFieldsToFetch(store.cfg, nil),
 		"sort": []any{
 			map[string]any{store.cfg.EffectiveFields().Timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
 			map[string]any{store.dialect.docField: order},
 		},
+	}
+	if ref := opts.anchor; ref != nil {
+		store.dialect.filterAnchor(body, []any{
+			map[string]any{"term": map[string]any{"_index": ref.Index}},
+			map[string]any{"term": map[string]any{"_id": ref.DocID}},
+		})
 	}
 	fetch := func(size int, after []json.RawMessage) (esSearchResponse, error) {
 		if len(after) > 0 {
@@ -83,7 +96,7 @@ func (m *Module) searchESHits(ctx context.Context, store esStoreResolved, pit *s
 		}
 		return resp, nil
 	}
-	if !lookahead {
+	if !opts.lookahead {
 		return fetch(limit, pos.SearchAfter)
 	}
 	return store.dialect.searchPage(fetch, order, limit, pos)

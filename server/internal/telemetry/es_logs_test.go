@@ -253,6 +253,7 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 			KeepAlive string `json:"keep_alive"`
 		} `json:"pit"`
 		Query            map[string]any    `json:"query"`
+		PostFilter       map[string]any    `json:"post_filter"`
 		Sort             []map[string]any  `json:"sort"`
 		SearchAfter      []json.RawMessage `json:"search_after"`
 		Aggs             map[string]any    `json:"aggs"`
@@ -296,10 +297,25 @@ func (c *fakeESCluster) serveSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 
-	// Filter docs by bool query clauses.
+	// Elasticsearch 8.19 can prune other indices before assigning PIT shard
+	// ordinals. Model one shard per index here. A post_filter keeps the ordinals.
+	if c.engine == "elasticsearch" && req.Pit != nil {
+		q, _ := req.Query["bool"].(map[string]any)
+		filters, _ := q["filter"].([]any)
+		for _, raw := range filters {
+			part, _ := raw.(map[string]any)
+			term, _ := part["term"].(map[string]any)
+			if _, scoped := term["_index"]; scoped {
+				for i := range pool {
+					pool[i].ShardDoc = int64(uint32(pool[i].ShardDoc))
+				}
+				break
+			}
+		}
+	}
 	var matched []fakeESDoc
 	for _, d := range pool {
-		if matchesFakeQuery(d, req.Query) {
+		if matchesFakeQuery(d, req.Query) && matchesFakeQuery(d, req.PostFilter) {
 			matched = append(matched, d)
 		}
 	}
@@ -1169,12 +1185,15 @@ func TestESLogContextLinesAndSecurity(t *testing.T) {
 func TestESLogContextSeparatesSameTimeAcrossIndices(t *testing.T) {
 	base := time.Unix(1790001000, 123000000).UTC()
 	doc := func(index, id string, shard int64, offset time.Duration) fakeESDoc {
+		if index == "logs-nanos" {
+			shard += 1 << 32
+		}
 		return makeDoc(index, id, shard, base.Add(offset), index == "logs-date", "svc", "info", "prod", "h1", "", index+"/"+id)
 	}
 	docs := []fakeESDoc{
 		doc("logs-nanos", "before", 8, -time.Nanosecond),
 		doc("logs-date", "shared", 1, 0),
-		doc("logs-nanos", "shared", 2, 0),
+		doc("logs-nanos", "shared", 1, 0),
 		doc("logs-nanos", "peer", 3, 0),
 		doc("logs-nanos", "after", 9, time.Nanosecond),
 	}
@@ -1206,7 +1225,7 @@ func TestESLogContextSeparatesSameTimeAcrossIndices(t *testing.T) {
 		ctx["same_time_truncated"] == true {
 		t.Fatalf("unexpected context around shared ID: %v", ctx)
 	}
-	cluster.addDoc(doc("logs-nanos", "earlier-peer", 0, 0))
+	cluster.addDoc(doc("logs-date", "earlier-peer", 0, 0))
 	cluster.addDoc(doc("logs-nanos", "later-peer", 4, 0))
 	rec := decode(t, call(m.logRecord, ref+"&context=1"))
 	bounded := rec["context"].(map[string]any)
