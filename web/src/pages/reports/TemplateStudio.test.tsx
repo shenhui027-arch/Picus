@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import i18n from '../../i18n';
-import { TooltipProvider } from '../../ui';
+import { Button, Drawer, TooltipProvider } from '../../ui';
 import { TemplateLibrary } from './TemplateLibrary';
 import { TemplateStudioDrawer } from './TemplateStudioDrawer';
 import {
@@ -20,6 +20,7 @@ import {
   validateStudioDraft,
 } from './templateStudioPalette';
 import type { CustomTemplate, PageTemplate } from './types';
+import { studioCloseAction } from './useTemplateStudioDraft';
 
 vi.mock('../../i18n', async () => {
   const { createInstance } = await import('i18next');
@@ -34,6 +35,11 @@ vi.mock('../../ui/Time', async importOriginal => ({
   ...await importOriginal<typeof import('../../ui/Time')>(),
   Ago: ({ at }: { at: string }) => <time dateTime={at} />,
 }));
+
+vi.mock('../../ui', async importOriginal => {
+  const ui = await importOriginal<typeof import('../../ui')>();
+  return { ...ui, Drawer: vi.fn(ui.Drawer), Button: vi.fn(ui.Button) };
+});
 
 function render(node: ReactNode, client = new QueryClient()) {
   return renderToStaticMarkup(
@@ -211,7 +217,18 @@ describe('Report Template Studio & Library', () => {
     expect(defaultSourcesForChartKind('gauge')).toContainEqual({ kind: 'query_promql', pick: 'value' });
   });
 
-  it('hydrates draft cleanly from an existing or forked custom template and renders Studio Drawer', () => {
+  it('guards edited metadata, block order and unfinished sections, but allows closing a clean draft', () => {
+    const draft = draftFromCustomTemplate(personalCustom, [samplePreset], () => '');
+    const reordered = { ...draft, blocks: [...draft.blocks].reverse() };
+    expect(studioCloseAction(draft, { ...draft }, '', false)).toBe('close');
+    expect(studioCloseAction(draft, { ...draft, description: 'Revised' }, '', false)).toBe('confirm');
+    expect(studioCloseAction(draft, reordered, '', false)).toBe('confirm');
+    expect(studioCloseAction(draft, draft, 'Next section', false)).toBe('confirm');
+    expect(studioCloseAction(draft, reordered, '', true)).toBe('ignore');
+    expect(reordered.blocks.map(block => block.key)).toEqual(['cmp', 'kpi']);
+  });
+
+  it('keeps fork feedback and its dismiss action in the drawer header, separate from save and cancel', () => {
     const draft = draftFromCustomTemplate(personalCustom, [samplePreset], (_s, idx) => `Section ${idx + 1}`);
     expect(draft.editingId).toBe(11);
     expect(draft.theme).toBe('editorial');
@@ -220,11 +237,48 @@ describe('Report Template Studio & Library', () => {
 
     const client = new QueryClient();
     client.setQueryData(['me'], { id: 1, username: 'admin', display_name: 'Admin', role: 'admin' });
-    const html = render(
-      <TemplateStudioDrawer open template={personalCustom} presets={[samplePreset]} onClose={() => {}} />,
+    render(
+      <TemplateStudioDrawer open forked template={personalCustom} presets={[samplePreset]} onClose={() => {}} />,
       client,
     );
-    // Drawer uses Radix Dialog portal, verify no runtime throw during SSR
-    expect(typeof html).toBe('string');
+    const drawer = vi.mocked(Drawer).mock.calls.at(-1)![0];
+    const header = render(drawer.meta);
+    const footer = render(drawer.footer);
+    expect(header).toContain('role="status"');
+    expect(header).toContain('aria-label="Dismiss"');
+    expect(footer).not.toContain('role="status"');
+    expect(footer).toContain('Save changes');
+    expect(footer).toContain('Cancel');
+  });
+
+  it('submits the original microsecond version once and keeps the editor open on conflict', async () => {
+    const original = { ...personalCustom, updated_at: '2026-12-25T10:00:00.123456Z' };
+    const latest = { ...original, description: 'Saved elsewhere', updated_at: '2026-12-25T10:00:00.123457Z' };
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      code: 'pages.template_conflict', error: 'conflict', params: { latest },
+    }, { status: 409 }));
+    const close = vi.fn();
+    const saved = vi.fn();
+    vi.stubGlobal('fetch', request);
+    try {
+      render(<TemplateStudioDrawer open template={original} presets={[samplePreset]} onClose={close} onSaved={saved} />);
+      const drawer = vi.mocked(Drawer).mock.calls.at(-1)![0];
+      vi.mocked(Button).mockClear();
+      render(drawer.footer);
+      const save = vi.mocked(Button).mock.calls.find(([props]) => props.variant === 'primary')![0];
+      const first = save.onClick!({} as MouseEvent<HTMLButtonElement>);
+      save.onClick!({} as MouseEvent<HTMLButtonElement>);
+      drawer.onClose();
+      await first;
+      expect(request).toHaveBeenCalledOnce();
+      expect(request.mock.calls[0][0]).toBe('/api/v1/pages/templates/custom/11');
+      expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({
+        expected_updated_at: original.updated_at, description: original.description,
+      });
+      expect(close).not.toHaveBeenCalled();
+      expect(saved).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

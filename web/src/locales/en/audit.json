@@ -276,6 +276,7 @@
     "telemetry_capabilities_refresh": "Refreshed telemetry capabilities",
     "config_proposal_create": "Create config proposal",
     "config_proposal_approve": "Approve config proposal",
+    "config_proposal_execute": "Execute config proposal",
     "config_proposal_reject": "Reject config proposal"
   },
   "errors": {

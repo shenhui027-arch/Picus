@@ -10,14 +10,8 @@ import (
 )
 
 var (
-	uiEscapes         = strings.NewReplacer("~0", "", "~1", "")
-	uiWhatIfKey       = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
-	uiWhatIfExprChars = regexp.MustCompile(`^[0-9a-zA-Z_+\-*/().,\s]+$`)
-	uiWhatIfIdent     = regexp.MustCompile(`[a-zA-Z_][a-zA-Z0-9_]*`)
-	uiWhatIfFuncs     = map[string]bool{
-		"min": true, "max": true, "clamp": true, "abs": true,
-		"round": true, "floor": true, "ceil": true, "pow": true,
-	}
+	uiEscapes              = strings.NewReplacer("~0", "", "~1", "")
+	uiWhatIfKey            = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
 	uiIntentTopologyTarget = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`)
 	uiIntentIncidentTarget = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 )
@@ -137,7 +131,7 @@ func (n uiNode) source(allowed ...string) error {
 	return nil
 }
 
-func (n uiNode) check() error {
+func (n uiNode) check(stored bool) error {
 	c := n.props
 	switch n.name {
 	case "Chart":
@@ -232,7 +226,7 @@ func (n uiNode) check() error {
 	case "ActionBar":
 		return n.checkActionBar()
 	case "WhatIf":
-		return n.checkWhatIf()
+		return n.checkWhatIf(stored)
 	case "VisualCanvas":
 		return n.checkVisualCanvas()
 	}
@@ -363,71 +357,54 @@ func (n uiNode) checkViewSwitch() error {
 	return nil
 }
 
-func (n uiNode) checkWhatIf() error {
-	c := n.props
-	controls := c["controls"].([]any)
+func (n uiNode) checkWhatIf(stored bool) error {
+	controls := n.props["controls"].([]any)
 	if len(controls) > 6 {
 		return fmt.Errorf("%s.controls 最多 6 项", n.path)
 	}
-	keys := map[string]bool{}
+	vars := make(map[string]float64, len(controls))
 	for i, entry := range controls {
 		ctrl := entry.(map[string]any)
 		key := ctrl["key"].(string)
-		if !uiWhatIfKey.MatchString(key) {
-			return fmt.Errorf("%s.controls[%d].key 必须为合法标识符（1–32 字符）", n.path, i)
+		if !uiWhatIfKey.MatchString(key) || uiReserved(key) {
+			return fmt.Errorf("%s.controls[%d].key 必须为合法的非保留标识符（1–32 字符）", n.path, i)
 		}
-		if keys[key] {
+		if _, exists := vars[key]; exists {
 			return fmt.Errorf("%s.controls[%d].key 变量名重复", n.path, i)
 		}
-		keys[key] = true
-		minVal := ctrl["min"].(float64)
-		maxVal := ctrl["max"].(float64)
-		val := ctrl["value"].(float64)
-		if maxVal <= minVal {
+		value := ctrl["value"].(float64)
+		if ctrl["max"].(float64) <= ctrl["min"].(float64) {
 			return fmt.Errorf("%s.controls[%d].max 必须大于 min", n.path, i)
 		}
-		if val < minVal || val > maxVal {
+		grid, ok := NewWhatIfGrid(ctrl)
+		if !ok {
+			return fmt.Errorf("%s.controls[%d].step 请使用能区分相邻数值的有限正步长", n.path, i)
+		}
+		if !stored && grid.Last == grid.Min {
+			return fmt.Errorf("%s.controls[%d].step 步长不能大于 max − min，至少需有两个可选值", n.path, i)
+		}
+		if value < grid.Min || value > grid.Max {
 			return fmt.Errorf("%s.controls[%d].value 超出 min 和 max 的范围", n.path, i)
 		}
+		if !stored && !grid.Aligned(value) {
+			return fmt.Errorf("%s.controls[%d].value 必须为 min + n × step（%v + n × %v），可改为 %v", n.path, i, grid.Min, grid.Step, grid.Snap(value))
+		}
+		vars[key] = value
 	}
-	metrics := c["metrics"].([]any)
+	metrics := n.props["metrics"].([]any)
 	if len(metrics) > 6 {
 		return fmt.Errorf("%s.metrics 最多 6 项", n.path)
 	}
 	for i, entry := range metrics {
 		expr := entry.(map[string]any)["expr"].(string)
-		if err := checkWhatIfExpr(fmt.Sprintf("%s.metrics[%d].expr", n.path, i), expr, keys); err != nil {
-			return err
+		if len(expr) > whatIfMaxExprLen {
+			return fmt.Errorf("%s.metrics[%d].expr 长度不能超过 %d 字节", n.path, i, whatIfMaxExprLen)
 		}
-	}
-	return nil
-}
-
-func checkWhatIfExpr(path, expr string, keys map[string]bool) error {
-	if len(expr) > 256 {
-		return fmt.Errorf("%s 长度不能超过 256 字节", path)
-	}
-	if !uiWhatIfExprChars.MatchString(expr) {
-		return fmt.Errorf("%s 包含不支持的字符", path)
-	}
-	depth := 0
-	for _, ch := range expr {
-		switch ch {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return fmt.Errorf("%s 括号不匹配", path)
+		// The report projects a missing cell for an invalid stored formula.
+		if !stored {
+			if _, err := ParseWhatIfExpr(expr, vars); err != nil {
+				return fmt.Errorf("%s.metrics[%d].expr %w", n.path, i, err)
 			}
-		}
-	}
-	if depth != 0 {
-		return fmt.Errorf("%s 括号不匹配", path)
-	}
-	for _, ident := range uiWhatIfIdent.FindAllString(expr, -1) {
-		if !keys[ident] && !uiWhatIfFuncs[ident] {
-			return fmt.Errorf("%s 包含未声明的变量或函数 %q", path, ident)
 		}
 	}
 	return nil

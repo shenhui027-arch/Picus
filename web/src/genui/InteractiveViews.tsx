@@ -19,16 +19,15 @@ import { useCrossHighlight } from './crossHighlight';
 import { drawRecord } from './drawing';
 import { EvidenceContext } from './evidence';
 import { useFigureRows } from './figureTarget';
-import { actionMessage, isObject, reportUnit, resolveActionIntentPath, statReading, type ActionIntent, type UiAction } from './format';
+import { actionMessage, formatWhatIfNumber, isObject, reportUnit, resolveActionIntentPath, statReading, type ActionIntent, type UiAction } from './format';
 import { IconView, icons } from './icons';
-import { evaluateSafeExpr } from './safeExpr';
+import { evaluateSafeExpr, validateSafeExpr } from './safeExpr';
+import { alignedWhatIfValue, snapWhatIfValue, whatIfGrid } from './whatIfGrid';
 import { SourceContext, useSource } from './source';
 import {
-  buildWhatIfDefaults,
+  buildWhatIfValues,
   buildWhatIfOverrideSnapshot,
   computeWhatIfTone,
-  defaultControlStep,
-  formatWhatIfNumber,
   WhatIfOverridesContext,
   type WhatIfControl,
   type WhatIfMetric,
@@ -36,11 +35,11 @@ import {
   type WhatIfTone,
 } from './whatIfContext';
 
+export { formatWhatIfNumber } from './format';
+export { defaultControlStep } from './whatIfGrid';
 export {
   buildWhatIfOverrideSnapshot,
   computeWhatIfTone,
-  defaultControlStep,
-  formatWhatIfNumber,
   WhatIfOverridesContext,
   type WhatIfControl,
   type WhatIfMetric,
@@ -542,18 +541,11 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
   const resolvedMessageId = messageId ?? viewId;
   const resolvedStepId = source?.step_id ?? 0;
   const resolvedComponentId = source?.component_id ?? componentId;
-  const defaults = useMemo(() => buildWhatIfDefaults(controls), [controls]);
+  const sliders = useMemo(() => controls.map(c => ({ ...c, ...whatIfGrid(c)! })), [controls]);
+  const defaults = useMemo(() => buildWhatIfValues(sliders), [sliders]);
   const [stored, setStored] = usePanelState<Record<string, number>>(componentId, 'values', defaults);
 
-  const values = useMemo(() => {
-    const merged: Record<string, number> = {};
-    for (const c of controls) {
-      const candidate = stored && Object.hasOwn(stored, c.key) ? stored[c.key] : c.value;
-      const numeric = typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : c.value;
-      merged[c.key] = Math.max(c.min, Math.min(c.max, numeric));
-    }
-    return merged;
-  }, [controls, stored]);
+  const values = useMemo(() => buildWhatIfValues(sliders, stored), [sliders, stored]);
 
   const snapshot = useMemo(
     () =>
@@ -613,6 +605,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
     () =>
       metrics.map(metric => {
         const value = evaluateSafeExpr(metric.expr, values);
+        const invalid = value === null && !validateSafeExpr(metric.expr, new Set(Object.keys(values)));
         const tone = computeWhatIfTone(value, metric.warnAt, metric.badAt, metric.invertTone);
         const unitNorm = reportUnit(metric.unit, false);
         const barMax = metric.max ?? (unitNorm === '%' ? 100 : undefined);
@@ -620,7 +613,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
           value !== null && barMax !== undefined && barMax > 0
             ? Math.max(0, Math.min(100, (value / barMax) * 100))
             : null;
-        return { metric, value, tone, barMax, ratio };
+        return { metric, value, tone, barMax, ratio, invalid };
       }),
     [metrics, values],
   );
@@ -651,45 +644,50 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
 
       <div className="grid grid-cols-1 gap-4 p-3.5 @[34rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <div className="flex min-w-0 flex-col gap-3">
-          {controls.map(control => {
-            const current = values[control.key] ?? control.value;
-            const step = defaultControlStep(control.min, control.max, control.step);
+          {sliders.map(control => {
+            const current = values[control.key];
             const pct =
-              control.max > control.min
-                ? Math.max(0, Math.min(100, ((current - control.min) / (control.max - control.min)) * 100))
+              control.last > control.min
+                ? Math.max(0, Math.min(100, ((current - control.min) / (control.last - control.min)) * 100))
                 : 0;
             return (
               <label key={control.key} className="flex min-w-0 flex-col gap-1.5">
                 <span className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="min-w-0 font-medium text-fg [overflow-wrap:anywhere]">{control.label}</span>
                   <span className="shrink-0 font-semibold tabular-nums text-accent-fg">
-                    {formatWhatIfNumber(current, control.unit)}
+                    {formatWhatIfNumber(current, control.unit, true)}
                   </span>
                 </span>
                 <input
                   type="range"
                   aria-label={control.label}
                   min={control.min}
-                  max={control.max}
-                  step={step}
+                  max={control.last}
+                  disabled={control.last === control.min}
+                  step={control.step}
                   value={current}
-                  onChange={event => updateControl(control.key, Number(event.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-[var(--color-accent-fg)]"
+                  onChange={event => updateControl(control.key, snapWhatIfValue(control, Number(event.target.value)))}
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-full accent-[var(--color-accent-fg)] disabled:cursor-default"
                   style={{
                     background: `linear-gradient(to right, var(--color-accent-fg) 0%, var(--color-accent-fg) ${pct}%, var(--color-panel-2) ${pct}%, var(--color-panel-2) 100%)`,
                   }}
                 />
                 <span className="flex justify-between text-[10px] tabular-nums text-dim">
-                  <span>{formatWhatIfNumber(control.min, control.unit)}</span>
-                  <span>{formatWhatIfNumber(control.max, control.unit)}</span>
+                  <span>{formatWhatIfNumber(control.min, control.unit, true)}</span>
+                  <span>{formatWhatIfNumber(control.last, control.unit, true)}</span>
                 </span>
+                {!alignedWhatIfValue(control, control.value) && (
+                  <span className="text-xs text-muted">
+                    {t('a2ui.interactive.alignedValue', { from: control.value, to: defaults[control.key] })}
+                  </span>
+                )}
               </label>
             );
           })}
         </div>
 
         <div className="grid min-w-0 grid-cols-1 content-start gap-2.5 @[20rem]:grid-cols-2 @[34rem]:grid-cols-1 @[44rem]:grid-cols-2">
-          {evaluated.map(({ metric, value, tone, barMax, ratio }, index) => {
+          {evaluated.map(({ metric, value, tone, barMax, ratio, invalid }, index) => {
             const style = whatIfToneStyles[tone];
             const warnPct =
               barMax && metric.warnAt !== undefined && metric.warnAt >= 0 && metric.warnAt <= barMax
@@ -719,6 +717,7 @@ export function WhatIfView({ componentId, title, subtitle, controls, metrics, no
                 <output className="text-lg font-semibold leading-6 tracking-tight tabular-nums text-fg">
                   {formatWhatIfNumber(value, metric.unit)}
                 </output>
+                {invalid && <span className="text-xs text-warn">{t('a2ui.interactive.invalidFormula')}</span>}
                 {ratio !== null && (
                   <div className="relative mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
                     <div

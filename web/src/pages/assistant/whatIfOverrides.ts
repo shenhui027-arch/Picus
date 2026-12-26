@@ -27,7 +27,7 @@ function sameValues(a: Record<string, number>, b: Record<string, number>): boole
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (!Object.hasOwn(b, key) || Math.abs(a[key] - b[key]) > 1e-9) return false;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
   }
   return true;
 }

@@ -1,4 +1,5 @@
 import type { MapComponent, MapStatus, MapTier, MapView } from './api';
+import type { TopoEdge, TopoNode } from '../api';
 import { componentAbbr, STATUS_RANK } from './visual';
 
 /**
@@ -35,6 +36,7 @@ export function dualEdgeRuntimes(runtimes: readonly string[] | undefined): ('hos
 /** One 24px chip: a component's presence on this host. */
 export interface DeployChip {
   key: string; // MapComponent.key
+  nodeIds: number[]; // nodes represented by this chip on this host
   label: string; // display name; same-name instances on one host are merged with a count
   fullName: string;
   abbr: string;
@@ -70,6 +72,24 @@ export interface DeployOptions {
   /** Chips per section before "+N" (two rows); the card width decides how many fit a row. */
   chipsPerSection: number;
   language: string;
+  hostByNode?: ReadonlyMap<number, number | null>;
+}
+
+/** Map host_ids are sorted independently from node_ids. Only attribute an instance to a known, unique host. */
+export function deploymentHosts(
+  nodes: Pick<TopoNode, 'id' | 'same_machine_as' | 'kind'>[],
+  edges: Pick<TopoEdge, 'from' | 'to' | 'relation' | 'stale'>[],
+): Map<number, number | null> {
+  const hosts = new Map(nodes.filter(n => n.kind === 'host').map(n => [n.id, n.same_machine_as ?? n.id]));
+  const result = new Map<number, number | null>();
+  for (const edge of edges) {
+    if (edge.stale || edge.relation !== 'runs_on') continue;
+    const host = hosts.get(edge.to);
+    if (host === undefined) continue;
+    const previous = result.get(edge.from);
+    result.set(edge.from, previous === undefined || previous === host ? host : null);
+  }
+  return result;
 }
 
 const ABNORMAL_RANK: Record<MapStatus, number> = { bad: 2, warn: 1, ok: 0, unknown: 0 };
@@ -125,13 +145,14 @@ function mergeSameNameChips(drafts: DeployChip[]): DeployChip[] {
     }
     const existing = byLabel.get(chip.label);
     if (!existing) {
-      const copy: DeployChip = { ...chip };
+      const copy: DeployChip = { ...chip, nodeIds: [...chip.nodeIds] };
       byLabel.set(chip.label, copy);
       result.push(copy);
       continue;
     }
     const nextCount = (existing.count ?? 1) + (chip.count ?? 1);
     existing.count = nextCount > 1 ? nextCount : undefined;
+    existing.nodeIds.push(...chip.nodeIds);
 
     const existingRank = STATUS_RANK[existing.status];
     const incomingRank = STATUS_RANK[chip.status];
@@ -219,6 +240,7 @@ export function buildDeployModel(map: MapView, hosts: DeployHostInfo[], options:
 
       const chip: DeployChip = {
         key: comp.key,
+        nodeIds: isMultiHostUnit ? comp.node_ids.filter(id => options.hostByNode?.get(id) === hid) : comp.node_ids,
         label: comp.fullName ? comp.name : cleanHostLabel(comp.name, host.name),
         fullName: comp.fullName ?? comp.name,
         abbr: componentAbbr(comp),

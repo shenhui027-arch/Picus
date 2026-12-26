@@ -7,9 +7,9 @@ import zhToolsets from '../../locales/zh-CN/toolsets.json';
 import zhTwInvestigate from '../../locales/zh-TW/investigate.json';
 import zhTwReports from '../../locales/zh-TW/reports.json';
 import zhTwToolsets from '../../locales/zh-TW/toolsets.json';
+import { localizeSnapshotBlocks } from './blocks/localizeSnapshotBlocks';
 import {
   dateParts,
-  displayTakeaway,
   formatMetricValue,
   formatPercentLiteral,
   formatExportInstant,
@@ -17,8 +17,6 @@ import {
 } from './format';
 import { cleanReportConclusion, formatReportLabelParams } from './labels';
 import type {
-  CalloutBlockData,
-  ChartBlockData,
   KvBlockData,
   PageSnapshot,
   ResolvedBlock,
@@ -439,71 +437,26 @@ export function prepareDocTimelineEvents(
 
 /* ---------- Pure block localization ---------- */
 
-const legacyPanelKeys: Record<string, string> = {
-  'main:指标趋势': 'pages.panels.metricTrend',
-  'signals:错误率与延迟': 'templates.titles.error-latency-dual-axis',
-  'trend:趋势对比': 'templates.titles.trend-comparison',
-  'ranking:TopN 排行': 'templates.titles.top-n-ranking',
-  'heatmap:分布热力图': 'templates.titles.distribution-heatmap',
-  'waterline:当前水位': 'pages.panels.waterline',
-  'trend:容量趋势': 'pages.panels.capacityTrend',
-  'comparison:变更前后': 'templates.titles.before-after',
-  'evidence:前后依据': 'pages.panels.comparisonEvidence',
-  'evidence:依据': 'blocks.defaultTitle.evidence',
-  'chart-evidence:依据': 'blocks.defaultTitle.evidence',
-  'conclusion:结论': 'blocks.defaultTitle.callout',
-  'metrics:关键指标': 'blocks.defaultTitle.stats',
-  'incidents:近 7 日事件': 'pages.panels.recentIncidents',
-  'waterline:主机磁盘水位 Top 10': 'pages.panels.hostDiskTop',
-  'services:服务健康': 'pages.panels.serviceHealth',
-  'hosts:主机磁盘水位趋势': 'pages.panels.hostDiskTrend',
-  'services:服务内存水位趋势': 'pages.panels.serviceMemoryTrend',
-  'top:当前水位 Top 10': 'pages.panels.currentWaterlineTop',
-  'forecast:14 日后预计水位 Top 10': 'pages.panels.forecastWaterlineTop',
-  'progress:高危发现处置进度': 'pages.panels.remediationProgress',
-  'findings:严重和高危发现': 'pages.panels.highRiskFindings',
-};
-
-const legacySlotLabelKeys: Record<string, string> = {
-  活跃告警: 'pages.slots.alerts',
-  未解决事件: 'pages.slots.active_incidents',
-  待审批: 'pages.slots.approvals',
-  未处理严重发现: 'pages.slots.critical',
-  未处理高危发现: 'pages.slots.high',
-  本周已修复高危发现: 'pages.slots.fixed',
-  本周已扫描主机: 'pages.slots.scanned',
-};
-
 export function localizeBlocksPure(
   blocks: ResolvedBlock[],
   snapshot: PageSnapshotExt,
   t: ReturnType<typeof createTranslator>,
 ): ResolvedBlock[] {
-  return blocks.map(({ title_key, title_params, ...block }) => {
-    const legacyKey = legacyPanelKeys[`${block.key}:${block.title}`];
-    const fallback = t.tr(`blocks.defaultTitle.${block.type}`, undefined, t.tr('doc.sections.additionalContext'));
-    const resolvedTitle = t.resolveLabel(title_key ?? legacyKey, block.title, title_params);
-    const title = resolvedTitle && !KNOWN_TEMPLATE_KEYS.has(resolvedTitle.trim()) ? resolvedTitle : fallback;
+  const localized = localizeSnapshotBlocks(blocks, snapshot.warnings, t.resolveLabel, t.tr, snapshot);
+  return localized.map(({ title_key, title_params, ...block }) => {
+    const title = block.title && !KNOWN_TEMPLATE_KEYS.has(block.title.trim())
+      ? block.title
+      : t.tr(`blocks.defaultTitle.${block.type}`, undefined, t.tr('doc.sections.additionalContext'));
 
     let data = block.data;
-    if (block.type === 'callout' && data) {
-      const callout = data as CalloutBlockData;
-      const pts = callout.points?.map(pt => cleanReportConclusion(pt, snapshot.warnings)).filter(Boolean);
-      data = { ...callout, points: pts };
-    } else if (block.type === 'stats' && data) {
+    if (block.type === 'stats' && data) {
       const stats = data as StatsBlockData;
-      if (stats.items) {
-        data = {
-          ...stats,
-          items: stats.items.map(item => {
-            const mappedKey =
-              item.label_key ??
-              (item.label ? legacySlotLabelKeys[item.label] : undefined);
-            const label = mappedKey ? t.resolveLabel(mappedKey, item.label, item.label_params) : item.label;
-            return { ...item, label_key: mappedKey, label };
-          }),
-        };
-      }
+      data = {
+        ...stats,
+        items: stats.items?.map(item => item.label_key
+          ? { ...item, label: t.resolveLabel(item.label_key, item.label, item.label_params) }
+          : item),
+      };
     } else if (block.type === 'kv' && block.key === 'impact' && data) {
       const kv = data as KvBlockData;
       data = { ...kv, pairs: kv.pairs?.map(pair => {
@@ -515,25 +468,13 @@ export function localizeBlocksPure(
           : field;
         return { ...pair, key, label_key: undefined, field: localized };
       }) };
-    } else if ((block.type === 'chart' || block.type === 'sparkline') && data) {
-      const chart = data as ChartBlockData;
-      if (chart.series?.some(s => s.label_key)) {
-        data = {
-          ...chart,
-          series: chart.series.map(s => ({
-            ...s,
-            label: s.label_key ? t.resolveLabel(s.label_key, s.label, s.label_params) : s.label,
-          })),
-        };
-      }
     }
 
-    const takeaway = displayTakeaway(block, snapshot);
     return {
       ...block,
       fold: false,
       title: cleanReportConclusion(title, snapshot.warnings),
-      takeaway: takeaway ? cleanReportConclusion(takeaway, snapshot.warnings) : undefined,
+      takeaway: block.takeaway ? cleanReportConclusion(block.takeaway, snapshot.warnings) : undefined,
       data,
     };
   });

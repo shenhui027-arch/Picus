@@ -1,70 +1,14 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { useNavCounts } from '../../app/navApi';
-import { isRoutePreloaded, prefetchRouteData, preloadRoute } from '../../app/pages';
+import { canAnimateRouteChange, usePreloadHandlers, useReducedMotion } from '../../app/routeNavigation';
 import { formatNumber } from '../../lib/format';
 import { useIsAdmin } from '../../lib/session';
 import { Button, PageHeader, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
 import { SnapshotTime } from './blocks';
-
-const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
-
-function subscribeReducedMotion(onChange: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const media = window.matchMedia(reducedMotionQuery);
-  media.addEventListener('change', onChange);
-  return () => media.removeEventListener('change', onChange);
-}
-
-const useReducedMotion = () =>
-  useSyncExternalStore(
-    subscribeReducedMotion,
-    () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(reducedMotionQuery).matches : false),
-    () => false,
-  );
-
-/** Only animate a View Transition when motion is allowed, the target differs, and the chunk is preloaded. */
-export function canAnimateRouteChange(targetPath: string, currentPathname: string, reducedMotion: boolean): boolean {
-  if (reducedMotion || targetPath === currentPathname) return false;
-  if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function') return false;
-  return isRoutePreloaded(targetPath);
-}
-
-function usePreloadHandlers(path: string) {
-  const queryClient = useQueryClient();
-  const hoverTimerRef = useRef<number | undefined>(undefined);
-  useEffect(() => () => {
-    if (hoverTimerRef.current !== undefined) window.clearTimeout(hoverTimerRef.current);
-  }, []);
-  const cancelHover = useCallback(() => {
-    if (hoverTimerRef.current !== undefined) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = undefined;
-    }
-  }, []);
-  const onMouseEnter = useCallback(() => {
-    preloadRoute(path);
-    cancelHover();
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = undefined;
-      prefetchRouteData(queryClient, path);
-    }, 80);
-  }, [path, queryClient, cancelHover]);
-  const onFocus = useCallback(() => {
-    preloadRoute(path);
-    prefetchRouteData(queryClient, path);
-  }, [path, queryClient]);
-  const onPointerDown = useCallback(() => {
-    cancelHover();
-    preloadRoute(path);
-    prefetchRouteData(queryClient, path);
-  }, [path, queryClient, cancelHover]);
-  return { onMouseEnter, onMouseLeave: cancelHover, onFocus, onPointerDown };
-}
 
 function Tab({
   to,

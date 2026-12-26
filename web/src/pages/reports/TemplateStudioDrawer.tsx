@@ -2,22 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDown, ArrowUp, BarChart3, CheckSquare, Clock, Columns2, Eye, FileText,
   GripVertical, Hash, Layers, LayoutGrid, MessageSquareText, Network, Plus, Presentation,
-  Save, SlidersHorizontal, Sparkles, Star, Table as TableIcon, Trash2,
+  Save, SlidersHorizontal, Sparkles, Star, Table as TableIcon, Trash2, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useIsAdmin, useTimezone } from '../../lib/session';
-import { Badge, Button, Drawer, IconButton, Input, Segmented, Spinner, Textarea, Tooltip, toast } from '../../ui';
+import { useTimezone } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, Drawer, IconButton, Input, Segmented, Spinner, Textarea, Tooltip } from '../../ui';
 import { cx } from '../../ui/cx';
-import { describeError, useCreateCustomTemplate, useUpdateCustomTemplate } from './api';
 import { PageView } from './blocks/PageView';
-import { usePageLabels } from './labels';
 import { ReportInlineDeckView, ReportInlineDocumentView } from './ReportInlineViews';
 import { buildTemplateSnapshot } from './templatePreview';
 import {
   appendStudioBlock,
-  buildLayoutSpecFromDraft,
-  createBlankStudioDraft,
-  draftFromCustomTemplate,
   draftToPreviewTemplate,
   MAX_STUDIO_BLOCKS,
   MAX_STUDIO_COVER,
@@ -29,18 +24,15 @@ import {
   STUDIO_THEMES,
   STUDIO_WIDTHS,
   updateStudioBlock,
-  validateStudioDraft,
   type PaletteItem,
   type StudioBlockDraft,
-  type StudioDraft,
 } from './templateStudioPalette';
 import type {
   BlockWidth,
   ChartKind,
-  CustomTemplate,
-  PageTemplate,
   TemplateCategory,
 } from './types';
+import { useTemplateStudioDraft, type TemplateStudioDraftOptions } from './useTemplateStudioDraft';
 
 function paletteIcon(id: string) {
   switch (id) {
@@ -67,54 +59,28 @@ const colSpanMap: Record<BlockWidth, string> = {
   full: 'col-span-12',
 };
 
-export function TemplateStudioDrawer({
-  open,
-  template,
-  presets,
-  onClose,
-  onSaved,
-}: {
-  open: boolean;
-  /** Pass null to create a brand-new blank template; pass a CustomTemplate to edit or refine a forked copy. */
-  template: CustomTemplate | null;
-  presets: PageTemplate[];
-  onClose: () => void;
-  onSaved?: (saved: CustomTemplate) => void;
-}) {
+export function TemplateStudioDrawer({ forked = false, ...props }: TemplateStudioDraftOptions & { forked?: boolean }) {
+  const { open, template } = props;
   const { t } = useTranslation('reports');
-  const { resolveLabel } = usePageLabels();
-  const isAdmin = useIsAdmin();
   const timezone = useTimezone();
-  const createTemplate = useCreateCustomTemplate();
-  const updateTemplate = useUpdateCustomTemplate();
-
-  const buildInitialDraft = () =>
-    template
-      ? draftFromCustomTemplate(template, presets, (sec, idx) =>
-          sec.title_key ? resolveLabel(sec.title_key) : t('studio.defaultSectionTitle', { number: idx + 1 }),
-        )
-      : createBlankStudioDraft({
-          callout: t('blocks.defaultTitle.callout'),
-          stats: t('blocks.defaultTitle.stats'),
-          trend: t('studio.palette.timeSeries'),
-        });
-
-  const [draft, setDraft] = useState<StudioDraft>(buildInitialDraft);
+  const [showForkNotice, setShowForkNotice] = useState(forked);
   const [workspaceTab, setWorkspaceTab] = useState<'editor' | 'preview'>('editor');
   const [previewDataMode, setPreviewDataMode] = useState<'example' | 'empty'>('example');
   const [previewOutputMode, setPreviewOutputMode] = useState<'canvas' | 'document' | 'deck'>('canvas');
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [newSectionTitle, setNewSectionTitle] = useState('');
+  const editor = useTemplateStudioDraft(props, () => {
+    setWorkspaceTab('editor');
+    setDraggingKey(null);
+  });
+  const { draft, setDraft, isAdmin, newSectionTitle, setNewSectionTitle, setErrorMsg, viewingLatest, readOnly } = editor;
 
   useEffect(() => {
     if (!open) return;
-    setDraft(buildInitialDraft());
-    setWorkspaceTab('editor');
-    setErrorMsg(null);
-    setDraggingKey(null);
-    setNewSectionTitle('');
-  }, [open, template?.id, template?.updated_at]);
+    setShowForkNotice(forked);
+    if (!forked) return;
+    const timer = window.setTimeout(() => setShowForkNotice(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [open, template?.id, forked]);
 
   const previewTemplate = useMemo(
     () => draftToPreviewTemplate(draft, t('studio.untitledTemplate')),
@@ -207,61 +173,25 @@ export function TemplateStudioDrawer({
     }));
   };
 
-  const saving = createTemplate.isPending || updateTemplate.isPending;
-
-  const handleSave = () => {
-    const validationKey = validateStudioDraft(draft);
-    if (validationKey) {
-      setErrorMsg(t(validationKey));
-      return;
-    }
-    setErrorMsg(null);
-    const layout_spec = buildLayoutSpecFromDraft(draft);
-    const common = {
-      name: draft.name.trim(),
-      description: draft.description.trim(),
-      category: draft.category,
-      scope: isAdmin ? draft.scope : ('personal' as const),
-      theme: draft.theme,
-      layout_spec,
-      ...(Object.keys(draft.bindings).length > 0 ? { bindings: draft.bindings } : {}),
-    };
-
-    if (draft.editingId !== null) {
-      updateTemplate.mutate(
-        { id: draft.editingId, ...common },
-        {
-          onSuccess: saved => {
-            toast({ title: t('studio.savedToast', { name: saved.name }), tone: 'ok' });
-            onSaved?.(saved);
-            onClose();
-          },
-          onError: err => setErrorMsg(describeError(err, t('studio.saveFailed'))),
-        },
-      );
-    } else {
-      createTemplate.mutate(
-        {
-          ...common,
-          ...(draft.baseTemplateKey ? { base_template_key: draft.baseTemplateKey } : {}),
-        },
-        {
-          onSuccess: saved => {
-            toast({ title: t('studio.createdToast', { name: saved.name }), tone: 'ok' });
-            onSaved?.(saved);
-            onClose();
-          },
-          onError: err => setErrorMsg(describeError(err, t('studio.saveFailed'))),
-        },
-      );
-    }
-  };
-
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={editor.requestClose}
       title={draft.editingId !== null ? t('studio.editTitle') : t('studio.createTitle')}
+      meta={editor.hasConflict ? (
+        <span role="alert" className="text-[13px] leading-5 text-fg">
+          {t(viewingLatest ? 'studio.latestReadOnly' : 'studio.versionConflict')}
+        </span>
+      ) : showForkNotice && template ? (
+        <div className="ui-reveal flex min-w-0 items-center gap-1.5">
+          <span role="status" className="min-w-0 text-[13px] leading-5 text-ok">
+            {t('studio.forkedToast')}
+          </span>
+          <IconButton label={t('toast.close', { ns: 'ui' })} size="xs" onClick={() => setShowForkNotice(false)}>
+            <X size={14} aria-hidden />
+          </IconButton>
+        </div>
+      ) : undefined}
       width="w-[min(1400px,100vw)]"
       actions={
         <Segmented
@@ -296,26 +226,32 @@ export function TemplateStudioDrawer({
             <Badge tone="neutral" className="tabular-nums">
               {t('templates.blocksCount', { count: draft.blocks.length })}
             </Badge>
-            {errorMsg && (
+            {editor.errorMsg && (
               <span role="alert" className="font-medium text-bad-text">
-                {errorMsg}
+                {editor.errorMsg}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" disabled={saving} onClick={onClose}>
-              {t('personalTemplates.cancel')}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" disabled={editor.saving} onClick={viewingLatest ? editor.returnToDraft : editor.requestClose}>
+              {t(viewingLatest ? 'studio.returnToDraft' : 'personalTemplates.cancel')}
             </Button>
-            <Button size="sm" variant="primary" disabled={saving} onClick={handleSave}>
-              {saving ? <Spinner size={12} /> : <Save size={13} aria-hidden />}
-              <span>{draft.editingId !== null ? t('studio.saveChanges') : t('studio.createAction')}</span>
-            </Button>
+            {editor.hasConflict ? (
+              <Button size="sm" variant="primary" onClick={editor.reviewLatest}>
+                {t(viewingLatest ? 'studio.loadLatest' : 'studio.reviewLatest')}
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" disabled={editor.saving} onClick={editor.handleSave}>
+                {editor.saving ? <Spinner size={12} /> : <Save size={13} aria-hidden />}
+                <span>{draft.editingId !== null ? t('studio.saveChanges') : t('studio.createAction')}</span>
+              </Button>
+            )}
           </div>
         </div>
       }
     >
       {workspaceTab === 'editor' ? (
-        <div className="grid min-h-full grid-cols-1 divide-y divide-line lg:grid-cols-[356px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
+        <fieldset disabled={readOnly} className="grid min-h-full min-w-0 grid-cols-1 divide-y divide-line lg:grid-cols-[356px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
           {/* Left Rail: Metadata & Component Palette */}
           <aside className="flex flex-col gap-5 bg-panel/45 px-4 py-5">
             <section className="space-y-3">
@@ -425,7 +361,7 @@ export function TemplateStudioDrawer({
               </div>
               <div className="flex gap-1.5">
                 <Input
-                  value={newSectionTitle}
+                  value={viewingLatest ? '' : newSectionTitle}
                   maxLength={64}
                   onChange={e => setNewSectionTitle(e.target.value)}
                   onKeyDown={e => {
@@ -518,14 +454,14 @@ export function TemplateStudioDrawer({
                 return (
                   <div
                     key={blk.key}
-                    draggable
+                    draggable={!readOnly}
                     data-studio-block={blk.key}
                     onDragStart={() => setDraggingKey(blk.key)}
                     onDragEnd={() => setDraggingKey(null)}
                     onDragOver={e => e.preventDefault()}
                     onDrop={e => {
                       e.preventDefault();
-                      if (draggingKey) {
+                      if (!readOnly && draggingKey) {
                         reorderBlock(draggingKey, blk.key);
                         setDraggingKey(null);
                       }
@@ -669,7 +605,7 @@ export function TemplateStudioDrawer({
               })}
             </div>
           </div>
-        </div>
+        </fieldset>
       ) : (
         /* Live Dual-State Preview (Example / Skeleton x Canvas / Document / Deck) */
         <div className="flex min-h-full flex-col bg-bg" data-studio-preview="">
@@ -753,6 +689,15 @@ export function TemplateStudioDrawer({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={editor.discard !== null}
+        onOpenChange={next => { if (!next) editor.cancelDiscard(); }}
+        title={t('studio.discardTitle')}
+        confirm={t(editor.discard === 'reload' ? 'studio.discardAndReload' : 'studio.discard')}
+        onConfirm={editor.confirmDiscard}
+      >
+        {t(editor.discard === 'reload' ? 'studio.reloadHint' : 'studio.discardHint')}
+      </ConfirmDialog>
     </Drawer>
   );
 }

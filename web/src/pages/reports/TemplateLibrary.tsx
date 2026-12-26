@@ -341,19 +341,14 @@ export function TemplateLibrary() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [showExample, setShowExample] = useState(true);
   const [selected, setSelected] = useState<SelectedTemplateEntry | null>(null);
-  const [studioOpen, setStudioOpen] = useState(false);
-  const [studioTarget, setStudioTarget] = useState<CustomTemplate | null>(null);
+  const [studio, setStudio] = useState<{ template: CustomTemplate | null; forked?: boolean } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomTemplate | null>(null);
 
-  const openBlankStudio = () => {
-    setStudioTarget(null);
-    setStudioOpen(true);
-  };
+  const openBlankStudio = () => setStudio({ template: null });
 
   const openEditStudio = (ct: CustomTemplate) => {
     setSelected(null);
-    setStudioTarget(ct);
-    setStudioOpen(true);
+    setStudio({ template: ct });
   };
 
   const handleFork = (sourceId: string | number) => {
@@ -362,10 +357,9 @@ export function TemplateLibrary() {
       { id: sourceId },
       {
         onSuccess: forked => {
-          toast({ title: t('studio.forkedToast', { name: forked.name }), tone: 'ok' });
           setSelected(null);
-          setStudioTarget(forked);
-          setStudioOpen(true);
+          // A delayed fork must not replace another draft opened in the meantime.
+          setStudio(current => current ?? { template: forked, forked: true });
         },
         onError: err => {
           toast({ title: describeError(err, t('studio.forkFailed')), tone: 'bad' });
@@ -756,10 +750,11 @@ export function TemplateLibrary() {
       />
 
       <TemplateStudioDrawer
-        open={studioOpen}
-        template={studioTarget}
+        open={studio !== null}
+        template={studio?.template ?? null}
+        forked={studio?.forked}
         presets={allPresets}
-        onClose={() => setStudioOpen(false)}
+        onClose={() => setStudio(null)}
       />
 
       <ConfirmDialog

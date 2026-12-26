@@ -144,7 +144,7 @@ export function useFlowElements({
         instances: members.length,
         topology: 'single',
         host_ids: [],
-        node_ids: [],
+        node_ids: members.flatMap(m => rawCompByKey.get(m.key)?.node_ids ?? []),
         status: worst,
       };
       out.push({

@@ -1,11 +1,14 @@
 package assistant
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
+	"picus/internal/genui"
 	"picus/internal/pages"
 )
 
@@ -98,9 +101,15 @@ func validateWhatIfOverrides(panels []uiPanel, mode string, overrides []WhatIfOv
 		if !ok {
 			return nil, bad(at, "推演组件引用无效、已过期或不属于当前回复")
 		}
-		bounds, ok := whatIfControlBounds(comp)
-		if !ok {
-			return nil, bad(at, "推演组件控制项定义无效")
+		controls, _ := comp["controls"].([]any)
+		bounds := make(map[string]genui.WhatIfGrid, len(controls))
+		for _, raw := range controls {
+			ctrl, _ := raw.(map[string]any)
+			grid, ok := genui.NewWhatIfGrid(ctrl)
+			if !ok {
+				return nil, bad(at, "推演组件控制项定义无效")
+			}
+			bounds[stringField(ctrl["key"])] = grid
 		}
 		cleanValues := make(map[string]float64, len(ov.Values))
 		for key, val := range ov.Values {
@@ -108,401 +117,56 @@ func validateWhatIfOverrides(panels []uiPanel, mode string, overrides []WhatIfOv
 			if !exists {
 				return nil, bad(at+".values."+key, "推演覆盖包含未知控制项: "+key)
 			}
-			if !isFiniteNumber(val) || val < b[0] || val > b[1] {
-				return nil, bad(at+".values."+key, fmt.Sprintf("控制项 %s 的值超出允许范围 [%v, %v]", key, b[0], b[1]))
+			if !b.Aligned(val) {
+				return nil, bad(at+".values."+key, fmt.Sprintf("控制项 %s 必须在 [%v, %v] 内，按 min + n × step（%v + n × %v）取值", key, b.Min, b.Max, b.Min, b.Step))
 			}
-			if val == 0 {
-				val = 0
-			}
-			cleanValues[key] = val
+			cleanValues[key] = b.Snap(val)
 		}
 		validated[target] = cleanValues
 	}
 	return validated, nil
 }
 
-func whatIfControlBounds(c map[string]any) (map[string][2]float64, bool) {
-	controls, _ := c["controls"].([]any)
-	if len(controls) == 0 {
-		return nil, false
-	}
-	bounds := make(map[string][2]float64, len(controls))
-	for _, raw := range controls {
-		ctrl, _ := raw.(map[string]any)
-		key, _ := ctrl["key"].(string)
-		minVal, minOK := ctrl["min"].(float64)
-		maxVal, maxOK := ctrl["max"].(float64)
-		if key == "" || !minOK || !maxOK || !isFiniteNumber(minVal) || !isFiniteNumber(maxVal) || maxVal <= minVal {
-			return nil, false
-		}
-		bounds[key] = [2]float64{minVal, maxVal}
-	}
-	return bounds, true
-}
-
-const (
-	whatIfMaxExprLen    = 256
-	whatIfMaxParseDepth = 32
-)
-
-type whatIfTokenKind int
-
-const (
-	whatIfTokNumber whatIfTokenKind = iota
-	whatIfTokIdent
-	whatIfTokOp
-	whatIfTokLParen
-	whatIfTokRParen
-	whatIfTokComma
-)
-
-type whatIfToken struct {
-	kind whatIfTokenKind
-	num  float64
-	text string
-}
-
 func isFiniteNumber(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-func tokenizeWhatIf(expr string) ([]whatIfToken, bool) {
-	if len(expr) == 0 || len(expr) > whatIfMaxExprLen || strings.TrimSpace(expr) == "" {
-		return nil, false
+// Keep the exact metric value for thresholds. Only the display cell follows
+// the browser's toFixed precision (one decimal from 100, two below 100).
+func whatIfMetricCell(value float64, unit string) any {
+	if math.Trunc(value) != value {
+		places := 2
+		if math.Abs(value) >= 100 {
+			places = 1
+		}
+		display := new(big.Rat).SetFloat64(value).FloatString(places)
+		value, _ = strconv.ParseFloat(display, 64)
+		if value == 0 {
+			value = 0
+		}
 	}
-	var tokens []whatIfToken
-	for i := 0; i < len(expr); {
-		ch := expr[i]
-		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
-			i++
-			continue
-		}
-		if (ch >= '0' && ch <= '9') || ch == '.' {
-			start := i
-			sawDigit, sawDot := false, false
-			for i < len(expr) {
-				c := expr[i]
-				if c >= '0' && c <= '9' {
-					sawDigit = true
-					i++
-				} else if c == '.' && !sawDot {
-					sawDot = true
-					i++
-				} else {
-					break
-				}
-			}
-			if !sawDigit || expr[i-1] == '.' || (i < len(expr) && expr[i] == '.') {
-				return nil, false
-			}
-			val, err := strconv.ParseFloat(expr[start:i], 64)
-			if err != nil || !isFiniteNumber(val) {
-				return nil, false
-			}
-			tokens = append(tokens, whatIfToken{kind: whatIfTokNumber, num: val})
-			continue
-		}
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' {
-			start := i
-			i++
-			for i < len(expr) {
-				c := expr[i]
-				if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
-					i++
-				} else {
-					break
-				}
-			}
-			tokens = append(tokens, whatIfToken{kind: whatIfTokIdent, text: expr[start:i]})
-			continue
-		}
-		switch ch {
-		case '+', '-', '*', '/':
-			tokens = append(tokens, whatIfToken{kind: whatIfTokOp, text: string(ch)})
-		case '(':
-			tokens = append(tokens, whatIfToken{kind: whatIfTokLParen})
-		case ')':
-			tokens = append(tokens, whatIfToken{kind: whatIfTokRParen})
-		case ',':
-			tokens = append(tokens, whatIfToken{kind: whatIfTokComma})
-		default:
-			return nil, false
-		}
-		i++
-	}
-	return tokens, len(tokens) > 0
+	return whatIfScalarCell(value, unit)
 }
 
-type whatIfParser struct {
-	tokens []whatIfToken
-	pos    int
-	vars   map[string]float64
-}
-
-func (p *whatIfParser) peek() (whatIfToken, bool) {
-	if p.pos >= len(p.tokens) {
-		return whatIfToken{}, false
+func whatIfScalarCell(value float64, unit string) any {
+	if unit == "" {
+		return value
 	}
-	return p.tokens[p.pos], true
-}
-
-func (p *whatIfParser) consume() whatIfToken {
-	tok := p.tokens[p.pos]
-	p.pos++
-	return tok
-}
-
-func (p *whatIfParser) parseAddSub(depth int) (float64, bool) {
-	if depth > whatIfMaxParseDepth {
-		return 0, false
-	}
-	left, ok := p.parseMulDiv(depth + 1)
-	if !ok {
-		return 0, false
-	}
-	for {
-		tok, has := p.peek()
-		if !has || tok.kind != whatIfTokOp || (tok.text != "+" && tok.text != "-") {
-			break
-		}
-		p.consume()
-		right, ok := p.parseMulDiv(depth + 1)
-		if !ok {
-			return 0, false
-		}
-		if tok.text == "+" {
-			left += right
-		} else {
-			left -= right
-		}
-		if !isFiniteNumber(left) {
-			return 0, false
-		}
-	}
-	return left, true
-}
-
-func (p *whatIfParser) parseMulDiv(depth int) (float64, bool) {
-	if depth > whatIfMaxParseDepth {
-		return 0, false
-	}
-	left, ok := p.parseUnary(depth + 1)
-	if !ok {
-		return 0, false
-	}
-	for {
-		tok, has := p.peek()
-		if !has || tok.kind != whatIfTokOp || (tok.text != "*" && tok.text != "/") {
-			break
-		}
-		p.consume()
-		right, ok := p.parseUnary(depth + 1)
-		if !ok {
-			return 0, false
-		}
-		if tok.text == "*" {
-			left *= right
-		} else {
-			if right == 0 {
-				return 0, false
-			}
-			left /= right
-		}
-		if !isFiniteNumber(left) {
-			return 0, false
-		}
-	}
-	return left, true
-}
-
-func (p *whatIfParser) parseUnary(depth int) (float64, bool) {
-	if depth > whatIfMaxParseDepth {
-		return 0, false
-	}
-	if tok, has := p.peek(); has && tok.kind == whatIfTokOp && (tok.text == "+" || tok.text == "-") {
-		p.consume()
-		val, ok := p.parseUnary(depth + 1)
-		if !ok {
-			return 0, false
-		}
-		if tok.text == "-" {
-			val = -val
-		}
-		if !isFiniteNumber(val) {
-			return 0, false
-		}
-		return val, true
-	}
-	return p.parsePrimary(depth + 1)
-}
-
-func (p *whatIfParser) parsePrimary(depth int) (float64, bool) {
-	if depth > whatIfMaxParseDepth {
-		return 0, false
-	}
-	tok, has := p.peek()
-	if !has {
-		return 0, false
-	}
-	switch tok.kind {
-	case whatIfTokNumber:
-		p.consume()
-		return tok.num, isFiniteNumber(tok.num)
-	case whatIfTokLParen:
-		p.consume()
-		val, ok := p.parseAddSub(depth + 1)
-		if !ok {
-			return 0, false
-		}
-		next, has := p.peek()
-		if !has || next.kind != whatIfTokRParen {
-			return 0, false
-		}
-		p.consume()
-		return val, true
-	case whatIfTokIdent:
-		p.consume()
-		if next, has := p.peek(); has && next.kind == whatIfTokLParen {
-			return p.parseCall(tok.text, depth+1)
-		}
-		val, ok := p.vars[tok.text]
-		if !ok || !isFiniteNumber(val) {
-			return 0, false
-		}
-		return val, true
-	default:
-		return 0, false
-	}
-}
-
-func (p *whatIfParser) parseCall(name string, depth int) (float64, bool) {
-	p.consume() // '('
-	if next, has := p.peek(); !has || next.kind == whatIfTokRParen {
-		return 0, false
-	}
-	var args []float64
-	for {
-		arg, ok := p.parseAddSub(depth + 1)
-		if !ok {
-			return 0, false
-		}
-		args = append(args, arg)
-		if next, has := p.peek(); has && next.kind == whatIfTokComma {
-			p.consume()
-			continue
-		}
-		break
-	}
-	next, has := p.peek()
-	if !has || next.kind != whatIfTokRParen {
-		return 0, false
-	}
-	p.consume()
-	return evalWhatIfFunc(name, args)
-}
-
-func evalWhatIfFunc(name string, args []float64) (float64, bool) {
-	var out float64
-	switch name {
-	case "abs":
-		if len(args) != 1 {
-			return 0, false
-		}
-		out = math.Abs(args[0])
-	case "floor":
-		if len(args) != 1 {
-			return 0, false
-		}
-		out = math.Floor(args[0])
-	case "ceil":
-		if len(args) != 1 {
-			return 0, false
-		}
-		out = math.Ceil(args[0])
-	case "round":
-		switch len(args) {
-		case 1:
-			out = math.Round(args[0])
-		case 2:
-			digits := int(math.Trunc(args[1]))
-			if digits < -10 || digits > 10 {
-				return 0, false
-			}
-			factor := math.Pow(10, float64(digits))
-			out = math.Round(args[0]*factor) / factor
-		default:
-			return 0, false
-		}
-	case "pow":
-		if len(args) != 2 {
-			return 0, false
-		}
-		out = math.Pow(args[0], args[1])
-	case "clamp":
-		if len(args) != 3 {
-			return 0, false
-		}
-		x, lo, hi := args[0], args[1], args[2]
-		if lo <= hi {
-			out = min(hi, max(lo, x))
-		} else {
-			out = min(lo, max(hi, x))
-		}
-	case "min":
-		if len(args) < 1 {
-			return 0, false
-		}
-		out = args[0]
-		for _, v := range args[1:] {
-			out = min(out, v)
-		}
-	case "max":
-		if len(args) < 1 {
-			return 0, false
-		}
-		out = args[0]
-		for _, v := range args[1:] {
-			out = max(out, v)
-		}
-	default:
-		return 0, false
-	}
-	if !isFiniteNumber(out) {
-		return 0, false
-	}
-	return out, true
-}
-
-// evalWhatIfExpr parses and evaluates a declarative WhatIf formula against numeric
-// control values without reflection or dynamic code execution.
-func evalWhatIfExpr(expr string, vars map[string]float64) (float64, bool) {
-	tokens, ok := tokenizeWhatIf(expr)
-	if !ok {
-		return 0, false
-	}
-	p := whatIfParser{tokens: tokens, vars: vars}
-	out, ok := p.parseAddSub(0)
-	if !ok || p.pos != len(tokens) || !isFiniteNumber(out) {
-		return 0, false
-	}
-	if out == 0 {
-		out = 0
-	}
-	return out, true
+	return formatWhatIfScalar(value, unit)
 }
 
 func formatWhatIfScalar(val float64, unit string) string {
 	if val == 0 {
 		val = 0
 	}
-	formatted := compareCardCell(val, strings.TrimSpace(unit))
-	if s, ok := formatted.(string); ok {
-		return s
-	}
-	return strconv.FormatFloat(val, 'f', -1, 64)
+	// JSON uses the same exponent thresholds as the browser's String(number).
+	raw, _ := json.Marshal(val)
+	return compareCardCell(string(raw), unit).(string)
 }
 
-func evalWhatIfScenario(c map[string]any, overrides map[string]float64, baselineVars map[string]float64, baselineMetrics []any) (map[string]any, map[string]float64, []any, [][]any, bool) {
+// Both scenarios use the same immutable syntax trees. A nil tree marks an
+// invalid legacy expression and produces a missing result, never a zero.
+func evalWhatIfScenario(c map[string]any, formulas map[string]*genui.WhatIfExpr, overrides, baselineVars map[string]float64, baselineMetrics []any) (map[string]any, map[string]float64, []any, [][]any, bool) {
 	controls, _ := c["controls"].([]any)
 	metrics, _ := c["metrics"].([]any)
 	if len(controls) == 0 || len(metrics) == 0 {
@@ -515,54 +179,42 @@ func evalWhatIfScenario(c map[string]any, overrides map[string]float64, baseline
 		ctrl, _ := raw.(map[string]any)
 		key, _ := ctrl["key"].(string)
 		label, _ := ctrl["label"].(string)
-		minVal, minOK := ctrl["min"].(float64)
-		maxVal, maxOK := ctrl["max"].(float64)
+		grid, ok := genui.NewWhatIfGrid(ctrl)
 		defVal, valOK := ctrl["value"].(float64)
-		if key == "" || strings.TrimSpace(label) == "" || !minOK || !maxOK || !valOK ||
-			!isFiniteNumber(minVal) || !isFiniteNumber(maxVal) || !isFiniteNumber(defVal) || maxVal <= minVal {
+		if !ok || key == "" || strings.TrimSpace(label) == "" || !valOK || !isFiniteNumber(defVal) {
 			return nil, nil, nil, nil, false
 		}
-		val := min(maxVal, max(minVal, defVal))
+		val := grid.Snap(defVal)
 		changed := false
-		if overrides != nil {
-			if ov, has := overrides[key]; has {
-				if !isFiniteNumber(ov) || ov < minVal || ov > maxVal {
-					return nil, nil, nil, nil, false
-				}
-				changed = ov != val
-				val = ov
-			}
-		}
-		if val == 0 {
-			val = 0
+		if ov, has := overrides[key]; has {
+			changed = ov != val
+			val = ov // Already validated and snapped by validateWhatIfOverrides.
 		}
 		vars[key] = val
-		unit := strings.TrimSpace(stringField(ctrl["unit"]))
-		display := compareCardCell(val, unit)
+		unit := figureUnit("", stringField(ctrl["unit"]))
+		display := whatIfScalarCell(val, unit)
 		entry := map[string]any{
 			"key":     key,
 			"label":   label,
 			"value":   val,
 			"display": display,
-			"min":     minVal,
-			"max":     maxVal,
+			"min":     grid.Min,
+			"max":     grid.Last,
 		}
 		if unit != "" {
 			entry["unit"] = unit
 		}
 		parts := []string{
 			"key=" + key,
-			fmt.Sprintf("range=%s–%s", formatWhatIfScalar(minVal, unit), formatWhatIfScalar(maxVal, unit)),
+			fmt.Sprintf("range=%s–%s", formatWhatIfScalar(grid.Min, unit), formatWhatIfScalar(grid.Last, unit)),
 		}
-		if step, ok := ctrl["step"].(float64); ok && isFiniteNumber(step) && step > 0 {
-			entry["step"] = step
-			parts = append(parts, "step="+formatWhatIfScalar(step, ""))
-		}
+		entry["step"] = grid.Step
+		parts = append(parts, "step="+formatWhatIfScalar(grid.Step, ""))
 		if overrides != nil {
 			entry["changed"] = changed
 			if baseVal, ok := baselineVars[key]; ok {
 				entry["baseline_value"] = baseVal
-				entry["baseline_display"] = compareCardCell(baseVal, unit)
+				entry["baseline_display"] = whatIfScalarCell(baseVal, unit)
 				if changed {
 					parts = append(parts, "baseline="+formatWhatIfScalar(baseVal, unit))
 				}
@@ -581,12 +233,17 @@ func evalWhatIfScenario(c map[string]any, overrides map[string]float64, baseline
 		if strings.TrimSpace(label) == "" || strings.TrimSpace(expr) == "" {
 			return nil, nil, nil, nil, false
 		}
-		unit := strings.TrimSpace(stringField(m["unit"]))
+		unit := figureUnit("", stringField(m["unit"]))
 		var numVal any
 		var cell any
-		if val, ok := evalWhatIfExpr(expr, vars); ok {
+		formula, compiled := formulas[expr]
+		if !compiled {
+			formula, _ = genui.ParseWhatIfExpr(expr, vars)
+			formulas[expr] = formula
+		}
+		if val, ok := formula.Eval(vars); ok {
 			numVal = val
-			cell = compareCardCell(val, unit)
+			cell = whatIfMetricCell(val, unit)
 		}
 		metricValues = append(metricValues, numVal)
 		entry := map[string]any{
@@ -618,8 +275,8 @@ func evalWhatIfScenario(c map[string]any, overrides map[string]float64, baseline
 			baseVal := baselineMetrics[i]
 			entry["baseline_value"] = baseVal
 			if bv, ok := baseVal.(float64); ok {
-				entry["baseline_display"] = compareCardCell(bv, unit)
-				parts = append(parts, "baseline="+formatWhatIfScalar(bv, unit))
+				entry["baseline_display"] = whatIfMetricCell(bv, unit)
+				parts = append(parts, fmt.Sprint("baseline=", entry["baseline_display"]))
 			} else {
 				entry["baseline_display"] = nil
 			}
@@ -632,14 +289,15 @@ func evalWhatIfScenario(c map[string]any, overrides map[string]float64, baseline
 }
 
 func frozenWhatIfBlock(stepID int64, c map[string]any, override map[string]float64, language string) (map[string]any, int) {
-	baseline, baseVars, baseMetrics, rows, ok := evalWhatIfScenario(c, nil, nil, nil)
+	formulas := make(map[string]*genui.WhatIfExpr)
+	baseline, baseVars, baseMetrics, rows, ok := evalWhatIfScenario(c, formulas, nil, nil, nil)
 	if !ok {
 		return nil, 0
 	}
 	source := whatIfAssumptionOriginal
 	var adjusted map[string]any
 	if len(override) > 0 {
-		adj, _, _, adjRows, adjOK := evalWhatIfScenario(c, override, baseVars, baseMetrics)
+		adj, _, _, adjRows, adjOK := evalWhatIfScenario(c, formulas, override, baseVars, baseMetrics)
 		if !adjOK {
 			return nil, 0
 		}
@@ -665,6 +323,7 @@ func frozenWhatIfBlock(stepID int64, c map[string]any, override map[string]float
 
 	out := map[string]any{
 		"kind":                "what_if",
+		"formula_version":     genui.WhatIfFormulaVersion,
 		"assumption_source":   source,
 		"assumption_note":     assumptionNote,
 		"assumption_note_key": assumptionNoteKey,
@@ -690,7 +349,30 @@ func frozenWhatIfBlock(stepID int64, c map[string]any, override map[string]float
 	if subtitle := strings.TrimSpace(stringField(c["subtitle"])); subtitle != "" {
 		out["subtitle"] = subtitle
 	}
-	if note := strings.TrimSpace(stringField(c["note"])); note != "" {
+	notes := []string{strings.TrimSpace(stringField(c["note"]))}
+	aligned, invalid := "历史初值已对齐到最近的可选值", "历史公式无效，该指标不可用"
+	switch language {
+	case "zh-TW":
+		aligned, invalid = "歷史初值已對齊到最近的可選值", "歷史公式無效，該指標不可用"
+	case "en":
+		aligned, invalid = "Original value aligned to the nearest available step", "Invalid saved formula. Metric unavailable"
+	}
+	controls, _ := c["controls"].([]any)
+	for _, raw := range controls {
+		control := raw.(map[string]any)
+		grid, _ := genui.NewWhatIfGrid(control)
+		if v := baseVars[stringField(control["key"])]; !grid.Aligned(control["value"].(float64)) {
+			notes = append(notes, fmt.Sprintf("%s · %s (%v → %v)", control["label"], aligned, control["value"], v))
+		}
+	}
+	metrics, _ := c["metrics"].([]any)
+	for _, raw := range metrics {
+		metric := raw.(map[string]any)
+		if formulas[stringField(metric["expr"])] == nil {
+			notes = append(notes, fmt.Sprintf("%s · %s", metric["label"], invalid))
+		}
+	}
+	if note := strings.TrimSpace(strings.Join(notes, "\n")); note != "" {
 		out["note"] = note
 	}
 	if adjusted != nil {
@@ -700,7 +382,7 @@ func frozenWhatIfBlock(stepID int64, c map[string]any, override map[string]float
 }
 
 func whatIfTable(c map[string]any) ([]string, [][]any) {
-	_, _, _, rows, ok := evalWhatIfScenario(c, nil, nil, nil)
+	_, _, _, rows, ok := evalWhatIfScenario(c, make(map[string]*genui.WhatIfExpr), nil, nil, nil)
 	if !ok {
 		return nil, nil
 	}

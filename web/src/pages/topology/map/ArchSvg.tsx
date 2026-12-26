@@ -1,6 +1,6 @@
 import { useContext, useMemo } from 'react';
 import type { EdgeSelection } from './edgeSelection';
-import { renderStatusDot, renderUnitBadge } from './ArchGlyphs';
+import { renderRestartGlyph, renderStatusDot, renderUnitBadge, restartGlyphWidth, type ArchRestart } from './ArchGlyphs';
 import { LINKED_ROWS, type ArchBlock, type ArchRow } from './archModel';
 import type { ArchLayout } from './archLayout';
 import {
@@ -64,6 +64,7 @@ function linkMidpoint(points: { x: number; y: number }[]): { x: number; y: numbe
  */
 export function ArchSvg({
   edgeSelection,
+  restartMarks,
   arch,
   theme,
   showStatus,
@@ -76,6 +77,7 @@ export function ArchSvg({
   onSelect,
 }: {
   edgeSelection?: EdgeSelection;
+  restartMarks?: ReadonlyMap<string, ArchRestart>;
   arch: ArchLayout;
   theme: 'screen' | 'light' | 'dark';
   showStatus: boolean;
@@ -209,6 +211,8 @@ export function ArchSvg({
               const count = item.summary || item.count === undefined ? '' : (isInfra ? String(item.count) : `×${item.count}`);
               const countSpace = count ? estimateTextWidth(count, 11) + 8 : 0;
               const label = bandSummaryLabel(item, labels);
+              const restart = restartMarks?.get(item.key);
+              const labelY = item.y + item.h / 2 - (restart ? 5.5 : 0);
               return (
                 <g
                   key={item.key}
@@ -218,7 +222,7 @@ export function ArchSvg({
                   onMouseLeave={onHover && !item.summary ? () => onHover(null) : undefined}
                   onClick={onSelect && !item.summary ? () => onSelect(item.key) : undefined}
                 >
-                  {arch.model.fullNames?.has(item.key) && <title>{arch.model.fullNames.get(item.key)}</title>}
+                  {!restart && arch.model.fullNames?.has(item.key) && <title>{arch.model.fullNames.get(item.key)}</title>}
                   <rect
                     x={item.x}
                     y={item.y}
@@ -237,7 +241,7 @@ export function ArchSvg({
                   )}
                   <text
                     x={item.x + textPad}
-                    y={item.y + item.h / 2}
+                    y={labelY}
                     dominantBaseline="central"
                     fontSize={11.5}
                     fontWeight={500}
@@ -245,10 +249,11 @@ export function ArchSvg({
                   >
                     {middleEllipsisToWidth(label, item.w - textPad - 8 - countSpace, 11.5, 500)}
                   </text>
+                  {restart && renderRestartGlyph(restart, item.x + textPad, labelY + 11.5, pal)}
                   {count && (
                     <text
                       x={item.x + item.w - 8}
-                      y={item.y + item.h / 2}
+                      y={labelY}
                       textAnchor="end"
                       dominantBaseline="central"
                       fontSize={11}
@@ -377,6 +382,8 @@ export function ArchSvg({
                     ? pal.warnSoft
                     : pal.chipBg;
               const hasDot = showStatus && !chip.isMore && (chip.status === 'bad' || chip.status === 'warn');
+              const restart = restartMarks?.get(chip.key);
+              const labelY = chip.y + chip.h / 2 - (restart ? 5.5 : 0);
 
               return (
                 <g
@@ -425,7 +432,7 @@ export function ArchSvg({
                       : undefined
                   }
                 >
-                  {arch.model.fullNames?.has(chip.key) && <title>{arch.model.fullNames.get(chip.key)}</title>}
+                  {!restart && arch.model.fullNames?.has(chip.key) && <title>{arch.model.fullNames.get(chip.key)}</title>}
                   <rect
                     x={chip.x}
                     y={chip.y}
@@ -438,7 +445,7 @@ export function ArchSvg({
                   />
                   <text
                     x={chip.x + (hasDot ? 8 : chip.w / 2)}
-                    y={chip.y + chip.h / 2}
+                    y={labelY}
                     textAnchor={hasDot ? 'start' : 'middle'}
                     dominantBaseline="central"
                     fontSize={11}
@@ -456,10 +463,11 @@ export function ArchSvg({
                   >
                     {middleEllipsisToWidth(chip.label, chip.w - (hasDot ? 26 : 12), 11, 500)}
                   </text>
+                  {restart && renderRestartGlyph(restart, chip.x + (chip.w - restartGlyphWidth(restart)) / 2, labelY + 11, pal)}
                   {hasDot && (chip.status === 'bad' ? (
                     <rect
                       x={chip.x + chip.w - 11}
-                      y={chip.y + chip.h / 2 - 3}
+                      y={labelY - 3}
                       width={6}
                       height={6}
                       rx={1.5}
@@ -467,7 +475,7 @@ export function ArchSvg({
                     />
                   ) : (
                     <polygon
-                      points={`${chip.x + chip.w - 8},${chip.y + chip.h / 2 - 3.5} ${chip.x + chip.w - 4.2},${chip.y + chip.h / 2 + 3} ${chip.x + chip.w - 11.8},${chip.y + chip.h / 2 + 3}`}
+                      points={`${chip.x + chip.w - 8},${labelY - 3.5} ${chip.x + chip.w - 4.2},${labelY + 3} ${chip.x + chip.w - 11.8},${labelY + 3}`}
                       fill={pal.warn}
                     />
                   ))}
@@ -666,12 +674,16 @@ export function ArchSvg({
           !isOverflow && block.instances && block.instances > 1 ? `×${block.instances}` : '',
           topoText,
         ].filter(Boolean);
-        const secondaryText = secParts.join(' · ');
+        const restart = restartMarks?.get(block.key);
+        const restartWidth = restart ? restartGlyphWidth(restart) + 5 : 0;
+        const secondaryText = restart
+          ? middleEllipsisToWidth(secParts.join(' · '), textBudget - restartWidth, 11, 400)
+          : secParts.join(' · ');
 
         const badgeX = box.x + 10;
         const badgeY = box.y + Math.round((box.h - 24) / 2);
         const textX = badgeX + 24 + 8;
-        const primaryY = secondaryText ? box.y + 15.5 : box.y + box.h / 2;
+        const primaryY = secondaryText || restart ? box.y + 15.5 : box.y + box.h / 2;
 
         return (
           <g
@@ -699,7 +711,7 @@ export function ArchSvg({
             }
             onClick={onSelect && !isOverflow ? () => onSelect(block.key) : undefined}
           >
-            {arch.model.fullNames?.has(block.key) && <title>{arch.model.fullNames.get(block.key)}</title>}
+            {!restart && arch.model.fullNames?.has(block.key) && <title>{arch.model.fullNames.get(block.key)}</title>}
             {/* Multi-instance stacked borders (§4.3) */}
             {(block.instances ?? 1) >= 3 && (
               <rect
@@ -758,9 +770,10 @@ export function ArchSvg({
             >
               {primaryText}
             </text>
+            {restart && renderRestartGlyph(restart, textX, box.y + 32, pal)}
             {secondaryText && (
               <text
-                x={textX}
+                x={textX + restartWidth}
                 y={box.y + 32}
                 dominantBaseline="central"
                 fontSize={11}

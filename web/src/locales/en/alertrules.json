@@ -392,7 +392,8 @@
       "custom": "Custom PromQL"
     },
     "issuesTitle": "Validation issues",
-    "modelUnavailable": "No default chat LLM is configured. Configure one in Settings → Models first."
+    "modelUnavailable": "No default chat LLM is configured. Configure one in Settings → Models first.",
+    "backtestStale": "The draft or time window has changed. Run the backtest again for current results."
   },
   "backtest": {
     "title": "Prometheus historical backtest",
@@ -400,7 +401,7 @@
     "invalid": "Invalid",
     "promUnavailable": "Prometheus is unavailable: historical samples could not be fetched; only syntax and schema checks ran (no synthetic data).",
     "window": "Window",
-    "firingCount": "Expected firings",
+    "firingCount": "Firings starting in window",
     "firingTimes": "{{count}}",
     "seriesCount": "Series",
     "cardinalityRisk": "Cardinality risk",
@@ -419,7 +420,16 @@
     "colDuration": "Duration",
     "colPeak": "Peak",
     "colLabels": "Labels",
-    "seconds": "{{value}}s"
+    "seconds": "{{value}}s",
+    "evaluated": "{{count}} evaluated points",
+    "shortBursts": "{{count}} firings under 3 min",
+    "unknown": "{{count}} unknown points, including {{warmup}} during warm-up",
+    "noCoverage": "No usable samples to estimate firings.",
+    "noObservedFirings": "No firings observed during covered intervals",
+    "windowsLimited": "Showing {{shown}} of {{total}} historical firings",
+    "interval": "Interval {{seconds}}s",
+    "estimatedInterval": "Estimated using the default {{seconds}}s interval",
+    "leftUnknown": "{{count}} series lack history at the start of the window"
   },
   "noiseDiagnose": {
     "open": "AI noise triage",
@@ -469,10 +479,11 @@
     },
     "status": {
       "pending": "Pending",
-      "approved": "Approved",
+      "approved": "Approved, awaiting execution result",
       "applied": "Applied",
       "rejected": "Rejected",
-      "failed": "Apply failed"
+      "failed": "Apply failed",
+      "uncertain": "Execution unconfirmed"
     },
     "proposer": "Proposed by {{who}}",
     "reviewer": "Reviewed by {{who}}",
@@ -480,8 +491,8 @@
     "showDetails": "Inspect payload & validation/backtest",
     "hideDetails": "Hide details",
     "payloadLabel": "Candidate payload",
-    "validationLabel": "Validation",
-    "backtestLabel": "Backtest",
+    "validationLabel": "Server validation",
+    "backtestLabel": "Server backtest",
     "reviewNotePlaceholder": "Optional review note…",
     "approve": "Approve & apply",
     "reject": "Reject",
@@ -491,6 +502,14 @@
     "approvedToast": "Proposal #{{id}} approved and applied",
     "failedToast": "Proposal #{{id}} failed to apply",
     "rejectedToast": "Proposal #{{id}} rejected",
-    "applyError": "Apply error"
+    "applyError": "Apply error",
+    "legacyPending": "This older proposal lacks verified evidence. Reject it and submit again.",
+    "versionConflict": "The proposed version was {{base}}. The current version is {{latest}}. Review changes and resubmit.",
+    "unverified": "Submitter notes (unverified)",
+    "reviewResult": "Proposal #{{id}} · {{status}}",
+    "baseVersion": "Base version {{version}}",
+    "executionId": "Execution ID {{id}}",
+    "receipt": "Receipt {{receipt}}",
+    "reloadRequired": "Catalog files changed. Reload the catalog, review the latest content and resubmit."
   }
 }

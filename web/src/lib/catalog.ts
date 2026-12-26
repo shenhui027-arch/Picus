@@ -289,15 +289,6 @@ export interface BatchResult {
   warnings: CatalogIssue[];
 }
 
-/** Rereads the category's files on the server (after someone edited them by hand). */
-export function useCatalogReload(dir: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => api<{ file_changes: number; warnings: string[]; error: string }>(`${base(dir)}/reload`, { method: 'POST' }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['catalog'] }),
-  });
-}
-
 const identities = ['name', 'id', 'family', 'role', 'port'];
 
 function isObject(v: unknown): v is Record<string, unknown> {

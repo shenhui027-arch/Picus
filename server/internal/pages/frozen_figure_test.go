@@ -207,6 +207,20 @@ func TestFrozenVisualCanvasWhatIfCompareCardThroughExportAndSelection(t *testing
 }
 
 func TestNativeFrozenBlocksThroughProjectionExportAndLookup(t *testing.T) {
+	// The unversioned report predates browser-compatible rounding. Both reading
+	// and exporting it must retain the published -2, even though v1 yields -1.
+	legacy := map[string]any{"kind": "what_if", "baseline": map[string]any{
+		"metrics": []any{map[string]any{"label": "Delta", "expr": "round(-1.5)", "value": -2.0, "display": "-2"}},
+	}}
+	for _, interactive := range []bool{true, false} {
+		projection := newExportProjection(nil)
+		projected := projection.projectWhatIf(legacy, interactive)
+		metric := record(list(record(projected["baseline"])["metrics"])[0])
+		if projected["formula_version"] != nil || metric["value"] != -2.0 || metric["display"] != "-2" {
+			t.Fatalf("old snapshot was recomputed: %+v", projected)
+		}
+	}
+
 	const canvasRef, cmpRef, whatIfRef = "display:ui-50-0", "display:ui-50-1", "display:ui-50-2"
 	canvasData := map[string]any{
 		"kind": "visual_canvas", "title": "链路架构", "subtitle": "核心依赖", "caption": "只读示意图",
@@ -246,7 +260,7 @@ func TestNativeFrozenBlocksThroughProjectionExportAndLookup(t *testing.T) {
 		"figure": map[string]any{"component": "CompareCard"},
 	}
 	whatIfData := map[string]any{
-		"kind": "what_if", "step_id": int64(50), "component_id": "sim-1", "title": "扩容推演",
+		"kind": "what_if", "formula_version": 1, "step_id": int64(50), "component_id": "sim-1", "title": "扩容推演",
 		"assumption_source":   "user_adjusted",
 		"assumption_note":     "用户调整的假设 · 非观测指标",
 		"assumption_note_key": "pages.whatIf.userAdjusted",
@@ -331,7 +345,7 @@ func TestNativeFrozenBlocksThroughProjectionExportAndLookup(t *testing.T) {
 	}
 	expWhatIf := record(exported.Snapshot.Blocks[2].Data)
 	expWhatIfWire := exportWire(t, expWhatIf)
-	if expWhatIf["assumption_source"] != "user_adjusted" || expWhatIf["assumption_note"] != "用户调整的假设 · 非观测指标" ||
+	if expWhatIf["formula_version"] != 1.0 || expWhatIf["assumption_source"] != "user_adjusted" || expWhatIf["assumption_note"] != "用户调整的假设 · 非观测指标" ||
 		!strings.Contains(expWhatIfWire, `"baseline"`) || !strings.Contains(expWhatIfWire, `"adjusted"`) ||
 		!strings.Contains(expWhatIfWire, `"value":null`) {
 		t.Fatalf("what_if export lost assumptions or null preservation: %s", expWhatIfWire)

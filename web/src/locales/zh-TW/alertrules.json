@@ -392,7 +392,8 @@
       "custom": "PromQL 自定義規則"
     },
     "issuesTitle": "校驗提示",
-    "modelUnavailable": "未配置可用的大語言模型，請先在「設定 → 模型」配置預設對話模型。"
+    "modelUnavailable": "未配置可用的大語言模型，請先在「設定 → 模型」配置預設對話模型。",
+    "backtestStale": "草稿或時間視窗已變更。請重新回測以檢視當前結果。"
   },
   "backtest": {
     "title": "Prometheus 歷史回放試算",
@@ -400,7 +401,7 @@
     "invalid": "校驗未通過",
     "promUnavailable": "Prometheus 不可用：未能拉取歷史樣本，僅完成了語法與結構校驗（不會偽造回放資料）。",
     "window": "回放視窗",
-    "firingCount": "預計觸發",
+    "firingCount": "視窗內首次觸發",
     "firingTimes": "{{count}} 次",
     "seriesCount": "覆蓋序列",
     "cardinalityRisk": "基數風險",
@@ -419,7 +420,16 @@
     "colDuration": "持續時長",
     "colPeak": "峰值",
     "colLabels": "標籤",
-    "seconds": "{{value}} 秒"
+    "seconds": "{{value}} 秒",
+    "evaluated": "可判定 {{count}} 個點",
+    "shortBursts": "短於 3 分鐘的觸發 {{count}} 次",
+    "unknown": "無法判定 {{count}} 個點，其中 {{warmup}} 個處於預熱期",
+    "noCoverage": "沒有可判定的樣本，無法評估觸發次數。",
+    "noObservedFirings": "可判定的時段內未見觸發",
+    "windowsLimited": "歷史觸發 {{total}} 次，展示 {{shown}} 次",
+    "interval": "評估間隔 {{seconds}} 秒",
+    "estimatedInterval": "按 {{seconds}} 秒預設間隔估算",
+    "leftUnknown": "{{count}} 條序列缺少視窗開始前的狀態"
   },
   "noiseDiagnose": {
     "open": "AI 噪聲治理",
@@ -469,10 +479,11 @@
     },
     "status": {
       "pending": "待審批",
-      "approved": "已批准",
+      "approved": "已批准，待執行確認",
       "applied": "已生效",
       "rejected": "已駁回",
-      "failed": "下發失敗"
+      "failed": "下發失敗",
+      "uncertain": "執行結果待核對"
     },
     "proposer": "提交者：{{who}}",
     "reviewer": "審批者：{{who}}",
@@ -480,8 +491,8 @@
     "showDetails": "展開 Payload 與校驗/回放詳情",
     "hideDetails": "收起詳情",
     "payloadLabel": "候選配置 Payload",
-    "validationLabel": "校驗結果",
-    "backtestLabel": "歷史回放結果",
+    "validationLabel": "服務端校驗",
+    "backtestLabel": "服務端回測",
     "reviewNotePlaceholder": "可選：填寫審批或駁回備註…",
     "approve": "批准生效",
     "reject": "駁回",
@@ -491,6 +502,14 @@
     "approvedToast": "提案 #{{id}} 已批准並生效",
     "failedToast": "提案 #{{id}} 批准後下發失敗",
     "rejectedToast": "提案 #{{id}} 已駁回",
-    "applyError": "下發失敗原因"
+    "applyError": "下發失敗原因",
+    "legacyPending": "舊提案未綁定校驗依據，需駁回後重新提交。",
+    "versionConflict": "提交時版本為 {{base}}，當前版本為 {{latest}}。請核對變更後重新提交。",
+    "unverified": "提交者提供的說明（未核驗）",
+    "reviewResult": "提案 #{{id}} · {{status}}",
+    "baseVersion": "基準版本 {{version}}",
+    "executionId": "執行編號 {{id}}",
+    "receipt": "回執 {{receipt}}",
+    "reloadRequired": "目錄檔案已更新。請先重新載入目錄，核對最新內容後再提交。"
   }
 }

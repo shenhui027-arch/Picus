@@ -228,6 +228,9 @@ func (p *exportProjection) projectCompareCard(src map[string]any, interactive bo
 
 func (p *exportProjection) projectWhatIf(src map[string]any, interactive bool) map[string]any {
 	dst := map[string]any{"kind": "what_if"}
+	if v, ok := frozenNumber(src["formula_version"]); ok && v > 0 && v == math.Trunc(v) {
+		dst["formula_version"] = v
+	}
 	text := func(s string) string {
 		if interactive {
 			return s

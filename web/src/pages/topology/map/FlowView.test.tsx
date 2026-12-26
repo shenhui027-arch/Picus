@@ -1,9 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactFlowProps } from '@xyflow/react';
+import { createInstance } from 'i18next';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../ui';
+import restarts from '../../../locales/en/restarts.json';
+import * as restartApi from '../../restarts/api';
+import { NodeRestartMark, RestartMarks } from '../../restarts/RestartMark';
 import type { MapComponent, MapLink, MapOrphan, MapView } from './api';
 import { layoutArch } from './archLayout';
 import { buildArchModel } from './archModel';
@@ -45,6 +50,51 @@ vi.mock('@xyflow/react', async importOriginal => {
 const comp = (key: string, kind: MapComponent['kind'] = 'service'): MapComponent => ({
   key, name: key, kind, family: '', abbr: '', tier: kind === 'service' ? 'app' : 'middleware', role: '',
   system_ids: ['sys'], depth: 0, instances: 1, topology: 'single', host_ids: [], node_ids: [1], status: 'ok',
+});
+
+it('reads a single 24h summary and shows the newest restart only on nodes linked by ID', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'en', resources: { en: { restarts } }, interpolation: { escapeValue: false } });
+  const client = new QueryClient();
+  const summary = vi.spyOn(restartApi, 'useRestartSummary');
+  const key = ['restarts', 'summary', 24];
+  const object = (node_id: number | null, count: number, hour: string, reason: string) => ({
+    node_id, count, name: 'checkout', abnormal: Number(reason === 'oom-kill'),
+    last: { reason, down_at: `2026-12-03T${hour}:00:00Z`, up_at: null, missed: 1, signal: '', exit_code: null },
+  });
+  client.setQueryData(key, { objects: [
+    object(11, 1, '08', 'oom-kill'), object(11, 2, '10', 'success'), object(12, 4, '09', 'signal'),
+    object(null, 60, '12', 'signal'), object(13, 0, '11', 'signal'),
+  ] });
+  const ids = [11, 12, 11];
+  const render = () => renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <RestartMarks>
+          <ComponentCard component={{ ...comp('a'), name: 'checkout', node_ids: ids }} width={136} techLine="api" />
+          <ComponentCard component={{ ...comp('b'), name: 'checkout', node_ids: [13] }} width={136} techLine="api" />
+          <NodeRestartMark ids={ids} variant="details" />
+        </RestartMarks>
+      </I18nextProvider>
+    </QueryClientProvider>,
+  );
+  try {
+    const html = render();
+    expect(summary).toHaveBeenCalledTimes(1);
+    expect(summary).toHaveBeenCalledWith(24);
+    const [first, second, tooltip] = html.split('</button>');
+    expect(first).toContain(i18n.t('restarts:mark.label', { count: 7 }));
+    expect(first).toContain('text-warn');
+    expect(first).not.toContain('tabindex');
+    expect(second).not.toContain('Restarted');
+    expect(tooltip).toContain(restarts.reason.success);
+    expect(tooltip).not.toContain(restarts.reason.signal);
+    client.setQueryData(key, { objects: null });
+    expect(render()).not.toContain('Restarted');
+  } finally {
+    summary.mockRestore();
+    client.clear();
+  }
 });
 
 it('uses server instance labels without changing search, edit or trace identities', () => {

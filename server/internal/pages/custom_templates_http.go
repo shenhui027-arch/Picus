@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -225,6 +226,11 @@ func (s *Service) createCustomTemplate(w http.ResponseWriter, r *http.Request, u
 	}
 }
 
+var (
+	errTemplateVersionRequired = errors.New("template version required")
+	errTemplateConflict        = errors.New("template version conflict")
+)
+
 func (s *Service) updateCustomTemplate(w http.ResponseWriter, r *http.Request, u auth.User) {
 	id, ok := positiveID(r.PathValue("id"))
 	if !ok {
@@ -232,19 +238,20 @@ func (s *Service) updateCustomTemplate(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	var req struct {
-		Name        *string               `json:"name,omitempty"`
-		Description *string               `json:"description,omitempty"`
-		Category    *string               `json:"category,omitempty"`
-		Scope       *string               `json:"scope,omitempty"`
-		Theme       *string               `json:"theme,omitempty"`
-		LayoutSpec  *CustomTemplateLayout `json:"layout_spec,omitempty"`
-		Bindings    map[string]SlotSource `json:"bindings,omitempty"`
+		ExpectedUpdatedAt time.Time             `json:"expected_updated_at"`
+		Name              *string               `json:"name,omitempty"`
+		Description       *string               `json:"description,omitempty"`
+		Category          *string               `json:"category,omitempty"`
+		Scope             *string               `json:"scope,omitempty"`
+		Theme             *string               `json:"theme,omitempty"`
+		LayoutSpec        *CustomTemplateLayout `json:"layout_spec,omitempty"`
+		Bindings          map[string]SlotSource `json:"bindings,omitempty"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
 	}
 
-	var updated CustomTemplate
+	var updated, latest CustomTemplate
 	err := pgx.BeginFunc(r.Context(), s.pool, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		existing, err := scanCustomTemplate(tx.QueryRow(ctx, `SELECT `+customTemplateColumns+` FROM page_templates
@@ -258,6 +265,13 @@ func (s *Service) updateCustomTemplate(w http.ResponseWriter, r *http.Request, u
 			}
 		} else if existing.OwnerID != u.ID {
 			return errNotFound
+		}
+		if req.ExpectedUpdatedAt.IsZero() {
+			return errTemplateVersionRequired
+		}
+		if !req.ExpectedUpdatedAt.Equal(existing.UpdatedAt) {
+			latest = existing
+			return errTemplateConflict
 		}
 
 		name := existing.Name
@@ -321,9 +335,10 @@ func (s *Service) updateCustomTemplate(w http.ResponseWriter, r *http.Request, u
 			}
 			specParam = raw
 		}
+		// updated_at is the edit token. It must advance even if the clock stalls or moves back.
 		updated, err = scanCustomTemplate(tx.QueryRow(ctx, `UPDATE page_templates
 			SET name = $2, description = $3, category = $4, scope = $5, theme = $6,
-			    bindings = $7, layout_spec = $8, updated_at = now()
+			    bindings = $7, layout_spec = $8, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
 			WHERE id = $1
 			RETURNING `+customTemplateColumns,
 			id, name, description, category, scope, theme, bindings, specParam), u)
@@ -331,11 +346,15 @@ func (s *Service) updateCustomTemplate(w http.ResponseWriter, r *http.Request, u
 			return err
 		}
 		return auth.AuditDetailIn(ctx, tx, u.Username, "pages.template.update", updated.Key, map[string]any{
-			"scope": updated.Scope, "category": updated.Category,
+			"scope": updated.Scope, "category": updated.Category, "base_updated_at": existing.UpdatedAt, "updated_at": updated.UpdatedAt,
 		})
 	})
 	var issue Issue
 	switch {
+	case errors.Is(err, errTemplateVersionRequired):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "pages.template_version_required", "请先读取模板，再携带原版本保存")
+	case errors.Is(err, errTemplateConflict):
+		httpapi.WriteErrorParams(w, http.StatusConflict, "pages.template_conflict", "模板已更新，请核对最新版本", map[string]any{"latest": latest})
 	case errors.As(err, &issue):
 		httpapi.WriteErrorCode(w, http.StatusUnprocessableEntity, "pages."+issue.Code, issue.Hint)
 	case err != nil:

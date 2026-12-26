@@ -1,6 +1,7 @@
 import { timelineOrder } from './timelineOrder';
 import { formatPercent, formatPercentLiteral } from '../lib/format';
 import { evaluateSafeExpr } from './safeExpr';
+import { snapWhatIfValue, whatIfGrid } from './whatIfGrid';
 import capabilities from './components.json';
 
 /**
@@ -169,6 +170,16 @@ export function reportUnit(unit: string | undefined, gauge: boolean): string | u
   return unit?.trim();
 }
 
+export function formatWhatIfNumber(value: number | null, unit?: string, exact = false): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  // Preserve every selectable digit in control labels. Metric display rounds
+  // independently of the full-precision value used for thresholds and freezing.
+  const formatted = exact ? String(value) : String(Number(value.toFixed(Math.abs(value) >= 100 ? 1 : 2)));
+  const suffix = reportUnit(unit, false) ?? '';
+  if (!suffix) return formatted;
+  return suffix === '%' ? `${formatted}%` : `${formatted} ${suffix}`;
+}
+
 export function exactReading(value: number | null, unit = ''): string {
   if (value === null) return '—';
   const { reading, suffix } = statReading(String(value), unit);
@@ -296,17 +307,20 @@ export function uiText(args: UiArgs): string {
         break;
       }
       case 'WhatIf': {
-        const vars: Record<string, number> = {};
+        const vars: Record<string, number> = Object.create(null);
         const controls = Array.isArray(c.controls) ? c.controls.filter(isObject) : [];
         for (const ctrl of controls) {
-          if (typeof ctrl.key === 'string' && typeof ctrl.value === 'number' && Number.isFinite(ctrl.value)) {
-            vars[ctrl.key] = ctrl.value;
-          }
+          const { key, min, max, step, value } = ctrl;
+          if (typeof key !== 'string' || typeof min !== 'number' || typeof max !== 'number'
+            || typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max
+            || (step !== undefined && typeof step !== 'number')) continue;
+          const grid = whatIfGrid({ min, max, step });
+          if (grid) vars[key] = snapWhatIfValue(grid, value);
         }
         const metrics = Array.isArray(c.metrics)
           ? c.metrics.filter(isObject).map(m => {
               const val = typeof m.expr === 'string' ? evaluateSafeExpr(m.expr, vars) : null;
-              return `- ${cell(m.label)}: ${exactReading(val, cell(m.unit))}`;
+              return `- ${cell(m.label)}: ${formatWhatIfNumber(val, cell(m.unit))}`;
             })
           : [];
         const parts = [[cell(c.title), cell(c.subtitle)].filter(Boolean).join('：'), ...metrics, cell(c.note)].filter(Boolean);

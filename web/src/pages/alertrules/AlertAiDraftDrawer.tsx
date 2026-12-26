@@ -49,7 +49,7 @@ export function AlertAiDraftPreview({
   draft: AIDraftResponse;
   draftJson: string;
   jsonError: string | null;
-  backtest: BacktestResult;
+  backtest: BacktestResult | null;
   backtesting: boolean;
   savingAnomaly: boolean;
   submittingProposal: boolean;
@@ -109,7 +109,9 @@ export function AlertAiDraftPreview({
         </div>
       )}
 
-      <BacktestCard result={backtest} />
+      {backtest ? <BacktestCard result={backtest} /> : (
+        <p role="status" className="m-0 text-xs leading-5 text-muted">{t('aiCopilot.backtestStale')}</p>
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -202,7 +204,8 @@ export function AlertAiDraftDrawer({
   const [window, setWindow] = useState<BacktestWindow>('24h');
   const [result, setResult] = useState<AIDraftResponse | null>(null);
   const [draftJson, setDraftJson] = useState('');
-  const [activeBacktest, setActiveBacktest] = useState<BacktestResult | null>(null);
+  const [preview, setPreview] = useState<{ draft: string; result: BacktestResult } | null>(null);
+  const activeBacktest = preview?.draft === draftJson && preview.result.window === window ? preview.result : null;
 
   const parseDraftJson = (): { value: Record<string, unknown> | null; error: string | null } => {
     if (!draftJson.trim()) return { value: null, error: t('aiCopilot.invalidJson') };
@@ -233,8 +236,9 @@ export function AlertAiDraftDrawer({
       {
         onSuccess: data => {
           setResult(data);
-          setDraftJson(JSON.stringify(data.rule_draft, null, 2));
-          setActiveBacktest(data.backtest);
+          const draft = JSON.stringify(data.rule_draft, null, 2);
+          setDraftJson(draft);
+          setPreview({ draft, result: data.backtest });
         },
       },
     );
@@ -245,7 +249,7 @@ export function AlertAiDraftDrawer({
     backtestMut.mutate(
       { kind: result.kind, window, rule: parsed.value },
       {
-        onSuccess: bt => setActiveBacktest(bt),
+        onSuccess: bt => setPreview({ draft: draftJson, result: bt }),
         onError: err => toast({ title: err.message, tone: 'bad' }),
       },
     );
@@ -293,7 +297,7 @@ export function AlertAiDraftDrawer({
         title,
         summary: result.explanation || prompt.trim(),
         payload: parsed.value,
-        backtest: activeBacktest ?? result.backtest,
+        window,
         source: 'copilot',
       },
       {
@@ -400,7 +404,7 @@ export function AlertAiDraftDrawer({
           </p>
         )}
 
-        {result && activeBacktest && (
+        {result && (
           <AlertAiDraftPreview
             draft={result}
             draftJson={draftJson}

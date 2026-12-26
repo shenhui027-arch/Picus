@@ -142,6 +142,29 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
     expect(html).toContain(alertrules.backtest.title);
   });
 
+  it('separates aggregate firing counts, displayed windows and missing samples', async () => {
+    const i18n = await makeI18n();
+    const base = {
+      valid: true, issues: [], generated_promql: 'up == 0', window: '24h', prometheus_available: true,
+      firing_count: 0, firing_windows: [], series_count: 1, cardinality_risk: 'low', noise_grade: 'unknown',
+      summary: '', unknown_points: 4, warmup_points: 3, evaluated_points: 0,
+    };
+    const missing = renderToStaticMarkup(wrap(i18n, <BacktestCard result={base} />));
+    expect(missing).toContain(alertrules.backtest.noCoverage);
+    expect(missing).not.toContain(alertrules.backtest.firingCount);
+    const result = {
+      ...base, evaluated_points: 210, firing_count: 80, firing_windows_truncated: true, firing_windows_limit: 50,
+      firing_windows: Array.from({ length: 50 }, (_, i) => ({
+        start: '2026-12-25T11:00:00Z', end: '2026-12-25T11:03:00Z', duration_seconds: 180,
+        peak: 4, labels: { host: 'sample-' + i },
+      })),
+    };
+    const html = renderToStaticMarkup(wrap(i18n, <BacktestCard result={result} compact />));
+    expect(html).toContain(i18n.t('alertrules:backtest.windowsLimited', { total: 80, shown: 50 }));
+    expect(html).toContain('sample-49');
+    expect(html).toContain(i18n.t('alertrules:backtest.unknown', { count: 4, warmup: 3 }));
+  });
+
   it('shows honest Prometheus unavailable notice when prometheus_available is false', async () => {
     const i18n = await makeI18n();
     const html = renderToStaticMarkup(
@@ -237,6 +260,8 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
       validation: { valid: true },
       backtest: { firing_count: 1 },
       status: 'pending' as const,
+      payload_sha256: 'a'.repeat(64),
+      base_version: 0,
       source: 'mcp' as const,
       proposed_by: 'mcp:claude-code',
       reviewed_by: null,
@@ -245,6 +270,25 @@ describe('Alert Rules AI Copilot, Backtest, Noise Diagnose & Config Proposals', 
       apply_error: '',
       created_at: '2026-12-25T15:00:00Z',
     };
+
+    const renderApproval = (status: string, verified: boolean) => renderToStaticMarkup(
+      wrap(i18n, <ProposalItemCard
+        proposal={{
+          ...baseProposal, id: 45, domain: 'alert_rule', status,
+          payload_sha256: verified ? baseProposal.payload_sha256 : undefined,
+          conflict: status === 'failed' ? { base_version: 0, latest_version: 2, changed_fields: ['threshold'] } : undefined,
+        }}
+        canOperate isAdmin approving={false} rejecting={false} onApprove={() => {}} onReject={() => {}}
+      />),
+    );
+    const legacyHtml = renderApproval('pending', false);
+    expect(legacyHtml).toContain(alertrules.proposals.legacyPending);
+    expect(legacyHtml.match(/<button[^>]*disabled/g)).toHaveLength(1);
+    expect(renderApproval('pending', true)).not.toMatch(/<button[^>]*disabled/);
+    expect(renderApproval('failed', true)).toContain('threshold');
+    const uncertain = renderApproval('uncertain', true);
+    expect(uncertain).toContain(alertrules.proposals.status.uncertain);
+    expect(uncertain).not.toContain(alertrules.proposals.status.applied);
 
     for (const domain of ['alert_rule', 'anomaly_rule', 'redaction'] as const) {
       const operatorHtml = renderToStaticMarkup(

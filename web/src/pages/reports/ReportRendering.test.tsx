@@ -144,6 +144,73 @@ const frozenVersion: VersionExport = {
 };
 const reportPeriod = { start: '2026-11-23T00:00:00Z', end: '2026-11-23T03:00:00Z' };
 
+function frozenLayouts(data: VersionExport) {
+  return [
+    render(<PageView snapshot={data.snapshot} preview />),
+    render(<PageView snapshot={data.snapshot} staticMode />),
+    render(<ReportExportDocument data={data} format="pdf" />),
+    render(<ReportExportDocument data={data} layout="slides" format="pptx" />),
+  ].map(html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
+}
+
+it('uses the same legacy panel and brief labels in previews, snapshots, paper and slides, preserving explicit keys', () => {
+  const data: VersionExport = {
+    ...frozenVersion, template_key: 'daily-health-brief',
+    snapshot: {
+      ...frozenVersion.snapshot,
+      blocks: [
+        { type: 'stats', key: 'metrics', title: '关键指标', width: 'full', state: 'ok', data: { items: [
+          { ref: 'E1', pick: 'alerts', label: '活跃告警', value: 4, state: 'ok' },
+          { ref: 'E2', pick: 'active_incidents', label: '未解决事件', value: 3, state: 'ok' },
+          { ref: 'E3', pick: 'approvals', label: '活跃告警', label_key: 'pages.briefSlots.approvals', value: 2, state: 'ok' },
+        ] } },
+        { type: 'table', key: 'services', title: '服务健康', width: 'full', state: 'ok', data: {
+          columns: [{ key: 'service' }, { key: 'value' }], rows: [{ service: 'checkout', value: 5 }],
+        } },
+      ],
+    },
+  };
+  const original = structuredClone(data.snapshot);
+  for (const text of frozenLayouts(data)) {
+    for (const label of ['Active alerts', 'Unresolved incidents', 'Pending approvals', 'Service health breakdown']) {
+      expect(text).toContain(label);
+    }
+    expect(text).not.toMatch(/活跃告警|未解决事件|服务健康|Alerts overview|Active incidents/);
+  }
+  expect(data.snapshot).toEqual(original);
+});
+
+it.each(['what_if', 'table'] as const)('replays the original negative half result of an unversioned %s snapshot', type => {
+  const metric = { label: 'Projected change', expr: 'round(-1.5)', value: -2, display: '-2' };
+  const data: VersionExport = {
+    ...frozenVersion,
+    snapshot: {
+      ...frozenVersion.snapshot,
+      blocks: [{
+        type, key: 'simulation', title: 'Capacity', width: 'full', state: 'ok',
+        data: {
+          ...(type === 'what_if' && { kind: 'what_if', assumption_source: 'original_reply', baseline: { metrics: [metric] } }),
+          columns: ['item', 'kind', 'value', 'detail'].map((label, i) => ({ key: 'c' + (i + 1), label })),
+          rows: [{ c1: metric.label, c2: 'metric', c3: metric.display, c4: 'expr=' + metric.expr }],
+          figure: { component: 'WhatIf' },
+        },
+      }],
+    },
+  };
+  const original = structuredClone(data.snapshot);
+  for (const text of frozenLayouts(data)) {
+    expect(text).toContain(metric.label);
+    expect(text).toMatch(/\s[-−]2\s/);
+    expect(text).not.toMatch(/\s[-−]1\s/);
+  }
+  if (type === 'what_if') {
+    const doc = buildVersionExportDoc(data, 'en');
+    expect(doc.sections.flatMap(section => section.blocks).find(block => block.type === type)?.data)
+      .toMatchObject({ baseline: { metrics: [metric] } });
+  }
+  expect(data.snapshot).toEqual(original);
+});
+
 it.each([
   { name: 'single round', number: 1, detect: null, recover: 300, span: 300 },
   { name: 'reopened round', number: 2, detect: 180, recover: 300, span: 2700 },
@@ -1262,7 +1329,7 @@ it.each([false, true])('localizes report observations and keeps verification det
     { ref: 'E1', label: legacy ? '峰值' : undefined, label_key: legacy ? undefined : 'pages.metrics.peak', pick: 'series.max', value: 11, unit: '%', state: 'ok' },
     { ref: 'E1', label: legacy ? '平均值' : undefined, label_key: legacy ? undefined : 'pages.metrics.average', pick: 'series.avg', value: 7.08, unit: '%', state: 'ok' },
   ];
-  const html = render(<PageView preview={false} snapshot={{
+  const snapshot: VersionExport['snapshot'] = {
     header: { title: 'Service report', summary },
     blocks: [
       { type: 'stats', key: 'signals-metrics-1', title: label, title_key: labelKey, title_params: labelParams, width: 'half', state: 'ok', data: { items } },
@@ -1274,7 +1341,8 @@ it.each([false, true])('localizes report observations and keeps verification det
     ],
     warnings: [{ at: 'header.summary', code: 'number_unverified', hint }],
     sources: [],
-  }} />);
+  };
+  const html = render(<PageView preview={false} snapshot={snapshot} />);
   expect(html).toContain('模型原文 stays as written.');
   expect(html).toContain('>Peak<');
   expect(html).toContain('>Average<');
@@ -1282,6 +1350,9 @@ it.each([false, true])('localizes report observations and keeps verification det
   expect(html).toContain('order-api · Error rate · Latest 2.28%');
   expect(html).toContain('Verification notices · 1');
   expect(html).not.toMatch(/number_unverified|measurement could not|header\.summary|错误率|峰值|平均值|依据|0\.022807/);
+  const doc = buildVersionExportDoc({ ...frozenVersion, snapshot }, 'en');
+  expect(doc.summary.kpis[0].label).toBe('order-api · Error rate');
+  expect(doc.appendices.find(a => a.letter === 'B')?.items[0].body).toBe('order-api · Error rate · Latest 2.28%');
 });
 
 it('renders the filtered gallery page and links a report to both its snapshot and its investigation', async () => {

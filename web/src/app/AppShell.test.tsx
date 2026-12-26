@@ -15,7 +15,6 @@ vi.mock('./CommandPalette', () => ({ CommandPalette: () => null, CommandPaletteT
 vi.mock('./sidebarFold', async importOriginal => ({
   ...await importOriginal<typeof import('./sidebarFold')>(),
   useSidebarFolded: () => false,
-  useExpandedGroups: () => ({ observe: true, assets: true }),
 }));
 
 it('keeps an unconnected sidebar child clickable at full dim-text contrast', async () => {

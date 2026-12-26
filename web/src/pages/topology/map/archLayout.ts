@@ -19,6 +19,7 @@ import {
   layoutFoldedChips,
   measureBandItemWidth,
 } from './archTheme';
+import { placeRow } from './placeRow';
 import { pickSkipChannelX, type UsedSkipChannel } from './skipChannels';
 import { layoutLayered, type LayeredLink, type LayeredNode, type LayeredResult } from './layoutLayered';
 import { CARD_HEIGHT, CARD_MAX_W, estimateTextWidth, measureCardWidth, STATUS_RANK, USER_H, USER_W } from './visual';
@@ -215,48 +216,6 @@ function fitArchRows(
     model: { ...source, blocks: [...source.blocks.filter(b => !folded.has(b.key)), ...summaries], links: [...links.values()] },
     lines,
   };
-}
-
-/** Least-squares placement (PAV) keeping at least `gap` between consecutive items. */
-function placeRow(desired: number[], sizes: number[], gap: number): number[] {
-  if (desired.length === 0) return [];
-  const blocks: { start: number; count: number; offsetSum: number; desiredSum: number; totalSpan: number }[] = [];
-  let cursor = 0;
-  const prefix: number[] = [];
-  for (let i = 0; i < sizes.length; i += 1) {
-    prefix.push(cursor);
-    cursor += sizes[i] + gap;
-  }
-  desired.forEach((want, index) => {
-    blocks.push({
-      start: index,
-      count: 1,
-      offsetSum: prefix[index],
-      desiredSum: want,
-      totalSpan: sizes[index] + gap,
-    });
-    while (blocks.length > 1) {
-      const last = blocks[blocks.length - 1];
-      const prev = blocks[blocks.length - 2];
-      const prevFirst = (prev.desiredSum - prev.offsetSum + prev.count * prefix[prev.start]) / prev.count;
-      const lastFirst = (last.desiredSum - last.offsetSum + last.count * prefix[last.start]) / last.count;
-      if (prevFirst + (prev.totalSpan - gap) + gap <= lastFirst) break;
-      prev.count += last.count;
-      prev.offsetSum += last.offsetSum;
-      prev.desiredSum += last.desiredSum;
-      prev.totalSpan += last.totalSpan;
-      blocks.pop();
-    }
-  });
-  const result = new Array<number>(desired.length);
-  for (const b of blocks) {
-    const base = (b.desiredSum - b.offsetSum) / b.count;
-    for (let i = 0; i < b.count; i += 1) {
-      const idx = b.start + i;
-      result[idx] = base + prefix[idx];
-    }
-  }
-  return result;
 }
 
 /** Packs horizontal corridor intervals into non-overlapping tracks (longest span outermost). */

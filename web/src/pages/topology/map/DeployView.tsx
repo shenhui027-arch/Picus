@@ -25,7 +25,8 @@ import {
   Switch,
 } from '../../../ui';
 import { useGraph } from '../api';
-import { reasonText } from '../format';
+import { NodeRestartMark } from '../../restarts/RestartMark';
+import { ComponentTooltip } from './ComponentTooltip';
 import { goneState } from '../labels';
 import '../topology.css';
 import type { MapComponent, MapStatus, MapView } from './api';
@@ -42,6 +43,7 @@ import {
 } from './deployLinks';
 import {
   buildDeployModel,
+  deploymentHosts,
   placeColumns,
   unitMembers,
   type DeployCard,
@@ -105,6 +107,10 @@ export function DeployView({
 
   // Reuse the shared /topology/graph query cache to read host metrics, IPs, online/health states.
   const graphQuery = useGraph({});
+  const hostByNode = useMemo(
+    () => deploymentHosts(graphQuery.data?.nodes ?? [], graphQuery.data?.edges ?? []),
+    [graphQuery.data?.nodes, graphQuery.data?.edges],
+  );
 
   useEffect(() => {
     if (selectedSystem !== 'all' && !map.systems.some(s => s.id === selectedSystem)) {
@@ -222,17 +228,18 @@ export function DeployView({
   const chipsPerSection = maxColumns === 1 ? 8 : maxColumns === 2 ? 6 : 6;
 
   const baseModel = useMemo(
-    () => buildDeployModel(filteredMap, hosts, { chipsPerSection, language: i18n.language }),
-    [filteredMap, hosts, chipsPerSection, i18n.language],
+    () => buildDeployModel(filteredMap, hosts, { chipsPerSection, language: i18n.language, hostByNode }),
+    [filteredMap, hosts, chipsPerSection, i18n.language, hostByNode],
   );
 
   const fullBaseModel = useMemo(
     () =>
       buildDeployModel(filteredMap, hosts, {
+        hostByNode,
         chipsPerSection: Number.POSITIVE_INFINITY,
         language: i18n.language,
       }),
-    [filteredMap, hosts, i18n.language],
+    [filteredMap, hosts, i18n.language, hostByNode],
   );
 
   // When "Show offline hosts" is enabled, include offline hosts in the grid with their original online=false flag.
@@ -247,10 +254,12 @@ export function DeployView({
       host: origById.get(c.host.id) ?? c.host,
     });
     const shown = buildDeployModel(filteredMap, allOnlineHosts, {
+      hostByNode,
       chipsPerSection,
       language: i18n.language,
     });
     const fullShown = buildDeployModel(filteredMap, allOnlineHosts, {
+      hostByNode,
       chipsPerSection: Number.POSITIVE_INFINITY,
       language: i18n.language,
     });
@@ -264,7 +273,7 @@ export function DeployView({
         tray: fullBaseModel.tray,
       },
     };
-  }, [showOfflineHosts, baseModel, fullBaseModel, hosts, filteredMap, chipsPerSection, i18n.language]);
+  }, [showOfflineHosts, baseModel, fullBaseModel, hosts, filteredMap, chipsPerSection, i18n.language, hostByNode]);
 
   const displayCards = useMemo(() => {
     if (!onlyAbnormal) return activeModel.cards;
@@ -577,9 +586,6 @@ export function DeployView({
     (onlyAbnormal ? 1 : 0) +
     (!showHoverLinks ? 1 : 0);
 
-  const hoverComp = hovered ? compByKey.get(hovered.chip.key) : undefined;
-  const hoverStatus = hovered?.chip.status ?? 'unknown';
-
   return (
     <div className="picus-deploy flex h-full min-h-[420px] w-full min-w-0 flex-col">
       {/* Unified Toolbar (§5.1) */}
@@ -785,32 +791,7 @@ export function DeployView({
               ...(hovered.above ? { bottom: `calc(100% - ${hovered.y - 14}px)` } : { top: hovered.y + 14 }),
             }}
           >
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-mono text-[13px] font-semibold text-fg">
-                  {hovered.chip.fullName}
-                </span>
-                <span className="shrink-0 text-[11px] text-muted">{t(`status.${hoverStatus}`)}</span>
-              </div>
-              {hovered.chip.member && (
-                <p className="text-xs text-muted">
-                  {t('deploy.unitMemberTip', {
-                    index: hovered.chip.member.index,
-                    total: hovered.chip.member.total,
-                  })}
-                  {hovered.chip.member.role === 'primary'
-                    ? ` · ${t('deploy.rolePrimary')}`
-                    : hovered.chip.member.role === 'replica'
-                      ? ` · ${t('deploy.roleReplica')}`
-                      : ''}
-                </p>
-              )}
-              {hoverComp?.reason && (
-                <p className="text-xs text-muted">
-                  {reasonText(hoverComp.reason)}
-                </p>
-              )}
-            </div>
+            <ComponentTooltip view="deploy" component={compByKey.get(hovered.chip.key)} chip={hovered.chip} />
           </div>
         )}
 
@@ -913,15 +894,16 @@ export function DeployView({
                       </div>
                       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                         {trayOffline.map(h => (
-                          <li key={h.id}>
+                          <li key={h.id} className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => handleSelectHost(h)}
-                              className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
+                              className="motion-fast flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                             >
                               <span className="min-w-0 flex-1 truncate font-mono">{h.name}</span>
                               <span className="shrink-0 text-[11px] text-dim">{h.address || t('host.dockStale')}</span>
                             </button>
+                            <NodeRestartMark ids={[h.id]} />
                           </li>
                         ))}
                       </ul>
@@ -935,15 +917,16 @@ export function DeployView({
                       </div>
                       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
                         {trayEmpty.map(h => (
-                          <li key={h.id}>
+                          <li key={h.id} className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => handleSelectHost(h)}
-                              className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
+                              className="motion-fast flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                             >
                               <span className="min-w-0 flex-1 truncate font-mono">{h.name}</span>
                               <span className="shrink-0 text-[11px] text-dim">{t('host.dockEmpty')}</span>
                             </button>
+                            <NodeRestartMark ids={[h.id]} />
                           </li>
                         ))}
                       </ul>
@@ -964,17 +947,18 @@ export function DeployView({
                         {trayUnassigned.map(key => {
                           const comp = compByKey.get(key);
                           return (
-                            <li key={key}>
+                            <li key={key} className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => handleSelectCompKey(key)}
-                                className="motion-fast flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
+                                className="motion-fast flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
                               >
                                 <span className="min-w-0 flex-1 truncate font-mono" title={comp?.fullName}>{comp?.name ?? key}</span>
                                 <span className="shrink-0 text-[11px] text-dim">
                                   {comp ? (comp.family || t(`kind.${comp.kind}`)) : ''}
                                 </span>
                               </button>
+                              {comp && <NodeRestartMark ids={comp.node_ids} />}
                             </li>
                           );
                         })}
