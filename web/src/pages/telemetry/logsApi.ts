@@ -219,10 +219,13 @@ export function logRecordPath(
   return `/telemetry/logs/record?${params}`;
 }
 
-export const fetchLogRecord = (
+export async function fetchLogRecord(
   ref: LogRecordRef,
   options?: { context?: number; windowSeconds?: number },
-) => api<LogRecordResponse>(logRecordPath(ref, options));
+) {
+  const { readIndexedLogDocument } = await import('./indexedLogDocument');
+  return readIndexedLogDocument(logRecordPath(ref, options));
+}
 
 export function logContextPath(
   ref: LogRecordRef,

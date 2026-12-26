@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { stringify } from 'lossless-json';
 import { FileWarning, GitBranch, Layers, FileJson, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -44,6 +45,9 @@ export function LogRecordDrawer({
   const recordQuery = useQuery({
     queryKey: ['telemetry', 'logs', 'record', recordKey],
     queryFn: () => fetchLogRecord(recordRef!),
+    // Cache the document intact. Rebuilding an arbitrary source as a plain
+    // object on refetch can lose its own keys or its exact numeric values.
+    structuralSharing: false,
     enabled: canVerify,
     staleTime: 60_000,
     retry: false,
@@ -66,10 +70,7 @@ export function LogRecordDrawer({
   });
   const contextReason = unavailableReason(recordRef, contextQuery.data);
 
-  const formattedJson = useMemo(() => {
-    if (!record?.document) return '';
-    return JSON.stringify(record.document, null, 2);
-  }, [record?.document]);
+  const formattedJson = useMemo(() => record?.document ? stringify(record.document, null, 2) ?? '' : '', [record?.document]);
 
   const item = record?.item;
   const resolvedRef = record?.record_ref ?? recordRef;

@@ -81,6 +81,9 @@ importers:
       i18next-browser-languagedetector:
         specifier: ^8.3.0
         version: 8.3.0
+      lossless-json:
+        specifier: 4.3.4
+        version: 4.3.4
       lucide-react:
         specifier: ^1.72.0
         version: 1.72.0(@types/react@19.3.0)(react@19.3.1)
@@ -1388,6 +1391,9 @@ packages:
 
   longest-streak@3.1.0:
     resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
+
+  lossless-json@4.3.4:
+    resolution: {integrity: sha512-zfmBtt+IgL7aiem9qNhAmW8/kZOVzA0Y219UNj/FN7p21hQ4ZOghT4y9FzxQAm/64e4wi4jR7lBXUXy2IrjaMA==}
 
   lucide-react@1.72.0:
     resolution: {integrity: sha512-fbF5i1GU8GODETa3Q7rXqrJrcx3iPYrQtxthom103zGx+Z0BGwKYAW9s+9435ohYJ7hQm0av0PoZcqI1CRwNrg==}
@@ -3014,6 +3020,8 @@ snapshots:
       lit-html: 3.3.3
 
   longest-streak@3.1.0: {}
+
+  lossless-json@4.3.4: {}
 
   lucide-react@1.72.0(@types/react@19.3.0)(react@19.3.1):
     dependencies:
