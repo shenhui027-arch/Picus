@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/rulefmt"
 	"github.com/prometheus/prometheus/promql/parser"
 
 	"picus/internal/auth"
@@ -39,7 +42,7 @@ type BacktestFiringWindow struct {
 	Start           time.Time         `json:"start"`
 	End             time.Time         `json:"end"`
 	DurationSeconds int64             `json:"duration_seconds"`
-	Peak            float64           `json:"peak"`
+	Peak            *float64          `json:"peak"` // null when the maximum is not a finite number
 	Labels          map[string]string `json:"labels"`
 }
 
@@ -165,13 +168,13 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, res B
 		Description: description,
 	}
 	spec, problem := validate(in)
-	var forDur time.Duration
+	var rule rulefmt.Rule
 	if problem != nil {
 		res.Issues = append(res.Issues, problem.Message)
 	} else if _, group, err := renderRules([]ruleSpec{spec}); err != nil {
 		res.Issues = append(res.Issues, err.Error())
 	} else {
-		forDur = time.Duration(group.Rules[0].For)
+		rule = group.Rules[0]
 	}
 	res.GeneratedPromQL = spec.Expr
 	if len(res.Issues) > 0 {
@@ -179,6 +182,13 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, res B
 		return res
 	}
 	res.Valid = true
+	forDur := time.Duration(rule.For)
+	labels, issue := customReplayLabels(rule)
+	if issue != "" {
+		res.Issues = append(res.Issues, issue)
+		res.Summary = issue
+		return res
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, promQueryTimeout)
 	defer cancel()
@@ -191,7 +201,8 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, res B
 	span := backtestRange(winDur, step)
 	expr, _ := parser.ParseExpr(spec.Expr) // validate already checked this exact expression.
 	query, markMisses := customBacktestQuery(expr)
-	series, available, errMsg := s.promQueryRange(ctx, query, span.withPending(forDur), markMisses)
+	labels.markMisses = markMisses
+	series, available, errMsg := s.promQueryRange(ctx, query, span.withPending(forDur), &labels)
 	if !available {
 		res.PrometheusAvailable = false
 		res.PrometheusUnavailable = true
@@ -204,14 +215,20 @@ func (s *Service) backtestCustom(ctx context.Context, raw json.RawMessage, res B
 		return res
 	}
 
+	res.PrometheusAvailable = true
+	report := res
 	for _, ps := range series {
-		res.evaluateSeries(ps, span, forDur, nil)
+		if !report.evaluateCustomSeries(ps, span, forDur, labels.fromValue) {
+			res.Summary = "应用规则标签后，同一时刻出现重复的告警标签集，无法评估历史触发情况"
+			res.Issues = append(res.Issues, res.Summary)
+			return res
+		}
 	}
-	res.summarize("自定义规则", winDur)
+	report.summarize("自定义规则", winDur)
 	if liveStep == 0 {
-		res.Summary += fmt.Sprintf("未取得规则组评估间隔，按内置配置 %s 估算。", step)
+		report.Summary += fmt.Sprintf("未取得规则组评估间隔，按内置配置 %s 估算。", step)
 	}
-	return res
+	return report
 }
 
 // The report duration must not change the rule's cadence. A ten-minute
@@ -244,6 +261,53 @@ type promSample struct {
 type promSeries struct {
 	labels  map[string]string
 	samples []promSample
+}
+
+// Only expand direct references whose values are available from the original
+// query result. In particular, replay must never run a template's query.
+var replayVariable = regexp.MustCompile(`^\{\{\s*\$(?:value|labels\.([a-zA-Z_][a-zA-Z0-9_]*))\s*\}\}$`)
+
+type replayLabels struct {
+	fixed, fromLabel map[string]string
+	fromValue        []string
+	markMisses       bool
+}
+
+func customReplayLabels(rule rulefmt.Rule) (replayLabels, string) {
+	l := replayLabels{fixed: map[string]string{"alertname": rule.Alert}, fromLabel: map[string]string{}}
+	for name, value := range rule.Labels {
+		if !strings.Contains(value, "{{") {
+			l.fixed[name] = value
+			continue
+		}
+		m := replayVariable.FindStringSubmatch(value)
+		if m == nil {
+			return l, fmt.Sprintf("标签 %q 的模板无法在回测中展开，无法评估历史触发情况", name)
+		}
+		if m[1] == "" {
+			l.fromValue = append(l.fromValue, name)
+			l.fixed[name] = "" // Discard the input label before grouping by the sample value.
+		} else {
+			l.fromLabel[name] = m[1]
+		}
+	}
+	return l, ""
+}
+
+func (l replayLabels) apply(metric map[string]string) map[string]string {
+	labels := make(map[string]string, len(metric)+len(l.fixed))
+	maps.Copy(labels, metric)
+	delete(labels, string(model.MetricNameLabel))
+	maps.Copy(labels, l.fixed)
+	for name, source := range l.fromLabel {
+		labels[name] = metric[source]
+	}
+	for name, value := range labels {
+		if value == "" {
+			delete(labels, name)
+		}
+	}
+	return labels
 }
 
 type evaluationRange struct {
@@ -289,7 +353,7 @@ func customBacktestQuery(expr parser.Expr) (string, bool) {
 	return fmt.Sprintf(`(%s) or label_replace(((%s) == 0), %q, "1", "", "")`, comparison, &observed, missLabel), true
 }
 
-func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluationRange, markMisses bool) ([]promSeries, bool, string) {
+func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluationRange, custom *replayLabels) ([]promSeries, bool, string) {
 	source := s.prometheusSource()
 	if strings.TrimSpace(source.URL) == "" {
 		return nil, false, ""
@@ -336,12 +400,16 @@ func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluati
 			return nil, false, "Prometheus 未返回时间序列矩阵"
 		}
 		for _, r := range resp.Data.Result {
-			miss := markMisses && r.Metric[missLabel] == "1"
-			if markMisses {
-				delete(r.Metric, missLabel)
+			var miss bool
+			if custom != nil {
+				if custom.markMisses {
+					miss = r.Metric[missLabel] == "1"
+					delete(r.Metric, missLabel)
+				}
+				r.Metric = custom.apply(r.Metric)
+			} else {
+				delete(r.Metric, string(model.MetricNameLabel))
 			}
-			// Alert identity and PromQL matching ignore the metric name.
-			delete(r.Metric, string(model.MetricNameLabel))
 			key := seriesKey(r.Metric)
 			idx, exists := indices[key]
 			if !exists {
@@ -360,7 +428,9 @@ func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluati
 					continue
 				}
 				v, err := strconv.ParseFloat(valStr, 64)
-				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				// Alert samples match by presence. Anomaly detectors need
+				// finite inputs for their rolling statistics.
+				if err != nil || (custom == nil && (math.IsNaN(v) || math.IsInf(v, 0))) {
 					continue
 				}
 				at := time.UnixMilli(int64(math.Round(tsNum * 1000))).UTC()
@@ -374,6 +444,9 @@ func (s *Service) promQueryRange(ctx context.Context, expr string, span evaluati
 	}
 	for i := range out {
 		slices.SortFunc(out[i].samples, func(a, b promSample) int { return a.ts.Compare(b.ts) })
+		if custom != nil {
+			continue // Check duplicates only after expanding $value and excluding comparison misses.
+		}
 		for j := 1; j < len(out[i].samples); j++ {
 			if out[i].samples[j-1].ts.Equal(out[i].samples[j].ts) {
 				return nil, false, "同一告警标签在同一时刻存在重复样本"
@@ -388,13 +461,86 @@ func seriesKey(labels map[string]string) string {
 	return string(b)
 }
 
+// A synthetic comparison miss is evidence of coverage, never an alert. Two
+// matches are an evaluation error only if their expanded labels also agree.
+func (res *BacktestResult) evaluateCustomSeries(ps promSeries, span evaluationRange, hold time.Duration, valueLabels []string) bool {
+	if len(valueLabels) == 0 {
+		samples := ps.samples[:0]
+		for _, s := range ps.samples {
+			if n := len(samples); n > 0 && samples[n-1].ts.Equal(s.ts) {
+				if s.miss {
+					continue
+				}
+				if !samples[n-1].miss {
+					return false
+				}
+				samples[n-1] = s
+				continue
+			}
+			samples = append(samples, s)
+		}
+		ps.samples = samples
+		res.evaluateSeries(ps, span, hold, nil)
+		return true
+	}
+
+	// Split state by the displayed value, but count observation coverage
+	// once per evaluation. A changing label does not create missing data.
+	byValue := map[string][]promSample{}
+	observed := 0
+	var previous, current time.Time
+	for _, s := range ps.samples {
+		if !s.ts.Equal(current) {
+			previous, current = current, s.ts
+			if !current.Before(span.start) {
+				observed++
+			}
+		}
+		if s.miss {
+			continue
+		}
+		value := strconv.FormatFloat(s.val, 'g', -1, 64)
+		samples := byValue[value]
+		if len(samples) > 0 && samples[len(samples)-1].ts.Equal(s.ts) {
+			return false
+		}
+		// A different observed value immediately before this identity
+		// appeared also establishes a known reset at the report boundary.
+		if !current.After(span.start) && current.Sub(previous) == span.step &&
+			(len(samples) == 0 || !samples[len(samples)-1].ts.Equal(previous)) {
+			samples = append(samples, promSample{ts: previous, miss: true})
+		}
+		byValue[value] = append(samples, s)
+	}
+	evaluated, unknown, count := res.EvaluatedPoints, res.UnknownPoints, res.SeriesCount
+	for value, samples := range byValue {
+		labels := maps.Clone(ps.labels)
+		for _, name := range valueLabels {
+			labels[name] = value
+		}
+		res.evaluateSeries(promSeries{labels: labels, samples: samples}, span, hold, nil)
+	}
+	res.EvaluatedPoints, res.UnknownPoints = evaluated, unknown
+	if observed > 0 {
+		res.SeriesCount = max(res.SeriesCount, count+1) // Includes a series with only measured misses.
+		res.EvaluatedPoints += observed
+		res.UnknownPoints += int(span.end.Sub(span.start)/span.step) + 1 - observed
+	}
+	return true
+}
+
 // Count a firing only in the report containing its first firing evaluation.
 // Prelude evaluations establish state without joining the report's statistics.
 func (res *BacktestResult) evaluateSeries(ps promSeries, span evaluationRange, hold time.Duration, detector *anomalyDetector) {
 	var since, prev time.Time
 	var firing BacktestFiringWindow
+	var peak float64
 	flush := func() {
 		if !firing.Start.IsZero() && !firing.Start.Before(span.start) {
+			if !math.IsNaN(peak) && !math.IsInf(peak, 0) {
+				value := peak
+				firing.Peak = &value
+			}
 			firing.DurationSeconds = int64(max(firing.End.Sub(firing.Start), span.step).Seconds())
 			res.recordFiring(firing)
 		}
@@ -459,11 +605,12 @@ func (res *BacktestResult) evaluateSeries(ps promSeries, span evaluationRange, h
 			continue
 		}
 		if firing.Start.IsZero() {
-			firing = BacktestFiringWindow{Start: sample.ts, Peak: sample.val, Labels: ps.labels}
+			firing = BacktestFiringWindow{Start: sample.ts, Labels: ps.labels}
+			peak = sample.val
 		}
 		boundaryKnown = true
 		firing.End = sample.ts
-		firing.Peak = max(firing.Peak, sample.val)
+		peak = max(peak, sample.val)
 	}
 	advanceMissing(span.end)
 	flush()

@@ -111,11 +111,11 @@ func (s *Service) backtestAnomaly(ctx context.Context, raw json.RawMessage, res 
 	history.start = pending.start.Add(-anomalyLookback(resolved.Profile))
 	ctx, cancel := context.WithTimeout(ctx, promQueryTimeout)
 	defer cancel()
-	series, available, errMsg := s.promQueryRange(ctx, resolved.Rule.Signal.Expr, history, false)
+	series, available, errMsg := s.promQueryRange(ctx, resolved.Rule.Signal.Expr, history, nil)
 	volumes := make(map[string][]promSample)
 	if volume := resolved.Rule.Volume; available && volume != nil {
 		var guards []promSeries
-		guards, available, errMsg = s.promQueryRange(ctx, volume.Expr, pending, false)
+		guards, available, errMsg = s.promQueryRange(ctx, volume.Expr, pending, nil)
 		for _, guard := range guards {
 			volumes[seriesKey(guard.labels)] = guard.samples
 		}
