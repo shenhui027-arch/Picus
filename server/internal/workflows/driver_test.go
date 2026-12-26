@@ -339,6 +339,67 @@ func TestDriverCancellationDrainsOnlyAdmittedWorkers(t *testing.T) {
 	}
 }
 
+func TestWorkflowSettlesSecondWaitWhileQueued(t *testing.T) {
+	e := newEnv(t)
+	def := proposeDefinition()
+	def.Steps = append(def.Steps, Step{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "x"})})
+	def.Edges = append(def.Edges, Edge{From: TriggerNode, To: "n"})
+	run := e.runManually(e.create(def))
+	e.start(run.ID, RunWaiting)
+	e.notifier.setAll("sent")
+	if err := e.m.settleRun(t.Context(), run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.run(run.ID).Status; got != RunQueued {
+		t.Fatalf("first completion did not requeue run: %s", got)
+	}
+	jobs := e.jobCount(run.ID)
+	e.acts.set(actions.StatusSucceeded)
+	if err := e.m.settleRun(t.Context(), run.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	expectStep(t, e.steps(run.ID), "p", StepSucceeded, "")
+	if e.jobCount(run.ID) != jobs {
+		t.Fatal("second completion duplicated the advance job")
+	}
+	e.start(run.ID, RunSucceeded)
+}
+
+func TestWorkflowNotificationCommitsDeliveryWait(t *testing.T) {
+	e := newEnv(t)
+	step := Step{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "x"})}
+	def := Definition{Trigger: Trigger{Type: TriggerManual}, Steps: []Step{step}, Edges: []Edge{{From: TriggerNode, To: step.ID}}}
+	run := e.runManually(e.create(def))
+	if ok, err := claimRun(t.Context(), testPool, run.ID); err != nil || !ok {
+		t.Fatalf("claim: %v, %v", ok, err)
+	}
+	// Inspect before the driver gets a chance to record the worker completion.
+	out := e.m.execute(t.Context(), run, def, step, nil)
+	got := e.steps(run.ID)[step.ID]
+	if !out.saved || got.wait == nil || got.wait.Kind != "delivery" || len(got.wait.Deliveries) != 1 || got.wait.Deliveries[0] != 1 {
+		t.Fatalf("delivery receipt missing: outcome=%+v wait=%+v", out, got.wait)
+	}
+}
+
+type lostProposalReceipt struct{ Actions }
+
+func (a lostProposalReceipt) ProposeFromWorkflow(ctx context.Context, p actions.Proposal, o actions.Origin) (actions.Request, bool, error) {
+	_, _, _ = a.Actions.ProposeFromWorkflow(ctx, p, o)
+	return actions.Request{}, false, context.DeadlineExceeded
+}
+
+func TestWorkflowWithdrawsUnconfirmedProposal(t *testing.T) {
+	e := newEnvWith(t, func(_ *env, d *Deps) {
+		d.Actions = lostProposalReceipt{d.Actions}
+	})
+	run := e.runManually(e.create(proposeDefinition()))
+	e.start(run.ID, RunInterrupted)
+	expectStep(t, e.steps(run.ID), "p", StepUnknown, "interrupted")
+	if got := e.withdrawals(); len(got) != 1 || got[0].id != run.ID || got[0].reason != "workflow_run_interrupted" {
+		t.Fatalf("missing withdrawal after lost filing receipt: %+v", got)
+	}
+}
+
 type panicAfterFiling struct{ Actions }
 
 func (a panicAfterFiling) ProposeFromWorkflow(ctx context.Context, p actions.Proposal, o actions.Origin) (actions.Request, bool, error) {

@@ -408,7 +408,7 @@ func (m *Module) drive(ctx context.Context, runID int64, tick <-chan struct{}) {
 }
 
 // Immediate outcomes and worker completions share the same serialized write.
-// A page may already have committed its step in the publishing transaction.
+// Pages and notifications commit their step in the side effect transaction.
 func (m *Module) recordStepCompletion(ctx context.Context, saveMu *sync.Mutex, runID int64, event stepCompletion, failure string) bool {
 	err := event.out.err
 	if err == nil && !event.out.saved {

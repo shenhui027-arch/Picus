@@ -37,7 +37,11 @@ const (
 // just before the loop would enter closing, too late for another evidence turn.
 func (r *run) tokenClosingDue() bool {
 	limit := r.limits.MaxInputTokens
-	return limit > 0 && r.usage.InputTokens >= limit*closeAtPercent/100
+	used := r.usage.InputTokens
+	if r.batch != nil {
+		used = int(r.batch.input.Load())
+	}
+	return limit > 0 && used >= limit*closeAtPercent/100
 }
 
 func (r *run) turnCount() int { return int(r.attempts.Load()) }
@@ -66,7 +70,14 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	if limit == 0 {
 		return outcome{}, false
 	}
-	used := r.usage.InputTokens
+	// Only the coordinator announces closing. Every specialist sees usage
+	// charged by its siblings even before their results have been merged.
+	if l.parent != nil {
+		if r.closing || r.tokenClosingDue() {
+			return outcome{status: StatusCompleted, closed: true}, true
+		}
+		return outcome{}, false
+	}
 	if !r.closing && r.tokenClosingDue() {
 		r.closing = true
 		r.emit(Event{Type: EventNotice, Message: "调查的 token 预算即将用完，已进入结案轮。"})
@@ -74,12 +85,9 @@ func (r *run) budget(l *loop) (out outcome, stopped bool) {
 	if !r.closing {
 		return outcome{}, false
 	}
-	if l.parent != nil {
-		return outcome{status: StatusCompleted, closed: true}, true
-	}
 	// A specialist may have reached the threshold before the coordinator's next turn.
 	const closingPrompt = "closing_prompt"
-	if used >= limit && l.final != nil {
+	if r.usage.InputTokens >= limit && l.final != nil {
 		// A draft the final tool's check rejected is a conclusion one correction away: it gets one
 		// more turn, in which only the final tool and read_result run.
 		if r.draft != nil && !r.draftGrace {

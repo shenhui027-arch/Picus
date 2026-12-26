@@ -265,8 +265,9 @@ func (m *Module) settleRun(ctx context.Context, id int64, driving bool) (err err
 				}
 				changed = changed || settled
 			}
-			// The driver receives a completion and rechecks the graph itself.
-			if driving || !changed {
+			// Active drivers recheck the graph themselves. If a different wait
+			// already queued this run, settle without enqueuing a second job.
+			if driving || !changed || status == RunQueued {
 				return nil
 			}
 			after, err := runSteps(ctx, tx, id)
@@ -424,7 +425,7 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep, 
 	cut = mergeCutPaths(cut, o.cut)
 	cutChanged := !slices.EqualFunc(cut, s.cut, func(a, b []string) bool { return slices.Equal(a, b) })
 	if changed || string(raw) != string(s.Output) || cutChanged || o.reasonCode != s.ReasonCode {
-		if err := saveStep(ctx, tx, runID, s.StepID, o, nil, 0); err != nil {
+		if err := saveLockedStep(ctx, tx, runID, s.StepID, o, nil, 0); err != nil {
 			return false, err
 		}
 	}

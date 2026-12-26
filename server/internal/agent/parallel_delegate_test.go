@@ -266,6 +266,53 @@ func TestDelegateTurnBudget(t *testing.T) {
 	}
 }
 
+func TestDelegateInputBudgetSharedBeforeJoin(t *testing.T) {
+	e := NewMemory(nil)
+	e.SetToolConcurrency(2)
+	delegate, tools := readOnlyDelegations()
+	// Both model requests are already in flight. Neither specialist can ask
+	// for another turn until both responses have been charged.
+	arrived := map[string]chan struct{}{"query_promql": make(chan struct{}), "query_devices": make(chan struct{})}
+	for i := range tools {
+		name := tools[i].Name
+		if arrived[name] == nil {
+			continue
+		}
+		tools[i].Run = func(ctx context.Context, _ auth.User, _ json.RawMessage) (ToolResult, error) {
+			close(arrived[name])
+			for _, ch := range arrived {
+				select {
+				case <-ch:
+				case <-ctx.Done():
+					return ToolResult{}, ctx.Err()
+				}
+			}
+			return ToolResult{Content: name + " data"}, nil
+		}
+	}
+	model := &routedModel{handle: func(role string, n int, req llm.Request) (llm.Response, error) {
+		if role == "coord" && n == 1 {
+			return delegate(req)
+		}
+		if n > 1 {
+			return say("已汇总")(req)
+		}
+		name := map[string]string{"sre": "query_promql", "network": "query_devices"}[role]
+		resp, err := use("", call(name, "{}"))(req)
+		resp.Usage.InputTokens = 410
+		return resp, err
+	}}
+	res := mustRun(t, e, t.Context(), Request{Model: model, Tools: tools, Limits: Limits{MaxInputTokens: 1000, ToolTimeout: 3 * time.Second}})
+	if res.Status != StatusCompleted || model.sre != 1 || model.network != 1 || model.coord != 2 || res.Usage.InputTokens != 840 {
+		t.Fatalf("result %+v, coordinator=%d sre=%d network=%d", res, model.coord, model.sre, model.network)
+	}
+	last := model.requests[len(model.requests)-1]
+	back := toolMessages(last)
+	if !last.Messages[len(last.Messages)-1].MidTurn || len(back) != 2 || !strings.Contains(back[0].Text, "query_promql data") || !strings.Contains(back[1].Text, "query_devices data") {
+		t.Fatalf("closing turn lost evidence: %+v", last.Messages)
+	}
+}
+
 func TestDelegateTurnBudgetCountsRetries(t *testing.T) {
 	e := NewMemory(nil)
 	waits := noWait(e)

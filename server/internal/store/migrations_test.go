@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
 	"picus/internal/edgeproto"
 	"picus/internal/store"
@@ -36,6 +37,11 @@ func migrationDatabase(t *testing.T) (string, *sql.DB) {
 func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 	t.Helper()
 	_, db := migrationDatabase(t)
+	return providerForDatabase(t, db), db
+}
+
+func providerForDatabase(t *testing.T, db *sql.DB) *goose.Provider {
+	t.Helper()
 	files, err := fs.Sub(store.EmbeddedMigrationsForTest, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +50,7 @@ func migrationProvider(t *testing.T) (*goose.Provider, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return provider, db
+	return provider
 }
 
 func TestActionRequestOpIDUpgrade(t *testing.T) {
@@ -327,6 +333,73 @@ func TestOpenWithMaxConns(t *testing.T) {
 	var lineage string
 	if err := pool.QueryRow(ctx, `SELECT lineage FROM public.schema_lineage`).Scan(&lineage); err != nil || lineage != store.Lineage {
 		t.Fatalf("read migrated schema from pool: lineage=%q, err=%v", lineage, err)
+	}
+}
+
+func TestConcurrentOpenFromV015(t *testing.T) {
+	url, db := migrationDatabase(t)
+	provider := providerForDatabase(t, db)
+	const previous = 20261224220000
+	if _, err := provider.UpTo(t.Context(), previous); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := db.ExecContext(ctx, `WITH owner AS (
+		INSERT INTO users(username, password_hash, role) VALUES ('author', 'unused', 'viewer') RETURNING id)
+		INSERT INTO page_templates(owner_id, name, template_key, template_version, bindings)
+		SELECT id, 'legacy', 'analysis', 1, '{"chart":"old"}' FROM owner;
+		INSERT INTO mcp_tokens(name, token_hash, created_by) VALUES ('legacy', 'fixture', 'author')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// A cancelled waiter must not start the upgrade or block the next attempt.
+	holder, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	if _, err := holder.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", lock.DefaultLockID); err != nil {
+		t.Fatal(err)
+	}
+	wait, stop := context.WithTimeout(ctx, time.Second)
+	pool, err := store.Open(wait, url)
+	stop()
+	if pool != nil {
+		pool.Close()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("migration did not wait for the other instance: %v", err)
+	}
+	if got, err := provider.GetDBVersion(ctx); err != nil || got != previous {
+		t.Fatalf("cancelled waiter changed schema: version=%d err=%v", got, err)
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			pool, err := store.Open(ctx, url)
+			if pool != nil {
+				pool.Close()
+			}
+			done <- err
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	var ok bool
+	err = db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) = 5 AND count(DISTINCT version_id) = 5 FROM goose_db_version
+		 WHERE version_id > $1 AND version_id <= 20261226100000 AND is_applied)
+		AND EXISTS (SELECT FROM page_templates WHERE name='legacy' AND scope='personal' AND bindings='{"chart":"old"}')
+		AND EXISTS (SELECT FROM mcp_tokens WHERE name='legacy' AND scopes=ARRAY['read_only'])`, int64(previous)).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("unexpected migration history, template or token scope: %v", err)
 	}
 }
 

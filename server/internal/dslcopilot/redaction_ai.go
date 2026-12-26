@@ -146,14 +146,20 @@ func (s *Service) TestRedaction(ctx context.Context, req TestRedactionRequest) (
 	if ruleName == "" {
 		ruleName = "candidate_rule"
 	}
-	redactor, err := redact.New(redact.Config{
-		Builtin:  req.IncludeBuiltin,
-		Patterns: []string{pattern},
-		Names:    []string{ruleName},
-	})
+	cfg := redact.Config{Patterns: []string{pattern}, Names: []string{ruleName}}
+	candidate, err := redact.New(cfg)
 	if err != nil {
 		res.Error = err.Error()
 		return res, nil
+	}
+	redactor := candidate
+	if req.IncludeBuiltin {
+		cfg.Builtin = true
+		redactor, err = redact.New(cfg)
+		if err != nil {
+			res.Error = err.Error()
+			return res, nil
+		}
 	}
 
 	raw, err := catalog.RunTry(redactionRunTimeout, func() (any, error) {
@@ -165,14 +171,16 @@ func (s *Service) TestRedaction(ctx context.Context, req TestRedactionRequest) (
 		targetGroups := patternSecretGroups(re)
 
 		for _, sample := range req.PositiveSamples {
-			masked, hits := redactor.Redact(sample)
-			spans := extractRegexSpans(re, sample, targetGroups)
-			if hits == 0 && len(spans) > 0 && !req.IncludeBuiltin {
-				// redact.Redactor skips non-secret placeholders like "null"/"***"; keep hits consistent with actual masking.
-				spans = []RedactionSpan{}
+			// Only the candidate can prove a positive sample. Preserve the
+			// combined output for the site's save-time regression check.
+			masked, hits := candidate.Redact(sample)
+			if req.IncludeBuiltin {
+				masked, _ = redactor.Redact(sample)
 			}
 			matched := hits > 0
+			spans := []RedactionSpan{}
 			if matched {
+				spans = extractRegexSpans(re, sample, targetGroups)
 				out.PositivePassed++
 			}
 			out.PositiveResults = append(out.PositiveResults, PositiveSampleResult{

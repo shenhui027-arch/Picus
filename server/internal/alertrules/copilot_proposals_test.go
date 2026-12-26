@@ -525,6 +525,8 @@ func TestNoiseDiagnoseDeterministicAndLLM(t *testing.T) {
 	}
 
 	svc := newTestAlertService(t, "")
+	previous := activeRules.Swap(&ruleCatalog{rules: []customRule{{ruleSpec: ruleSpec{Name: "FlappyCacheMiss", Expr: "cache_misses > 10", Severity: "warning", Enabled: true}}}})
+	t.Cleanup(func() { activeRules.Store(previous) })
 	client := &fakeLLMClient{
 		responses: []string{`{"summary":"Review short spikes first.","diagnoses":{"1":"Check the firing delay."}}`},
 	}

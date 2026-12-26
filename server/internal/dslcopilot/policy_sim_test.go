@@ -505,6 +505,21 @@ func TestSimulatePolicy_SilenceRejectsRegexAndDuplicateLabels(t *testing.T) {
 			wantSub:   "精确匹配",
 		},
 		{
+			name:      "conflicting_field_alias",
+			candidate: `{"duration":"2h","matchers":[{"name":"service","label":"env","value":"checkout"}]}`,
+			wantSub:   "name",
+		},
+		{
+			name:      "conflicting_operator",
+			candidate: `{"duration":"2h","matchers":[{"label":"service","op":"=","is_equal":false,"value":"checkout"}]}`,
+			wantSub:   "is_equal",
+		},
+		{
+			name:      "conflicting_window",
+			candidate: `{"duration":"2h","starts_at":"2026-11-22T01:00:00Z","ends_at":"2026-11-22T02:00:00Z","matchers":[{"name":"service","value":"checkout"}]}`,
+			wantSub:   "duration",
+		},
+		{
 			name:      "duplicate_label_names",
 			candidate: `{"comment":"maint","duration":"2h","matchers":[{"label":"service","op":"=","value":"checkout"},{"label":"service","op":"!=","value":"payment"}]}`,
 			wantSub:   "重复",

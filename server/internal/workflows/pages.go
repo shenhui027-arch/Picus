@@ -100,7 +100,7 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 	}
 	var result outcome
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if err := lockRunning(ctx, tx, run.ID, false); err != nil {
+		if err := lockRunning(ctx, tx, run.ID); err != nil {
 			return err
 		}
 		// Rule-written summary for periodic templates (报告体系重设计 PR-H); no model is called.
@@ -168,7 +168,7 @@ func (m *Module) runPage(ctx context.Context, run Run, node string, cfg PageConf
 		receipt.Dropped = append(receipt.Dropped, dropped...)
 		result = outcome{status: StepSucceeded, output: receipt}
 		if completeStep {
-			return saveStep(ctx, tx, run.ID, node, result, nil, 0)
+			return saveLockedStep(ctx, tx, run.ID, node, result, nil, 0)
 		}
 		return nil
 	})

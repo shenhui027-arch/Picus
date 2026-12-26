@@ -329,6 +329,32 @@ func TestOverflowCompressesOnce(t *testing.T) {
 	}
 }
 
+func TestSpentInputBudgetPreventsEmptyAnswerRetry(t *testing.T) {
+	e := NewMemory(nil)
+	waits := noWait(e)
+	model := script(func(llm.Request) (llm.Response, error) {
+		return llm.Response{Usage: llm.Usage{InputTokens: 1030}}, nil
+	}, say("unexpected retry"))
+	var checked [][]Step
+	res := mustRun(t, e, t.Context(), Request{Model: model, Final: reportTool(&checked), Limits: Limits{MaxInputTokens: 1000}})
+	if res.StopReason != StopBudget || res.Usage.InputTokens != 1030 || model.calls() != 1 || len(*waits) != 0 {
+		t.Fatalf("result %+v, calls=%d waits=%v", res, model.calls(), *waits)
+	}
+}
+
+func TestCancellationBeforeSuccessfulModelReturn(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	model := &routedModel{handle: func(_ string, _ int, req llm.Request) (llm.Response, error) {
+		cancel(ErrUserCancelled)
+		return say("late reply")(req)
+	}}
+	res := mustRun(t, NewMemory(nil), ctx, Request{Model: model})
+	if res.Status != StatusCancelled || res.StopReason != StopUserCancelled || res.Usage.InputTokens != 10 {
+		t.Fatalf("late reply after cancellation: %+v", res)
+	}
+}
+
 func TestTurnBudgetIncludesOverflowRetry(t *testing.T) {
 	calls := make([]llm.ToolCall, keepRecentResults+1)
 	for i := range calls {

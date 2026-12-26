@@ -215,6 +215,7 @@ type run struct {
 	full            map[string]string      // results whose heads were given to the model, keyed by ref
 	queryHashes     map[string]queryResult // original read-only results, keyed by ref for reuse
 
+	batch     *batchShared  // concurrent specialists share evidence IDs and input accounting
 	steps     []Step
 	refs      int
 	attempts  *atomic.Int64 // shared by every loop in this run
@@ -734,6 +735,9 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
 		case calls.stop != nil:
 			step.Error, step.ErrorCode = "已到轮数上限，未重试", StopMaxTurns
+			if calls.stop.stop == StopBudget || (calls.stop.closed && r.tokenClosingDue()) {
+				step.Error, step.ErrorCode = "已到 token 预算，未重试", StopBudget
+			}
 			out = *calls.stop
 		case llm.Classify(err).Kind == llm.FailureOverflow && llm.FixedPrefix(r.req.Model) && l.parent != nil:
 			step.Error = r.e.redact(err.Error(), &step.Redacted)

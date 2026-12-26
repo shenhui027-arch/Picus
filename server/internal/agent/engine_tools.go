@@ -647,7 +647,7 @@ func (r *run) begin(s Step, announce bool) (int, error) {
 	s.Seq = len(r.steps) + 1
 	s.Status = StepRunning
 	s.StartedAt = r.e.now()
-	if shared := batchState(r); shared != nil {
+	if shared := r.batch; shared != nil {
 		s.Seq, s.Ref = shared.next(s.Ref != "")
 	}
 	if err := r.e.insertStep(r.callerCtx, &s); err != nil {

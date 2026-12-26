@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"picus/internal/llm"
@@ -44,6 +45,7 @@ type batchShared struct {
 	seq     int
 	refs    int
 	eventMu sync.Mutex
+	input   atomic.Int64
 }
 
 func (b *batchShared) next(needRef bool) (seq int, ref string) {
@@ -55,16 +57,6 @@ func (b *batchShared) next(needRef bool) (seq int, ref string) {
 		ref = fmt.Sprintf("E%d", b.refs)
 	}
 	return b.seq, ref
-}
-
-var activeSubRuns sync.Map // *run -> *batchShared
-
-func batchState(r *run) *batchShared {
-	v, ok := activeSubRuns.Load(r)
-	if !ok {
-		return nil
-	}
-	return v.(*batchShared)
 }
 
 // delegateReadOnly reports whether a delegate_task call only uses read-only tools.
@@ -164,7 +156,7 @@ func (r *run) finishReadResult(l *loop, item *batchItem, content, summary string
 	return reply, done, stop
 }
 
-func (r *run) newSubRun(remaining int) *run {
+func (r *run) newSubRun(remaining int, shared *batchShared) *run {
 	sub := &run{
 		e: r.e, req: r.req, limits: r.limits, id: r.id,
 		callerCtx: r.callerCtx, ctx: r.ctx,
@@ -173,8 +165,7 @@ func (r *run) newSubRun(remaining int) *run {
 		steps: slices.Clone(r.steps), refs: r.refs,
 		attempts: r.attempts, remaining: remaining, started: r.started,
 		closing: r.closing, steerDeadline: r.steerDeadline, closingTurn: r.closingTurn,
-		usage:    usageTotal{Usage: llm.Usage{InputTokens: r.usage.InputTokens}},
-		notified: maps.Clone(r.notified),
+		batch: shared, notified: maps.Clone(r.notified),
 	}
 	if sub.full == nil {
 		sub.full = map[string]string{}
@@ -188,7 +179,7 @@ func (r *run) newSubRun(remaining int) *run {
 	return sub
 }
 
-func (r *run) mergeSubRuns(subs []*run, baseStepsLen, baseInput int, shared *batchShared) {
+func (r *run) mergeSubRuns(subs []*run, baseStepsLen int, shared *batchShared) {
 	var extraSteps []Step
 	for _, sub := range subs {
 		if len(sub.steps) > baseStepsLen {
@@ -212,15 +203,8 @@ func (r *run) mergeSubRuns(subs []*run, baseStepsLen, baseInput int, shared *bat
 		}
 		r.remaining += sub.remaining
 		r.toolCalls += sub.toolCalls
-		delta := sub.usage.Usage
-		delta.InputTokens -= baseInput
-		if delta.InputTokens > 0 || delta.OutputTokens > 0 || delta.CacheRead != nil || delta.CacheWrite != nil || delta.Thinking != nil {
-			addUsage(&r.usage, delta)
-		}
+		addUsage(&r.usage, sub.usage.Usage)
 		r.usage.cacheReadIncomplete = r.usage.cacheReadIncomplete || sub.usage.cacheReadIncomplete
-		if sub.closing {
-			r.closing = true
-		}
 		for k, v := range sub.notified {
 			if v {
 				r.notified[k] = true
@@ -317,10 +301,11 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 	}
 
 	var shared *batchShared
-	baseSteps, baseInput := len(r.steps), r.usage.InputTokens
+	baseSteps := len(r.steps)
 	var subs []*run
 	if delegates > 0 {
 		shared = &batchShared{seq: len(r.steps), refs: r.refs}
+		shared.input.Store(int64(r.usage.InputTokens))
 		if origOnEvent := r.req.OnEvent; origOnEvent != nil {
 			r.req.OnEvent = func(ev Event) {
 				shared.eventMu.Lock()
@@ -340,7 +325,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 			if left%delegates != 0 {
 				share++
 			}
-			item.subRun = r.newSubRun(share)
+			item.subRun = r.newSubRun(share, shared)
 			subs = append(subs, item.subRun)
 			r.remaining -= share
 			left -= share
@@ -383,9 +368,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 				finished <- ran{item: item, readContent: content, readSummary: summary, took: time.Since(started)}
 			case batchDelegate:
 				sub := item.subRun
-				activeSubRuns.Store(sub, shared)
 				out := sub.loop(item.subLoop)
-				activeSubRuns.Delete(sub)
 				finished <- ran{item: item, delegateOut: out, took: time.Since(started)}
 			default:
 				res, err, timedOut, approvalUnknown := r.execute(item.pending.tool, item.pending.args)
@@ -407,7 +390,7 @@ func (r *run) callBatch(l *loop, calls []llm.ToolCall) (replies []llm.Message, d
 		}
 	}
 	if shared != nil {
-		r.mergeSubRuns(subs, baseSteps, baseInput, shared)
+		r.mergeSubRuns(subs, baseSteps, shared)
 	}
 	for _, s := range stops {
 		if s != nil {

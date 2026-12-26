@@ -23,6 +23,8 @@ CREATE UNIQUE INDEX catalog_versions_proposal_execution
     ON catalog_versions (proposal_execution_id) WHERE proposal_execution_id IS NOT NULL;
 
 -- +goose Down
+-- Wait for in-flight submissions before testing whether their execution state can be dropped.
+LOCK TABLE config_proposals IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 BEGIN
