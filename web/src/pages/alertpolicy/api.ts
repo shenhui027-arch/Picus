@@ -312,6 +312,8 @@ export interface SilenceMatcherSpec {
   value: string;
   is_regex?: boolean;
   is_equal?: boolean;
+  isRegex?: boolean;
+  isEqual?: boolean;
 }
 
 export interface DraftPolicyRequest {

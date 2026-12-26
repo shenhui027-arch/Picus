@@ -41,6 +41,7 @@ export interface SilencePreview {
 
 export interface NewSilence {
   matchers: Matcher[];
+  starts_at?: string;
   ends_at: string;
   comment: string;
 }

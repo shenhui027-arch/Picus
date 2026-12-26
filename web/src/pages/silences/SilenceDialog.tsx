@@ -27,7 +27,6 @@ interface Condition {
 
 const durations = ['1h', '2h', '4h', '1d', '3d', '7d', 'custom'] as const;
 type Duration = (typeof durations)[number];
-const presetDurations = new Set<string>(['1h', '2h', '4h', '1d', '3d', '7d']);
 const hours: Record<Exclude<Duration, 'custom'>, number> = { '1h': 1, '2h': 2, '4h': 4, '1d': 24, '3d': 72, '7d': 168 };
 const labelName = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 /** Labels that identify one alert rather than a kind of them; a silence on them would outlive nothing useful. */
@@ -45,25 +44,42 @@ function draftConditions(draft: SilenceDraftPayload): Condition[] {
   }));
 }
 
-function draftTiming(draft: SilenceDraftPayload | undefined): { duration: Duration; customEnd: string } {
-  const fallback = localInput(new Date(Date.now() + 2 * 3600_000));
-  if (!draft) return { duration: '2h', customEnd: fallback };
-  if (draft.duration && presetDurations.has(draft.duration)) {
-    return { duration: draft.duration as Duration, customEnd: fallback };
+interface Timing {
+  duration: Duration;
+  startsAt?: string;
+  /** A fixed RFC3339 instant or a relative duration in milliseconds. */
+  customEnd: string | number;
+}
+
+/** Durations are whole milliseconds. Keep any finer RFC3339 precision on the anchor. */
+function shiftInstant(anchor: string, ms: number): string {
+  const shifted = new Date(Date.parse(anchor) + ms);
+  if (Number.isNaN(shifted.getTime())) return '';
+  const remainder = anchor.match(/\.\d{3}(\d+)/)?.[1] ?? '';
+  return shifted.toISOString().replace('Z', `${remainder}Z`);
+}
+
+function draftTiming(draft?: SilenceDraftPayload | null): Timing {
+  if (!draft) {
+    const end = new Date(Date.now() + 2 * 3600_000);
+    end.setSeconds(0, 0);
+    return { duration: '2h', customEnd: end.toISOString() };
   }
-  if (draft.duration) {
-    const secs = durationSeconds(draft.duration);
-    if (secs != null && secs > 0) {
-      return { duration: 'custom', customEnd: localInput(new Date(Date.now() + secs * 1000)) };
-    }
+  const { starts_at, ends_at, duration } = draft;
+  const span = Math.round((durationSeconds(duration ?? '') ?? 0) * 1000);
+  // Mirror silences.ParseWindow. An anchored duration never moves with the review time.
+  if (starts_at || ends_at) {
+    const startsAt = starts_at ?? (ends_at && span ? shiftInstant(ends_at, -span) : undefined);
+    return { duration: 'custom', startsAt, customEnd: ends_at ?? (span || '') };
   }
-  if (draft.ends_at) {
-    const parsed = new Date(draft.ends_at);
-    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
-      return { duration: 'custom', customEnd: localInput(parsed) };
-    }
-  }
-  return { duration: '2h', customEnd: fallback };
+  const preset = durations.find(value => value === duration);
+  return { duration: preset ?? 'custom', customEnd: span || '' };
+}
+
+function resolveEnd({ duration, startsAt, customEnd }: Timing, now: number): string {
+  const end = duration === 'custom' ? customEnd : hours[duration] * 3600_000;
+  if (typeof end === 'string') return end;
+  return startsAt == null ? new Date(now + end).toISOString() : shiftInstant(startsAt, end);
 }
 
 function seedConditions(seed: SilenceSeed | undefined): Condition[] {
@@ -76,8 +92,8 @@ function seedConditions(seed: SilenceSeed | undefined): Condition[] {
 
 /** A value for an `<input type="datetime-local">`, in the browser's zone. */
 function localInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (Number.isNaN(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, -1).replace(/(:00)?\.000$/, '');
 }
 
 /** The preview waits for typing to settle. */
@@ -105,8 +121,7 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
 }) {
   const { t } = useTranslation('silences');
   const [conditions, setConditions] = useState<Condition[]>(() => (draft ? draftConditions(draft) : seedConditions(seed)));
-  const [duration, setDuration] = useState<Duration>(() => draftTiming(draft ?? undefined).duration);
-  const [customEnd, setCustomEnd] = useState(() => draftTiming(draft ?? undefined).customEnd);
+  const [timing, setTiming] = useState(() => draftTiming(draft));
   const [comment, setComment] = useState(() => draft?.comment ?? '');
   const [tried, setTried] = useState(false);
   const [confirmation, setConfirmation] = useState<PreviewConfirmation | null>(null);
@@ -117,10 +132,8 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
   // Opening again starts from the object or AI draft afresh.
   useEffect(() => {
     if (!open) return;
-    const timing = draftTiming(draft ?? undefined);
     setConditions(draft ? draftConditions(draft) : seedConditions(seed));
-    setDuration(timing.duration);
-    setCustomEnd(timing.customEnd);
+    setTiming(draftTiming(draft));
     setComment(draft?.comment ?? '');
     setTried(false);
     setConfirmation(null);
@@ -129,15 +142,17 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
 
   const matchers = useMemo<Matcher[]>(() => conditions
     .filter(c => (c.on || !c.fixed) && labelName.test(c.name) && c.value.trim() !== '')
-    .map(c => ({ name: c.name, value: c.value.trim(), is_equal: c.is_equal, is_regex: Boolean(c.is_regex) })), [conditions]);
+    .map(c => ({ name: c.name, value: c.value, is_equal: c.is_equal, is_regex: Boolean(c.is_regex) })), [conditions]);
   const settled = useSettled(matchers);
   const result = useSilencePreview(settled, open && settled === matchers);
   const preview = silencePreviewState(matchers, settled, result, confirmation);
   const noPositive = matchers.length > 0 && !matchers.some(m => m.is_equal);
   const badRow = conditions.some(c => !c.fixed && (!labelName.test(c.name) || c.value.trim() === ''));
 
-  const endsAt = duration === 'custom' ? new Date(customEnd) : new Date(Date.now() + hours[duration] * 3600_000);
-  const endInvalid = Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= Date.now();
+  const { duration, startsAt } = timing;
+  const now = Date.now();
+  const endsAt = new Date(resolveEnd(timing, now));
+  const endInvalid = !(endsAt.getTime() > (startsAt == null ? now : Math.max(now, Date.parse(startsAt))));
   const commentMissing = comment.trim() === '';
   const blocked = matchers.length === 0 || noPositive || badRow || endInvalid || commentMissing;
 
@@ -156,7 +171,10 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
   const submit = () => {
     setTried(true);
     if (blocked || !preview.canSubmit || create.isPending) return;
-    create.mutate({ matchers, ends_at: endsAt.toISOString(), comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
+    const submittedAt = Date.now();
+    const ends_at = resolveEnd(timing, submittedAt);
+    if (Date.parse(ends_at) <= submittedAt) return;
+    create.mutate({ matchers, ...(startsAt && { starts_at: startsAt }), ends_at, comment: comment.trim() }, { onSuccess: () => onOpenChange(false) });
   };
 
   const conditionError = matchers.length === 0 ? t('dialog.error.noCondition') : noPositive ? t('dialog.error.allNegative') : badRow ? t('dialog.error.badRow') : null;
@@ -246,15 +264,24 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
         )}
 
         <div className="flex flex-col gap-1.5">
+          {startsAt && (
+            <time dateTime={startsAt} className="text-[13px] font-medium tabular-nums">
+              {t('list.startsIn', { at: formatDateTime(startsAt, undefined) })}
+            </time>
+          )}
           <span className="text-[13px] font-medium" id={`${listId}-dur`}>{t('dialog.duration')}</span>
-          <ToggleChips single aria-labelledby={`${listId}-dur`} value={[duration]} onChange={([value]) => setDuration(value)}
+          <ToggleChips single aria-labelledby={`${listId}-dur`} value={[duration]} onChange={([value]) => setTiming({ ...timing, duration: value })}
             options={durations.map(value => ({ value, label: t(`dialog.durations.${value}`) }))} />
           {duration === 'custom' && (
-            <Input type="datetime-local" value={customEnd} onChange={event => setCustomEnd(event.target.value)} aria-label={t('dialog.endsAt')}
-              aria-invalid={endInvalid ? true : undefined} className="ui-reveal w-[220px]" />
+            <Input type="datetime-local" step="any" value={localInput(endsAt)} aria-label={t('dialog.endsAt')}
+              onChange={event => {
+                const value = event.target.value;
+                setTiming({ ...timing, customEnd: value ? new Date(value).toISOString() : '' });
+              }}
+              aria-invalid={endInvalid ? true : undefined} className="ui-reveal w-full max-w-[300px]" />
           )}
           <p className={cx('text-xs', endInvalid ? 'text-bad' : 'text-dim')}>
-            {endInvalid ? t('dialog.error.end') : t('dialog.until', { time: formatDateTime(endsAt, undefined, { dateStyle: 'medium', timeStyle: 'short' }) })}
+            {endInvalid ? t(startsAt ? 'errors.time_invalid' : 'dialog.error.end') : t('dialog.until', { time: formatDateTime(endsAt, undefined, { dateStyle: 'medium', timeStyle: startsAt ? 'medium' : 'short' }) })}
           </p>
         </div>
 
@@ -265,7 +292,7 @@ export function SilenceDialog({ open, onOpenChange, seed, draft, subject }: {
         {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
-          <Button variant="primary" disabled={create.isPending || !preview.canSubmit || (tried && blocked)} onClick={submit}>
+          <Button variant="primary" disabled={create.isPending || !preview.canSubmit || endInvalid || (tried && blocked)} onClick={submit}>
             {create.isPending && <Spinner />}{t('dialog.create')}
           </Button>
         </DialogFooter>
