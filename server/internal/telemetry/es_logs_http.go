@@ -72,12 +72,11 @@ func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error
 	if err != nil {
 		return esQueryFilter{}, err
 	}
-	f := parseLogQLToESFilter(q.Get("query"))
+	var f esQueryFilter
 	f.Start, f.End = tr.start, tr.end
 	f.defaultStart, f.defaultEnd = q.Get("start") == "", q.Get("end") == ""
 	if svc := strings.TrimSpace(q.Get("service")); svc != "" {
 		f.Service = svc
-		f.Services = nil
 	}
 	if env := strings.TrimSpace(q.Get("environment")); env != "" {
 		f.Environment = env
@@ -86,7 +85,6 @@ func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error
 		f.Host = host
 	}
 	if rawLevels := strings.TrimSpace(q.Get("level")); rawLevels != "" {
-		f.Levels = nil
 		for _, part := range strings.Split(rawLevels, ",") {
 			if p := strings.TrimSpace(part); p != "" {
 				f.Levels = append(f.Levels, p)
@@ -107,6 +105,11 @@ func (m *Module) parseESFilterFromRequest(r *http.Request) (esQueryFilter, error
 			if p := strings.TrimSpace(part); p != "" {
 				f.Indices = append(f.Indices, p)
 			}
+		}
+	}
+	if query := q.Get("query"); query != "" {
+		if err := parseLogQLToESFilter(query, &f); err != nil {
+			return esQueryFilter{}, err
 		}
 	}
 	return f, nil
@@ -342,7 +345,7 @@ func (m *Module) esTraceLogs(w http.ResponseWriter, r *http.Request, trace trace
 			n := errResp.Hits.Total.Value
 			errorCount = &n
 		}
-		page.Coverage = mergeLogCoverage(page.Coverage, cov)
+		page.Coverage = MergeLogCoverage(page.Coverage, cov)
 	}
 	body := list(page.Items)
 	body["source"] = page.SourceLabel

@@ -1139,6 +1139,85 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 	}
 }
 
+func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
+	base := fixedNow.Add(-time.Minute)
+	docs := []fakeESDoc{
+		makeDoc("logs-test", "both", 1, base, false, "api", "error", "", `web"}1`, "0123456789abcdef", `timeout database "primary"`),
+		makeDoc("logs-test", "first", 2, base, false, "api", "error", "", "", "", "timeout"),
+		makeDoc("logs-test", "second", 3, base, false, "api", "error", "", "", "", "database"),
+		makeDoc("logs-test", "health", 4, base, false, "api", "error", "", "", "", "timeout database healthcheck"),
+		makeDoc("logs-test", "retry", 5, base, false, "api", "info", "", "", "", "timeout database retry"),
+		makeDoc("logs-test", "other", 6, base, false, "api.v2", "error", "", "", "", "timeout database"),
+		makeDoc("logs-test", "empty", 7, base, false, "", "error", "", "", "", "timeout database"),
+		makeDoc("logs-test", "missing", 8, base, false, "", "error", "", "", "", "timeout database"),
+	}
+	delete(docs[7].Source, "service")
+	for _, engine := range []string{"Elasticsearch", "OpenSearch"} {
+		t.Run(engine, func(t *testing.T) {
+			kind := strings.ToLower(engine)
+			version := "8.19.0"
+			if kind == "opensearch" {
+				version = "2.19.0"
+			}
+			cluster := newFakeESCluster(kind, version, docs)
+			defer cluster.Close()
+			m := newESTestModule(config.Component{
+				Name: engine, URL: cluster.URL,
+				LogSource: &config.LogSourceConfig{Engine: kind, Indices: []string{"logs-test"}},
+			})
+			for _, query := range []string{
+				`{service_name="api",unknown="x"}`,
+				`{service_name!="api"}`,
+				`{service_name="api",host!="db"}`,
+				`{service_name="api",app="other"}`,
+				`{service_name=~"api|worker.*"}`,
+				`{service_name="api"} | detected_level=~"error|warn.*"`,
+				`{service_name="api"} | level="error" | level="info"`,
+				`{service_name="api"} | trace_id="invalid"`,
+				`{service_name="api"} |= "timeout" |~ "database"`,
+				`{service_name="api"} !~ "healthcheck"`,
+				`{service_name="api"} | json |= "timeout"`,
+				`{service_name="api"} |= "timeout" trailing`,
+				`{service_name="api"} |= "bad\q"`,
+				`{service_name="api"`,
+			} {
+				rec := call(m.logQuery, "/?query="+url.QueryEscape(query)+rangeQuery)
+				if rec.Code != http.StatusBadRequest || decode(t, rec)["code"] != "telemetry.unsupported_logql" {
+					t.Fatalf("unsupported query %q: %d %s", query, rec.Code, rec.Body.String())
+				}
+			}
+			rec := call(m.logQuery, "/?service=other&query="+url.QueryEscape(`{service_name="api"}`)+rangeQuery)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("conflicting service filters: %d %s", rec.Code, rec.Body.String())
+			}
+			cluster.mu.Lock()
+			requests := slices.Clone(cluster.requests)
+			cluster.mu.Unlock()
+			if len(requests) != 0 {
+				t.Fatalf("unsupported queries reached the cluster: %v", requests)
+			}
+
+			for _, tc := range []struct {
+				query string
+				want  int
+			}{
+				{`{service_name="api"} |= "timeout" |= "database"`, 3},
+				{`{service_name="api"} |= "timeout" != "healthcheck" |= "database" != "retry"`, 1},
+				{`{service_name="api"} != "healthcheck"`, 4},
+				{`{service_name="api"} |= "database \"primary\""`, 1},
+				{`{service_name="api",host="web\"}1"} | trace_id="0123456789abcdef"`, 1},
+				{`{service_name=~"api|api\\.v2"} | detected_level=~"error|fatal" |= "database"`, 4},
+				{`{service_name=~".+"} |= "database"`, 5},
+			} {
+				body := decode(t, call(m.logQuery, "/?query="+url.QueryEscape(tc.query)+rangeQuery))
+				if body["hits_total"] != float64(tc.want) {
+					t.Fatalf("query %q, want %d hits: %v", tc.query, tc.want, body)
+				}
+			}
+		})
+	}
+}
+
 func TestESLogTelemetryOverviewSamplesAndTraceCorrelation(t *testing.T) {
 	base := fixedNow.Add(-5 * time.Minute)
 	const traceID = "0123456789abcdef0123456789abcdef"
