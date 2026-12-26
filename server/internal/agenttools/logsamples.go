@@ -17,6 +17,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/logpattern"
 	"picus/internal/redact"
+	"picus/internal/telemetry"
 )
 
 type templateEntry struct {
@@ -25,8 +26,7 @@ type templateEntry struct {
 	service  string
 	level    string
 	anchor   string
-	source   string
-	snapshot string
+	origin   telemetry.LogSampleOrigin
 	fault    window
 	baseline []logpattern.Span
 	inserted time.Time
@@ -155,16 +155,9 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		spans = entry.baseline
 	}
 	q := url.Values{"query": {entry.query}, "template": {entry.text}, "order": {a.Order}, "limit": {strconv.Itoa(limit)}}
-	// Loki omits source_kind. Pin it too in case the default source changes.
-	q.Set("source", cmp.Or(entry.source, "loki"))
-	if entry.source == "elasticsearch" || entry.source == "opensearch" {
-		q.Set("source_snapshot", entry.snapshot)
-		q.Set("template_service", entry.service)
-		q.Set("template_level", entry.level)
-		q.Set("anchor", entry.anchor)
-	}
+	entry.origin.BindTemplate(q, entry.service, entry.level, entry.anchor)
 	var resp struct {
-		logSearchMeta
+		telemetry.LogEvidence
 		Items []struct {
 			NS      string            `json:"ns"`
 			Time    float64           `json:"time"`
@@ -183,7 +176,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		More    bool   `json:"more"`
 	}
 	merged := resp
-	var searches logSearchMeta
+	var searches telemetry.LogEvidence
 	for i := range spans {
 		j := i
 		if a.Order == "latest" {
@@ -195,7 +188,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		if err := t.get(ctx, user, "/api/v1/telemetry/logs/samples", q, &part); err != nil {
 			return agent.ToolResult{}, err
 		}
-		searches.include(part.logSearchMeta)
+		searches.Include(part.LogEvidence)
 		if i == 0 || (a.Order == "peak" && part.Matched > merged.Matched) {
 			merged = part
 		} else if a.Order != "peak" {
@@ -210,7 +203,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	}
 	resp = merged
 	out := struct {
-		logSearchMeta
+		telemetry.LogEvidence
 		ID           string            `json:"id"`
 		Ref          string            `json:"ref"`
 		Template     string            `json:"template"`
@@ -228,11 +221,11 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		Window: windowOut{t.formatTime(time.Unix(resp.Start, 0)), t.formatTime(time.Unix(resp.End, 0))},
 		Order:  a.Order, More: resp.More, Lines: []logSampleLine{},
 	}
-	out.logSearchMeta = searches
+	out.LogEvidence = searches
 	if len(spans) > 1 {
 		out.Windows = t.logSpansOut(spans)
 	}
-	if out.partial() {
+	if out.Partial() {
 		out.Note = partialLogsNote
 	} else if len(resp.Items) == 0 {
 		out.Note = fmt.Sprintf("这个时间窗里没有取到属于这个模板的日志行（读了 %d 行，都不匹配）。可以换 window 或 order，或用 query_logql 直接按 logql 查。", resp.Read)
@@ -306,7 +299,7 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		out.Note = appendLogNote(strings.TrimSpace(out.Note), fmt.Sprintf("输出大小受限，省略了 %d 行原文。", omitted))
 	}
 	summary := fmt.Sprintf("模板 %s 的 %d 行原文", id, out.Returned)
-	if out.partial() {
+	if out.Partial() {
 		signal := slices.ContainsFunc(out.Lines, func(line logSampleLine) bool { return suspectLine(line.Level, line.Line) })
 		summary = partialLogSummary("已取到"+summary, signal)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/telemetry"
 )
 
 const apmSchema = `{
@@ -91,18 +92,18 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
 	}
-	const telemetry = "/api/v1/telemetry"
-	path := telemetry + "/apm/" + a.View
+	const prefix = "/api/v1/telemetry"
+	path := prefix + "/apm/" + a.View
 	switch a.View {
 	case "capabilities", "endpoints", "instances", "edges", "latency", "coverage", "baseline", "alert-templates", "profiles":
 	case "compare":
-		path = telemetry + "/traces/compare"
+		path = prefix + "/traces/compare"
 	case "trace-logs":
 		traceID := strings.TrimSpace(a.TraceID)
 		if traceID == "" {
 			return agent.ToolResult{}, userError("view=trace-logs 时必须填写 trace_id")
 		}
-		path = telemetry + "/traces/" + url.PathEscape(traceID) + "/logs"
+		path = prefix + "/traces/" + url.PathEscape(traceID) + "/logs"
 	default:
 		return agent.ToolResult{}, userError("请指定支持的 APM 查询 view")
 	}
@@ -146,24 +147,8 @@ func (t *toolset) runAPM(ctx context.Context, user auth.User, raw json.RawMessag
 		return agent.ToolResult{}, err
 	}
 	if a.View == "trace-logs" {
-		var rawMeta, meta logSearchMeta
-		if raw := out["status"]; raw != nil {
-			if err := json.Unmarshal(raw, &rawMeta.Status); err != nil {
-				return agent.ToolResult{}, err
-			}
-		}
-		if raw := out["coverage"]; raw != nil {
-			if err := json.Unmarshal(raw, &rawMeta.Coverage); err != nil {
-				return agent.ToolResult{}, err
-			}
-		}
-		meta.include(rawMeta)
-		if meta.Coverage != nil {
-			out["status"], _ = json.Marshal(meta.Status)
-			out["coverage"], _ = json.Marshal(meta.Coverage)
-			if meta.partial() {
-				out["partial"] = json.RawMessage("true")
-			}
+		if err := telemetry.NormalizeTraceLogEvidence(out); err != nil {
+			return agent.ToolResult{}, err
 		}
 		var logs []struct {
 			Time    float64 `json:"time"`
