@@ -170,6 +170,10 @@ type esQueryFilter struct {
 	IncludePhrases []string `json:",omitempty"`
 	ExcludePhrases []string `json:",omitempty"`
 
+	// Template identity narrows, never replaces, the original overview scope.
+	templateService *string
+	templateLevel   string
+
 	// Implicit time bounds follow the first page for the lifetime of its PIT.
 	defaultStart bool
 	defaultEnd   bool
@@ -234,6 +238,26 @@ func buildESBoolQuery(cfg config.LogSourceConfig, f esQueryFilter) map[string]an
 	if len(f.Levels) > 0 {
 		variants := expandLevelVariants(f.Levels)
 		filters = append(filters, map[string]any{"terms": map[string]any{fields.Level: variants}})
+	}
+
+	if f.templateService != nil {
+		if service := *f.templateService; service == "" {
+			// The miner groups missing and empty service names together.
+			mustNot = append(mustNot, map[string]any{"bool": map[string]any{
+				"filter":   []any{map[string]any{"exists": map[string]any{"field": fields.Service}}},
+				"must_not": []any{map[string]any{"term": map[string]any{fields.Service: ""}}},
+			}})
+		} else if service != f.Service {
+			filters = append(filters, map[string]any{"term": map[string]any{fields.Service: service}})
+		}
+	}
+	if f.templateLevel != "" {
+		// Unknown or absent labels may acquire the requested level from the
+		// message. Exclude known mismatches before the peak and page limits,
+		// then check inferred levels with the miner's rules.
+		others := []string{logpattern.LevelFatal, logpattern.LevelError, logpattern.LevelWarn, logpattern.LevelInfo, logpattern.LevelDebug, logpattern.LevelTrace}
+		others = slices.DeleteFunc(others, func(level string) bool { return level == f.templateLevel })
+		mustNot = append(mustNot, map[string]any{"terms": map[string]any{fields.Level: expandLevelVariants(others)}})
 	}
 
 	if f.TraceID != "" {
@@ -332,7 +356,7 @@ func parseLogQLToESFilter(query string, f *esQueryFilter) error {
 	unsupported := badRequest("telemetry.unsupported_logql", "Elasticsearch 和 OpenSearch 无法完整转换该 LogQL，请使用简单的标签筛选及 |= 或 != 文本条件")
 	query = strings.TrimSpace(query)
 	if !strings.HasPrefix(query, "{") {
-		// Template samples also send a plain-text anchor as the query.
+		// The compatibility endpoint also accepts a plain-text search phrase.
 		if query == "" || strings.ContainsAny(query, "{}") || strings.HasPrefix(query, "|") || strings.HasPrefix(query, "!=") || strings.HasPrefix(query, "!~") {
 			return unsupported
 		}

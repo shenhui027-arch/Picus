@@ -23,6 +23,10 @@ type templateEntry struct {
 	query    string
 	text     string
 	service  string
+	level    string
+	anchor   string
+	source   string
+	snapshot string
 	fault    window
 	baseline []logpattern.Span
 	inserted time.Time
@@ -151,6 +155,14 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 		spans = entry.baseline
 	}
 	q := url.Values{"query": {entry.query}, "template": {entry.text}, "order": {a.Order}, "limit": {strconv.Itoa(limit)}}
+	// Loki omits source_kind. Pin it too in case the default source changes.
+	q.Set("source", cmp.Or(entry.source, "loki"))
+	if entry.source == "elasticsearch" || entry.source == "opensearch" {
+		q.Set("source_snapshot", entry.snapshot)
+		q.Set("template_service", entry.service)
+		q.Set("template_level", entry.level)
+		q.Set("anchor", entry.anchor)
+	}
 	var resp struct {
 		logSearchMeta
 		Items []struct {

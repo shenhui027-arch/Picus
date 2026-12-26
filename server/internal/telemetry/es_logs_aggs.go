@@ -24,6 +24,20 @@ type esSampleKey struct {
 	sample  logpattern.Sample
 }
 
+func esTemplateLevel(item logItem) string {
+	if level := logpattern.NormalizeLevel(item.Level); level != logpattern.LevelUnknown {
+		return level
+	}
+	return logpattern.InferLevel(item.Line)
+}
+
+// A sample can move from the fault to a baseline window, but never to another
+// source configuration or a broader set of filters.
+func (m *Module) esSampleSnapshot(store esStoreResolved, f esQueryFilter) string {
+	f.Start, f.End = time.Time{}, time.Time{}
+	return m.esQueryFingerprint(store, f.Indices, f, "")
+}
+
 // esLogOverview runs log pattern mining for GET /api/v1/telemetry/logs/overview against ES/OpenSearch.
 func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
@@ -61,24 +75,22 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 	linesRead := len(faultPage.Items)
 
 	body := logOverview{
-		Selector:   cmp.Or(strings.TrimSpace(q.Get("query")), f.Service),
-		Fault:      overviewSpan{fault.start.Unix(), fault.end.Unix()},
-		Baseline:   []overviewSpan{},
-		Templates:  []overviewTemplate{},
-		Unmerged:   []overviewUnmerged{},
-		SourceKind: store.kind,
-		Status:     cov.Status,
-		Coverage:   &cov,
+		Selector:       cmp.Or(strings.TrimSpace(q.Get("query")), f.Service),
+		Fault:          overviewSpan{fault.start.Unix(), fault.end.Unix()},
+		Baseline:       []overviewSpan{},
+		Templates:      []overviewTemplate{},
+		Unmerged:       []overviewUnmerged{},
+		SourceKind:     store.kind,
+		SourceSnapshot: m.esSampleSnapshot(store, f),
+		Status:         cov.Status,
+		Coverage:       &cov,
 	}
 
 	entries := make([]logpattern.Entry, 0, len(faultPage.Items))
 	refByKey := make(map[esSampleKey]*LogRecordRef, len(faultPage.Items))
 	appendItems := func(items []logItem, window int) {
 		for _, item := range items {
-			lvl := logpattern.NormalizeLevel(item.Level)
-			if lvl == logpattern.LevelUnknown {
-				lvl = logpattern.InferLevel(item.Line)
-			}
+			lvl := esTemplateLevel(item)
 			severe := lvl == "error" || lvl == "warn" || lvl == "fatal"
 			if window == logpattern.Fault {
 				if severe {
@@ -151,11 +163,11 @@ func (m *Module) esLogOverview(w http.ResponseWriter, r *http.Request, _ auth.Us
 		Failed:                 failed,
 		Gaps:                   []overviewGap{},
 	}
-	populateESOverviewTemplates(&body, entries, refByKey, baselineSeconds, fault.end.Sub(fault.start).Seconds(), faultComplete, baselineComplete)
+	populateESOverviewTemplates(&body, q.Get("query"), entries, refByKey, baselineSeconds, fault.end.Sub(fault.start).Seconds(), faultComplete, baselineComplete)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func populateESOverviewTemplates(body *logOverview, entries []logpattern.Entry, refByKey map[esSampleKey]*LogRecordRef, baselineSec, faultSec float64, faultComplete, baselineComplete bool) {
+func populateESOverviewTemplates(body *logOverview, query string, entries []logpattern.Entry, refByKey map[esSampleKey]*LogRecordRef, baselineSec, faultSec float64, faultComplete, baselineComplete bool) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].Window != entries[j].Window {
 			return entries[i].Window < entries[j].Window
@@ -190,7 +202,8 @@ func populateESOverviewTemplates(body *logOverview, entries []logpattern.Entry, 
 			Estimated: !faultComplete, BaselineEstimated: !baselineComplete,
 			RateRatio: math.Round(rt.RateRatio*10) / 10,
 			FirstNS:   strconv.FormatInt(tmpl.FirstNS, 10), LastNS: strconv.FormatInt(tmpl.LastNS, 10),
-			Query:   tmpl.Anchor(),
+			Query:   query,
+			Anchor:  tmpl.Anchor(),
 			Samples: samples,
 		})
 	}
@@ -220,6 +233,20 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 		m.failES(w, r, elasticsearchSource, err)
 		return
 	}
+	if snapshot := q.Get("source_snapshot"); snapshot != "" && snapshot != m.esSampleSnapshot(store, f) {
+		m.failES(w, r, store.source, badRequest("telemetry.invalid_log_sample", "日志数据源或筛选条件已改变，请重新查询日志概览"))
+		return
+	}
+	// An anchor comes from a log line. Treat it as a literal phrase even when
+	// it looks like a selector or a pipeline stage.
+	if anchor := q.Get("anchor"); anchor != "" {
+		f.IncludePhrases = append(f.IncludePhrases, anchor)
+	}
+	if q.Has("template_service") {
+		service := q.Get("template_service")
+		f.templateService = &service
+	}
+	f.templateLevel = q.Get("template_level")
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 
@@ -284,7 +311,9 @@ func (m *Module) esLogSamples(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Coverage:   &cov,
 	}
 	for _, item := range page.Items {
-		if templateText != "" && !logpattern.Matches(parsedTmpl, item.Line) {
+		if (f.templateService != nil && item.Service != *f.templateService) ||
+			(f.templateLevel != "" && esTemplateLevel(item) != f.templateLevel) ||
+			(templateText != "" && !logpattern.Matches(parsedTmpl, item.Line)) {
 			body.Dropped++
 			continue
 		}
