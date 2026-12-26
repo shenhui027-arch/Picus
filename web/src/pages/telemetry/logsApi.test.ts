@@ -2,7 +2,8 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('../../i18n', () => ({ default: { exists: () => false, t: (key: string) => key } }));
 
-const { logContextPath, logLabelPath, logRecordPath, structuredLogsPath } = await import('./logsApi');
+const { logAnalysisPath, logContextPath, logLabelPath, logRecordPath, structuredLogsPath } = await import('./logsApi');
+const { toLogBuckets } = await import('./logBuckets');
 const { logServiceSelector } = await import('./links');
 
 it('probes identity labels only within the streams of the one service', () => {
@@ -11,6 +12,32 @@ it('probes identity labels only within the streams of the one service', () => {
   expect(params.get('label')).toBe('service_namespace');
   expect(params.get('query')).toBe('{service_name="check\\"out"}');
   expect(new URL(logLabelPath('service_namespace', { start: 100, end: 400 }), 'http://x').searchParams.has('query')).toBe(false);
+});
+
+it('scopes each aggregation to the structured search, keeping pagination and sort on the detail request', () => {
+  const range = { start: 101, end: 120 };
+  for (const source of ['elasticsearch', 'opensearch'] as const) {
+    const filter = {
+      source, service: 'shop', environment: 'prod', level: 'error,fatal', host: 'node-1',
+      keyword: 'gateway & timeout', trace_id: '0123456789abcdef', indices: ['shop-*', 'payments-*'], order: 'asc' as const,
+    };
+    const details = new URL(structuredLogsPath(filter, range, { limit: 50, cursor: 'page-2' }), 'http://x').searchParams;
+    for (const key of ['limit', 'cursor', 'order']) details.delete(key);
+    for (const kind of ['volume', 'stats', 'facets'] as const) {
+      const url = new URL(logAnalysisPath(kind, filter, range), 'http://x');
+      expect(url.pathname).toBe(`/telemetry/logs/${kind}`);
+      expect(Object.fromEntries(url.searchParams)).toEqual(Object.fromEntries(details));
+    }
+    const buckets = toLogBuckets({
+      source_kind: source, step: 10, count: 9, total: 3,
+      items: [{ level: 'error', points: [[100000, 2]] }, { level: 'WARNING', points: [[110000, 3]] }, { level: 'unknown', points: [[120000, 4]] }],
+    }, range);
+    expect(buckets.map(b => [b.error, b.warn, b.other])).toEqual([[2, 0, 0], [0, 3, 0], [0, 0, 4]]);
+  }
+  const query = '{app="shop"}';
+  expect(new URL(logAnalysisPath('volume', query, range), 'http://x').searchParams.get('query')).toBe(query);
+  expect(toLogBuckets({ step: 10, count: 5, total: 1, items: [{ level: 'warn', points: [[111000, 2], [121000, 3]] }] }, range)
+    .map(b => b.warn)).toEqual([2, 3]);
 });
 
 it('builds structured ES/OpenSearch log, record, and context paths without raw DSL', () => {

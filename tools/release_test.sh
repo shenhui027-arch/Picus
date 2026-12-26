@@ -13,6 +13,7 @@ cat > "$work/bin/git" <<'SH'
 #!/bin/sh
 case $* in
   'rev-parse --show-toplevel') printf '%s\n' "$TEST_REPO" ;;
+  'tag --list v'*) printf '%s\n' "${TEST_TAG:-}" ;;
   'rev-parse HEAD') printf '%s\n' "$TEST_COMMIT" ;;
   'log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd '*)
     [ "${TZ:-}" = UTC ] || exit 20
@@ -99,6 +100,9 @@ grep -Fq '旧产物缺少平台发布记录' "$work/out" || fail 'legacy release
 mv "$work/record" "$record"
 [ ! -e "$TEST_CALLS" ] || fail 'reuse or refusal reached the build'
 
+if TEST_TAG="v$version" run_release --force-rebuild; then fail 'forced rebuild reused a published version'; fi
+grep -Fq "标签 v$version 已存在" "$work/out" || fail 'tag conflict was not reported'
+[ ! -e "$TEST_CALLS" ] || fail 'tag conflict reached the build'
 if run_release --force-rebuild; then fail 'the mock build must fail'; fi
 if TEST_ARCH=arm64 run_release; then fail 'the mock build must fail'; fi
 [ "$(grep -c '^archive$' "$TEST_CALLS")" -eq 2 ] || fail 'force and the other architecture should reach the build'

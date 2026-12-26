@@ -368,6 +368,7 @@
       "zoomRange": "Zoom to range",
       "topServices": "Top services volume",
       "topServicesEmpty": "No per-service log counts in this window",
+      "incomplete": "These counts are incomplete. Try again.",
       "topServicesHint": "Click a bar to filter by service",
       "stackAbsolute": "Count",
       "stackPercent": "Share %",
@@ -471,6 +472,8 @@
       "linesOption_other": "±{{count}} lines",
       "windowOption": "±{{seconds}} s",
       "anchor": "Anchor",
+      "sameTime": "Same indexed timestamp, order unknown",
+      "sameTimeTruncated": "Only some records with this timestamp are shown",
       "noContext": "No surrounding log lines in this time window",
       "unavailableTitle": "Original log record has been purged or is unavailable (search results will not be substituted for the original)",
       "unavailableDetail": "Direct lookup by index and document ID returned not found. The document may have expired or been deleted by retention policy."
@@ -713,6 +716,7 @@
     "opensearch_not_configured": "OpenSearch data source is not configured.",
     "log_source_not_configured": "No read-only log data source is configured.",
     "record_ref_required": "Both index and doc_id are required to fetch an original log record.",
+    "context_anchor_unavailable": "The original record is missing from this snapshot. Run the query again.",
     "invalid_doc_id": "Invalid document ID.",
     "invalid_environment": "Invalid environment name."
   },

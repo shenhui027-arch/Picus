@@ -143,6 +143,19 @@ func init() {
 	})
 }
 
+// ResolveRule applies and validates exactly the overrides supported by a catalog rule.
+// It does not publish or modify this pack.
+func (p *Pack) ResolveRule(rule Rule) (Resolved, error) {
+	if !validMode(rule.Mode) {
+		return Resolved{}, fieldErr("mode", "运行模式应为 active 或 shadow")
+	}
+	resolved, err := resolveRule(rule, p.Profiles)
+	if err == nil {
+		err = validateRule(resolved)
+	}
+	return resolved, err
+}
+
 // resolve loads the built-in entries and, when root is set, the site's, merges them by key, checks
 // them and resolves every rule against its profile. Nothing is activated.
 func resolve(root string) (*Pack, []Profile, []Rule, error) {
@@ -166,14 +179,7 @@ func resolve(root string) (*Pack, []Profile, []Rule, error) {
 	pack := &Pack{Profiles: byCategory}
 	alerts := make(map[string]string)
 	for _, r := range rules {
-		if !validMode(r.value.Mode) {
-			issues.Add(r.at(fieldErr("mode", "运行模式应为 active 或 shadow")))
-			continue
-		}
-		resolved, err := resolveRule(r.value, byCategory)
-		if err == nil {
-			err = validateRule(resolved)
-		}
+		resolved, err := pack.ResolveRule(r.value)
 		if err == nil {
 			name := AlertName(r.value.Name)
 			if other, taken := alerts[name]; taken {

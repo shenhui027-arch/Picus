@@ -207,7 +207,7 @@ func buildDraftSystemPrompt(preferredKind, lang, metricContext string, promAvail
 	b.WriteString("  custom 的 rule_draft 结构：{name (PascalCase [A-Za-z_][A-Za-z0-9_]*), expr (PromQL), for (如 \"5m\"), severity (critical|error|warning|info), labels (对象), summary, description}。\n")
 	b.WriteString("- 当用户需要动态基线、延迟突增、错误率异常、队列积压，尤其是【异常增长率 / 内存泄漏 / 连接泄漏 / 句柄持续攀升 / 单调上涨】时，选 kind=\"anomaly\"！\n")
 	b.WriteString("  anomaly 的 category 可选：latency、error_rate、saturation、backlog、growth（增长率/泄漏场景必须使用 category=\"growth\"，且强烈建议 mode=\"shadow\" 先行观察）。\n")
-	b.WriteString("  anomaly 的 rule_draft 结构：{name (snake_case [a-z][a-z0-9_]*), title, category, form (service|host|container|pod|process|component), family (仅 component 必填), signal (返回瞬时向量的 PromQL 字符串，禁止顶层比较运算符或 0/1 状态), by (对象标签数组如 [\"service\"] 或 [\"instance\"]), unit (seconds|ratio|bytes|number), mode (\"shadow\"|\"active\"), severity, for (1m 的整数倍如 \"5m\"), ratio (>1), absolute_min (>0 必填), baseline_window (如 \"1d\"), growth (仅 category=\"growth\" 时可填 {window, start_window, day_window, max_gap, min_rise_ratio})}。\n")
+	b.WriteString("  anomaly 的 rule_draft 结构：{name (snake_case [a-z][a-z0-9_]*), title, category, form (service|host|container|pod|process|component), family (仅 component 必填), signal (返回瞬时向量的 PromQL 字符串，禁止顶层比较运算符或 0/1 状态), by (对象标签数组如 [\"service\"] 或 [\"instance\"]), unit (seconds|ratio|bytes|number), mode (\"shadow\"|\"active\"), severity, for (1m 的整数倍如 \"5m\"), ratio (>1), absolute_min (>0 必填), growth (仅 category=\"growth\" 时可填 {window, start_window, day_window, max_gap, min_rise_ratio})}。\n")
 	if promAvailable && metricContext != "" {
 		b.WriteString("\n当前 Prometheus 实时发现的真实指标（请优先使用以下真实存在的指标名与标签，禁止编造不存在的指标）：\n")
 		b.WriteString(metricContext)

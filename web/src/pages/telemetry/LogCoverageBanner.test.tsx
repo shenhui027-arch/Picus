@@ -8,7 +8,7 @@ import telemetryZh from '../../locales/zh-CN/telemetry.json';
 import telemetryEn from '../../locales/en/telemetry.json';
 import { ApiError } from '../../lib/api';
 import { TooltipProvider } from '../../ui';
-import type { LogQueryResult } from './logsApi';
+import type { LogLine, LogQueryResult } from './logsApi';
 
 vi.mock('../../i18n', async () => ({ default: (await import('i18next')).createInstance() }));
 vi.mock('../../lib/session', () => ({
@@ -17,10 +17,10 @@ vi.mock('../../lib/session', () => ({
 }));
 
 const { classifyLogState, LogCoverageBanner, StructuredLogEmptyOrError } = await import('./LogCoverageBanner');
-const { RecordUnavailableState } = await import('./LogRecordDrawer');
+const { ContextLinesList, RecordUnavailableState } = await import('./LogRecordDrawer');
 const { LogSourceSelector } = await import('./StructuredLogBar');
 const { LogTable } = await import('./LogTable');
-const { resolveRetainedStructuredData } = await import('./LogsPage');
+const { LogsPage, resolveRetainedStructuredData } = await import('./LogsPage');
 
 async function makeI18n(lng: 'zh-CN' | 'en' = 'zh-CN') {
   const i18n = createInstance();
@@ -33,6 +33,88 @@ async function makeI18n(lng: 'zh-CN' | 'en' = 'zh-CN') {
   });
   return i18n;
 }
+
+async function renderLogs(client: QueryClient, search = '') {
+  const i18n = await makeI18n();
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={[`/explore?tab=logs&from=100&to=400${search}`]}>
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider><LogsPage /></TooltipProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+it('offers one configuration action for missing Loki, keeping a local aggregation failure away from successful rows', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['telemetry', 'config'], { log_sources: [], explore: {} });
+  const missing = await renderLogs(client);
+  expect(missing.match(/href="\/settings\/datasources"/g)).toHaveLength(1);
+  expect(missing).toContain(telemetryZh.errors.loki_not_configured);
+  expect(missing).not.toContain(telemetryZh.common.retry);
+  expect(missing).not.toContain(`aria-label="${telemetryZh.logs.facets.label}"`);
+  expect(missing).not.toContain(`aria-label="${telemetryZh.logs.volume.label}"`);
+
+  const source = 'opensearch';
+  client.setQueryData(['telemetry', 'config'], {
+    log_sources: [{ kind: source, name: 'OpenSearch', fields: { service: 'svc', level: 'severity' } }], explore: {},
+  });
+  const query = { source, service: '', environment: 'prod', level: '', trace_id: '', host: '', indices: [], keyword: '', order: 'desc' };
+  client.setQueryData(['telemetry', 'logs', 'structured', source, query, 100, 400, 0, 200, ''], {
+    items: [{ time: 130000, line: 'visible in prod', service: 'shop', level: 'error', labels: {} }],
+    total: 1, hits_total: 1, limit: 200,
+  });
+  const facets = ['telemetry', 'logs', 'facets', query, 100, 400, 0];
+  const service = { label: 'svc', values: [{ value: 'shop', count: 1 }] };
+  const level = { label: 'severity', values: [{ value: 'error', count: 1 }] };
+  client.setQueryData(facets, { items: [service, level] });
+  client.setQueryData(['telemetry', 'logs', 'volume', query, 100, 400], {
+    source_kind: source, step: 5, count: 0, items: [], coverage: { complete: false },
+  });
+  const url = '&source=opensearch&environment=prod';
+  const partial = await renderLogs(client, url);
+  expect(partial).toContain('visible in prod');
+  expect(partial).toContain(telemetryZh.logs.volume.incomplete);
+  expect(partial).toContain(`aria-label="${telemetryZh.logs.volume.topServices}"`);
+  expect(partial).toContain(`aria-label="${telemetryZh.logs.facets.label}"`);
+  client.setQueryData(facets, { items: [{ ...service, values: [] }, level] });
+  const withoutService = await renderLogs(client, url);
+  expect(withoutService).not.toContain(telemetryZh.logs.volume.topServices);
+  expect(withoutService).toContain(`aria-label="${telemetryZh.logs.facets.label}"`);
+  expect(withoutService).toContain('visible in prod');
+});
+
+it('groups same-time peers with their anchor, shows truncation and accepts older responses', async () => {
+  const i18n = await makeI18n('en');
+  const line = (message: string, index: string): LogLine => ({
+    time: 120000, line: message, level: 'info', service: 'api', labels: {},
+    record_ref: { source: 'elasticsearch', index, doc_id: 'same-id' },
+  });
+  const render = (showPeers: boolean) => renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <ContextLinesList
+        anchor={line('current-document', 'logs-2')}
+        context={{
+          before: [line('prior-document', 'logs-1')], after: [line('later-document', 'logs-4')],
+          ...(showPeers && { same_time: [line('peer-document', 'logs-3')], same_time_truncated: true }),
+        }}
+        timeZone="UTC"
+        onSelectRecord={() => {}}
+      />
+    </I18nextProvider>,
+  );
+  const html = render(true);
+  const group = html.slice(html.indexOf('<section'), html.indexOf('</section>'));
+  expect(group).toContain(telemetryEn.logs.record.sameTime);
+  expect(group).toContain(telemetryEn.logs.record.sameTimeTruncated);
+  expect(group).toContain('current-document');
+  expect(group).toContain('peer-document');
+  expect(group).not.toMatch(/prior-document|later-document/);
+  expect(html.match(/peer-document/g)).toHaveLength(1);
+  expect(render(false)).not.toContain(telemetryEn.logs.record.sameTime);
+});
 
 describe('classifyLogState', () => {
   it('marks verified_empty ONLY when coverage.complete is true and total is 0', () => {

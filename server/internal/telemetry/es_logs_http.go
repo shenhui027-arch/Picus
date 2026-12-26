@@ -264,17 +264,19 @@ func (m *Module) logContext(w http.ResponseWriter, r *http.Request, _ auth.User)
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
-		"available":      true,
-		"source":         cmp.Or(store.component.Label, store.source.name),
-		"source_kind":    store.kind,
-		"engine":         store.cfg.Engine,
-		"record_ref":     rec.RecordRef,
-		"anchor":         ctxRes.Anchor,
-		"before":         ctxRes.Before,
-		"after":          ctxRes.After,
-		"window_seconds": ctxRes.WindowSeconds,
-		"status":         ctxRes.Coverage.Status,
-		"coverage":       ctxRes.Coverage,
+		"available":           true,
+		"source":              cmp.Or(store.component.Label, store.source.name),
+		"source_kind":         store.kind,
+		"engine":              store.cfg.Engine,
+		"record_ref":          rec.RecordRef,
+		"anchor":              ctxRes.Anchor,
+		"before":              ctxRes.Before,
+		"same_time":           ctxRes.SameTime,
+		"same_time_truncated": ctxRes.SameTimeTruncated,
+		"after":               ctxRes.After,
+		"window_seconds":      ctxRes.WindowSeconds,
+		"status":              ctxRes.Coverage.Status,
+		"coverage":            ctxRes.Coverage,
 	})
 }
 

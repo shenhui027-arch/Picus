@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -208,6 +209,94 @@ func TestGalleryInconclusiveReportTitle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGalleryVisibilityBeforePagination(t *testing.T) {
+	ctx := t.Context()
+	pool := testDatabase.Pool(t)
+	s := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 180, 1)
+	viewer := auth.User{Role: "viewer"}
+	admin := auth.User{Role: "admin"}
+	list := func(user auth.User, filter string) galleryResult {
+		t.Helper()
+		var result galleryResult
+		for attempt := 1; attempt <= 2; attempt++ {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(ctx, "GET", "/api/v1/pages?"+filter, nil)
+			start := time.Now()
+			s.gallery(w, req, user)
+			t.Logf("%s %q request %d: %s", user.Role, filter, attempt, time.Since(start))
+			var got galleryResult
+			if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil || got.Items == nil {
+				t.Fatalf("gallery %d: %s (%v)", w.Code, w.Body, err)
+			}
+			if attempt == 2 && (got.Total != result.Total || len(got.Items) != len(result.Items)) {
+				t.Fatalf("repeated query changed totals: %+v, %+v", result, got)
+			}
+			result = got
+		}
+		return result
+	}
+	if empty := list(viewer, ""); empty.Total != 0 || len(empty.Items) != 0 || len(empty.Counts) != 6 {
+		t.Fatalf("empty gallery: %+v", empty)
+	}
+
+	// Equal timestamps exercise the ID tie-breaker. The two newest conversations
+	// have a private header, and only one of them has a public fallback block.
+	_, err := pool.Exec(ctx, `WITH author AS (
+			INSERT INTO users(username, password_hash, role) VALUES ('author', 'unused', 'viewer') RETURNING id
+		), conversation AS (
+			INSERT INTO assistant_conversations(user_id) SELECT id FROM author RETURNING id, user_id
+		), incident AS (
+			INSERT INTO incidents(group_key, title, severity, status, started_at, last_seen_at)
+			VALUES ('gallery', 'incident', 'P2', 'firing', now(), now()) RETURNING id
+		), report AS (
+			INSERT INTO investigation_reports(incident_id, trigger, status)
+			SELECT id, 'auto', 'inconclusive' FROM incident RETURNING id
+		), other_tab AS (
+			INSERT INTO pages(kind, source_type, source_id, visibility, language, access)
+			SELECT 'investigation', 'report', id, 'platform', 'en', '{"blocks":{"open":[]}}' FROM report
+		)
+		INSERT INTO pages(kind, source_type, source_id, owner_id, visibility, language, title, cover, access)
+		SELECT 'conversation', 'conversation', c.id, c.user_id, 'platform', 'en',
+			CASE WHEN n > $1 THEN 'restricted' ELSE 'ordinary ' || n END,
+			'[{"key":"secret","title":"restricted"},{"key":"open","title":"fallback"}]',
+			jsonb_build_object('header', CASE WHEN n > $1 THEN '["S"]'::jsonb END,
+				'blocks', CASE WHEN n = $1 + 2 THEN '{"secret":["S"]}'::jsonb
+					WHEN n = $1 + 1 THEN '{"open":null,"secret":["S"]}'::jsonb ELSE '{"open":[]}'::jsonb END,
+				'sources', jsonb_build_array(jsonb_build_object('ref','S','min_role','admin','source_type','incident','source_id',i.id)))
+		FROM conversation c CROSS JOIN incident i CROSS JOIN generate_series(1, $1::int + 2) g(n) ORDER BY n`, pageSize+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := list(viewer, "tab=conversation")
+	if first.Total != pageSize+2 || first.Counts["all"] != pageSize+3 || first.Counts["investigation"] != 1 ||
+		len(first.Items) != pageSize || first.Items[1].Title != "ordinary "+strconv.Itoa(pageSize+1) {
+		t.Fatalf("visible counts and first page: %+v", first)
+	}
+	partial := first.Items[0]
+	if !partial.Partial || partial.Title != "" || len(partial.Cover) != 1 || partial.Cover[0].Key != "open" {
+		t.Fatalf("restricted header or cover leaked: %+v", partial)
+	}
+	second := list(viewer, "tab=conversation&page=2")
+	if second.Total != first.Total || len(second.Items) != 2 || second.Items[0].Title != "ordinary 2" || second.Items[1].Title != "ordinary 1" {
+		t.Fatalf("second page: %+v", second)
+	}
+	if end := list(viewer, "tab=conversation&page=3"); end.Total != first.Total || end.Counts["all"] != first.Counts["all"] || len(end.Items) != 0 {
+		t.Fatalf("counts lost on empty page: %+v", end)
+	}
+	if hidden := list(viewer, "q=restricted"); hidden.Total != 0 || len(hidden.Items) != 0 {
+		t.Fatalf("restricted header matched text search: %+v", hidden)
+	}
+	if mine := list(viewer, "mine=true"); mine.Total != 0 || mine.Counts["conversation"] != 0 {
+		t.Fatalf("other users' public pages counted as mine: %+v", mine)
+	}
+	if byID := list(viewer, "q=%23"+strconv.FormatInt(partial.ID, 10)); byID.Total != 1 || len(byID.Items) != 1 || byID.Items[0].Title != "" {
+		t.Fatalf("ID lookup should retain the mask: %+v", byID)
+	}
+	if full := list(admin, "q=restricted"); full.Total != 2 || len(full.Items) != 2 || full.Items[1].Partial || full.Items[1].Title != "restricted" {
+		t.Fatalf("admin search: %+v", full)
 	}
 }
 

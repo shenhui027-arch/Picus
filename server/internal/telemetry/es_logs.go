@@ -488,6 +488,13 @@ func buildCoverage(resp esSearchResponse, pitShards *esShardsMeta) LogCoverage {
 	return cov
 }
 
+func esLogSort(timestamp, order string) []any {
+	return []any{
+		map[string]any{timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
+		map[string]any{"_shard_doc": order},
+	}
+}
+
 // searchESPage runs a bounded PIT + search_after query against ES 7.17/8.19 or OpenSearch 2.19.
 // When keepPITForCursor is false, the PIT is always closed before returning.
 func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQueryFilter, limit int, order, cursorToken string, keepPITForCursor bool) (esLogPage, error) {
@@ -537,15 +544,7 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 		"query":            buildESBoolQuery(store.cfg, f),
 		"track_total_hits": true,
 		"fields":           []string{fields.Timestamp},
-		"sort": []any{
-			map[string]any{
-				fields.Timestamp: map[string]any{
-					"order":        order,
-					"numeric_type": "date_nanos",
-				},
-			},
-			map[string]any{"_shard_doc": order},
-		},
+		"sort":             esLogSort(fields.Timestamp, order),
 	}
 	if len(searchAfter) > 0 {
 		body["search_after"] = searchAfter
@@ -607,11 +606,18 @@ func (m *Module) searchESPage(ctx context.Context, store esStoreResolved, f esQu
 
 func extractESLogItem(store esStoreResolved, h esSearchHit, effectiveEnv string) (logItem, bool) {
 	fields := store.cfg.EffectiveFields()
-	docEnv := cmp.Or(
-		fieldString(h.Source, fields.Environment),
-		fieldString(h.Source, "deployment.environment"),
-	)
-	if store.cfg.Environment != "" && docEnv != "" && docEnv != store.cfg.Environment {
+	docEnv := fieldString(h.Source, fields.Environment)
+	if store.cfg.Fields.Environment == "" {
+		// Direct GET does not pass through the search filter. Enforce the same binding here.
+		if bound := store.cfg.Environment; bound != "" {
+			for _, field := range []string{fields.Environment, "deployment.environment"} {
+				if v, ok := lookupField(h.Source, field); ok && v != nil && fieldString(h.Source, field) != bound {
+					return logItem{}, false
+				}
+			}
+		}
+		docEnv = cmp.Or(docEnv, fieldString(h.Source, "deployment.environment"))
+	} else if effectiveEnv != "" && docEnv != effectiveEnv {
 		return logItem{}, false
 	}
 	env := cmp.Or(docEnv, effectiveEnv)

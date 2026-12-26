@@ -283,6 +283,10 @@ func (m *Module) esRunAgg(ctx context.Context, store esStoreResolved, f esQueryF
 	return resp, nil
 }
 
+func esLevelCounts(field string) map[string]any {
+	return map[string]any{"terms": map[string]any{"field": field, "size": 20, "missing": "unknown"}}
+}
+
 func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
 	f, err := m.parseESFilterFromRequest(r)
@@ -302,17 +306,17 @@ func (m *Module) esLogStats(w http.ResponseWriter, r *http.Request, _ auth.User)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	resp, err := m.esRunAgg(ctx, store, f, map[string]any{
-		"by_level": map[string]any{"terms": map[string]any{"field": fields.Level, "size": 20}},
+		"by_level": esLevelCounts(fields.Level),
 		"by_service": map[string]any{
 			"terms": map[string]any{"field": fields.Service, "size": maxStatsServices + 1},
 			"aggs": map[string]any{
-				"levels": map[string]any{"terms": map[string]any{"field": fields.Level, "size": 20}},
+				"levels": esLevelCounts(fields.Level),
 			},
 		},
 		"timeline": map[string]any{
 			"date_histogram": map[string]any{"field": fields.Timestamp, "fixed_interval": strconv.Itoa(step) + "s"},
 			"aggs": map[string]any{
-				"levels": map[string]any{"terms": map[string]any{"field": fields.Level, "size": 20}},
+				"levels": esLevelCounts(fields.Level),
 			},
 		},
 	})
@@ -411,7 +415,7 @@ func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User
 		"timeline": map[string]any{
 			"date_histogram": map[string]any{"field": fields.Timestamp, "fixed_interval": strconv.Itoa(step) + "s"},
 			"aggs": map[string]any{
-				"levels": map[string]any{"terms": map[string]any{"field": fields.Level, "size": 20}},
+				"levels": esLevelCounts(fields.Level),
 			},
 		},
 	})
@@ -435,12 +439,10 @@ func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User
 	_ = json.Unmarshal(resp.Aggregations, &aggs)
 
 	byLevel := map[string][]point{}
-	var total float64
 	for _, tb := range aggs.Timeline.Buckets {
 		for _, lb := range tb.Levels.Buckets {
 			lvl := statsLevelName(lb.Key)
 			byLevel[lvl] = append(byLevel[lvl], point{ms: tb.Key, value: float64(lb.DocCount)})
-			total += float64(lb.DocCount)
 		}
 	}
 	items := make([]volumeItem, 0, len(byLevel))
@@ -451,7 +453,7 @@ func (m *Module) esLogVolume(w http.ResponseWriter, r *http.Request, _ auth.User
 	cov := buildCoverage(resp, nil)
 	body := list(items)
 	body["step"] = step
-	body["count"] = total
+	body["count"] = resp.Hits.Total.Value
 	body["source_kind"] = store.kind
 	body["status"] = cov.Status
 	body["coverage"] = cov

@@ -3,6 +3,7 @@ package telemetry
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -104,11 +105,23 @@ func (m *Module) fetchESRecord(ctx context.Context, store esStoreResolved, index
 }
 
 type esContextResult struct {
-	Anchor        *logItem    `json:"anchor,omitempty"`
-	Before        []logItem   `json:"before"`
-	After         []logItem   `json:"after"`
-	WindowSeconds int         `json:"window_seconds"`
-	Coverage      LogCoverage `json:"coverage"`
+	Anchor            *logItem    `json:"anchor,omitempty"`
+	Before            []logItem   `json:"before"`
+	SameTime          []logItem   `json:"same_time"`
+	SameTimeTruncated bool        `json:"same_time_truncated,omitempty"`
+	After             []logItem   `json:"after"`
+	WindowSeconds     int         `json:"window_seconds"`
+	Coverage          LogCoverage `json:"coverage"`
+}
+
+// Use the indexed timestamp, since _source may preserve precision the index discarded.
+func esContextTime(hit esSearchHit) (int64, error) {
+	if len(hit.Sort) == 2 && string(hit.Sort[1]) != "null" {
+		if _, ns, ok := parseRawTimestamp(hit.Sort[0]); ok {
+			return ns, nil
+		}
+	}
+	return 0, &badResponseError{errors.New("invalid log context sort values")}
 }
 
 // fetchESContext fetches bounded surrounding log lines (same service/host/environment) around an
@@ -120,6 +133,17 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 	windowSec = min(windowSec, esMaxCtxWindow)
 	beforeN = max(0, min(beforeN, esMaxCtxLines))
 	afterN = max(0, min(afterN, esMaxCtxLines))
+
+	result := esContextResult{
+		Anchor: &anchor, Before: []logItem{}, After: []logItem{}, SameTime: []logItem{},
+		WindowSeconds: windowSec, Coverage: LogCoverage{Status: "complete", Complete: true},
+	}
+	if beforeN == 0 && afterN == 0 {
+		return result, nil
+	}
+	if anchor.RecordRef == nil {
+		return esContextResult{}, badRequest("telemetry.record_ref_required", "读取日志上下文需要提供 index 和 doc_id")
+	}
 
 	indices, err := resolveAllowedIndices(nil, store.cfg.Indices)
 	if err != nil {
@@ -137,72 +161,96 @@ func (m *Module) fetchESContext(ctx context.Context, store esStoreResolved, anch
 
 	fields := store.cfg.EffectiveFields()
 	effectiveEnv := cmp.Or(anchor.Environment, store.cfg.Environment)
-	runSide := func(start, end time.Time, order string, want int) ([]logItem, LogCoverage, error) {
-		if want == 0 {
-			return []logItem{}, LogCoverage{Status: "complete", Complete: true}, nil
-		}
-		f := esQueryFilter{
-			Start:       start,
-			End:         end,
-			Service:     anchor.Service,
-			Host:        anchor.Host,
-			Environment: effectiveEnv,
-		}
+	query := buildESBoolQuery(store.cfg, esQueryFilter{
+		Start: anchorTime.Add(-win), End: anchorTime.Add(win),
+		Service: anchor.Service, Host: anchor.Host, Environment: effectiveEnv,
+	})
+	search := func(filter map[string]any, order string, size int, after []json.RawMessage) ([]esSearchHit, error) {
 		body := map[string]any{
-			"size":             want + 5,
+			"size":             size,
 			"pit":              map[string]any{"id": activePIT, "keep_alive": esPITKeepAlive},
-			"query":            buildESBoolQuery(store.cfg, f),
+			"query":            filter,
 			"track_total_hits": false,
 			"fields":           []string{fields.Timestamp},
-			"sort": []any{
-				map[string]any{fields.Timestamp: map[string]any{"order": order, "numeric_type": "date_nanos"}},
-				map[string]any{"_shard_doc": order},
-			},
+			"sort":             esLogSort(fields.Timestamp, order),
+		}
+		if len(after) > 0 {
+			body["search_after"] = after
 		}
 		var resp esSearchResponse
 		if _, _, err := m.esRequestJSON(ctx, store.component, http.MethodPost, "/_search", body, &resp); err != nil {
-			return nil, LogCoverage{}, err
+			return nil, err
 		}
 		if resp.PitID != "" {
 			activePIT = resp.PitID
 		}
-		out := make([]logItem, 0, want)
-		for _, h := range resp.Hits.Hits {
-			if anchor.RecordRef != nil && h.Index == anchor.RecordRef.Index && h.ID == anchor.RecordRef.DocID {
-				continue
+		result.Coverage = mergeLogCoverage(result.Coverage, buildCoverage(resp, pitShards))
+		return resp.Hits.Hits, nil
+	}
+
+	// _shard_doc only identifies a record inside this PIT. Resolve the exact anchor here
+	// instead of reusing a cursor from the initial search or comparing document IDs.
+	ref := anchor.RecordRef
+	hits, err := search(map[string]any{"bool": map[string]any{"filter": []any{
+		query,
+		map[string]any{"term": map[string]any{"_index": ref.Index}},
+		map[string]any{"term": map[string]any{"_id": ref.DocID}},
+	}}}, "asc", 1, nil)
+	if err != nil {
+		return esContextResult{}, err
+	}
+	if len(hits) == 0 && !result.Coverage.Complete {
+		return result, nil
+	}
+	if len(hits) != 1 || hits[0].Index != ref.Index || hits[0].ID != ref.DocID {
+		return esContextResult{}, &userError{status: http.StatusConflict, code: "telemetry.context_anchor_unavailable", message: "当前日志快照中无法定位原始记录，请重新查询"}
+	}
+	position := hits[0].Sort
+	indexedNS, err := esContextTime(hits[0])
+	if err != nil {
+		return esContextResult{}, err
+	}
+
+	// search_after in inverse orders selects disjoint neighbors. A shard position
+	// breaks ties for paging only, never as evidence that one event happened first.
+	runSide := func(order string, want int, out *[]logItem) error {
+		if want == 0 {
+			return nil
+		}
+		hits, err := search(query, order, want+1, position)
+		if err != nil {
+			return err
+		}
+		for i, h := range hits {
+			ns, err := esContextTime(h)
+			if err != nil {
+				return err
+			}
+			if i == want {
+				result.SameTimeTruncated = result.SameTimeTruncated || ns == indexedNS
+				break
 			}
 			item, ok := extractESLogItem(store, h, effectiveEnv)
 			if !ok {
 				continue
 			}
-			out = append(out, item)
-			if len(out) >= want {
-				break
+			if ns == indexedNS {
+				result.SameTime = append(result.SameTime, item)
+			} else {
+				*out = append(*out, item)
 			}
 		}
-		return out, buildCoverage(resp, pitShards), nil
+		return nil
 	}
-
-	beforeItems, covBefore, err := runSide(anchorTime.Add(-win), anchorTime, "desc", beforeN)
-	if err != nil {
+	if err := runSide("desc", beforeN, &result.Before); err != nil {
 		return esContextResult{}, err
 	}
-	slices.Reverse(beforeItems)
-
-	afterItems, covAfter, err := runSide(anchorTime, anchorTime.Add(win), "asc", afterN)
-	if err != nil {
+	slices.Reverse(result.Before)
+	slices.Reverse(result.SameTime)
+	if err := runSide("asc", afterN, &result.After); err != nil {
 		return esContextResult{}, err
 	}
-
-	mergedCov := mergeLogCoverage(covBefore, covAfter)
-	anchorCopy := anchor
-	return esContextResult{
-		Anchor:        &anchorCopy,
-		Before:        beforeItems,
-		After:         afterItems,
-		WindowSeconds: windowSec,
-		Coverage:      mergedCov,
-	}, nil
+	return result, nil
 }
 
 func mergeLogCoverage(a, b LogCoverage) LogCoverage {

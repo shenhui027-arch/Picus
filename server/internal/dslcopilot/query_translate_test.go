@@ -117,6 +117,26 @@ func TestTranslateQuery_PromQL_DeterministicFallbackAndRisks(t *testing.T) {
 	}
 }
 
+func TestSharedBraceScan(t *testing.T) {
+	query := `("前缀 {ignore}") { a = "escaped \" }" && { nested } } || {} || { b = '{' }`
+	var blocks []string
+	err := scanBraceBlocks(query, func(start, end int) {
+		blocks = append(blocks, query[start:end+1])
+	})
+	if err != nil || len(blocks) != 3 || blocks[0] != `{ a = "escaped \" }" && { nested } }` || blocks[1] != "{}" || blocks[2] != `{ b = '{' }` {
+		t.Fatalf("incorrect selector boundaries: %q, %v", blocks, err)
+	}
+	if q := analyzeLogQL(`{service="web"} |= "ignore } {"`, "en"); !q.valid || q.clauses[0].Expr != `{service="web"}` {
+		t.Fatalf("LogQL: %+v", q)
+	}
+	if q := analyzeLogQL(`{service="web"} | (]`, "en"); q.valid {
+		t.Fatal("unbalanced suffix after first selector accepted")
+	}
+	if q := analyzeTraceQL(`{ .x = "}" } || {}`, "en"); !q.valid || len(q.clauses) != 2 {
+		t.Fatalf("TraceQL: %+v", q)
+	}
+}
+
 func TestTranslateQuery_LogQL_ValidationAndRisks(t *testing.T) {
 	svc := New(Deps{}, nil)
 

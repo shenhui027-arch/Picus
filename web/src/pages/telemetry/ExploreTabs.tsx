@@ -4,10 +4,43 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useAssetReturn } from '../devices/AssetReturn';
 import { useExploreOrigin } from './exploreNavigation';
 import { PageHeader, Tabs, TabsList, TabsTrigger } from '../../ui';
-import { fixedRange, useTelemetryConfig } from './common';
+import { fixedRange, useTelemetryConfig, type LogSourceKind } from './common';
 import { facetValue } from './logqlFacets';
 
 export type ExploreTab = 'metrics' | 'logs' | 'traces';
+
+/** Carry exact, shared filters only. Index allowlists, record IDs and query languages belong to a source. */
+export function logSourceParams(params: URLSearchParams, current: LogSourceKind, nextKind: LogSourceKind, serviceLabel: string, boundEnv?: string) {
+  const next = new URLSearchParams(params);
+  next.set('source', nextKind);
+  for (const key of ['record_source', 'record_index', 'record_doc_id', 'record_env', 'record_ts', 'index', 'indices']) next.delete(key);
+  if (current === 'loki' && params.has('q')) {
+    const query = params.get('q') ?? '';
+    const exact = (label: string) => facetValue(query, label, label);
+    const filters = {
+      service: exact(serviceLabel),
+      namespace: exact('service_namespace'),
+      environment: exact('deployment_environment_name') ?? exact('deployment_environment'),
+      host: exact('host_name'),
+      trace_id: exact('trace_id'),
+      level: exact('detected_level'),
+    };
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+  }
+  if (boundEnv) next.set('environment', boundEnv);
+  if (current === 'loki' || nextKind === 'loki') {
+    next.delete('q');
+    next.delete('keyword');
+  }
+  if (nextKind === 'loki') {
+    next.delete('level');
+    next.delete('order');
+  }
+  return next;
+}
 
 export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab, nextTab: ExploreTab, serviceLabel = 'service_name'): URLSearchParams {
   const next = new URLSearchParams({ tab: nextTab });
@@ -24,7 +57,7 @@ export function exploreTabParams(params: URLSearchParams, activeTab: ExploreTab,
 
   // The applied LogQL supplies the current facets when one is present.
   const rawQ = params.get('q');
-  const explicit = activeTab === 'logs' && rawQ !== null;
+  const explicit = activeTab === 'logs' && rawQ !== null && !['elasticsearch', 'opensearch'].includes(params.get('source') ?? '');
   const facet = (label: string) => facetValue(rawQ ?? '', label, label);
   const host = explicit ? facet('host_name') : params.get('host');
   const service = explicit ? facet(serviceLabel) : params.get('service');

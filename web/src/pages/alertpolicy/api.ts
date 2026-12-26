@@ -262,6 +262,7 @@ export interface SyntheticAlert {
   instance?: string;
   labels?: Record<string, string>;
   fired_at?: string;
+  ends_at?: string;
 }
 
 export interface SimulatePolicyRequest {
@@ -272,6 +273,9 @@ export interface SimulatePolicyRequest {
 }
 
 export interface PolicySimSample {
+  fired_at?: string;
+  ends_at?: string;
+  unknown?: boolean;
   alertname: string;
   severity: string;
   service: string;
@@ -295,6 +299,7 @@ export interface SimulatePolicyResponse {
   newly_silenced_count: number;
   newly_inhibited_count: number;
   p1_affected_count: number;
+  unknown_count?: number;
   risk_level: 'low' | 'medium' | 'high';
   risk_warnings: string[];
   samples: PolicySimSample[];

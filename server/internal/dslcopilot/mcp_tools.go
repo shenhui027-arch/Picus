@@ -59,7 +59,8 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 							"service": {"type": "string"},
 							"instance": {"type": "string"},
 							"labels": {"type": "object"},
-							"fired_at": {"type": "string"}
+							"fired_at": {"type": "string", "format": "date-time"},
+							"ends_at": {"type": "string", "format": "date-time", "description": "恢复时刻，晚于 fired_at。省略时只确认触发时刻有效。"}
 						}
 					}
 				}
@@ -79,8 +80,8 @@ func (s *Service) simulateAlertPolicyTool() agent.Tool {
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
-			summary := fmt.Sprintf("回放 %d 条告警，风险等级 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d）",
-				res.TotalReplayed, res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount)
+			summary := fmt.Sprintf("回放 %d 条告警，风险等级 %s（路由变更 %d，新增静默 %d，新增抑制 %d，P1 受影响 %d，影响未知 %d）",
+				res.TotalReplayed, res.RiskLevel, res.ReroutedCount, res.NewlySilencedCount, res.NewlyInhibitedCount, res.P1AffectedCount, res.UnknownCount)
 			return agent.ToolResult{Content: string(raw), Summary: summary}, nil
 		},
 	}

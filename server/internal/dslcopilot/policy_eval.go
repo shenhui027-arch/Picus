@@ -176,12 +176,19 @@ func compileCandidateInhibit(raw json.RawMessage, base []alertpolicy.InhibitRule
 	return merged, rule.Name, targetMatchers, nil
 }
 
-func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, []string) {
+type replaySilence struct {
+	matchers   amlabels.Matchers
+	start, end time.Time
+}
+
+func compileCandidateSilence(raw json.RawMessage) (*replaySilence, []string, []string) {
 	var cand SilenceCandidate
 	if err := json.Unmarshal(raw, &cand); err != nil {
 		return nil, []string{fmt.Sprintf("silence JSON 解析失败：%v", err)}, nil
 	}
 	var issues, warnings []string
+	silence := &replaySilence{}
+	var duration time.Duration
 	if len(cand.Matchers) == 0 || len(cand.Matchers) > maxSilenceMatchers {
 		issues = append(issues, fmt.Sprintf("matchers 数量必须在 1 到 %d 之间", maxSilenceMatchers))
 	}
@@ -190,20 +197,37 @@ func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, 
 			issues = append(issues, fmt.Sprintf("duration %q 不是合法的正时长", cand.Duration))
 		} else if time.Duration(d) > 90*24*time.Hour {
 			issues = append(issues, "静默时长不能超过 90d")
+		} else {
+			duration = time.Duration(d)
 		}
 	}
 	if cand.StartsAt != "" {
-		if _, err := time.Parse(time.RFC3339, cand.StartsAt); err != nil {
+		if start, err := time.Parse(time.RFC3339, cand.StartsAt); err != nil {
 			issues = append(issues, "starts_at 必须为 RFC3339 格式")
+		} else {
+			silence.start = start
 		}
 	}
 	if cand.EndsAt != "" {
-		if _, err := time.Parse(time.RFC3339, cand.EndsAt); err != nil {
+		if end, err := time.Parse(time.RFC3339, cand.EndsAt); err != nil {
 			issues = append(issues, "ends_at 必须为 RFC3339 格式")
+		} else {
+			silence.end = end
 		}
 	}
+	// Without an absolute anchor, replay the hypothetical silence at each firing.
+	if duration > 0 {
+		switch {
+		case !silence.start.IsZero() && silence.end.IsZero():
+			silence.end = silence.start.Add(duration)
+		case silence.start.IsZero() && !silence.end.IsZero():
+			silence.start = silence.end.Add(-duration)
+		}
+	}
+	if !silence.start.IsZero() && !silence.end.IsZero() && !silence.end.After(silence.start) {
+		issues = append(issues, "ends_at 必须晚于 starts_at")
+	}
 
-	var compiled amlabels.Matchers
 	seenLabels := make(map[string]struct{}, len(cand.Matchers))
 	hasPositive := false
 	for i, spec := range cand.Matchers {
@@ -223,12 +247,12 @@ func compileCandidateSilence(raw json.RawMessage) (amlabels.Matchers, []string, 
 		if positive {
 			hasPositive = true
 		}
-		compiled = append(compiled, m)
+		silence.matchers = append(silence.matchers, m)
 	}
 	if len(cand.Matchers) > 0 && !hasPositive {
 		issues = append(issues, "至少需要一个正向匹配条件（=），避免匹配所有告警")
 	}
-	return compiled, issues, warnings
+	return silence, issues, warnings
 }
 
 func compileSilenceMatcher(idx int, spec SilenceMatcherSpec) (*amlabels.Matcher, bool, string, string) {
@@ -304,12 +328,61 @@ func compileCandidateInterval(raw json.RawMessage, base *alertpolicy.Intervals) 
 	return &alertpolicy.Intervals{Entries: merged}, entry.Name, nil
 }
 
+// Only replay targets have a latest-N sample limit. Stream possible sources
+// oldest first, separately per rule, so unrelated or later rows never evict
+// earlier evidence. Above the bound only positive matches are conclusive.
+const maxSourcesPerRule = 2000
+
+type indexedInhibit struct {
+	rule           alertpolicy.InhibitRule
+	source, target amlabels.Matchers
+	alerts         []replayedAlert
+	incompleteFrom time.Time
+}
+
+type inhibitIndex []*indexedInhibit
+
+func indexInhibits(rules []alertpolicy.InhibitRule) inhibitIndex {
+	compile := func(side []alertpolicy.Matcher) amlabels.Matchers {
+		var out amlabels.Matchers
+		for _, m := range side {
+			matcher, err := compilePolicyMatcher(m)
+			if err == nil {
+				out = append(out, matcher)
+			}
+		}
+		return out
+	}
+	var index inhibitIndex
+	for _, r := range rules {
+		if r.Enabled {
+			index = append(index, &indexedInhibit{rule: r, source: compile(r.Source), target: compile(r.Target)})
+		}
+	}
+	return index
+}
+
+func (index inhibitIndex) add(a replayedAlert) {
+	for _, r := range index {
+		if !matchAll(r.source, a.Labels) {
+			continue
+		}
+		if !a.Synthetic && len(r.alerts) >= maxSourcesPerRule {
+			if r.incompleteFrom.IsZero() || a.FiredAt.Before(r.incompleteFrom) {
+				r.incompleteFrom = a.FiredAt
+			}
+			continue
+		}
+		r.alerts = append(r.alerts, a)
+	}
+}
+
 func evaluateBatch(
-	alerts []replayedAlert,
+	targets []replayedAlert,
 	policies *alertpolicy.Policies,
-	inhibits []alertpolicy.InhibitRule,
+	inhibits inhibitIndex,
 	intervals *alertpolicy.Intervals,
-	candidateSilence amlabels.Matchers,
+	candidateSilence *replaySilence,
 	candidateIntervalName string,
 ) []evalOutcome {
 	intervalReferenced := false
@@ -322,39 +395,49 @@ func evaluateBatch(
 		}
 	}
 
-	outcomes := make([]evalOutcome, len(alerts))
-	for i, alert := range alerts {
-		outcomes[i] = evaluateSingleAlert(i, alert, alerts, policies, inhibits, intervals, candidateSilence, candidateIntervalName, intervalReferenced)
+	outcomes := make([]evalOutcome, len(targets))
+	for i, alert := range targets {
+		outcomes[i] = evaluateSingleAlert(alert, policies, inhibits, intervals, candidateSilence, candidateIntervalName, intervalReferenced)
 	}
 	return outcomes
 }
 
 func evaluateSingleAlert(
-	idx int,
 	alert replayedAlert,
-	all []replayedAlert,
 	policies *alertpolicy.Policies,
-	inhibits []alertpolicy.InhibitRule,
+	inhibits inhibitIndex,
 	intervals *alertpolicy.Intervals,
-	candidateSilence amlabels.Matchers,
+	candidateSilence *replaySilence,
 	candidateIntervalName string,
 	intervalReferenced bool,
 ) evalOutcome {
-	if len(candidateSilence) > 0 && matchAll(candidateSilence, alert.Labels) {
+	if candidateSilence != nil && !alert.FiredAt.Before(candidateSilence.start) &&
+		(candidateSilence.end.IsZero() || alert.FiredAt.Before(candidateSilence.end)) && matchAll(candidateSilence.matchers, alert.Labels) {
 		return evalOutcome{action: "silenced", matchedRule: "candidate_silence", silenced: true}
 	}
-	for _, rule := range inhibits {
-		if !rule.Enabled {
+	uncertain := false
+	for _, r := range inhibits {
+		if !matchAll(r.target, alert.Labels) {
 			continue
 		}
-		for j, src := range all {
-			if idx == j {
+		if !r.incompleteFrom.IsZero() && !alert.FiredAt.Before(r.incompleteFrom) {
+			uncertain = true
+		}
+		for _, src := range r.alerts {
+			active, known := src.activeAt(alert.FiredAt)
+			// Inhibits also excludes self-inhibition and enforces equal labels.
+			if (!active && known) || !r.rule.Inhibits(src.Labels, alert.Labels) {
 				continue
 			}
-			if rule.Inhibits(src.Labels, alert.Labels) {
-				return evalOutcome{action: "inhibited:" + rule.Name, inhibitedBy: rule.Name, inhibited: true}
+			if !known {
+				uncertain = true
+				continue
 			}
+			return evalOutcome{action: "inhibited:" + r.rule.Name, inhibitedBy: r.rule.Name, inhibited: true}
 		}
+	}
+	if uncertain {
+		return evalOutcome{action: "unknown", unknown: true}
 	}
 	hits := policies.Route(alert.Labels)
 	if len(hits) == 0 {
@@ -411,6 +494,24 @@ func evaluateSingleAlert(
 		out.action = "notify:" + strings.Join(channels, ",")
 	}
 	return out
+}
+
+// A reported end closes [fired_at, ends_at). Supersession or reconciliation
+// only says the alert was inactive by then. Absence of an end is not infinity.
+func (a replayedAlert) activeAt(at time.Time) (active, known bool) {
+	if at.Before(a.FiredAt) {
+		return false, true
+	}
+	if a.EndsAt != nil {
+		return at.Before(*a.EndsAt), true
+	}
+	if a.inactiveBy != nil && !at.Before(*a.inactiveBy) {
+		return false, true
+	}
+	if at.Equal(a.FiredAt) || !at.After(a.activeThrough) {
+		return true, true
+	}
+	return false, false
 }
 
 func matchAll(matchers amlabels.Matchers, values map[string]string) bool {

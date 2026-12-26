@@ -31,7 +31,7 @@ const unconfiguredCodes = new Set([
 ]);
 
 /** Failure state for a telemetry query: adds a direct settings link for admins when a data source is unconfigured. */
-export function SourceErrorState({ error, code, title, onRetry }: { error?: unknown; code?: string; title?: string; onRetry: () => void }) {
+export function SourceErrorState({ error, code, title, onRetry, preferSettings }: { error?: unknown; code?: string; title?: string; onRetry: () => void; preferSettings?: boolean }) {
   const { t } = useTranslation('telemetry');
   const isAdmin = useIsAdmin();
   const errorCode = code ?? (error instanceof ApiError ? error.code : undefined);
@@ -47,7 +47,7 @@ export function SourceErrorState({ error, code, title, onRetry }: { error?: unkn
               {t('common.configureSource')}
             </Link>
           )}
-          <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+          {!(preferSettings && needsConfig && isAdmin) && <Button size="sm" onClick={onRetry}>{t('common.retry')}</Button>}
         </span>
       }
     >
@@ -306,7 +306,7 @@ export { useTimezone as useSiteTimezone } from '../../lib/session';
 
 export const isErrorLevel = (level: string) => {
   const l = level.toLowerCase();
-  return l === 'error' || l === 'fatal' || l === 'critical';
+  return l === 'error' || l === 'err' || l === 'fatal' || l === 'critical';
 };
 export const isWarnLevel = (level: string) => {
   const l = level.toLowerCase();

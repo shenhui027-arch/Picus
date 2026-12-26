@@ -477,7 +477,8 @@
     "risk": {
       "low": "Low risk",
       "medium": "Medium risk",
-      "high": "High risk"
+      "high": "High risk",
+      "incomplete": "Insufficient evidence"
     },
     "validationFailed": "Candidate validation failed",
     "p1BannerTitle": "High-Risk Safety Alert: {{count}} P1 / critical alert(s) affected",
@@ -508,7 +509,9 @@
     "sample": {
       "inhibitedBy": "Inhibited: {{rule}}",
       "silencedBy": "Silenced: {{rule}}",
-      "mutedBy": "Muted: {{rule}}"
-    }
+      "mutedBy": "Muted: {{rule}}",
+      "unknown": "Unknown"
+    },
+    "unknownSamples": "Historical state was unknown for {{count}} alerts. They are excluded from change and impact counts."
   }
 }

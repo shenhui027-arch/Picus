@@ -29,6 +29,8 @@ it('carries the selected service identity and absolute time into logs and traces
   expect(exploreLogQuery(logs, 'service_name', logServiceScope(logs, { ...labels, service_namespace: [] }))).toBe(
     '{service_name="checkout",deployment_environment="prod"}',
   );
+  const noEnvLabels = logServiceScope(logs, { ...labels, deployment_environment: [] });
+  expect(exploreLogQuery(logs, 'service_name', noEnvLabels)).toContain('deployment_environment_name="prod"');
   expect(traceServiceScope('shop', 'prod', { items: ['resource.deployment.environment.name'], truncated: false })).toEqual({
     namespace: '', environment: 'prod',
   });

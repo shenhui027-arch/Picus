@@ -184,10 +184,6 @@ func invalidInput(code, message string) error {
 	return &badInputError{code: code, message: message, status: http.StatusBadRequest}
 }
 
-func unavailableError(code, message string) error {
-	return &badInputError{code: code, message: message, status: http.StatusServiceUnavailable}
-}
-
 func (s *Service) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	var bie *badInputError
 	if errors.As(err, &bie) {
