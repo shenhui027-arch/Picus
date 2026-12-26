@@ -1139,6 +1139,98 @@ func TestESLogPeakAndCoincidentSamples(t *testing.T) {
 	}
 }
 
+func TestESLogTemplateSamplesKeepOverviewScope(t *testing.T) {
+	const query = `{service_name=~"api|worker",env="prod",instance="web\"}1"} |= "connection" != "retry"`
+	const msg = "connection timed out on request 123"
+	base := fixedNow.Add(-4 * time.Minute)
+	doc := func(id, svc, level, env, host, line string) fakeESDoc {
+		return makeDoc("logs-test", id, 1, base, false, svc, level, env, host, "", line)
+	}
+	docs := []fakeESDoc{
+		doc("right", "api", "ERR", "prod", `web"}1`, msg),
+		doc("env", "api", "error", "dev", `web"}1`, msg),
+		doc("host", "api", "error", "prod", "web2", msg),
+		doc("excluded", "api", "error", "prod", `web"}1`, msg+" retry"),
+	}
+	// The wrong stream alone can fill the entire sample page and win the peak.
+	for i := range 501 {
+		docs = append(docs,
+			makeDoc("logs-test", "other-"+strconv.Itoa(i), int64(i+2), base.Add(-time.Minute), false, "worker", "error", "prod", `web"}1`, "", msg),
+			makeDoc("logs-test", "quiet-"+strconv.Itoa(i), int64(i+503), base.Add(-time.Minute), false, "api", "INFO", "prod", `web"}1`, "", msg))
+	}
+	for _, engine := range []string{"Elasticsearch", "OpenSearch"} {
+		t.Run(engine, func(t *testing.T) {
+			kind := strings.ToLower(engine)
+			version := "8.19.0"
+			if kind == "opensearch" {
+				version = "2.19.0"
+			}
+			cluster := newFakeESCluster(kind, version, docs)
+			defer cluster.Close()
+			comp := config.Component{Name: engine, URL: cluster.URL, LogSource: &config.LogSourceConfig{Engine: kind, Indices: []string{"logs-*"}}}
+			m := newESTestModule(comp)
+			q := url.Values{"source": {kind}, "query": {query}, "index": {"logs-test"}, "keyword": {"timed out"}}
+			overview := decode(t, call(m.logOverview, "/?"+q.Encode()+rangeQuery+"&baseline=1789990000-1789993600"))
+			templates, _ := overview["templates"].([]any)
+			var tmpl map[string]any
+			for _, raw := range templates {
+				item := raw.(map[string]any)
+				if item["service"] == "api" && item["level"] == "error" {
+					tmpl = item
+				}
+			}
+			if tmpl == nil {
+				t.Fatalf("no matching template: %v", overview)
+			}
+			q.Set("query", tmpl["query"].(string))
+			q.Set("template", tmpl["template"].(string))
+			q.Set("template_service", tmpl["service"].(string))
+			q.Set("template_level", tmpl["level"].(string))
+			anchor, _ := tmpl["anchor"].(string)
+			snapshot, _ := overview["source_snapshot"].(string)
+			q.Set("anchor", anchor)
+			q.Set("source_snapshot", snapshot)
+			for _, order := range []string{"first", "latest", "peak"} {
+				q.Set("order", order)
+				rec := call(m.logSamples, "/?"+q.Encode()+rangeQuery)
+				var body logSamplesBody
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+					t.Fatalf("%s: %s (%v)", order, rec.Body.String(), err)
+				}
+				if body.Read != 1 || len(body.Items) != 1 || body.Items[0].RecordRef == nil || body.Items[0].RecordRef.DocID != "right" {
+					t.Fatalf("%s crossed the overview scope: read=%d matched=%d total=%d", order, body.Read, body.Matched, body.Total)
+				}
+			}
+			comp.Revision++
+			m.source = config.Config{Components: []config.Component{comp}}.Component
+			if rec := call(m.logSamples, "/?"+q.Encode()+rangeQuery); rec.Code != http.StatusBadRequest {
+				t.Fatalf("sample followed a replaced data source: %d", rec.Code)
+			}
+		})
+	}
+}
+
+func TestESLogTemplateSamplesKeepInferredLevels(t *testing.T) {
+	const msg = "ERROR {failed request}"
+	base := fixedNow.Add(-4 * time.Minute)
+	docs := []fakeESDoc{
+		makeDoc("logs-test", "missing", 1, base, false, "", "", "", "", "", msg),
+		makeDoc("logs-test", "empty", 2, base, false, "", "unmapped", "", "", "", msg),
+		makeDoc("logs-test", "other", 3, base, false, "api", "error", "", "", "", msg),
+		makeDoc("logs-test", "quiet", 4, base, false, "", "info", "", "", "", msg),
+	}
+	delete(docs[0].Source, "service")
+	delete(docs[0].Source, "log")
+	cluster := newFakeESCluster("elasticsearch", "8.19.0", docs)
+	defer cluster.Close()
+	m := newESTestModule(config.Component{Name: "Elasticsearch", URL: cluster.URL, LogSource: &config.LogSourceConfig{Indices: []string{"logs-test"}}})
+	q := url.Values{"template": {msg}, "template_service": {""}, "template_level": {"error"}, "anchor": {"{failed request}"}}
+	body := decode(t, call(m.logSamples, "/?"+q.Encode()+rangeQuery))
+	if body["read"] != float64(2) || body["total"] != float64(2) {
+		t.Fatalf("expected empty and missing services, both with inferred levels: %v", body)
+	}
+}
+
 func TestESLogQLPreservesPredicatesOrRejectsBeforeSearch(t *testing.T) {
 	base := fixedNow.Add(-time.Minute)
 	docs := []fakeESDoc{
