@@ -210,6 +210,67 @@ describe('Report Template Studio & Library', () => {
     expect(spec.blocks[2].slots).toEqual(['trend']);
   });
 
+  it('accepts 15 blocks and keeps oversized saved layouts intact until explicitly reduced', () => {
+    const checklist = STUDIO_PALETTE.find(item => item.type === 'checklist')!;
+    let draft = createBlankStudioDraft({ callout: 'Summary', stats: 'KPI', trend: 'Trend' });
+    draft.name = 'Operations';
+    for (let n = 1; n <= 12; n++) draft = appendStudioBlock(draft, checklist, `Check ${n}`);
+    expect(draft.blocks).toHaveLength(15);
+    expect(draft.slots).toHaveLength(16);
+    expect(validateStudioDraft(draft)).toBeNull();
+    expect(appendStudioBlock(draft, checklist, 'Extra')).toBe(draft);
+
+    const spec = buildLayoutSpecFromDraft(draft);
+    const legacy = { ...spec, blocks: [...spec.blocks, { ...spec.blocks.at(-1)!, key: 'extra' }] };
+    const reopened = draftFromCustomTemplate({ ...personalCustom, layout_spec: legacy }, [], () => '');
+    expect(buildLayoutSpecFromDraft(reopened)).toEqual(legacy);
+    expect(validateStudioDraft(reopened)).toBe('studio.validation.blocksRange');
+    const reduced = removeStudioBlock(reopened, 'extra');
+    expect(validateStudioDraft(reduced)).toBeNull();
+    expect(buildLayoutSpecFromDraft(reduced)).toEqual(spec);
+  });
+
+  it('limits Markdown to two blocks without blocking other components or trimming saved notes', () => {
+    const note = STUDIO_PALETTE.find(item => item.type === 'text')!;
+    const draft = draftFromCustomTemplate(personalCustom, [], () => '');
+    const pair = appendStudioBlock(appendStudioBlock(draft, note, 'First'), note, 'Second');
+    expect(validateStudioDraft(pair)).toBeNull();
+    expect(appendStudioBlock(pair, note, 'Third')).toBe(pair);
+    const evidence = STUDIO_PALETTE.find(item => item.type === 'evidence')!;
+    expect(appendStudioBlock(pair, evidence, 'Evidence').blocks).toHaveLength(pair.blocks.length + 1);
+    const spec = buildLayoutSpecFromDraft(pair);
+    spec.blocks.push({ ...spec.blocks.at(-1)!, key: 'third', title: 'Third' });
+    const reopened = draftFromCustomTemplate({ ...personalCustom, layout_spec: spec }, [], () => '');
+    expect(reopened.blocks.at(-1)?.title).toBe('Third');
+    expect(validateStudioDraft(reopened)).toBe('studio.validation.textLimit');
+    expect(validateStudioDraft(removeStudioBlock(reopened, 'third'))).toBeNull();
+  });
+
+  it('keeps checklist and evidence bindable and selects the appropriate log chart default', () => {
+    let draft = draftFromCustomTemplate(personalCustom, [], () => '');
+    for (const id of ['checklist', 'evidence', 'chart-bar']) {
+      draft = appendStudioBlock(draft, STUDIO_PALETTE.find(item => item.id === id)!, id);
+    }
+    const spec = buildLayoutSpecFromDraft(draft);
+    const saved = { ...personalCustom, layout_spec: spec };
+    const workflow = customTemplateToPageTemplate(saved, [])!;
+    const query = { type: 'query' as const, name: 'Logs', id: 'logs', position: { x: 0, y: 0 } };
+    const logs = { ...query, config: { tool: 'query_logql', args: {} } };
+    const stats = { ...query, config: { tool: 'log_stats', args: {} } };
+    for (const key of ['checklist', 'evidence']) {
+      expect(workflow.blocks.find(block => block.key === key)?.slots).toEqual([key]);
+      expect(compatibleSlotPicks(workflow.slots.find(slot => slot.key === key)!, logs)).toEqual(['']);
+    }
+    const chart = workflow.slots.find(slot => slot.key === 'compare_chart')!;
+    expect(compatibleSlotPicks(chart, stats)).toEqual(['services', 'categories']);
+    const stacked = updateStudioBlock(draft, chart.key, { kind: 'stacked_bar' });
+    expect(compatibleSlotPicks(stacked.slots.find(slot => slot.key === chart.key)!, stats)).toEqual(['categories', 'services']);
+    const bindings = { [chart.key]: { kind: 'log_stats', pick: 'categories' } };
+    const reopened = draftFromCustomTemplate({ ...saved, bindings }, [], () => '');
+    expect(reopened.bindings).toEqual(bindings);
+    expect(buildLayoutSpecFromDraft(reopened)).toEqual(spec);
+  });
+
   it('keeps each Studio KPI pair independently bindable through workflow selection, reopen and removal', () => {
     const blank = createBlankStudioDraft({ callout: 'Summary', stats: 'Traffic', trend: 'Trend' });
     const stats = STUDIO_PALETTE.find(item => item.type === 'stats')!;
