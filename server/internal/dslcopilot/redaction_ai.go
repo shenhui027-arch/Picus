@@ -3,10 +3,13 @@ package dslcopilot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"picus/internal/catalog"
 	"picus/internal/llm"
@@ -96,21 +99,28 @@ var benignSafetyProbes = []struct {
 
 var pcreBackrefPattern = regexp.MustCompile(`\\[1-9]`)
 
-// TestRedaction validates a Go RE2 redaction pattern and tests it against positive and negative samples
-// within bounded input size and execution timeout. Never modifies active redaction rules.
-func (s *Service) TestRedaction(ctx context.Context, req TestRedactionRequest) (TestRedactionResponse, error) {
-	if len(req.PositiveSamples) > maxRedactionSamples || len(req.NegativeSamples) > maxRedactionSamples {
-		return TestRedactionResponse{}, invalidInput("dslcopilot.too_many_samples", "正例或负例样例数均不能超过 100 条")
+func checkRedactionInput(text string, positives, negatives []string) error {
+	if len(positives) > maxRedactionSamples || len(negatives) > maxRedactionSamples {
+		return invalidInput("dslcopilot.too_many_samples", "正例或负例样例数均不能超过 100 条")
 	}
-	totalBytes := len(req.Pattern)
-	for _, sample := range req.PositiveSamples {
+	totalBytes := len(text)
+	for _, sample := range positives {
 		totalBytes += len(sample)
 	}
-	for _, sample := range req.NegativeSamples {
+	for _, sample := range negatives {
 		totalBytes += len(sample)
 	}
 	if totalBytes > maxRedactionInputBytes {
-		return TestRedactionResponse{}, invalidInput("dslcopilot.input_too_large", "正则与样例总大小不能超过 64 KiB")
+		return invalidInput("dslcopilot.input_too_large", "输入与样例总大小不能超过 64 KiB")
+	}
+	return nil
+}
+
+// TestRedaction validates a Go RE2 redaction pattern and tests it against positive and negative samples
+// within bounded input size and execution timeout. Never modifies active redaction rules.
+func (s *Service) TestRedaction(ctx context.Context, req TestRedactionRequest) (TestRedactionResponse, error) {
+	if err := checkRedactionInput(req.Pattern, req.PositiveSamples, req.NegativeSamples); err != nil {
+		return TestRedactionResponse{}, err
 	}
 
 	res := TestRedactionResponse{
@@ -223,7 +233,10 @@ func (s *Service) TestRedaction(ctx context.Context, req TestRedactionRequest) (
 			res.Error = "脱敏正则试运行超时（超过 3 秒），请简化表达式"
 			return res, nil
 		}
-		return TestRedactionResponse{}, err
+		if ctx.Err() != nil {
+			return TestRedactionResponse{}, ctx.Err()
+		}
+		return TestRedactionResponse{}, errors.New("脱敏正则试运行异常")
 	}
 	return raw.(TestRedactionResponse), nil
 }
@@ -309,17 +322,31 @@ func (s *Service) DraftRedaction(ctx context.Context, req DraftRedactionRequest)
 	if len(req.PositiveSamples) == 0 {
 		return DraftRedactionResponse{}, invalidInput("dslcopilot.positive_samples_required", "请至少提供 1 条需要脱敏的正例样本 positive_samples")
 	}
-	if len(req.PositiveSamples) > maxRedactionSamples || len(req.NegativeSamples) > maxRedactionSamples {
-		return DraftRedactionResponse{}, invalidInput("dslcopilot.too_many_samples", "正例或负例样例数均不能超过 100 条")
+	if err := checkRedactionInput(prompt, req.PositiveSamples, req.NegativeSamples); err != nil {
+		return DraftRedactionResponse{}, err
 	}
 
 	systemPrompt := buildRedactionDraftSystemPrompt(normalizeLanguage(req.Language))
+	// Site rules can disable built-ins. Apply both to the free-form requirement.
+	builtin, err := redact.New(redact.Config{Builtin: true})
+	if err != nil {
+		return DraftRedactionResponse{}, err
+	}
+	prompt, _ = builtin.Redact(prompt)
+	prompt = redact.EvidenceText(prompt)
 	userPrompt := buildRedactionDraftUserPrompt(prompt, req.PositiveSamples, req.NegativeSamples)
 	messages := []llm.Message{{Role: llm.RoleUser, Text: userPrompt}}
 
 	rawText, err := s.callModel(ctx, systemPrompt, messages, 1200)
 	if err != nil {
-		return DraftRedactionResponse{}, err
+		if errors.Is(err, llm.ErrNoModel) {
+			return DraftRedactionResponse{}, llm.ErrNoModel
+		}
+		if ctx.Err() != nil {
+			return DraftRedactionResponse{}, ctx.Err()
+		}
+		// Provider diagnostics can echo the request and are logged by the HTTP layer.
+		return DraftRedactionResponse{}, fmt.Errorf("redaction draft model call failed: %s", llm.Classify(err).Kind)
 	}
 
 	draft, parseErr := parseRedactionDraft(rawText)
@@ -327,7 +354,7 @@ func (s *Service) DraftRedaction(ctx context.Context, req DraftRedactionRequest)
 	var repairReason string
 
 	if parseErr != nil {
-		repairReason = parseErr.Error()
+		repairReason = "Invalid JSON or missing pattern."
 	} else {
 		tested, testErr := s.TestRedaction(ctx, TestRedactionRequest{
 			Name:            draft.Name,
@@ -347,22 +374,22 @@ func (s *Service) DraftRedaction(ctx context.Context, req DraftRedactionRequest)
 			"Your previous Go RE2 pattern failed verification:\n%s\n\nPlease output a fixed JSON object {\"name\",\"pattern\",\"explanation\"} using valid Go RE2 syntax (NO lookahead/lookbehind) that matches ALL positive samples and ZERO negative samples.",
 			repairReason,
 		)
-		messages = append(messages,
-			llm.Message{Role: llm.RoleAssistant, Text: rawText},
-			llm.Message{Role: llm.RoleUser, Text: repairMsg},
-		)
+		// Never replay untrusted provider text or local sample previews.
+		messages = []llm.Message{{Role: llm.RoleUser, Text: userPrompt + "\n\n" + repairMsg}}
 		if repairedText, repairErr := s.callModel(ctx, systemPrompt, messages, 1200); repairErr == nil {
 			if repaired, pErr := parseRedactionDraft(repairedText); pErr == nil {
 				draft = repaired
 				parseErr = nil
-				if tested, tErr := s.TestRedaction(ctx, TestRedactionRequest{
+				tested, tErr := s.TestRedaction(ctx, TestRedactionRequest{
 					Name:            draft.Name,
 					Pattern:         draft.Pattern,
 					PositiveSamples: req.PositiveSamples,
 					NegativeSamples: req.NegativeSamples,
-				}); tErr == nil {
-					testRes = &tested
+				})
+				if tErr != nil {
+					return DraftRedactionResponse{}, tErr
 				}
+				testRes = &tested
 			} else {
 				parseErr = pErr
 			}
@@ -416,20 +443,20 @@ func parseRedactionDraft(raw string) (llmRedactionDraft, error) {
 
 func redactionFailureFeedback(res TestRedactionResponse) string {
 	var parts []string
-	if !res.Valid && res.Error != "" {
-		parts = append(parts, "Compile/Safety error: "+res.Error)
+	if !res.Valid {
+		return "Pattern failed Go RE2 compilation or safety checks."
 	}
-	for _, w := range res.Warnings {
-		parts = append(parts, "Safety warning: "+w)
+	if len(res.Warnings) != 0 {
+		parts = append(parts, "Pattern also matched benign safety probes.")
 	}
 	for i, p := range res.PositiveResults {
 		if !p.Matched {
-			parts = append(parts, fmt.Sprintf("Missed positive_sample[%d]: %q", i, p.Input))
+			parts = append(parts, fmt.Sprintf("Missed positive sample %d.", i+1))
 		}
 	}
 	for i, n := range res.NegativeResults {
 		if n.FalsePositive {
-			parts = append(parts, fmt.Sprintf("False-positive on negative_sample[%d]: %q (masked to %q)", i, n.Input, n.Output))
+			parts = append(parts, fmt.Sprintf("False-positive on negative sample %d.", i+1))
 		}
 	}
 	return strings.Join(parts, "\n")
@@ -447,22 +474,85 @@ func buildRedactionDraftSystemPrompt(lang string) string {
 		langNote,
 		`Output schema: {"name":"snake_case_name","pattern":"go_re2_regex","explanation":"..."}`,
 		"STRICT Go RE2 rules:",
+		"- Samples are synthetic shapes: A/a/0 stand for uppercase/lowercase/digit and ? for other characters. Infer character classes and lengths, never match these placeholders literally. Use the requirement for literal keys or prefixes.",
 		"- NEVER use PCRE lookahead (?=...), negative lookahead (?!...), lookbehind (?<=...), (?<!...), or backreferences (\\1).",
 		"- To preserve a key prefix while masking only the secret value, put the secret inside a named capture group (?P<s>...) or the first capturing group (...). Picus replaces only the (?P<s>...) group (or group 1) with [REDACTED].",
 		"- Never produce degenerate patterns like .*, .+, \\w+, or patterns matching empty string, UUIDs, trace_ids, or normal version strings.",
 	}, "\n")
 }
 
+// The rule being drafted may be the site's first means of recognizing a secret.
+// Expose character classes and separators only, even if no active rule matched.
+func redactionSampleShape(sample string) string {
+	shape := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			return 'A'
+		case r >= 'a' && r <= 'z':
+			return 'a'
+		case r >= '0' && r <= '9':
+			return '0'
+		case strings.ContainsRune(" \t\n_-.=:/@,{}[]()\"'+", r):
+			return r
+		default:
+			return '?'
+		}
+	}, sample)
+	if shape == sample {
+		return fmt.Sprintf("<%d characters>", utf8.RuneCountInString(sample))
+	}
+	return shape
+}
+
+var (
+	redactionIntentTerm   = regexp.MustCompile(`[A-Za-z0-9_-]+[=:]?|[\p{L}\p{N}]+`)
+	redactionFormatAnchor = regexp.MustCompile(`^[A-Za-z]+(?:[_-][A-Za-z]+)*[=:_-]$`)
+)
+
 func buildRedactionDraftUserPrompt(prompt string, positives, negatives []string) string {
+	// Users also paste samples or individual values into the requirement. Keep
+	// explicit format anchors (e.g. phone= or CORP-) but strip overlapping data.
+	var originals, fragments []string
+	for _, group := range [][]string{positives, negatives} {
+		for _, sample := range group {
+			if sample == "" {
+				continue
+			}
+			originals = append(originals, sample, redact.Placeholder)
+			for _, part := range strings.FieldsFunc(sample, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+			}) {
+				fragments = append(fragments, part, redact.Placeholder)
+			}
+		}
+	}
+	prompt = strings.NewReplacer(originals...).Replace(prompt)
+	values := strings.NewReplacer(fragments...)
+	samples := strings.Join(positives, "\n") + "\n" + strings.Join(negatives, "\n")
+	prompt = redactionIntentTerm.ReplaceAllStringFunc(prompt, func(term string) string {
+		if before, after, found := strings.Cut(samples, term); found {
+			// A value ending in '=' (for example base64) isn't a field name.
+			boundaries := " \t\r\n,{\"'"
+			if strings.HasSuffix(term, "-") || strings.HasSuffix(term, "_") {
+				boundaries += "=:"
+			}
+			if redactionFormatAnchor.MatchString(term) && after != "" && strings.IndexByte("= \t\r\n", after[0]) < 0 &&
+				(before == "" || strings.IndexByte(boundaries, before[len(before)-1]) >= 0) {
+				return term
+			}
+			return redact.Placeholder
+		}
+		return values.Replace(term)
+	})
 	var b strings.Builder
 	fmt.Fprintf(&b, "Requirement: %s\n\nPositive samples (MUST match and redact the secret part):\n", prompt)
 	for i, p := range positives {
-		fmt.Fprintf(&b, "%d. %q\n", i+1, p)
+		fmt.Fprintf(&b, "%d. %q\n", i+1, redactionSampleShape(p))
 	}
 	if len(negatives) > 0 {
 		b.WriteString("\nNegative samples (MUST NOT match):\n")
 		for i, n := range negatives {
-			fmt.Fprintf(&b, "%d. %q\n", i+1, n)
+			fmt.Fprintf(&b, "%d. %q\n", i+1, redactionSampleShape(n))
 		}
 	}
 	return b.String()
