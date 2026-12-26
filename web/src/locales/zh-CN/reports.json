@@ -1875,7 +1875,8 @@
       "nameTooLong": "模板名称不能超过 80 个字符",
       "descriptionTooLong": "模板说明不能超过 400 个字符",
       "invalidChars": "名称或说明不能包含尖括号字符",
-      "blocksRange": "模板需包含 1 至 24 个积木块",
+      "blocksRange": "模板需包含 1 至 15 个积木块",
+      "textLimit": "模板最多可包含 2 个 Markdown 积木块",
       "slotsLimit": "数据槽位不足，请移除一个积木块。",
       "blockTitleInvalid": "积木标题不能超过 48 字且不能包含尖括号",
       "coverLimit": "封面摘要最多支持标记 12 个积木块"
