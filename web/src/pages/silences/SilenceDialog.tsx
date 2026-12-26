@@ -308,7 +308,7 @@ function Preview({ state, onConfirm }: { state: ReturnType<typeof silencePreview
   const { t } = useTranslation('silences');
   const data = state.status === 'success' ? state.data : undefined;
   return (
-    <section aria-live="polite" className="flex flex-col overflow-hidden rounded-lg border border-line bg-bg/40">
+    <section aria-live="polite" className="shrink-0 overflow-hidden rounded-lg border border-line bg-bg/40 [overflow-wrap:anywhere]">
       <header className="flex items-center gap-2 border-b border-panel-2 px-3 py-2 text-[13px]">
         {state.status === 'loading' && <Spinner />}
         {state.status === 'error' ? <span className="text-bad">{t('dialog.preview.unknown')}</span>
