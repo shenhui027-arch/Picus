@@ -207,6 +207,23 @@ function HostsOverviewPanel({
           </Link>
         </span>
       }
+      footer={sorted.length > 0 && (items.length > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total: items.length })}</span>
+        </CardSummary>
+      ) : sorted.length <= 5 ? (
+        <CardSummary>
+          <span className="inline-flex items-center gap-1.5">
+            <StatusDot tone={abnormal > 0 ? 'warn' : 'ok'} size="xs" />
+            <span>
+              {abnormal === 0
+                ? t('overview.dashboard.hostsSummaryAllOk', { total: items.length })
+                : t('overview.dashboard.hostsSummaryPartial', { online, total: items.length, abnormal })}
+            </span>
+          </span>
+          {hostMetrics.some(Boolean) && <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>}
+        </CardSummary>
+      ) : null)}
     >
       <div className="shrink-0 border-b border-panel-2 px-4 py-1">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
@@ -280,7 +297,7 @@ function HostsOverviewPanel({
           </div>
         )}
       </div>
-      <ul className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+      <ul className="grid grow shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto_auto] @[680px]:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
         {sorted.map(device => {
           const metrics = currentMetrics(device);
           const waiting = device.health === 'offline' && device.last_seen_at === null;
@@ -318,23 +335,6 @@ function HostsOverviewPanel({
           );
         })}
       </ul>
-      {items.length > sorted.length ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.listTruncated', { shown: sorted.length, total: items.length })}</span>
-        </CardSummary>
-      ) : sorted.length <= 5 ? (
-        <CardSummary>
-          <span className="inline-flex items-center gap-1.5">
-            <StatusDot tone={abnormal > 0 ? 'warn' : 'ok'} size="xs" />
-            <span>
-              {abnormal === 0
-                ? t('overview.dashboard.hostsSummaryAllOk', { total: items.length })
-                : t('overview.dashboard.hostsSummaryPartial', { online, total: items.length, abnormal })}
-            </span>
-          </span>
-          {hostMetrics.some(Boolean) && <span className="tabular-nums">{t('overview.dashboard.avgUsage', { cpu: avgCpu, mem: avgMem, disk: avgDisk })}</span>}
-        </CardSummary>
-      ) : null}
     </OverviewPanel>
   );
 }
@@ -379,6 +379,14 @@ function SecurityFindingsPanel({
           <ChevronRight size={13} aria-hidden />
         </Link>
       }
+      footer={sorted.length > 0 && total === sorted.length && sorted.length <= 4 && (
+        <CardSummary>
+          <span className="tabular-nums">{t('overview.dashboard.findingsSummary', { total })}</span>
+          {highRisk > 0 && (
+            <span className="tabular-nums text-warn">{t('overview.dashboard.findingsHighRisk', { count: highRisk })}</span>
+          )}
+        </CardSummary>
+      )}
     >
       <div className="flex flex-col gap-2 border-b border-panel-2 px-4 py-3">
         <StackBar subject={t('overview.dashboard.securityFindingsTitle')} segments={levelSegments} />
@@ -389,7 +397,7 @@ function SecurityFindingsPanel({
           {levelSegments.filter(segment => segment.value > 0).map(segment => <LegendItem key={segment.label} segment={segment} />)}
         </div>
       </div>
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5">
+      <ul className="grid grow grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5">
         {sorted.map(finding => {
           const text = ruleText(finding.rule_id, finding.category);
           return (
@@ -423,14 +431,6 @@ function SecurityFindingsPanel({
           );
         })}
       </ul>
-      {total === sorted.length && sorted.length <= 4 ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('overview.dashboard.findingsSummary', { total })}</span>
-          {highRisk > 0 && (
-            <span className="tabular-nums text-warn">{t('overview.dashboard.findingsHighRisk', { count: highRisk })}</span>
-          )}
-        </CardSummary>
-      ) : null}
     </OverviewPanel>
   );
 }
@@ -478,8 +478,17 @@ function MiddlewareOverviewPanel({
           <ChevronRight size={13} aria-hidden />
         </Link>
       }
+      footer={sorted.length > 0 && (total > sorted.length ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
+        </CardSummary>
+      ) : sorted.length <= 5 ? (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.middlewareSummary', { up, down, unknown })}</span>
+        </CardSummary>
+      ) : null)}
     >
-      <ul className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[560px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
+      <ul className="grid grow grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 @[560px]:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
         {sorted.map(item => {
           const endpoint = item.address || (item.peer_endpoints ?? []).map(endpointText)[0] || '';
           const dependents = item.dependents?.length ?? 0;
@@ -505,15 +514,6 @@ function MiddlewareOverviewPanel({
           );
         })}
       </ul>
-      {total > sorted.length ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('common:overview.dashboard.listTruncated', { shown: sorted.length, total })}</span>
-        </CardSummary>
-      ) : sorted.length <= 5 ? (
-        <CardSummary>
-          <span className="tabular-nums">{t('common:overview.dashboard.middlewareSummary', { up, down, unknown })}</span>
-        </CardSummary>
-      ) : null}
     </OverviewPanel>
   );
 }
@@ -541,8 +541,16 @@ function AssetChangesPanel({
   const role = useMe().data?.role;
 
   return (
-    <OverviewPanel scrollHeight="lg" title={t('common:overview.dashboard.recentAssetChanges')}>
-      <ul className="py-1.5">
+    <OverviewPanel
+      scrollHeight="lg"
+      title={t('common:overview.dashboard.recentAssetChanges')}
+      footer={changes.length <= 5 && (
+        <CardSummary>
+          <span className="tabular-nums">{t('common:overview.dashboard.changesSummary', { count: changes.length })}</span>
+        </CardSummary>
+      )}
+    >
+      <ul className="grid grow grid-cols-1 py-1.5">
         {changes.map(change => {
           const to = changeTarget(change, role);
           const label =
@@ -563,7 +571,7 @@ function AssetChangesPanel({
             </span>
           );
           return (
-            <li key={`${change.kind}:${change.id}:${change.action}:${change.at}`} className="group">
+            <li key={`${change.kind}:${change.id}:${change.action}:${change.at}`} className="group grid min-w-0">
               {to ? (
                 <Link
                   to={to}
@@ -579,11 +587,6 @@ function AssetChangesPanel({
           );
         })}
       </ul>
-      {changes.length <= 5 && (
-        <CardSummary>
-          <span className="tabular-nums">{t('common:overview.dashboard.changesSummary', { count: changes.length })}</span>
-        </CardSummary>
-      )}
     </OverviewPanel>
   );
 }

@@ -115,7 +115,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
         </div>
       )}
       <div className={cx('watch-focus', rows.length === 1 && 'watch-single')}>
-        <ScrollFade className="watch-queue">
+        <div className="watch-queue">
           <div aria-hidden="true" className="watch-columns">
             <span>{t('current.level')}</span><span>{t('current.subject')}</span>
             <span>{t('current.owner')}</span><span>{t('current.elapsed')}</span>
@@ -159,7 +159,7 @@ function ActiveRows({ items, at }: { items: ActiveIncident[]; at?: number }) {
               );
             })}
           </ul>
-        </ScrollFade>
+        </div>
         {rows.length > 1 && <div className="hidden min-w-0 border-l border-line @[840px]:flex"><Evidence incident={selected} /></div>}
       </div>
     </div>
@@ -322,9 +322,9 @@ export function CurrentPanel({ status }: { status: Situation }) {
   const unmerged = active?.unmerged_alerts ?? [];
   const arrived = useArrivals(unmerged.map(item => item.id));
   const { rows, done } = useDepartures(unmerged, item => String(item.id));
-  if (!active) return null;
+  if (!active || (!items.length && !rows.length && !alerts)) return null;
   return (
-    <>
+    <ScrollFade>
       {items.length > 0 && <ActiveRows items={items} at={stale ? active.lastSuccessAt : undefined} />}
       {(rows.length > 0 || (!!alerts && !items.length)) && (
         <div className="border-t border-line">
@@ -332,13 +332,13 @@ export function CurrentPanel({ status }: { status: Situation }) {
             <span className="font-medium">{rows.length ? t('current.unmergedTitle') : t('current.hiddenFiring', { count: alerts })}</span>
             <Link to="/incidents?view=alerts" className={panelLink}>{t('alerts.viewAll')}</Link>
           </div>
-          <ul className="watch-unmerged-list">
+          <ul>
             {rows.map(({ item, key, gone }) => (
               <UnmergedAlertRow key={key} alert={item} timezone={timezone} arrived={arrived(item.id)} gone={gone} onGone={() => done(key)} />
             ))}
           </ul>
         </div>
       )}
-    </>
+    </ScrollFade>
   );
 }

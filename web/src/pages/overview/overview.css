@@ -216,15 +216,13 @@
 }
 
 @container overview (min-width: 900px) {
-  .overview-assets {
-    align-items: start;
-  }
-
   .overview-assets > section {
     min-height: 0;
   }
 
   .overview-assets .overview-row {
+    align-self: stretch;
+    align-content: center;
     min-height: 42px;
     padding-block: clamp(4px, 0.85vh, 9px);
   }
@@ -282,12 +280,6 @@
 
   .overview-grid > :last-child:nth-child(odd) {
     grid-column: 1 / -1;
-  }
-}
-
-@container overview (max-width: 899.99px) {
-  .overview-assets {
-    flex: none;
   }
 }
 

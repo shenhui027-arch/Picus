@@ -142,8 +142,6 @@ function Watch({ anchor }: { anchor: string }) {
   useEffect(() => {
     if (anchor) document.getElementById(anchor)?.scrollIntoView({ block: 'nearest' });
   }, [anchor, showTodo]);
-  const compact = !showTodo && !items.length && !status.active?.unmerged_alerts?.length && !status.alerts;
-
   return (
     <div className="watch-viewport home-enter h-full">
       <div className="watch-board">
@@ -169,14 +167,12 @@ function Watch({ anchor }: { anchor: string }) {
         </header>
 
         <Tiles status={status} assets={assets} todo={todo} components={components} viewer={viewer} showTodo={showTodo} />
-        <div className={cx('watch-streams', compact && 'watch-quiet')}>
+        <div className="watch-streams">
           <section aria-label={t('current.title')}
             className={cx('watch-current @container', !showTodo && 'watch-wide')}>
             <Summary status={status} admin={admin} retry={refresh} />
             {status.known && (
-              <div className="watch-current-body ui-scroll">
-                <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>
-              </div>
+              <Suspense fallback={<SkeletonRows rows={3} lead />}><CurrentPanel status={status} /></Suspense>
             )}
           </section>
           {showTodo && (
